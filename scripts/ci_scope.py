@@ -25,7 +25,7 @@ PYTHON_ONLY = {
     'check-codec-facade.py', 'check-deny-census.py', 'check-dialect-support.py',
     'check-dialects.py', 'check-doc-anchors.py', 'check-fmt.py', 'check-fuzz-seeds.py',
     'check-resource-caps.py',
-    'check-source-policy.py', 'check-rust-policy.py', 'census-panic-calls.py', 'dialect_support_data.py',
+    'check-source-policy.py', 'check-rust-policy.py', 'dialect_support_data.py',
     'render-format-support.py', 'generate-annex-a.py',
 }
 PYTHON_ONLY |= {'test_' + name.replace('-', '_') for name in PYTHON_ONLY}

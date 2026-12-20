@@ -108,6 +108,33 @@ pub(crate) struct Trim {
 }
 
 impl FaceResult<'_> {
+    /// Whether re-measuring this face under `needs` can produce a different
+    /// result than its Pass-1 `FaceNeeds::Orientation` measurement.
+    pub(super) fn needs_detailed_remeasure(&self, needs: FaceNeeds) -> bool {
+        match needs {
+            FaceNeeds::Orientation => false,
+            FaceNeeds::ClosureFlux => matches!(
+                self.chart,
+                Some(Chart::Sphere(_) | Chart::Torus(_) | Chart::Nurbs(_))
+            ),
+            FaceNeeds::Report | FaceNeeds::Solid => {
+                if !matches!(self.row.measures.area, Quantity::Measured(_)) {
+                    return true;
+                }
+                matches!(
+                    self.chart,
+                    Some(
+                        Chart::Sphere(_)
+                            | Chart::Torus(_)
+                            | Chart::Nurbs(_)
+                            | Chart::Canal(_)
+                            | Chart::Procedural(_)
+                    )
+                )
+            }
+        }
+    }
+
     /// The face's boxes under its reported reading and under the declared
     /// and the complement reading, where measured.
     pub(crate) fn reading_boxes(&self) -> impl Iterator<Item = &Aabb> {

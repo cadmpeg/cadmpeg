@@ -1,0 +1,1 @@
+Alibre: `alibre/source.streams-undecoded` no longer lists `GLOBAL_PARAMETER_DATA_CACHE`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, or a 20-byte `HOLE_OPERATIONS_DATA` when the stream holds its constant empty form. The specification names each remaining unread stream and the save that settles it.

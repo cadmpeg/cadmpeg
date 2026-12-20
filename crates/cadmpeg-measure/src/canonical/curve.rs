@@ -231,6 +231,33 @@ impl<'ir> CurveChart<'ir> {
         self.curve.id.as_str()
     }
 
+    /// The underlying NURBS leaf curve, if this chart wraps one.
+    pub(crate) fn nurbs(&self) -> Option<&'ir cadmpeg_ir::geometry::nurbs::NurbsCurve> {
+        self.nurbs
+    }
+
+    /// Evaluate curve speeds `|C'(t)|` across `K` ordered nodes inside one
+    /// knot span using a single cache lock and `SoA` Horner loop.
+    pub(crate) fn sample_speeds_batch<const K: usize>(
+        &self,
+        eval: &Eval<'_, '_>,
+        xs: &[f64; K],
+    ) -> Measure<Option<[f64; K]>> {
+        if !matches!(self.shape, CurveShape::Evaluated) {
+            return Ok(None);
+        }
+        let Some(nurbs) = self.nurbs else {
+            return Ok(None);
+        };
+        super::column::nurbs_curve_speeds_batch_cached(
+            eval,
+            nurbs,
+            xs,
+            self.placement,
+            self.span_power.as_ref(),
+        )
+    }
+
     /// The parameter period of a closed curve.
     pub(crate) fn period(&self) -> Option<f64> {
         match (&self.shape, &self.curve.geometry) {

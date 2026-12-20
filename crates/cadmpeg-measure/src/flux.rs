@@ -25,7 +25,10 @@ use crate::canonical::column::{span_basis_table, Column, SpanBasis};
 use crate::canonical::surface::{Chart, Partials, PlaneChart};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
-use crate::quadrature::{gauss_kronrod_nodes, integrate, integrate_panels, Target, NODES};
+use crate::quadrature::{
+    compensated, gauss_kronrod_nodes, gk7_panel_value_error, integrate, integrate_panels,
+    nodes_gk7, Target, NODES, NODES_GK7,
+};
 use crate::reason::UnavailableReason;
 use crate::region::Region;
 
@@ -650,6 +653,222 @@ fn eval_gk15_flux_panel<const K: usize>(
     Ok(out)
 }
 
+fn eval_gk15_orientation_panel(
+    eval: &Eval<'_, '_>,
+    column: &Column<'_, '_>,
+    a: f64,
+    b: f64,
+    origin: Point3,
+) -> Measure<[[f64; ORIENTATION_FLUX]; NODES]> {
+    const FALLBACK_ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
+    let xs = gauss_kronrod_nodes(a, b);
+    if let Some(fluxes) = column.sample_span_orientation_flux::<NODES>(eval, &xs, origin)? {
+        return Ok(fluxes);
+    }
+    let mut out = [[0.0; ORIENTATION_FLUX]; NODES];
+    for idx in FALLBACK_ORDER {
+        out[idx] = orientation_density(&column.partials(eval, xs[idx])?, origin);
+    }
+    Ok(out)
+}
+
+fn accumulate_orientation_batch<const K: usize>(
+    vals: &[[f64; ORIENTATION_FLUX]; K],
+    rule: &[(f64, f64)],
+    sign: f64,
+    half: f64,
+    sum: &mut [f64; ORIENTATION_FLUX],
+    error: &mut [f64; ORIENTATION_FLUX],
+) {
+    for (values, &(_, weight)) in vals.iter().zip(rule) {
+        for k in 0..ORIENTATION_FLUX {
+            let term = sign * half * weight * values[k];
+            sum[k] += term;
+            error[k] += f64::EPSILON * (32.0 * term.abs() + sum[k].abs());
+        }
+    }
+}
+
+fn polynomial_orientation_inner(
+    column: &Column<'_, '_>,
+    eval: &Eval<'_, '_>,
+    interval: [f64; 2],
+    origin: Point3,
+) -> Measure<Option<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])>> {
+    let Some((degree, knots)) = column.polynomial(interval) else {
+        return Ok(None);
+    };
+    let Some(rule) = gauss_rule(degree, false) else {
+        return Ok(None);
+    };
+    let [from, to] = interval;
+    let (low, high, sign) = if from <= to {
+        (from, to, 1.0)
+    } else {
+        (to, from, -1.0)
+    };
+    let mut sum = [0.0; ORIENTATION_FLUX];
+    let mut error = [0.0; ORIENTATION_FLUX];
+    eval.charge(knots.len())?;
+    let mut xs = [0.0; 8];
+    for span in knots.windows(2) {
+        let (a, b) = (span[0].max(low), span[1].min(high));
+        if a >= b {
+            continue;
+        }
+        let half = 0.5 * (b - a);
+        let mid = a.midpoint(b);
+        eval.charge(rule.len())?;
+        for (slot, &(node, _)) in xs[..rule.len()].iter_mut().zip(rule) {
+            let at = mid + half * node;
+            if !(a < at && at < b) {
+                return Ok(None);
+            }
+            *slot = at;
+        }
+        let fused = match rule.len() {
+            3 => {
+                let batch = [xs[0], xs[1], xs[2]];
+                column
+                    .sample_span_orientation_flux::<3>(eval, &batch, origin)?
+                    .map(|vals| {
+                        accumulate_orientation_batch(&vals, rule, sign, half, &mut sum, &mut error);
+                    })
+                    .is_some()
+            }
+            5 => {
+                let batch = [xs[0], xs[1], xs[2], xs[3], xs[4]];
+                column
+                    .sample_span_orientation_flux::<5>(eval, &batch, origin)?
+                    .map(|vals| {
+                        accumulate_orientation_batch(&vals, rule, sign, half, &mut sum, &mut error);
+                    })
+                    .is_some()
+            }
+            6 => {
+                let batch = [xs[0], xs[1], xs[2], xs[3], xs[4], xs[5]];
+                column
+                    .sample_span_orientation_flux::<6>(eval, &batch, origin)?
+                    .map(|vals| {
+                        accumulate_orientation_batch(&vals, rule, sign, half, &mut sum, &mut error);
+                    })
+                    .is_some()
+            }
+            8 => {
+                let batch = [xs[0], xs[1], xs[2], xs[3], xs[4], xs[5], xs[6], xs[7]];
+                column
+                    .sample_span_orientation_flux::<8>(eval, &batch, origin)?
+                    .map(|vals| {
+                        accumulate_orientation_batch(&vals, rule, sign, half, &mut sum, &mut error);
+                    })
+                    .is_some()
+            }
+            _ => false,
+        };
+        if fused {
+            continue;
+        }
+        for &(node, weight) in rule {
+            let at = mid + half * node;
+            if !(a < at && at < b) {
+                return Ok(None);
+            }
+            let values = orientation_density(&column.partials(eval, at)?, origin);
+            for k in 0..ORIENTATION_FLUX {
+                let term = sign * half * weight * values[k];
+                sum[k] += term;
+                error[k] += f64::EPSILON * (32.0 * term.abs() + sum[k].abs());
+            }
+        }
+    }
+    Ok(sum
+        .iter()
+        .chain(&error)
+        .all(|v| v.is_finite())
+        .then_some((sum, error)))
+}
+
+/// Evaluate rational orientation flux per knot span using a 7-point
+/// Gauss–Kronrod rule first, accepting a span when its `|K7 - G3|` estimate
+/// meets `target.relative * max(|v7|, target.scale * span_frac)` and falling
+/// back to adaptive GK15 on that span otherwise.
+fn gk7_first_inner_orientation(
+    eval: &Eval<'_, '_>,
+    column: &Column<'_, '_>,
+    interval: [f64; 2],
+    breaks: &[f64],
+    target: Target<ORIENTATION_FLUX>,
+    origin: Point3,
+) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
+    let [start, end] = interval;
+    let (low, high, sign) = if end < start {
+        (end, start, -1.0)
+    } else {
+        (start, end, 1.0)
+    };
+    if low == high {
+        return Ok(([0.0; ORIENTATION_FLUX], [0.0; ORIENTATION_FLUX]));
+    }
+    let try_span = |a: f64,
+                    b: f64,
+                    span_frac: f64|
+     -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
+        let xs7 = nodes_gk7(a, b);
+        if let Some(vals7) = column.sample_span_orientation_flux::<NODES_GK7>(eval, &xs7, origin)? {
+            eval.charge(NODES_GK7)?;
+            let (v7, e7) = gk7_panel_value_error(a, b, &vals7);
+            let accepted = (0..ORIENTATION_FLUX).all(|k| {
+                let goal = target.relative * v7[k].abs().max(target.scale[k] * span_frac);
+                v7[k].is_finite() && e7[k].is_finite() && e7[k] <= goal
+            });
+            if accepted {
+                return Ok((v7, e7));
+            }
+        }
+        let mut charge = |units| eval.charge(units);
+        let mut eval_panel =
+            |pa: f64, pb: f64| eval_gk15_orientation_panel(eval, column, pa, pb, origin);
+        let integral = integrate_panels(&mut charge, &mut eval_panel, a, b, &[], target)?;
+        if !integral.converged {
+            return Err(not_converged());
+        }
+        Ok((integral.value, integral.error))
+    };
+    if !breaks.iter().any(|&t| t > low && t < high) {
+        let (mut value, error) = try_span(low, high, 1.0)?;
+        if sign < 0.0 {
+            for v in &mut value {
+                *v = -*v;
+            }
+        }
+        return Ok((value, error));
+    }
+    let mut cuts: Vec<f64> = std::iter::once(low)
+        .chain(breaks.iter().copied().filter(|t| *t > low && *t < high))
+        .chain(std::iter::once(high))
+        .collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup();
+    let total_width = high - low;
+    let span_cap = if cuts.len() > 1 { cuts.len() - 1 } else { 0 };
+    let mut span_vals = Vec::with_capacity(span_cap);
+    let mut span_errs = Vec::with_capacity(span_cap);
+    for pair in cuts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let span_frac = if total_width > 0.0 {
+            (b - a) / total_width
+        } else {
+            0.0
+        };
+        let (v, e) = try_span(a, b, span_frac)?;
+        span_vals.push(v);
+        span_errs.push(e);
+    }
+    let value = std::array::from_fn(|k| sign * compensated(span_vals.iter().map(|v| v[k])));
+    let error = std::array::from_fn(|k| span_errs.iter().map(|e| e[k]).sum());
+    Ok((value, error))
+}
+
 impl FluxFrame<'_, '_> {
     fn span_bases(&self, along_u: bool) -> Option<Vec<Option<SpanBasis>>> {
         let Chart::Nurbs(nurbs) = self.chart else {
@@ -711,7 +930,8 @@ impl FluxFrame<'_, '_> {
                 return Ok(exact);
             }
         }
-        let column = Column::new_with_bases(eval, self.chart, u, span_bases)?;
+        let column =
+            Column::new_with_bases_in_range(eval, self.chart, u, span_bases, Some(interval))?;
         if let Some((value, error)) = column
             .affine(eval)?
             .and_then(|a| a.orientation(interval[0], interval[1], self.origin))
@@ -719,27 +939,37 @@ impl FluxFrame<'_, '_> {
             return Ok((value, error));
         }
         if self.exact_orientation {
-            if let Some(exact) = polynomial_inner(&column, eval, interval, |p| {
-                orientation_density(p, self.origin)
-            })? {
+            if let Some(exact) = polynomial_orientation_inner(&column, eval, interval, self.origin)?
+            {
                 return Ok(exact);
             }
         }
-        let mut charge = |units| eval.charge(units);
-        let mut eval_panel = |a: f64, b: f64| {
-            eval_gk15_flux_panel(eval, &column, a, b, |p| orientation_density(p, self.origin))
-        };
         let width = match self.chart {
             Chart::Nurbs(nurbs) => nurbs.width(0),
             _ => 1.0,
         };
+        let target = Target::inner(orientation_inner_scales(self.scale, self.reach, width));
+        let breaks = self.v_breaks();
+        if self.exact_orientation && column.is_rational_nurbs() {
+            return gk7_first_inner_orientation(
+                eval,
+                &column,
+                interval,
+                &breaks,
+                target,
+                self.origin,
+            );
+        }
+        let mut charge = |units| eval.charge(units);
+        let mut eval_panel =
+            |a: f64, b: f64| eval_gk15_orientation_panel(eval, &column, a, b, self.origin);
         let integral = integrate_panels(
             &mut charge,
             &mut eval_panel,
             interval[0],
             interval[1],
-            &self.v_breaks(),
-            Target::inner(orientation_inner_scales(self.scale, self.reach, width)),
+            &breaks,
+            target,
         )?;
         if !integral.converged {
             return Err(not_converged());
@@ -755,7 +985,8 @@ impl FluxFrame<'_, '_> {
         [from, to]: [f64; 2],
         span_bases: Option<&[Option<SpanBasis>]>,
     ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
-        let row = Column::across_with_bases(eval, self.chart, v, span_bases)?;
+        let row =
+            Column::across_with_bases_in_range(eval, self.chart, v, span_bases, Some([from, to]))?;
         if let Some((value, error)) = row
             .affine(eval)?
             .and_then(|a| a.orientation(from, to, self.origin))
@@ -763,28 +994,30 @@ impl FluxFrame<'_, '_> {
             return Ok((value, error));
         }
         if self.exact_orientation {
-            if let Some(exact) = polynomial_inner(&row, eval, [from, to], |p| {
-                orientation_density(p, self.origin)
-            })? {
+            if let Some(exact) = polynomial_orientation_inner(&row, eval, [from, to], self.origin)?
+            {
                 return Ok(exact);
             }
         }
-        let mut charge = |units| eval.charge(units);
-        let mut eval_panel = |a: f64, b: f64| {
-            eval_gk15_flux_panel(eval, &row, a, b, |p| orientation_density(p, self.origin))
-        };
         let (breaks, width) = match self.chart {
             Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
             _ => (Vec::new(), 1.0),
         };
-        let integral = integrate_panels(
-            &mut charge,
-            &mut eval_panel,
-            from,
-            to,
-            &breaks,
-            Target::inner(orientation_inner_scales(self.scale, self.reach, width)),
-        )?;
+        let target = Target::inner(orientation_inner_scales(self.scale, self.reach, width));
+        if self.exact_orientation && row.is_rational_nurbs() {
+            return gk7_first_inner_orientation(
+                eval,
+                &row,
+                [from, to],
+                &breaks,
+                target,
+                self.origin,
+            );
+        }
+        let mut charge = |units| eval.charge(units);
+        let mut eval_panel =
+            |a: f64, b: f64| eval_gk15_orientation_panel(eval, &row, a, b, self.origin);
+        let integral = integrate_panels(&mut charge, &mut eval_panel, from, to, &breaks, target)?;
         if !integral.converged {
             return Err(not_converged());
         }
@@ -807,7 +1040,8 @@ impl FluxFrame<'_, '_> {
             eval.charge(1)?;
             return Ok(exact);
         }
-        let column = Column::new_with_bases(eval, self.chart, u, span_bases)?;
+        let column =
+            Column::new_with_bases_in_range(eval, self.chart, u, span_bases, Some([from, to]))?;
         if self.active == SOLID_COMPONENTS {
             if let Some(exact) = polynomial_inner(&column, eval, [from, to], |p| {
                 let mut values = density(p, self.origin);
@@ -847,7 +1081,8 @@ impl FluxFrame<'_, '_> {
         [from, to]: [f64; 2],
         span_bases: Option<&[Option<SpanBasis>]>,
     ) -> Measure<([f64; FLUX], [f64; FLUX])> {
-        let row = Column::across_with_bases(eval, self.chart, v, span_bases)?;
+        let row =
+            Column::across_with_bases_in_range(eval, self.chart, v, span_bases, Some([from, to]))?;
         if self.active == SOLID_COMPONENTS {
             if let Some(exact) = polynomial_inner(&row, eval, [from, to], |p| {
                 let mut values = density(p, self.origin);
@@ -1462,6 +1697,92 @@ mod tests {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gk7_first_rational_orientation_matches_gk15_within_1e12() {
+        use super::{
+            eval_gk15_orientation_panel, gk7_first_inner_orientation, orientation_inner_scales,
+        };
+        use crate::budget::{PassAllowance, WorkProfile};
+        use crate::canonical::column::Column;
+        use crate::canonical::placement::Placement;
+        use crate::canonical::surface::{Chart, NurbsChart};
+        use crate::context::Eval;
+        use crate::quadrature::{integrate_panels, Target};
+        use crate::test_support::builders::{service_context, Builder};
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::topology::{BodyKind, Sense};
+
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let mut builder = Builder::new();
+        let rows = vec![
+            vec![
+                ([1.0, 0.0, 0.0], 1.0),
+                ([1.0, 1.0, 0.0], w),
+                ([0.0, 1.0, 0.0], 1.0),
+            ],
+            vec![
+                ([1.0, 0.0, 2.0], 1.0),
+                ([1.0, 1.0, 2.0], w),
+                ([0.0, 1.0, 2.0], 1.0),
+            ],
+        ];
+        let surf_id = builder.nurbs(
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+            &rows,
+        );
+        builder.face(&surf_id, Sense::Forward, &[], false);
+        let ir = builder.finish(BodyKind::Sheet);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+            &ir.geometry.surfaces[0].geometry
+        else {
+            panic!("expected nurbs");
+        };
+        let chart = Chart::Nurbs(NurbsChart::new(surface, Placement::identity()).unwrap());
+        let ctx = service_context();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &slice,
+        };
+        let origin = Point3::new(-1.0, -2.0, -3.0);
+        let target = Target::inner(orientation_inner_scales(2.0, 4.0, 1.0));
+        for along_u in [false, true] {
+            let column = if along_u {
+                Column::across(&eval, &chart, 0.35).unwrap()
+            } else {
+                Column::new(&eval, &chart, 0.35).unwrap()
+            };
+            for interval in [[0.0, 1.0], [1.0, 0.0], [0.15, 0.85]] {
+                let (got, _) =
+                    gk7_first_inner_orientation(&eval, &column, interval, &[], target, origin)
+                        .unwrap();
+                let mut charge = |u| eval.charge(u);
+                let mut panel = |a, b| eval_gk15_orientation_panel(&eval, &column, a, b, origin);
+                let want = integrate_panels(
+                    &mut charge,
+                    &mut panel,
+                    interval[0],
+                    interval[1],
+                    &[],
+                    target,
+                )
+                .unwrap();
+                for (k, (&got_k, &want_k)) in got.iter().zip(want.value.iter()).enumerate() {
+                    let denom = want_k.abs().max(1.0);
+                    assert!(
+                        (got_k - want_k).abs() <= 1.0e-12 * denom,
+                        "along_u={along_u} interval={interval:?} k={k}: got={got_k} want={want_k}",
+                    );
                 }
             }
         }

@@ -68,7 +68,7 @@ fn missing_wrong_type_count_dimension_and_nonfinite_targets_abstain() {
             6 => bytes[n + 17] = 1,
             7 => bytes[v + 6..v + 14].copy_from_slice(&f64::MAX.to_be_bytes()),
             8 => bytes[n + 2..n + 4].copy_from_slice(&8_u16.to_be_bytes()),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(decode(&bytes).is_none(), "case {case}");
     }

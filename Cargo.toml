@@ -283,11 +283,14 @@ module_name_repetitions = "allow"
 # the `clippy.toml` methods with trusted counts. Hardened decoder modules
 # re-enable the lint with `#![deny(clippy::disallowed_methods)]`.
 disallowed_methods = "allow"
+disallowed_macros = "warn"
 
 # Restriction picks: fail loudly instead of silently panicking or shipping
 # debug scaffolding.
 unwrap_used = "warn"
 expect_used = "warn"
+panic = "warn"
+unreachable = "warn"
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"

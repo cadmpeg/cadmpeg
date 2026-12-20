@@ -101,7 +101,7 @@ fn coaxial_cone_components_respect_axis_orientation_and_coincidence() {
     assert!(coaxial_cones_section_candidates(first, shifted).is_empty());
 
     let CarrierEquation::Cone(mut elliptical_first_equation) = first else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     elliptical_first_equation = ConeEquation::new(
         elliptical_first_equation.origin(),
@@ -114,7 +114,7 @@ fn coaxial_cone_components_respect_axis_orientation_and_coincidence() {
     .expect("valid test cone");
     let elliptical_first = CarrierEquation::Cone(elliptical_first_equation);
     let CarrierEquation::Cone(mut elliptical_second_equation) = second else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     elliptical_second_equation = ConeEquation::new(
         elliptical_second_equation.origin(),

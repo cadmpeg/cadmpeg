@@ -236,7 +236,7 @@ fn cacheless_zero_radius_rounded_chamfer_is_ruled_between_contact_tracks() {
 
     ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::VariableBlend(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut construction = definition_payload.construction().to_raw();
 
@@ -275,7 +275,7 @@ fn cacheless_zero_radius_rounded_chamfer_is_ruled_between_contact_tracks() {
     };
     ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::VariableBlend(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut construction = definition_payload.construction().to_raw();
 
@@ -339,7 +339,7 @@ fn current_variable_blend_uses_the_solved_cache_for_points_and_partials() {
     *cache = Some(SolvedSurfaceGeometry::Nurbs(bilinear_surface()));
     ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::VariableBlend(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut construction = definition_payload.construction().to_raw();
 
@@ -394,7 +394,7 @@ fn current_variable_blend_uses_the_solved_cache_for_points_and_partials() {
 
     ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::VariableBlend(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut construction = definition_payload.construction().to_raw();
 
@@ -565,7 +565,7 @@ fn cacheless_circular_variable_blend_rejects_an_undetermined_center_tangent() {
     );
     ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::VariableBlend(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut construction = definition_payload.construction().to_raw();
 
@@ -630,7 +630,7 @@ fn constant_rolling_ball_fixture(slice: CurveGeometry) -> (CadIr, SurfaceId) {
     let ProceduralSurfaceDefinition::VariableBlend(definition_payload) =
         ir.geometry.procedural_surfaces[0].definition()
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let construction = definition_payload.construction().to_raw();
 
@@ -828,13 +828,13 @@ fn cacheless_constant_rolling_ball_uses_its_spine_as_section_center() {
 
     ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::Blend(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let (Some(mut native),) = (definition_payload
             .native()
             .map(RollingBallConstruction::to_raw),)
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
 
         native.offsets = [4.0, 4.0];
@@ -869,13 +869,13 @@ fn cacheless_constant_rolling_ball_uses_its_spine_as_section_center() {
     *cache = Some(SolvedSurfaceGeometry::Nurbs(bilinear_surface()));
     ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::Blend(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let (Some(mut native),) = (definition_payload
             .native()
             .map(RollingBallConstruction::to_raw),)
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
 
         native.offsets = [3.0, 3.0];
@@ -921,13 +921,13 @@ fn cacheless_constant_rolling_ball_uses_its_spine_as_section_center() {
 
     ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::Blend(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let (Some(mut native),) = (definition_payload
             .native()
             .map(RollingBallConstruction::to_raw),)
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
 
         native.offsets = [4.0, 4.0];
@@ -1376,7 +1376,7 @@ fn a_circular_variable_blend_whose_contact_pcurve_has_no_tangent_keeps_its_point
     );
     ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::VariableBlend(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut construction = definition_payload.construction().to_raw();
         construction.sides[0].pcurve = Some(pcurve);

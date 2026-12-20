@@ -845,6 +845,32 @@ fn plan_refusal(
     }
 }
 
+const STDOUT_BUFFER_BYTES: usize = 2 * 1024 * 1024;
+
+/// Streams a planned CADIR document directly to standard output without
+/// buffering the full payload in memory.
+pub(crate) fn emit_cadir_stdout(
+    plan: cadmpeg_ir::codec::write::CadirStreamPlan<'_>,
+    origin: &LoadOrigin,
+) -> AnyResult<ExportEmission> {
+    let needs_sidecar = matches!(
+        origin,
+        LoadOrigin::Decoded { .. } | LoadOrigin::Restored { .. } | LoadOrigin::Read { .. }
+    );
+    let stdout = io::stdout().lock();
+    let mut writer = BufWriter::with_capacity(STDOUT_BUFFER_BYTES, stdout);
+    let report = plan.write_to(&mut writer)?;
+    writer.flush()?;
+    Ok(ExportEmission {
+        report,
+        artifact: if needs_sidecar {
+            EmittedArtifact::StdoutWithoutSidecar
+        } else {
+            EmittedArtifact::Stdout
+        },
+    })
+}
+
 /// Emits one built plan to its destination and maintains CADIR sidecars.
 /// A plan that wrote its payload to `spool` ([`ExportPlan::spooled`]) emits
 /// the spool to its file; standard output takes no spool.
@@ -888,7 +914,7 @@ pub(crate) fn emit_export_plan(
                 ));
             }
             let stdout = io::stdout().lock();
-            let mut writer = BufWriter::with_capacity(64 * 1024, stdout);
+            let mut writer = BufWriter::with_capacity(STDOUT_BUFFER_BYTES, stdout);
             let report = plan.write_to(&mut writer)?;
             writer.flush()?;
             Ok(ExportEmission {

@@ -232,7 +232,7 @@ fn continuation_wire_authenticates_every_redundant_word_and_offset() {
             "kind" => invalid["scalar_jet"] = cadmpeg_core::json!({"kind":"absent"}),
             "header_token" => invalid["frame"][field] = cadmpeg_core::json!(256),
             "payload" => invalid["frame"][field] = cadmpeg_core::json!(""),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(json::from_value::<CatiaRollingBallContinuation>(invalid).is_err());
     }

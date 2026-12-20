@@ -1055,9 +1055,9 @@ impl Reader<'_, '_> {
                 output.between.blend_unavailable.extend(unavailable);
                 output.between.hole_start_carriers.extend(start_carriers);
             }
-            let mut held = HashSet::new();
+            let mut held = HashSet::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
             topology_ids(&content.delta.records, |record| {
-                held.insert(record.as_str().to_owned());
+                held.insert(record.as_str());
             });
             output
                 .between
@@ -1317,13 +1317,14 @@ const MAX_PENDING_STATES: usize = 16;
 /// Primary partitions larger than this threshold hold large decoded state graphs,
 /// so clamp worker/pending concurrency to bound peak RSS.
 const HEAVY_PRIMARY_PARTITION_BYTES: usize = 2 * 1024 * 1024;
-const HEAVY_STATE_WORKERS: usize = 10;
-const HEAVY_PENDING_STATES: usize = 10;
+const HEAVY_STATE_WORKERS: usize = 12;
+const HEAVY_PENDING_STATES: usize = 14;
 const MEDIUM_PENDING_STATES: usize = 14;
-/// Maximum completed state outcomes buffered in `shared.done` for heavy parts.
-const HEAVY_DONE_STATES_CAP: usize = 16;
+/// Maximum completed state outcomes buffered in `shared.done` when zero-byte
+/// outcomes would otherwise bypass `DONE_RESULTS_BYTES_CAP`.
+const HEAVY_DONE_STATES_CAP: usize = 64;
 /// Maximum completed state outcomes buffered in `shared.done` for medium parts.
-const MEDIUM_DONE_STATES_CAP: usize = 20;
+const MEDIUM_DONE_STATES_CAP: usize = 64;
 /// Cap approximate heap bytes of completed outcomes buffered in `shared.done` at 64 MiB.
 const DONE_RESULTS_BYTES_CAP: usize = 64 * 1024 * 1024;
 /// Cap queued written transmit buffers at 40 MiB across pending jobs.
