@@ -789,7 +789,8 @@ fn rhead(r: &mut Reader<'_>) -> Res<V> {
     let w = r.pu16(r.p)?;
     // Before 11000 the endpoint indices, a u32 and the f64 `-1` follow at once; the f64 stands 8
     // bytes on, where the later form holds its endpoint indices and u32.
-    let endpoints_first = r.eq(r.p + 8, &F64_MINUS_ONE);
+    // A cylinder record's eight zero bytes stand before its seven f64, whichever value the first is.
+    let endpoints_first = !r.st.sk.cylinder_3d() && r.eq(r.p + 8, &F64_MINUS_ONE);
     if !endpoints_first && (r.eq(r.p, &[0, 0]) || w >= 0x100) {
         // Before 11000 the next word is the tag .
         record_zeros(r)?;

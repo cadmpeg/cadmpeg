@@ -1678,3 +1678,32 @@ fn a_cylinder_record_follows_a_backed_up_cylinder() {
         assert!(!super::cylinder_record_at(r, 0));
     });
 }
+
+/// A cylinder face's line record: the head with a `mo3DCylinderBackedUpData_c` as its pointer, u32
+/// `4`, seven zero bytes, f64 `1`, eight zero bytes, the seven f64 `cylinder` and u32 `0`.
+fn cylinder_record(cylinder: [f64; 7]) -> Vec<u8> {
+    let mut bytes = attribute_record();
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    bytes.extend(declaration("mo3DCylinderBackedUpData_c"));
+    put_f64s(&mut bytes, &cylinder);
+    bytes.extend_from_slice(&4_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+    bytes.extend_from_slice(&[0; 8]);
+    put_f64s(&mut bytes, &cylinder);
+    put_u32(&mut bytes, 0);
+    bytes
+}
+
+#[test]
+fn a_cylinder_record_reads_its_seven_f64_whatever_the_first_value() {
+    for first in [-0.0, -1.0, 1.0] {
+        let bytes = cylinder_record([first, -0.0, -0.0, 0.0, 0.0, 0.02, 0.01]);
+        assert_eq!(read_line(&bytes, 18000), Ok(bytes.len()), "{first}");
+    }
+}
