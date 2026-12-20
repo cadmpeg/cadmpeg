@@ -1679,3 +1679,11 @@ fn a_handle_tail_context_component_with_a_named_pointer_is_not_a_point() {
         assert_eq!(reader.p, end);
     }
 }
+
+#[test]
+fn backed_up_geometry_can_end_with_six_zero_bytes_before_the_next_object() {
+    let with = |zeros: usize| [vec![0; zeros], declaration("moSketchExtRef_w")].concat();
+    with_reader(&with(6), |r| assert!(super::zeros_before_object_at(r)));
+    with_reader(&with(4), |r| assert!(!super::zeros_before_object_at(r)));
+    with_reader(&with(8), |r| assert!(!super::zeros_before_object_at(r)));
+}

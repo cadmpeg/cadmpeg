@@ -207,3 +207,11 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** `INTEGERVALUEPAIR` stores `Distance Units` with value 3, `Distance Precision` with value 3, and `Angle Precision` with value 2. `MEASUREMENTFORMATPAIR` selects primary and dual distance formats by name. A primary single-segment format stores the suffix `"` and scale 25.4; a dual format stores `mm` and scale 1. The segment also stores integers and logicals. The primary inch unit maps independently of these controls. Font, hatch, configuration, version, and remaining profile controls retain the presentation loss.
 
 **Need.** Save a dimensioned part with primary units changed from inches to millimetres, then change decimal precision, fractional display, dual units, font, and hatch separately. Compare profile pairs, segment fields, and dimension formats. Save a second named part configuration with one changed parameter and one suppressed feature; compare configuration records and the active selection. Change one non-identity document field at a time and compare its STEP records. Exclude property-stream and identity values.
+
+### ALB-26. Dimension annotation placement and format controls
+
+**Question.** Which roles do the linear dimension axis, point fields, and presentation controls have?
+
+**Known.** `DESIGNDIMENSION` references a presentation, a plane, and a parameter at attributes 1, 2, and 3. `LINEARDIMENSION` repeats the parameter at attribute 2, references planar points at attributes 16, 17, and 21, and references `OWNEDAXISUV` at attribute 18. `DIMENSIONANNOTATION` references a point holder, a composite measurement, and text bundles. The decoder retains the plane and three points on the design parameter. The extent parameter is bound through the operation end condition. No sketch entity reference occurs in these fields.
+
+**Need.** Save an extrusion with only dimension text moved, then with its witness-line spacing changed, then with its measurement unit, decimal count, and tolerance changed separately. Compare the three point fields, the owned axis, the annotation point holder, and the measurement and text records. Repeat for a revolution with a displayed angle dimension.

@@ -762,6 +762,7 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
                 patch: std::cell::RefCell::default(),
                 prior: std::cell::RefCell::default(),
                 sequence: std::cell::Cell::new(0),
+                unit_workers: 1,
                 last: std::cell::RefCell::default(),
                 shadow: std::cell::Cell::new(None),
             };
@@ -1067,6 +1068,59 @@ fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wa
 }
 
 #[test]
+fn read_with_workers_matches_serial_across_multi_segment_parallel_threshold() {
+    use crate::design_v11::states::steps::{Current, Stepper};
+
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 64,
+        bodies: 64,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    assert!(wanted.len() >= 24);
+    let targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+
+    let run = |workers: usize, work_limit: usize| {
+        let policy = DecodePolicy::default();
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let reader = StateReader::new(Tolerances::default(), work_limit);
+            let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
+            let held = HeadBodies {
+                prefix: "",
+                current: &current_bodies,
+                keys: &BTreeSet::new(),
+                ordinal_keys: false,
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            };
+            let result = reader
+                .read_with_workers(ctx, &blob(&bytes), &held, &wanted, &mut stepper, workers)
+                .unwrap();
+            (
+                result.map(|_| stepper.finish()),
+                reader.work.consumed(),
+                ctx.resource_refusal(),
+            )
+        })
+    };
+
+    let serial = run(1, MAX_STATE_WORK);
+    let full_consumed = serial.1;
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers, MAX_STATE_WORK), serial);
+    }
+    let tight = run(1, full_consumed / 2);
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers, full_consumed / 2), tight);
+    }
+}
+
+#[test]
 fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
     use cadmpeg_asm::brep::units::{ArenaOrigins, Origins, TailSegment, NEW};
     use cadmpeg_asm::brep::AsmBrep;
@@ -1253,6 +1307,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             patch: std::cell::RefCell::default(),
             prior: std::cell::RefCell::default(),
             sequence: std::cell::Cell::new(0),
+            unit_workers: 1,
             last: std::cell::RefCell::default(),
             shadow: std::cell::Cell::new(None),
         };
