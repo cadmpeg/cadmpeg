@@ -258,7 +258,7 @@ fn snapshot_sketch_plane_in_metres_and_as_a_matrix_place_the_face_sketch() {
             .iter()
             .find(|sketch| sketch["id"].as_str().unwrap().contains("side-sketch"))
             .unwrap();
-        let resolved = &sketch["plane"]["value"]["resolved"];
+        let resolved = &sketch["plane"]["resolved"];
         for (key, expected) in [("x", 40.0), ("y", 70.0), ("z", 5.0)] {
             assert!(
                 (resolved["origin"][key].as_f64().unwrap() - expected).abs() < 1e-9,
