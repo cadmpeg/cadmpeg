@@ -34,3 +34,27 @@ fn a_named_object_after_values_passes_a_class_tag_in_the_values() {
     assert_eq!(next_named(&bytes), Some(at));
     assert_eq!(next_named(&values_then_plane(false).0), None);
 }
+
+/// An angle (f64), a byte `flag` and a declared object.
+fn angle_then_object(angle: f64, flag: u8) -> Vec<u8> {
+    let mut bytes = angle.to_le_bytes().to_vec();
+    bytes.push(flag);
+    bytes.extend(declaration("moPlaneRef_w"));
+    bytes
+}
+
+fn angle_reads(bytes: &[u8]) -> bool {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::<u32, Arc<str>>::new(), 0, None);
+    super::angle_at(&reader)
+}
+
+#[test]
+fn an_angle_plane_writes_its_angle_and_a_byte_zero_or_one() {
+    assert!(angle_reads(&angle_then_object(0.206, 0)));
+    assert!(angle_reads(&angle_then_object(0.206, 1)));
+    assert!(!angle_reads(&angle_then_object(0.206, 2)));
+    assert!(!angle_reads(&angle_then_object(f64::NAN, 0)));
+}

@@ -4682,7 +4682,11 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     }
     reader.ptr(None)?;
     if reader.p < reader.len() {
-        reader.ptr(None)?;
+        let last = reader.ptr(None)?;
+        if last.obj_class() == Some("moSingleFaceRef_w") && contact::selection_tail_follows(reader)
+        {
+            contact::face_selection_tail(reader)?;
+        }
     }
     Ok(V::map([("n", count), ("dims", V::from(dims))]))
 }
