@@ -54739,6 +54739,10 @@
           "description": "The placement.",
           "$ref": "#/$defs/SketchPlane"
         },
+        "origin": {
+          "description": "The point of the plane that the sketch coordinates start from, as the\nsource states it. The resolved frame origin of a `Placed` plane is\nthat point in both arms. `None`: not stated.",
+          "$ref": "#/$defs/SketchOrigin"
+        },
         "solve": {
           "description": "The solve state and the status of the solved values.",
           "$ref": "#/$defs/SketchSolve"
@@ -54835,6 +54839,21 @@
             "value"
           ],
           "additionalProperties": false
+        }
+      ]
+    },
+    "SketchOrigin": {
+      "description": "The point of its plane that a planar sketch's coordinates start from.",
+      "oneOf": [
+        {
+          "description": "The origin of the frame that the source stores for the sketch.",
+          "type": "string",
+          "const": "stored"
+        },
+        {
+          "description": "The foot of the perpendicular from the design origin to the sketch\nplane, where the frame that the source stores has another origin.",
+          "type": "string",
+          "const": "design_origin_foot"
         }
       ]
     },

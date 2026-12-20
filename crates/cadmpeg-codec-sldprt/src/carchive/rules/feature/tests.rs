@@ -5,10 +5,10 @@ use super::dimension::{display_object_at, next_display_object};
 use super::extrusion_block::{block_after_zero_word, drafted_block_behind, short_block_behind};
 use super::{
     at_cut_list_tail, bend_displays_at, bend_later_tail, bend_trailer_end, cutlist,
-    declared_class_start, feature, histitem, is_turn_block, long_head_zeros, named_object_has_id,
-    named_object_start, named_object_within, nonefolder, scale_tail, scaled_bodies,
-    sheet_metal_flags, solidfolder, turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS,
-    M12345,
+    declared_class_start, feature, histitem, is_turn_block, lineaxis, long_head_zeros,
+    named_object_has_id, named_object_start, named_object_within, nonefolder, scale_tail,
+    scaled_bodies, sheet_metal_flags, solidfolder, turn_block_after_zeros, weldment, zero12,
+    BASE_FLANGE_TAILS, M12345,
 };
 use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::endspec::fromendspec;
@@ -98,6 +98,26 @@ fn zero_bytes_in_place_of_the_mark_record_end_at_the_turn_block() {
         with_reader(&short, |r| turn_block_after_zeros(r, 0)),
         Ok(None)
     );
+}
+
+#[test]
+fn a_line_axis_tail_whose_length_starts_like_a_class_tag_is_read() {
+    let mut bytes = Vec::new();
+    put_f64s(&mut bytes, &[0.0; 14]);
+    bytes.extend(0u16.to_le_bytes());
+    let length = f64::from_bits(0x3ff0_0000_0000_8001);
+    let tail = [length, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    put_f64s(&mut bytes, &tail);
+    bytes.push(0);
+    let next = bytes.len();
+    bytes.extend(inline_declaration("moDisplayDim_c"));
+    let known = HashMap::from([(1, Arc::from("moDisplayDim_c"))]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, known, 2, Some(20000));
+    lineaxis(&mut reader).expect("the line axis reads");
+    assert_eq!(reader.p, next);
 }
 
 #[test]
@@ -1900,7 +1920,11 @@ fn a_detail_folder_with_another_u16_before_the_object_is_refused() {
 }
 
 mod block_tail;
+mod derived_part;
 mod pattern;
+mod radius_object;
+mod reference_point_data;
+mod save_bodies;
 
 fn extrusion_block(lead: [u8; 4]) -> Vec<u8> {
     let mut bytes = lead.to_vec();

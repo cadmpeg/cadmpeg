@@ -229,7 +229,7 @@ fn a_dimension_circle_on_a_stored_circle_is_left_out_for_it() {
         typed.dimension_circles
     );
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());
@@ -357,7 +357,7 @@ fn a_dimension_circle_no_face_lies_on_is_construction_and_its_unnamed_twin_is_le
         assert!(message.contains(&expected), "{message}");
     }
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());
@@ -633,11 +633,9 @@ fn a_dimension_circle_on_a_coaxial_cylinder_stays() {
         "{:?}",
         typed.dimension_circles
     );
-    let note = noted(
-        &typed.operations,
-        SldprtLossCode::DesignExtrudeProfileDiffers,
-    )
-    .expect("the hole the stored profile leaves out is reported");
+    let notes = typed.operation_notes();
+    let note = noted(&notes, SldprtLossCode::DesignExtrudeProfileDiffers)
+        .expect("the hole the stored profile leaves out is reported");
     assert!(
         note.message
             .contains("missing region, the pick leaves out a region of the stored profile"),

@@ -95,11 +95,33 @@ pub(in crate::reader) struct EdgeSample {
     pub(in crate::reader) vertices: Option<[String; 2]>,
 }
 
+/// A cylindrical face of a stored state, in millimetres. `low` and `high` are the
+/// axial extent of the face boundary from `origin` along `axis`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::reader) struct Cylinder {
+    pub(in crate::reader) origin: [f64; 3],
+    pub(in crate::reader) axis: [f64; 3],
+    pub(in crate::reader) radius: f64,
+    pub(in crate::reader) low: f64,
+    pub(in crate::reader) high: f64,
+}
+
+/// The analytic frame of one face of a stored state, in millimetres: a point
+/// of its surface and the direction that fixes its orientation. A plane gives
+/// its origin and normal; a cylinder gives a point of its axis and the axis.
+#[derive(Debug, Clone)]
+pub(in crate::reader) struct FaceSample {
+    pub(in crate::reader) face: String,
+    pub(in crate::reader) origin: [f64; 3],
+    pub(in crate::reader) direction: [f64; 3],
+}
+
 /// The stored state before one feature.
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct InputState {
     pub(in crate::reader) bodies: Vec<String>,
     pub(in crate::reader) samples: Vec<EdgeSample>,
+    pub(in crate::reader) faces: Vec<FaceSample>,
 }
 
 pub(crate) struct State {
@@ -324,6 +346,14 @@ impl<'a> Inputs<'a> {
         }
     }
 
+    /// The position and record of the feature `native`.
+    pub(in crate::reader) fn feature_record(&self, native: &str) -> Option<(usize, &Value)> {
+        self.features
+            .iter()
+            .enumerate()
+            .find(|(_, feature)| feature.get("featureId").and_then(Value::as_str) == Some(native))
+    }
+
     /// The stored attachment of the first sketch that lies on the plane feature `plane`.
     pub(crate) fn plane_sketch_attachment(&self, plane: &str) -> Mapping<Option<Value>> {
         for feature in self.features {
@@ -439,12 +469,7 @@ impl<'a> Inputs<'a> {
         native: &str,
         kind: OperandKind,
     ) -> Mapping<String> {
-        if let Some(created) = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.get("createdBy"))
-            .and_then(Value::as_object)
-        {
+        if let Some(created) = self.snapshot.as_ref().and_then(super::snapshot::creations) {
             let candidates: Vec<_> = self
                 .features
                 .iter()
@@ -664,6 +689,9 @@ struct Operand<'a> {
 }
 
 const F64_EXACT_INTEGER_LIMIT: u64 = 9_007_199_254_740_992;
+/// Relative distance below which the stored start and end points of an ellipse edge coincide, so the
+/// edge is closed and states no traversal.
+const ELLIPSE_CLOSED_RELATIVE: f64 = 1e-9;
 
 fn stored_equal(first: &Value, second: &Value) -> bool {
     if std::ptr::eq(first, second) {
@@ -933,16 +961,60 @@ fn load_response(
         }
     }
     text(feature, "featureId")?;
+    let faces_sampled = faces
+        .iter()
+        .filter_map(|(id, face)| {
+            if face.get("surface").is_some_and(|surface| {
+                surface.get("type").and_then(Value::as_str) == Some("CYLINDER")
+            }) {
+                let (code, message) = if face["surface"].get("axis").is_some() {
+                    (
+                        crate::loss::OnshapeLossCode::CylinderAxisAssumed,
+                        "the cylinder axis is read from the `axis` field, which no recorded sample settles",
+                    )
+                } else {
+                    (
+                        crate::loss::OnshapeLossCode::CylinderAxisMissing,
+                        "cylinder surface axis is missing; omitted the face witness direction",
+                    )
+                };
+                report.push_coded(
+                    id,
+                    code,
+                    format!("rollback index {ordinal}: {message}"),
+                );
+            }
+            face_sample(id, face)
+        })
+        .collect();
     Ok(State {
         input: InputState {
             bodies: bodies.into_iter().collect(),
             samples,
+            faces: faces_sampled,
         },
         faces,
         live_faces,
         edges,
         complete_vertices,
         vertices,
+    })
+}
+
+/// The witness frame of a face whose surface is a plane or a cylinder. Any
+/// other surface, or a surface with a missing or non-finite frame, has none.
+fn face_sample(id: &str, face: &Value) -> Option<FaceSample> {
+    let surface = face.get("surface")?;
+    let origin = vector(surface.get("origin")?, 1000.0).ok()?;
+    let direction = match text(surface, "type").ok()? {
+        "PLANE" => surface.get("normal")?,
+        "CYLINDER" => surface.get("axis")?,
+        _ => return None,
+    };
+    Some(FaceSample {
+        face: id.to_owned(),
+        origin,
+        direction: unit(vector(direction, 1.0).ok()?).ok()?,
     })
 }
 
@@ -984,7 +1056,64 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
             )?;
             unit(cross(axis, sub(mid, center)))?
         }
-        other => return Err(format!("{other} input edges are not supported yet")),
+        "ELLIPSE" => {
+            let center = vector(
+                curve.get("origin").ok_or("ellipse center is missing")?,
+                1000.0,
+            )?;
+            let normal = unit(vector(
+                curve.get("normal").ok_or("ellipse normal is missing")?,
+                1.0,
+            )?)?;
+            let major = unit(vector(
+                curve
+                    .get("majorAxis")
+                    .ok_or("ellipse major axis is missing")?,
+                1.0,
+            )?)?;
+            let radius = |key: &str| {
+                super::number(curve, key)
+                    .ok()
+                    .filter(|r| *r > 0.0)
+                    .map(|r| r * 1000.0)
+                    .ok_or_else(|| format!("ellipse {key} is missing or not positive"))
+            };
+            let (a, b) = (radius("majorRadius")?, radius("minorRadius")?);
+            let minor = cross(normal, major);
+            let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+            let local = |point: [f64; 3]| {
+                let offset = sub(point, center);
+                (dot(offset, major), dot(offset, minor))
+            };
+            let scale = [start, mid, end, center]
+                .iter()
+                .flatten()
+                .map(|n| n.abs())
+                .fold(1.0_f64, f64::max);
+            let gap = sub(end, start);
+            if dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale {
+                return Err("a closed ellipse edge does not state its traversal direction".into());
+            }
+            let angle = |(x, y): (f64, f64)| (y / b).atan2(x / a);
+            let turn = |from: f64, to: f64| (to - from).rem_euclid(std::f64::consts::TAU);
+            let (from, to) = (angle(local(start)), angle(local(end)));
+            let (x, y) = local(mid);
+            let forward = turn(from, angle((x, y))) < turn(from, to);
+            let sense = if forward { 1.0 } else { -1.0 };
+            let (along_major, along_minor) = (-sense * a * y / b, sense * b * x / a);
+            unit([0, 1, 2].map(|i| along_major * major[i] + along_minor * minor[i]))?
+        }
+        other => {
+            let mut stored: Vec<&str> = curve
+                .as_object()
+                .map(|fields| fields.keys().map(String::as_str).collect())
+                .unwrap_or_default();
+            stored.sort_unstable();
+            return Err(format!(
+                "{other} input edges have no tangent rule; the stored curve fields are [{}]",
+                stored.join(", ")
+            ));
+        }
     };
     Ok(EdgeSample {
         edge: text(edge, "id")?.to_owned(),
@@ -1206,8 +1335,92 @@ impl State {
         )
     }
 
+    /// The one cylindrical face that `key` selects, with its axial extent.
+    pub(in crate::reader) fn cylinder(&self, feature: &Value, key: &str) -> Reading<Cylinder> {
+        let selection = self.selection(feature, key, OperandKind::Face)?;
+        let [face_id] = selection.ids.as_slice() else {
+            return Err("a cylindrical axis needs exactly one face".into());
+        };
+        let face = self.faces.get(face_id).ok_or("the axis face is missing")?;
+        let surface = face
+            .get("surface")
+            .ok_or("the axis face surface is missing")?;
+        if text(surface, "type")? != "CYLINDER" {
+            return Err("the selected axis face is not cylindrical".into());
+        }
+        let origin = vector(
+            surface
+                .get("origin")
+                .ok_or("the cylinder origin is missing")?,
+            1000.0,
+        )?;
+        let axis = unit(vector(
+            surface.get("axis").ok_or("the cylinder axis is missing")?,
+            1.0,
+        )?)?;
+        let radius = super::number(surface, "radius")? * 1000.0;
+        if !(radius > 0.0 && radius.is_finite()) {
+            return Err("the cylinder radius is not positive".into());
+        }
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        let mut note = |point: [f64; 3]| {
+            let along: f64 = sub(point, origin)
+                .iter()
+                .zip(axis)
+                .map(|(a, b)| a * b)
+                .sum();
+            low = low.min(along);
+            high = high.max(along);
+        };
+        for lp in rows(face, "loops")? {
+            for coedge in rows(lp, "coedges")? {
+                let edge = self
+                    .edges
+                    .get(text(coedge, "edgeId")?)
+                    .ok_or("a cylinder boundary edge is missing")?;
+                if edge.pointer("/curve/type").and_then(Value::as_str) == Some("CIRCLE") {
+                    let center = edge
+                        .pointer("/curve/origin")
+                        .ok_or("a cylinder boundary circle has no origin")?;
+                    note(vector(center, 1000.0)?);
+                    continue;
+                }
+                let geometry = edge
+                    .get("geometry")
+                    .ok_or("a cylinder boundary edge has no geometry")?;
+                for key in ["startPoint", "endPoint"] {
+                    note(vector(
+                        geometry
+                            .get(key)
+                            .ok_or("a cylinder boundary edge end is missing")?,
+                        1000.0,
+                    )?);
+                }
+            }
+        }
+        if !(low.is_finite() && high.is_finite() && high > low) {
+            return Err("the cylinder face has no axial extent".into());
+        }
+        Ok(Cylinder {
+            origin,
+            axis,
+            radius,
+            low,
+            high,
+        })
+    }
+
     pub(in crate::reader) fn axis(&self, feature: &Value, key: &str) -> Reading<Axis> {
-        let selection = self.selection(feature, key, OperandKind::Edge)?;
+        let selection = match self.selection(feature, key, OperandKind::Edge) {
+            Ok(selection) => selection,
+            Err(refusal) => {
+                return match self.selection(feature, key, OperandKind::Face) {
+                    Ok(faces) => self.cylinder_axis(&faces),
+                    Err(_) => Err(refusal),
+                }
+            }
+        };
         let [edge_id] = selection.ids.as_slice() else {
             return Err("a revolve axis needs exactly one straight input edge".into());
         };
@@ -1227,13 +1440,51 @@ impl State {
     }
 }
 
+impl State {
+    /// The axis of the one cylindrical input face that `faces` selects.
+    fn cylinder_axis(&self, faces: &Picked) -> Reading<Axis> {
+        let [face_id] = faces.ids.as_slice() else {
+            return Err("an axis from a face needs exactly one cylindrical face".into());
+        };
+        let surface = self
+            .faces
+            .get(face_id)
+            .and_then(|face| face.get("surface"))
+            .ok_or("the axis face surface is missing")?;
+        if text(surface, "type")? != "CYLINDER" {
+            return Err("an axis from a face needs a cylindrical face".into());
+        }
+        Ok(Axis {
+            origin: vector(
+                surface.get("origin").ok_or("axis origin is missing")?,
+                1000.0,
+            )?,
+            direction: unit(vector(
+                surface.get("axis").ok_or("axis direction is missing")?,
+                1.0,
+            )?)?,
+            line: None,
+        })
+    }
+}
+
 #[cfg(test)]
 impl State {
+    pub(crate) fn testing_faces(faces: Vec<Value>, edges: Vec<Value>) -> Self {
+        let mut state = Self::testing(edges);
+        state.faces = faces
+            .into_iter()
+            .filter_map(|face| Some((face.get("id")?.as_str()?.to_owned(), face)))
+            .collect();
+        state
+    }
+
     pub(crate) fn testing(edges: Vec<Value>) -> Self {
         Self {
             input: InputState {
                 bodies: Vec::new(),
                 samples: Vec::new(),
+                faces: Vec::new(),
             },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),

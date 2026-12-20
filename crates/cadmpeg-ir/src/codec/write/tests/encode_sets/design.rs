@@ -70,6 +70,7 @@ fn sketch(key: &str, owner: &str) -> Sketch {
         owner: id("feature", owner),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SOLVE,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

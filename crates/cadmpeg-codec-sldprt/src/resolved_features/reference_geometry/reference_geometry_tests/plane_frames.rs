@@ -243,6 +243,21 @@ fn a_line_point_plane_reads_its_81_byte_frame() {
     );
 }
 
+#[test]
+fn a_line_parallel_plane_reads_its_81_byte_frame_where_no_fixed_frame_is_marked() {
+    let class = "moConstraintCoincLineParallelPlaneRefplaneData_c";
+    let frame = minimal_frame([0.0, 0.0, 0.0246], [0.0, 0.0, 1.0], [-0.0, -0.0, -0.0246]);
+    let (payload, root) = class_payload(class, &frame);
+    assert_eq!(
+        constraint_reference_plane_frame(&payload, root, class),
+        Some((
+            Point3::new(0.0, 0.0, 24.6),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ))
+    );
+}
+
 /// A matrix frame at origin `(x, 0, 0)` m whose rows are `rows`.
 fn matrix_rows(x: f64, normal: [f64; 3], rows: [[f64; 3]; 3]) -> [u8; matrix_plane::LEN] {
     let mut frame = [0; matrix_plane::LEN];

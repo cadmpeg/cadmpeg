@@ -2639,7 +2639,7 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         .iter()
         .map(|occurrence| occurrence.occurrence_id)
         .collect::<HashSet<_>>();
-    let mut actual_counts = HashMap::<u32, u64>::new();
+    let actual_counts = joined_occurrence_counts(data);
     let assembly_document = is_assembly_document(ir);
     for occurrence in data
         .ufrx
@@ -2651,9 +2651,6 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
             occurrence,
             data.ufrx.external_references(),
         );
-        if let Some(reference) = reference {
-            *actual_counts.entry(reference.reference_id).or_default() += 1;
-        }
         if reference.is_none()
             || (assembly_document && !assembly_ids.contains(&occurrence.occurrence_id))
         {
@@ -2666,11 +2663,12 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         }
     }
     for reference in data.ufrx.external_references() {
-        if actual_counts
+        let joined = actual_counts
             .get(&reference.reference_id)
             .copied()
-            .unwrap_or_default()
-            != u64::from(reference.occurrence_count)
+            .unwrap_or_default();
+        if checked_declared_count(reference, &actual_counts)
+            .is_some_and(|declared| declared != joined)
         {
             findings.push(finding(
                 Check::NativeLinks,
@@ -2680,6 +2678,40 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
             ));
         }
     }
+}
+
+fn joined_occurrence_counts(data: &NativeData) -> HashMap<u32, u64> {
+    let mut counts = HashMap::new();
+    for occurrence in data
+        .ufrx
+        .occurrences()
+        .iter()
+        .filter(|occurrence| !occurrence.is_document_entry())
+    {
+        if let Some(reference) = crate::native::ufrx::resolve_occurrence_reference(
+            occurrence,
+            data.ufrx.external_references(),
+        ) {
+            *counts.entry(reference.reference_id).or_default() += 1;
+        }
+    }
+    counts
+}
+
+/// External-reference state bit `0x2000`. Its role is unknown. A reference that sets it and that
+/// no occurrence joins can keep a nonzero occurrence count.
+const UNJOINED_COUNT_STATE: u16 = 0x2000;
+
+/// The declared count that the joined occurrences must match. A reference with state bit
+/// `0x2000` that no occurrence joins keeps a declared count without an occurrence record and is
+/// exempt.
+fn checked_declared_count(
+    reference: &ExternalReferenceRecord,
+    joined: &HashMap<u32, u64>,
+) -> Option<u64> {
+    let unjoined = !joined.contains_key(&reference.reference_id);
+    let exempt = reference.state[0] & UNJOINED_COUNT_STATE != 0;
+    (!(unjoined && exempt)).then_some(u64::from(reference.occurrence_count))
 }
 
 fn validate_assembly(
@@ -2729,11 +2761,12 @@ fn validate_assembly(
         }
     }
     if is_assembly_document(ir) && !data.ufrx.external_references().is_empty() {
+        let actual_counts = joined_occurrence_counts(data);
         let declared = data
             .ufrx
             .external_references()
             .iter()
-            .map(|reference| u64::from(reference.occurrence_count))
+            .filter_map(|reference| checked_declared_count(reference, &actual_counts))
             .sum::<u64>();
         if declared != cadmpeg_core::decode::u64_from_index(data.assembly_occurrences.len()) {
             findings.push(finding(

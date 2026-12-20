@@ -913,6 +913,17 @@ pub(crate) enum SldprtLossCode {
     /// Operands that a feature's record states and the operation leaves
     /// unstated.
     DesignOperandUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternSeedsUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternAxisUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternCountUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternAngleUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternSpacingNative,
+
     /// An extrusion has no resolved profile sketch or region selection.
     DesignExtrudeProfileUnresolved,
     /// Operands that a feature picks by a native name alone.
@@ -973,6 +984,10 @@ pub(crate) enum SldprtLossCode {
     /// Circular patterns whose stored copies contradict the axis that their
     /// objects state: the axis keeps its reference and no value.
     DesignPatternAxisContradicted,
+    /// Circular patterns whose stored copies contradict the axis that their
+    /// objects state and place a parallel axis: the axis runs through the
+    /// centre about which the copies stand.
+    DesignPatternAxisFromCopies,
     /// Planar surfaces whose interval stores no edge selection: their two
     /// defining component paths supply the boundary, which no stored result
     /// tests.
@@ -1465,6 +1480,12 @@ impl SldprtLossCode {
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
+            Self::DesignPatternSeedsUnread => "design.pattern-seeds-unread",
+            Self::DesignPatternAxisUnread => "design.pattern-axis-unread",
+            Self::DesignPatternCountUnread => "design.pattern-count-unread",
+            Self::DesignPatternAngleUnread => "design.pattern-angle-unread",
+            Self::DesignPatternSpacingNative => "design.pattern-spacing-native",
+
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
@@ -1480,6 +1501,7 @@ impl SldprtLossCode {
             Self::DesignPatternSeedsPartlyNamed => "design.pattern-seeds-partly-named",
             Self::DesignPatternSeedsFromCopyFaces => "design.pattern-seeds-from-copy-faces",
             Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
+            Self::DesignPatternAxisFromCopies => "design.pattern-axis-from-copies",
             Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1812,6 +1834,11 @@ impl SldprtLossCode {
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
+            | Self::DesignPatternSeedsUnread
+            | Self::DesignPatternAxisUnread
+            | Self::DesignPatternCountUnread
+            | Self::DesignPatternAngleUnread
+            | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignFilletRadiusFromRemaining
@@ -1827,6 +1854,7 @@ impl SldprtLossCode {
             | Self::DesignPatternSeedsPartlyNamed
             | Self::DesignPatternSeedsFromCopyFaces
             | Self::DesignPatternAxisContradicted
+            | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
@@ -2019,6 +2047,11 @@ impl SldprtLossCode {
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
+            | Self::DesignPatternSeedsUnread
+            | Self::DesignPatternAxisUnread
+            | Self::DesignPatternCountUnread
+            | Self::DesignPatternAngleUnread
+            | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignFilletRadiusFromRemaining
@@ -2034,6 +2067,7 @@ impl SldprtLossCode {
             | Self::DesignPatternSeedsPartlyNamed
             | Self::DesignPatternSeedsFromCopyFaces
             | Self::DesignPatternAxisContradicted
+            | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
@@ -2734,6 +2768,11 @@ mod tests {
                 "design.extrude-reversal-travel-differs",
                 "design.extrude-termination-unread",
                 "design.operand-unread",
+                "design.pattern-seeds-unread",
+                "design.pattern-axis-unread",
+                "design.pattern-count-unread",
+                "design.pattern-angle-unread",
+                "design.pattern-spacing-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.fillet-radius-from-remaining",
@@ -2749,6 +2788,7 @@ mod tests {
                 "design.pattern-seeds-partly-named",
                 "design.pattern-seeds-from-copy-faces",
                 "design.pattern-axis-contradicted",
+                "design.pattern-axis-from-copies",
                 "design.planar-boundary-defining-paths",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",

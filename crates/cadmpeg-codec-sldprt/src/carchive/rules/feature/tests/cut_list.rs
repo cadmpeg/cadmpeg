@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::carchive::rules::feature::{
-    at_cut_list_tail, cut_item_lead, cut_item_properties, cut_list_sort_head,
+    at_cut_list_tail, cut_item_lead, cut_item_lead_words, cut_item_properties, cut_list_sort_head,
     cut_list_tail_of_count, cutlistsort, solidfolder, CutItemLead,
 };
 
@@ -76,6 +76,28 @@ fn a_cut_list_item_lead_holds_a_count_identifiers_three_words_and_u32_one() {
             );
         }
     }
+}
+
+fn lead_words(bytes: &[u8]) -> bool {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    cut_item_lead_words(&reader, bytes.len())
+}
+
+#[test]
+fn a_cut_list_item_lead_of_small_u32_words_holds_no_object() {
+    // The bytes `00 81` stand at odd offsets in these words, where they hold no class tag.
+    assert!(lead_words(&item_lead(
+        0,
+        &[1, 0x181, 0x385, 0x181, 0x38],
+        0
+    )));
+    assert!(lead_words(&item_lead(0, &[u32::MAX, 0, 0], 0)));
+    assert!(!lead_words(&item_lead(0, &[1, 0x0001_8100], 0)));
+    assert!(!lead_words(&item_lead(0, &[1, 2], 2)));
+    assert!(!lead_words(&[]));
 }
 
 #[test]

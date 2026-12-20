@@ -5,10 +5,12 @@ use crate::report::check::Ruled;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::picks::{self, Class};
-use super::{body, boolean_field, error, BooleanField, Site};
+use super::{body, error, Site};
 use crate::design::construction::FrameAxis;
 use crate::design::container::Container;
-use crate::design::feature::{Driver, Feature, FeatureOperation, OperationFamily};
+use crate::design::feature::{
+    boolean_field, BooleanField, Driver, Feature, FeatureOperation, OperationFamily,
+};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentPattern, ContextEffect, MirrorComponents, Namer, Place, PlaceSet,
     PlacementBase, RigidGroup,

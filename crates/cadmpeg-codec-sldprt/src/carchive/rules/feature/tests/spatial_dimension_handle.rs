@@ -186,6 +186,31 @@ fn another_handle_class_reads_the_operands_as_an_entity_handle_list() {
     assert_eq!(end, bytes.len());
 }
 
+/// A radial handle whose entity handle list ends with the little-endian u16 `end`.
+fn radial_handle_with_list_end(end: u16) -> Vec<u8> {
+    let bytes = spatial_handle(None, false, 18);
+    let mut radial = declaration("moSkDimHandleRadial_c");
+    radial.extend_from_slice(&bytes[declaration("moSkDimHandleValG2_c").len()..]);
+    let at = radial.len() - strings_and_tail().len() - 18;
+    radial[at..at + 2].copy_from_slice(&end.to_le_bytes());
+    radial
+}
+
+#[test]
+fn an_entity_handle_list_can_end_with_u16_two() {
+    let bytes = radial_handle_with_list_end(2);
+    let (result, end) = read_handle(&bytes, 16000);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(end, bytes.len());
+}
+
+#[test]
+fn an_entity_handle_list_ending_with_u16_three_stops() {
+    let bytes = radial_handle_with_list_end(3);
+    let (result, _) = read_handle(&bytes, 16000);
+    assert!(matches!(result, Err(Stop::Bad(_))), "{result:?}");
+}
+
 fn spatial_flag_at(version: Option<u32>) -> usize {
     declaration("moSkDimHandleValG2_c").len() + handle_prefix(version).len() + 2
 }

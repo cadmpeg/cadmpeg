@@ -351,6 +351,11 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         if fl & 1 != 0 && r.eq(r.p, &[0, 0, 0, 0, 0xff, 0xfe, 0xff]) {
             r.skip(4);
             s.push(V::from(r.cstring()?));
+        } else if fl & 1 != 0 && r.byte(r.p)? == 1 && objat(r, r.p + 1) {
+            // The view fields of a flag with bit 0 can end with byte `1`
+            // before the next object.
+            r.skip(1);
+            return Ok(list(s));
         }
     }
     if fl & 0x80 != 0 {

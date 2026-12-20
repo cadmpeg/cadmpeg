@@ -499,7 +499,15 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
                     .unwrap();
             assert!(validation.is_ok(), "{demand:?} {:#?}", validation.findings);
             assert_eq!(ir.geometry, original.geometry);
-            assert_eq!(ir.model, original.model);
+            // A binding that names a stored state needs that state: a decode
+            // that does not deliver the states carries no such binding.
+            let mut expected_model = original.model.clone();
+            if !demand.wants(Product::StoredStates) {
+                expected_model
+                    .appearance_bindings
+                    .retain(|binding| binding.target.state.is_none());
+            }
+            assert_eq!(ir.model, expected_model);
             assert_eq!(joints(ir), joints(original));
             assert_eq!(joint_parameters(ir), joint_parameters(original));
             assert_eq!(

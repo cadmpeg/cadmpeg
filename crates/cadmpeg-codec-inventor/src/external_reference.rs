@@ -2402,6 +2402,50 @@ mod tests {
     }
 
     #[test]
+    fn a_family_member_reference_ends_in_its_row_and_a_u32() {
+        let (bytes, _) = fixture(12);
+        let mut record_tail = Vec::new();
+        for value in [7_u32, 1, 12, 4] {
+            push_u32(&mut record_tail, value);
+        }
+        let at = bytes
+            .windows(record_tail.len())
+            .position(|window| window == record_tail)
+            .expect("the fixture reference identifiers")
+            + record_tail.len();
+        let mut flagged = bytes.clone();
+        flagged[at - 4..at].copy_from_slice(&0x24_u32.to_le_bytes());
+        let mut trailer = Vec::new();
+        push_utf16(&mut trailer, "component-02");
+        push_u32(&mut trailer, 2);
+        flagged.splice(at..at, trailer);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&flagged, &arena, &DecodePolicy::default())
+                .expect("synthetic UFRxDoc fits policy");
+
+        let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+            .expect("the trailer keeps the reference table framed");
+
+        assert_eq!(
+            document.references[0].member,
+            Some(super::InventorFamilyMember {
+                row: "component-02".to_owned(),
+                value: 2,
+            })
+        );
+        assert_eq!(document.references[0].flags, 0x24);
+        assert_eq!(document.occurrences.len(), 1);
+        assert_eq!(document.unparsed_tail.window(), b"tail");
+
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        let plain = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+            .expect("an unflagged reference parses");
+        assert_eq!(plain.references[0].member, None);
+    }
+
+    #[test]
     fn schema_15_header_section_version_15_omits_header_state_1_extension() {
         for (assembly, kind) in [(true, DocumentKind::Assembly), (false, DocumentKind::Part)] {
             let (bytes, invariant_offset) = fixture_with_header_version(15, 15, assembly);
