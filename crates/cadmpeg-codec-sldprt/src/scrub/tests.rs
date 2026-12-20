@@ -80,10 +80,7 @@ fn opaque_reference_and_preview_streams_are_preserved() {
     let (output, report) = scrub(&source).unwrap();
     assert_eq!(output, source);
     assert!(!report.clean);
-    assert!(report
-        .unchecked
-        .iter()
-        .any(|item| item == "Payload"));
+    assert!(report.unchecked.iter().any(|item| item == "Payload"));
 }
 
 #[test]
@@ -101,8 +98,8 @@ fn dictionary_names_are_retained_without_dependency_proof() {
     let mut bytes = snapshot.open(&ctx, stream).unwrap().window().to_vec();
     bytes[header::LEN + descriptor::FMTID..header::LEN + descriptor::SECTION_OFFSET]
         .copy_from_slice(&[
-            0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9,
-            0xae,
+            0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c,
+            0xf9, 0xae,
         ]);
     let base = word(&bytes, header::LEN + descriptor::SECTION_OFFSET).unwrap();
     let entry = base + set_header::LEN + directory::LEN;
