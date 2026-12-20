@@ -19,7 +19,8 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::CadIr;
 
 use crate::design::scope::PmDcParameterTable;
-use crate::design::{PmDcParameter, PmDcUnitDimension, ReadParameter};
+use crate::design::{PmDcUnitDimension, ReadParameter};
+use crate::record_identity::{Located, RecordPayload};
 
 /// States the part's parameters from `admitted`, each read from its
 /// `PmDc` parameter, table, and unit records. Each takes its place in the
@@ -31,9 +32,7 @@ pub(super) fn project(
     admitted: &[ReadParameter],
     records: super::ParameterRecords<'_>,
 ) -> Result<(), CodecError> {
-    let super::ParameterRecords {
-        parameters, tables, ..
-    } = records;
+    let super::ParameterRecords { parameters, tables } = records;
     let Some(part) = ir
         .model
         .product_definitions
@@ -55,7 +54,15 @@ pub(super) fn project(
         .iter()
         .map(|parameter| (parameter.id.clone(), kind_of(parameter.dimension)))
         .collect();
-    let positions = positions(admitted, &raw, tables);
+    let placed_reads = admitted
+        .iter()
+        .map(|parameter| Placed {
+            id: &parameter.id,
+            native_ref: &parameter.native_ref,
+            owner: parameter.owner.as_ref(),
+        })
+        .collect::<Vec<_>>();
+    let places = positions(&placed_reads, &raw, tables);
     for parameter in admitted {
         ctx.charge_entities(1, "project Inventor v11 parameter")?;
         let (kind, value) = (
@@ -69,7 +76,7 @@ pub(super) fn project(
             id: parameter.id.clone(),
             scope: part.id.clone(),
             owner: parameter.owner.clone().map(ParameterOwner::Feature),
-            position: positions.get(&parameter.id).copied(),
+            position: places.get(&parameter.id).copied(),
             name: NonBlankString::new(parameter.name.clone()),
             kind: Some(kind),
             unit,
@@ -96,12 +103,19 @@ fn kind_of(dimension: PmDcUnitDimension) -> ValueKind {
     })
 }
 
+/// A read parameter's identity for its place in a parameter table.
+struct Placed<'a> {
+    id: &'a ParameterId,
+    native_ref: &'a str,
+    owner: Option<&'a FeatureId>,
+}
+
 /// The place of each of `reads` in the member list of the one table of
 /// `tables` that names its record, where the parameters of its owner come
 /// from one table.
-fn positions<'a>(
-    reads: &'a [ReadParameter],
-    raw: &HashMap<String, Option<&PmDcParameter>>,
+fn positions<'a, T: RecordPayload>(
+    reads: &[Placed<'a>],
+    raw: &HashMap<String, Option<&Located<T>>>,
     tables: &[PmDcParameterTable],
 ) -> BTreeMap<&'a ParameterId, u32> {
     let members = unique_index(tables.iter().enumerate().flat_map(|(table, record)| {
@@ -115,7 +129,7 @@ fn positions<'a>(
     let placed = reads
         .iter()
         .filter_map(|parameter| {
-            let record = (*raw.get(&parameter.native_ref)?)?;
+            let record = (*raw.get(parameter.native_ref)?)?;
             let key = (
                 record.identity.segment_token.as_str(),
                 record.identity.record_ordinal,
@@ -125,15 +139,12 @@ fn positions<'a>(
         .collect::<Vec<_>>();
     let mut sources = BTreeMap::<Option<&FeatureId>, BTreeSet<usize>>::new();
     for (parameter, (table, _)) in &placed {
-        sources
-            .entry(parameter.owner.as_ref())
-            .or_default()
-            .insert(*table);
+        sources.entry(parameter.owner).or_default().insert(*table);
     }
     placed
         .into_iter()
-        .filter(|(parameter, _)| sources[&parameter.owner.as_ref()].len() == 1)
-        .map(|(parameter, (_, place))| (&parameter.id, place))
+        .filter(|(parameter, _)| sources[&parameter.owner].len() == 1)
+        .map(|(parameter, (_, place))| (parameter.id, place))
         .collect()
 }
 

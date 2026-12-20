@@ -140,7 +140,7 @@ fn nx_circular_cone_offsets_resolve_across_equivalent_axis_origins() {
 
     let mut lateral = offset.clone();
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) = &mut lateral else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let origin = cone_surface.origin();
     let axis = cone_surface.frame().axis().as_raw();
@@ -165,7 +165,7 @@ fn nx_circular_cone_offsets_resolve_across_equivalent_axis_origins() {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) =
         &mut shifted_parameterization
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let origin = cone_surface.origin();
     let axis = cone_surface.frame().axis().as_raw();
@@ -188,7 +188,7 @@ fn nx_circular_cone_offsets_resolve_across_equivalent_axis_origins() {
 
     let mut elliptical = offset;
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) = &mut elliptical else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let origin = cone_surface.origin();
     let axis = cone_surface.frame().axis().as_raw();

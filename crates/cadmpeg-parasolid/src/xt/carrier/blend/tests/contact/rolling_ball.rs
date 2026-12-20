@@ -340,7 +340,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
             .unwrap()
             .edit_definition(|definition| {
                 let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
-                    unreachable!()
+                    panic!("unexpected branch")
                 };
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
@@ -543,11 +543,11 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
         let ProceduralCurveDefinition::Intersection { context, .. } =
             ir.geometry.procedural_curves.last().unwrap().definition()
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let PcurveGeometry::Nurbs { nurbs } = &context.sides()[1].pcurve.as_ref().unwrap().geometry
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         // The section arc turns from the contact on `second` against the +z
         // spine, so the contact on `first` is the `s = 1` rail.

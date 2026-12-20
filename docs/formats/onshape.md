@@ -147,7 +147,10 @@ The result Map has `schemaVersion` equal to 1, `entityIds`, `entities`,
 `featureCreations` maps feature identities to final entity identities from the
 created-by query. A snapshot without `featureCreations` uses the earlier table
 name `createdBy` for the same map. `variables` maps variable names to values. `sketchPlanes`
-maps feature identities to owner sketch planes, with origin, normal and x axis.
+maps feature identities to owner sketch planes, with origin, normal and x axis
+in metres. A row that carries `sketchMatrix` instead states the plane as the
+sketch attachment matrix of the legacy sketches response, and reads by the same
+rule.
 The snapshot describes final topology. The rollback index continues to identify
 captured input states for consumed selections. The reader uses snapshot topology
 when the input rollback response is absent, created-by identities for producer
@@ -1417,8 +1420,21 @@ and no other sketch curve has an end point inside the closed boundary. The
 reader records `sketch.region-boundary-inferred`. A walk through an arc,
 through a listed line, or into a dead end leaves the boundary open.
 
-A query string that is a script outside the stated query forms, such as a
-face of an earlier body, refuses with its own reason.
+A solid extrude can select planar faces of an earlier body. `makeQuery`
+scripts with `CAP_FACE`, `SWEPT_FACE`, or `SPLIT` select the stored
+`deterministicIds` in the rollback state before the extrude. Each face pick
+keeps the rollback producer as its dependency. The positive direction is the
+oriented face normal, not the sketch normal. `oppositeDirection` reverses it.
+The decoder assumes that face-level `orientation: true` keeps the surface
+normal and `false` reverses it. It records `extrude.face-orientation-assumed`;
+the sign relation remains open in ONSHAPE-040. The native face profile keeps
+this orientation under rebuild. Missing ids, non-planar faces, and faces
+outside one plane refuse with `extrude.body-face-unsupported`. A face without
+its stored face orientation also refuses. `UP_TO_NEXT` from a body face still refuses.
+When `hasExtrudeDirection` is true, the direction stays unresolved and the
+reader records a parameter loss. Thin extrudes use `wallShape`; an empty
+inactive `entities` query list does not select a body-face profile.
+Other scripts outside the stated query forms refuse with their own reason.
 
 Source loops can tie: more than two non-construction curves end at one
 vertex, as where rectangles share a corner and overlap along a line. The
@@ -1465,3 +1481,43 @@ feature in the history.
 A `booleanScope` whose `queries` value is not a list stays native and charges
 `onshape/history.scope-malformed`. The reader does not select a default body
 scope for it.
+
+### Part Studio rollback evaluations
+
+For each captured rollback index before a decoded feature, the reader adds a
+`design.evaluations` state after the last earlier feature that can change the
+state, or at the timeline start when no such feature precedes it. A rollback
+index whose position an earlier index already gave, or whose position is a
+current state of the Part Studio, adds no state. A rollback response stores
+each state in full. The first state has an empty base. Each later state has the
+state before it as its base, as `docs/cadir-v11.md` states for a format that
+stores each state in full. Onshape gives each body, face, edge, and vertex a
+persistent id, and a record keeps that id in every state. A record whose id and
+content the base holds is shared and not stored again. The delta stores each
+new or changed record, lists each record of the base that the state does not
+hold in `removed`, and sets the owner of each new body. An empty response gives
+a stored state that holds no bodies. Evaluation ids use the Part Studio path and
+rollback index.
+
+Body records use a general region and shell to retain face and edge ownership.
+Each stored vertex keeps its point in millimetres, and an edge keeps the end
+vertices that its record lists. An edge on an open carrier that lists no end
+vertices is left out of the state. Face boundaries are partial. The reader reports
+`onshape/history.evaluation-boundary-partial` once per decode, with the subject
+`Part Studio rollback states`, when a state holds a body. Plane and
+cylinder surfaces and line and circle curves retain their analytic carriers in
+millimetres. Three readings are assumed. Each one charges its loss once per
+decode, with the subject `Part Studio rollback states`, when a state uses it:
+
+- A face takes the reversed sense where its `orientation` is `false`, and the
+  forward sense otherwise. The relation of `orientation` to the surface normal
+  is open in ONSHAPE-040. Loss: `onshape/history.evaluation-face-sense-assumed`.
+- A plane stores no in-plane axis, and a cylinder or circle stores no reference
+  direction. The reader takes the axis crossed with the x axis, or with the y
+  axis where the absolute x component of the axis is 0.9 or more. Loss:
+  `onshape/history.evaluation-reference-direction-assumed`.
+- A cylinder takes its stored `axis` as the cylinder axis, as a sampled
+  cylinder does. Loss: `onshape/history.evaluation-cylinder-axis-assumed`.
+
+An unreadable state reports
+`onshape/history.evaluation-unresolved`. The existing response row limits apply.

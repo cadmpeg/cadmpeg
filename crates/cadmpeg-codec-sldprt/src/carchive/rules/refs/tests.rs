@@ -281,3 +281,30 @@ fn an_edge_reference_reads_no_guid_after_its_trailer() {
     assert_eq!(value.get("guid"), &V::None);
     assert_eq!(end, bytes.len() - AFTER.len() - tail.len());
 }
+
+/// `zeros` zero bytes, version 7000, four zero bytes and a byte that ends the trailer's run.
+fn trailer(zeros: usize) -> Vec<u8> {
+    let mut bytes = vec![0; zeros];
+    bytes.extend_from_slice(&7000_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0, 0, 0, 9]);
+    bytes
+}
+
+fn lead_of(bytes: &[u8]) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(18000));
+    super::trailer_lead(&reader)
+}
+
+#[test]
+fn a_reference_trailer_can_write_two_or_four_zero_bytes_before_its_version() {
+    assert_eq!(lead_of(&trailer(8)), Some(8));
+    assert_eq!(lead_of(&trailer(2)), Some(2));
+    assert_eq!(lead_of(&trailer(4)), Some(4));
+    assert_eq!(lead_of(&trailer(1)), None);
+    let mut bytes = trailer(2);
+    bytes[6] = 1;
+    assert_eq!(lead_of(&bytes), None);
+}

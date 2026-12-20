@@ -3,8 +3,10 @@
 
 use super::laws::LawFormula;
 use super::lofts::{ClassicLoftProfileData, LoftSection, LoftSubdata};
+use super::revision_forms::{RevisionCacheForm, RevisionSurfaceParameterization};
 use crate::ids::CurveId;
 use crate::math::{Point3, Vector3};
+use crate::scalar::FiniteReal;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -121,6 +123,114 @@ pub struct SkinSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     pub discontinuities: [Vec<R>; 6],
     /// Native discontinuity tail flag.
     pub discontinuity_flag: bool,
+}
+
+cadmpeg_core::named_optional_field!(deserialize_asm_extension, i64, "asm_extension");
+cadmpeg_core::named_optional_field!(deserialize_member_vector, Vector3, "vector");
+cadmpeg_core::named_optional_field!(deserialize_path, CurveId, "path");
+
+/// One profile member of a revision-integer `skin_spl_sur` section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RevisionSkinMember {
+    /// Native member type integer.
+    pub type_code: i64,
+    /// Profile curve.
+    pub curve: CurveId,
+    /// Radian interval of an elliptical profile when both values are present.
+    /// Parameter 0 is the major-axis end. The positive sense is the cross
+    /// product of the ellipse normal and the major axis. The interval is not
+    /// the parameter of the member NURBS curve.
+    pub endpoints: [Option<f64>; 2],
+    /// Boolean serialized after the null pcurve sentinel.
+    pub first_flag: bool,
+    /// ASM integer, present only when the stream save format carries it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_asm_extension"
+    )]
+    pub asm_extension: Option<i64>,
+    /// Revision constraint subdata.
+    pub subdata: LoftSubdata,
+    /// Optional vector selected by a boolean. Retained as stored. Not an
+    /// input of the ruled blend.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_member_vector"
+    )]
+    pub vector: Option<Vector3>,
+}
+
+/// One section of a revision-integer `skin_spl_sur` record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RevisionSkinEntry {
+    /// Five raw doubles at the start of the section. Retained as stored.
+    /// Not arc endpoints and not inputs of the ruled blend.
+    pub scalars: [f64; 5],
+    /// Profile members, in stream order.
+    pub members: Vec<RevisionSkinMember>,
+    /// Path curve, absent for `null_curve`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path"
+    )]
+    pub path: Option<CurveId>,
+    /// Optional endpoints of `path`. Both absent when the path is null.
+    pub path_endpoints: [Option<f64>; 2],
+    /// Auxiliary curves after the path.
+    pub auxiliaries: Vec<CurveId>,
+    /// Integer serialized after the auxiliary curves.
+    pub flag: i64,
+    /// Vector serialized after the flag. Retained as stored. Not a length and
+    /// not an input of the ruled blend.
+    pub vector: Vector3,
+    /// Double serialized after the vector. Retained as stored. Not a length
+    /// and not an input of the ruled blend.
+    pub scalar: f64,
+}
+
+/// Revision-integer `skin_spl_sur` construction.
+///
+/// When a member curve is an ellipse and both endpoints are present, the
+/// endpoints are that ellipse's radian interval: parameter 0 is the major-axis
+/// end, and the positive sense is the cross product of the ellipse normal and
+/// the major axis. The interval selects an arc of the ellipse. It is not the
+/// parameter of the member NURBS curve. Two such arcs, in section order, are
+/// the ruled blend of those arcs. At blend parameter `v` in `[0, 1]`, the
+/// point is `(1-v)` times the point at the same fraction of the first arc
+/// plus `v` times the point at that fraction of the second arc. The solved
+/// NURBS cache approximates that blend within the cache fit tolerance. The
+/// face carrier is the cache.
+///
+/// The three booleans are not the pre-revision surface enums. The five
+/// section doubles, the section vector, the section double, and the optional
+/// member vector are retained as stored. They are not lengths, not the arc
+/// endpoints, and not inputs of the blend.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RevisionSkinConstruction {
+    /// Serializer revision integer.
+    pub revision: i64,
+    /// Three booleans following the revision integer.
+    pub flags: [bool; 3],
+    /// Sections, in stream order.
+    pub entries: Vec<RevisionSkinEntry>,
+    /// Integer serialized after the sections.
+    pub closing: i64,
+    /// Shared revision-gated surface tail, solved-cache form.
+    #[cfg_attr(feature = "schema", schemars(with = "RevisionCacheForm"))]
+    pub cache: RevisionCacheForm<RevisionSurfaceParameterization<FiniteReal>>,
+    /// Six discontinuity arrays from the shared tail.
+    pub discontinuities: [Vec<f64>; 6],
+    /// Boolean terminating the shared tail.
+    pub tail_flag: bool,
 }
 
 /// Complete native `net_spl_sur` construction graph.

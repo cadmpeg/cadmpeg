@@ -13,10 +13,9 @@ use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_asm::sab;
 use cadmpeg_asm::{acis_header, asm_header};
 
-use crate::layout::kernel_carrier_footer_schema_29 as carrier_footer_schema_29;
+use crate::layout::kernel_carrier_footer_class_offsets as carrier_footer_class_offsets;
 use crate::layout::kernel_carrier_header as carrier_header;
-use crate::layout::kernel_carrier_header_schema_29 as carrier_header_schema_29;
-use crate::layout::profile_carrier_header_class_offsets as profile_header;
+use crate::layout::kernel_carrier_header_class_offsets as class_offset_header;
 use crate::records::RseRecordFrame;
 use crate::rse::{
     DocumentKind, RecordFrameState, SegmentBulkState, SegmentDescriptor, SegmentKind,
@@ -58,7 +57,7 @@ pub(crate) struct ActiveCarrier<'a> {
     pub(crate) bytes: View<'a>,
     pub(crate) header: Result<Box<BinaryHeader>, String>,
     pub(crate) selected_key: u32,
-    /// The footer's Boolean byte; the schema-29 footer stores none.
+    /// The footer's Boolean byte; the class-offset head's footer stores none.
     pub(crate) enabled: Option<bool>,
     pub(crate) delta_state: i32,
     pub(crate) history_reference: u32,
@@ -165,7 +164,7 @@ pub(crate) fn decode_kernel_carrier(
         error,
     })?;
     if carrier.segment_version_major == 13
-        && carrier.schema == 29
+        && carrier.schema == 30
         && header.metadata.save_format_major() == Some(214)
     {
         brep.split_disconnected_sheet_shells(cadmpeg_asm::asm_format!("inventor"));
@@ -273,6 +272,68 @@ fn frame_kernel_records(
     })
 }
 
+/// Selects the kernel carrier of an assembly document's `AmBRep` segment.
+///
+/// The `AmBRep` segment carries the record layout of a part's `PmBRep`
+/// segment, so the carrier record parses with the same envelope. The caller
+/// reads the changed solids the segment's body descriptors name; a segment
+/// without a single framed carrier record selects nothing.
+pub(crate) fn select_assembly_carrier<'a>(
+    segments: &[SegmentDescriptor<'a>],
+) -> ActiveCarrierState<'a> {
+    let is_brep = |segment: &&SegmentDescriptor<'a>| matches!(segment.kind, SegmentKind::AmBRep);
+    let brep_count = segments.iter().filter(is_brep).count();
+    let Some(segment) = segments.iter().rfind(is_brep).filter(|_| brep_count == 1) else {
+        return ActiveCarrierState::Unavailable(format!(
+            "assembly document has {brep_count} AmBRep segments; expected one"
+        ));
+    };
+    let SegmentBulkState::Framed(bulk) = &segment.bulk else {
+        return ActiveCarrierState::Unavailable("AmBRep bulk stream is unavailable".to_owned());
+    };
+    let table = match &bulk.records {
+        RecordFrameState::Framed(table) => table,
+        RecordFrameState::Unavailable(_) => {
+            return ActiveCarrierState::Unavailable(
+                "AmBRep record table is unavailable".to_owned(),
+            );
+        }
+    };
+    let is_carrier = |record: &&RseRecordFrame<'a>| record.type_id == KERNEL_RECORD_TYPE_ID;
+    let carrier_count = table.records.iter().filter(is_carrier).count();
+    let Some(record) = table
+        .records
+        .iter()
+        .rfind(is_carrier)
+        .filter(|_| carrier_count == 1)
+    else {
+        return ActiveCarrierState::Unavailable(format!(
+            "AmBRep contains {carrier_count} typed kernel-carrier records; expected one"
+        ));
+    };
+    let Some(version) = segment.registry.map(|join| join.version_major) else {
+        return ActiveCarrierState::Unavailable(
+            "AmBRep segment version is unavailable from the registry".to_owned(),
+        );
+    };
+    match parse_carrier(
+        record.payload,
+        segment.pair.token.key(),
+        record.ordinal,
+        record.payload_offset,
+        version,
+    ) {
+        Ok(carrier) => ActiveCarrierState::Selected(carrier),
+        Err(error) => ActiveCarrierState::Unreadable {
+            segment_token: segment.pair.token.key().clone(),
+            record_ordinal: record.ordinal,
+            payload_offset: record.payload_offset,
+            payload: record.payload,
+            detail: error.to_string(),
+        },
+    }
+}
+
 pub(crate) fn select_active_carrier<'a>(
     segments: &[SegmentDescriptor<'a>],
     document_kind: &DocumentKind,
@@ -346,25 +407,6 @@ pub(crate) fn parse_carrier<'a>(
         record_ordinal,
         record_payload_offset,
         segment_version_major,
-        false,
-    )
-}
-
-/// Read a profile carrier with its segment's stored header and footer.
-pub(crate) fn parse_profile_carrier<'a>(
-    payload: View<'a>,
-    segment_token: &cadmpeg_ir::ids::IdentityKey,
-    record_ordinal: u32,
-    record_payload_offset: u64,
-    segment_version_major: u8,
-) -> Result<ActiveCarrier<'a>, CodecError> {
-    parse_carrier_layout(
-        payload,
-        segment_token,
-        record_ordinal,
-        record_payload_offset,
-        segment_version_major,
-        matches!(segment_version_major, 10 | 13),
     )
 }
 
@@ -374,7 +416,6 @@ fn parse_carrier_layout<'a>(
     record_ordinal: u32,
     record_payload_offset: u64,
     segment_version_major: u8,
-    class_offsets: bool,
 ) -> Result<ActiveCarrier<'a>, CodecError> {
     let bytes = payload.window();
     if bytes.len() < carrier_header::LEN {
@@ -382,50 +423,59 @@ fn parse_carrier_layout<'a>(
             "truncated Inventor kernel-carrier record".into(),
         ));
     }
+    // The segment major versions whose records store class-offset words store
+    // the same words in the carrier head: the head is the plain head with one
+    // word inserted before `header_value` and one before `schema`, so the
+    // kernel bytes start at offset 22 and the footer states the kernel end.
+    let class_offsets = crate::pmdc::class_offsets::stores_class_offsets(segment_version_major);
     let (state_offset, kind_offset, value_offset, schema_offset, layout) = if class_offsets {
         if read_u32(
             bytes,
-            profile_header::FIRST_CLASS_OFFSET,
+            class_offset_header::FIRST_CLASS_OFFSET,
             "carrier first class offset",
         )? != 6
             || read_u32(
                 bytes,
-                profile_header::SECOND_CLASS_OFFSET,
+                class_offset_header::SECOND_CLASS_OFFSET,
                 "carrier second class offset",
             )? != 14
         {
             return Err(CodecError::malformed(
-                "Inventor profile carrier class offset is invalid",
+                "Inventor kernel-carrier class offset is invalid",
             ));
         }
         (
-            profile_header::HEADER_STATE,
-            profile_header::HEADER_KIND,
-            profile_header::HEADER_VALUE,
-            profile_header::SCHEMA,
+            class_offset_header::HEADER_STATE,
+            class_offset_header::HEADER_KIND,
+            class_offset_header::HEADER_VALUE,
+            class_offset_header::SCHEMA,
             CarrierLayout {
-                header_len: profile_header::LEN,
-                footer_len: carrier_footer_schema_29::LEN,
+                header_len: class_offset_header::LEN,
+                footer_len: carrier_footer_class_offsets::LEN,
                 footer_states_kernel_end: true,
             },
         )
     } else {
-        let schema = read_u32(bytes, carrier_header::SCHEMA, "carrier schema")?;
         (
             carrier_header::HEADER_STATE,
             carrier_header::HEADER_KIND,
             carrier_header::HEADER_VALUE,
             carrier_header::SCHEMA,
-            CarrierLayout::of(schema, segment_version_major),
+            CarrierLayout::of(segment_version_major),
         )
     };
     let header_state = read_u32(bytes, state_offset, "carrier header state")?;
     let header_kind = read_u16(bytes, kind_offset, "carrier header kind")?;
     let header_value = read_u32(bytes, value_offset, "carrier header value")?;
     let schema = read_u32(bytes, schema_offset, "carrier schema")?;
-    if class_offsets && !matches!((segment_version_major, schema), (10, 17) | (13, 30)) {
+    if class_offsets
+        && !matches!(
+            (segment_version_major, schema),
+            (10, 17) | (11, 20) | (12, 24) | (13, 30)
+        )
+    {
         return Err(CodecError::malformed(
-            "Inventor profile carrier schema is unsupported",
+            "Inventor kernel-carrier schema is unsupported",
         ));
     }
     if bytes.len() < layout.header_len + layout.footer_len {
@@ -462,7 +512,7 @@ fn parse_carrier_layout<'a>(
     };
     let header = parse_kernel_header(family, carrier.window()).map(Box::new);
     let footer = if layout.footer_states_kernel_end {
-        parse_schema_29_footer(bytes, carrier_end)?
+        parse_class_offset_footer(bytes, carrier_end)?
     } else {
         parse_flagged_footer(bytes, carrier_end, segment_version_major)?
     };
@@ -489,14 +539,10 @@ fn parse_carrier_layout<'a>(
     })
 }
 
-/// The carrier schema whose record uses the 22-byte header and the 16-byte
-/// footer that states the kernel end.
-const SCHEMA_29_CARRIER: u32 = 29;
-
-/// Whether the carrier footer of `schema` stores the Boolean `enabled` byte.
-/// The schema-29 footer stores none.
-pub(crate) const fn footer_stores_enabled(schema: u32) -> bool {
-    schema != SCHEMA_29_CARRIER
+/// Whether the carrier footer of a segment major version stores the Boolean
+/// `enabled` byte. The class-offset head's footer stores none.
+pub(crate) const fn footer_stores_enabled(segment_version_major: u8) -> bool {
+    !crate::pmdc::class_offsets::stores_class_offsets(segment_version_major)
 }
 
 /// Header and footer widths of one kernel-carrier record.
@@ -507,22 +553,16 @@ struct CarrierLayout {
 }
 
 impl CarrierLayout {
-    fn of(schema: u32, segment_version_major: u8) -> Self {
-        if schema == SCHEMA_29_CARRIER {
-            Self {
-                header_len: carrier_header_schema_29::LEN,
-                footer_len: carrier_footer_schema_29::LEN,
-                footer_states_kernel_end: true,
-            }
-        } else {
-            Self {
-                header_len: carrier_header::LEN,
-                footer_len: match segment_version_major {
-                    0..=22 => 17,
-                    23..=u8::MAX => 18,
-                },
-                footer_states_kernel_end: false,
-            }
+    /// The plain head's layout: the kernel bytes start at offset 14 and the
+    /// flagged footer follows them.
+    fn of(segment_version_major: u8) -> Self {
+        Self {
+            header_len: carrier_header::LEN,
+            footer_len: match segment_version_major {
+                0..=22 => 17,
+                23..=u8::MAX => 18,
+            },
+            footer_states_kernel_end: false,
         }
     }
 }
@@ -580,12 +620,15 @@ fn parse_flagged_footer(
     })
 }
 
-/// The schema-29 footer: the payload offset of the footer, the selected key,
-/// the delta state, and the history reference.
-fn parse_schema_29_footer(bytes: &[u8], carrier_end: usize) -> Result<CarrierFooter, CodecError> {
+/// The class-offset head's footer: the payload offset of the footer, the
+/// selected key, the delta state, and the history reference.
+fn parse_class_offset_footer(
+    bytes: &[u8],
+    carrier_end: usize,
+) -> Result<CarrierFooter, CodecError> {
     let kernel_end = read_u32(
         bytes,
-        carrier_end + carrier_footer_schema_29::KERNEL_END,
+        carrier_end + carrier_footer_class_offsets::KERNEL_END,
         "carrier kernel end",
     )?;
     if usize::try_from(kernel_end).ok() != Some(carrier_end) {
@@ -596,18 +639,18 @@ fn parse_schema_29_footer(bytes: &[u8], carrier_end: usize) -> Result<CarrierFoo
     Ok(CarrierFooter {
         selected_key: read_u32(
             bytes,
-            carrier_end + carrier_footer_schema_29::SELECTED_KEY,
+            carrier_end + carrier_footer_class_offsets::SELECTED_KEY,
             "carrier selected key",
         )?,
         enabled: None,
         delta_state: read_i32(
             bytes,
-            carrier_end + carrier_footer_schema_29::DELTA_STATE,
+            carrier_end + carrier_footer_class_offsets::DELTA_STATE,
             "carrier delta state",
         )?,
         history_reference: read_u32(
             bytes,
-            carrier_end + carrier_footer_schema_29::HISTORY_REFERENCE,
+            carrier_end + carrier_footer_class_offsets::HISTORY_REFERENCE,
             "carrier history reference",
         )?,
     })
@@ -839,76 +882,75 @@ mod tests {
     }
 
     #[test]
-    fn schema_29_carrier_reads_the_wide_header_and_the_kernel_end_footer() {
+    fn class_offset_carrier_reads_the_wide_header_and_the_kernel_end_footer() {
         let kernel = acis_sphere_kernel_stream(21_800);
-        let bytes = schema_29_carrier_fixture(&kernel, None);
-        let arena = DecodeArena::new();
-        let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic carrier fits policy");
-        let carrier = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 13)
-            .expect("schema 29 carrier parses");
-        assert_eq!(carrier.schema, 29);
-        assert_eq!(carrier.family, KernelFamily::Acis);
-        assert_eq!(carrier.bytes.window(), kernel.as_slice());
-        assert_eq!(carrier.carrier_offset, 122);
-        assert_eq!(carrier.selected_key, 0x8000_000b);
-        assert_eq!(carrier.enabled, None);
-        assert_eq!(carrier.delta_state, 22);
-        assert_eq!(carrier.history_reference, 0x8000_000c);
-        let decoded = decode_test_carrier(&ctx, &carrier).expect("ACIS carrier decodes");
-        assert_eq!(decoded.brep.bodies.len(), 1);
-        assert_eq!(decoded.brep.faces.len(), 1);
+        for (major, schema) in [(10, 17_u32), (11, 20), (12, 24), (13, 30)] {
+            let bytes = class_offset_carrier_fixture(&kernel, schema, None);
+            let arena = DecodeArena::new();
+            let (ctx, view) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic carrier fits policy");
+            let carrier = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, major)
+                .expect("class-offset carrier parses");
+            assert_eq!(carrier.schema, schema);
+            assert_eq!(carrier.header_value, 3);
+            assert_eq!(carrier.family, KernelFamily::Acis);
+            assert_eq!(carrier.bytes.window(), kernel.as_slice());
+            assert_eq!(carrier.carrier_offset, 122);
+            assert_eq!(carrier.selected_key, 0x8000_000b);
+            assert_eq!(carrier.enabled, None);
+            assert_eq!(carrier.delta_state, 22);
+            assert_eq!(carrier.history_reference, 0x8000_000c);
+            let decoded = decode_test_carrier(&ctx, &carrier).expect("ACIS carrier decodes");
+            assert_eq!(decoded.brep.bodies.len(), 1);
+            assert_eq!(decoded.brep.faces.len(), 1);
+        }
     }
 
     #[test]
-    fn class_offset_profile_carriers_keep_their_stored_kernel_end() {
+    fn class_offset_carriers_refuse_a_plain_head_a_broken_word_and_a_foreign_schema() {
         let kernel = acis_sphere_kernel_stream(21_800);
-        for (major, schema) in [(10, 17_u32), (13, 30)] {
-            let mut bytes = schema_29_carrier_fixture(&kernel, None);
-            bytes[6..10].copy_from_slice(&6_u32.to_le_bytes());
-            bytes[10..14].copy_from_slice(&3_u32.to_le_bytes());
-            bytes[18..22].copy_from_slice(&schema.to_le_bytes());
-            with_view(&bytes, |view| {
-                let carrier = super::parse_profile_carrier(
-                    view,
-                    &cadmpeg_ir::identity_key!("token"),
-                    7,
-                    100,
-                    major,
-                )
-                .expect("profile carrier");
-                assert_eq!(carrier.schema, schema);
-                assert_eq!(carrier.bytes.window(), kernel);
-                assert_eq!(carrier.carrier_offset, 122);
-                assert_eq!(carrier.selected_key, 0x8000_000b);
-                assert_eq!(carrier.history_reference, 0x8000_000c);
-                assert!(super::parse_profile_carrier(
-                    view,
-                    &cadmpeg_ir::identity_key!("token"),
-                    7,
-                    100,
-                    16
-                )
-                .is_err());
+        for (major, schema) in [(10, 17_u32), (11, 20), (12, 24), (13, 30)] {
+            // A plain head at a class-offset major version is refused.
+            let plain = carrier_fixture(&kernel, major);
+            with_view(&plain, |view| {
+                assert!(
+                    parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, major)
+                        .is_err()
+                );
             });
-            bytes[14..18].copy_from_slice(&15_u32.to_le_bytes());
-            with_view(&bytes, |view| {
-                assert!(super::parse_profile_carrier(
-                    view,
-                    &cadmpeg_ir::identity_key!("token"),
-                    7,
-                    100,
-                    major
-                )
-                .is_err());
+            // A word that does not state its own offset is refused.
+            let mut broken_word = class_offset_carrier_fixture(&kernel, schema, None);
+            broken_word[14..18].copy_from_slice(&15_u32.to_le_bytes());
+            with_view(&broken_word, |view| {
+                assert!(
+                    parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, major)
+                        .is_err()
+                );
+            });
+            // A schema the major version does not store is refused.
+            let foreign_schema = class_offset_carrier_fixture(&kernel, schema + 1, None);
+            with_view(&foreign_schema, |view| {
+                assert!(
+                    parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, major)
+                        .is_err()
+                );
+            });
+            // The same head at a major version without class-offset words
+            // takes the plain path and fails the signature check.
+            let wide_head = class_offset_carrier_fixture(&kernel, schema, None);
+            with_view(&wide_head, |view| {
+                assert!(
+                    parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 16).is_err()
+                );
             });
         }
     }
 
     #[test]
-    fn a_schema_29_footer_that_misstates_the_kernel_end_is_malformed() {
+    fn a_class_offset_footer_that_misstates_the_kernel_end_is_malformed() {
         let kernel = acis_sphere_kernel_stream(21_800);
-        let bytes = schema_29_carrier_fixture(&kernel, Some(1));
+        let bytes = class_offset_carrier_fixture(&kernel, 30, Some(1));
         with_view(&bytes, |view| {
             assert!(matches!(
                 parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 13),
@@ -964,16 +1006,21 @@ mod tests {
         bytes
     }
 
-    /// A carrier-schema-29 record around `kernel`. `kernel_end_error` moves
-    /// the footer's kernel end away from the footer offset.
-    fn schema_29_carrier_fixture(kernel: &[u8], kernel_end_error: Option<u32>) -> Vec<u8> {
+    /// A class-offset-head carrier record around `kernel` at `schema`.
+    /// `kernel_end_error` moves the footer's kernel end away from the footer
+    /// offset.
+    fn class_offset_carrier_fixture(
+        kernel: &[u8],
+        schema: u32,
+        kernel_end_error: Option<u32>,
+    ) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&1_u32.to_le_bytes());
         bytes.extend_from_slice(&2_u16.to_le_bytes());
+        bytes.extend_from_slice(&6_u32.to_le_bytes());
         bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(&29_u32.to_le_bytes());
         bytes.extend_from_slice(&14_u32.to_le_bytes());
-        bytes.extend_from_slice(&17_u32.to_le_bytes());
+        bytes.extend_from_slice(&schema.to_le_bytes());
         bytes.extend_from_slice(kernel);
         let kernel_end = u32::try_from(bytes.len()).expect("fixture length fits u32")
             + kernel_end_error.unwrap_or(0);

@@ -1701,7 +1701,7 @@ fn name_sketch(ir: &mut CadIr, index: usize, feature: Option<&str>, sketch: Opti
         .expect("a sketch feature");
     owner.name = feature.map(str::to_owned);
     let FeatureOperation::Sketch(id) = &owner.definition.operation else {
-        unreachable!("filtered to sketch features");
+        panic!("filtered to sketch features");
     };
     let id = id.clone();
     ir.design

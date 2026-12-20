@@ -47,12 +47,12 @@ use crate::brep::attrib::NativeIdentity;
 use crate::records::FeatureHistory;
 
 /// The `mo*SurfIdRep_c` classes whose role the hop states, by class code.
-mod class {
+pub(in crate::design_v11) mod class {
     /// `moFromSktEntSurfIdRep_c`: a face swept from a sketch entity, whose
     /// one field is the entity's id.
-    pub(super) const FROM_SKETCH_ENTITY: u32 = 74;
+    pub(in crate::design_v11) const FROM_SKETCH_ENTITY: u32 = 74;
     /// `moFromSktEnt3IntSurfIdRep_c`: the same, with two fields more.
-    pub(super) const FROM_SKETCH_ENTITY_3INT: u32 = 83;
+    pub(in crate::design_v11) const FROM_SKETCH_ENTITY_3INT: u32 = 83;
     /// `moEndFaceSurfIdRep_c`: a cap, by its end (0 start, 1 end) and region.
     pub(super) const END_FACE: u32 = 40;
     /// `moEndFace3IntSurfIdRep_c`: the same, with a zero field after them;
@@ -209,6 +209,12 @@ impl<'a> Names<'a> {
             })
             .map(|identity| &identity.target)
             .collect()
+    }
+
+    /// The sketch entity that generates each side face, by the producer's
+    /// source identifier and the entity's local identifier.
+    pub(super) fn generators(&self) -> &HashMap<(u32, u32), SketchEntityId> {
+        &self.generators
     }
 
     /// State `generators` as the generators of the side faces they name.

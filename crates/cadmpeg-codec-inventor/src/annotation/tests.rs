@@ -14,7 +14,9 @@ use cadmpeg_ir::pmi::{
 };
 
 use super::names::HOLE_NAME;
-use super::names::{edge_name, generated_name, AttributeName, BodyNames, EntityKind, NameFamily};
+use super::names::{
+    edge_name, edge_sketch_name, generated_name, AttributeName, BodyNames, EntityKind, NameFamily,
+};
 use super::records::{
     edge_selector, frame_row, naming_table, tolerance_feature, trailing_reference, Record, Segment,
     Value, ATTACHMENT, BODY, DATUM_DEFINITION, DATUM_FEATURE, DATUM_FRAME, DATUM_OWNER,
@@ -261,14 +263,29 @@ fn hole_name(pairs: &[(u32, i32)], first: u32, role: u16) -> Vec<u8> {
     bytes
 }
 
-fn edge_name_record(form: u32, list: &[u32], faces: &[u32]) -> Vec<u8> {
-    let mut bytes = name_prefix(form);
+fn edge_name_record(makers: &[(u32, i32)], near: &[(u32, u32, u8)], faces: &[u32]) -> Vec<u8> {
+    let mut bytes = name_prefix(1);
     for value in [qref(TABLE_AT), 1894, qref(TABLE_AT), 1894] {
         push_u32(&mut bytes, value);
     }
     bytes.push(1);
-    type_2_list(&mut bytes, list);
-    push_u32(&mut bytes, 0);
+    push_u16(&mut bytes, 2);
+    push_u16(&mut bytes, 0x3000);
+    push_u32(&mut bytes, u32::try_from(makers.len()).expect("pair count"));
+    if !makers.is_empty() {
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0x1000_0000);
+    }
+    for (source, value) in makers {
+        push_u32(&mut bytes, *source);
+        push_i32(&mut bytes, *value);
+    }
+    push_u32(&mut bytes, u32::try_from(near.len()).expect("near count"));
+    for (context, key, role) in near {
+        push_u32(&mut bytes, *context);
+        push_u32(&mut bytes, *key);
+        bytes.push(*role);
+    }
     push_u32(&mut bytes, u32::try_from(faces.len()).expect("face count"));
     for face in faces {
         push_u32(&mut bytes, qref(TABLE_AT));
@@ -674,22 +691,76 @@ fn generated_name_refuses_zero_pairs_and_the_edge_form() {
 }
 
 #[test]
-fn edge_name_reads_the_empty_list_form_with_two_faces() {
-    let faces = edge_name(View::over_retained(&edge_name_record(1, &[], &[17, 859])));
+fn edge_name_reads_the_makers_near_entries_and_the_two_faces() {
+    let faces = edge_name(View::over_retained(&edge_name_record(&[], &[], &[17, 859])));
     assert_eq!(faces.expect("edge name"), Some([17, 859]));
     let listed = edge_name(View::over_retained(&edge_name_record(
-        1,
-        &[qref(3)],
+        &[(945, -1)],
+        &[(qref(TABLE_AT), 12, 4)],
         &[17, 859],
     )));
-    assert_eq!(listed.expect("edge name"), None);
+    assert_eq!(listed.expect("edge name"), Some([17, 859]));
     let three = edge_name(View::over_retained(&edge_name_record(
-        1,
+        &[],
         &[],
         &[17, 859, 4],
     )));
     assert_eq!(three.expect("edge name"), None);
-    assert!(edge_name(View::over_retained(&edge_name_record(5, &[], &[17, 859]))).is_err());
+    let mut wrong_form = edge_name_record(&[], &[], &[17, 859]);
+    wrong_form[NAME_FORM_AT] = 5;
+    assert!(edge_name(View::over_retained(&wrong_form)).is_err());
+}
+
+fn edge_sketch_name_record(makers: &[(u32, i32)], entity: u32, kind: u32) -> Vec<u8> {
+    let mut bytes = name_prefix(1);
+    for value in [qref(TABLE_AT), 46, qref(TABLE_AT), 48] {
+        push_u32(&mut bytes, value);
+    }
+    bytes.push(1);
+    push_u16(&mut bytes, 2);
+    push_u16(&mut bytes, 0x3000);
+    push_u32(&mut bytes, u32::try_from(makers.len()).expect("pair count"));
+    if !makers.is_empty() {
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0x1000_0000);
+    }
+    for (source, value) in makers {
+        push_u32(&mut bytes, *source);
+        push_i32(&mut bytes, *value);
+    }
+    push_u32(&mut bytes, 0);
+    push_u16(&mut bytes, 2);
+    push_u16(&mut bytes, 0x3000);
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 0x1000_0000);
+    push_u32(&mut bytes, 186);
+    push_i32(&mut bytes, -1);
+    push_u32(&mut bytes, qref(TABLE_AT));
+    push_u32(&mut bytes, 3);
+    push_u32(&mut bytes, 0);
+    push_u32(&mut bytes, entity);
+    push_u32(&mut bytes, kind);
+    bytes
+}
+
+#[test]
+fn edge_sketch_name_reads_the_makers_entity_and_kind() {
+    let name = edge_sketch_name(View::over_retained(&edge_sketch_name_record(
+        &[(186, -1)],
+        36,
+        18,
+    )))
+    .expect("edge sketch name");
+    assert_eq!(name.makers, vec![(186, -1)]);
+    assert_eq!((name.entity, name.kind), (36, 18));
+    let generated = name.generated();
+    assert_eq!(generated.family, NameFamily::Generated);
+    assert_eq!(generated.pairs, vec![(186, -1)]);
+    assert_eq!(
+        NameFamily::Generated.record_tail(&generated.tail),
+        Some(vec![36, 18])
+    );
 }
 
 #[test]

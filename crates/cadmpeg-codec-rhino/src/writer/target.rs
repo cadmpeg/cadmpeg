@@ -65,15 +65,12 @@ pub(crate) fn plan(
     let mut bytes = Vec::new();
     let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, ctx)?;
     let written = super::write(&recovered.document, version, &unjoined, ctx, &mut bytes)?;
-    let withheld_meshes = super::withheld_body_meshes(ir);
+    let withheld_meshes = super::withheld_display_meshes(ir);
     let written_meshes = || {
-        ir.model.tessellations.iter().filter(|mesh| {
-            !withheld_meshes.contains(mesh.id.as_str())
-                && !matches!(
-                    mesh.of,
-                    cadmpeg_ir::tessellation::Meshed::Presentation { .. }
-                )
-        })
+        ir.model
+            .tessellations
+            .iter()
+            .filter(|mesh| !withheld_meshes.contains(mesh.id.as_str()))
     };
     let vertex_quantization = !version.stores_mesh_vertices_as_f64()
         && written_meshes()
@@ -99,23 +96,22 @@ pub(crate) fn plan(
         ));
     }
     for mesh in &ir.model.tessellations {
-        if matches!(
-            mesh.of,
-            cadmpeg_ir::tessellation::Meshed::Presentation { .. }
-        ) {
-            losses.push(
-                RhinoLossCode::WriterPmiMeshWithheld
-                    .note(format!("PMI mesh '{}' was not written", mesh.id)),
-            );
+        let code = match mesh.of {
+            cadmpeg_ir::tessellation::Meshed::Body { .. } => {
+                Some(RhinoLossCode::WriterBodyMeshWithheld)
+            }
+            cadmpeg_ir::tessellation::Meshed::Display { .. }
+            | cadmpeg_ir::tessellation::Meshed::Presentation { .. } => {
+                Some(RhinoLossCode::WriterDisplayMeshWithheld)
+            }
+            _ => None,
+        };
+        if let Some(code) = code {
+            losses.push(code.note(format!(
+                "display mesh '{}' was withheld; the writer writes no render mesh",
+                mesh.id
+            )));
         }
-    }
-    if !withheld_meshes.is_empty() {
-        losses.push(RhinoLossCode::WriterBodyMeshWithheld.note(format!(
-            "{} tessellation record(s) that display a body written as a Brep were withheld; the \
-             writer writes no Brep render mesh: {}",
-            withheld_meshes.len(),
-            withheld_meshes.iter().copied().collect::<Vec<_>>().join(", ")
-        )));
     }
     if !recovered.sampled_agreements.is_empty() {
         losses.push(RhinoLossCode::EdgePcurveAgreementSampled.note(format!(
@@ -270,8 +266,8 @@ fn native_dispositions(ir: &cadmpeg_ir::CadIr) -> NativeDispositions {
 /// `WriterRecordOmitted` names each record the writer leaves out.
 /// `points` and `curves` are `Reported` because
 /// `WriterSupportGeometryWithheld` accounts for withheld support records, and
-/// `tessellations` because `WriterBodyMeshWithheld` accounts for the display
-/// meshes of bodies written as Breps.
+/// `tessellations` because `WriterDisplayMeshWithheld` accounts for the display
+/// meshes the writer cannot attach as display data.
 const COVERAGE: ArenaDispositions = {
     use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {

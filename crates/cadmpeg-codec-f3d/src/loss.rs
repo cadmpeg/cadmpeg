@@ -685,6 +685,10 @@ pub(crate) enum F3dLossCode {
     /// An evaluation before an unread timeline item that moves, creates, or
     /// re-owns occurrences takes the current poses and occurrence membership.
     HistoryStatePosesAssumed,
+    /// The state after a timeline item that creates, moves, or re-owns
+    /// occurrences and stores no history state is taken to be the state of
+    /// each history at the item, which no assembly item changes.
+    HistoryStateHeld,
     /// The state after a timeline item is taken from the chain of the
     /// history that the walk places it in, which its scope tail does not
     /// state.
@@ -1119,6 +1123,7 @@ pub(crate) enum F3dLossCode {
     FeatureShellGroupRolesAssumed,
     /// A compact, marked, or counted `Shell` prefix stores an offset-21 Boolean whose Shell option is unresolved.
     FeatureShellPrefixFlagAssumed,
+    FeatureShellSlotOrderAssumed,
     /// `SurfaceTrim` group members without a decoded operand record project by group role.
     FeatureTrimMemberTypeAssumed,
     /// An Extrude bounded-face operand drops fallback faces that one recipe operand contradicts.
@@ -1858,6 +1863,7 @@ impl F3dLossCode {
             Self::HistoryStateMemberBodyInherited => "history.state-member-body-inherited",
             Self::HistoryStateNameInherited => "history.state-name-inherited",
             Self::HistoryStatePosesAssumed => "history.state-poses-assumed",
+            Self::HistoryStateHeld => "history.state-held",
             Self::HistoryStateInferred => "history.state-inferred",
             Self::HistorySketchOwnerAssumed => "history.sketch-owner-assumed",
             Self::HistoryMemberComponentUnstated => "history.member-component-unstated",
@@ -2219,6 +2225,7 @@ impl F3dLossCode {
             Self::FeatureShellTableMembersAssumed => "feature.shell-table-members-assumed",
             Self::FeatureShellRemovedFacesAssumed => "feature.shell-removed-faces-assumed",
             Self::FeatureShellGroupRolesAssumed => "feature.shell-group-roles-assumed",
+            Self::FeatureShellSlotOrderAssumed => "feature.shell-slot-order-assumed",
             Self::FeatureShellPrefixFlagAssumed => "feature.shell-prefix-flag-assumed",
             Self::FeatureTrimMemberTypeAssumed => "feature.trim-member-type-assumed",
             Self::FeatureExtrudeTargetDisputed => "feature.extrude-target-disputed",
@@ -2753,6 +2760,7 @@ impl F3dLossCode {
             | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
+            | Self::HistoryStateHeld
             | Self::HistoryStateInferred
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
@@ -2978,6 +2986,7 @@ impl F3dLossCode {
             | Self::FeatureShellTableMembersAssumed
             | Self::FeatureShellRemovedFacesAssumed
             | Self::FeatureShellGroupRolesAssumed
+            | Self::FeatureShellSlotOrderAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
@@ -3391,6 +3400,7 @@ impl F3dLossCode {
             | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
+            | Self::HistoryStateHeld
             | Self::HistoryStateInferred
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
@@ -3611,6 +3621,7 @@ impl F3dLossCode {
             | Self::FeatureShellTableMembersAssumed
             | Self::FeatureShellRemovedFacesAssumed
             | Self::FeatureShellGroupRolesAssumed
+            | Self::FeatureShellSlotOrderAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
@@ -4178,6 +4189,7 @@ mod tests {
                 "history.state-member-body-inherited",
                 "history.state-name-inherited",
                 "history.state-poses-assumed",
+                "history.state-held",
                 "history.state-inferred",
                 "history.sketch-owner-assumed",
                 "history.member-component-unstated",
@@ -4406,6 +4418,7 @@ mod tests {
                 "feature.shell-removed-faces-assumed",
                 "feature.shell-group-roles-assumed",
                 "feature.shell-prefix-flag-assumed",
+                "feature.shell-slot-order-assumed",
                 "feature.trim-member-type-assumed",
                 "feature.face-operand-fallback-contradicted",
                 "feature.face-operand-fallback-replaced-by-recipe-edge",

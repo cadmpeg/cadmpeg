@@ -143,13 +143,16 @@ fn wrap(c: &str) -> Option<usize> {
         | "moSurfExtNeighborIdRep_c"
         | "moMoldPartingLineSurfIdRep_c"
         | "moPLineProjIdRep_c"
-        | "moPLineSurfIdRep_c" => 1,
+        | "moPLineSurfIdRep_c"
+        | "moPunchSurfIdRep_c" => 1,
         "moLPatternSurfIdRep_c"
         | "moCirPatternSurfIdRep_c"
         | "moCirPatternSurfIdRep2_c"
         | "moDerivedSurfIdRep2_c"
         | "moSurfExtTrimmedEdgeIdRep_c"
-        | "moPttnBodyEdgeIdRep_c" => 2,
+        | "moPttnBodyEdgeIdRep_c"
+        | "moLeftSculptEdgeIdRep_c"
+        | "moRightSculptEdgeIdRep_c" => 2,
         "moMacroFeatRefSurfIdRep_c" | "moCopySurfIdRep_c" => 3,
         "moPLineInterSurfIdRep_c" => 2,
         "moIndirectSurfIdRep2_c" => 1,
@@ -263,6 +266,7 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
                         && super::refs::VERSION_GAPS.into_iter().any(|gap| {
                             r.zeros(r.p + 8, gap) && super::feature::isver(r, r.p + 8 + gap)
                         }))
+                    || (r.zeros(r.p, 8) && super::feature::is_handle_block_version(r, r.p + 8))
                     || super::refs::hop_at(r, r.p)
                     || (r.zeros(r.p, 2) && super::refs::hop_at(r, r.p + 2)))
             {

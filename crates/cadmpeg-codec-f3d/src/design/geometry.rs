@@ -1466,7 +1466,7 @@ impl ArrangementRing {
     /// Whether `members` match every non-coincident fragment 1-to-1 and every
     /// remaining coincident member/fragment mutually covers at least one counterpart,
     /// leaving interval coverage verification to `counted_incidence::ring_holds`.
-    fn matches_counted_coincident_members(
+    pub(super) fn matches_counted_coincident_members(
         &self,
         members: &[crate::design::sketches::SketchEntityUse],
     ) -> bool {
@@ -1580,7 +1580,7 @@ impl ArrangementRing {
     }
 
     /// The number of fragments with a coincident curve.
-    fn shared_fragments(&self) -> usize {
+    pub(super) fn shared_fragments(&self) -> usize {
         self.fragments
             .iter()
             .filter(|fragment| !fragment.coincident.is_empty())

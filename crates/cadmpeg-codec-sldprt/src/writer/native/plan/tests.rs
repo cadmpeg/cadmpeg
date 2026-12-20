@@ -154,7 +154,7 @@ fn an_extrusion_after_the_rollback_bar_is_left_out() {
     let mut ir = cube_with_extrusion();
     let boss = design::members(&mut ir)[2].clone();
     let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
-        unreachable!("the timeline is ordered");
+        panic!("the timeline is ordered");
     };
     *rollback = Some(Rollback::Before(boss));
     assert_boss_left_out_because(&ir, "it lies after the rollback bar");
@@ -416,7 +416,7 @@ fn a_sketch_on_no_default_plane_is_named_with_its_records() {
     let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(placement) =
         &mut ir.design.sketches[0].plane
     else {
-        unreachable!("the sketch is placed");
+        panic!("the sketch is placed");
     };
     placement.resolved.as_mut().expect("a frame").origin =
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 5.0))
