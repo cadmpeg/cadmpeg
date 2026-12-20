@@ -397,7 +397,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         .rows
         .push(crate::feature::definitions::FeatureOrderRow {
             external_id: 13,
-            internal_id: 5,
+            internal_id: 6,
             bitmask: 1,
             offset: 92,
         });

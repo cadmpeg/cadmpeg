@@ -2876,7 +2876,7 @@ fn standalone(
         &decoded.ir,
         &mut decoded.body.losses,
     )?;
-    crate::xref_compose::operation_pose::project(
+    let (_, operation_protected) = crate::xref_compose::operation_pose::project_protected(
         ctx,
         &mut decoded.ir,
         &poses,
@@ -2887,7 +2887,7 @@ fn standalone(
         ctx,
         &mut decoded.ir,
         &decoded.joints,
-        &std::collections::BTreeSet::new(),
+        &operation_protected,
         &std::collections::BTreeMap::new(),
         &mut decoded.body.losses,
     )?;

@@ -1881,3 +1881,32 @@ fn counted_two_chart_tags_angular_frame_with_identical_legacy_slots() {
         assert_eq!(record.samples[1], [[0.0; 2]; 2]);
     }
 }
+
+#[test]
+fn angular_legacy_compatibility_requires_identical_slots() {
+    let faces = BTreeSet::from([10, 11]);
+    let decode = |first_row: &[u8]| {
+        let payload = two_chart_body_payload(2, first_row);
+        let mut losses = Vec::new();
+        let (records, angular_ids, legacy_compatible_ids) =
+            crate::decode::with_service_context(|ctx| {
+                crate::curve::two_chart_pcurve_samples_with_modes_and_legacy(
+                    ctx,
+                    &payload,
+                    Some(&faces),
+                    &mut losses,
+                )
+            })
+            .expect("counted frame");
+        let [record] = records.as_slice() else {
+            panic!("one counted fc 02 frame");
+        };
+        assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
+        legacy_compatible_ids
+    };
+    assert_eq!(decode(&[0x11, 0x18, 0x18, 0x18]).len(), 1);
+    let mut differing = vec![0x11, 0x4f];
+    differing.extend_from_slice(&[0x47, 0xae, 0x14, 0x7a, 0xe1, 0x48]);
+    differing.extend_from_slice(&[0x18, 0x18]);
+    assert!(decode(&differing).is_empty());
+}

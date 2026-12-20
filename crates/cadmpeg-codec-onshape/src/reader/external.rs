@@ -48,6 +48,7 @@ fn configuration(row: &Value) -> Option<BTreeMap<String, String>> {
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(text)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(text))
         .ok()?;
     let decoded = std::str::from_utf8(&bytes).ok()?;
     let mut map = BTreeMap::new();
@@ -84,8 +85,13 @@ pub(super) fn resolve<'a>(manifest: &'a Value, instance: &Value) -> Option<&'a s
             .get(entry_key)
             .and_then(Value::as_str)
             .is_some_and(|value| stated == Some(value));
-        (identity(entry) && version && configuration(entry).as_ref() == Some(&config))
-            .then_some(prefix)
+        (identity(entry)
+            && version
+            && nonempty(instance, "documentMicroversion").is_none_or(|value| {
+                nonempty(entry, "microversionId").is_none_or(|captured| captured == value)
+            })
+            && configuration(entry).as_ref() == Some(&config))
+        .then_some(prefix)
     })
 }
 

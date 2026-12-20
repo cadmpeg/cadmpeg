@@ -310,6 +310,16 @@ fn from_kernel(
         )),
         );
     }
+    if let Some(count) = stats
+        .other_record_kinds
+        .get("procedural-surface-fields-unprojected")
+    {
+        losses.push(
+            AlibreLossCode::GeometryProceduralSurfaceFieldsUnprojected.note(format!(
+                "{count} blend construction(s) decode without their native fields: the revision-0 integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans"
+            )),
+        );
+    }
     if stats.undecoded_pcurve_refs() > 0 {
         let kinds = stats
             .undecoded_pcurve_kinds

@@ -11,8 +11,10 @@ pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 mod detail_folder;
 pub(crate) mod dimension;
+mod direction_face;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
+mod framed_end;
 mod hole_data;
 mod mark_word_guid;
 pub(crate) mod mirror_stock;
@@ -8292,6 +8294,14 @@ pub(crate) fn framed_tail_from(
             super::sketch::blob(reader)?;
             continue;
         }
+        if let Some(next) = objects
+            .then(|| framed_end::named_end(reader, reach, frame))
+            .transpose()?
+            .flatten()
+        {
+            // After the block's objects, the next named feature ends the block.
+            break next;
+        }
         if objects || !before_frame.is_empty() {
             if let Some(next) = next_object_within(reader, reader.p, reach)?
                 .filter(|&next| frame.is_none_or(|frame| next < frame))
@@ -9659,7 +9669,14 @@ pub(crate) fn deletebodydata(r: &mut Reader<'_>) -> Res<V> {
 pub(crate) fn directionspec(r: &mut Reader<'_>) -> Res<V> {
     let kind = r.u32()?;
     let n = r.u16()?;
-    let refs = ptrs(r, usize::from(n))?;
+    let mut refs = Vec::new();
+    for _ in 0..n {
+        refs.push(r.ptr(None)?);
+        if let Some(next) = direction_face::face_plane_end(r)? {
+            // The reference's face plane and values up to the next named feature.
+            r.p = next;
+        }
+    }
     Ok(V::map([("kind", V::from(kind)), ("refs", V::from(refs))]))
 }
 
