@@ -381,7 +381,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moMirrorCompFeat_c" => |r| feature::mirrorcomp(r),
         "moMirrorPattern_c" => |r| feature::pattern::featpattern(r),
         "moMirrorSolid_c" => |r| feature::mirrorsolid(r),
-        "moMirrorStock_c" => |r| feature::mirrorstock(r),
+        "moMirrorStock_c" => |r| feature::mirror_stock::mirrorstock(r),
         "moMoldSrfBodyFolder_c" => |r| feature::moldfolder(r),
         "moMomentUnits_c" => |r| config::unit(r),
         "moMoveFace_c" => |r| feature::moveface(r),
