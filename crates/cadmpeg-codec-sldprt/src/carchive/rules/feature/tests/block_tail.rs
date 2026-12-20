@@ -562,3 +562,28 @@ fn a_block_tail_string_can_be_followed_by_byte_one() {
         assert_eq!(tailat(&reader, 0), Ok(read.then_some(4)), "{flag}");
     }
 }
+
+/// A named feature object up to its block's child count (`0`), as `named_feature_object` writes it.
+fn feature_through_child_count() -> Vec<u8> {
+    let mut bytes = crate::test_support::carchive::named_feature_object(true, true);
+    bytes.truncate(36);
+    bytes
+}
+
+#[test]
+fn an_ink_markup_folder_block_ends_with_its_image_before_the_next_object() {
+    let image = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;";
+    let mut bytes = feature_through_child_count();
+    bytes.extend([0x93, 0]);
+    bytes.extend(
+        u16::try_from(image.len())
+            .expect("short image")
+            .to_le_bytes(),
+    );
+    bytes.extend(image);
+    let end = bytes.len();
+    bytes.extend(next_object());
+    let (result, at, _) = read_block_tail(&bytes, Some(16000), "moInkMarkupFolder_c");
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(at, end);
+}

@@ -5006,8 +5006,16 @@ const IN_CONTEXT_BODY_LEAD: usize = 32;
 const IN_CONTEXT_TAIL_REACH: usize = 64;
 
 /// `entname`: an entity's optional name after its backed-up geometry.
+/// The zero bytes before an entity's name.
+const ENTITY_NAME_LEAD: usize = 6;
+
+/// Whether six zero bytes and the next object, with no name, stand where an entity's name can.
+fn zeros_before_object_at(r: &Reader<'_>) -> bool {
+    r.zeros(r.p, ENTITY_NAME_LEAD) && objat(r, r.p + ENTITY_NAME_LEAD) && !objat(r, r.p + 2)
+}
+
 fn entname(r: &mut Reader<'_>) -> Res<V> {
-    if let Some(z) = [6, ENTITY_NAME_LONG_LEAD]
+    if let Some(z) = [ENTITY_NAME_LEAD, ENTITY_NAME_LONG_LEAD]
         .into_iter()
         .find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &[0xff, 0xfe, 0xff]))
     {
@@ -5017,6 +5025,11 @@ fn entname(r: &mut Reader<'_>) -> Res<V> {
     if r.eq(r.p, &[0, 0]) && r.eq(r.p + 2, &[0xff, 0xfe, 0xff]) {
         r.skip(2);
         return Ok(V::Str(r.cstring()?));
+    }
+    if zeros_before_object_at(r) {
+        // Six zero bytes and no name before the next object.
+        r.skip(ENTITY_NAME_LEAD);
+        return Ok(V::None);
     }
     if r.eq(r.p, &[0, 0]) && isclass(r, r.p + 2, &["moSkIntersectInfo_c"])? {
         r.skip(2);

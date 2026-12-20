@@ -533,9 +533,17 @@ const PLANE_GEOM_CURVE_VALUES: usize = 5;
 /// `moConstraintRefplaneInterfaceData_c`.
 /// `moRefPlaneAngleGeom_c`: the plane geometry, then the angle (an f64) and a zero byte when an
 /// object follows them.
+/// Whether an angle plane's angle stands at the reader's position: a finite f64 and a byte `0`
+/// or `1`, then the next object.
+fn angle_at(r: &Reader<'_>) -> bool {
+    r.pf64(r.p).is_ok_and(f64::is_finite)
+        && r.byte(r.p + 8).is_ok_and(|flag| flag <= 1)
+        && objat(r, r.p + 9)
+}
+
 pub(crate) fn angleplanegeom(r: &mut Reader<'_>) -> Res<V> {
     let mut n = planegeom(r)?;
-    if r.zeros(r.p + 8, 1) && objat(r, r.p + 9) && r.pf64(r.p)?.is_finite() {
+    if angle_at(r) {
         let angle = r.f64()?;
         r.skip(1);
         n.set("angle", V::from(angle));

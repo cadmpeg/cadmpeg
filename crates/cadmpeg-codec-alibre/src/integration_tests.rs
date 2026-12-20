@@ -20,6 +20,7 @@ use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection, Surface
 use crate::loss::AlibreLossCode;
 use crate::AlibreCodec;
 
+mod dimension_annotations;
 mod history;
 mod robustness;
 mod selections;
