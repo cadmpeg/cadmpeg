@@ -634,6 +634,14 @@ stored endpoint relation.
 
 **Need.** Compare standard plane pocket floors and antipodal cylindrical bosses across opposing body orientations to establish any remaining unparsed orientation field.
 
+### SN-44. See-body compact face mesh and surfacic-rep face mesh
+
+**Question.** Which records state the triangle vertices and indices of a see-body compact face mesh and of a surfacic-rep face mesh?
+
+**Known.** A standard face run states its display triangles in the trim chain of §5.3. Coordinates come from the indexed visualization-point table of §5.4.2.
+
+**Need.** Save a part whose faces exist only as a see-body compact mesh and a part whose faces exist only as a surfacic-rep mesh. Compare the node that precedes the coordinates, the coordinate block, and the following face records with the displayed triangles.
+
 ### CN-03. `BagRep` and `3DRep` header reserved bytes and ancestor visibility precedence
 
 **Question.** Which roles do the 21-byte (`+7..+28`) and 3-byte (`+35..+38`) regions in `mds_bagrep_header` and `mds_rep_allocation_header` carry, and how do conflicting ancestor `Show` and `NoShow` overrides combine?

@@ -1,0 +1,840 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Display tessellation from a standard face run's trim packets.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::decode::View;
+use cadmpeg_ir::codec::DecodeBody;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::tessellation::{
+    Meshed, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
+};
+
+use crate::families::standard::fbb::{
+    parse_fbb_edge_tables, parse_standard_edge_tables_with_width, parse_trim_chain,
+    parse_vertex_table,
+};
+use crate::families::standard::topology::{EdgeRow, TrimRecord};
+use crate::layout::{
+    fbb_face_row, indexed_visualization_point_header as point_header,
+    indexed_visualization_point_row as point_row,
+    indexed_visualization_scalar_prefix as scalar_prefix,
+};
+use crate::loss::CatiaLossCode;
+
+const MARKER: [u8; 6] = [0xff, 0xff, 0x02, 0x00, 0x01, 0xff];
+
+struct ParsedRun {
+    trims: Vec<TrimRecord>,
+    edges: Vec<EdgeRow>,
+}
+
+struct EmittedFace {
+    ordinal: usize,
+    triangles: Vec<[u32; 3]>,
+    face: Option<FaceId>,
+    body: Option<BodyId>,
+}
+
+struct FaceOwner {
+    face: FaceId,
+    body: BodyId,
+}
+
+struct Coordinates<'a> {
+    table: &'a [[f32; 3]],
+}
+
+/// Emit one display tessellation per addressed body of each complete face run.
+///
+/// `file` is the container image, where the indexed visualization-point table
+/// is unique. `main` is the stream that holds the face runs.
+pub(crate) fn attach(file: &[u8], main: &[u8], ir: &mut CadIr, report: &mut DecodeBody) {
+    let Some(table) = indexed_table(file) else {
+        return;
+    };
+    let runs = parse_runs(main);
+    if runs.is_empty() {
+        return;
+    }
+    let owners = face_owners(ir);
+    let mut skipped = 0u64;
+    let coordinates = Coordinates { table: &table };
+    for (run_index, run) in runs.iter().enumerate() {
+        let mut faces = addressed_faces(run, &coordinates, &mut skipped);
+        if faces.is_empty() {
+            continue;
+        }
+        let face_count = run.trims.len();
+        let runs_of_count = runs
+            .iter()
+            .filter(|other| other.trims.len() == face_count)
+            .count();
+        if let Some(group) = matching_group(&owners, face_count, runs_of_count) {
+            assign_owners(&mut faces, group);
+        }
+        let pieces = partition(faces);
+        let multiple = pieces.len() > 1;
+        for (piece_index, piece) in pieces.into_iter().enumerate() {
+            if piece.is_empty() {
+                continue;
+            }
+            let label = if multiple {
+                format!("{run_index}:{piece_index}")
+            } else {
+                run_index.to_string()
+            };
+            if let Some(tessellation) =
+                tessellation_from_faces(&label, &piece, &run.edges, &coordinates)
+            {
+                ir.model.tessellations.push(tessellation);
+            }
+        }
+    }
+    if skipped > 0 {
+        report.losses.push(
+            CatiaLossCode::GeometryDisplayMeshFacesUnmapped
+                .note(format!(
+                    "{skipped} trim faces use handles outside the admitted visualization coordinate table"
+                ))
+                .with_count(skipped),
+        );
+    }
+}
+
+fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
+    let mut runs = Vec::new();
+    for range in crate::container::fbb_run_ranges(bytes) {
+        let face_count = range.len() / fbb_face_row::LEN;
+        if face_count == 0 {
+            continue;
+        }
+        let Some((edges, header, width)) = edge_walk(bytes, range.end) else {
+            continue;
+        };
+        if parse_vertex_table(bytes, header).is_none() {
+            continue;
+        }
+        let Some(trims) = parse_trim_chain(bytes, range.start, face_count, width) else {
+            continue;
+        };
+        if trims.len() != face_count {
+            continue;
+        }
+        runs.push(ParsedRun { trims, edges });
+    }
+    runs
+}
+
+fn edge_walk(bytes: &[u8], position: usize) -> Option<(Vec<EdgeRow>, usize, usize)> {
+    if let Some(parsed) = parse_standard_edge_tables_with_width(bytes, position) {
+        return Some(parsed);
+    }
+    parse_fbb_edge_tables(bytes, position).map(|(rows, _, header, width)| (rows, header, width))
+}
+
+fn addressed_faces(
+    run: &ParsedRun,
+    coordinates: &Coordinates<'_>,
+    skipped: &mut u64,
+) -> Vec<EmittedFace> {
+    let mut faces = Vec::new();
+    for (ordinal, trim) in run.trims.iter().enumerate() {
+        let triangles = trim.packet.triangles();
+        if triangles.is_empty() {
+            continue;
+        }
+        let addressed = triangles.iter().all(|triangle| {
+            triangle
+                .iter()
+                .all(|handle| coordinates.lookup(*handle).is_some())
+        });
+        if !addressed {
+            *skipped = skipped.saturating_add(1);
+            continue;
+        }
+        faces.push(EmittedFace {
+            ordinal,
+            triangles: triangles.to_vec(),
+            face: None,
+            body: None,
+        });
+    }
+    faces
+}
+
+impl Coordinates<'_> {
+    fn lookup(&self, handle: u32) -> Option<[f64; 3]> {
+        let Ok(index) = usize::try_from(handle) else {
+            return None;
+        };
+        self.table.get(index).map(|point| point.map(f64::from))
+    }
+}
+
+fn face_owners(ir: &CadIr) -> BTreeMap<String, BTreeMap<u32, FaceOwner>> {
+    let mut shell_region = BTreeMap::new();
+    for shell in &ir.geometry.shells {
+        shell_region.insert(shell.id.as_str(), shell.region.as_str());
+    }
+    let mut region_body = BTreeMap::new();
+    for region in &ir.geometry.regions {
+        region_body.insert(region.id.as_str(), &region.body);
+    }
+    let mut groups: BTreeMap<String, BTreeMap<u32, FaceOwner>> = BTreeMap::new();
+    let mut broken = BTreeSet::new();
+    for face in &ir.geometry.faces {
+        let Some((prefix, ordinal)) = standard_face_ordinal(face.id.as_str()) else {
+            continue;
+        };
+        let Some(body) = shell_region
+            .get(face.shell.as_str())
+            .copied()
+            .and_then(|region| region_body.get(region).copied())
+        else {
+            broken.insert(prefix.to_owned());
+            continue;
+        };
+        let group = groups.entry(prefix.to_owned()).or_default();
+        if group
+            .insert(
+                ordinal,
+                FaceOwner {
+                    face: face.id.clone(),
+                    body: body.clone(),
+                },
+            )
+            .is_some()
+        {
+            broken.insert(prefix.to_owned());
+        }
+    }
+    for prefix in broken {
+        groups.remove(&prefix);
+    }
+    groups
+}
+
+fn standard_face_ordinal(id: &str) -> Option<(&str, u32)> {
+    if let Some(ordinal) = id.strip_prefix("catia:standard:face#") {
+        let Ok(ordinal) = ordinal.parse() else {
+            return None;
+        };
+        return Some(("catia:standard", ordinal));
+    }
+    let (prefix, ordinal) = id.rsplit_once("/face#")?;
+    let population = prefix.strip_prefix("catia:standard:population-")?;
+    if population.is_empty() || !population.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let Ok(ordinal) = ordinal.parse() else {
+        return None;
+    };
+    Some((prefix, ordinal))
+}
+
+fn matching_group(
+    groups: &BTreeMap<String, BTreeMap<u32, FaceOwner>>,
+    face_count: usize,
+    runs_of_count: usize,
+) -> Option<&BTreeMap<u32, FaceOwner>> {
+    if runs_of_count != 1 {
+        return None;
+    }
+    let Ok(count) = u32::try_from(face_count) else {
+        return None;
+    };
+    let mut found = None;
+    for group in groups.values() {
+        let exact = group.len() == face_count && group.keys().copied().eq(0..count);
+        if !exact {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(group);
+    }
+    found
+}
+
+fn assign_owners(faces: &mut [EmittedFace], group: &BTreeMap<u32, FaceOwner>) {
+    for face in faces {
+        let Ok(ordinal) = u32::try_from(face.ordinal) else {
+            continue;
+        };
+        let Some(owner) = group.get(&ordinal) else {
+            continue;
+        };
+        face.face = Some(owner.face.clone());
+        face.body = Some(owner.body.clone());
+    }
+}
+
+fn partition(faces: Vec<EmittedFace>) -> Vec<Vec<EmittedFace>> {
+    let mut by_body: BTreeMap<String, Vec<EmittedFace>> = BTreeMap::new();
+    let mut bare = Vec::new();
+    for face in faces {
+        if let Some(body) = face.body.as_ref() {
+            by_body
+                .entry(body.as_str().to_owned())
+                .or_default()
+                .push(face);
+        } else {
+            bare.push(face);
+        }
+    }
+    if by_body.len() == 1 && bare.is_empty() {
+        return by_body.into_values().collect();
+    }
+    if by_body.is_empty() {
+        return vec![bare];
+    }
+    let mut pieces: Vec<_> = by_body.into_values().collect();
+    if !bare.is_empty() {
+        pieces.push(bare);
+    }
+    pieces
+}
+
+fn tessellation_from_faces(
+    label: &str,
+    faces: &[EmittedFace],
+    edges: &[EdgeRow],
+    coordinates: &Coordinates<'_>,
+) -> Option<Tessellation> {
+    let mut handles = BTreeSet::new();
+    for face in faces {
+        for triangle in &face.triangles {
+            if distinct_handles(triangle) {
+                handles.extend(triangle.iter().copied());
+            }
+        }
+    }
+    let mut index_of = BTreeMap::new();
+    let mut order = Vec::new();
+    for handle in handles {
+        let Ok(index) = u32::try_from(order.len()) else {
+            return None;
+        };
+        index_of.insert(handle, index);
+        order.push(handle);
+    }
+    if order.is_empty() {
+        return None;
+    }
+    let mut positions = Vec::new();
+    for handle in &order {
+        let point = coordinates.lookup(*handle)?;
+        if !point.iter().copied().all(f64::is_finite) {
+            return None;
+        }
+        positions.push(Point3::new(point[0], point[1], point[2]));
+    }
+    let mut triangles = Vec::new();
+    let mut groups = Vec::new();
+    for face in faces {
+        let start = triangles.len();
+        for triple in &face.triangles {
+            if !distinct_handles(triple) {
+                continue;
+            }
+            triangles.push([
+                *index_of.get(&triple[0])?,
+                *index_of.get(&triple[1])?,
+                *index_of.get(&triple[2])?,
+            ]);
+        }
+        if triangles.len() == start {
+            continue;
+        }
+        let mut ordinals = Vec::new();
+        for index in start..triangles.len() {
+            let Ok(ordinal) = u32::try_from(index) else {
+                return None;
+            };
+            ordinals.push(ordinal);
+        }
+        let mut group = TessellationTriangleGroup::new(Some(face.ordinal.to_string()), ordinals);
+        if let Some(face_id) = &face.face {
+            group = group.with_face(face_id.clone());
+        }
+        groups.push(group);
+    }
+    if triangles.is_empty() {
+        return None;
+    }
+    let body = shared_body(faces);
+    let keyed = body.is_some() && groups.iter().all(|group| group.face.is_some());
+    if !keyed {
+        for group in &mut groups {
+            group.face = None;
+        }
+    }
+    let of = if keyed {
+        let body = body?;
+        let covered = groups
+            .iter()
+            .filter_map(|group| group.face.clone())
+            .collect();
+        Meshed::Body {
+            body,
+            faces: covered,
+        }
+    } else {
+        Meshed::Unresolved
+    };
+    let feature = feature_edges(edges, &index_of);
+    let Ok(mesh) = TessellationMesh::from_list_lanes(positions, triangles, None) else {
+        return None;
+    };
+    let Ok(id) = TessellationId::mint(format!("catia:standard:tessellation#{label}")) else {
+        return None;
+    };
+    let Ok(tessellation) = Tessellation::new(id, mesh, Vec::new()) else {
+        return None;
+    };
+    let Ok(tessellation) = tessellation.with_of(of).with_triangle_groups(groups) else {
+        return None;
+    };
+    let Ok(tessellation) = tessellation.with_feature_edges(feature) else {
+        return None;
+    };
+    Some(tessellation)
+}
+
+const fn distinct_handles(triangle: &[u32; 3]) -> bool {
+    triangle[0] != triangle[1] && triangle[1] != triangle[2] && triangle[0] != triangle[2]
+}
+
+fn shared_body(faces: &[EmittedFace]) -> Option<BodyId> {
+    let mut shared = None;
+    for face in faces {
+        let candidate = face.body.as_ref()?;
+        match &shared {
+            Some(existing) if existing != candidate => return None,
+            None => shared = Some(candidate.clone()),
+            Some(_) => {}
+        }
+    }
+    shared
+}
+
+fn feature_edges(edges: &[EdgeRow], index_of: &BTreeMap<u32, u32>) -> Vec<[u32; 2]> {
+    let mut feature = BTreeSet::new();
+    for row in edges {
+        for pair in row.handles().windows(2) {
+            let (Some(&start), Some(&end)) = (index_of.get(&pair[0]), index_of.get(&pair[1]))
+            else {
+                continue;
+            };
+            if start == end {
+                continue;
+            }
+            let edge = if start < end {
+                [start, end]
+            } else {
+                [end, start]
+            };
+            feature.insert(edge);
+        }
+    }
+    feature.into_iter().collect()
+}
+
+fn indexed_table(bytes: &[u8]) -> Option<Vec<[f32; 3]>> {
+    let marker = unique_marker(bytes)?;
+    let (count, mode, table) = table_header(bytes, marker)?;
+    match mode {
+        0 => mode0_rows(bytes, table, count),
+        1 => mode1_rows(bytes, table, count),
+        _ => None,
+    }
+}
+
+fn unique_marker(bytes: &[u8]) -> Option<usize> {
+    let first = bytes
+        .windows(MARKER.len())
+        .position(|window| window == MARKER)?;
+    let rest_at = first.checked_add(1)?;
+    let later = bytes
+        .get(rest_at..)
+        .unwrap_or_default()
+        .windows(MARKER.len())
+        .any(|window| window == MARKER);
+    (!later).then_some(first)
+}
+
+fn table_header(bytes: &[u8], marker: usize) -> Option<(usize, u8, usize)> {
+    let count_at = marker.checked_add(point_header::ENTRY_COUNT)?;
+    let Ok(count) = usize::try_from(View::u32_le_at(bytes, count_at)?) else {
+        return None;
+    };
+    let secondary_at = marker.checked_add(point_header::SECONDARY_COUNT)?;
+    let Ok(secondary) = usize::try_from(View::u32_le_at(bytes, secondary_at)?) else {
+        return None;
+    };
+    let mode_at = marker.checked_add(point_header::MODE)?;
+    let mode = *bytes.get(mode_at)?;
+    let sentinel_at = marker.checked_add(point_header::SECONDARY_SENTINEL)?;
+    let reserved_at = marker.checked_add(point_header::RESERVED)?;
+    let sentinel_ok = bytes.get(sentinel_at)? == &0xff;
+    let reserved = bytes.get(reserved_at..mode_at)?;
+    if !sentinel_ok || reserved != [0, 0, 0] || secondary > count || count == 0 {
+        return None;
+    }
+    // Mode 1 stores one row per entry. Its secondary count differs from the
+    // entry count by at most one (§5.4.2). Mode 0 does not use that bound.
+    if mode == 1 && count.checked_sub(secondary).is_some_and(|delta| delta > 1) {
+        return None;
+    }
+    Some((count, mode, marker.checked_add(point_header::LEN)?))
+}
+
+fn mode1_rows(bytes: &[u8], table: usize, count: usize) -> Option<Vec<[f32; 3]>> {
+    let extent = count.checked_mul(point_row::LEN)?.checked_add(table)?;
+    bytes.get(table..extent)?;
+    let mut rows = Vec::with_capacity(count);
+    for index in 0..count {
+        let at = table.checked_add(index.checked_mul(point_row::LEN)?)?;
+        let point = [
+            View::f32_le_at(bytes, at)?,
+            View::f32_le_at(bytes, at.checked_add(point_row::Y)?)?,
+            View::f32_le_at(bytes, at.checked_add(point_row::Z)?)?,
+        ];
+        if point.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        rows.push(point);
+    }
+    Some(rows)
+}
+
+fn mode0_rows(bytes: &[u8], controls: usize, count: usize) -> Option<Vec<[f32; 3]>> {
+    let packed_len = count.checked_add(3)? / 4;
+    let delimiter = controls.checked_add(packed_len)?;
+    if bytes.get(delimiter).copied()? != 0xff {
+        return None;
+    }
+    let scalar_count_at = delimiter.checked_add(scalar_prefix::SCALAR_COUNT)?;
+    let Ok(scalar_count) = usize::try_from(View::u32_le_at(bytes, scalar_count_at)?) else {
+        return None;
+    };
+    let scalars = scalar_count_at.checked_add(scalar_prefix::LEN - scalar_prefix::SCALAR_COUNT)?;
+    let scalar_extent = scalar_count.checked_mul(4)?.checked_add(scalars)?;
+    bytes.get(controls..scalar_extent)?;
+    let mut previous = [0.0f32; 3];
+    let mut scalar = 0usize;
+    let mut rows = Vec::with_capacity(count);
+    for index in 0..count {
+        let packed = bytes.get(controls.checked_add(index / 4)?).copied()?;
+        let code = (packed >> (2 * (index % 4))) & 3;
+        let mut read = || -> Option<f32> {
+            if scalar >= scalar_count {
+                return None;
+            }
+            let at = scalars.checked_add(scalar.checked_mul(4)?)?;
+            scalar = scalar.checked_add(1)?;
+            let value = View::f32_le_at(bytes, at)?;
+            value.is_finite().then_some(value)
+        };
+        let point = match code {
+            0 => [read()?, read()?, read()?],
+            1 => previous,
+            2 => [previous[0], previous[1], read()?],
+            3 => [previous[0], read()?, read()?],
+            _ => return None,
+        };
+        previous = point;
+        rows.push(point);
+    }
+    (scalar == scalar_count).then_some(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{attach, indexed_table};
+    use cadmpeg_ir::codec::DecodeBody;
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::report::decode::DecodeTransfer;
+    use cadmpeg_ir::tessellation::Meshed;
+
+    use crate::loss::CatiaLossCode;
+
+    fn report() -> DecodeBody {
+        DecodeBody::new(DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ))
+    }
+
+    fn f32s(values: &[f32]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn mode1(points: &[[f32; 3]]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 0xff]);
+        let count = u32::try_from(points.len()).expect("count");
+        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes.push(0xff);
+        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
+        for point in points {
+            bytes.extend_from_slice(&f32s(point));
+        }
+        bytes
+    }
+
+    fn triangle(handles: [u16; 3]) -> Vec<u8> {
+        let mut bytes = vec![0x01, 0x41, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00];
+        for handle in handles {
+            bytes.extend_from_slice(&handle.to_be_bytes());
+        }
+        bytes
+    }
+
+    fn spine(packets: &[Vec<u8>], edge: Option<[u16; 2]>, vertices: &[[f32; 3]]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for packet in packets {
+            bytes.extend_from_slice(packet);
+        }
+        for _ in packets {
+            bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
+        }
+        match edge {
+            Some([start, end]) => {
+                bytes.extend_from_slice(&[0x01, 0x01, 0x01, 0x02, 0x02]);
+                bytes.extend_from_slice(&start.to_be_bytes());
+                bytes.extend_from_slice(&end.to_be_bytes());
+            }
+            None => bytes.extend_from_slice(&[0x01, 0x01, 0x00]),
+        }
+        bytes.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+        bytes.extend_from_slice(&[0x01, 0x02, 0x00]);
+        bytes.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+        let count = u8::try_from(vertices.len()).expect("vertex count");
+        bytes.extend_from_slice(&[0x01, 0x06, count]);
+        for point in vertices {
+            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
+            bytes.extend_from_slice(&f32s(point));
+        }
+        bytes
+    }
+
+    #[test]
+    fn mode1_table_is_handle_order() {
+        let points = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        assert_eq!(
+            indexed_table(&mode1(&points)).as_deref(),
+            Some(points.as_slice())
+        );
+    }
+
+    #[test]
+    fn mode0_table_reconstructs_prefix_codes() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 0xff]);
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.push(0xff);
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+        // code 0, then code 1: read XYZ and repeat it.
+        bytes.push(0x04);
+        bytes.push(0xff);
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&f32s(&[1.0, 2.0, 3.0]));
+        assert_eq!(
+            indexed_table(&bytes).as_deref(),
+            Some([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]].as_slice())
+        );
+    }
+
+    #[test]
+    fn a_second_marker_refuses_the_table() {
+        let mut bytes = mode1(&[[1.0, 2.0, 3.0]]);
+        bytes.extend_from_slice(&mode1(&[[4.0, 5.0, 6.0]]));
+        assert!(indexed_table(&bytes).is_none());
+    }
+
+    #[test]
+    fn a_run_without_a_coordinate_table_emits_nothing() {
+        let bytes = spine(
+            &[triangle([0, 1, 2])],
+            None,
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        );
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach(&bytes, &bytes, &mut ir, &mut report);
+        assert!(ir.model.tessellations.is_empty());
+        assert!(report.losses.is_empty());
+    }
+
+    #[test]
+    fn an_indexed_table_emits_the_trim_triangles_and_edge_segments() {
+        let points = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        let mut bytes = spine(
+            &[triangle([0, 1, 2]), triangle([0, 2, 1])],
+            Some([0, 1]),
+            &points,
+        );
+        bytes.extend_from_slice(&mode1(&points));
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach(&bytes, &bytes, &mut ir, &mut report);
+        assert!(report.losses.is_empty());
+        assert_eq!(ir.model.tessellations.len(), 1);
+        let mesh = &ir.model.tessellations[0];
+        assert_eq!(mesh.id.as_str(), "catia:standard:tessellation#0");
+        assert_eq!(mesh.triangles(), vec![[0, 1, 2], [0, 2, 1]]);
+        assert_eq!(mesh.feature_edges(), &[[0, 1]]);
+        assert!(matches!(mesh.of, Meshed::Unresolved));
+        assert_eq!(mesh.triangle_groups().len(), 2);
+        assert_eq!(
+            mesh.vertices()
+                .iter()
+                .map(|point| [point.x, point.y, point.z])
+                .collect::<Vec<_>>(),
+            vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]]
+        );
+    }
+
+    #[test]
+    fn an_out_of_range_handle_omits_that_face_and_counts_it() {
+        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let mut bytes = spine(&[triangle([0, 1, 2]), triangle([0, 1, 9])], None, &points);
+        bytes.extend_from_slice(&mode1(&points));
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach(&bytes, &bytes, &mut ir, &mut report);
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert_eq!(ir.model.tessellations[0].triangle_count(), 1);
+        assert_eq!(report.losses.len(), 1);
+        assert_eq!(
+            report.losses[0].code,
+            CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()
+        );
+        assert!(report.losses[0].message.starts_with('1'));
+    }
+
+    #[test]
+    fn strip_parity_follows_the_trim_expansion() {
+        let mut packet = vec![0x01, 0x42, 0x01, 0xff, 0x04, 0x00, 0x00, 0x00];
+        packet.extend_from_slice(&4u16.to_be_bytes());
+        for handle in [0u16, 1, 2, 3] {
+            packet.extend_from_slice(&handle.to_be_bytes());
+        }
+        let points = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let mut bytes = spine(&[packet], None, &points);
+        bytes.extend_from_slice(&mode1(&points));
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach(&bytes, &bytes, &mut ir, &mut report);
+        assert!(report.losses.is_empty());
+        assert_eq!(
+            ir.model.tessellations[0].triangles(),
+            vec![[0, 1, 2], [2, 1, 3]]
+        );
+    }
+
+    #[test]
+    fn a_completed_motif_without_an_indexed_table_emits_nothing() {
+        let mut packets = Vec::new();
+        for handles in [[0u16, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]] {
+            let mut packet = vec![0x01, 0x4a, 0x01, 0xff, 0x04, 0x00, 0x00, 0x00];
+            packet.extend_from_slice(&f32s(&[0.0, 0.0, 1.0]));
+            packet.extend_from_slice(&4u16.to_be_bytes());
+            for handle in handles {
+                packet.extend_from_slice(&handle.to_be_bytes());
+            }
+            packets.push(packet);
+        }
+        let vertices: Vec<[f32; 3]> = (0..8u8).map(|index| [f32::from(index), 0.0, 0.0]).collect();
+        let bytes = spine(&packets, None, &vertices);
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach(&bytes, &bytes, &mut ir, &mut report);
+        assert!(report.losses.is_empty());
+        assert!(ir.model.tessellations.is_empty());
+    }
+
+    #[test]
+    fn a_unique_face_group_keys_the_tessellation_to_its_body() {
+        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let mut bytes = spine(&[triangle([0, 1, 2])], None, &points);
+        bytes.extend_from_slice(&mode1(&points));
+        let mut ir = CadIr::empty();
+        let body = cadmpeg_ir::ids::BodyId::mint("catia:standard:body#0").expect("id");
+        let region = cadmpeg_ir::ids::RegionId::mint("catia:standard:region#0").expect("id");
+        let shell = cadmpeg_ir::ids::ShellId::mint("catia:standard:shell#0").expect("id");
+        let surface = cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("id");
+        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
+            id: body.clone(),
+            kind: cadmpeg_ir::topology::BodyKind::Solid,
+            transform: None,
+            name: None,
+            color: None,
+            visible: None,
+            unstated: None,
+        });
+        ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
+            region.clone(),
+            body.clone(),
+            Vec::new(),
+        ));
+        ir.geometry
+            .shells
+            .push(cadmpeg_ir::topology::Shell::new(shell.clone(), region));
+        ir.geometry.faces.push(cadmpeg_ir::topology::Face {
+            id: cadmpeg_ir::ids::FaceId::mint("catia:standard:face#0").expect("id"),
+            shell,
+            surface,
+            sense: cadmpeg_ir::topology::Sense::Forward,
+            loops: cadmpeg_ir::topology::FaceLoops::Unspecified { loops: Vec::new() },
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+        let mut report = report();
+        attach(&bytes, &bytes, &mut ir, &mut report);
+        let mesh = &ir.model.tessellations[0];
+        assert_eq!(
+            mesh.of.body().map(cadmpeg_ir::ids::BodyId::as_str),
+            Some("catia:standard:body#0")
+        );
+        assert_eq!(mesh.of.faces().len(), 1);
+        assert_eq!(
+            mesh.triangle_groups()[0]
+                .face
+                .as_ref()
+                .map(cadmpeg_ir::ids::FaceId::as_str),
+            Some("catia:standard:face#0")
+        );
+    }
+
+    #[test]
+    fn the_standard_fixture_gains_no_display_mesh() {
+        let part = crate::test_support::test_container::standard_catpart();
+        crate::test_support::with_service_context(|ctx| {
+            let decoded =
+                crate::decode::decode(ctx, cadmpeg_core::decode::View::over_retained(&part))
+                    .expect("decode the standard fixture");
+            assert!(decoded.ir.model.tessellations.is_empty());
+            assert!(decoded.body.losses.iter().all(|loss| {
+                loss.code != CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()
+            }));
+        });
+    }
+}

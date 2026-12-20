@@ -281,6 +281,11 @@ pub(crate) enum CatiaLossCode {
     /// The face surface reference supplies the loop surface. The sign trailer
     /// keeps the standard prefix and omits the terminal zero word.
     TopologyE5LoopSurfaceOmitted,
+    /// A trim face uses handles outside the admitted visualization coordinate table.
+    ///
+    /// The face is omitted from the display tessellation. The note's leading
+    /// count is the number of omitted faces.
+    GeometryDisplayMeshFacesUnmapped,
 }
 }
 
@@ -442,6 +447,7 @@ impl CatiaLossCode {
             Self::AttributesVisualizationUnbound => "attributes.visualization-unbound",
             Self::GeometryE5ShortCircleRemainder => "geometry.e5-short-circle-remainder",
             Self::TopologyE5LoopSurfaceOmitted => "topology.e5-loop-surface-omitted",
+            Self::GeometryDisplayMeshFacesUnmapped => "geometry.display-mesh-face-unmapped",
         }
     }
 
@@ -505,6 +511,7 @@ impl CatiaLossCode {
             | Self::GeometryPlaneBoundsNotTransferred
             | Self::GeometryUnresolvedCarriers
             | Self::GeometryBrepNotTransferred
+            | Self::GeometryDisplayMeshFacesUnmapped
             | Self::GeometryPlaneParametersInvalid
             | Self::GeometryAnalyticPayloadInvalid
             | Self::GeometryParameterRangeInvalid
@@ -726,6 +733,7 @@ mod tests {
                 "attributes.visualization-unbound",
                 "geometry.e5-short-circle-remainder",
                 "topology.e5-loop-surface-omitted",
+                "geometry.display-mesh-face-unmapped",
             ]
         );
     }
