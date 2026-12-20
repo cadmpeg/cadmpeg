@@ -66,7 +66,7 @@ fn affine_curve_ranges_reparameterize_without_changing_geometry() {
         &mut crate::nurbs::LaneRefusals::new(),
     )
     .expect("equal-span NURBS translation") else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     assert_eq!(translated.knots().as_slice(), [0.0, 0.0, 10.0, 10.0]);
     assert_eq!(translated.control_points(), nurbs.control_points());
@@ -114,7 +114,7 @@ fn affine_curve_ranges_reparameterize_without_changing_geometry() {
         &mut crate::nurbs::LaneRefusals::new(),
     )
     .expect("positive affine NURBS mapping") else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     assert_eq!(scaled.knots().as_slice(), [0.0, 0.0, 2.0, 2.0]);
     assert_eq!(

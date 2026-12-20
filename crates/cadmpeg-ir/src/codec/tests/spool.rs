@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 
 use super::decoded;
 use crate::codec::write::{CadirEncoder, EncodeInput, Encoder};
-use crate::codec::{DecodeResult, FormatId};
+use crate::codec::DecodeResult;
 use crate::examples::unit_cube;
 use crate::hash::digest::Sha256Digest;
 use crate::report::strictness::Strictness;
@@ -38,7 +38,7 @@ fn decode(spool: Option<&dyn Spool>) -> DecodeResult {
     let result = DecodeResult::from_decoded(
         &ctx,
         decoded(unit_cube().expect("valid unit cube fixture")),
-        FormatId::new("test"),
+        crate::format_id!("test"),
         &Strictness::default(),
     )
     .unwrap();
@@ -126,7 +126,11 @@ fn a_spooled_decode_that_gives_up_a_record_leaves_the_json_of_the_document_it_re
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let ctx = ctx.with_spool(&spool);
     result
-        .record_content_digest(&ctx, FormatId::new("test"), super::ContentDigest::Record)
+        .record_content_digest(
+            &ctx,
+            crate::format_id!("test"),
+            super::ContentDigest::Record,
+        )
         .unwrap();
 
     assert!(spool.restarts.get() > 1, "the decode gives up no record");

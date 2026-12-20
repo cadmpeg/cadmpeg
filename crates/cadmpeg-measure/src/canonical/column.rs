@@ -3756,18 +3756,6 @@ fn basis_degree_1(
     values[0].is_finite() && values[1].is_finite() && slopes[0].is_finite() && slopes[1].is_finite()
 }
 
-const fn degree_as_f64<const P: usize>() -> f64 {
-    match P {
-        0 => 0.0,
-        1 => 1.0,
-        2 => 2.0,
-        3 => 3.0,
-        4 => 4.0,
-        5 => 5.0,
-        _ => panic!("unsupported const degree"),
-    }
-}
-
 fn basis_order<const N: usize, const P: usize>(
     knots: &[f64],
     span: usize,
@@ -3779,7 +3767,7 @@ fn basis_order<const N: usize, const P: usize>(
         assert!(P >= 1 && P <= 5);
         assert!(N == P + 1);
     }
-    let p_f64 = degree_as_f64::<P>();
+    let p_f64 = const { [0.0, 1.0, 2.0, 3.0, 4.0, 5.0][P] };
     let k = &knots[span + 1 - P..=span + P];
     let mut left = [0.0; N];
     let mut right = [0.0; N];
@@ -4981,7 +4969,7 @@ mod tests {
                         3 => basis_order::<4, 3>(&knots, s, t, &mut got_vals, &mut got_slps),
                         4 => basis_order::<5, 4>(&knots, s, t, &mut got_vals, &mut got_slps),
                         5 => basis_order::<6, 5>(&knots, s, t, &mut got_vals, &mut got_slps),
-                        _ => unreachable!(),
+                        _ => panic!("unexpected branch"),
                     };
                     assert!(ok);
                     for r in 0..n {
@@ -5004,7 +4992,7 @@ mod tests {
                         3 => basis_values_order::<4, 3>(&knots, s, t, &mut got_only),
                         4 => basis_values_order::<5, 4>(&knots, s, t, &mut got_only),
                         5 => basis_values_order::<6, 5>(&knots, s, t, &mut got_only),
-                        _ => unreachable!(),
+                        _ => panic!("unexpected branch"),
                     };
                     assert!(ok_only);
                     for r in 0..n {
@@ -5148,7 +5136,7 @@ mod tests {
                             (3, 1, true) => contract_surface_partials_fixed::<3, 1, 4, 2, true>(
                                 &eval, &surface, &at, true,
                             ),
-                            _ => unreachable!(),
+                            _ => panic!("unexpected branch"),
                         }
                         .unwrap()
                         .unwrap();

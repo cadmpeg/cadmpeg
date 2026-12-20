@@ -334,8 +334,7 @@ fn rhino_omitted_model_arena_is_rejected_by_the_shared_plan_gate() {
 struct NotImplementedEncoder;
 
 impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
-    const FORMAT: cadmpeg_ir::codec::FormatId =
-        cadmpeg_ir::codec::FormatId::new("notimplementedtest");
+    const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::format_id!("notimplementedtest");
     const NAME: &'static str = "test";
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
@@ -1231,7 +1230,7 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
 struct PerFile;
 
 impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
-    const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::codec::FormatId::new("cadir");
+    const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
