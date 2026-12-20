@@ -159,7 +159,7 @@ fn hem_flat_and_open_preserve_length_basis_and_flat_or_open_uncertainty() {
                         HemForm::Open { gap, .. } => {
                             *gap = Some(Dimension::Literal(positive(3.0)));
                         }
-                        _ => unreachable!(),
+                        _ => panic!("unexpected branch"),
                     }
                 }
             }
@@ -373,7 +373,7 @@ fn hole_with_points_and_placed(placed_coords: Vec<[f64; 3]>, whole_sketch: bool)
     ]);
 
     let FeatureOperation::Hole(mut base_hole) = hole(None, false) else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     base_hole.thread = None;
     base_hole.targets = Some(Targets::All {});

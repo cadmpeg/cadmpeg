@@ -466,6 +466,7 @@ fn blank(source_index: u32) -> FeatureHistoryState {
         state_after: None,
         state_before: None,
         body_key: None,
+        result_key: None,
         binding: Binding::Bound,
     }
 }
@@ -476,7 +477,7 @@ fn unbound(reason: UnboundReason) -> Binding {
 
 #[test]
 fn a_feature_binds_to_the_state_that_adds_its_tag_and_the_state_before() {
-    let record = bind(&index(), blank(5), Check::None, None);
+    let record = bind(&index(), blank(5), Check::None, None, None);
     assert_eq!(record.binding, Binding::Bound);
     assert_eq!(
         record.state_after,
@@ -491,29 +492,29 @@ fn a_feature_binds_to_the_state_that_adds_its_tag_and_the_state_before() {
 
 #[test]
 fn a_feature_without_a_tag_is_unbound() {
-    let record = bind(&index(), blank(99), Check::None, None);
+    let record = bind(&index(), blank(99), Check::None, None, None);
     assert_eq!(record.binding, unbound(UnboundReason::NoTag));
     assert_eq!(record.state_after, None);
     assert_eq!(record.state_before, None);
-    let split = bind(&index(), blank(99), Check::Split, Some(9));
+    let split = bind(&index(), blank(99), Check::Split, Some(9), None);
     assert_eq!(split.binding, unbound(UnboundReason::NoTag));
 }
 
 #[test]
 fn a_split_needs_a_body_key_that_leaves_between_the_two_states() {
-    let bound = bind(&index(), blank(5), Check::Split, Some(9));
+    let bound = bind(&index(), blank(5), Check::Split, Some(9), None);
     assert_eq!(bound.binding, Binding::Bound);
     assert_eq!(bound.body_key, Some(9));
     // The key stays in both states, or is in neither, or only appears.
     for key in [7, 3] {
-        let record = bind(&index(), blank(5), Check::Split, Some(key));
+        let record = bind(&index(), blank(5), Check::Split, Some(key), None);
         assert_eq!(
             record.binding,
             unbound(UnboundReason::BodyKeyMismatch),
             "{key}"
         );
     }
-    let unresolved = bind(&index(), blank(5), Check::Split, None);
+    let unresolved = bind(&index(), blank(5), Check::Split, None, None);
     assert_eq!(
         unresolved.binding,
         unbound(UnboundReason::BodyKeyUnresolved)
@@ -522,11 +523,11 @@ fn a_split_needs_a_body_key_that_leaves_between_the_two_states() {
 
 #[test]
 fn a_base_needs_a_body_key_that_appears_between_the_two_states() {
-    let bound = bind(&index(), blank(5), Check::Base, Some(7));
+    let bound = bind(&index(), blank(5), Check::Base, Some(7), None);
     assert_eq!(bound.binding, Binding::Bound);
     assert_eq!(bound.body_key, Some(7));
     for key in [9, 3] {
-        let record = bind(&index(), blank(5), Check::Base, Some(key));
+        let record = bind(&index(), blank(5), Check::Base, Some(key), None);
         assert_eq!(
             record.binding,
             unbound(UnboundReason::BodyKeyMismatch),
@@ -535,18 +536,51 @@ fn a_base_needs_a_body_key_that_appears_between_the_two_states() {
     }
     // Source 6 is added in the newest state, which keeps key 7 from the state
     // before it.
-    let kept = bind(&index(), blank(6), Check::Base, Some(7));
+    let kept = bind(&index(), blank(6), Check::Base, Some(7), None);
     assert_eq!(kept.binding, unbound(UnboundReason::BodyKeyMismatch));
 }
 
 #[test]
 fn a_body_check_at_the_oldest_state_has_no_predecessor() {
-    let record = bind(&index(), blank(8), Check::Base, Some(9));
+    let record = bind(&index(), blank(8), Check::Base, Some(9), None);
     assert_eq!(record.state_before, None);
     assert_eq!(record.binding, unbound(UnboundReason::NoPredecessor));
-    let plain = bind(&index(), blank(8), Check::None, None);
+    let plain = bind(&index(), blank(8), Check::None, None, None);
     assert_eq!(plain.binding, Binding::Bound);
     assert_eq!(plain.state_before, None);
+}
+
+#[test]
+fn a_stated_result_key_records_a_body_key_the_state_after_holds() {
+    // Source 5 first appears in state 1, whose body records hold key 7.
+    let bound = bind(&index(), blank(5), Check::None, None, Some(7));
+    assert_eq!(bound.binding, Binding::Bound);
+    assert_eq!(bound.result_key, Some(7));
+    assert_eq!(bound.body_key, None);
+    // A stated key that no body record of the state has states nothing.
+    let absent = bind(&index(), blank(5), Check::None, None, Some(9));
+    assert_eq!(absent.binding, Binding::Bound);
+    assert_eq!(absent.result_key, None);
+    // A stated key that shares the state with another body still states the
+    // result. The other key does too, and a key the state does not hold does not.
+    let mut shared = index();
+    shared.states[1].body_keys.push(9);
+    let among = bind(&shared, blank(5), Check::None, None, Some(7));
+    assert_eq!(among.binding, Binding::Bound);
+    assert_eq!(among.result_key, Some(7));
+    let other = bind(&shared, blank(5), Check::None, None, Some(9));
+    assert_eq!(other.result_key, Some(9));
+    let missing = bind(&shared, blank(5), Check::None, None, Some(3));
+    assert_eq!(missing.result_key, None);
+}
+
+#[test]
+fn a_stated_result_key_records_the_sole_body_at_the_oldest_state() {
+    // Source 8 first appears in the oldest state, whose body records hold key 9.
+    let bound = bind(&index(), blank(8), Check::None, None, Some(9));
+    assert_eq!(bound.binding, Binding::Bound);
+    assert_eq!(bound.state_before, None);
+    assert_eq!(bound.result_key, Some(9));
 }
 
 fn link(ordinal: u32, entity_id: u32) -> PmDcKernelEntityLink {
@@ -634,6 +668,7 @@ fn extrude_record() -> crate::feature::operation::Operation {
         })),
         op: BodyBoolean::NewBody,
         solid: true,
+        bodies: crate::feature::maps::BodyOperand::set(Vec::new()),
     }
 }
 
@@ -685,6 +720,7 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         operations.insert(feature.id(), extrude_record());
     }
     let inputs = |wrapper_links| Inputs {
+        results: &[],
         features: &features,
         nodes: Nodes {
             nodes: &model,
@@ -742,6 +778,7 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
     let records = join(
         &index(),
         &Inputs {
+            results: &[],
             features: &features,
             nodes: Nodes {
                 nodes: &model,
@@ -784,6 +821,7 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
     let records = join(
         &index(),
         &Inputs {
+            results: &[],
             features: &features,
             nodes: Nodes {
                 nodes: &model,
@@ -800,10 +838,61 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
 }
 
 #[test]
+fn the_join_records_a_stated_result_key_that_is_the_sole_body() {
+    let extrude = source(1, 5, &[]);
+    let properties = [wrapper_property(10)];
+    let wrapper = &properties[0];
+    let model = [node(&extrude, "Extrude")];
+    let features = [extrude];
+    let operations = BTreeMap::from([(features[0].id(), extrude_record())]);
+    let results = [crate::feature::result::FeatureResult {
+        output_of: model[0].id.clone(),
+        bodies: vec![cadmpeg_core::text::NonBlankString::new(wrapper.id()).expect("wrapper")],
+        edges: Vec::new(),
+        native_ref: "collection".to_owned(),
+    }];
+    let join_with = |kernel_links: &[PmDcKernelEntityLink], wrapper_links: &[WrapperLink]| {
+        join(
+            &index(),
+            &Inputs {
+                features: &features,
+                nodes: Nodes {
+                    nodes: &model,
+                    operations: &operations,
+                },
+                kernel_links,
+                wrapper_links,
+                properties: &properties,
+                results: &results,
+            },
+        )
+    };
+    // The wrapper joins to key 7, which state 1 holds: source 5 first appears
+    // in state 1.
+    let kernel_link = link(20, 7);
+    let joins = [wrapper_link(wrapper, &kernel_link)];
+    let records = join_with(std::slice::from_ref(&kernel_link), &joins);
+    assert_eq!(records[0].binding, Binding::Bound);
+    assert_eq!(records[0].result_key, Some(7));
+    // A wrapper that joins to key 9, which no body record of state 1 has,
+    // states nothing.
+    let far_link = link(21, 9);
+    let far_joins = [wrapper_link(wrapper, &far_link)];
+    let records = join_with(std::slice::from_ref(&far_link), &far_joins);
+    assert_eq!(records[0].binding, Binding::Bound);
+    assert_eq!(records[0].result_key, None);
+    // A result whose wrapper has no link join states nothing.
+    let records = join_with(std::slice::from_ref(&kernel_link), &[]);
+    assert_eq!(records[0].binding, Binding::Bound);
+    assert_eq!(records[0].result_key, None);
+}
+
+#[test]
 fn a_validated_arena_refuses_a_forged_record() {
     let features = [source(1, 5, &[])];
     let model = [node(&features[0], "Extrude")];
     let inputs = Inputs {
+        results: &[],
         features: &features,
         nodes: Nodes {
             nodes: &model,
@@ -827,6 +916,12 @@ fn a_validated_arena_refuses_a_forged_record() {
             .collect::<Vec<_>>()
     };
     assert!(selected(&records).is_empty());
+    let mut stored_result = records.clone();
+    stored_result[0].body_key = Some(7);
+    assert!(selected(&stored_result).is_empty());
+    let mut unchecked_split = records.clone();
+    unchecked_split[0].kind = SPLIT_TAG.to_owned();
+    assert_eq!(selected(&unchecked_split).len(), 1);
     let mut wrong_source = records.clone();
     wrong_source[0].source_index = 6;
     assert_eq!(selected(&wrong_source).len(), 1);
@@ -900,6 +995,7 @@ fn a_binding_through_a_tag_of_another_schema_states_the_assumption() {
         unread: None,
         schema_assumed: 2,
         bodies: crate::feature::history_bodies::Built::default(),
+        step_effects: BTreeMap::new(),
     });
     assert_eq!(notes.len(), 1);
     assert_eq!(
@@ -922,6 +1018,7 @@ fn losses_count_unbound_split_and_base_features_and_unread_chains() {
         unread: None,
         schema_assumed: 0,
         bodies: crate::feature::history_bodies::Built::default(),
+        step_effects: BTreeMap::new(),
     });
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].code.local_code(), "feature.history-state-unbound");
@@ -938,6 +1035,41 @@ fn losses_count_unbound_split_and_base_features_and_unread_chains() {
         unread: None,
         schema_assumed: 0,
         bodies: crate::feature::history_bodies::Built::default(),
+        step_effects: BTreeMap::new(),
     })
     .is_empty());
+}
+
+#[test]
+fn result_wrapper_link_supplies_a_non_base_feature_body_key() {
+    let feature = source(1, 6, &[]);
+    let wrappers = [wrapper_property(10)];
+    let links = [link(20, 7)];
+    let joins = [wrapper_link(&wrappers[0], &links[0])];
+    let model = [node(&feature, "Extrude")];
+    let operations = BTreeMap::from([(feature.id(), extrude_record())]);
+    let results = [crate::feature::result::FeatureResult::new(
+        &feature.identity,
+        vec![cadmpeg_core::text::NonBlankString::new(wrappers[0].id()).unwrap()],
+        wrappers[0].id(),
+    )
+    .unwrap()
+    .unwrap()];
+    let features = [feature];
+    let records = join(
+        &index(),
+        &Inputs {
+            results: &results,
+            features: &features,
+            nodes: Nodes {
+                nodes: &model,
+                operations: &operations,
+            },
+            kernel_links: &links,
+            wrapper_links: &joins,
+            properties: &wrappers,
+        },
+    );
+    assert_eq!(records[0].binding, Binding::Bound);
+    assert_eq!(records[0].body_key, Some(7));
 }

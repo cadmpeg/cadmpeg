@@ -103,10 +103,10 @@ fn work_axis_partial_evidence_and_literal_names_survive_real_f3z_merge() {
             Some(ParameterOwner::Feature(axes[0].id.clone()))
         );
         let FeatureOperation::Datum(datum) = &axes[0].definition.operation else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let DatumElement::Axis(axis) = &datum.element else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         assert!(axis.resolved.is_some());
         let native = crate::native::F3dNative::load_inner(

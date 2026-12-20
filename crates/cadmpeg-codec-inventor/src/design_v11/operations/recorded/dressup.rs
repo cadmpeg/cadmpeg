@@ -87,6 +87,19 @@ pub(super) fn chamfer(
                 support.selector,
             )])?),
         ),
+        ChamferSize::DistanceAngle {
+            distance,
+            angle,
+            support,
+        } => (
+            Some(new::ChamferSize::DistanceAngle {
+                distance: Some(Dimension::Literal(*distance)),
+                angle: Some(Dimension::Literal(*angle)),
+            }),
+            Some(selections::selection(vec![selections::source_pick(
+                support.selector,
+            )])?),
+        ),
         ChamferSize::Unread { values, support } => (
             Some(match values {
                 UnreadChamfer::DistanceAngle { distance, angle } => {
@@ -275,7 +288,21 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
             }),
         },
         standard: None,
-        thread: None,
+        thread: hole.thread.as_ref().map(|fields| new::ThreadSpec {
+            standard: fields.standard.as_ref().map(|standard| new::StandardSize {
+                standard: standard.clone(),
+                kind: None,
+                size: fields.designation.clone().map(Dimension::Literal),
+                class: fields.class.clone(),
+            }),
+            major_diameter: None,
+            minor_diameter: fields.minor_diameter.map(Dimension::Literal),
+            pitch_diameter: None,
+            pitch: fields.pitch.map(Dimension::Literal),
+            hand: None,
+            length: None,
+            modeled: None,
+        }),
         targets: Some(cadmpeg_ir::design::options::Targets::unread(
             cadmpeg_ir::design::selection::Anchor::Input,
         )),

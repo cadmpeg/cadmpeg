@@ -24,7 +24,7 @@ fn raw_point_or_line(
             start: start.get(),
             end: end.get(),
         },
-        _ => unreachable!("axial profile fixtures contain only points and lines"),
+        _ => panic!("axial profile fixtures contain only points and lines"),
     }
 }
 
@@ -169,7 +169,7 @@ fn axial_profile_resolves_counterbore_roles() {
                     &mut definition;
 
                 let SketchGeometryDefinition::Line { start, end } = definition else {
-                    unreachable!();
+                    panic!("unexpected branch");
                 };
                 start.u += 42.0;
                 start.v -= 17.0;
@@ -197,7 +197,7 @@ fn axial_profile_resolves_counterbore_roles() {
                     &mut definition;
 
                 let SketchGeometryDefinition::Line { start, end } = definition else {
-                    unreachable!();
+                    panic!("unexpected branch");
                 };
                 let offset = cadmpeg_core::convert::f64_from_index(ordinal + 1)
                     .expect("ordinal is exact in f64")
@@ -312,7 +312,7 @@ fn axial_profile_resolves_counterdrill_roles() {
                         end.u -= 11.0;
                         end.v += 7.0;
                     }
-                    _ => unreachable!(),
+                    _ => panic!("unexpected branch"),
                 }
             };
             definition.try_into()
@@ -620,7 +620,7 @@ fn axial_profile_resolves_countersink_and_drill_point_roles() {
                         end.u += 21.0;
                         end.v -= 33.0;
                     }
-                    _ => unreachable!(),
+                    _ => panic!("unexpected branch"),
                 }
             };
             definition.try_into()
@@ -703,7 +703,7 @@ fn axial_profile_resolves_open_countersink_with_optional_terminal_overrun() {
                         &mut definition;
 
                     let SketchGeometryDefinition::Line { start, end } = definition else {
-                        unreachable!();
+                        panic!("unexpected branch");
                     };
                     start.u += 20.0;
                     start.v += 30.0;
@@ -732,7 +732,7 @@ fn axial_profile_resolves_open_countersink_with_optional_terminal_overrun() {
                     &mut definition;
 
                 let SketchGeometryDefinition::Line { start, end } = definition else {
-                    unreachable!();
+                    panic!("unexpected branch");
                 };
                 let offset = cadmpeg_core::convert::f64_from_index(index + 1)
                     .expect("index is exact in f64")

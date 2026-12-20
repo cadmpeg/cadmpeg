@@ -1,6 +1,7 @@
-use super::{declaration, feature_bytes, flange_display, name_and_id};
+use super::{declaration, feature_bytes, name_and_id};
 use crate::carchive::reader::{Reader, Stop};
 use crate::carchive::rules::feature::{corner_relief, feature};
+use crate::test_support::carchive::flange_display;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;

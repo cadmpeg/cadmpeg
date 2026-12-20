@@ -1091,7 +1091,7 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
                 )
             })
             .collect::<HashMap<_, _>>();
-        let compact = crate::history_records::tail::compact(archive.clone().into_iter().collect());
+        let compact = crate::history_records::tail::compact(&archive.clone().into_iter().collect());
         for (left, a) in &archive {
             for (right, b) in &archive {
                 assert_eq!(
@@ -1211,7 +1211,7 @@ fn body_record_equality_ignores_the_leading_name_of_an_archived_record() {
             (1, before.clone()),
             (2, after.clone()),
         ]);
-        let records = crate::history_records::tail::compact(archive);
+        let records = crate::history_records::tail::compact(&archive);
         records[&1].same_content(&records[&2])
     };
 

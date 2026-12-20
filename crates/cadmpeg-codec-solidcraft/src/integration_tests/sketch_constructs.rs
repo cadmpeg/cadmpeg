@@ -160,7 +160,7 @@ fn offset_model(rectangle: bool) -> CadIr {
         source.construction = Some(true);
     }
     let Dimension::Parameter(d) = design::push_length::<Length>(&mut ir, "Sketch", "d", 2.0) else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     design::push_constraint(
         &mut ir,
@@ -320,7 +320,7 @@ fn child_offset_listed_first_tracks_both_parent_edits() {
     for (index, name, d) in [(1, "d2", 3.0), (0, "d1", 2.0)] {
         let Dimension::Parameter(param) = design::push_length::<Length>(&mut ir, "Sketch", name, d)
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         design::push_constraint(
             &mut ir,
@@ -527,7 +527,7 @@ fn mismatched_offsets_and_ambiguous_patterns_are_refused() {
         let mut duplicate = patterned(circular);
         let SketchRelation::Pattern(pattern) = &mut duplicate.design.sketch_constraints[1].relation
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         pattern.instances[1].index = InstanceIndex(vec![1]);
         assert!(matches!(write(&duplicate), Err(EncodeError::Failed(_))));
@@ -535,7 +535,7 @@ fn mismatched_offsets_and_ambiguous_patterns_are_refused() {
         let mut missing = patterned(circular);
         let SketchRelation::Pattern(pattern) = &mut missing.design.sketch_constraints[1].relation
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         pattern.instances.pop();
         assert!(matches!(write(&missing), Err(EncodeError::Failed(_))));
@@ -734,7 +734,7 @@ fn even_inactive_constraints_roles_and_later_profile_picks_protect_text() {
     let mut ir = annotated();
     let EntityDefinition::Defined { solved, .. } = &mut ir.design.sketch_entities[1].definition
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *solved = Some(design::circle([0.0, 0.0], 2.0));
     assert!(matches!(write(&ir), Err(EncodeError::Failed(_))));
@@ -770,10 +770,10 @@ fn both_grid_axes_keep_their_indices_when_the_first_count_shrinks() {
     let mut ir = patterned(false);
     let pitch = design::push_length(&mut ir, "Sketch", "dy", 20.0);
     let SketchRelation::Pattern(grid) = &mut ir.design.sketch_constraints[1].relation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let SketchPatternLayout::Linear { directions } = &mut grid.layout else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     directions.push(SketchPatternAxis {
         direction: Some(SketchPatternDirection::Angle(Dimension::Literal(

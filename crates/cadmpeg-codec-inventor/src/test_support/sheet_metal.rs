@@ -23,11 +23,14 @@ pub(crate) fn list(indices: &[u32]) -> PmDcReferenceList {
     .expect("list")
 }
 pub(crate) fn feature(ordinal: u32, slots: &[u32]) -> PmDcFeature {
-    let header = parse(&content_at(ordinal + 1, 29, &[]), |_, view| {
-        crate::pmdc::state_content_header(&mut crate::pmdc::Cursor::new(view), 29)
+    feature_in_version(ordinal, slots, 29)
+}
+pub(crate) fn feature_in_version(ordinal: u32, slots: &[u32], version: u8) -> PmDcFeature {
+    let header = parse(&content_at(ordinal + 1, version, &[]), |_, view| {
+        crate::pmdc::state_content_header(&mut crate::pmdc::Cursor::new(view), version)
     })
     .expect("header");
-    let payload:PmDcFeaturePayload=json::from_value(cadmpeg_core::json!({"save_version_major":29,"header":header,"state":-1,"outline_value":0,"properties":list(slots),"value":0})).expect("feature");
+    let payload:PmDcFeaturePayload=json::from_value(cadmpeg_core::json!({"save_version_major":version,"header":header,"state":-1,"outline_value":0,"properties":list(slots),"value":0})).expect("feature");
     Located::new(
         payload,
         RecordTypeId::try_from("914d8790d011f8d10008cabc0663dc09".to_owned()).expect("type"),
@@ -319,7 +322,7 @@ impl ContourFixture {
                     first_option: reference(23),
                     states: cadmpeg_ir::native::bytes::NativeBytes::new([1, 1, 1]),
                     second_option: reference(24),
-                    extension: reference(51),
+                    extension: Some(reference(51)),
                     value: 0,
                 },
             };

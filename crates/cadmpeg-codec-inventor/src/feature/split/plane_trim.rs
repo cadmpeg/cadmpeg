@@ -13,10 +13,6 @@ use crate::{
     record_identity::RecordTypeId,
 };
 
-/// Segment major versions with a settled retained-side rule.
-const SIDE_TRUE_VERSION: u8 = 19;
-const SIDE_FALSE_VERSIONS: [u8; 3] = [16, 19, 23];
-
 pub(super) fn definition<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
@@ -120,18 +116,6 @@ pub(super) fn definition<'a>(
         plane: plane(work_plane.record_ordinal()?)?,
         keep,
     })
-}
-
-pub(super) fn side_assumed(source: &PmDcFeature, keep: super::super::operation::TrimSide) -> bool {
-    match keep {
-        super::super::operation::TrimSide::Unread => false,
-        super::super::operation::TrimSide::Forward => {
-            source.save_version_major != SIDE_TRUE_VERSION
-        }
-        super::super::operation::TrimSide::Reverse => {
-            !SIDE_FALSE_VERSIONS.contains(&source.save_version_major)
-        }
-    }
 }
 
 #[cfg(test)]
