@@ -234,7 +234,7 @@ fn split_output_chains_require_unique_bound_acyclic_states() {
             4 => {
                 changed.states_mut()[1].next_ref = Some(0);
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(!resolves(&changed, 3, 0), "{mutation}");
     }

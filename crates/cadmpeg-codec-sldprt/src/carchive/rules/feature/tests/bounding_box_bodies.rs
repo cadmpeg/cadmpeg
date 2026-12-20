@@ -73,3 +73,31 @@ fn bounding_box_body_list_rejects_short_bodies_and_large_identifier_counts() {
         assert!(reader.native_body_lists.is_empty());
     }
 }
+
+#[test]
+fn a_second_box_form_holds_four_f64_a_flag_and_zero_bytes() {
+    use crate::carchive::rules::feature::bbox2;
+    for flag in [0_u32, 1] {
+        let mut bytes = 3_u32.to_le_bytes().to_vec();
+        for value in [0.2_f64, 0.0, 0.21, 0.02] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend([0; 4]);
+        bytes.extend(flag.to_le_bytes());
+        bytes.extend([0; 6]);
+        let end = bytes.len();
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 2, Some(16000));
+        assert!(bbox2(&mut reader).is_ok(), "{flag}");
+        assert_eq!(reader.p, end);
+    }
+    let mut wrong = 1_u32.to_le_bytes().to_vec();
+    wrong.extend([0; 46]);
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&wrong, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &wrong, 0, HashMap::new(), 2, Some(16000));
+    assert!(bbox2(&mut reader).is_err());
+}

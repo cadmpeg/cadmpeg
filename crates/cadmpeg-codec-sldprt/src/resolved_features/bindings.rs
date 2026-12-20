@@ -72,6 +72,7 @@ pub(crate) fn bind_scalar_operands_beside(
     represented_sketches.extend(represented_sketch_features(histories, beside));
     let metadata_ids = history_metadata_ids(histories);
     let features_by_id = crate::records::HistoryFeatures::new(histories);
+    let flat_sketches = crate::history::flat_sketches::sketch_ids(histories);
     for lane in lanes {
         for entity in &mut lane.sketch_entities {
             entity.feature_ref = None;
@@ -83,7 +84,12 @@ pub(crate) fn bind_scalar_operands_beside(
             .flat_map(|history| &history.features)
             .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
             .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
-            .filter_map(|feature| Some((names.of(feature)?.offset, feature.id.as_str())))
+            .filter_map(|feature| {
+                Some((
+                    names.of_flat_sketch(feature, &flat_sketches)?.offset,
+                    feature.id.as_str(),
+                ))
+            })
             .collect::<Vec<_>>();
         starts.sort_unstable_by_key(|left| left.0);
         if histories
@@ -329,6 +335,27 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
     Ok(notes)
 }
 
+/// Whether the sketch record `feature` is an alias `<base><n>` of exactly one
+/// sketch record `base` of its history that it repeats.
+fn repeats_a_sketch(
+    histories: &[crate::records::FeatureHistory],
+    feature: &crate::records::Feature,
+) -> bool {
+    crate::history::bind::sketch_alias_base_name(&feature.name).is_some_and(|base| {
+        histories
+            .iter()
+            .filter(|history| history.id == feature.parent)
+            .flat_map(|history| &history.features)
+            .filter(|other| {
+                other.xml_tag == "Sketch"
+                    && other.name == base
+                    && crate::history::bind::repeats_sketch_record(feature, other)
+            })
+            .count()
+            == 1
+    })
+}
+
 pub(super) fn bind_detached_legacy_sketch_objects(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
@@ -391,7 +418,17 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         .filter_map(|feature| Some((feature.source_value()?, feature)))
         .collect::<Vec<_>>();
     owners.sort_unstable_by_key(|(left, _)| *left);
+    // A sketch alias `<base><n>` of a sketch in its own history repeats that
+    // sketch, and owns no run where the runs and the other owners pair.
+    let drawn = owners
+        .iter()
+        .filter(|(_, feature)| !repeats_a_sketch(histories, feature))
+        .copied()
+        .collect::<Vec<_>>();
     let mut limit = limit;
+    if starts.len() != owners.len() && starts.len() == drawn.len() {
+        owners.clone_from(&drawn);
+    }
     if starts.len() != owners.len() {
         // The runs after the first dimension handle are sketch objects too
         // where, with them, the runs and the owners pair.
@@ -406,7 +443,10 @@ pub(super) fn bind_detached_legacy_sketch_objects(
             .map(crate::records::SketchInputEntity::offset)
             .collect::<Vec<_>>();
         let unlimited = runs(&all)?;
-        if unlimited.len() == owners.len() {
+        if unlimited.len() == owners.len() || unlimited.len() == drawn.len() {
+            if unlimited.len() != owners.len() {
+                owners = drawn;
+            }
             starts = unlimited;
             limit = u64_from_index(lane.native_payload.len());
         }

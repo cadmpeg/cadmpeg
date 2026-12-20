@@ -242,3 +242,43 @@ fn bend_classes_have_rules() {
         assert!(crate::carchive::rules::rule(class).is_some(), "{class}");
     }
 }
+
+/// Zero bytes, then a bend's 67-byte block trailer.
+fn trailer_after_zeros(zeros: usize) -> Vec<u8> {
+    let mut bytes = vec![0; zeros];
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.push(0);
+    bytes.extend([0xff; 8]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 26]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0xff; 12]);
+    bytes
+}
+
+/// The end that a bend under `parent` takes at the start of `bytes`.
+fn conversion_end(bytes: &[u8], parent: &str) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(18000));
+    reader.open.push((parent.into(), 0));
+    reader.open.push(("moOneBend_c".into(), 0));
+    super::super::conversion_bend_end(&reader)
+}
+
+#[test]
+fn a_bend_of_a_converted_solid_ends_with_its_block_trailer() {
+    let bytes = trailer_after_zeros(40);
+    assert_eq!(
+        conversion_end(&bytes, "moSolidToSheetMetal_c"),
+        Some(bytes.len())
+    );
+}
+
+#[test]
+fn a_bend_of_another_feature_does_not_end_at_its_trailer() {
+    let bytes = trailer_after_zeros(40);
+    assert_eq!(conversion_end(&bytes, "moSheetMetal_c"), None);
+}

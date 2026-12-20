@@ -15,8 +15,19 @@ pub(crate) const TYPE: [u8; 16] = [
     0x1f, 0x7e, 0x08, 0xa4, 0xd4, 0x11, 0x5f, 0x95, 0x60, 0x00, 0xc6, 0xa4, 0xca, 0xe1, 0xfb, 0xb0,
 ];
 const MILLIMETRES_PER_INCH: f64 = 25.4;
+/// Relative tolerance for stating the note's minor diameter as the bore
+/// diameter.
+const MINOR_DIAMETER_TOLERANCE: f64 = 1e-9;
 
+/// Whether the thread-definition grammar of segment major version `version`
+/// is read. Records whose payload does not consume exactly under the grammar
+/// stay native, so one version admits every layout the grammar states.
 pub(crate) const fn definition_version_supported(version: u8) -> bool {
+    version >= 15
+}
+
+/// The segment major versions whose numeric sizing forms are measured.
+const fn sizing_version_supported(version: u8) -> bool {
     matches!(version, 19 | 21)
 }
 
@@ -92,7 +103,7 @@ pub(crate) fn fields(
     label: &PmDcFeatureLabel,
     definitions: &[Definition],
 ) -> Fields {
-    let Some(definition) = definition(source, label, definitions) else {
+    let Some(definition) = definition(source, label, definitions, super::THREAD_CLASS_ID) else {
         return Fields::default();
     };
     let sizing = definition.sizing();
@@ -104,14 +115,106 @@ pub(crate) fn fields(
     }
 }
 
+/// The thread readings of a tapped hole's own thread note.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HoleThreadFields {
+    /// The note's standard string.
+    pub(crate) standard: Option<NonBlankString>,
+    /// The note's designation string.
+    pub(crate) designation: Option<NonBlankString>,
+    /// The note's tolerance class string.
+    pub(crate) class: Option<NonBlankString>,
+    /// The minor diameter, stated only when the sixth table string equals
+    /// the hole's diameter parameter.
+    pub(crate) minor_diameter: Option<PositiveLength>,
+    /// The pitch in millimetres, stated only when the eighth table string equals
+    /// the designation's pitch or threads-per-inch value.
+    pub(crate) pitch: Option<PositiveLength>,
+}
+
+impl HoleThreadFields {
+    /// Whether the note exists but a reading failed its check and stays
+    /// native.
+    pub(crate) fn is_partial(&self) -> bool {
+        self.standard.is_none() || self.minor_diameter.is_none() || self.pitch.is_none()
+    }
+}
+
+/// The thread note a tapped hole owns. The minor diameter is the sixth table
+/// string, stated only when it equals the hole's diameter parameter; the
+/// pitch is the eighth table string, stated only when it equals the
+/// designation's pitch or threads-per-inch value. Decimal texts accept
+/// either decimal separator.
+pub(crate) fn hole_fields(
+    source: &PmDcFeature,
+    label: &PmDcFeatureLabel,
+    definitions: &[Definition],
+    hole_diameter: PositiveLength,
+) -> Option<HoleThreadFields> {
+    let definition = definition(source, label, definitions, super::HOLE_CLASS_ID)?;
+    let minor_diameter = decimal_locale(&definition.values[5]).and_then(|value| {
+        let tolerance = MINOR_DIAMETER_TOLERANCE * hole_diameter.get().max(1.0);
+        if (value - hole_diameter.get()).abs() <= tolerance {
+            PositiveLength::new(value)
+        } else {
+            None
+        }
+    });
+    let pitch = decimal_locale(&definition.values[7])
+        .and_then(|count| designation_pitch(&definition.designation, count))
+        .and_then(PositiveLength::new);
+    Some(HoleThreadFields {
+        standard: NonBlankString::new(definition.standard.clone()),
+        designation: NonBlankString::new(definition.designation.clone()),
+        class: NonBlankString::new(definition.class.clone()),
+        minor_diameter,
+        pitch,
+    })
+}
+
+/// A positive decimal text that accepts either decimal separator.
+fn decimal_locale(text: &str) -> Option<f64> {
+    let mut separator = false;
+    let mut digits = 0usize;
+    for byte in text.bytes() {
+        match byte {
+            b'0'..=b'9' => digits += 1,
+            b'.' | b',' if !separator => separator = true,
+            _ => return None,
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    let value: f64 = text.replace(',', ".").parse().ok()?;
+    (value.is_finite() && value > 0.0).then_some(value)
+}
+
+/// The pitch in millimetres that a designation states when its count field
+/// equals `count`. The count field holds the pitch for a metric designation
+/// and the threads-per-inch value for a Unified designation.
+fn designation_pitch(designation: &str, count: f64) -> Option<f64> {
+    if let Some(rest) = designation.strip_prefix('M') {
+        let (_, pitch) = rest.split_once('x')?;
+        return (decimal_locale(pitch) == Some(count)).then_some(count);
+    }
+    let (_, rest) = designation.split_once('-')?;
+    let (tpi, series) = rest.split_once(' ')?;
+    if !matches!(series, "UNC" | "UNF") || decimal_locale(tpi) != Some(count) {
+        return None;
+    }
+    Some(MILLIMETRES_PER_INCH / count)
+}
+
 fn definition<'a>(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     definitions: &'a [Definition],
+    owner_class: super::ClassId,
 ) -> Option<&'a Definition> {
     let owner = source.identity.record_ordinal.checked_add(1)?;
     let token = source.identity.segment_token.as_str();
-    if label.class_id() != super::THREAD_CLASS_ID
+    if label.class_id() != owner_class
         || label.identity.segment_token.as_str() != token
         || label.header.owner.index() != owner
         || !label.header.owner.qualified()
@@ -152,7 +255,7 @@ fn decimal(text: &str) -> Option<f64> {
 impl DefinitionPayload {
     fn sizing(&self) -> Option<Sizing> {
         let [zero, form, a, b, c, d] = self.controls;
-        if !definition_version_supported(self.save_version_major)
+        if !sizing_version_supported(self.save_version_major)
             || [zero, a, b, c, d] != [0; 5]
             || (self.save_version_major == 21
                 && (self.standard != "ANSI Metric M Profile" || !matches!(form, 0x10ea | 0x10ee)))
@@ -202,6 +305,18 @@ impl DefinitionPayload {
 pub(crate) fn partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| crate::loss::InventorLossCode::FeatureThreadDefinitionPartial.note(format!(
         "Transferred {count} Inventor thread annotation(s) with face selections that are native or historical; class, unresolved sizing, handedness, and termination operands remain native."
+    )))
+}
+
+pub(crate) fn hole_partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    (count != 0).then(|| crate::loss::InventorLossCode::FeatureHoleThreadPartial.note(format!(
+        "Transferred {count} Inventor tapped-hole thread note(s) with standard, designation, and class; a minor-diameter or pitch reading that fails its check remains native."
+    )))
+}
+
+pub(crate) fn layout_native_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    (count != 0).then(|| crate::loss::InventorLossCode::FeatureThreadDefinitionLayoutNative.note(format!(
+        "Retained {count} Inventor thread-definition record(s) whose payload does not consume exactly under the stated grammar; they stay native."
     )))
 }
 

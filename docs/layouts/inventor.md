@@ -97,7 +97,7 @@ Parsed by:
 
 Spec §13.4 · layout: byte offsets · size: 32 B
 
-Offsets start after the state content header in segment major versions 19, 23, 25, and 31.
+Offsets start after the state content header in segment major versions 18 through 31.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/derived.rs`
@@ -121,13 +121,13 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `stamp` | `i32` | little | spec | one stamp in version 23, and two stamps in versions 25 and 31 |
+| 0 | 4 | `stamp` | `i32` | little | spec | one stamp in versions 23 and 24, and two stamps in versions 25 through 31 |
 
 ## `pm_dc_derived_component_suffix`
 
 Spec §13.4 · layout: byte offsets · size: 4 B
 
-Offsets start after the component terminal reference in segment major versions 23, 25, and 31.
+Offsets start after the component terminal reference in segment major versions 21 through 31.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/derived.rs`
@@ -430,20 +430,7 @@ Spec §5 · layout: byte offsets · size: 14 B
 | 6 | 4 | `header_value` | `u32` | little | spec | u32 header value |
 | 10 | 4 | `schema` | `u32` | little | spec | u32 schema |
 
-## `kernel_carrier_header_schema_29`
-
-Spec §5 · layout: byte offsets · size: 22 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `header_state` | `u32` | little | spec | u32 header state |
-| 4 | 2 | `header_kind` | `u16` | little | spec | u16 header kind |
-| 6 | 4 | `header_value` | `u32` | little | spec | u32 header value |
-| 10 | 4 | `schema` | `u32` | little | spec | u32 schema |
-| 14 | 4 | `value_a` | `u32` | little | spec | Two u32 header values follow the schema |
-| 18 | 4 | `value_b` | `u32` | little | spec | Two u32 header values follow the schema |
-
-## `kernel_carrier_footer_schema_29`
+## `kernel_carrier_footer_class_offsets`
 
 Spec §5 · layout: byte offsets · size: 16 B
 
@@ -1046,7 +1033,7 @@ Parsed by:
 
 Spec §13.5 · layout: byte offsets · size: 86 B
 
-Prefix of the segment-major-20, segment-major-23, and segment-major-25 sheet-metal style record; the record continues after this prefix.
+Prefix of the segment-major-20, segment-major-21, segment-major-23, segment-major-25, segment-major-26, and segment-major-27 sheet-metal style record; the record continues after this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs`
@@ -1072,7 +1059,7 @@ Parsed by:
 
 Spec §13.5 · layout: byte offsets · size: 106 B
 
-Prefix of the segment-major-19 sheet-metal style record; the record continues after this prefix.
+Prefix of the segment-major-17, segment-major-18, and segment-major-19 sheet-metal style record; the record continues after this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs`
@@ -1728,6 +1715,21 @@ Parsed by:
 | 2 | 2 | `marker_kind` | `u16` | little | spec | stores the u16 pair `4, 0x3000` and a u32 count · value `12288` |
 | 4 | 4 | `count` | `u32` | little | spec | stores the u16 pair `4, 0x3000` and a u32 count |
 
+## `pm_dc_pattern_count_binding_body`
+
+Spec §13.6 · layout: byte offsets · size: 12 B
+
+Offsets are relative to the end of the content header, which stores no stamps.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | binds an instance count to a parameter · value `4294967295` |
+| 4 | 4 | `parameter` | `u32` | little | spec | a reference to a parameter of type `264d8790d011f8d10008cabc0663dc09` |
+| 8 | 4 | `count` | `u32` | little | spec | a reference to the integer variable `dfd51dbbd1116e72000817bd0663dc09` |
+
 ## `pm_dc_pattern_suppression_pair`
 
 Spec §13.6 · layout: byte offsets · size: 8 B
@@ -1739,6 +1741,20 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `first` | `u32` | little | spec | pairs of u32 coordinates |
 | 4 | 4 | `second` | `u32` | little | spec | pairs of u32 coordinates |
+
+## `pm_dc_circular_pattern_mode`
+
+Spec §13.6 · layout: byte offsets · size: 4 B
+
+Offsets are relative to the end of the versioned content header. From zero to three u32 values follow this record.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type_value` | `i16` | little | spec | and from zero to three u32 values after offset 4 · value `3` |
+| 2 | 2 | `value` | `u16` | little | spec | and from zero to three u32 values after offset 4 |
 
 ## `pm_dc_sheet_metal_face_plate_body_v29`
 
@@ -1962,14 +1978,14 @@ Parsed by:
 
 Spec §13 · layout: byte offsets · size: 30 B
 
-Segment major versions 19 and 21. The linked-element header precedes the first counted UTF-16LE string.
+Segment major versions 15 through 27. The linked-element header precedes the first counted UTF-16LE string; from segment major version 28 the header occupies 30 bytes and the first string starts at byte 30.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/thread.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 26 | `linked_header` | `bytes[26]` | little | spec | Its linked-element header occupies 26 bytes. |
+| 0 | 26 | `linked_header` | `bytes[26]` | little | spec | Its linked-element header occupies 26 bytes |
 | 26 | 4 | `nominal_size_code_units` | `u32` | little | spec | its u32 code-unit count at byte 26 |
 
 ## `pm_dc_thread_definition_body`
@@ -2242,7 +2258,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 48 | `identifiers` | `bytes[48]` | little | spec | three 16-byte identifiers in stored order |
 
-## `profile_carrier_header_class_offsets`
+## `kernel_carrier_header_class_offsets`
 
 Spec §5 · layout: byte offsets · size: 22 B
 

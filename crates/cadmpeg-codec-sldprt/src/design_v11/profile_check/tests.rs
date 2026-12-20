@@ -9,7 +9,9 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::{arrange, check as compare, needed, whole_chains, Difference, Unchecked};
+use super::{
+    arrange, bounded_regions, check as compare, needed, whole_chains, Difference, Unchecked,
+};
 
 fn sketch() -> SketchId {
     SketchId::mint("synthetic:test:sketch#s".to_owned()).unwrap()
@@ -500,4 +502,37 @@ fn state_zero_curves_of_a_sketch_too_large_to_compare_are_needed() {
         needed(&sketch(), &map(&many[..4]), &map(&zero)),
         HashSet::new()
     );
+}
+
+#[test]
+fn a_stored_loop_that_runs_parts_of_curves_bounds_the_one_face_inside_it() {
+    let ids = [
+        ("bottom", line([0.0, 0.0], [20.0, 0.0])),
+        ("right", line([20.0, 0.0], [20.0, 10.0])),
+        ("top", line([20.0, 10.0], [0.0, 10.0])),
+        ("left", line([0.0, 10.0], [0.0, 0.0])),
+        ("across", line([8.0, -2.0], [8.0, 12.0])),
+    ]
+    .into_iter()
+    .map(|(key, curve)| (id(key), curve))
+    .collect::<Vec<_>>();
+    let curves = map(&ids);
+    let stored = vec![vec![id("bottom"), id("across"), id("top"), id("left")]];
+
+    let regions = bounded_regions(&sketch(), &stored, &curves).expect("the loop bounds a face");
+    let [region] = regions.as_slice() else {
+        panic!("one region: {regions:?}");
+    };
+    assert!(region.holes.is_empty());
+    assert_eq!(region.outer.len(), 4);
+    for side in ["bottom", "top", "across"] {
+        let usage = region
+            .outer
+            .iter()
+            .find(|usage| usage.entity == id(side))
+            .expect("the side bounds the region");
+        assert!(usage.fragment.is_some(), "{side} runs a piece of its curve");
+    }
+    let left = region.outer.iter().find(|usage| usage.entity == id("left"));
+    assert!(left.is_some_and(|usage| usage.fragment.is_none()));
 }

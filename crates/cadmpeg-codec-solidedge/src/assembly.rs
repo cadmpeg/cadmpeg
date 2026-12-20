@@ -98,7 +98,7 @@ fn occurrence_id(object: u32) -> OccurrenceId {
     )
 }
 
-fn site_definition(site: u32) -> ProductDefinitionId {
+pub(crate) fn site_definition(site: u32) -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "external-document"),
         site,

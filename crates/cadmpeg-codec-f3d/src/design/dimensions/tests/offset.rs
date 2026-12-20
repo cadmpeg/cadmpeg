@@ -193,7 +193,7 @@ fn counted_offset_accepts_fitted_nurbs_with_exact_endpoint_frames() {
 
     let mut skewed = result;
     let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &mut skewed.geometry else {
-        unreachable!("test result is a NURBS")
+        panic!("test result is a NURBS")
     };
     let last = curve.pole_rows().count().checked_sub(1);
     curve

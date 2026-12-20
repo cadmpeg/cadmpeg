@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::View;
 
 use super::NAME_MARKER;
+use crate::carchive::rules::feature::opens_with_tail_marker;
 use crate::layout::feature_object_block_head as block;
 use crate::layout::named_object_header as header;
 use crate::records::{FeatureInputLane, FeatureInputName, ObjectId};
@@ -38,8 +39,6 @@ const WIDE_REFERENCE: u16 = 0x7fff;
 const WIDE_REFERENCE_LEN: usize = 6;
 /// The bytes of a reference with an index below `0x7fff`.
 const REFERENCE_LEN: usize = 2;
-/// The marker that follows a block's +55 string.
-const TAIL_MARKER: [u8; 5] = [0x00, 0xff, 0xff, 0x00, 0x00];
 
 /// The flag of every named object of `lane` whose header holds an object
 /// identifier, and of every object of `walked`, by that identifier
@@ -135,7 +134,7 @@ fn block_field(payload: &[u8], start: usize) -> Option<usize> {
     let inputs = inputs_end(payload, start)?;
     let string = inputs + (block::LEN - block::INPUT_WORD);
     let tail = string_end(payload, string)?;
-    if payload.get(tail..tail + TAIL_MARKER.len())? != TAIL_MARKER {
+    if !opens_with_tail_marker(payload.get(tail..)?) {
         return None;
     }
     let at = |offset: usize| inputs + (offset - block::INPUT_WORD);

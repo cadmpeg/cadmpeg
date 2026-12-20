@@ -59,7 +59,7 @@ The primary envelope covers CFB v3 (512-byte sectors), RSe database schema 31 (`
 | Protein | Packaged ZIP inventory and schema-driven asset records via `cadmpeg-protein`. |
 | References | `UFRxDoc` external document IDs, persisted paths (never opened on disk), model states, occurrence IDs, external prototypes (`Storage::External`). |
 | Presentation | Document default appearance and resolved body/face style joins. |
-| Design | Scalar parameter graphs, planar sketch graphs, work planes, stored-body Base features, derived-part features (segment majors 19 and 23), solid/face splits, resolved extrude, hole, constant-radius fillet, and chamfer features, and partial solid Loft definitions (ordered section selections and parameter bindings, with `feature.loft-definition-partial` when selection members, construction controls, or result-body joins remain native). |
+| Design | Scalar parameter graphs, planar sketch graphs, work planes, stored-body Base features, derived-part features (segment majors 19 and 23), solid/face splits, resolved extrude, hole, constant-radius fillet, and chamfer features, and partial solid Loft and Sweep definitions (ordered section selections resolved to sketch profiles and curves where the profile joins hold, part operation, and parameter bindings, with `feature.loft-definition-partial` and `feature.sweep-definition-partial` when selection members, construction controls, or result-body joins remain native). |
 
 ### Part geometry
 

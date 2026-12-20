@@ -2,8 +2,9 @@
 //! Record content comparison and compacted tail records for revision checks.
 
 use super::archive::HistoricalRecordArchive;
-use super::fast_map::{FastBuildHasher, FastMap};
+use super::fast_map::{FastBuildHasher, FastMap, SlotHasher};
 use cadmpeg_asm::sab::{Record, Token};
+use std::hash::Hasher;
 
 pub(crate) struct TailRecord {
     pub(crate) tokens: usize,
@@ -17,14 +18,12 @@ enum Content {
     Class(i64),
     /// A record containing a NaN can compare unequal even to itself.
     Unordered,
-    Original(Box<Record>),
 }
 
 impl TailRecord {
     pub(crate) fn same_content(&self, other: &Self) -> bool {
         match (&self.content, &other.content) {
             (Content::Class(left), Content::Class(right)) => left == right,
-            (Content::Original(left), Content::Original(right)) => same_tail_content(left, right),
             _ => false,
         }
     }
@@ -65,46 +64,67 @@ pub(crate) fn payload(record: &Record) -> &[Token] {
 }
 
 /// The archive maps each revision to its stable entity index. Tail comparisons
-/// always read the two revisions of one slot. Give equal payloads in that slot
-/// one representative, without relying on a digest for equality. Keep long
-/// revision runs verbatim so building the index never takes quadratic work.
-pub(crate) fn compact(archive: HistoricalRecordArchive) -> FastMap<i64, TailRecord> {
+/// always read the two revisions of one slot. Group equal payloads in that slot
+/// by a 64-bit hash bucket and verify exact token equality against bucket
+/// representatives, retaining no decoded `Record` copies.
+pub(crate) fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRecord> {
     let mut rows = archive
         .iter()
         .map(|(revision, record)| (record.index, revision))
         .collect::<Vec<_>>();
     rows.sort_unstable_by_key(|&(slot, _)| slot);
-    let mut archive = archive;
     let mut out = FastMap::with_capacity_and_hasher(rows.len(), FastBuildHasher::default());
+    let mut buckets: FastMap<u64, Vec<i64>> = FastMap::default();
     for group in rows.chunk_by(|a, b| a.0 == b.0) {
-        for (at, &(_, revision)) in group.iter().enumerate() {
+        if group.len() == 1 {
+            let revision = group[0].1;
             let Some(record) = archive.get(revision) else {
                 continue;
             };
-            let tokens = record.tokens.len();
-            let attribute = record.name.ends_with("-attrib");
-            let shape = shape(record).map(Box::new);
-            let content = if group.len() > 8 {
-                let Some(record) = archive.take(revision) else {
-                    continue;
-                };
-                Content::Original(Box::new(record))
-            } else if !same_tail_content(record, record) {
+            let content = if tail_has_nan(tail_fields(record)) {
                 Content::Unordered
             } else {
-                let equal = group[..at].iter().find(|(_, id)| {
-                    archive
-                        .get(*id)
-                        .is_some_and(|other| same_tail_content(record, other))
-                });
-                Content::Class(equal.map_or(revision, |(_, id)| *id))
+                Content::Class(revision)
             };
             out.insert(
                 revision,
                 TailRecord {
-                    tokens,
-                    attribute,
-                    shape,
+                    tokens: record.tokens.len(),
+                    attribute: record.name.ends_with("-attrib"),
+                    shape: shape(record).map(Box::new),
+                    content,
+                },
+            );
+            continue;
+        }
+        buckets.clear();
+        for &(_, revision) in group {
+            let Some(record) = archive.get(revision) else {
+                continue;
+            };
+            let content = match tail_content_hash(record) {
+                None => Content::Unordered,
+                Some(hash) => {
+                    let bucket = buckets.entry(hash).or_default();
+                    let equal = bucket.iter().find(|&&id| {
+                        archive
+                            .get(id)
+                            .is_some_and(|other| same_tail_content(record, other))
+                    });
+                    if let Some(&rep) = equal {
+                        Content::Class(rep)
+                    } else {
+                        bucket.push(revision);
+                        Content::Class(revision)
+                    }
+                }
+            };
+            out.insert(
+                revision,
+                TailRecord {
+                    tokens: record.tokens.len(),
+                    attribute: record.name.ends_with("-attrib"),
+                    shape: shape(record).map(Box::new),
                     content,
                 },
             );
@@ -113,19 +133,131 @@ pub(crate) fn compact(archive: HistoricalRecordArchive) -> FastMap<i64, TailReco
     out
 }
 
-fn same_tail_content(before: &Record, after: &Record) -> bool {
-    if before.name != after.name {
-        return false;
-    }
-    let fields = |record: &Record| {
-        let tokens = payload(record);
-        match tokens {
-            [Token::Ref(_), Token::Long(_), ..] if record.name == "face" => 2,
-            [Token::Ref(_), ..] => 1,
-            _ => 0,
-        }
+fn tail_fields(record: &Record) -> &[Token] {
+    let tokens = payload(record);
+    let skip = match tokens {
+        [Token::Ref(_), Token::Long(_), ..] if record.name == "face" => 2,
+        [Token::Ref(_), ..] => 1,
+        _ => 0,
     };
-    payload(before)[fields(before)..] == payload(after)[fields(after)..]
+    &tokens[skip..]
+}
+
+fn same_tail_content(before: &Record, after: &Record) -> bool {
+    before.name == after.name && tail_fields(before) == tail_fields(after)
+}
+
+fn hash_f64(hasher: &mut SlotHasher, value: f64) -> Option<()> {
+    if value.is_nan() {
+        return None;
+    }
+    let normalized = if value == 0.0 { 0.0 } else { value };
+    hasher.write_u64(normalized.to_bits());
+    Some(())
+}
+
+fn tail_has_nan(tokens: &[Token]) -> bool {
+    tokens.iter().any(|token| match token {
+        Token::Float(value) => value.is_nan(),
+        Token::Double(value) => value.is_nan(),
+        Token::Position(values) | Token::Vector3(values) => values.iter().any(|v| v.is_nan()),
+        Token::Vector2(values) => values.iter().any(|v| v.is_nan()),
+        Token::Char(_)
+        | Token::Short(_)
+        | Token::Long(_)
+        | Token::Str(_)
+        | Token::True
+        | Token::False
+        | Token::Ref(_)
+        | Token::SubtypeOpen
+        | Token::SubtypeClose
+        | Token::Enum(_)
+        | Token::Int64(_)
+        | Token::Ident(_)
+        | Token::SubIdent(_) => false,
+    })
+}
+
+fn tail_content_hash(record: &Record) -> Option<u64> {
+    let mut hasher = SlotHasher::default();
+    hasher.write(record.name.as_bytes());
+    let tokens = tail_fields(record);
+    hasher.write_usize(tokens.len());
+    for token in tokens {
+        match token {
+            Token::Char(value) => {
+                hasher.write_u8(2);
+                hasher.write_u8(*value);
+            }
+            Token::Short(value) => {
+                hasher.write_u8(3);
+                hasher.write_i16(*value);
+            }
+            Token::Long(value) => {
+                hasher.write_u8(4);
+                hasher.write_i64(*value);
+            }
+            Token::Float(value) => {
+                if value.is_nan() {
+                    return None;
+                }
+                hasher.write_u8(5);
+                let normalized = if *value == 0.0 { 0.0 } else { *value };
+                hasher.write_u32(normalized.to_bits());
+            }
+            Token::Double(value) => {
+                hasher.write_u8(6);
+                hash_f64(&mut hasher, *value)?;
+            }
+            Token::Str(value) => {
+                hasher.write_u8(7);
+                hasher.write(value.as_bytes());
+            }
+            Token::True => hasher.write_u8(10),
+            Token::False => hasher.write_u8(11),
+            Token::Ref(value) => {
+                hasher.write_u8(12);
+                hasher.write_i64(*value);
+            }
+            Token::SubtypeOpen => hasher.write_u8(15),
+            Token::SubtypeClose => hasher.write_u8(16),
+            Token::Enum(value) => {
+                hasher.write_u8(21);
+                hasher.write_i64(*value);
+            }
+            Token::Position(values) => {
+                hasher.write_u8(19);
+                for value in values {
+                    hash_f64(&mut hasher, *value)?;
+                }
+            }
+            Token::Vector3(values) => {
+                hasher.write_u8(20);
+                for value in values {
+                    hash_f64(&mut hasher, *value)?;
+                }
+            }
+            Token::Vector2(values) => {
+                hasher.write_u8(22);
+                for value in values {
+                    hash_f64(&mut hasher, *value)?;
+                }
+            }
+            Token::Int64(value) => {
+                hasher.write_u8(23);
+                hasher.write_i64(*value);
+            }
+            Token::Ident(value) => {
+                hasher.write_u8(13);
+                hasher.write(value.as_str().as_bytes());
+            }
+            Token::SubIdent(value) => {
+                hasher.write_u8(14);
+                hasher.write(value.as_str().as_bytes());
+            }
+        }
+    }
+    Some(hasher.finish())
 }
 
 fn shape(record: &Record) -> Option<[i64; 5]> {

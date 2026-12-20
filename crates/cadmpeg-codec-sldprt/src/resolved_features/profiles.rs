@@ -1981,6 +1981,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         &mut plane_bindings,
     );
     let node_positions = NodePositions::new(nodes);
+    let flat_sketches = crate::history::flat_sketches::sketch_ids(histories);
     for lane in lanes {
         let classes = cached_context
             .exact
@@ -2108,13 +2109,16 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
         {
             let Some((start, feature)) = (|| {
-                let start = names.of(feature).map(|name| name.offset).or_else(|| {
-                    markers_by_feature
-                        .get(feature.id.as_str())?
-                        .iter()
-                        .map(|marker| marker.offset())
-                        .min()
-                })?;
+                let start = names
+                    .of_flat_sketch(feature, &flat_sketches)
+                    .map(|name| name.offset)
+                    .or_else(|| {
+                        markers_by_feature
+                            .get(feature.id.as_str())?
+                            .iter()
+                            .map(|marker| marker.offset())
+                            .min()
+                    })?;
                 Some((start, feature))
             })() else {
                 continue;
@@ -2216,6 +2220,24 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 )
             }
             .or_else(|| feature_frames.get(native_feature.id.as_str()).copied());
+            // A sketch that holds no plane record and follows a plane object
+            // lies on that plane, not on the plane's own reference.
+            let support = match support {
+                Some(SupportFrame {
+                    binding: PlaneBinding::Borrowed { own_records: false },
+                    ..
+                }) => object_index
+                    .checked_sub(1)
+                    .and_then(|index| objects.get(index))
+                    .and_then(|(_, preceding)| names.of(preceding)?.object_id?.value())
+                    .and_then(|source| plane_frames.get(&source))
+                    .map(|plane| SupportFrame {
+                        frame: plane.as_tuple(),
+                        binding: PlaneBinding::Stored,
+                    })
+                    .or(support),
+                support => support,
+            };
             let binding = support.map_or(PlaneBinding::Stored, |support| support.binding);
             let inward = support.is_some_and(|support| {
                 plane_index.inward_normal([context_start, start, end], support.frame)

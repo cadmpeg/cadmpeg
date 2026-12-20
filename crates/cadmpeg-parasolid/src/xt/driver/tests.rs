@@ -201,7 +201,8 @@ fn loss_facts_keep_their_channel_order() {
         [XtLoss::PrimaryFamilyUnread {
             stream: 1,
             kind: 9,
-            count: 1
+            count: 1,
+            ..
         }]
     ));
     assert!(matches!(
@@ -482,4 +483,209 @@ fn a_late_spun_support_binds_its_pcurve_as_the_angle_then_the_profile_parameter(
     };
     assert_eq!(line.origin().as_raw(), &Point2::new(0.5, 0.25));
     assert_eq!(line.direction().as_raw(), &Point2::new(0.0, 1.0));
+}
+
+fn blend_boundary_fixture(boundary: u16) -> Vec<u8> {
+    use crate::test_support::sequence::{sequence_of, F};
+
+    sequence_of(&[(
+        59,
+        3,
+        vec![
+            F::I(0),
+            F::P(1),
+            F::P(1),
+            F::P(1),
+            F::P(1),
+            F::P(1),
+            F::C(b'+'),
+            F::S(boundary),
+            F::P(4),
+        ],
+    )])
+    .0
+}
+
+#[test]
+fn blend_boundaries_extract_both_exact_rational_cache_rows() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Point3;
+
+    let surface = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![2.0, 2.0, 3.0, 5.0, 5.0], true),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::from_lanes(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 2.0)],
+                vec![Point3::new(3.0, 0.0, 0.0), Point3::new(3.0, 1.0, 2.0)],
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 2.0)],
+            ],
+            Some(vec![vec![1.0, 2.0], vec![3.0, 4.0], vec![1.0, 2.0]]),
+        )
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+    for boundary in [0, 1] {
+        let bytes = blend_boundary_fixture(boundary);
+        let primary = crate::records::PrimaryRecords::read(&bytes)
+            .unwrap()
+            .unwrap();
+        let bound = primary.nodes().find(|n| n.kind() == 59).unwrap();
+        assert_eq!(bound.pointer("blend"), Some(4));
+        let geometry = SurfaceGeometry::Procedural {
+            construction: cadmpeg_ir::ids::ProceduralSurfaceId::mint("xt:s0:blend#4").unwrap(),
+            cache: Some(SolvedSurfaceGeometry::Nurbs(surface.clone())),
+        };
+        let boundary_index = bound.short("boundary").unwrap();
+        let curve = super::blend_boundary_curve(&geometry, boundary_index).unwrap();
+        assert_eq!(curve.degree(), 1);
+        assert_eq!(curve.knots().as_slice(), &[2.0, 2.0, 3.0, 5.0, 5.0]);
+        assert!(curve.periodic());
+        let v = usize::from(boundary);
+        assert_eq!(
+            curve.control_points(),
+            vec![
+                surface.pole(0, v).unwrap(),
+                surface.pole(1, v).unwrap(),
+                surface.pole(2, v).unwrap(),
+            ]
+        );
+        assert_eq!(
+            curve.weights().unwrap(),
+            vec![
+                surface.weight(0, v).unwrap(),
+                surface.weight(1, v).unwrap(),
+                surface.weight(2, v).unwrap(),
+            ]
+        );
+        assert!(super::blend_boundary_curve(&geometry, 2).is_none());
+        let mut owner_only = blend_boundary_decode(geometry.clone(), boundary);
+        with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut owner_only)).unwrap();
+        assert!(owner_only.ir.geometry.curves.is_empty());
+        assert_eq!(owner_only.stats.counts.nurbs_curves, 0);
+        let mut carrier_only = blend_boundary_decode(geometry.clone(), boundary);
+        add_blend_boundary_consumer(&mut carrier_only);
+        carrier_only.ir.geometry.edges.clear();
+        carrier_only.ir.geometry.curves.remove(0);
+        let original = carrier_only.ir.geometry.curves.clone();
+        with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut carrier_only))
+            .unwrap();
+        assert_eq!(carrier_only.ir.geometry.curves, original);
+        assert_eq!(carrier_only.stats.counts.nurbs_curves, 0);
+        let mut decoded = blend_boundary_decode(geometry, boundary);
+        add_blend_boundary_consumer(&mut decoded);
+        with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut decoded)).unwrap();
+        assert_eq!(decoded.ir.geometry.curves.len(), 2);
+        assert_eq!(
+            decoded.ir.geometry.curves[1].geometry.solved(),
+            Some(&cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(curve))
+        );
+        assert_eq!(decoded.stats.counts.nurbs_curves, 1);
+        let report = cadmpeg_ir::validate::validate_neutral(&decoded.ir).unwrap();
+        assert!(!report.findings.iter().any(|finding| {
+            finding.rule.as_str() == "carriers_parameterization.orphan-carrier"
+                && matches!(
+                    finding.entity.as_deref(),
+                    Some("xt:s0:curve#unknown-3" | "xt:s0:consumer#1")
+                )
+        }));
+    }
+}
+
+#[test]
+fn blend_boundary_without_solved_cache_transfers_no_curve() {
+    use cadmpeg_ir::geometry::SurfaceGeometry;
+    use cadmpeg_ir::ids::ProceduralSurfaceId;
+
+    let geometry = SurfaceGeometry::Procedural {
+        construction: ProceduralSurfaceId::mint("xt:s0:blend#4").unwrap(),
+        cache: None,
+    };
+    assert!(super::blend_boundary_curve(&geometry, 0).is_none());
+    let mut decoded = blend_boundary_decode(geometry, 0);
+    add_blend_boundary_consumer(&mut decoded);
+    with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut decoded)).unwrap();
+    assert_eq!(decoded.ir.geometry.curves.len(), 2);
+    assert_eq!(decoded.stats.counts.nurbs_curves, 0);
+}
+
+fn blend_boundary_decode(
+    geometry: cadmpeg_ir::geometry::SurfaceGeometry,
+    boundary: u16,
+) -> super::XtDecode {
+    use cadmpeg_ir::geometry::Surface;
+    use cadmpeg_ir::ids::{CurveId, SurfaceId, UnknownId};
+
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let surface = SurfaceId::mint("xt:s0:surface#4").unwrap();
+    ir.geometry.surfaces.push(Surface {
+        id: surface.clone(),
+        geometry,
+        source_object: None,
+    });
+    super::XtDecode {
+        ir,
+        annotations: cadmpeg_ir::Annotations::default(),
+        unknowns: Vec::new(),
+        untyped: Vec::new(),
+        remainder: Vec::new(),
+        projection_issues: Vec::new(),
+        losses: XtLossFacts::default(),
+        stats: XtStats::default(),
+        given_up: Vec::new(),
+        parts: None,
+        chart_edges: BTreeMap::new(),
+        completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
+        blend_boundaries: super::BlendBoundaries(vec![super::PendingBlendBoundary {
+            surface: Some(surface),
+            curve: CurveId::mint("xt:s0:curve#unknown-3").unwrap(),
+            boundary: Some(boundary),
+            source: cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!(
+                "test:boundary"
+            )),
+            offset: 0,
+            retained_stream: UnknownId::mint("xt:s0:stream#0").unwrap(),
+        }]),
+    }
+}
+
+fn add_blend_boundary_consumer(decoded: &mut super::XtDecode) {
+    use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition, Curve};
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CurveId, EdgeId};
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+
+    let consumer = CurveId::mint("xt:s0:consumer#1").unwrap();
+    decoded.ir.geometry.edges.push(Edge {
+        id: EdgeId::mint("xt:s0:edge#1").unwrap(),
+        carrier: EdgeCarrier::unbounded(Some(consumer.clone())),
+        ends: None,
+        tolerance: None,
+    });
+    decoded.ir.geometry.curves.push(Curve {
+        id: CurveId::mint("xt:s0:curve#unknown-3").unwrap(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        parameter_range: None,
+        source_object: None,
+    });
+    decoded.ir.geometry.curves.insert(
+        0,
+        Curve {
+            id: consumer,
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                segments: vec![CompositeCurveSegment {
+                    curve: CurveId::mint("xt:s0:curve#unknown-3").unwrap(),
+                    same_sense: true,
+                    transition: CompositeCurveTransition::Discontinuous,
+                }]
+                .try_into()
+                .unwrap(),
+                self_intersect: None,
+            }),
+            parameter_range: None,
+            source_object: None,
+        },
+    );
 }

@@ -631,17 +631,21 @@ fn instances_from(bytes: &[u8]) -> (Res<Vec<V>>, usize) {
 }
 
 #[test]
-fn a_flagged_instance_list_holds_u32_one_in_its_zero_bytes() {
+fn an_instance_list_can_hold_u32_one_in_its_zero_bytes_after_either_word() {
     let mut flagged = vec![0; 52];
     flagged[4] = 1;
-    for (word, zeros) in [(0, vec![0; 52]), (2, vec![0; 52]), (2, flagged.clone())] {
+    for (word, zeros) in [
+        (0, vec![0; 52]),
+        (2, vec![0; 52]),
+        (2, flagged.clone()),
+        (0, flagged.clone()),
+    ] {
         let bytes = instance_list(word, &[9, 6, 3, 0], &zeros);
         let (read, end) = instances_from(&bytes);
         assert_eq!(read.map(|keys| keys.len()).ok(), Some(4), "{word}");
         assert_eq!(end, bytes.len());
     }
-    // Only the flagged list holds the u32 `1`, and only words `0` and `2` open a list.
-    assert!(instances_from(&instance_list(0, &[9], &flagged)).0.is_err());
+    // Only words `0` and `2` open a list.
     assert!(instances_from(&instance_list(1, &[9], &[0; 52])).0.is_err());
 }
 

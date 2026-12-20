@@ -937,3 +937,96 @@ fn a_boundary_gap_between_parallel_lines_closes_along_the_one_line_that_crosses_
     assert!(distance(edges[4].a, [0.0, 5.0]) < 1e-9 && distance(edges[4].b, [4.0, 5.0]) < 1e-9);
     assert_eq!(edges[4].side, -1);
 }
+
+fn walk_case(sketch: &[(&str, Value)]) -> (Mapping<bool>, Vec<Edge>) {
+    let mut edges = vec![walked("T", [4.0, 2.0], [0.0, 2.0])];
+    let solved = trim_sketch(sketch);
+    let result = walk_boundary(
+        &mut edges,
+        &solved,
+        &BTreeMap::new(),
+        &mut Recovery::default().budget,
+    );
+    (result, edges)
+}
+
+fn walk_sketch() -> Vec<(&'static str, Value)> {
+    vec![
+        ("T", line([4.0, 2.0], [0.0, 2.0])),
+        ("L", line([0.0, 2.0], [0.0, 0.0])),
+        ("F", line([0.0, 0.0], [4.0, 0.0])),
+        ("R", line([4.0, 0.0], [4.0, 2.0])),
+    ]
+}
+
+#[test]
+fn a_boundary_that_lists_one_edge_closes_along_the_lines_on_its_side() {
+    let (result, edges) = walk_case(&walk_sketch());
+    assert!(result.unwrap());
+    assert_eq!(edges.len(), 4);
+    let region = region(edges).unwrap();
+    assert!(region.holes.is_empty());
+}
+
+#[test]
+fn a_line_that_repeats_another_line_counts_once_in_the_walk() {
+    let mut sketch = walk_sketch();
+    sketch.push(("L2", line([0.0, 0.0], [0.0, 2.0])));
+    let (result, edges) = walk_case(&sketch);
+    assert!(result.unwrap());
+    assert_eq!(edges.len(), 4);
+}
+
+#[test]
+fn the_walk_turns_toward_the_side_of_the_listed_edge() {
+    let mut sketch = walk_sketch();
+    sketch.push(("W", line([0.0, 0.0], [-3.0, 0.0])));
+    let (result, edges) = walk_case(&sketch);
+    assert!(result.unwrap());
+    assert_eq!(edges.len(), 4);
+    assert!(region(edges).unwrap().holes.is_empty());
+}
+
+#[test]
+fn a_walk_that_a_crossing_line_splits_stays_open() {
+    let mut sketch = walk_sketch();
+    sketch.push(("X", line([2.0, -1.0], [2.0, 1.0])));
+    let (result, edges) = walk_case(&sketch);
+    assert!(!result.unwrap());
+    assert_eq!(edges.len(), 1);
+}
+
+#[test]
+fn a_walk_that_reaches_a_dead_end_stays_open() {
+    let sketch = vec![
+        ("T", line([4.0, 2.0], [0.0, 2.0])),
+        ("L", line([0.0, 2.0], [0.0, 0.0])),
+    ];
+    let (result, edges) = walk_case(&sketch);
+    assert!(!result.unwrap());
+    assert_eq!(edges.len(), 1);
+}
+
+#[test]
+fn a_walk_around_an_inner_circle_stays_open() {
+    let mut sketch = walk_sketch();
+    sketch.push((
+        "hole",
+        json!({"kind":"circle","center":{"u":2.0,"v":1.0},"radius":0.5}),
+    ));
+    let (result, edges) = walk_case(&sketch);
+    assert!(!result.unwrap());
+    assert_eq!(edges.len(), 1);
+}
+
+#[test]
+fn a_walk_that_a_closed_curve_crosses_stays_open() {
+    let mut sketch = walk_sketch();
+    sketch.push((
+        "crossing",
+        json!({"kind":"circle","center":{"u":4.2,"v":1.0},"radius":0.5}),
+    ));
+    let (result, edges) = walk_case(&sketch);
+    assert!(!result.unwrap());
+    assert_eq!(edges.len(), 1);
+}

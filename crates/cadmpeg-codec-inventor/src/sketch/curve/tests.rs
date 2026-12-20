@@ -98,7 +98,6 @@ fn native_curve_losses_name_each_retained_helper_and_trim_reason() {
             },
             "block member link",
         ),
-        (ellipse(&[1, 2], 0), "directed trim rule"),
         (ellipse(&[0, 0], 2), "directed trim rule"),
     ] {
         let source = entity(kind);
@@ -146,6 +145,47 @@ fn ellipse_projection_checks_the_stored_state() {
             assert!(projected.planar.is_none() && projected.native_kind.is_some());
         }
     }
+}
+
+#[test]
+fn a_bounded_ellipse_reads_its_parameter_range() {
+    let point = |ordinal: u32, position: [f64; 2]| {
+        let mut record = entity(PmDcSketchEntityKind::Point {
+            position: position.map(|value| FiniteReal::new(value).expect("point position")),
+            endpoint_of: list(&[]),
+            center_of: list(&[]),
+            tail: super::super::PointTail::Absent,
+        });
+        record.identity.record_ordinal = ordinal;
+        record
+    };
+    let center = point(0, [0.0, 0.0]);
+    let start = point(1, [3.0, 0.0]);
+    let end = point(2, [0.0, 2.0]);
+    let sources = std::collections::HashMap::from([
+        (("generated", 0), Some(&center)),
+        (("generated", 1), Some(&start)),
+        (("generated", 2), Some(&end)),
+    ]);
+    let mut source = entity(ellipse(&[2, 3], 0));
+    source.identity.record_ordinal = 4;
+    let curve = super::super::read_geometry(&source, &sources).expect("ellipse piece");
+    let Some(PlanarCurve::Ellipse {
+        radii,
+        range: Some(bounds),
+        ..
+    }) = curve.planar
+    else {
+        panic!("a bounded ellipse: {:?}", curve.planar);
+    };
+    assert_eq!(
+        radii.map(cadmpeg_ir::scalar::PositiveLength::get),
+        [30.0, 20.0]
+    );
+    assert_eq!(
+        bounds.map(cadmpeg_ir::scalar::Angle::get),
+        [0.0, std::f64::consts::FRAC_PI_2]
+    );
 }
 
 #[test]
@@ -306,12 +346,16 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             &projected.relation,
             &reads,
             &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
         );
         assert_eq!(
             matches!(design.design.relation, SketchRelation::Midpoint { .. }),
             admitted
         );
-        let mut inventory = SketchInventory {
+        let inventory = SketchInventory {
+            projection_links: Vec::new(),
+            edge_items: Vec::new(),
+            selector_sources: Vec::new(),
             sketches: Vec::new(),
             entities: sources.clone(),
             transforms: Vec::new(),
@@ -321,25 +365,8 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             issues: Vec::new(),
         };
         let losses = relation_losses(&inventory);
-        let assumed = admitted && parameter == 16;
-        assert_eq!(losses.len(), usize::from(!admitted || assumed));
-        if assumed {
-            assert_eq!(
-                losses[0].code.local_code(),
-                InventorLossCode::SketchMidpointParameterAssumed.code()
-            );
-            assert!(losses[0].message.contains(
-                "unqualified midpoint constraint-header parameter word 16 as naming no parameter"
-            ));
-            let mut second = inventory.constraints[0].clone();
-            second.identity.record_ordinal += 1;
-            inventory.constraints.push(second);
-            let losses = relation_losses(&inventory);
-            assert_eq!(losses.len(), 2);
-            assert!(losses.iter().all(|loss| {
-                loss.code.local_code() == InventorLossCode::SketchMidpointParameterAssumed.code()
-            }));
-        } else if !admitted {
+        assert_eq!(losses.len(), usize::from(!admitted));
+        if !admitted {
             let loss = &losses[0];
             assert_eq!(
                 loss.code.local_code(),

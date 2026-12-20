@@ -215,6 +215,22 @@ fn contour_plate_records_name_the_first_refused_check() {
 }
 
 #[test]
+fn contour_attachment_without_an_extension_reads_its_operands() {
+    let mut fixture = ContourFixture::new();
+    fixture.edit(5, |kind| {
+        if let Kind::SheetMetal {
+            definition: SheetMetalProperty::ContourAttachment { extension, .. },
+        } = kind
+        {
+            *extension = None;
+        }
+    });
+    let values = fixture.operands().expect("contour operands");
+    assert_eq!(values.thickness.get(), 7.0);
+    assert_eq!(values.inside_radius.get(), 11.0);
+}
+
+#[test]
 fn contour_attachment_records_name_the_first_refused_check() {
     assert_eq!(
         refusal(|f| f.edit(5, |kind| {

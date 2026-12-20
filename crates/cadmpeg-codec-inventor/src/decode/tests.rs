@@ -46,23 +46,149 @@ fn built_in_properties_are_selected_by_embedded_set_identity() {
 }
 
 #[test]
-fn metadata_projection_maps_stable_fields_without_overwriting_conflicts() {
-    let mut projection = MetadataProjection::default();
-    projection.consider(&[0; 16], 5, Some("Part Number"), Some("P-1"), "first");
-    projection.consider(&[0; 16], 5, Some("Part Number"), Some("P-2"), "second");
-    projection.consider(&[0; 16], 29, Some("Description"), Some("Bracket"), "desc");
-    assert_eq!(projection.part_number.as_deref(), Some("P-1"));
-    assert_eq!(projection.description.as_deref(), Some("Bracket"));
+fn document_properties_come_from_root_property_set_streams() {
+    assert!(crate::property_set::is_property_set_name(
+        "\u{5}SummaryInformation"
+    ));
+    assert!(!crate::property_set::is_property_set_name(
+        "FBx/\u{5}SummaryInformation"
+    ));
+    assert!(!crate::property_set::is_property_set_name(
+        "CacheGraphics/\u{5}DocumentSummaryInformation"
+    ));
+    assert!(!crate::property_set::is_property_set_name(
+        "SummaryInformation"
+    ));
+}
+
+#[test]
+fn flat_pattern_extent_text_is_a_bom_property_under_its_own_name() {
     assert_eq!(
-        projection.bom_properties.get("second").map(String::as_str),
-        Some("P-2")
+        built_in_property_name("Design Tracking Properties", 68),
+        Some("Flat Pattern Width")
     );
+    assert_eq!(
+        built_in_property_name("Design Tracking Properties", 69),
+        Some("Flat Pattern Length")
+    );
+    assert_eq!(
+        built_in_property_name("Design Tracking Properties", 70),
+        Some("Flat Pattern Area")
+    );
+    let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking");
+    let mut projection = MetadataProjection::default();
+    projection.consider(
+        &tracking,
+        63,
+        Some("Flat Pattern Extents Width"),
+        Some("1.5"),
+    );
+    projection.consider(&tracking, 68, Some("Flat Pattern Width"), Some("15 mm"));
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Flat Pattern Width")
+            .map(String::as_str),
+        Some("15 mm")
+    );
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Flat Pattern Extents Width")
+            .map(String::as_str),
+        Some("1.5")
+    );
+    assert_eq!(projection.unmapped, 0);
+}
+
+#[test]
+fn metadata_projection_selects_summary_fields_by_fmtid_and_id() {
+    let summary = known_property_set_fmtid("Inventor Summary Information").expect("summary fmtid");
+    let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking fmtid");
+    let control = known_property_set_fmtid("Design Tracking Control").expect("control fmtid");
+    let custom =
+        known_property_set_fmtid("Inventor User Defined Properties").expect("custom fmtid");
+    let mut projection = MetadataProjection::default();
+    projection.consider(&tracking, 5, Some("Part Number"), Some("P-1"));
+    projection.consider(&tracking, 5, Some("Part Number"), Some("P-1"));
+    projection.consider(&summary, 2, Some("Title"), Some("Bracket"));
+    projection.consider(&summary, 4, Some("Author"), Some("Ada"));
+    projection.consider(&tracking, 29, Some("Description"), Some("angle"));
+    projection.consider(&tracking, 41, Some("Designer"), Some("Grace"));
+    projection.consider(&summary, 6, Some("Comments"), Some("note"));
+    projection.consider(&tracking, 32, Some("Document Type"), Some("assembly"));
+    projection.consider(&custom, 2, Some("Part Number"), Some("CUSTOM"));
+    projection.consider(&custom, 3, Some("Title"), Some("Other"));
+    projection.consider(&summary, 1, Some("Code Page"), Some("1200"));
+    projection.consider(
+        &summary,
+        255,
+        Some("Property Set Name"),
+        Some("Inventor Summary Information"),
+    );
+    projection.consider(&summary, 0x8000_0000, None, Some("1033"));
+    projection.consider(&control, 18, None, Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    projection.consider(&control, 21, None, Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+    assert_eq!(projection.part_number.as_deref(), Some("P-1"));
+    assert_eq!(projection.title.as_deref(), Some("Bracket"));
+    assert_eq!(projection.author.as_deref(), Some("Ada"));
+    assert_eq!(projection.description.as_deref(), Some("angle"));
+    assert_eq!(projection.unmapped, 0);
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Designer")
+            .map(String::as_str),
+        Some("Grace")
+    );
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Comments")
+            .map(String::as_str),
+        Some("note")
+    );
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Document Type")
+            .map(String::as_str),
+        Some("assembly")
+    );
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Part Number")
+            .map(String::as_str),
+        Some("CUSTOM")
+    );
+    assert_eq!(
+        projection.bom_properties.get("Title").map(String::as_str),
+        Some("Other")
+    );
+    assert!(!projection.bom_properties.contains_key("Code Page"));
+    assert!(!projection.bom_properties.contains_key("Property Set Name"));
+
+    projection.consider(&tracking, 5, Some("Part Number"), Some("P-2"));
+    projection.consider(&tracking, 5, Some("Part Number"), Some("P-3"));
+    assert_eq!(projection.part_number, None);
+    assert_eq!(projection.unmapped, 1);
+    assert_eq!(projection.title.as_deref(), Some("Bracket"));
+    projection.consider(&super::FMTID_SUMMARY_INFORMATION, 2, None, Some("Windows"));
+    assert_eq!(projection.title.as_deref(), Some("Bracket"));
+    assert_eq!(projection.unmapped, 2);
+    projection.consider(&tracking, 20, Some("Material"), Some("Steel"));
+    projection.consider(&tracking, 20, Some("Material"), Some("Aluminum"));
+    assert!(!projection.bom_properties.contains_key("Material"));
+    assert_eq!(projection.unmapped, 3);
+    projection.consider(&[0; 16], 70, None, Some("12 mm"));
+    assert_eq!(projection.unmapped, 4);
 }
 
 #[test]
 fn metadata_bom_property_keeps_an_unmapped_name() {
     let mut projection = MetadataProjection::default();
-    projection.consider(&[0; 16], 99, Some("Custom"), Some("value"), "custom");
+    projection.consider(&[0; 16], 99, Some("Custom"), Some("value"));
     assert_eq!(
         projection.bom_properties.get("Custom").map(String::as_str),
         Some("value")
@@ -73,11 +199,40 @@ fn metadata_bom_property_keeps_an_unmapped_name() {
 fn metadata_attribute_records_the_title() {
     let projection = MetadataProjection {
         title: Some("Drawing".into()),
+        author: Some("Ada".into()),
         ..MetadataProjection::default()
     };
     let mut attributes = std::collections::BTreeMap::new();
     projection.apply_attributes(&mut attributes);
     assert_eq!(attributes.get("title").map(String::as_str), Some("Drawing"));
+    assert_eq!(attributes.get("author").map(String::as_str), Some("Ada"));
+}
+
+#[test]
+fn root_product_puts_the_summary_title_on_the_title_field() {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+    let projection = MetadataProjection {
+        title: Some("Bracket".into()),
+        description: Some("angle".into()),
+        part_number: Some("P-1".into()),
+        ..MetadataProjection::default()
+    };
+    let mut admitted = 0;
+    let product = super::project_root_product(
+        &ctx,
+        &crate::rse::DocumentKind::Part,
+        &projection,
+        0,
+        &mut admitted,
+    )
+    .expect("product");
+    assert_eq!(product.title.as_deref(), Some("Bracket"));
+    assert_eq!(product.description.as_deref(), Some("angle"));
+    assert_eq!(product.part_number.as_deref(), Some("P-1"));
+    assert!(product.source_name.is_none());
+    assert!(product.label.is_none());
 }
 
 #[test]
@@ -275,6 +430,89 @@ fn design_records_project_from_design_depth() {
         &[("design", source.clone())],
     );
     assert_eq!(summary.cut, 1, "{summary:?}");
+}
+
+#[test]
+fn metre_parameters_take_the_unit_their_magnitude_states() {
+    let source = primary_envelope_fixture_with_design(
+        &acis_sphere_kernel_stream(21_800),
+        &crate::design::metre_parameter_records(0.001, 0.5),
+    );
+    let result = InventorCodec
+        .decode(
+            &mut std::io::Cursor::new(&source),
+            &DecodeOptions {
+                demand: DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("synthetic metre parameter decodes");
+    let [parameter] = result.ir().design.parameters.as_slice() else {
+        panic!(
+            "one projected parameter: {:#?}",
+            result.ir().design.parameters
+        );
+    };
+    assert_eq!(
+        parameter.unit,
+        Some(cadmpeg_ir::design::units::Unit(vec![
+            cadmpeg_ir::design::units::UnitFactor {
+                symbol: cadmpeg_ir::design::units::UnitSymbol::Mm,
+                power: std::num::NonZeroI8::new(1).expect("power one"),
+            },
+        ])),
+        "0.001 metres is the millimetre"
+    );
+    assert_eq!(
+        parameter.value,
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+            cadmpeg_ir::scalar::FiniteReal::new(5.0).expect("five millimetres")
+        ))
+    );
+}
+
+#[test]
+fn parameter_literals_state_the_value_of_their_unit_record() {
+    for (records, expected) in [
+        (
+            crate::design::millimetre_parameter_records(0.15875),
+            "1.5875[mm]",
+        ),
+        (
+            crate::design::degree_parameter_records(std::f64::consts::FRAC_PI_2),
+            "90[deg]",
+        ),
+    ] {
+        let source =
+            primary_envelope_fixture_with_design(&acis_sphere_kernel_stream(21_800), &records);
+        let result = InventorCodec
+            .decode(
+                &mut std::io::Cursor::new(&source),
+                &DecodeOptions {
+                    demand: DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .expect("synthetic unit parameter decodes");
+        let [parameter] = result.ir().design.parameters.as_slice() else {
+            panic!(
+                "one projected parameter: {:#?}",
+                result.ir().design.parameters
+            );
+        };
+        assert_eq!(parameter_expression_text(parameter), expected);
+    }
+}
+
+/// The canonical text of a projected parameter's neutral expression.
+fn parameter_expression_text(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> String {
+    use cadmpeg_ir::design::expr::{print, Expression, Neutral};
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+    let ParameterDefinition::Expression(Expression::Neutral(Neutral(tree))) = &parameter.definition
+    else {
+        panic!("neutral expression: {:#?}", parameter.definition);
+    };
+    print(tree).expect("canonical expression").text
 }
 
 #[test]
@@ -738,6 +976,40 @@ fn kernel_stats_report_assumed_helix_axes_and_undecoded_procedural_surfaces() {
         InventorLossCode::GeometryProceduralSurfaceNotTransferred.kind()
     );
     assert!(losses[0].1.starts_with("2 face(s) "));
+}
+
+#[test]
+fn kernel_stats_report_unread_tolerant_coedge_extensions() {
+    let codes = |stats: &cadmpeg_asm::brep::stats::Stats| {
+        super::kernel_stats_losses(stats)
+            .into_iter()
+            .map(|loss| (loss.code, loss.message))
+            .collect::<Vec<_>>()
+    };
+    let mut stats = cadmpeg_asm::brep::stats::Stats::default();
+    assert!(codes(&stats).is_empty());
+    stats
+        .other_record_kinds
+        .insert("tcoedge-extension-unsettled".into(), 2);
+    stats
+        .other_record_kinds
+        .insert("tcoedge-extension-tail-unread".into(), 3);
+    let losses = codes(&stats);
+    assert_eq!(losses.len(), 2);
+    assert_eq!(
+        losses[0].0,
+        InventorLossCode::GeometryTolerantCoedgeExtensionUnsettled.kind()
+    );
+    assert!(losses[0]
+        .1
+        .starts_with("2 tolerant coedge record(s) of save format 213 or 215 "));
+    assert_eq!(
+        losses[1].0,
+        InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread.kind()
+    );
+    assert!(losses[1]
+        .1
+        .starts_with("3 tolerant coedge record(s) keep their parameter interval"));
 }
 
 #[test]

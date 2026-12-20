@@ -147,6 +147,10 @@ pub(super) struct LineBlock {
     /// Whether a class declaration or an instance token follows the tail's
     /// zero byte.
     pub(super) terminated: bool,
+    /// Whether a boolean flag byte and zero padding precede the class
+    /// declaration or instance token that follows the tail's zero byte
+    /// (a circular pattern's tail).
+    pub(super) flagged: bool,
 }
 
 /// The line blocks whose handle words start in an object interval and whose
@@ -234,12 +238,24 @@ pub(super) fn line_blocks(
             }
             let line = line_reference_tail(payload, tail)?;
             let after = tail + record_tail::LEN;
-            let terminated = payload.get(after..after + CLASS_MARKER.len()) == Some(CLASS_MARKER)
-                || View::u16_le_at(payload, after).is_some_and(is_class_token);
+            let boundary = |at: usize| {
+                payload.get(at..at + CLASS_MARKER.len()) == Some(CLASS_MARKER)
+                    || View::u16_le_at(payload, at).is_some_and(is_class_token)
+            };
+            let terminated = boundary(after);
+            // A circular pattern's tail may hold a boolean flag and zero
+            // padding before the boundary.
+            let flagged = !terminated
+                && payload.get(after).is_some_and(|flag| *flag <= 1)
+                && payload.get(after + 1..).is_some_and(|bytes| {
+                    let padding = bytes.iter().take_while(|byte| **byte == 0).count();
+                    boundary(after + 1 + padding)
+                });
             Some(LineBlock {
                 start: handle_start,
                 line,
                 terminated,
+                flagged,
             })
         });
         blocks.extend(block);
@@ -260,6 +276,27 @@ fn line_reference_tail_axes(
     for block in line_blocks(payload, object_start, object_end, part_version) {
         let axis = (block.line.origin, block.line.direction);
         if block.terminated && !axes.contains(&axis) {
+            axes.push(axis);
+        }
+    }
+    axes
+}
+
+/// The axes of a circular pattern: the line blocks of the interval whose tail
+/// a boundary follows directly or after a boolean flag and zero padding.
+pub(super) fn circular_pattern_axes(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+    part_version: Option<u32>,
+) -> Vec<AxisValue> {
+    let mut axes = Vec::new();
+    for block in line_blocks(payload, start, end, part_version) {
+        let axis = AxisValue {
+            origin: block.line.origin,
+            direction: block.line.direction,
+        };
+        if (block.terminated || block.flagged) && !axes.contains(&axis) {
             axes.push(axis);
         }
     }

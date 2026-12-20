@@ -16,6 +16,8 @@ fn surface_extrusion(
             extent,
             symmetric: false,
             solid_input: SolidInput::None,
+            plane_side_assumed: false,
+            slot_count: 30,
         },
         slots,
         extra,
@@ -48,6 +50,8 @@ fn surface_extrusion_with_input(
             extent,
             symmetric: false,
             solid_input,
+            plane_side_assumed: false,
+            slot_count: 30,
         },
         slots,
         extra,
@@ -95,6 +99,34 @@ fn a_surface_extrusion_states_the_assumed_polarity_for_both_slot_3_values() {
 }
 
 #[test]
+fn surface_extrusion_without_a_neutral_sketch_keeps_its_profile_native() {
+    let feature = build_extent_extrusion(
+        ExtentCase {
+            output: Output::Surface,
+            operation: 5,
+            extent: 5,
+            symmetric: false,
+            solid_input: SolidInput::None,
+            plane_side_assumed: false,
+            slot_count: 30,
+        },
+        &[],
+        Vec::new(),
+        IDENTITY_MATRIX,
+        |index| {
+            index.sketch_ids.clear();
+        },
+        |_, _, _, operation| {
+            let Operation::Extrude { profile, .. } = operation.expect("projected") else {
+                panic!("extrusion");
+            };
+            assert!(matches!(profile, ProfileRead::Native(_)));
+        },
+    );
+    assert!(feature.is_some());
+}
+
+#[test]
 fn through_all_surface_extrusion_is_a_new_sheet_with_a_selected_profile() {
     let feature = surface_extrusion(5, 5, &[], Vec::new()).expect("through-all surface");
     let Operation::Extrude {
@@ -139,9 +171,128 @@ fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
     assert_to_plane(
         &side.termination,
         [0.0, 0.0, 40.0],
+        [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
         &plane_surface(21).id(),
+    );
+}
+
+/// A surface extrusion fixture whose feature record stores `slot_count`
+/// property slots.
+fn surface_extrusion_slots(
+    extent: u16,
+    slots: &[(usize, u32)],
+    extra: Vec<PmDcFeatureProperty>,
+    slot_count: usize,
+) -> Option<Operation> {
+    build_extent_extrusion(
+        ExtentCase {
+            output: Output::Surface,
+            operation: 5,
+            extent,
+            symmetric: false,
+            solid_input: SolidInput::None,
+            plane_side_assumed: false,
+            slot_count,
+        },
+        slots,
+        extra,
+        IDENTITY_MATRIX,
+        |_| {},
+        |_, _, _, _| {},
+    )
+}
+
+#[test]
+fn fixed_distance_surface_extrusion_projects_as_a_sheet() {
+    for slot_count in [30, 31] {
+        let feature = surface_extrusion_slots(1, &[], Vec::new(), slot_count)
+            .expect("fixed-distance surface extrusion");
+        let Operation::Extrude {
+            op, solid, extent, ..
+        } = feature
+        else {
+            panic!("extrusion")
+        };
+        assert_eq!(op, BodyBoolean::NewBody);
+        assert!(!solid);
+        assert!(matches!(
+            *extent,
+            Extent::One(Side {
+                termination: Termination::Blind(length),
+                draft: None
+            }) if length.get() == 12.0
+        ));
+    }
+}
+
+#[test]
+fn fixed_distance_surface_extrusion_refuses_a_nonnull_last_slot_and_a_taper() {
+    // A 31-slot form whose last slot is not null.
+    assert!(surface_extrusion_slots(
+        1,
+        &[(30, 90)],
+        vec![test_property(
+            90,
+            PmDcFeaturePropertyKind::Boolean {
+                name: String::new(),
+                name_value: 0,
+                value: false,
+            }
+        )],
+        31,
+    )
+    .is_none());
+    // A fixed-distance form whose slot-5 taper angle is nonzero.
+    assert!(surface_extrusion_slots(1, &[(5, 73)], Vec::new(), 30).is_none());
+}
+
+#[test]
+fn to_face_surface_extrusion_projects_in_the_31_slot_form() {
+    let feature = surface_extrusion_slots(
+        7,
+        &[(13, 20), (18, 21)],
+        vec![
+            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
+            plane_surface(21),
+        ],
+        31,
+    )
+    .expect("to-face surface extrusion in the 31-slot form");
+    let Extent::One(side) = extrude_definition(&feature).0 else {
+        panic!("to-face surface extrusion is one-sided");
+    };
+    assert_to_plane(
+        &side.termination,
+        [0.0, 0.0, 40.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        &plane_surface(21).id(),
+    );
+}
+
+#[test]
+fn to_plane_surface_extrusion_takes_its_travel_from_the_plane() {
+    // The terminating plane lies behind the profile plane, so the travel runs
+    // towards it whatever the slot-3 Boolean states. The shared extent
+    // assertion pins that this case charges no slot-3 polarity loss, against
+    // the through-all case above, which charges it.
+    let feature = surface_extrusion(
+        5,
+        7,
+        &[(13, 20), (18, 21)],
+        vec![
+            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
+            plane_face_at(21, -4.0),
+        ],
+    )
+    .expect("to-plane surface behind the profile plane");
+    let Operation::Extrude { direction, .. } = &feature else {
+        panic!("extrusion")
+    };
+    assert_eq!(
+        *direction.as_raw(),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0)
     );
 }
 
@@ -417,6 +568,8 @@ fn from_to_over_sketch(
             extent: 6,
             symmetric: false,
             solid_input: SolidInput::None,
+            plane_side_assumed: false,
+            slot_count: 30,
         },
         &FROM_TO_SLOTS,
         from_to_properties(1, start, end),
@@ -859,6 +1012,8 @@ fn from_to_surface_extrusion_requires_the_operands_of_its_form() {
             extent: 6,
             symmetric: true,
             solid_input: SolidInput::None,
+            plane_side_assumed: false,
+            slot_count: 30,
         },
         &FROM_TO_SLOTS,
         faces(1),
@@ -907,10 +1062,9 @@ fn surface_extrusion_refuses_operands_it_does_not_define() {
     // Extents that the solid form refuses stay refused.
     assert!(surface_extrusion(5, 2, &[], Vec::new()).is_none());
     assert!(surface_extrusion(5, 7, &[], Vec::new()).is_none());
-    // The solid form projects a distance and a work-plane target; the
-    // surface form defines neither.
+    // The surface form defines the fixed distance but no work-plane target.
     assert!(extent_extrusion(1, false, &[], Vec::new()).is_some());
-    assert!(surface_extrusion(5, 1, &[], Vec::new()).is_none());
+    assert!(surface_extrusion(5, 1, &[], Vec::new()).is_some());
     assert!(extent_extrusion(7, false, &[(11, 40)], Vec::new()).is_some());
     assert!(surface_extrusion(5, 7, &[(11, 40)], Vec::new()).is_none());
 }
@@ -924,6 +1078,8 @@ fn the_solid_decoder_refuses_the_surface_operation() {
             extent: 5,
             symmetric: false,
             solid_input: SolidInput::None,
+            plane_side_assumed: false,
+            slot_count: 30,
         },
         &[],
         Vec::new(),

@@ -275,8 +275,6 @@ const LIST_WORDS: [u32; 2] = [0, LIST_FLAGGED];
 const LIST_FLAGGED: u32 = 2;
 /// The most instances a Hole Wizard lists.
 const LIST_MAX: u32 = 4096;
-/// The u32 `1` that the flagged instance list holds in its tail's first flag word.
-const LIST_FLAG_ONE: [u8; 4] = [1, 0, 0, 0];
 /// The most zero bytes before a Hole Wizard's thread pitch.
 const PITCH_LEAD: usize = 20;
 /// A thread pitch is less than this many metres.
@@ -287,8 +285,8 @@ const PITCH_MIN_M: f64 = 1.0e-5;
 
 /// A Hole Wizard's instance list: a u32 word (`0`, or `2` for the flagged
 /// list), a u32 count, that many u32 keys each with an f64, and the
-/// bytes of [`instance_tail`] after them. Only the flagged list holds u32 `1`
-/// in the first flag word of those bytes.
+/// bytes of [`instance_tail`] after them. The first flag word of those bytes
+/// can hold u32 `1` after either word.
 pub(super) fn read_instances(reader: &mut Reader<'_>) -> Res<Vec<V>> {
     let listed = reader.u32()?;
     if !LIST_WORDS.contains(&listed) {
@@ -303,12 +301,6 @@ pub(super) fn read_instances(reader: &mut Reader<'_>) -> Res<Vec<V>> {
         let key = reader.u32()?;
         let value = reader.f64()?;
         instances.push(V::List(vec![V::from(key), V::from(value)]));
-    }
-    if listed != LIST_FLAGGED
-        && reader.zeros(reader.p, instance_tail::FIRST_FLAG)
-        && reader.eq(reader.p + instance_tail::FIRST_FLAG, &LIST_FLAG_ONE)
-    {
-        return Err(bad(format!("hole 52 zero at +{}", reader.p)));
     }
     read_instance_tail(reader)?;
     Ok(instances)

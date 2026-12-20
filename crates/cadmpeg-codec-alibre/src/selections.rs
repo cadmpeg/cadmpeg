@@ -432,6 +432,36 @@ impl Selections {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_core::decode::View;
+
+    #[test]
+    fn an_edge_beside_a_split_face_does_not_resolve() {
+        let text = "#0[{513,0,0[#1][#2]}]";
+        let mut bytes = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+        bytes.extend_from_slice(text.as_bytes());
+        let named = [(vec![1, 3], 1), (vec![1, 4], 2), (vec![2], 3)]
+            .into_iter()
+            .map(|(records, index)| {
+                let entry = Named {
+                    face: FaceId::mint(format!("alibre:brep:face#{index}")).unwrap(),
+                    name: TopoName::Bounded {
+                        faces: BTreeSet::new(),
+                        ends: BTreeSet::new(),
+                        index: Some(index),
+                    },
+                    native: String::new(),
+                    plane: None,
+                };
+                (records, entry)
+            })
+            .collect();
+        let selections = Selections {
+            autograph: Autograph::parse(View::over_retained(&bytes)).unwrap(),
+            named,
+            split: BTreeMap::from([(1, 2)]),
+        };
+        assert!(selections.edge("#0").is_none());
+    }
 
     #[test]
     fn cap_roles_require_the_operation_kind() {

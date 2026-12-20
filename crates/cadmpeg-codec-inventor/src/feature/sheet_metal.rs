@@ -105,8 +105,8 @@ pub(crate) enum SheetMetalProperty {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extension: Option<PmDcReference>,
     },
-    /// The attachment control of a contour flange: the extended attachment
-    /// fields followed by one raw byte.
+    /// The attachment control of a contour flange: the attachment fields, an
+    /// optional extension reference, and one raw byte.
     ContourAttachment {
         control: PmDcReference,
         thickness: PmDcReference,
@@ -119,7 +119,8 @@ pub(crate) enum SheetMetalProperty {
         first_option: PmDcReference,
         states: NativeBytes<[u8; 3]>,
         second_option: PmDcReference,
-        extension: PmDcReference,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extension: Option<PmDcReference>,
         value: u8,
     },
     Corner {
@@ -326,7 +327,11 @@ fn parse_contour_attachment(
         states,
         second_option,
     } = attachment_fields(&mut cursor)?;
-    let extension = cursor.reference("contour attachment extension")?;
+    let extension = if cursor.remaining() == 5 {
+        Some(cursor.reference("contour attachment extension")?)
+    } else {
+        None
+    };
     let value = cursor.u8("contour attachment value")?;
     cursor.finish("sheet-metal contour attachment")?;
     Ok(property(
@@ -643,20 +648,23 @@ impl SheetMetalProperty {
                 second_option,
                 extension,
                 ..
-            } => vec![
-                *control,
-                *thickness,
-                *first_mode,
-                directions[0],
-                directions[1],
-                *radius,
-                *second_mode,
-                *relief_width,
-                *minimum_remnant,
-                *first_option,
-                *second_option,
-                *extension,
-            ],
+            } => {
+                let mut refs = vec![
+                    *control,
+                    *thickness,
+                    *first_mode,
+                    directions[0],
+                    directions[1],
+                    *radius,
+                    *second_mode,
+                    *relief_width,
+                    *minimum_remnant,
+                    *first_option,
+                    *second_option,
+                ];
+                refs.extend(extension);
+                refs
+            }
             Self::Corner {
                 control,
                 gap,
@@ -731,9 +739,14 @@ pub(crate) fn valid_references<'a>(
                 &ATTACHMENT_REFERENCES
             },
         ),
-        SheetMetalProperty::ContourAttachment { .. } => {
-            (CONTOUR_ATTACHMENT_TYPE, &ATTACHMENT_EXTENDED_REFERENCES)
-        }
+        SheetMetalProperty::ContourAttachment { extension, .. } => (
+            CONTOUR_ATTACHMENT_TYPE,
+            if extension.is_some() {
+                &ATTACHMENT_EXTENDED_REFERENCES
+            } else {
+                &ATTACHMENT_REFERENCES
+            },
+        ),
         SheetMetalProperty::Corner { .. } => (CORNER_TYPE, &CORNER_REFERENCES),
         SheetMetalProperty::Relief { .. } => (RELIEF_TYPE, &RELIEF_REFERENCES),
         SheetMetalProperty::Transition { .. } => (TRANSITION_TYPE, &TRANSITION_REFERENCES),
@@ -1090,6 +1103,10 @@ pub(super) const BEND_CLASS: super::ClassId = super::ClassId(NativeBytes::new(BE
 pub(super) const CORNER_CLASS: super::ClassId = super::ClassId(NativeBytes::new([
     0x7f, 0x58, 0x80, 0x68, 0xb7, 0x43, 0x78, 0xa0, 0x55, 0x95, 0x15, 0x94, 0x6f, 0x7a, 0x1c, 0x12,
 ]));
+/// The feature-label class bytes of the hem (section 13.5).
+pub(super) const HEM_CLASS_BYTES: [u8; 16] = [
+    0x85, 0x2f, 0x6b, 0xb0, 0xd4, 0x11, 0xdb, 0x6f, 0x60, 0x00, 0x4d, 0xaa, 0x9d, 0xcc, 0xef, 0xb0,
+];
 
 const BEND_CLASS_ID: [u8; 16] = [
     0xf2, 0x58, 0xf7, 0x4c, 0xd3, 0x11, 0x4f, 0x24, 0x60, 0x00, 0x47, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
