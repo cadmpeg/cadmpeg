@@ -25,7 +25,8 @@ PYTHON_ONLY = {
     'check-codec-facade.py', 'check-deny-census.py', 'check-dialect-support.py',
     'check-dialects.py', 'check-doc-anchors.py', 'check-fmt.py', 'check-fuzz-seeds.py',
     'check-resource-caps.py',
-    'check-source-policy.py', 'check-rust-policy.py', 'dialect_support_data.py',
+    'check-source-policy.py', 'check-rust-policy.py', 'cut_release.py',
+    'dialect_support_data.py', 'name-validation-rules.py', 'release-notes.py',
     'render-format-support.py', 'generate-annex-a.py',
 }
 PYTHON_ONLY |= {'test_' + name.replace('-', '_') for name in PYTHON_ONLY}
@@ -258,6 +259,8 @@ def select(root: Path, paths: list[str], *, full: bool = False,
         elif path in STATIC_ONLY:
             continue
         elif path.startswith('docs/') and path.count('/') == 1 and path.endswith('.md'):
+            continue
+        elif path.startswith('changelog.d/') and path.count('/') == 1 and path.endswith('.md'):
             continue
         elif (path.startswith('.github/workflows/')
               and path != '.github/workflows/ci.yml'
