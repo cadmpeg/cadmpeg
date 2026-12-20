@@ -110,6 +110,10 @@ fn mapping_loss_code(
     if features::is_custom(feature) {
         // A namespaced feature keeps its own reason whatever its feature type.
         OnshapeLossCode::HistoryNotSupported
+    } else if feature.get("featureType").and_then(Value::as_str) == Some("extrude")
+        && *cause == refusal::Cause::BodyFaceProfile
+    {
+        OnshapeLossCode::ExtrudeBodyFaceUnsupported
     } else if !region_budget_exhausted
         && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
         && features::value(feature, "bodyType") == Some("THIN")
