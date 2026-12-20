@@ -316,6 +316,20 @@ fn tessellation_from_faces(
             }
         }
     }
+    // An edge row that touches this piece keeps its interior samples, which
+    // no triangle need use.
+    let mut samples = Vec::new();
+    for row in edges {
+        let row = row.handles();
+        if row.iter().any(|handle| handles.contains(handle)) {
+            samples.extend(
+                row.iter()
+                    .copied()
+                    .filter(|handle| coordinates.lookup(*handle).is_some()),
+            );
+        }
+    }
+    handles.extend(samples);
     let mut index_of = BTreeMap::new();
     let mut order = Vec::new();
     for handle in handles {
@@ -603,7 +617,7 @@ mod tests {
         bytes
     }
 
-    fn spine(packets: &[Vec<u8>], edge: Option<[u16; 2]>, vertices: &[[f32; 3]]) -> Vec<u8> {
+    fn spine(packets: &[Vec<u8>], edge: Option<&[u16]>, vertices: &[[f32; 3]]) -> Vec<u8> {
         let mut bytes = Vec::new();
         for packet in packets {
             bytes.extend_from_slice(packet);
@@ -612,10 +626,12 @@ mod tests {
             bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
         }
         match edge {
-            Some([start, end]) => {
-                bytes.extend_from_slice(&[0x01, 0x01, 0x01, 0x02, 0x02]);
-                bytes.extend_from_slice(&start.to_be_bytes());
-                bytes.extend_from_slice(&end.to_be_bytes());
+            Some(handles) => {
+                let count = u8::try_from(handles.len()).expect("edge handle count");
+                bytes.extend_from_slice(&[0x01, 0x01, 0x01, 0x02, count]);
+                for handle in handles {
+                    bytes.extend_from_slice(&handle.to_be_bytes());
+                }
             }
             None => bytes.extend_from_slice(&[0x01, 0x01, 0x00]),
         }
@@ -685,7 +701,7 @@ mod tests {
         let points = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
         let mut bytes = spine(
             &[triangle([0, 1, 2]), triangle([0, 2, 1])],
-            Some([0, 1]),
+            Some(&[0, 1]),
             &points,
         );
         bytes.extend_from_slice(&mode1(&points));
@@ -707,6 +723,24 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]]
         );
+    }
+
+    #[test]
+    fn an_edge_sample_absent_from_the_triangles_keeps_its_segments() {
+        let points = [
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [5.0, 0.0, 0.0],
+        ];
+        let mut bytes = spine(&[triangle([0, 1, 2])], Some(&[0, 3, 1]), &points);
+        bytes.extend_from_slice(&mode1(&points));
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach(&bytes, &bytes, &mut ir, &mut report);
+        let mesh = &ir.model.tessellations[0];
+        assert_eq!(mesh.vertices().len(), 4);
+        assert_eq!(mesh.feature_edges(), &[[0, 3], [1, 3]]);
     }
 
     #[test]
