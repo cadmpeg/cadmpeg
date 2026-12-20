@@ -1,35 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Points, lines, and the support chart of an admitted sketch.
+//! The support chart of an admitted sketch.
 //!
 //! The roster is the resolved references of the object record a compact
 //! sketch names, in payload order, keeping the first occurrence of each
-//! entity. A point, line, or support transfers only when its value payload
-//! is one numeric packet of the layout `catia.md` §7.3 states for that class.
+//! entity. A support chart places the sketch frame when its value payload is
+//! one numeric packet of the layout `catia.md` §7.3 states. Point and line
+//! packets stay native: the chart does not assign their model coordinates.
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 use cadmpeg_core::decode::View;
 
-use super::record::{SketchCurve, SketchFrame, SketchRecord};
-use crate::checked::{ExactDeviation, ExactHypotUnitVector3, UnitFrame3, UnitVector2};
+use super::record::{SketchFrame, SketchRecord};
+use crate::checked::{ExactDeviation, ExactHypotUnitVector3, UnitFrame3};
 use crate::design_feature::DesignFeatureTransfer;
-use crate::ids::neutral_history_id;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::paired_records::PairedRecords;
 use crate::native::{CatiaNative, CatiaObjectRecord};
 
-const POINT_TYPE: u16 = 0x07e4;
-const LINE_TYPE: u16 = 0x07e4;
 const CHART_TYPE: u16 = 0x07e0;
 
-/// Read point and line curves, and a support chart where the nine-control
-/// program did not place the sketch.
+/// Read a support chart where the nine-control program did not place the sketch.
 pub(crate) fn transfer(
     native: &CatiaNative,
     feature_transfer: &mut DesignFeatureTransfer,
@@ -76,7 +69,6 @@ fn read_roster(
     pairs: &PairedRecords<'_, '_>,
 ) {
     let mut seen = HashSet::new();
-    let mut curves = Vec::new();
     let mut charts = Vec::new();
     for reference in &object.references {
         let entity_id = reference.entity_id();
@@ -99,23 +91,8 @@ fn read_roster(
         else {
             continue;
         };
-        match name {
-            "SketchSupport" => {
-                if let Some(frame) = chart(entity) {
-                    charts.push(frame);
-                }
-            }
-            "2DPoint" => {
-                if let Some(curve) = point(entity) {
-                    push_curve(&mut curves, sketch, entity, curve);
-                }
-            }
-            "2DLine" => {
-                if let Some(curve) = line(entity) {
-                    push_curve(&mut curves, sketch, entity, curve);
-                }
-            }
-            _ => {}
+        if name == "SketchSupport" {
+            charts.extend(chart(entity));
         }
     }
     if sketch.frame.is_none() {
@@ -123,56 +100,8 @@ fn read_roster(
             sketch.frame = Some(*frame);
         }
     }
-    // Construction, profile membership, and every roster class other than a
-    // point or a line stay unread, so the sketch keeps the entity loss.
+    // Point, line, construction, and profile membership stay unread.
     sketch.geometry_unread = true;
-    sketch.curves = curves;
-}
-
-/// One roster record can belong to more than one sketch. Each sketch states
-/// its own entity, so the identity joins the sketch key with the record key.
-fn push_curve(
-    curves: &mut Vec<SketchCurve>,
-    sketch: &SketchRecord,
-    entity: &CatiaEntityRecord,
-    curve: PlanarCurve,
-) {
-    let Some(sketch_key) = sketch.id.as_str().split_once('#').map(|(_, key)| key) else {
-        return;
-    };
-    let Some(entity_key) = entity.id.split_once('#').map(|(_, key)| key) else {
-        return;
-    };
-    let Ok(id) = neutral_history_id(
-        &format!("catia:outer:entity-record#{sketch_key}:{entity_key}"),
-        &cadmpeg_ir::identity_component!("sketch-entity"),
-    ) else {
-        return;
-    };
-    curves.push(SketchCurve {
-        id: SketchEntityId::from(id),
-        native_ref: entity.id.clone(),
-        curve,
-    });
-}
-
-fn point(entity: &CatiaEntityRecord) -> Option<PlanarCurve> {
-    let values = packet::<2>(entity.value_payload(), POINT_TYPE, 3)?;
-    Some(PlanarCurve::Point(FinitePoint2::new(Point2::new(
-        values[0], values[1],
-    ))?))
-}
-
-fn line(entity: &CatiaEntityRecord) -> Option<PlanarCurve> {
-    let values = packet::<7>(entity.value_payload(), LINE_TYPE, 8)?;
-    let direction = UnitVector2::<ExactDeviation>::from_hypot([values[2], values[3]])?;
-    let interval = IncreasingParameterInterval::new([values[4], values[5]])?;
-    (values[6] == 1.0).then_some(())?;
-    let [du, dv] = direction.get();
-    let [t0, t1] = interval.endpoints();
-    let start = FinitePoint2::new(Point2::new(values[0] + t0 * du, values[1] + t0 * dv))?;
-    let end = FinitePoint2::new(Point2::new(values[0] + t1 * du, values[1] + t1 * dv))?;
-    Some(PlanarCurve::Line { start, end })
 }
 
 fn chart(entity: &CatiaEntityRecord) -> Option<SketchFrame> {

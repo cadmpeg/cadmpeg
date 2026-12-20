@@ -10,8 +10,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -43,15 +42,6 @@ impl SketchFrame {
     }
 }
 
-/// One curve read from an admitted point or line packet. Construction is unread.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SketchCurve {
-    pub(crate) id: SketchEntityId,
-    /// The entity record.
-    pub(crate) native_ref: String,
-    pub(crate) curve: PlanarCurve,
-}
-
 /// One sketch the decoder admits.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRecord {
@@ -61,10 +51,7 @@ pub(crate) struct SketchRecord {
     /// The design object, or the paired object record of a compact sketch.
     pub(crate) native_ref: String,
     pub(crate) frame: Option<SketchFrame>,
-    /// Point and line curves read from the roster. Empty when none were read.
-    pub(crate) curves: Vec<SketchCurve>,
-    /// Construction, profile membership, or a roster class other than a point
-    /// or a line stays unread.
+    /// Point, line, construction, and profile membership stay unread.
     pub(crate) geometry_unread: bool,
 }
 

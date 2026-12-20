@@ -116,7 +116,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which exact incidence selects a sketch support face or surface? Which complete value productions encode placements outside the nine-control frame program?
 
-**Known.** `catia.md` §7.3 defines the first-roster-item placement join, its containing field group, and the horizontal-axis, vertical-axis, and origin controls. A unique right-handed orthonormal type-`0x07e0` layout-10 chart in a roster `SketchSupport` value, at the start of the payload or immediately after one schema selector and one counter, is the same placement when the nine-control program did not assign one. Empty `Position`, `AbsoluteAxis`, and `_Supports` fields carry no frame or support incidence. The model-space frame does not itself identify a support face.
+**Known.** `catia.md` §7.3 defines the first-roster-item placement join, its containing field group, and the horizontal-axis, vertical-axis, and origin controls. A unique right-handed orthonormal type-`0x07e0` layout-10 chart in a roster `SketchSupport` value, at the start of the payload or immediately after one schema selector and one counter, assigns the sketch frame when the nine-control program did not assign one. That frame does not assign model coordinates of a roster `2DPoint` or `2DLine`; those packets stay native. Empty `Position`, `AbsoluteAxis`, and `_Supports` fields carry no frame or support incidence. The model-space frame does not itself identify a support face.
 
 **Need.** We must identify a complete support incidence and the remaining placement productions.
 
@@ -124,7 +124,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which fields mark construction geometry? Which relation assigns sketch geometry to a profile?
 
-**Known.** `catia.md` §7.3 defines sketch member identity, ordered local point coordinates, and placement independently. None assigns standard or construction state. A unique `2DPoint` or `2DLine` field packet transfers as free sketch geometry with construction unread. Empty `OutputGeometries` fields and solver lists do not assign profile membership. A feature reference to `SolveManager` or `PRTSketch` does not by itself select the profile, including where one feature references both and they belong to different sketches, and where a feature references neither. The native object and entity records retain the geometry and its exact incidences.
+**Known.** `catia.md` §7.3 defines sketch member identity, ordered local point coordinates, and placement independently. None assigns standard or construction state. A unique `2DPoint` or `2DLine` field packet stays native. Empty `OutputGeometries` fields and solver lists do not assign profile membership. A feature reference to `SolveManager` or `PRTSketch` does not by itself select the profile, including where one feature references both and they belong to different sketches, and where a feature references neither. The native object and entity records retain the geometry and its exact incidences.
 
 **Need.** We must identify the complete geometry-owned construction-state production, including both standard and construction states, and the exact native profile-membership incidence. Closed profiles require standard curves and exact endpoint identities; point coordinates and geometric proximity do not establish that relation.
 

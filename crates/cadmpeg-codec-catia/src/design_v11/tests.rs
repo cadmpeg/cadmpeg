@@ -1302,15 +1302,11 @@ fn a_tree_sketch_with_no_decoded_sketch_is_an_unresolved_sketch() {
 }
 
 /// A compact entity that selects `PRTSketch` and then `Sketch` is a sketch.
-/// Its object-record references are the roster. A unique field packet for a
-/// point, a line, and an orthonormal support chart transfers the curves and
-/// the frame. Construction and profile membership stay unread (§7.3).
+/// Its object-record references are the roster. A unique orthonormal support
+/// chart places the frame. Point and line packets on that roster stay native,
+/// and the sketch reports the entity loss (§7.3).
 #[test]
-fn a_compact_sketch_transfers_its_point_line_and_support_chart() {
-    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
-    use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
-
+fn a_compact_sketch_keeps_its_support_chart_and_leaves_curves_native() {
     use crate::test_support::test_feature_tree::{
         stream_with_catalog_values, ValuedEntity, CATALOG,
     };
@@ -1347,7 +1343,7 @@ fn a_compact_sketch_transfers_its_point_line_and_support_chart() {
         payload: vec![0xfe],
         value: field_packet(line_packet()),
     });
-    // A second sketch names the same point record. Each sketch keeps a copy.
+    // A second sketch names the same point record. The point stays native.
     records.push(ValuedEntity {
         entity_id: 11,
         prefix: vec![0x00, 0x08, SKETCH, SKETCH + 1],
@@ -1377,46 +1373,12 @@ fn a_compact_sketch_transfers_its_point_line_and_support_chart() {
             Vector3::new(1.0, 0.0, 0.0),
         ]
     );
-    let curves = ir
-        .design
-        .sketch_entities
-        .iter()
-        .filter(|curve| curve.sketch == sketch.id)
-        .collect::<Vec<_>>();
-    assert_eq!(curves.len(), 2);
-    assert!(curves.iter().all(|curve| curve.construction.is_none()));
-    assert!(curves.iter().any(|curve| matches!(
-        &curve.definition,
-        EntityDefinition::Free(PlanarCurve::Point(point))
-            if point == &FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap()
-    )));
-    assert!(curves.iter().any(|curve| matches!(
-        &curve.definition,
-        EntityDefinition::Free(PlanarCurve::Line { start, end })
-            if start == &FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap()
-                && end == &FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap()
-    )));
-    let shared = ir
+    assert!(ir.design.sketch_entities.is_empty());
+    assert!(ir
         .design
         .sketches
         .iter()
-        .find(|other| entity(other.id.as_str()) == 11)
-        .expect("the sketch that names the same point");
-    let copies = ir
-        .design
-        .sketch_entities
-        .iter()
-        .filter(|curve| curve.sketch == sketch.id || curve.sketch == shared.id)
-        .filter(|curve| {
-            matches!(
-                &curve.definition,
-                EntityDefinition::Free(PlanarCurve::Point(point))
-                    if point == &FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap()
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(copies.len(), 2);
-    assert_ne!(copies[0].id, copies[1].id);
+        .any(|other| entity(other.id.as_str()) == 11));
     assert!(has_loss(
         &result,
         CatiaLossCode::DesignSketchEntitiesUnread,
@@ -1554,7 +1516,6 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
                 normal: Vector3::new(1.0, 0.0, 0.0),
                 u_axis: Vector3::new(0.0, 1.0, 0.0),
             }),
-            curves: Vec::new(),
             geometry_unread: true,
         })),
         parents: Vec::new(),

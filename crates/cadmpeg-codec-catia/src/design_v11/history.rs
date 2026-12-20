@@ -10,9 +10,7 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedK
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, Planar, Sketch, SketchConstraint, SketchEntity,
-};
+use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchConstraint};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::Anchor;
@@ -58,7 +56,6 @@ pub(super) fn project(
         containers: Vec::new(),
         sketches: Vec::new(),
         constraints: Vec::new(),
-        entities: Vec::new(),
         charges: Charges::default(),
     };
     let mut group = BTreeSet::new();
@@ -152,7 +149,6 @@ pub(super) fn project(
         containers,
         sketches,
         constraints,
-        entities,
         ..
     } = stated;
     ir.design.features.extend(features);
@@ -163,8 +159,6 @@ pub(super) fn project(
     ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_constraints.extend(constraints);
     ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
-    ir.design.sketch_entities.extend(entities);
-    ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(roots)
 }
 
@@ -242,7 +236,6 @@ struct Statements<'c, 'l> {
     containers: Vec<Container>,
     sketches: Vec<Sketch>,
     constraints: Vec<SketchConstraint<Planar>>,
-    entities: Vec<SketchEntity<Planar>>,
     charges: Charges,
 }
 
@@ -407,22 +400,6 @@ impl Statements<'_, '_> {
             .push(sketches::sketch(record, options, at.clone()));
         if record.geometry_unread {
             self.charges.sketches.push(record.id.as_str().to_owned());
-        }
-        for curve in &record.curves {
-            self.ctx
-                .charge_entities(1, "project a CATIA sketch entity")?;
-            self.entities.push(SketchEntity {
-                id: curve.id.clone(),
-                sketch: record.id.clone(),
-                definition: EntityDefinition::Free(curve.curve.clone()),
-                roles: Vec::new(),
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: native_record_id(curve.native_ref.clone()),
-            });
         }
         for constraint in self
             .constraint_records

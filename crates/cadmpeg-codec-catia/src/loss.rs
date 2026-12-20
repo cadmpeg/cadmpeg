@@ -254,8 +254,8 @@ pub(crate) enum CatiaLossCode {
     /// An unread in-work field, an unmatched in-work object, or a rollback
     /// before an unread member.
     DesignRollbackUnread,
-    /// Point and line curves may be transferred. Construction, profile
-    /// membership, and any other roster geometry stay unread.
+    /// Roster point and line curves, construction, and profile membership
+    /// stay unread.
     DesignSketchEntitiesUnread,
     /// Sketch constraints of a kind other than native are not restated.
     DesignSketchConstraintsUnstated,

@@ -58,7 +58,6 @@ fn a_sketch_is_typed_and_its_unread_entities_mark_the_feature() {
         feature: feature_id("sketch"),
         native_ref: "catia:outer:design-object#sketch".to_owned(),
         frame: None,
-        curves: Vec::new(),
         geometry_unread: true,
     })));
     assert_eq!(stated.operation, FeatureOperation::Sketch(sketch));

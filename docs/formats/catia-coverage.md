@@ -345,13 +345,12 @@ current levels require those matrices and representative fixtures.
   right-handed orthonormal type-`0x07e0` layout-10 chart in a roster
   `SketchSupport` value places the sketch when the nine-control program did
   not. The packet stands at the start of the value or immediately after one
-  schema selector and one counter. A unique `2DPoint` layout-3 packet and a
-  unique `2DLine` layout-8 packet of that same shape transfer as free entities
-  with construction unread. An entity record named by more than one roster is
-  a separate entity on each sketch; the identity joins the sketch key with
-  the entity-record key, and the native record stays the entity record. A circle, any other `2D` class except an axis, or
-  a point or line that is not that unique packet stays native. Construction
-  and profile membership stay unread, and the sketch reports
+  schema selector and one counter. A `2DPoint` layout-3 packet and a
+  `2DLine` layout-8 packet of that shape stay native. The chart assigns the
+  sketch frame and does not assign model coordinates of those curves. A
+  circle, any other `2D` class except an axis, or a point or line that is not
+  that packet stays native. Construction, profile membership, and the point
+  and line values stay unread, and the sketch reports
   `design.sketch-entities-unread`. A feature reference to `SolveManager` or
   `PRTSketch` does not select it.
 - An exact ordered owner-record reference from a transferred `Sketch` can
