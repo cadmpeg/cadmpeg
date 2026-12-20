@@ -23,6 +23,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::PcurveUse;
 
 use crate::budget::Reusable;
+use crate::canonical::column::{pcurve_fast_eval, PcurveSpanPower};
 use crate::canonical::curve::CurveChart;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
@@ -49,6 +50,21 @@ pub(crate) struct Span<'ir> {
 impl Span<'_> {
     /// The parameter-plane point at `t`.
     pub(crate) fn uv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<[f64; 2]> {
+        let mut cache = None;
+        self.uv_cached(eval, t, &mut cache)
+    }
+
+    /// The parameter-plane point at `t`, reusing a cached [`PcurveSpanPower`]
+    /// across samples in the same knot span.
+    pub(crate) fn uv_cached(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        cache: &mut Option<PcurveSpanPower>,
+    ) -> Measure<[f64; 2]> {
+        if let Some((uv, _)) = pcurve_fast_eval(eval, self.geometry, t, false, cache)? {
+            return Ok(uv);
+        }
         let call = Reusable::PcurvePoint(self.address(), t.to_bits());
         let point = eval
             .work
@@ -61,6 +77,21 @@ impl Span<'_> {
 
     /// The parameter-plane point and velocity at `t`, from one evaluation.
     pub(crate) fn uv_duv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<([f64; 2], [f64; 2])> {
+        let mut cache = None;
+        self.uv_duv_cached(eval, t, &mut cache)
+    }
+
+    /// The parameter-plane point and velocity at `t`, reusing a cached
+    /// [`PcurveSpanPower`] across samples in the same knot span.
+    pub(crate) fn uv_duv_cached(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        cache: &mut Option<PcurveSpanPower>,
+    ) -> Measure<([f64; 2], [f64; 2])> {
+        if let Some(pair) = pcurve_fast_eval(eval, self.geometry, t, true, cache)? {
+            return Ok(pair);
+        }
         let call = Reusable::PcurvePointTangent(self.address(), t.to_bits());
         let evaluated = eval.work.evaluate_reusable(eval.ctx, call, |admission| {
             Ok::<_, EvaluationFailure<Point2>>(pcurve_point_and_tangent(
@@ -632,8 +663,12 @@ impl<'ir> UseFrame<'_, 'ir> {
             |message: &str| failure(UnavailableReason::BoundaryPcurveCurveMismatch, message);
         let mut previous = c0;
         let mut farthest: f64 = 0.0;
+        let mut pcurve_caches: Vec<Option<PcurveSpanPower>> = vec![None; spans.len()];
         for (position, (index, t)) in nodes.iter().enumerate() {
-            let point = self.map(eval, spans[*index].uv(eval, *t)?)?;
+            let point = self.map(
+                eval,
+                spans[*index].uv_cached(eval, *t, &mut pcurve_caches[*index])?,
+            )?;
             let Some(found) = curve.parameter(eval, point, previous, delta, inverter.as_mut())?
             else {
                 return Err(mismatch("the pcurve image leaves the edge's 3D curve"));

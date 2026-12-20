@@ -332,6 +332,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -398,7 +401,20 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "apply",
+                    "op": {
+                      "kind": "join"
+                    },
+                    "targets": {
+                      "kind": "all"
+                    }
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -667,7 +683,67 @@
             }
           },
           "name": "Depth2",
-          "native_options": {},
+          "native_options": {
+            "alibre:dimension-placements": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "list",
+                  "value": [
+                    {
+                      "kind": "frame",
+                      "value": {
+                        "origin": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "x_axis": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": -1.0
+                        },
+                        "y_axis": {
+                          "x": -1.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "z_axis": {
+                          "x": 0.0,
+                          "y": 1.0,
+                          "z": 0.0
+                        }
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 0.0,
+                        "y": 10.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 10.0,
+                        "y": 10.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 5.0,
+                        "y": 20.0,
+                        "z": 0.0
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
           "owner": {
             "kind": "feature",
             "value": "alibre:step:feature#233"
@@ -716,7 +792,67 @@
             }
           },
           "name": "Depth4",
-          "native_options": {},
+          "native_options": {
+            "alibre:dimension-placements": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "list",
+                  "value": [
+                    {
+                      "kind": "frame",
+                      "value": {
+                        "origin": {
+                          "x": -1.21115239050017e-16,
+                          "y": 0.0,
+                          "z": -10.0
+                        },
+                        "x_axis": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": -1.0
+                        },
+                        "y_axis": {
+                          "x": 1.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "z_axis": {
+                          "x": 0.0,
+                          "y": -1.0,
+                          "z": 0.0
+                        }
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 0.0,
+                        "y": 4.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 5.0,
+                        "y": 4.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 2.5,
+                        "y": 8.0,
+                        "z": 0.0
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
           "owner": {
             "kind": "feature",
             "value": "alibre:step:feature#235"
@@ -4885,10 +5021,14 @@
           "bom_properties": {},
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
+          "kind": "part",
           "occurrences": [],
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -5301,24 +5441,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.record-extensions-unprojected",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the extended entity base stores an integer in 105 record(s), and a body record stores one more in 1; the source states neither, and the decoder drops them",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
         "severity": "warning"
       },
       {
@@ -5342,7 +5470,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude2 holds a dimension annotation, which the history does not map",
+        "message": "state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
         "severity": "warning"
       },
       {
@@ -5354,19 +5482,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude4 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the logical of a blind end condition is read as the reversal of the sketch normal",
+        "message": "state Extrude4: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
         "severity": "warning"
       },
       {
@@ -5378,7 +5494,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -6348,7 +6464,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "fbbc27218eb5d94ab8125bc2f98a29649052cffb28a2d231fe382d7a7844fef6",
+    "content_digest": "29517bb98c233af1dc81ddeefa8d2059eca52b69a9b7f95ec1450b0ad96329e7",
     "decode_digest": "237d3734f343ee7ad045d0a738d1d6e80a31406cef5034b877a44b9decaecd95",
     "file_digests": {},
     "retained_records": {},

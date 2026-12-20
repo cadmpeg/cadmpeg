@@ -12,7 +12,6 @@
 //! with the outputs and the charges of its own decode.
 
 use std::cell::{Cell, RefCell};
-use std::sync::Arc;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
@@ -22,7 +21,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use crate::nurbs::proc_curve::{CachelessCurveSupports, DecodedProceduralCurve, HelixDefinition};
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
 use crate::nurbs::toks::{ReferenceReach, SubtypeTable};
-use crate::sab::Token;
+use crate::sab::{Token, TokenSlice};
 
 /// The subtype table of one stream and the carriers decoded from the
 /// records of its record tables.
@@ -99,7 +98,7 @@ impl CarrierDecodes<'_> {
     pub(super) fn procedural_surface(
         self,
         ctx: &DecodeContext<'_>,
-        tokens: &Arc<[Token]>,
+        tokens: &TokenSlice,
     ) -> Option<Result<DecodedProceduralSurface, CodecError>> {
         decode(
             self.shared
@@ -117,7 +116,7 @@ impl CarrierDecodes<'_> {
     pub(super) fn surface_cache(
         self,
         ctx: &DecodeContext<'_>,
-        tokens: &Arc<[Token]>,
+        tokens: &TokenSlice,
     ) -> Option<Result<NurbsSurface, CodecError>> {
         decode(
             self.shared
@@ -133,7 +132,7 @@ impl CarrierDecodes<'_> {
     pub(super) fn untyped_surface_cache(
         self,
         ctx: &DecodeContext<'_>,
-        tokens: &Arc<[Token]>,
+        tokens: &TokenSlice,
     ) -> Option<Result<NurbsSurface, CodecError>> {
         decode(
             self.shared
@@ -147,7 +146,7 @@ impl CarrierDecodes<'_> {
     pub(super) fn procedural_curve(
         self,
         ctx: &DecodeContext<'_>,
-        tokens: &Arc<[Token]>,
+        tokens: &TokenSlice,
     ) -> Option<Result<DecodedProceduralCurve, CodecError>> {
         decode(
             self.shared
@@ -161,7 +160,7 @@ impl CarrierDecodes<'_> {
     pub(super) fn cacheless_curve(
         self,
         ctx: &DecodeContext<'_>,
-        tokens: &Arc<[Token]>,
+        tokens: &TokenSlice,
     ) -> Option<Result<HelixDefinition, CodecError>> {
         decode(
             self.shared
@@ -179,7 +178,7 @@ impl CarrierDecodes<'_> {
     pub(super) fn isoline(
         self,
         ctx: &DecodeContext<'_>,
-        tokens: &Arc<[Token]>,
+        tokens: &TokenSlice,
     ) -> Option<Result<NurbsCurve, CodecError>> {
         decode(
             self.shared
@@ -193,7 +192,7 @@ impl CarrierDecodes<'_> {
     pub(super) fn cacheless_curve_supports(
         self,
         ctx: &DecodeContext<'_>,
-        tokens: &Arc<[Token]>,
+        tokens: &TokenSlice,
     ) -> Option<Result<CachelessCurveSupports, CodecError>> {
         crate::nurbs::proc_curve::cacheless_curve_supports_resolving_refs(ctx, tokens, self.table)
     }
@@ -203,7 +202,7 @@ impl CarrierDecodes<'_> {
     pub(super) fn pcurve(
         self,
         ctx: &DecodeContext<'_>,
-        tokens: &Arc<[Token]>,
+        tokens: &TokenSlice,
         selector: i64,
     ) -> Option<Result<(PcurveNurbs, bool), CodecError>> {
         decode(
@@ -220,15 +219,15 @@ impl CarrierDecodes<'_> {
     }
 }
 
-/// Keyed by `(tokens.as_ptr().cast::<Token>().addr(), selector)`.
-/// Kept entries hold `_keep_alive: Arc<[Token]>` so the buffer address cannot
-/// be reused while cached, avoiding `Arc::clone` / `Arc::drop` on cache hits.
+/// Keyed by `(tokens.as_slice().as_ptr().cast::<Token>().addr(), selector)`.
+/// Kept entries hold `_keep_alive: TokenSlice` so the backing slab cannot be
+/// reused while cached, avoiding slab detach/drop on cache hits.
 type CarrierKey = (usize, i64);
 
 /// What one decode gave, the resource operations it made, and the last
 /// record table that decoded or took it.
 struct Kept<T> {
-    _keep_alive: Arc<[Token]>,
+    _keep_alive: TokenSlice,
     value: Option<T>,
     trace: DecodeTrace,
     table: u64,
@@ -257,13 +256,13 @@ impl<T> Decoded<T> {
 fn decode<T: Clone>(
     shared: Option<(&Decoded<T>, u64)>,
     ctx: &DecodeContext<'_>,
-    (tokens, selector): (&Arc<[Token]>, i64),
+    (tokens, selector): (&TokenSlice, i64),
     run: impl FnOnce() -> Option<Result<T, CodecError>>,
 ) -> Option<Result<T, CodecError>> {
     let Some((decoded, table)) = shared else {
         return run();
     };
-    let key = (Arc::as_ptr(tokens).cast::<Token>().addr(), selector);
+    let key = (tokens.as_slice().as_ptr().cast::<Token>().addr(), selector);
     let reused = decoded.0.borrow_mut().get_mut(&key).map(|kept| {
         kept.table = table;
         ctx.accept_trace(&kept.trace).then(|| kept.value.clone())
@@ -283,7 +282,7 @@ fn decode<T: Clone>(
         decoded.0.borrow_mut().insert(
             key,
             Kept {
-                _keep_alive: Arc::clone(tokens),
+                _keep_alive: tokens.clone(),
                 value: value.clone(),
                 trace,
                 table,

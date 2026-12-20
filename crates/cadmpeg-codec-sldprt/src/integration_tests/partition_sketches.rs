@@ -6,7 +6,8 @@ use crate::loss::SldprtLossCode;
 use crate::test_support::container::{make_block, sldprt_with_body};
 use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::{
-    owned_triangle_with_kind, parasolid_with_body, triangle_body, triangle_sheet,
+    owned_triangle_with_kind, parasolid_with_body, tilted_triangle_body, triangle_body,
+    triangle_sheet, Triangle,
 };
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -93,7 +94,7 @@ fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
             .iter()
             .filter(|loss| loss.code == SldprtLossCode::FeatureInputSupportFaceRetained.kind())
             .count();
-        assert_eq!(support_retained, 1);
+        assert_eq!(support_retained, 0);
         assert_eq!(
             SldprtLossCode::FeatureInputSupportFaceRetained
                 .kind()
@@ -105,6 +106,38 @@ fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
         assert_eq!(
             native.feature_input_lanes[0].native_payload.as_slice(),
             payload
+        );
+        assert_valid(&result);
+    }
+}
+
+/// A support-face snapshot whose face lies off the plane of the profile sketch
+/// keeps its native form. The face is either parallel to that plane at another
+/// offset or at an angle to it, so a comparison of the normals alone and one of
+/// the offsets alone each reject both sheets.
+#[test]
+fn support_face_sheet_off_the_sketch_planes_is_retained() {
+    let description = ": TRANSMIT FILE created by modeller version 2400000";
+    let schema = "SCH_2400000_20000_13006";
+    let parallel = triangle_sheet(&[Triangle::at(10, [0.0, 0.0, 10.0])]).stream_body();
+    for sheet in [parallel, tilted_triangle_body()] {
+        let mut payload = parasolid_with_body("profile", "SCH_SW_33103_11000", &triangle_body());
+        payload.extend(parasolid_with_body(description, schema, &sheet));
+        let mut bytes = sldprt_with_body(&triangle_body());
+        bytes.extend(make_block(
+            0x45,
+            "Contents/Config-0-ResolvedFeatures",
+            &payload,
+        ));
+        let result = decode(bytes);
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code == SldprtLossCode::FeatureInputSupportFaceRetained.kind())
+                .count(),
+            1
         );
         assert_valid(&result);
     }
@@ -265,7 +298,7 @@ fn drawn_sketch_on_face_binds_marker_entities_instead_of_support_face() {
         .count();
     assert_eq!(sketch2_lines, 4);
 
-    assert!(result
+    assert!(!result
         .report()
         .losses
         .iter()

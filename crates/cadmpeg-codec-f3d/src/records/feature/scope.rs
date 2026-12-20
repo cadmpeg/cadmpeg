@@ -3879,6 +3879,9 @@ impl DesignParameterScope {
                                 second_tail_reference,
                             )
                         })
+                        .chain((kind == "Assemble").then(|| {
+                            crate::records::feature::scope_layout::assemble_short_closing_previous_history_offset(tail)
+                        }).flatten())
                         .collect()
                 };
                 if relatives.is_empty() {
@@ -4900,13 +4903,11 @@ impl DesignParameterScope {
         scope_reference_ordinal: u32,
     ) -> bool {
         use crate::records::topology::extrude_selection::DesignOperandRole;
-        if self.coil_has_ten_reference_compact_prologue() {
+        if self.coil_has_ten_reference_compact_prologue() || self.coil_has_ten_reference_target() {
             matches!(
                 (role, scope_reference_ordinal),
                 (DesignOperandRole::BODIES_A, 0) | (DesignOperandRole::BODIES_B, 8)
             )
-        } else if self.coil_has_ten_reference_target() {
-            role == DesignOperandRole::BODIES_A
         } else {
             role == DesignOperandRole::BODIES_B
         }

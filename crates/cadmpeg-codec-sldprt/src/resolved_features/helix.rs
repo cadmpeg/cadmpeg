@@ -80,7 +80,6 @@ pub(crate) fn fitted(
         }
         let Some((rise, revolutions, start_angle)) = (|| {
             let rise = parse_dimension_length_mm(parameters.get("D3")?)?;
-            parse_dimension_length_mm(parameters.get("D4")?)?;
             let turns =
                 cadmpeg_ir::scalar::PositiveReal::new(parameters.get("D5")?.trim().parse().ok()?)?;
             let angle = parse_angle_rad(parameters.get("D7")?)?;
@@ -1086,6 +1085,109 @@ mod tests {
             &multiplicities,
             &distinct,
         )
+    }
+
+    /// A helix record with the given positional dimensions whose lane holds
+    /// the two-turn construction curve of rise 10 and radius 10 after its
+    /// name record.
+    fn helix_with(dimensions: &[(&str, &str)]) -> (Vec<u8>, crate::records::FeatureHistory) {
+        let mut payload = vec![0; 16];
+        payload.extend(interpolating_helix_stream(65));
+        let record = crate::records::Feature {
+            id: "coil".into(),
+            parent: "history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: crate::records::FeatureSource::from_value(9),
+            ordinal: 9,
+            name: "Coil".into(),
+            kind: "Helix/Spiral".into(),
+            input_class: Some("moHelix_c".into()),
+            suppressed: false,
+            parameters: dimensions
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        cadmpeg_core::text::NonBlankString::new(*name).unwrap(),
+                        (*value).to_owned(),
+                    )
+                })
+                .collect(),
+            dimension_properties: std::collections::BTreeMap::new(),
+            properties: std::collections::BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        };
+        let history = crate::records::FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: std::collections::BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![record],
+        };
+        (payload, history)
+    }
+
+    fn lane_of(payload: Vec<u8>) -> crate::records::FeatureInputLane {
+        crate::records::FeatureInputLane {
+            id: "lane#1".into(),
+            configuration: None,
+            native_payload: payload.into(),
+            classes: Vec::new(),
+            names: vec![crate::records::FeatureInputName {
+                id: "name:coil".into(),
+                parent: "lane#1".into(),
+                ordinal: 0,
+                offset: 0,
+                object_id: crate::records::ObjectId::from_value(9),
+                value: "Coil".into(),
+            }],
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_record_without_d4_is_fitted_from_its_construction_curve() {
+        for dimensions in [
+            &[("D3", "10"), ("D5", "2"), ("D7", "0°")][..],
+            &[("D3", "10"), ("Lead", "5"), ("D5", "2"), ("D7", "0°")][..],
+        ] {
+            let (payload, history) = helix_with(dimensions);
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+                &payload,
+                &arena,
+                &cadmpeg_core::decode::DecodePolicy::service(),
+            )
+            .unwrap();
+            let lanes = [lane_of(payload.clone())];
+            let fits = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+            let fit = fits.get("coil").expect("the curve fits without D4");
+            assert!(
+                (fit.radius.get() - 10.0).abs() < 1.0e-2,
+                "{}",
+                fit.radius.get()
+            );
+            assert!(
+                (fit.axis.z.abs() - 1.0).abs() < EPS_COORD_E6,
+                "{:?}",
+                fit.axis
+            );
+            assert!(
+                (fit.pitch.get().abs() - 5.0).abs() < 1.0e-2,
+                "{}",
+                fit.pitch.get()
+            );
+        }
     }
 
     #[test]

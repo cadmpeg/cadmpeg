@@ -71,7 +71,7 @@ pub(crate) mod pm_dc_derived_source_field {
 /// Spec §13.4. Record length 32 B.
 ///
 /// ```text
-/// Offsets start after the state content header in segment major versions 19, 23, 25, and 31.
+/// Offsets start after the state content header in segment major versions 18 through 31.
 /// ```
 pub(crate) mod pm_dc_derived_component_fields {
     /// Record length in bytes. Spec §13.4.
@@ -113,7 +113,7 @@ pub(crate) mod pm_dc_derived_source_stamp {
 /// Spec §13.4. Record length 4 B.
 ///
 /// ```text
-/// Offsets start after the component terminal reference in segment major versions 23, 25, and 31.
+/// Offsets start after the component terminal reference in segment major versions 21 through 31.
 /// ```
 pub(crate) mod pm_dc_derived_component_suffix {
     /// Record length in bytes. Spec §13.4.
@@ -185,18 +185,10 @@ pub(crate) mod kernel_carrier_header {
     pub(crate) const SCHEMA: usize = 10;
 }
 
-/// Byte offsets for the `kernel_carrier_header_schema_29` record.
-///
-/// Spec §5. Record length 22 B.
-pub(crate) mod kernel_carrier_header_schema_29 {
-    /// Record length in bytes. Spec §5.
-    pub(crate) const LEN: usize = 22;
-}
-
-/// Byte offsets for the `kernel_carrier_footer_schema_29` record.
+/// Byte offsets for the `kernel_carrier_footer_class_offsets` record.
 ///
 /// Spec §5. Record length 16 B.
-pub(crate) mod kernel_carrier_footer_schema_29 {
+pub(crate) mod kernel_carrier_footer_class_offsets {
     /// Record length in bytes. Spec §5.
     pub(crate) const LEN: usize = 16;
     /// Offset of `kernel_end` (`u32`, little-endian). Spec §5.
@@ -306,7 +298,7 @@ pub(crate) mod pm_dc_sheet_metal_style_operand_prefix {
 /// Spec §13.5. Record length 86 B.
 ///
 /// ```text
-/// Prefix of the segment-major-20, segment-major-23, and segment-major-25 sheet-metal style record; the record continues after this prefix.
+/// Prefix of the segment-major-20, segment-major-21, segment-major-23, segment-major-25, segment-major-26, and segment-major-27 sheet-metal style record; the record continues after this prefix.
 /// ```
 pub(crate) mod pm_dc_sheet_metal_style_operand_prefix_legacy {
     /// Offset of `thickness` (`u32`, little-endian). Spec §13.5.
@@ -318,7 +310,7 @@ pub(crate) mod pm_dc_sheet_metal_style_operand_prefix_legacy {
 /// Spec §13.5. Record length 106 B.
 ///
 /// ```text
-/// Prefix of the segment-major-19 sheet-metal style record; the record continues after this prefix.
+/// Prefix of the segment-major-17, segment-major-18, and segment-major-19 sheet-metal style record; the record continues after this prefix.
 /// ```
 pub(crate) mod pm_dc_sheet_metal_style_operand_prefix_v19 {
     /// Offset of `thickness` (`u32`, little-endian). Spec §13.5.
@@ -674,6 +666,18 @@ pub(crate) mod pm_dc_pattern_suppression_prefix {
     pub(crate) const MARKER_KIND_VALUE: u16 = 0x3000;
 }
 
+/// Byte offsets for the `pm_dc_pattern_count_binding_body` record.
+///
+/// Spec §13.6. Record length 12 B.
+///
+/// ```text
+/// Offsets are relative to the end of the content header, which stores no stamps.
+/// ```
+pub(crate) mod pm_dc_pattern_count_binding_body {
+    /// Stated value of `marker` (`u32`). Spec §13.6.
+    pub(crate) const MARKER_VALUE: u32 = 0xffff_ffff;
+}
+
 /// Byte offsets for the `pm_dc_pattern_suppression_pair` record.
 ///
 /// Spec §13.6. Record length 8 B.
@@ -936,10 +940,10 @@ pub(crate) mod long_meta_reference_prefix {
     pub(crate) const LEN: usize = 48;
 }
 
-/// Byte offsets for the `profile_carrier_header_class_offsets` record.
+/// Byte offsets for the `kernel_carrier_header_class_offsets` record.
 ///
 /// Spec §5. Record length 22 B.
-pub(crate) mod profile_carrier_header_class_offsets {
+pub(crate) mod kernel_carrier_header_class_offsets {
     /// Record length in bytes. Spec §5.
     pub(crate) const LEN: usize = 22;
     /// Offset of `header_state` (`u32`, little-endian). Spec §5.

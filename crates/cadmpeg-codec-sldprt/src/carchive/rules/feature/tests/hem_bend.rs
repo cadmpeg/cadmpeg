@@ -1,6 +1,7 @@
-use super::{bend_block_and_flange_block, declaration, flange_display, name_and_id};
+use super::{bend_block_and_flange_block, declaration, name_and_id};
 use crate::carchive::reader::{Reader, Stop};
 use crate::carchive::rules::feature::{bend_displays_at, bend_later_tail};
+use crate::test_support::carchive::flange_display;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;

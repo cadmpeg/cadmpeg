@@ -1091,7 +1091,7 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
                 )
             })
             .collect::<HashMap<_, _>>();
-        let compact = crate::history_records::tail::compact(archive.clone().into_iter().collect());
+        let compact = crate::history_records::tail::compact(&archive.clone().into_iter().collect());
         for (left, a) in &archive {
             for (right, b) in &archive {
                 assert_eq!(
@@ -1211,7 +1211,7 @@ fn body_record_equality_ignores_the_leading_name_of_an_archived_record() {
             (1, before.clone()),
             (2, after.clone()),
         ]);
-        let records = crate::history_records::tail::compact(archive);
+        let records = crate::history_records::tail::compact(&archive);
         records[&1].same_content(&records[&2])
     };
 
@@ -1324,4 +1324,46 @@ fn sorted_rows_equal_matches_linear_filter_and_exact_work_charge() {
             .filter(|row| w_lin_ne.charge_by(1) && slots_diff.binary_search(&row.point).is_ok()));
     assert!(ne_linear);
     assert_eq!(w_fast_ne.remaining(), w_lin_ne.remaining());
+}
+
+#[test]
+fn a_feature_interval_owns_its_intermediate_body_changes() {
+    let history = three_state_history(true);
+    let output = [body(1)];
+    let first = FeatureId::mint("test:model:feature#first").unwrap();
+    let last = FeatureId::mint("test:model:feature#last").unwrap();
+    for (owner_history, expected) in [(0, 0), (1, 1)] {
+        let mut changes = vec![Change {
+            feature: &first,
+            ordinal: 1,
+            bodies: &output,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 59,
+            }),
+        }];
+        let covered = cover_interval(
+            Change {
+                feature: &last,
+                ordinal: 2,
+                bodies: &output,
+                placement: Some(PlacedState {
+                    history: 0,
+                    state_id: 64,
+                }),
+            },
+            &[PlacedState {
+                history: owner_history,
+                state_id: 61,
+            }],
+        );
+        assert_eq!(covered[0].placement.unwrap().state_id, 64);
+        changes.extend(covered);
+        assert_eq!(
+            super::collect(&changes, std::slice::from_ref(&history), None)
+                .tails
+                .len(),
+            expected
+        );
+    }
 }

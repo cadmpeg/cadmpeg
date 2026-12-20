@@ -37,7 +37,7 @@ fn indexed_analytic_carrier_decoders_match_one_shot_wrappers() {
                 .into_iter()
                 .map(|record| record.pos)
                 .collect::<Vec<_>>(),
-            _ => unreachable!("unknown analytic carrier fixture: {name}"),
+            _ => panic!("unknown analytic carrier fixture: {name}"),
         };
         let actual = match name {
             "cone" => crate::families::b2::records::b2_cones_from_records(&bytes, &consolidated)
@@ -56,7 +56,7 @@ fn indexed_analytic_carrier_decoders_match_one_shot_wrappers() {
                     .map(|record| record.pos)
                     .collect::<Vec<_>>()
             }
-            _ => unreachable!("unknown analytic carrier fixture: {name}"),
+            _ => panic!("unknown analytic carrier fixture: {name}"),
         };
         assert_eq!(actual, expected, "carrier decoder changed for {name}");
     }

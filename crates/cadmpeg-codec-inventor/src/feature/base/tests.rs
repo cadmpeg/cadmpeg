@@ -9,8 +9,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossKind;
 
 use crate::feature::base::{
-    current_body, history_candidate, inspect_source_body, reference_counts, unique_link_header,
-    wrappers, SourceBody,
+    cached_carrier_entity, current_body, entity_from_bodies, history_candidate, reference_counts,
+    unique_link_header, wrappers, CarrierBodies, SourceBody,
 };
 use crate::feature::history_views::{ResultStates, StateLimit, StateModel};
 use crate::feature::tests::{reference, test_feature, test_header};
@@ -114,6 +114,30 @@ fn current_body_checks_source_state_and_carrier_reference() {
         );
         assert!(current_body(&wrapper(1), &changed, "seg", 0, &[body_key()]).is_none());
     }
+}
+
+#[test]
+fn current_body_accepts_a_state_3_link_with_one_current_key() {
+    let output = wrapper(1);
+    let mut payload = (*link()).clone();
+    payload.state = 3;
+    let outside = Located::new(
+        payload.clone(),
+        RecordTypeId::from_bytes(KERNEL_ENTITY_LINK_TYPE),
+        cadmpeg_ir::identity_key!("seg"),
+        1,
+    );
+    assert!(current_body(&output, &outside, "seg", 0, &[body_key()]).is_some());
+    assert!(current_body(&output, &outside, "seg", 0, &[]).is_none());
+    assert!(!history_candidate(&output, &outside, "seg", 0, &[]));
+    payload.state = 4;
+    let rejected = Located::new(
+        payload,
+        RecordTypeId::from_bytes(KERNEL_ENTITY_LINK_TYPE),
+        cadmpeg_ir::identity_key!("seg"),
+        1,
+    );
+    assert!(current_body(&output, &rejected, "seg", 0, &[body_key()]).is_none());
 }
 
 #[test]
@@ -247,6 +271,8 @@ fn base_slots_require_two_distinct_surface_wrappers_and_null_tail() {
 
 #[test]
 fn a_base_source_inspection_contains_its_entity_limit() {
+    use std::collections::HashMap;
+
     use cadmpeg_asm::kernel_header::RefWidth;
 
     use crate::kernel::parse_carrier;
@@ -259,16 +285,19 @@ fn a_base_source_inspection_contains_its_entity_limit() {
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("input");
     let carrier =
         parse_carrier(view, &cadmpeg_ir::identity_key!("seg"), 0, 0, 18).expect("carrier");
+    let mut carriers = HashMap::new();
     assert!(matches!(
-        inspect_source_body(&ordinary, &carrier, entity).expect("source check"),
+        cached_carrier_entity(&ordinary, &carrier, "seg", 0, entity, &mut carriers)
+            .expect("source check"),
         SourceBody::Present
     ));
     let mut policy = DecodePolicy::service();
     policy.limits.max_entities = 0;
     let (bounded, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input");
-    let SourceBody::Bounded(limit) =
-        inspect_source_body(&bounded, &carrier, entity).expect("source check")
-    else {
+    let mut carriers = HashMap::new();
+    let checked = cached_carrier_entity(&bounded, &carrier, "seg", 0, entity, &mut carriers)
+        .expect("source check");
+    let SourceBody::Bounded(limit) = checked else {
         panic!("source entity cap");
     };
     assert_eq!(
@@ -276,6 +305,71 @@ fn a_base_source_inspection_contains_its_entity_limit() {
         cadmpeg_core::decode::ResourceDimension::Entities
     );
     assert!(bounded.resource_refusal().is_none());
+}
+
+#[test]
+fn a_repeated_body_key_is_not_a_source_body() {
+    let repeated = CarrierBodies::Keys(vec![7, 7]);
+    assert!(matches!(
+        entity_from_bodies(&repeated, 7),
+        SourceBody::Absent
+    ));
+    let unique = CarrierBodies::Keys(vec![7]);
+    assert!(matches!(
+        entity_from_bodies(&unique, 7),
+        SourceBody::Present
+    ));
+    assert!(matches!(entity_from_bodies(&unique, 8), SourceBody::Absent));
+}
+
+#[test]
+fn a_second_source_entity_reuses_the_carrier_inspection() {
+    use std::collections::HashMap;
+
+    use cadmpeg_asm::kernel_header::RefWidth;
+
+    use crate::kernel::parse_carrier;
+    use crate::test_support::history_carrier::{carrier_bytes, framed_carrier, CURRENT_BODY_KEY};
+
+    let bytes = framed_carrier(&carrier_bytes(RefWidth::Eight, false));
+    let entity = u32::try_from(CURRENT_BODY_KEY).expect("fixture body key");
+    let arena = DecodeArena::new();
+    let (ordinary, view) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("input");
+    let carrier =
+        parse_carrier(view, &cadmpeg_ir::identity_key!("seg"), 0, 0, 18).expect("carrier");
+    let mut carriers = HashMap::new();
+    assert!(matches!(
+        cached_carrier_entity(&ordinary, &carrier, "seg", 0, entity, &mut carriers)
+            .expect("source check"),
+        SourceBody::Present
+    ));
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_entities = 0;
+    let (bounded, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input");
+    assert!(matches!(
+        cached_carrier_entity(&bounded, &carrier, "seg", 0, entity, &mut carriers)
+            .expect("reused source check"),
+        SourceBody::Present
+    ));
+    assert!(matches!(
+        cached_carrier_entity(
+            &bounded,
+            &carrier,
+            "seg",
+            0,
+            entity.saturating_add(1),
+            &mut carriers
+        )
+        .expect("reused missing entity"),
+        SourceBody::Absent
+    ));
+    assert!(matches!(
+        cached_carrier_entity(&bounded, &carrier, "seg", 1, entity, &mut carriers)
+            .expect("other record"),
+        SourceBody::Bounded(_)
+    ));
+    assert_eq!(carriers.len(), 2);
 }
 
 #[test]
@@ -410,6 +504,7 @@ fn project_records_without_final_body(
             bodies: &ir.geometry.bodies,
             nodes: &nodes,
             states: Some(states),
+            external_references: &[],
         },
         &mut operations,
     )

@@ -305,6 +305,7 @@ pub(crate) fn placed_sketch(
         name: None,
         visible: None,
         frame: sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };

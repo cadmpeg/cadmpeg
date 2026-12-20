@@ -938,7 +938,7 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
             equatorial_plane,
             match torus {
                 CarrierEquation::Torus(torus) => torus,
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             },
         )
     })

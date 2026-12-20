@@ -86,7 +86,7 @@ fn current_at(at: Position) -> CurrentState {
 fn an_unstated_nested_rollback_depends_on_its_members() {
     let mut document = timeline();
     let Container::Ordered { members, .. } = &mut document.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     members.push(Member::Container(id("container", 2)));
     document.design.containers.push(Container::Ordered {

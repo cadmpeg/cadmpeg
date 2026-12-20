@@ -708,7 +708,7 @@ fn nurbs_trim_that_misses_its_edge_is_written_and_named_invalid() {
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line_pcurve) =
         &mut ir.geometry.pcurves[0].geometry
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let origin = line_pcurve.origin().as_raw();
     let direction = line_pcurve.direction().as_raw();

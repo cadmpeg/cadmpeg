@@ -45,15 +45,15 @@ impl RecordPayload for StylePayload {
 /// The count of raw words between the option and the transition form.
 const fn values_len(version: u8) -> usize {
     match version {
-        19 => 8,
+        17..=19 => 8,
         _ => 3,
     }
 }
 
 pub(crate) fn prefix_len(version: u8) -> Option<usize> {
     match version {
-        19 => Some(v19::THICKNESS),
-        20 | 23 | 25 => Some(legacy::THICKNESS),
+        17..=19 => Some(v19::THICKNESS),
+        20 | 21 | 23 | 25 | 26 | 27 => Some(legacy::THICKNESS),
         28..=31 => Some(wide::THICKNESS),
         _ => None,
     }

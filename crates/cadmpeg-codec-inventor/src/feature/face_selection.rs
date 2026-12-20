@@ -41,7 +41,8 @@ const CONTEXT_TYPE: [u8; 16] = [
     0x42, 0x20, 0xe9, 0xcc, 0xd1, 0x11, 0xc5, 0x71, 0, 8, 0xa7, 0xba, 0x32, 0xa3, 0xdc, 9,
 ];
 
-/// Qualifier of the matching attribute that identifies a selected face.
+/// The usual qualifier of a matching attribute on a face owner. A join
+/// through any other value is charged as an assumption.
 const FACE_QUALIFIER: i64 = 1;
 
 /// Stored state value for the feature-tag operand join.
@@ -104,7 +105,9 @@ pub(in crate::feature) struct SelectedFace {
     pub(super) schema: u32,
     /// Entity index of the matched face revision.
     pub(super) owner: i64,
-    /// Entity indexes of every matched owner, ascending.
+    /// Entity indexes of every matched owner, ascending. Several owners
+    /// state identical surface geometry and sense, and `owner` is the one
+    /// with the lowest entity index.
     pub(super) owners: Vec<i64>,
     /// Length of the generator array of the selector.
     pub(super) generators: usize,
@@ -112,12 +115,12 @@ pub(in crate::feature) struct SelectedFace {
     pub(super) item: u32,
     /// The pair has more than one matching attribute on the owner.
     pub(super) repeated_attribute: bool,
+    /// A matched owner carries a matching attribute whose qualifier is not
+    /// one.
+    pub(super) qualifier_assumed: bool,
     /// A generated-name family of the owner shares no feature source index
     /// with the generator array, and another family of the owner does.
     pub(super) unshared_family: bool,
-    /// The pair has several matched owners with identical surface geometry
-    /// and sense, and `owner` is the one with the lowest entity index.
-    pub(super) identical_owners: bool,
     /// The selector form. A face selection of Move Face, Shell, Thread, and
     /// Thicken does not join the direct form.
     pub(super) form: SelectorForm,
@@ -405,14 +408,17 @@ fn is_face(record: &Record) -> bool {
 /// Selects the face revision that each selector names.
 ///
 /// A selector selects a face when every matched owner of its source index and
-/// key is a face revision, the matching attributes carry the face qualifier,
-/// and a generated-name family of each owner, if it has any, includes a
-/// generator of the selector. Several matched owners select the owner with the
+/// key is a face revision and a generated-name family of each owner, if it has
+/// any, includes a generator of the selector. The qualifier of a matching
+/// attribute is not read: a join through a qualifier other than one is
+/// charged as an assumption. Several matched owners select the owner with the
 /// lowest entity index when their surface records and senses are identical.
 /// A pair with several owners of different or unstored surfaces, or with an
-/// owner of another kind or qualifier, selects nothing. The result states when
-/// the pair repeats its attribute on an owner, when another family of an owner
-/// shares no generator, and when several owners were identical.
+/// owner of another kind, selects nothing. The result states when the pair
+/// repeats its attribute on an owner, when another family of an owner shares
+/// no generator, and when a matched attribute carries a qualifier other than
+/// one; the owners list states several matched owners of identical surface
+/// geometry.
 pub(super) fn selected(
     records: &[Record],
     selectors: &[FaceSelector],
@@ -426,16 +432,20 @@ pub(super) fn selected(
             .iter()
             .filter_map(|record| Some((i64::try_from(record.index).ok()?, record))),
     );
-    let mut matches = HashMap::<(u32, u32), HashMap<(i64, i64), usize>>::new();
+    let mut matches: HashMap<(u32, u32), HashMap<i64, (usize, bool)>> = HashMap::new();
     let mut generated = HashMap::<i64, HashMap<&str, HashSet<u32>>>::new();
     let mut tagged = HashMap::<i64, HashSet<u32>>::new();
     for record in records {
         if let Some((source, key, owner, qualifier)) = matched_qualified(record, schema) {
-            *matches
+            matches
                 .entry((source, key))
                 .or_default()
-                .entry((owner, qualifier))
-                .or_default() += 1;
+                .entry(owner)
+                .and_modify(|(count, assumed)| {
+                    *count += 1;
+                    *assumed |= qualifier != FACE_QUALIFIER;
+                })
+                .or_insert((1, qualifier != FACE_QUALIFIER));
         }
         let fields = values(record);
         if let Some((owner, sources)) = feature_tag_sources(record, &fields, schema) {
@@ -461,13 +471,11 @@ pub(super) fn selected(
         };
         let mut ids = Vec::new();
         let mut repeated_attribute = false;
-        for (&(owner, qualifier), &attributes) in owners {
-            if qualifier != FACE_QUALIFIER {
-                ids.clear();
-                break;
-            }
-            ids.push(owner);
-            repeated_attribute |= attributes > 1;
+        let mut qualifier_assumed = false;
+        for (owner, (attributes, assumed)) in owners {
+            ids.push(*owner);
+            repeated_attribute |= *attributes > 1;
+            qualifier_assumed |= *assumed;
         }
         ids.sort_unstable();
         let mut revisions = Vec::new();
@@ -531,8 +539,8 @@ pub(super) fn selected(
                 generators: selector.generators.len(),
                 item,
                 repeated_attribute,
+                qualifier_assumed,
                 unshared_family,
-                identical_owners,
                 form: if selector.direct {
                     SelectorForm::Direct
                 } else {
@@ -938,7 +946,8 @@ pub(crate) fn assumption_losses(
     let repeated = count(&ids(|face| face.repeated_attribute));
     let unshared = count(&ids(|face| face.unshared_family));
     let selecting = joined.len();
-    let identical = count(&ids(|face| face.identical_owners));
+    let identical = count(&ids(|face| face.owners.len() > 1));
+    let qualifier = count(&ids(|face| face.qualifier_assumed));
     let thread_count = |flag: &dyn Fn(Surface, Option<f64>) -> bool| {
         joined
             .iter()
@@ -976,6 +985,9 @@ pub(crate) fn assumption_losses(
     }
     if identical > 0 {
         notes.push(crate::loss::InventorLossCode::FeatureFaceJoinIdenticalOwners.note(format!("{identical} face-selecting feature(s) select a face through a selector pair with several matched owners of identical surface geometry; the selection takes the owner with the lowest entity index.")));
+    }
+    if qualifier > 0 {
+        notes.push(crate::loss::InventorLossCode::FeatureFaceMatchQualifierAssumed.note(format!("{qualifier} face-selecting feature(s) select a face through a matching attribute whose last integer is not one; the selection assumes that the qualifier does not change the matched face.")));
     }
     notes
 }

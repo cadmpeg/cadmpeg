@@ -88,8 +88,13 @@ fn mirrors_without_a_history_or_with_multiple_segments_keep_the_pinned_loss() {
         brep_segments: Vec::new(),
         issues: Vec::new(),
         opaque_base_units: std::collections::HashMap::default(),
+        assembly: crate::design::AssemblyDesignRecords::default(),
+        display_units: crate::design::DocumentDisplayUnits::default(),
     };
     let sketch = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches: Vec::new(),
         entities: Vec::new(),
         transforms: Vec::new(),
@@ -112,10 +117,13 @@ fn mirrors_without_a_history_or_with_multiple_segments_keep_the_pinned_loss() {
             &inventory,
             &design,
             &sketch,
+            &crate::sketch::spatial::Inventory::default(),
             &[],
             &crate::feature::ProjectedSketches {
                 sketches: &[],
                 entities: &[],
+                open_sketches: &[],
+                open_entities: &[],
                 profile_bodies: &[],
                 result_model: None,
                 result_states: None,

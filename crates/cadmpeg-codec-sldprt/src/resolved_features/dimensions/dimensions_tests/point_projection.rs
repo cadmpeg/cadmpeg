@@ -87,7 +87,6 @@ fn explicit_point_circle_input() -> (Node, Parameter, FeatureInputLane, Vec<Sket
         suppressed: false,
         native_ref: "feature".into(),
         role: Role::Sketch(Some(sketch_id.clone())),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

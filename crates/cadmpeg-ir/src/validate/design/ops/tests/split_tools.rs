@@ -14,7 +14,7 @@ fn split_by(tools: Vec<Picked>) -> FeatureOperation {
     let FeatureOperation::Split(mut split) =
         split_by_tools(Some(named(vec![entity(NameKind::Body, 1)])))
     else {
-        unreachable!("split_by_tools builds a split");
+        panic!("split_by_tools builds a split");
     };
     if let SplitMode::ByTools {
         tools: SplitTool::Geometry { tools: picks, .. },

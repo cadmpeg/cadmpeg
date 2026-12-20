@@ -92,7 +92,7 @@ impl SolidcraftEncoder {
 }
 
 impl CodecBackend for SolidcraftCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::FORMAT);
 
     fn detect_impl(
         &self,
@@ -123,7 +123,7 @@ impl EncoderBackend for SolidcraftCodec {
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));
+    const TARGET: Catalog = cadmpeg_ir::write_catalog!(dialect::TARGETS, Some(0));
 
     fn plan_resolved(
         &self,
@@ -142,7 +142,7 @@ impl EncoderBackend for SolidcraftEncoder {
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));
+    const TARGET: Catalog = cadmpeg_ir::write_catalog!(dialect::TARGETS, Some(0));
 
     fn plan_resolved(
         &self,

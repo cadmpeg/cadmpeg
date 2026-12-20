@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -203,9 +204,12 @@ def checks_in(toks: list[Tok], start: int, end: int) -> list[str]:
     return found
 
 
+RULE_MACRO_HINT = re.compile(r"\brule(?:_name)?\s*!")
+
+
 def scan_file(path: str) -> FileScan:
     src = (ROOT / path).read_text()
-    if "Finding" not in src and "rule!(" not in src and "rule_name!(" not in src:
+    if "rule" not in src or RULE_MACRO_HINT.search(src) is None:
         return FileScan(path, src, [])
     return scan_source(path, src)
 
@@ -385,7 +389,24 @@ def main() -> int:
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--admission", action="store_true")
     args = parser.parse_args()
-    scans = [scan_file(p) for p in rust_files()]
+    rg = shutil.which("rg")
+    if rg is not None and (ROOT / "crates").is_dir():
+        result = subprocess.run(
+            [rg, "--no-config", "-l", "-0", "-g", "*.rs", "-e", r"\brule(?:_name)?\s*!", str(ROOT / "crates")],
+            capture_output=True, text=True, errors="replace",
+        )
+        if result.returncode in (0, 1):
+            tracked = set(rust_files())
+            root_resolved = ROOT.resolve()
+            candidates = sorted(
+                rel for entry in result.stdout.split("\0") if entry
+                and (rel := Path(entry).resolve().relative_to(root_resolved).as_posix()) in tracked
+            )
+            scans = [scan_file(p) for p in candidates]
+        else:
+            scans = [scan_file(p) for p in rust_files()]
+    else:
+        scans = [scan_file(p) for p in rust_files()]
     if args.check:
         stated = {name for scan in scans for name, _, _ in scan.sites}
         failed = False

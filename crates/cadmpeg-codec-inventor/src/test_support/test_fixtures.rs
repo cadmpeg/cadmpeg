@@ -167,6 +167,9 @@ pub(crate) struct EnvelopeDeclarations {
     /// The `RSe` metadata stream version word.
     pub(crate) meta_version: u16,
     pub(crate) design_version: u8,
+    /// The segment major version of the B-rep segment registry entry. Old
+    /// saves stamp every segment registry entry with the save major version.
+    pub(crate) brep_version: u8,
     /// The selector that every B-rep segment record stores, in place of its
     /// paged index.
     pub(crate) brep_selector: Option<u32>,
@@ -179,6 +182,7 @@ impl Default for EnvelopeDeclarations {
             meta_marker: "RSe Meta Stream Version 8",
             meta_version: 8,
             design_version: 18,
+            brep_version: 18,
             brep_selector: None,
         }
     }
@@ -276,6 +280,71 @@ pub(crate) fn primary_envelope_fixture_with_design_version(
         false,
         [1, 1],
         None,
+    )
+}
+
+/// The assembly's own design segment identity.
+const AMDC_SEGMENT: SegmentIdentity = SegmentIdentity {
+    display_name: "AmDcSegment",
+    segment_id: [0x5c; 16],
+    type_name: "AmDcSegmentType",
+};
+
+/// The primary envelope carrying `kernel` beside an `AmDc` segment whose
+/// records are `design`, framed in order at ordinals 0, 1, ... and each under
+/// its own type index, with the segment registry at major version
+/// `design_version`.
+pub(crate) fn primary_envelope_fixture_with_amdc_design_version(
+    kernel: &[u8],
+    design: &[([u8; 16], Vec<u8>)],
+    design_version: u8,
+) -> Vec<u8> {
+    assert!(!design.is_empty(), "an AmDc segment carries a record");
+    primary_envelope_fixture_with_carrier_and_failures(
+        EnvelopeDeclarations {
+            design_version,
+            ..EnvelopeDeclarations::default()
+        },
+        &kernel_carrier_fixture(kernel),
+        (&AMDC_SEGMENT, design),
+        false,
+        false,
+        [1, 1],
+        None,
+    )
+}
+
+/// The primary envelope whose `PmBRep` segment carries `brep` records beside
+/// the kernel carrier and whose design segment carries `design`, with both
+/// segment registries at major version `design_version`.
+pub(crate) fn primary_envelope_fixture_with_brep_records(
+    kernel: &[u8],
+    design: &[([u8; 16], Vec<u8>)],
+    brep: Vec<([u8; 16], Vec<u8>)>,
+    design_version: u8,
+) -> Vec<u8> {
+    assert!(!design.is_empty(), "a PmDc segment carries a record");
+    let base = BaseEnvelopeRecords {
+        design_version,
+        brep,
+        pairs: Vec::new(),
+        pair_count: None,
+        revision_count: None,
+        revisions: Vec::new(),
+        references: Vec::new(),
+    };
+    primary_envelope_fixture_with_carrier_and_failures(
+        EnvelopeDeclarations {
+            design_version,
+            brep_version: design_version,
+            ..EnvelopeDeclarations::default()
+        },
+        &kernel_carrier_fixture(kernel),
+        (&DESIGN_SEGMENT, design),
+        false,
+        false,
+        [1, 1],
+        Some(&base),
     )
 }
 
@@ -482,11 +551,12 @@ fn primary_envelope_fixture_with_carrier_and_failures(
         database.truncate(20);
     }
     let registry = if design.is_empty() {
-        registry_fixture(&[&BREP_SEGMENT], 18)
+        registry_fixture(&[&BREP_SEGMENT], 18, declarations.brep_version)
     } else {
         registry_fixture(
             &[&BREP_SEGMENT, second],
             base.map_or(declarations.design_version, |base| base.design_version),
+            declarations.brep_version,
         )
     };
     let revisions = revision_fixture();
@@ -735,7 +805,11 @@ fn database_fixture(schema: u32) -> Vec<u8> {
     bytes
 }
 
-fn registry_fixture(segments: &[&SegmentIdentity], design_version: u8) -> Vec<u8> {
+fn registry_fixture(
+    segments: &[&SegmentIdentity],
+    design_version: u8,
+    brep_version: u8,
+) -> Vec<u8> {
     let mut bytes = Vec::new();
     push_u32(
         &mut bytes,
@@ -756,8 +830,12 @@ fn registry_fixture(segments: &[&SegmentIdentity], design_version: u8) -> Vec<u8
         push_u32(&mut bytes, 11);
         push_version(
             &mut bytes,
-            if segment.type_name == DESIGN_SEGMENT.type_name {
+            if segment.type_name == DESIGN_SEGMENT.type_name
+                || segment.type_name == AMDC_SEGMENT.type_name
+            {
                 design_version
+            } else if segment.type_name == BREP_SEGMENT.type_name {
+                brep_version
             } else {
                 18
             },
