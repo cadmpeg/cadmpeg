@@ -85,7 +85,6 @@
 //! [`DecodeOptions::depth`]: cadmpeg_ir::DecodeOptions::depth
 //! [`DecodeDepth::Container`]: cadmpeg_core::decode::DecodeDepth::Container
 
-pub mod scrub;
 mod annotations;
 mod appearance;
 mod archive;
@@ -114,6 +113,7 @@ mod pmi;
 mod records;
 mod resolved_features;
 mod rollback;
+pub mod scrub;
 mod swift;
 mod tessellation;
 mod writer;

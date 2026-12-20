@@ -47,7 +47,9 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
         let start = report.changed.len();
         if properties(&mut patched, name, &mut report).is_none() {
             report.changed.truncate(start);
-            report.unchecked.push(format!("{name}: malformed property set"));
+            report
+                .unchecked
+                .push(format!("{name}: malformed property set"));
             continue;
         }
         let mut offset = 0;
@@ -81,21 +83,20 @@ fn properties(bytes: &mut [u8], name: &str, report: &mut ScrubReport) -> Option<
     for section in 0..sections {
         let descriptor = 28 + section * 20;
         let guid = bytes.get(descriptor..descriptor + 16)?;
-        let known = guid
-            == [
+        let known =
+            guid == [
                 0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27,
                 0xb3, 0xd9,
-            ]
-            || guid
+            ] || guid
                 == [
-                    0x02, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c,
-                    0xf9, 0xae,
+                    0x02, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b,
+                    0x2c, 0xf9, 0xae,
                 ]
-            || guid
-                == [
-                    0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c,
-                    0xf9, 0xae,
-                ];
+                || guid
+                    == [
+                        0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00,
+                        0x2b, 0x2c, 0xf9, 0xae,
+                    ];
         let base = word(bytes, descriptor + 16)?;
         let size = word(bytes, base)?;
         let end = base.checked_add(size)?;

@@ -1096,12 +1096,17 @@ fn scrub_property_container_preserves_other_bytes() {
     for (index, unit) in name.encode_utf16().chain(std::iter::once(0)).enumerate() {
         entry[index * 2..index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
     }
-    entry[64..66].copy_from_slice(&((u16::try_from(name.encode_utf16().count()).unwrap() + 1) * 2).to_le_bytes());
+    entry[64..66].copy_from_slice(
+        &((u16::try_from(name.encode_utf16().count()).unwrap() + 1) * 2).to_le_bytes(),
+    );
     let stream = &mut source[1024..5120];
     stream.fill(0);
     stream[..2].copy_from_slice(&0xfffe_u16.to_le_bytes());
     stream[24..28].copy_from_slice(&1_u32.to_le_bytes());
-    stream[28..44].copy_from_slice(&[0xe0,0x85,0x9f,0xf2,0xf9,0x4f,0x68,0x10,0xab,0x91,0x08,0x00,0x2b,0x27,0xb3,0xd9]);
+    stream[28..44].copy_from_slice(&[
+        0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3,
+        0xd9,
+    ]);
     stream[44..48].copy_from_slice(&48_u32.to_le_bytes());
     stream[48..52].copy_from_slice(&32_u32.to_le_bytes());
     stream[52..56].copy_from_slice(&1_u32.to_le_bytes());

@@ -301,7 +301,7 @@ impl WriteArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Write a copy with supported SolidWorks metadata values removed.
+    /// Write a copy with supported `SolidWorks` metadata values removed.
     #[cfg(feature = "sldprt")]
     Scrub(scrub::ScrubArgs),
     /// Convert a CAD file to another format.
@@ -748,7 +748,7 @@ fn main() -> ExitCode {
     let inputs = InputCatalog::with_builtins();
     let result: Result<ExitCode, application::refusal::ApplicationError> = match command {
         #[cfg(feature = "sldprt")]
-        Command::Scrub(args) => scrub::run(args).map_err(Into::into),
+        Command::Scrub(args) => scrub::run(&args).map_err(Into::into),
         Command::Inspect(inspect::InspectArgs::Bytes(byte_command)) => {
             inspect::run(byte_command).map_err(application::refusal::ApplicationError::from)
         }

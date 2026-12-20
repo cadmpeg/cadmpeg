@@ -16,7 +16,7 @@ pub(crate) struct ScrubArgs {
     report: PathBuf,
 }
 
-pub(crate) fn run(args: ScrubArgs) -> anyhow::Result<ExitCode> {
+pub(crate) fn run(args: &ScrubArgs) -> anyhow::Result<ExitCode> {
     anyhow::ensure!(
         args.file != args.output && args.file != args.report && args.output != args.report,
         "input, output and report must be separate files"
