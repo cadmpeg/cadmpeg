@@ -364,6 +364,8 @@ current levels require those matrices and representative fixtures.
   member is read as degrees and transferred in radians, and the part reports
   `history.feature-angle-unit-assumed`. An `EdgeFillet` with one positive
   `Radius` assigns that member as the rolling-ball radius of its edge set.
+  A repeated reference to that same `Radius` is still one radius. The
+  assignment stays when a later feature removes the blend face.
   A `Hole` with one positive direct `Diameter` assigns that member as the bore diameter.
   A repeated role keeps the first spelling
   and suffixes each later member with `#` and a decimal. Structural ancestry
