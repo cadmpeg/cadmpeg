@@ -860,6 +860,64 @@ pub(crate) mod e5_sphere {
     pub(crate) const CHART_ORIGIN: usize = 145;
 }
 
+/// Byte offsets for the `e5_cylinder_payload` record.
+///
+/// Spec §9. Record length 129 B.
+pub(crate) mod e5_cylinder_payload {
+    /// Record length in bytes. Spec §9.
+    pub(crate) const LEN: usize = 129;
+    /// Offset of `lead` (`u8`). Spec §9.
+    pub(crate) const LEAD: usize = 0;
+    /// Stated value of `lead` (`u8`). Spec §9.
+    pub(crate) const LEAD_VALUE: u8 = 128;
+    /// Offset of `origin` (`f64[3]`, little-endian). Spec §9.
+    pub(crate) const ORIGIN: usize = 1;
+    /// Offset of `frame_u` (`f64[3]`, little-endian). Spec §9.
+    pub(crate) const FRAME_U: usize = 25;
+    /// Offset of `frame_v` (`f64[3]`, little-endian). Spec §9.
+    pub(crate) const FRAME_V: usize = 49;
+    /// Offset of `radius` (`f64`, little-endian). Spec §9.
+    pub(crate) const RADIUS: usize = 73;
+    /// Offset of `u_range` (`f64[2]`, little-endian). Spec §9.
+    pub(crate) const U_RANGE: usize = 81;
+    /// Offset of `v_range` (`f64[2]`, little-endian). Spec §9.
+    pub(crate) const V_RANGE: usize = 97;
+    /// Offset of `mark_u` (`f64`, little-endian). Spec §9.
+    pub(crate) const MARK_U: usize = 113;
+    /// Offset of `mark_v` (`f64`, little-endian). Spec §9.
+    pub(crate) const MARK_V: usize = 121;
+}
+
+/// Byte offsets for the `e5_cylinder_long` record.
+///
+/// Spec §9. Record length 137 B.
+pub(crate) mod e5_cylinder_long {
+    /// Record length in bytes. Spec §9.
+    pub(crate) const LEN: usize = 137;
+    /// Offset of `lead` (`u8`). Spec §9.
+    pub(crate) const LEAD: usize = 0;
+    /// Stated value of `lead` (`u8`). Spec §9.
+    pub(crate) const LEAD_VALUE: u8 = 128;
+    /// Offset of `origin` (`f64[3]`, little-endian). Spec §9.
+    pub(crate) const ORIGIN: usize = 1;
+    /// Offset of `frame_u` (`f64[3]`, little-endian). Spec §9.
+    pub(crate) const FRAME_U: usize = 25;
+    /// Offset of `frame_v` (`f64[3]`, little-endian). Spec §9.
+    pub(crate) const FRAME_V: usize = 49;
+    /// Offset of `radius` (`f64`, little-endian). Spec §9.
+    pub(crate) const RADIUS: usize = 73;
+    /// Offset of `u_range` (`f64[2]`, little-endian). Spec §9.
+    pub(crate) const U_RANGE: usize = 81;
+    /// Offset of `v_range` (`f64[2]`, little-endian). Spec §9.
+    pub(crate) const V_RANGE: usize = 97;
+    /// Offset of `mark_u` (`f64`, little-endian). Spec §9.
+    pub(crate) const MARK_U: usize = 113;
+    /// Offset of `mark_v` (`f64`, little-endian). Spec §9.
+    pub(crate) const MARK_V: usize = 121;
+    /// Offset of `trailing` (`f64`, little-endian). Spec §9.
+    pub(crate) const TRAILING: usize = 129;
+}
+
 /// Byte offsets for the `b5_line_profile` record.
 ///
 /// Spec §6.7. Record length 73 B.

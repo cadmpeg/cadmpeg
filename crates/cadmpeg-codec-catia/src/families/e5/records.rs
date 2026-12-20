@@ -1018,8 +1018,113 @@ fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteR
     Some((geometry, [scale, scale]))
 }
 
+struct E5CylinderChart {
+    lead: usize,
+    lead_value: u8,
+    origin: usize,
+    frame_u: usize,
+    frame_v: usize,
+    radius: usize,
+    u_range: usize,
+    v_range: usize,
+    mark_u: usize,
+    mark_v: usize,
+    trailing: Option<usize>,
+}
+
+fn e5_cylinder_chart(size: usize) -> Option<E5CylinderChart> {
+    use crate::layout::{e5_cylinder_long as long, e5_cylinder_payload as chart};
+    if size == chart::LEN {
+        return Some(E5CylinderChart {
+            lead: chart::LEAD,
+            lead_value: chart::LEAD_VALUE,
+            origin: chart::ORIGIN,
+            frame_u: chart::FRAME_U,
+            frame_v: chart::FRAME_V,
+            radius: chart::RADIUS,
+            u_range: chart::U_RANGE,
+            v_range: chart::V_RANGE,
+            mark_u: chart::MARK_U,
+            mark_v: chart::MARK_V,
+            trailing: None,
+        });
+    }
+    if size == long::LEN {
+        return Some(E5CylinderChart {
+            lead: long::LEAD,
+            lead_value: long::LEAD_VALUE,
+            origin: long::ORIGIN,
+            frame_u: long::FRAME_U,
+            frame_v: long::FRAME_V,
+            radius: long::RADIUS,
+            u_range: long::U_RANGE,
+            v_range: long::V_RANGE,
+            mark_u: long::MARK_U,
+            mark_v: long::MARK_V,
+            trailing: Some(long::TRAILING),
+        });
+    }
+    None
+}
+
+fn orthogonal_unit_rows(frame_u: [FiniteReal; 3], frame_v: [FiniteReal; 3]) -> bool {
+    let row = |values: [FiniteReal; 3]| [values[0].get(), values[1].get(), values[2].get()];
+    let frame_u = row(frame_u);
+    let frame_v = row(frame_v);
+    let length = |row: [f64; 3]| (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
+    let dot = frame_u[0] * frame_v[0] + frame_u[1] * frame_v[1] + frame_u[2] * frame_v[2];
+    (length(frame_u) - 1.0).abs() <= E5_PLANE_AXIS_TOLERANCE
+        && (length(frame_v) - 1.0).abs() <= E5_PLANE_AXIS_TOLERANCE
+        && dot.abs() <= E5_PLANE_AXIS_TOLERANCE
+}
+
+fn e5_cylinder_chart_admits(data: &[u8], pos: usize) -> bool {
+    let Some(size) = View::u16_le_at(data, pos + 5).map(usize::from) else {
+        return true;
+    };
+    let Some(chart) = e5_cylinder_chart(size) else {
+        // A payload of another length has no chart. The prefix read still applies.
+        return true;
+    };
+    let Some(payload) = data.get(pos + 13..pos + 13 + size) else {
+        return false;
+    };
+    if payload.get(chart.lead) != Some(&chart.lead_value) {
+        return false;
+    }
+    let Some(frame_u) = read_f64_array::<3>(payload, chart.frame_u) else {
+        return false;
+    };
+    let Some(frame_v) = read_f64_array::<3>(payload, chart.frame_v) else {
+        return false;
+    };
+    if read_f64_array::<3>(payload, chart.origin).is_none()
+        || read_f64_array::<1>(payload, chart.radius).is_none()
+        || read_f64_array::<1>(payload, chart.mark_u).is_none()
+        || read_f64_array::<1>(payload, chart.mark_v).is_none()
+        || chart
+            .trailing
+            .is_some_and(|trailing| read_f64_array::<1>(payload, trailing).is_none())
+    {
+        return false;
+    }
+    let Some(u_range) = read_f64_array::<2>(payload, chart.u_range) else {
+        return false;
+    };
+    let Some(v_range) = read_f64_array::<2>(payload, chart.v_range) else {
+        return false;
+    };
+    orthogonal_unit_rows(frame_u, frame_v)
+        && u_range[0].get() < u_range[1].get()
+        && v_range[0].get() < v_range[1].get()
+}
+
 fn e5_cylinder(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveLength)> {
-    let mut c = crate::wire::cursor::Cursor::new_at(data, pos + 14)?;
+    use crate::layout::e5_cylinder_payload as chart;
+    if !e5_cylinder_chart_admits(data, pos) {
+        return None;
+    }
+    let mut c = crate::wire::cursor::Cursor::new_at(data, pos + 13 + chart::ORIGIN)?;
     let origin = c.point3()?;
     let (geometry, radius) = crate::analytic::cylinder_uvr(&mut c, origin)?;
     Some((geometry, radius))
@@ -1044,7 +1149,9 @@ mod tests {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    use super::{e5_cone, e5_rolling_ball_jets, e5_surface_wrappers, e5_surfaces, e5_torus};
+    use super::{
+        e5_cone, e5_cylinder, e5_rolling_ball_jets, e5_surface_wrappers, e5_surfaces, e5_torus,
+    };
     use crate::test_support::test_e5::append_e5_record;
 
     const TEST_F64_TOLERANCE: f64 = 1e-12;
@@ -1055,6 +1162,73 @@ mod tests {
         bytes[110..118].copy_from_slice(&std::f64::consts::FRAC_PI_4.to_le_bytes());
         bytes[118..126].copy_from_slice(&2.0_f64.to_le_bytes());
         bytes
+    }
+
+    fn write_f64(payload: &mut [u8], at: usize, value: f64) {
+        payload[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn write_row(payload: &mut [u8], at: usize, row: [f64; 3]) {
+        for (index, value) in row.into_iter().enumerate() {
+            write_f64(payload, at + 8 * index, value);
+        }
+    }
+
+    fn cylinder_record(long: bool, u_range: [f64; 2], frame_u: [f64; 3]) -> Vec<u8> {
+        use crate::layout::{e5_cylinder_long as long_chart, e5_cylinder_payload as chart};
+        let size = if long { long_chart::LEN } else { chart::LEN };
+        let mut payload = vec![0u8; size];
+        payload[chart::LEAD] = chart::LEAD_VALUE;
+        write_row(&mut payload, chart::ORIGIN, [1.0, 2.0, 3.0]);
+        write_row(&mut payload, chart::FRAME_U, frame_u);
+        write_row(&mut payload, chart::FRAME_V, [0.0, 1.0, 0.0]);
+        write_f64(&mut payload, chart::RADIUS, 2.5);
+        write_f64(&mut payload, chart::U_RANGE, u_range[0]);
+        write_f64(&mut payload, chart::U_RANGE + 8, u_range[1]);
+        write_f64(&mut payload, chart::V_RANGE, -1.0);
+        write_f64(&mut payload, chart::V_RANGE + 8, 4.0);
+        write_f64(&mut payload, chart::MARK_U, 1.0);
+        write_f64(&mut payload, chart::MARK_V, 1.0);
+        if long {
+            payload[long_chart::LEAD] = long_chart::LEAD_VALUE;
+            write_f64(&mut payload, long_chart::TRAILING, 9.0);
+        }
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xc9, 7, &payload);
+        bytes
+    }
+
+    #[test]
+    fn e5_cylinder_admits_both_payload_lengths() {
+        let u_range = [0.0, 1.0];
+        let frame_u = [1.0, 0.0, 0.0];
+        for long in [false, true] {
+            let bytes = cylinder_record(long, u_range, frame_u);
+            let (geometry, radius) = e5_cylinder(&bytes, 0).expect("cylinder chart");
+            assert_eq!(radius.get(), 2.5);
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = geometry
+            else {
+                panic!("expected a cylinder");
+            };
+            assert_eq!(cylinder.origin().get().x, 1.0);
+            assert_eq!(cylinder.origin().get().y, 2.0);
+            assert_eq!(cylinder.origin().get().z, 3.0);
+            assert_eq!(cylinder.frame().axis().as_raw().x, 0.0);
+            assert_eq!(cylinder.frame().axis().as_raw().y, 0.0);
+            assert_eq!(cylinder.frame().axis().as_raw().z, 1.0);
+        }
+    }
+
+    #[test]
+    fn e5_cylinder_refuses_a_reversed_u_range() {
+        let bytes = cylinder_record(false, [2.0, 1.0], [1.0, 0.0, 0.0]);
+        assert!(e5_cylinder(&bytes, 0).is_none());
+    }
+
+    #[test]
+    fn e5_cylinder_refuses_a_non_unit_frame_row() {
+        let bytes = cylinder_record(false, [0.0, 1.0], [2.0, 0.0, 0.0]);
+        assert!(e5_cylinder(&bytes, 0).is_none());
     }
 
     #[test]
