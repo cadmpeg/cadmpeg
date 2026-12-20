@@ -3109,12 +3109,10 @@ fn trim_vertex_entry_bounds(
             return None;
         }
     }
-    (value_count >= 3 && cursor < end).then_some((
-        value_count - 1,
-        vertex_id?,
-        cursor + 1,
-        entities_start,
-    ))
+    if value_count < 3 || cursor >= end {
+        return None;
+    }
+    Some((value_count - 1, vertex_id?, cursor + 1, entities_start))
 }
 
 fn trim_vertex_entry(payload: &[u8], offset: usize, end: usize) -> Option<(Vec<u32>, u32, usize)> {
@@ -8510,6 +8508,18 @@ mod tests {
 
         let mut offset = 0;
         assert_eq!(super::segment_slots(&payload, &mut offset, 1), None);
+    }
+
+    #[test]
+    fn trim_vertex_entry_bounds_rejects_short_uncounted_entries_without_underflow() {
+        assert_eq!(super::trim_vertex_entry_bounds(&[0], 0, 1), None);
+        assert_eq!(super::trim_vertex_entry_bounds(&[1, 0], 0, 2), None);
+        assert_eq!(super::trim_vertex_entry_bounds(&[1, 2, 0], 0, 3), None);
+        assert_eq!(super::trim_vertex_entry_bounds(&[1, 2, 3], 0, 3), None);
+        assert_eq!(
+            super::trim_vertex_entry_bounds(&[1, 2, 3, 0], 0, 4),
+            Some((2, 3, 4, 0))
+        );
     }
 }
 
