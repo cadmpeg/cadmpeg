@@ -3991,7 +3991,6 @@ fn finish_decode(
              read: the records that the model names"
         ))
     };
-    crate::void_shells::attach(&mut ir, &mut annotations);
     let mut decoded = decode_result(
         ctx,
         scan,

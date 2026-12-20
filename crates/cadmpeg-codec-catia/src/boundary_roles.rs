@@ -4,7 +4,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::LoopId;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::FaceLoops;
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
@@ -181,11 +181,10 @@ fn unspecified_rows(rows: &[(LoopId, Vec<Point3>)]) -> FaceLoops {
 /// Classify outer and inner loops from the face carrier's chart.
 ///
 /// A plane uses its frame. A cylinder or a cone uses unwrapped axial angle
-/// and axial height. A sphere uses unwrapped longitude and latitude. A torus
-/// uses unwrapped longitude and tube angle. A B-spline uses the projection
-/// onto the plane normal to the summed boundary area vector. A loop that
-/// turns a full period on a periodic chart axis stays unclassified, as do
-/// disjoint, touching, nested, and near-equal polygons.
+/// and axial height. Any other carrier with more than one loop stays
+/// unclassified. A loop that turns a full period, a boundary through the
+/// axis, and disjoint, touching, nested, or near-equal polygons stay
+/// unclassified.
 pub(crate) fn classify_surface_boundaries(
     surface: &SurfaceGeometry,
     rows: &[(LoopId, Vec<Point3>)],
@@ -206,10 +205,10 @@ pub(crate) fn classify_surface_boundaries(
         SolvedSurfaceGeometry::Cone(cone) => {
             classify_axial(cone.origin().get(), cone.frame(), rows, refusal)
         }
-        SolvedSurfaceGeometry::Sphere(sphere) => classify_sphere(sphere, rows, refusal),
-        SolvedSurfaceGeometry::Torus(torus) => classify_torus(torus, rows, refusal),
-        SolvedSurfaceGeometry::Nurbs(_) => classify_area_vector(rows, refusal),
-        SolvedSurfaceGeometry::Polygonal(_)
+        SolvedSurfaceGeometry::Sphere(_)
+        | SolvedSurfaceGeometry::Torus(_)
+        | SolvedSurfaceGeometry::Nurbs(_)
+        | SolvedSurfaceGeometry::Polygonal(_)
         | SolvedSurfaceGeometry::Transformed(_)
         | SolvedSurfaceGeometry::Unknown { .. } => Ok(unspecified_rows(rows)),
     }
@@ -247,7 +246,7 @@ fn classify_plane_frame(
         }
         polygons.push(polygon);
     }
-    classify_polygons(rows, polygons, false, false, refusal)
+    classify_polygons(rows, polygons, false, refusal)
 }
 
 fn classify_axial(
@@ -259,51 +258,13 @@ fn classify_axial(
     let Some(polygons) = project_axial(origin, frame, rows) else {
         return Ok(unspecified_rows(rows));
     };
-    classify_polygons(rows, polygons, true, false, refusal)
-}
-
-fn classify_sphere(
-    sphere: &cadmpeg_ir::geometry::analytic::SphereSurface,
-    rows: &[(LoopId, Vec<Point3>)],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<FaceLoops, CodecError> {
-    let Some(polygons) = project_sphere(sphere.center().get(), sphere.frame(), rows) else {
-        return Ok(unspecified_rows(rows));
-    };
-    classify_polygons(rows, polygons, true, false, refusal)
-}
-
-fn classify_torus(
-    torus: &cadmpeg_ir::geometry::analytic::TorusSurface,
-    rows: &[(LoopId, Vec<Point3>)],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<FaceLoops, CodecError> {
-    let Some(polygons) = project_torus(
-        torus.center().get(),
-        torus.frame(),
-        torus.major_radius().get(),
-        rows,
-    ) else {
-        return Ok(unspecified_rows(rows));
-    };
-    classify_polygons(rows, polygons, true, true, refusal)
-}
-
-fn classify_area_vector(
-    rows: &[(LoopId, Vec<Point3>)],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<FaceLoops, CodecError> {
-    let Some(polygons) = project_area_vector(rows) else {
-        return Ok(unspecified_rows(rows));
-    };
-    classify_polygons(rows, polygons, false, false, refusal)
+    classify_polygons(rows, polygons, true, refusal)
 }
 
 fn classify_polygons(
     rows: &[(LoopId, Vec<Point3>)],
     mut polygons: Vec<Vec<Point2>>,
     periodic_u: bool,
-    periodic_v: bool,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<FaceLoops, CodecError> {
     let decline = || -> Result<FaceLoops, CodecError> { Ok(unspecified_rows(rows)) };
@@ -321,9 +282,9 @@ fn classify_polygons(
         }
         return decline();
     }
-    if periodic_u || periodic_v {
+    if periodic_u {
         if let Some(outer) = largest_abs(&areas) {
-            align_periodic(&mut polygons, outer, periodic_u, periodic_v);
+            align_periodic(&mut polygons, outer);
         }
     }
     let Some(outer) = unique_largest(&areas, area_tolerance) else {
@@ -452,38 +413,26 @@ fn hole_contains_another(
     false
 }
 
-fn align_periodic(polygons: &mut [Vec<Point2>], outer: usize, periodic_u: bool, periodic_v: bool) {
+fn align_periodic(polygons: &mut [Vec<Point2>], outer: usize) {
     let Some(outer_polygon) = polygons.get(outer) else {
         return;
     };
     let target = centroid(outer_polygon);
-    let u_shifts: Vec<i32> = if periodic_u {
-        (-2..=2).collect()
-    } else {
-        vec![0]
-    };
-    let v_shifts: Vec<i32> = if periodic_v {
-        (-2..=2).collect()
-    } else {
-        vec![0]
-    };
     for (index, polygon) in polygons.iter_mut().enumerate() {
         if index == outer {
             continue;
         }
         let mut best = polygon.clone();
         let mut best_distance = chart_distance(centroid(&best), target);
-        for ku in &u_shifts {
-            for kv in &v_shifts {
-                if *ku == 0 && *kv == 0 {
-                    continue;
-                }
-                let shifted = shift_chart(polygon, *ku, *kv);
-                let distance = chart_distance(centroid(&shifted), target);
-                if distance < best_distance {
-                    best_distance = distance;
-                    best = shifted;
-                }
+        for periods in -2..=2 {
+            if periods == 0 {
+                continue;
+            }
+            let shifted = shift_chart(polygon, periods);
+            let distance = chart_distance(centroid(&shifted), target);
+            if distance < best_distance {
+                best_distance = distance;
+                best = shifted;
             }
         }
         *polygon = best;
@@ -510,12 +459,11 @@ const fn chart_distance(left: Point2, right: Point2) -> f64 {
     du * du + dv * dv
 }
 
-fn shift_chart(polygon: &[Point2], periods_u: i32, periods_v: i32) -> Vec<Point2> {
+fn shift_chart(polygon: &[Point2], periods_u: i32) -> Vec<Point2> {
     let du = f64::from(periods_u) * std::f64::consts::TAU;
-    let dv = f64::from(periods_v) * std::f64::consts::TAU;
     polygon
         .iter()
-        .map(|point| Point2::new(point.u + du, point.v + dv))
+        .map(|point| Point2::new(point.u + du, point.v))
         .collect()
 }
 
@@ -566,147 +514,6 @@ fn project_axial(
         );
     }
     Some(polygons)
-}
-
-fn project_sphere(
-    center: Point3,
-    frame: &cadmpeg_ir::units::OrthonormalFrame3,
-    rows: &[(LoopId, Vec<Point3>)],
-) -> Option<Vec<Vec<Point2>>> {
-    let (reference, binormal, axis) = frame_axes(frame);
-    let mut polygons = Vec::new();
-    for (_, boundary) in rows {
-        if boundary.len() < 3 {
-            return None;
-        }
-        let mut raw = Vec::new();
-        let mut latitude = Vec::new();
-        for point in boundary {
-            let offset = point.vector_from(center);
-            if !offset.is_finite() {
-                return None;
-            }
-            let x = offset.dot(reference);
-            let y = offset.dot(binormal);
-            let radial = x.hypot(y);
-            if radial <= EPS_AXIS_NEIGHBORHOOD * offset.norm().max(1.0) {
-                return None;
-            }
-            raw.push(y.atan2(x));
-            latitude.push(offset.dot(axis).atan2(radial));
-        }
-        let (angle, turn) = unwrap_angles(&raw);
-        if turn.abs() > 0.5 {
-            return None;
-        }
-        polygons.push(
-            angle
-                .into_iter()
-                .zip(latitude)
-                .map(|(u, v)| Point2::new(u, v))
-                .collect(),
-        );
-    }
-    Some(polygons)
-}
-
-fn project_torus(
-    center: Point3,
-    frame: &cadmpeg_ir::units::OrthonormalFrame3,
-    major_radius: f64,
-    rows: &[(LoopId, Vec<Point3>)],
-) -> Option<Vec<Vec<Point2>>> {
-    let (reference, binormal, axis) = frame_axes(frame);
-    let mut polygons = Vec::new();
-    for (_, boundary) in rows {
-        if boundary.len() < 3 {
-            return None;
-        }
-        let mut longitude_raw = Vec::new();
-        let mut tube_raw = Vec::new();
-        for point in boundary {
-            let offset = point.vector_from(center);
-            if !offset.is_finite() {
-                return None;
-            }
-            let x = offset.dot(reference);
-            let y = offset.dot(binormal);
-            let radial = x.hypot(y);
-            if radial <= EPS_AXIS_NEIGHBORHOOD * major_radius.max(1.0) {
-                return None;
-            }
-            longitude_raw.push(y.atan2(x));
-            tube_raw.push(offset.dot(axis).atan2(radial - major_radius));
-        }
-        let (longitude, longitude_turn) = unwrap_angles(&longitude_raw);
-        let (tube, tube_turn) = unwrap_angles(&tube_raw);
-        if longitude_turn.abs() > 0.5 || tube_turn.abs() > 0.5 {
-            return None;
-        }
-        polygons.push(
-            longitude
-                .into_iter()
-                .zip(tube)
-                .map(|(u, v)| Point2::new(u, v))
-                .collect(),
-        );
-    }
-    Some(polygons)
-}
-
-fn project_area_vector(rows: &[(LoopId, Vec<Point3>)]) -> Option<Vec<Vec<Point2>>> {
-    let mut normal = Vector3::new(0.0, 0.0, 0.0);
-    let mut sum = Vector3::new(0.0, 0.0, 0.0);
-    let mut count = 0.0_f64;
-    for (_, boundary) in rows {
-        if boundary.len() < 3 {
-            return None;
-        }
-        normal = add_vector(normal, boundary_area_vector(boundary)?);
-        for point in boundary {
-            if !point.x.is_finite() || !point.y.is_finite() || !point.z.is_finite() {
-                return None;
-            }
-            sum = add_vector(sum, Vector3::new(point.x, point.y, point.z));
-            count += 1.0;
-        }
-    }
-    let normal = normal.unit()?;
-    let origin = sum.scale(count.recip());
-    let guide = if normal.z.abs() < 0.9 {
-        Vector3::new(0.0, 0.0, 1.0)
-    } else {
-        Vector3::new(1.0, 0.0, 0.0)
-    };
-    let u_axis = normal.cross(guide).unit()?;
-    let v_axis = normal.cross(u_axis);
-    let mut polygons = Vec::new();
-    for (_, boundary) in rows {
-        let mut polygon = Vec::new();
-        for point in boundary {
-            let offset = point.vector_from(Point3::new(origin.x, origin.y, origin.z));
-            polygon.push(Point2::new(offset.dot(u_axis), offset.dot(v_axis)));
-        }
-        polygons.push(polygon);
-    }
-    Some(polygons)
-}
-
-fn boundary_area_vector(points: &[Point3]) -> Option<Vector3> {
-    let mut normal = Vector3::new(0.0, 0.0, 0.0);
-    for (index, point) in points.iter().enumerate() {
-        let next = points[(index + 1) % points.len()];
-        normal = Vector3::new(
-            normal.x + (point.y - next.y) * (point.z + next.z),
-            normal.y + (point.z - next.z) * (point.x + next.x),
-            normal.z + (point.x - next.x) * (point.y + next.y),
-        );
-    }
-    normal.is_finite().then_some(normal)
-}
-
-fn add_vector(left: Vector3, right: Vector3) -> Vector3 {
-    Vector3::new(left.x + right.x, left.y + right.y, left.z + right.z)
 }
 
 fn frame_axes(
@@ -951,48 +758,6 @@ mod tests {
         ))
     }
 
-    fn sphere() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("sphere"),
-        ))
-    }
-
-    fn torus() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-                1.0,
-            )
-            .expect("torus"),
-        ))
-    }
-
-    fn nurbs() -> SurfaceGeometry {
-        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-        let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
-        let surface = NurbsSurface::new(
-            axis(),
-            axis(),
-            NurbsPoleGrid::Polynomial {
-                rows: [0.0, 1.0]
-                    .map(|u| vec![Point3::new(u, 0.0, 0.0), Point3::new(u, 1.0, 0.0)])
-                    .to_vec(),
-            },
-            false,
-        )
-        .expect("spline");
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
-    }
-
     fn axial_rectangle(min_angle: f64, min_z: f64, max_angle: f64, max_z: f64) -> Vec<Point3> {
         [
             (min_angle, min_z),
@@ -1002,38 +767,6 @@ mod tests {
         ]
         .into_iter()
         .map(|(angle, z)| Point3::new(angle.cos(), angle.sin(), z))
-        .collect()
-    }
-
-    fn sphere_rectangle(min_lon: f64, min_lat: f64, max_lon: f64, max_lat: f64) -> Vec<Point3> {
-        [
-            (min_lon, min_lat),
-            (max_lon, min_lat),
-            (max_lon, max_lat),
-            (min_lon, max_lat),
-        ]
-        .into_iter()
-        .map(|(lon, lat)| {
-            let radial = lat.cos();
-            Point3::new(radial * lon.cos(), radial * lon.sin(), lat.sin())
-        })
-        .collect()
-    }
-
-    fn torus_rectangle(min_lon: f64, min_tube: f64, max_lon: f64, max_tube: f64) -> Vec<Point3> {
-        let major = 5.0;
-        let minor = 1.0;
-        [
-            (min_lon, min_tube),
-            (max_lon, min_tube),
-            (max_lon, max_tube),
-            (min_lon, max_tube),
-        ]
-        .into_iter()
-        .map(|(lon, tube)| {
-            let radial = major + minor * tube.cos();
-            Point3::new(radial * lon.cos(), radial * lon.sin(), minor * tube.sin())
-        })
         .collect()
     }
 
@@ -1094,50 +827,6 @@ mod tests {
         ]);
         assert_eq!(
             classify_surface(&cone(), &rows),
-            FaceLoops::classified(loop_id(0), vec![loop_id(1)])
-        );
-    }
-
-    #[test]
-    fn a_sphere_hole_is_inner_in_the_longitude_latitude_chart() {
-        let rows = rows(vec![
-            sphere_rectangle(-0.8, -0.4, 0.8, 0.4),
-            sphere_rectangle(-0.2, -0.1, 0.2, 0.1),
-        ]);
-        assert_eq!(
-            classify_surface(&sphere(), &rows),
-            FaceLoops::classified(loop_id(0), vec![loop_id(1)])
-        );
-    }
-
-    #[test]
-    fn a_torus_hole_is_inner_in_the_longitude_tube_chart() {
-        let rows = rows(vec![
-            torus_rectangle(-0.6, -0.4, 0.6, 0.4),
-            torus_rectangle(-0.2, -0.1, 0.2, 0.1),
-        ]);
-        assert_eq!(
-            classify_surface(&torus(), &rows),
-            FaceLoops::classified(loop_id(0), vec![loop_id(1)])
-        );
-    }
-
-    #[test]
-    fn a_spline_hole_is_inner_on_the_area_vector_plane() {
-        let outer = vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(4.0, 0.0, 4.0),
-            Point3::new(4.0, 4.0, 4.0),
-            Point3::new(0.0, 4.0, 0.0),
-        ];
-        let hole = vec![
-            Point3::new(1.5, 1.0, 1.5),
-            Point3::new(2.5, 1.0, 2.5),
-            Point3::new(2.5, 2.0, 2.5),
-            Point3::new(1.5, 2.0, 1.5),
-        ];
-        assert_eq!(
-            classify_surface(&nurbs(), &rows(vec![outer, hole])),
             FaceLoops::classified(loop_id(0), vec![loop_id(1)])
         );
     }

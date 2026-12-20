@@ -430,6 +430,8 @@ In both modes, the first and last handles of an edge-table row select that row's
 
 Each closed face cycle initially has an independent whole-cycle reversal gauge, including each outer and inner boundary of a multiply connected face. A closed edge is a one-coedge boundary whose start and end vertex are identical. Across a shell, the gauges are fixed by requiring the two coedge uses of every shared physical edge to have opposite traversal senses. The resulting Boolean parity system must be consistent across every connected boundary component; reversing a boundary reverses its coedge order, toggles every edge-use sense, and swaps each use's endpoints.
 
+A standard face with one loop takes that loop as its outer boundary. A face carried by a plane, a cylinder, or a cone takes one outer loop and inner loops for the rest only when the loops are polygons in the carrier chart, one polygon has a strictly larger absolute area than every other, every other polygon lies strictly inside it, and no polygon touches or crosses another. The plane chart is the face frame. The cylinder and cone chart is unwrapped axial angle and axial height, and an inner polygon may be shifted by whole turns to the copy nearest the outer polygon. A loop whose unwrapped turn is a full period, a boundary that meets the axis, polygons of equal largest area, and an inner polygon that contains another inner polygon stay unclassified. A sphere, torus, spline, or any other carrier with more than one loop stays unclassified.
+
 ### 5.5 `0x60` curve-support / edge-incidence table
 
 ```text
