@@ -263,7 +263,7 @@ fn treatment_group(
     }
     if complete && assumptions.first_side_pair {
         losses.push(crate::loss::F3dLossCode::HistoricalEdgeSelectionFirstSidePairAssumed.note(format!(
-            "Group {} is read with the assumption that each member whose first side names three faces selects an edge that two of those faces share, and that the members select distinct edges.",
+            "Group {} is read with the assumption that each member whose first side names two or three faces selects an edge that two of those faces share, and that the members select distinct edges.",
             group.id
         )));
     }
@@ -826,6 +826,9 @@ fn edge_group_with_transition_chain(
     }
     if !has_member_conflict && exact_slots.is_none() && allow_edge_treatment_transition_chain {
         exact_slots = first_side_pair_edge_group_assignment(&matched_operands, ctx)?;
+        if exact_slots.is_none() {
+            exact_slots = primary_side_changed_group_assignment(&matched_operands, ctx)?;
+        }
         assumptions.first_side_pair = exact_slots.is_some();
     }
     if !has_member_conflict && exact_slots.is_none() {
@@ -923,18 +926,27 @@ fn edge_group_with_transition_chain(
             return lost_selection();
         }
         if has_standard_recipe_operands {
+            let peeled = (!has_member_conflict && allow_edge_treatment_transition_chain)
+                .then(|| primary_side_peeled_edges(&matched_operands))
+                .flatten();
             return Ok(partial_edges(
-                matched_operands
-                    .iter()
-                    .map(|operand| (operand.id.as_str(), resolved_edge_operand(operand))),
+                matched_operands.iter().enumerate().map(|(index, operand)| {
+                    let edge = resolved_edge_operand(operand)
+                        .or_else(|| peeled.as_ref().and_then(|slots| slots[index]));
+                    (operand.id.as_str(), edge)
+                }),
                 previous_state_id,
             )
             .unwrap_or(GroupEdges::Unread));
         }
+        let peeled = (!has_member_conflict && allow_edge_treatment_transition_chain)
+            .then(|| primary_side_peeled_edges(&matched_operands))
+            .flatten();
         let mut combined_edges = Vec::new();
         let mut conflicts = Vec::with_capacity(matched_operands.len());
         for (index, operand) in matched_operands.iter().enumerate() {
-            let recipe = resolved_edge_operand(operand);
+            let recipe = resolved_edge_operand(operand)
+                .or_else(|| peeled.as_ref().and_then(|slots| slots[index]));
             let identity = identity_matches
                 .as_ref()
                 .and_then(|identities| identities[index].resolved_edge_slot);
@@ -1854,6 +1866,116 @@ fn first_side_pair_edge_group_assignment(
 }
 
 fn first_side_pair_edge_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
+    let ordinals = primary_side_reference_ordinals(operand)?;
+    let [first, second, third] = ordinals.as_slice() else {
+        return None;
+    };
+    let mut contexts = Vec::with_capacity(3);
+    for &ordinal in [first, second, third] {
+        let context = operand.recipe_reference_contexts.get(ordinal)?;
+        if usize::try_from(context.reference_ordinal).ok()? != ordinal {
+            return None;
+        }
+        contexts.push(context);
+    }
+    let mut lanes = Vec::with_capacity(3);
+    let mut all_present = true;
+    for context in &contexts {
+        let lane = if context.shared_edge_slots.is_empty() {
+            context.changed_reference_edge_slots.as_slice()
+        } else {
+            context.shared_edge_slots.as_slice()
+        };
+        if lane.is_empty() {
+            all_present = false;
+            break;
+        }
+        lanes.push(lane);
+    }
+    if all_present {
+        if let [a, b, c] = lanes.as_slice() {
+            if a.iter().any(|edge| b.contains(edge) && c.contains(edge)) {
+                return None;
+            }
+            let mut candidates = Vec::new();
+            for (left, right) in [(a, b), (a, c), (b, c)] {
+                for edge in *left {
+                    if right.contains(edge) && operand.transition_deleted_edge_slots.contains(edge)
+                    {
+                        candidates.push(*edge);
+                    }
+                }
+            }
+            candidates.sort_unstable_by(Ord::cmp);
+            candidates.dedup();
+            if !candidates.is_empty() {
+                return Some(candidates);
+            }
+        }
+    }
+    first_side_pair_changed_candidates(&contexts, &operand.transition_deleted_edge_slots)
+}
+
+/// Fallback for three-reference first sides whose shared lanes have no pairwise
+/// overlap (e.g., an empty lane or shared lanes missing a transition-deleted
+/// edge). Requires at least two non-empty changed-reference lanes, no triple
+/// overlap when all three are non-empty, and every raw pairwise match to be
+/// present in `transition_deleted_edge_slots`.
+fn first_side_pair_changed_candidates(
+    contexts: &[&crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext],
+    transition_deleted: &[i64],
+) -> Option<Vec<i64>> {
+    if transition_deleted.is_empty() {
+        return None;
+    }
+    let shared_lanes = contexts
+        .iter()
+        .map(|context| context.shared_edge_slots.as_slice())
+        .filter(|lane| !lane.is_empty())
+        .collect::<Vec<_>>();
+    for (i, left) in shared_lanes.iter().enumerate() {
+        for right in &shared_lanes[i + 1..] {
+            if left.iter().any(|edge| right.contains(edge)) {
+                return None;
+            }
+        }
+    }
+    let changed_lanes = contexts
+        .iter()
+        .map(|context| context.changed_reference_edge_slots.as_slice())
+        .filter(|lane| !lane.is_empty())
+        .collect::<Vec<_>>();
+    if changed_lanes.len() < 2 {
+        return None;
+    }
+    if let [a, b, c] = changed_lanes.as_slice() {
+        if a.iter().any(|edge| b.contains(edge) && c.contains(edge)) {
+            return None;
+        }
+    }
+    let mut candidates = Vec::new();
+    for (i, left) in changed_lanes.iter().enumerate() {
+        for right in &changed_lanes[i + 1..] {
+            for edge in *left {
+                if right.contains(edge) {
+                    candidates.push(*edge);
+                }
+            }
+        }
+    }
+    candidates.sort_unstable_by(Ord::cmp);
+    candidates.dedup();
+    if candidates.is_empty()
+        || !candidates
+            .iter()
+            .all(|edge| transition_deleted.contains(edge))
+    {
+        return None;
+    }
+    Some(candidates)
+}
+
+fn primary_side_reference_ordinals(operand: &DesignEdgeOperand) -> Option<Vec<usize>> {
     let structure = operand.recipe_structure.as_ref()?;
     if structure.root != 2 || structure.sides.len() != 2 {
         return None;
@@ -1864,46 +1986,88 @@ fn first_side_pair_edge_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i6
         .chain(side.scalars.iter().copied())
         .filter(|value| *value != 0)
     {
-        ordinals.push(usize::try_from(value).ok()?.checked_sub(1)?);
+        let ordinal = usize::try_from(value).ok()?.checked_sub(1)?;
+        if !ordinals.contains(&ordinal) {
+            ordinals.push(ordinal);
+        }
     }
     ordinals.sort_unstable_by(Ord::cmp);
-    ordinals.dedup();
-    let [first, second, third] = ordinals.as_slice() else {
-        return None;
-    };
-    let mut lanes = Vec::new();
-    for &ordinal in [first, second, third] {
-        let context = operand.recipe_reference_contexts.get(ordinal)?;
-        if usize::try_from(context.reference_ordinal).ok()? != ordinal {
-            return None;
+    Some(ordinals)
+}
+
+fn primary_side_changed_group_candidate_sets(
+    operands: &[&DesignEdgeOperand],
+) -> Option<Vec<Vec<i64>>> {
+    let mut candidate_sets = Vec::with_capacity(operands.len());
+    let mut has_ambiguous_member = false;
+    for operand in operands {
+        if let Some(edge) = resolved_edge_operand(operand) {
+            candidate_sets.push(vec![edge]);
+            continue;
         }
-        let lane = if context.shared_edge_slots.is_empty() {
-            context.changed_reference_edge_slots.as_slice()
-        } else {
-            context.shared_edge_slots.as_slice()
-        };
-        if lane.is_empty() {
-            return None;
-        }
-        lanes.push(lane);
+        let candidates = primary_side_changed_reference_candidates(operand)
+            .or_else(|| first_side_pair_edge_candidates(operand))?;
+        has_ambiguous_member = true;
+        candidate_sets.push(candidates);
     }
-    let [a, b, c] = lanes.as_slice() else {
-        return None;
+    has_ambiguous_member.then_some(candidate_sets)
+}
+
+fn primary_side_changed_group_assignment(
+    operands: &[&DesignEdgeOperand],
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<i64>>, CodecError> {
+    let Some(candidate_sets) = primary_side_changed_group_candidate_sets(operands) else {
+        return Ok(None);
     };
-    if a.iter().any(|edge| b.contains(edge) && c.contains(edge)) {
-        return None;
-    }
-    let mut candidates = Vec::new();
-    for (left, right) in [(a, b), (a, c), (b, c)] {
-        for edge in *left {
-            if right.contains(edge) && operand.transition_deleted_edge_slots.contains(edge) {
-                candidates.push(*edge);
+    unique_bipartite_assignment(&candidate_sets, ctx)
+}
+
+/// Settle any members forced to a single distinct edge by fixed-point
+/// singleton peeling inside a complete primary-side candidate-covered group.
+fn primary_side_peeled_edges(operands: &[&DesignEdgeOperand]) -> Option<Vec<Option<i64>>> {
+    let mut work = primary_side_changed_group_candidate_sets(operands)?;
+    let mut used = HashSet::new();
+    for set in &work {
+        if let [edge] = set.as_slice() {
+            if !used.insert(*edge) {
+                return None;
             }
         }
     }
-    candidates.sort_unstable_by(Ord::cmp);
-    candidates.dedup();
-    (!candidates.is_empty()).then_some(candidates)
+    loop {
+        let mut changed = false;
+        for set in &mut work {
+            if set.len() <= 1 {
+                continue;
+            }
+            let before = set.len();
+            set.retain(|edge| !used.contains(edge));
+            if set.is_empty() {
+                return None;
+            }
+            if set.len() < before {
+                changed = true;
+                if let [edge] = set.as_slice() {
+                    if !used.insert(*edge) {
+                        return None;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let settled = work
+        .into_iter()
+        .map(|set| (set.len() == 1).then(|| set[0]))
+        .collect::<Vec<_>>();
+    let newly_settled = operands
+        .iter()
+        .zip(&settled)
+        .any(|(operand, edge)| resolved_edge_operand(operand).is_none() && edge.is_some());
+    newly_settled.then_some(settled)
 }
 
 fn unique_edge_assignment(
@@ -2469,25 +2633,8 @@ pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> 
         .or_else(|| primary_side_changed_reference_edge(operand))
 }
 
-/// Resolve the selected edge of a two-sided historical recipe whose primary
-/// side names two face references sharing one transition-deleted changed edge
-/// slot, optionally narrowed by selector incidence or clause-triplet edges.
-fn primary_side_changed_reference_edge(operand: &DesignEdgeOperand) -> Option<i64> {
-    let structure = operand.recipe_structure.as_ref()?;
-    if structure.root != 2 || structure.sides.len() != 2 {
-        return None;
-    }
-    let primary = structure.sides.first()?;
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(primary.header_value)
-        .chain(primary.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        let ordinal = usize::try_from(value).ok()?.checked_sub(1)?;
-        if !ordinals.contains(&ordinal) {
-            ordinals.push(ordinal);
-        }
-    }
+fn primary_side_changed_reference_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
+    let ordinals = primary_side_reference_ordinals(operand)?;
     let [first_ordinal, second_ordinal] = ordinals.as_slice() else {
         return None;
     };
@@ -2510,6 +2657,15 @@ fn primary_side_changed_reference_edge(operand: &DesignEdgeOperand) -> Option<i6
             shared.push(edge);
         }
     }
+    shared.sort_unstable_by(Ord::cmp);
+    (!shared.is_empty()).then_some(shared)
+}
+
+/// Resolve the selected edge of a two-sided historical recipe whose primary
+/// side names two face references sharing one transition-deleted changed edge
+/// slot, optionally narrowed by selector incidence or clause-triplet edges.
+fn primary_side_changed_reference_edge(operand: &DesignEdgeOperand) -> Option<i64> {
+    let shared = primary_side_changed_reference_candidates(operand)?;
     if let [edge] = shared.as_slice() {
         return Some(*edge);
     }
