@@ -7259,7 +7259,7 @@ fn standard_face_loops(
         let id = id.clone();
         rows.push((id, points));
     }
-    crate::boundary_roles::classify_planar_boundaries(&surface.geometry, &rows, refusal)
+    crate::boundary_roles::classify_surface_boundaries(&surface.geometry, &rows, refusal)
 }
 
 /// Align an axis-free standard sphere's arbitrary polar frame to its boundary
