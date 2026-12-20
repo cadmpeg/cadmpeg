@@ -209,7 +209,9 @@ parameter_range: None,
         }
         for (index, surface) in surfaces.iter().enumerate() {
             let id = admitted!(crate::resource::compose_index_id(&cadmpeg_ir::identity_namespace!("catia", "e5", "surf"), index, SurfaceId::mint));
-            admitted!(annotate(&mut annotations, &id, "e5_0d_03", u64_from_index(surface.pos), "analytic_surface", if matches!(
+            admitted!(annotate(&mut annotations, &id, "e5_0d_03", u64_from_index(surface.pos), "analytic_surface", if plane_frame_is_stored(stream, surface) {
+                    Exactness::ByteExact
+                } else if matches!(
                     surface.geometry,
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
                 ) {
@@ -539,15 +541,23 @@ fn append_e5_planes(
             }
         }
         let expected_normal = normal.filter(|_| consistent);
-        let Some((normal, u_axis, uv_scale)) = solve_e5_plane_frame(
+        let solved = solve_e5_plane_frame(
             ctx,
             plane.record_id,
             plane.origin,
             topology,
             points,
             expected_normal,
-        )?
-        else {
+        )?;
+        let Some((normal, u_axis, uv_scale)) = solved.or_else(|| {
+            let (u_axis, v_axis) = plane.axes?;
+            topology
+                .faces
+                .iter()
+                .any(|face| face.surface == plane.record_id)
+                .then(|| stored_plane_chart(u_axis, v_axis))
+                .flatten()
+        }) else {
             continue;
         };
         let Some(frame) = OrthonormalFrame3::from_units(normal, u_axis) else {
@@ -562,6 +572,51 @@ fn append_e5_planes(
         });
     }
     Ok(())
+}
+
+/// Apply the solved-chart sign gauge to a stored axis pair.
+fn stored_plane_chart(
+    u_axis: UnitVector3,
+    v_axis: UnitVector3,
+) -> Option<(UnitVector3, UnitVector3, [FiniteReal; 2])> {
+    let normal = UnitVector3::normalized(u_axis.as_raw().cross(*v_axis.as_raw()))?;
+    let mut u_axis = u_axis;
+    let first = [u_axis.as_raw().x, u_axis.as_raw().y, u_axis.as_raw().z]
+        .into_iter()
+        .find(|value| value.abs() > EPS_E5_DECODE_EXACT_GEOMETRY)?;
+    let uv_scale = if first < 0.0 {
+        u_axis = u_axis.reversed();
+        [FiniteReal::ONE.negated(); 2]
+    } else {
+        [FiniteReal::ONE; 2]
+    };
+    Some((normal, u_axis, uv_scale))
+}
+
+/// The emitted plane chart is the record's stored frame, after the sign gauge.
+fn plane_frame_is_stored(stream: &[u8], surface: &crate::families::e5::records::E5Surface) -> bool {
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
+        return false;
+    };
+    let Some(header) = stream.get(surface.pos + 5..surface.pos + 7) else {
+        return false;
+    };
+    let payload_size = usize::from(u16::from_le_bytes([header[0], header[1]]));
+    let Some(payload) = stream.get(surface.pos + 13..surface.pos + 13 + payload_size) else {
+        return false;
+    };
+    let Some((stored_u, stored_v)) = crate::families::e5::records::stored_plane_axes(payload)
+    else {
+        return false;
+    };
+    let Some((normal, u_axis, _)) = stored_plane_chart(stored_u, stored_v) else {
+        return false;
+    };
+    let frame = plane.frame();
+    frame.axis().as_raw().dot(*normal.as_raw())
+        > 1.0 - crate::families::e5::records::E5_PLANE_AXIS_TOLERANCE
+        && frame.reference().as_raw().dot(*u_axis.as_raw())
+            > 1.0 - crate::families::e5::records::E5_PLANE_AXIS_TOLERANCE
 }
 
 /// Classify two UV vectors by a scale-normalized determinant.

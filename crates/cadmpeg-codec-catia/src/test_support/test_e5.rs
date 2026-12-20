@@ -66,6 +66,7 @@ pub(crate) fn e5_plane_stream() -> Vec<u8> {
 
 pub(crate) fn e5_plane_stream_with_transform_scalars(scalar_count: usize) -> Vec<u8> {
     let mut payload = vec![0u8; 58 + 8 * scalar_count];
+    payload[0] = 0x80;
     for (index, value) in [1.0f64, 2.0, 3.0].into_iter().enumerate() {
         payload[1 + 8 * index..9 + 8 * index].copy_from_slice(&le_f64(value));
     }

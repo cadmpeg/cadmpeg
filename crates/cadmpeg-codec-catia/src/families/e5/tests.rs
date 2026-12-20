@@ -373,13 +373,22 @@ fn e5_surface_parser_reads_framed_torus() {
 }
 
 #[test]
-fn e5_plane_parser_preserves_origin_and_natural_bounds_without_fabricating_axes() {
+fn e5_plane_parser_reads_origin_bounds_and_zero_mask_axes() {
     let planes = crate::families::e5::records::e5_planes(&e5_plane_stream());
     assert_eq!(planes.len(), 1);
     assert_eq!(planes[0].record_id, 42);
     assert_eq!(coordinates(planes[0].origin), [1.0, 2.0, 3.0]);
     assert_eq!(planes[0].u_range, [-4.0, 7.0]);
     assert_eq!(planes[0].v_range, [-2.0, 9.0]);
+    let (u_axis, v_axis) = planes[0].axes.expect("mask 0x33 stores uz and vx");
+    assert_eq!(
+        [u_axis.as_raw().x, u_axis.as_raw().y, u_axis.as_raw().z],
+        [0.0, 0.0, 1.0]
+    );
+    assert_eq!(
+        [v_axis.as_raw().x, v_axis.as_raw().y, v_axis.as_raw().z],
+        [1.0, 0.0, 0.0]
+    );
 }
 
 #[test]
@@ -390,6 +399,34 @@ fn e5_plane_parser_reads_terminal_bounds_after_extended_transform_lane() {
     assert_eq!(coordinates(planes[0].origin), [1.0, 2.0, 3.0]);
     assert_eq!(planes[0].u_range, [-4.0, 7.0]);
     assert_eq!(planes[0].v_range, [-2.0, 9.0]);
+    assert!(planes[0].axes.is_none());
+}
+
+#[test]
+fn e5_plane_parser_reads_unmasked_121_byte_axes() {
+    let mut payload = vec![0x80];
+    for value in [
+        1.0, 2.0, 3.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, -4.0, 7.0, -2.0, 9.0,
+    ] {
+        payload.extend_from_slice(&le_f64(value));
+    }
+    assert_eq!(payload.len(), 121);
+    let mut bytes = Vec::new();
+    append_e5_record(&mut bytes, 0xc8, 7, &payload);
+    let planes = crate::families::e5::records::e5_planes(&bytes);
+    assert_eq!(planes.len(), 1);
+    assert_eq!(coordinates(planes[0].origin), [1.0, 2.0, 3.0]);
+    assert_eq!(planes[0].u_range, [-4.0, 7.0]);
+    assert_eq!(planes[0].v_range, [-2.0, 9.0]);
+    let (u_axis, v_axis) = planes[0].axes.expect("unmasked axes");
+    assert_eq!(
+        [u_axis.as_raw().x, u_axis.as_raw().y, u_axis.as_raw().z],
+        [0.0, 0.0, 1.0]
+    );
+    assert_eq!(
+        [v_axis.as_raw().x, v_axis.as_raw().y, v_axis.as_raw().z],
+        [1.0, 0.0, 0.0]
+    );
 }
 
 #[test]

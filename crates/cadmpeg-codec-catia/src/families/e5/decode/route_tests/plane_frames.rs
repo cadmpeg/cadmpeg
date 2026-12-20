@@ -387,3 +387,18 @@ fn e5_vertices_derive_from_line_pcurve_bounds_on_a_plane() {
         Some(vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)])
     );
 }
+
+#[test]
+fn e5_plane_stored_chart_uses_the_solver_sign_gauge() {
+    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::units::UnitVector3;
+
+    let (normal, u_axis, uv_scale) = super::super::stored_plane_chart(
+        UnitVector3::new(Vector3::new(-1.0, 0.0, 0.0)).expect("unit axis"),
+        UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("unit axis"),
+    )
+    .expect("stored chart");
+    assert!(normal.as_raw().dot(Vector3::new(0.0, 0.0, -1.0)) > 1.0 - EPS_E5_DECODE_EXACT_GEOMETRY);
+    assert!(u_axis.as_raw().dot(Vector3::new(1.0, 0.0, 0.0)) > 1.0 - EPS_E5_DECODE_EXACT_GEOMETRY);
+    assert_eq!(uv_scale, [FiniteReal::ONE.negated(); 2]);
+}
