@@ -328,8 +328,15 @@ parameter_range: None,
                 topology_ir.geometry.curves = original_curves;
                 topology_ir.geometry.surfaces.append(&mut unused_surfaces);
                 topology_ir.geometry.surfaces.sort_unstable_by_key(|left| e5_source_ordinal(left.id.as_str()));
-                topology_ir.geometry.points.sort_unstable_by_key(|left| e5_source_ordinal(left.id.as_str()));
-                topology_ir.geometry.vertices.sort_unstable_by_key(|left| e5_source_ordinal(left.id.as_str()));
+                // A parsed result graph that does not transfer is not a wire of its vertices.
+                for point in &topology_ir.geometry.points {
+                    annotations.remove_entity(point.id.as_str());
+                }
+                for vertex in &topology_ir.geometry.vertices {
+                    annotations.remove_entity(vertex.id.as_str());
+                }
+                topology_ir.geometry.points.clear();
+                topology_ir.geometry.vertices.clear();
             }
             ir = topology_ir;
             if !ir.geometry.vertices.is_empty() {
