@@ -72,6 +72,72 @@ pub(crate) fn open_cubic_bytes() -> Vec<u8> {
     cubic_bytes(4, 0.0)
 }
 
+/// A spline record outside the two settled forms: save version 29, no entity
+/// flags, curve state 6, a gate `1, 0` curve tail whose second list holds one
+/// reference, and an order list that selects the two end points.
+pub(crate) fn stored_spline_bytes() -> Vec<u8> {
+    stored_spline_bytes_with_gate(1)
+}
+
+pub(crate) fn stored_spline_bytes_with_gate(gate: u32) -> Vec<u8> {
+    let mut bytes = content_at(8, 29, &[-1, -1]);
+    word(&mut bytes, 0);
+    word(&mut bytes, 3);
+    list(&mut bytes, &[4, 5]);
+    word(&mut bytes, gate);
+    word(&mut bytes, 0);
+    list(&mut bytes, &[]);
+    list(&mut bytes, &[9]);
+    for _ in 0..7 {
+        word(&mut bytes, 0);
+    }
+    list(&mut bytes, &[0, 1]);
+    word(&mut bytes, 0);
+    cubic(&mut bytes, 4, 0.0);
+    bytes.push(6);
+    list(&mut bytes, &[]);
+    list(&mut bytes, &[]);
+    for _ in 0..3 {
+        word(&mut bytes, 0);
+    }
+    bytes.push(0);
+    word(&mut bytes, 1);
+    bytes.push(0);
+    cubic(&mut bytes, 4, 0.0);
+    for value in [2, 0, 0, 0, 0, 0, 0, 0, 0] {
+        word(&mut bytes, value);
+    }
+    bytes
+}
+
+/// The point records and the stored-form spline record of
+/// [`stored_spline_bytes`], which projects through the point-order list.
+pub(crate) fn stored_spline_entities() -> Vec<PmDcSketchEntity> {
+    let spline = parse(&stored_spline_bytes(), |ctx, source| {
+        crate::sketch::spline::parse(ctx, source, 29).expect("synthetic stored spline")
+    });
+    let point = |ordinal, position: [f64; 2]| {
+        let list = cadmpeg_core::json!({"marker": 2, "metadata": null, "references": []});
+        let payload = json::from_value(cadmpeg_core::json!({
+            "save_version_major": 29,
+            "header": {"header_value": 0, "header_id": 0,
+                "next": PmDcReference::from_packed(0), "flags": 0,
+                "context": PmDcReference::from_packed(3), "source_index": 0,
+                "stamps": [-1, -1]},
+            "entity_flags": 0, "sketch": PmDcReference::from_packed(3),
+            "kind": {"form": "point", "position": position,
+                "endpoint_of": list, "center_of": list, "state": null, "associations": null}
+        }))
+        .expect("synthetic spline endpoint");
+        located(payload, ordinal)
+    };
+    vec![
+        point(3, [0.0, 0.0]),
+        point(4, [2.0, 0.0]),
+        located(spline, 7),
+    ]
+}
+
 fn cubic_bytes(pole_count: u32, t0: f64) -> Vec<u8> {
     assert!(pole_count >= 4);
     let mut bytes = content_at(8, 23, &[-1]);

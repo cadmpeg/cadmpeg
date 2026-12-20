@@ -2404,7 +2404,7 @@ pub(super) fn unique_entity_selection_edge(
 
 pub(crate) fn bind_edge_identity_history(
     operands: &mut [DesignEdgeIdentityOperand],
-    identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
+    _identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
     scopes: &[crate::records::feature::scope::DesignParameterScope],
     histories: super::binding_histories::BindingHistories<'_>,
     scope_histories: &HashMap<String, String>,
@@ -2428,27 +2428,9 @@ pub(crate) fn bind_edge_identity_history(
         return;
     }
     let scopes_by_key = super::binding_histories::scope_index(scopes);
-    let mut identities_by_group = FastMap::<
-        (&str, u32),
-        Vec<&crate::records::topology::construction::DesignConstructionOperandIdentity>,
-    >::default();
-    for identity in identities {
-        let Some(stream) = crate::ids::native_stream(&identity.id) else {
-            continue;
-        };
-        identities_by_group
-            .entry((stream, identity.group_record_index))
-            .or_default()
-            .push(identity);
-    }
     let local_ids = operands
         .iter()
         .map(|operand| operand.local_id)
-        .chain(identities.iter().filter_map(|identity| {
-            identity
-                .persistent_identity()
-                .map(|persistent| persistent.local_id)
-        }))
         .collect::<Vec<_>>();
     let history_identities =
         HistoricalIdentityIndex::build(histories.get(), local_ids.iter().copied());
@@ -2539,16 +2521,19 @@ pub(crate) fn bind_edge_identity_history(
             .filter(|_| multi_history)
             .and_then(|history_index| identities_by_history.get(&history_index))
             .unwrap_or(&history_identities);
-        if let Some((kind, entity_ref, states)) = scoped_identities
-            .selection_identity_kind(local_id)
-            .filter(|_| !lineage_scopes.contains(&scope.id))
-        {
-            operands[position].historical =
-                Some(crate::records::topology::fillet::HistoricalBinding {
-                    kind,
-                    entity_ref,
-                    state_ids: states,
-                });
+        let nested_recipe_index =
+            u64::from(operands[position].record_index()).checked_add(3) == Some(local_id);
+        if !nested_recipe_index && !lineage_scopes.contains(&scope.id) {
+            if let Some((kind, entity_ref, states)) =
+                scoped_identities.selection_identity_kind(local_id)
+            {
+                operands[position].historical =
+                    Some(crate::records::topology::fillet::HistoricalBinding {
+                        kind,
+                        entity_ref,
+                        state_ids: states,
+                    });
+            }
         }
         let Some((history_index, history)) = bound_history
             .and_then(|history_index| Some((history_index, histories.get().get(history_index)?)))
@@ -2611,9 +2596,6 @@ pub(crate) fn bind_edge_identity_history(
                     return;
                 };
                 let previous_state_id = previous_state.state_id;
-                let scoped_identities = identities_by_history
-                    .get(&history_index)
-                    .unwrap_or(&history_identities);
                 let mut current_topologies: FastMap<
                     i64,
                     Option<std::sync::Arc<crate::history_records::AsmHistoricalTopology>>,
@@ -2729,6 +2711,12 @@ pub(crate) fn bind_edge_identity_history(
                     let mut resolved_edge_slot = None;
                     let mut resolution_identity_id = None;
                     if !lineage_scopes.contains(&scope.id) {
+                        let deleted_in_transition = current_state_id.and_then(|current_state_id| {
+                            treatment_candidates_by_current
+                                .get(&current_state_id)
+                                .and_then(Option::as_ref)
+                                .map(|candidates| candidates.deleted_edges.as_slice())
+                        });
                         let direct = operand
                             .historical
                             .as_ref()
@@ -2739,40 +2727,13 @@ pub(crate) fn bind_edge_identity_history(
                                     binding.entity_ref,
                                     &topology,
                                 )
+                            })
+                            .filter(|edge| {
+                                deleted_in_transition.is_none_or(|deleted| deleted.contains(edge))
                             });
                         if let Some(edge) = direct {
                             resolved_edge_slot = Some(edge);
                             resolution_identity_id = Some(operand.id.clone());
-                        } else if let Some(group_identities) =
-                            identities_by_group.get(&(stream, operand.group_record_index))
-                        {
-                            let mut resolved = Vec::new();
-                            for identity in group_identities {
-                                let Some(persistent) = identity.persistent_identity() else {
-                                    continue;
-                                };
-                                let Some((kind, entity_ref, states)) =
-                                    scoped_identities.selection_identity_kind(persistent.local_id)
-                                else {
-                                    continue;
-                                };
-                                if !states.contains(&previous_state_id) {
-                                    continue;
-                                }
-                                let Some(edge) =
-                                    historical_identity_edge(kind, entity_ref, &topology)
-                                else {
-                                    continue;
-                                };
-                                resolved.push((edge, identity.id.as_str()));
-                            }
-                            let mut resolved = resolved.into_iter();
-                            if let Some((edge, identity_id)) = resolved.next() {
-                                if !resolved.any(|candidate| candidate.0 != edge) {
-                                    resolved_edge_slot = Some(edge);
-                                    resolution_identity_id = Some(identity_id.to_owned());
-                                }
-                            }
                         }
                     }
                     updates.push(EdgeIdentityUpdate {

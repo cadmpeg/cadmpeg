@@ -3201,7 +3201,7 @@ mod tests {
             ..
         } = decoded
         else {
-            unreachable!("test retains the NURBS curve carrier");
+            panic!("test retains the NURBS curve carrier");
         };
         assert_eq!(curve.control_points()[0], Point3::new(2.0, 0.0, 0.0));
     }

@@ -507,8 +507,8 @@ struct Stop {
     features: Vec<FeatureId>,
 }
 
-/// The items with evaluations, latest first, the gaps whose evaluations the
-/// walk gives up, and where the walk stops.
+/// The items with evaluations, latest first, the gaps that the items between
+/// two items of a history take, and where the walk stops.
 #[derive(Debug, PartialEq, Eq)]
 struct Plan {
     planned: Vec<Planned>,
@@ -780,10 +780,10 @@ fn resolve(
 /// `names` from the state after the last item of each, or from its head in
 /// `heads` where no item stores one of its states. Where the state of an
 /// item of a history is below the state before the next item of that
-/// history, the states between them have no position: the walk gives up
-/// the evaluations of the items between the two and goes on from the
-/// earlier item's state. It stops where the state before the later item is
-/// below the earlier item's state, or is none.
+/// history, the items between the two take the state before the later item
+/// in that history, and the walk goes on from the earlier item's state. It
+/// stops where the state before the later item is below the earlier item's
+/// state, or is none.
 fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
     let mut at = last_items(entries, heads)
         .into_iter()
@@ -812,17 +812,14 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
         if let (Some(gap), Some(next)) = (at[history].filter(|gap| *gap > state), later[history]) {
             gaps.push(Stop {
                 reason: format!(
-                    "no timeline item joins the states of {} after state {state} of feature {} up to state {gap}, which feature {next} stores as the state before it, so the state of that history after the items between them is not known",
-                    names[history], entry.feature
+                    "no timeline item joins the states of {} after state {state} of feature {} up to state {gap}, which feature {next} stores as the state before it; the first item after feature {} is taken to hold the change of those states",
+                    names[history], entry.feature, entry.feature
                 ),
-                features: planned
-                    .drain(set[history]..)
+                features: planned[set[history]..]
+                    .iter()
                     .map(|planned| entries[planned.entry].feature.clone())
                     .collect(),
             });
-            for set in &mut set {
-                *set = (*set).min(planned.len());
-            }
             at[history] = Some(state);
         }
         if at[history] != Some(state) {
@@ -1295,6 +1292,25 @@ fn unstated_starts(
     losses
 }
 
+/// The loss of the states that the items of `gap` take across a gap of a
+/// history, if any.
+fn bridged(definition: &ProductDefinitionId, gap: &Stop) -> Option<LossNote> {
+    let mut features = gap
+        .features
+        .iter()
+        .map(FeatureId::as_str)
+        .collect::<Vec<_>>();
+    features.sort_unstable();
+    features.dedup();
+    (!features.is_empty()).then(|| {
+        F3dLossCode::HistoryStateInferred.note(format!(
+            "scope {definition}: the states after features {} are inferred: {}.",
+            features.join(", "),
+            gap.reason
+        ))
+    })
+}
+
 /// The loss of the states that `stop` leaves unstated, if any.
 fn stopped(definition: &ProductDefinitionId, stop: &Stop) -> Option<LossNote> {
     let mut features = stop
@@ -1638,8 +1654,11 @@ impl<'r> Reader<'r, '_> {
             .extend(unresolved(&scope.definition, &entries, &histories));
         self.losses.extend(
             gaps.iter()
-                .chain(&stop)
-                .filter_map(|stop| stopped(&scope.definition, stop)),
+                .filter_map(|gap| bridged(&scope.definition, gap))
+                .chain(
+                    stop.iter()
+                        .filter_map(|stop| stopped(&scope.definition, stop)),
+                ),
         );
         self.losses.extend(unstated_starts(
             &scope.definition,

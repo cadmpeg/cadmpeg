@@ -40,6 +40,7 @@ fn extrude_fast_index_matches_linear_scan_including_duplicate_rejection() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }];
@@ -189,6 +190,7 @@ fn bind_extrude_profile_selections_lpt_matches_single_thread_order() {
                     Vector3::new(1.0, 0.0, 0.0),
                 )
                 .unwrap(),
+                origin: None,
                 profiles: vec![profile_uses],
                 native_ref: None,
             });

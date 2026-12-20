@@ -242,7 +242,7 @@ fn decoded_extrude(decoded: &CadIr) -> &cadmpeg_ir::design::feature::Feature {
 /// Resolve the end of the decoded one-sided span through its design parameter.
 fn decoded_depth(decoded: &CadIr) -> f64 {
     let FeatureOperation::Extrude(extrude) = &decoded_extrude(decoded).definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let Some(Span::Between { start, end }) = &extrude.span else {
         panic!("one-sided span: {:?}", extrude.span)
@@ -282,7 +282,7 @@ fn the_extrude_replaces_the_base_feature() {
         report.losses
     );
     let FeatureOperation::Extrude(extrude) = &decoded_extrude(&decoded).definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(
         matches!(extrude.profile.picks, Picks::Named(_)),

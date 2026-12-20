@@ -154,6 +154,7 @@ fn inputs(connector: &JointConnector) -> &[ConstructionInput] {
     match connector {
         JointConnector::Plane(construction) => &construction.inputs,
         JointConnector::Axis(construction) => &construction.inputs,
+        JointConnector::Direction(construction) => &construction.inputs,
         JointConnector::Point(construction) => &construction.inputs,
         JointConnector::Frame(construction) => &construction.inputs,
         JointConnector::Entity(_) => &[],

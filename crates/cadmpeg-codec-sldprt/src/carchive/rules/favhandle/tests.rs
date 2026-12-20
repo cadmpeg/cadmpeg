@@ -244,6 +244,22 @@ fn a_favourite_handle_with_the_view_flag_and_no_display_after_30_bytes_reads_its
 }
 
 #[test]
+fn view_fields_of_a_flag_with_bit_0_can_end_with_byte_one_before_the_next_object() {
+    let mut bytes = favourite_handle_with_flag(0x0001_0001);
+    let flag_end = bytes.len();
+    bytes.extend([0; 85]);
+    bytes.push(1);
+    bytes.extend(flange_display());
+    assert_eq!(favourite_handle_end(&bytes), Ok(flag_end + 86));
+    // A flag without bit 0 ends with its view fields.
+    let mut clear = favourite_handle_with_flag(0x0001_0000);
+    let clear_end = clear.len();
+    clear.extend([0; 85]);
+    clear.extend(flange_display());
+    assert_eq!(favourite_handle_end(&clear), Ok(clear_end + 85));
+}
+
+#[test]
 fn a_favourite_handle_without_the_view_flag_keeps_its_short_form() {
     let mut bytes = favourite_handle_with_flag(1);
     let flag_end = bytes.len();

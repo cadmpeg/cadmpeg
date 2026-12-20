@@ -267,7 +267,7 @@ fn parses_tagged_attribute_items_in_source_shaped_groups() {
             39 => 11,
             40 => 12,
             41 | 42 => 13,
-            _ => unreachable!("items are limited to 1 through 42"),
+            _ => panic!("items are limited to 1 through 42"),
         };
         let minimum = tagged_attributes(&[(*item, payload.clone())], gate);
         let mut decoded_at_gate = parse_attributes(

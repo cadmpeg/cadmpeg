@@ -222,7 +222,7 @@ pub(crate) fn decode_assembly<'a>(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    losses.extend(container.undecoded_assembly_streams_loss());
+    losses.extend(container.undecoded_assembly_streams_loss(ctx));
     losses.extend(model_losses(&model));
     let mut build = Build {
         ir,
@@ -676,13 +676,6 @@ fn component(
                         build.ir.tolerances.linear.get(),
                         build.ir.tolerances.angular.get()
                     )));
-            }
-            if merged.design_left_out {
-                build
-                    .losses
-                    .push(AlibreLossCode::AssemblyMemberDesignUnmerged.note(format!(
-                    "component {file}: design records of the file are not merged into the assembly"
-                )));
             }
             let mut nested = BTreeMap::new();
             for (guid, occurrence) in members {

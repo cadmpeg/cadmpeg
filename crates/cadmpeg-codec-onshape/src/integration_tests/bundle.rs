@@ -211,7 +211,7 @@ fn exact_input_edges_are_converted_from_metres_at_the_feature_rollback() {
 
 #[test]
 fn rollback_edge_sampling_retains_ids_and_reports_each_failure() {
-    for failure in ["ELLIPSE", "midPoint", "direction"] {
+    for failure in ["BSPLINE", "midPoint", "direction"] {
         let bytes = changed(&fixture("plate-fillet"), |path, value| {
             if path.ends_with("bodydetails/2.json") {
                 let line = value["bodies"][0]["edges"][0].clone();
@@ -223,7 +223,7 @@ fn rollback_edge_sampling_retains_ids_and_reports_each_failure() {
                 let mut unsampled = line.clone();
                 unsampled["id"] = json!("unsampled-edge");
                 match failure {
-                    "ELLIPSE" => unsampled["curve"]["type"] = json!("ELLIPSE"),
+                    "BSPLINE" => unsampled["curve"]["type"] = json!("BSPLINE"),
                     "midPoint" => {
                         unsampled["geometry"]
                             .as_object_mut()
@@ -267,7 +267,7 @@ fn rollback_edge_sampling_retains_ids_and_reports_each_failure() {
         );
         assert!(losses[0].detail.contains("unsampled-edge"));
         let reason = match failure {
-            "ELLIPSE" => "ELLIPSE input edges are not supported yet",
+            "BSPLINE" => "BSPLINE input edges have no tangent rule",
             "midPoint" => "edge midpoint is missing",
             _ => "line direction is missing",
         };
@@ -448,7 +448,7 @@ fn up_to_face_uses_analytic_boundaries_of_that_feature_input() {
     assert_eq!(
         design["value"]["span"]["end"],
         json!({"kind":"to_geometry","value":{"extend":{"kind":"literal","value":true},"target":{"at":{"kind":"input"},"picks":{"kind":"named","value":[
-            {"target":{"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}},"native":{"codec":"onshape","value":{"kind":"text","value":"top"}}}]}}}})
+            {"target":{"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}},"native":{"codec":"onshape","value":{"kind":"text","value":"top"}},"witness":{"curves":[],"point":{"x":0.0,"y":0.0,"z":2.0},"direction":{"x":0.0,"y":0.0,"z":1.0}}}]}}}})
     );
 
     let curved = changed(&bytes, |path, value| {
@@ -969,6 +969,98 @@ fn a_clearance_hole_from_a_standard_decodes_without_a_thread() {
     assert!(hole["value"]["thread"].is_null());
 }
 
+fn bare_row(kind: &str) -> Value {
+    json!({"parameterId": "standardTappedOrClearance", "value": {"standard": "ISO", "size": "M4",
+        "type": kind, "pitch": "0.7 mm", "engagement": "75%"}})
+}
+
+#[test]
+fn a_tapped_hole_row_without_hand_or_thread_flags_reads_the_usual_defaults() {
+    let bytes = hole_with(5, &["standardTappedOrClearance"], &[bare_row("Tapped")]);
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(hole_kinds(&model), 3, "{:?}", report.losses());
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(hole["value"]["thread"]["hand"], "right");
+    assert_eq!(
+        hole["value"]["thread"]["modeled"],
+        json!({"kind":"literal","value":false})
+    );
+    assert!(report
+        .losses()
+        .iter()
+        .any(|l| l.detail.contains("the hole record omits a thread hand")));
+}
+
+#[test]
+fn a_clearance_row_without_a_hand_decodes_without_charging_one() {
+    let bytes = hole_with(
+        5,
+        &["standardTappedOrClearance"],
+        &[
+            json!({"parameterId": "standardTappedOrClearance", "value": {"standard": "ISO",
+            "size": "M4", "type": "Clearance", "modeled": false, "cosmetic": false}}),
+        ],
+    );
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(hole_kinds(&model), 3, "{:?}", report.losses());
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert!(hole["value"]["thread"].is_null());
+    assert!(hole["value"]["native_options"]
+        .get("onshape:hole_hand")
+        .is_none());
+    assert!(!report
+        .losses()
+        .iter()
+        .any(|l| l.detail.contains("the hole record omits")));
+}
+
+#[test]
+fn a_blind_tapped_hole_without_a_tapped_depth_threads_the_whole_depth() {
+    let bytes = hole_with(5, &["tappedDepth", "isTappedThrough"], &[]);
+    let (model, report) = read(&bytes).unwrap();
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
+    assert_eq!(hole["value"]["thread"]["length"]["kind"], "full");
+    assert!(report
+        .losses()
+        .iter()
+        .any(|l| l.detail.contains("the hole record omits")));
+}
+
+#[test]
+fn a_blind_hole_without_drill_point_rows_has_the_default_drill_point() {
+    let bytes = hole_with(5, &["tipAngle", "depthToTip"], &[]);
+    let (model, report) = read(&bytes).unwrap();
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
+    let bottom = &hole["value"]["shape"]["bottom"];
+    assert_eq!(bottom["kind"], "drill_point");
+    assert_eq!(bottom["value"]["depth_to"], "shoulder");
+    let angle = bottom["value"]["angle"]["value"].as_f64().unwrap();
+    assert!((angle - 118.0_f64.to_radians()).abs() < 1e-9, "{angle}");
+    assert!(report
+        .losses()
+        .iter()
+        .any(|l| l.detail.contains("118 degree drill point")));
+}
+
+#[test]
+fn a_blind_clearance_hole_without_drill_point_rows_has_the_default_drill_point() {
+    let bytes = hole_with(
+        5,
+        &["standardTappedOrClearance", "tipAngle", "depthToTip"],
+        &[bare_row("Clearance")],
+    );
+    let (model, report) = read(&bytes).unwrap();
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
+    assert_eq!(hole["value"]["shape"]["bottom"]["kind"], "drill_point");
+    assert_eq!(
+        hole["value"]["shape"]["bottom"]["value"]["depth_to"],
+        "shoulder"
+    );
+}
+
 #[test]
 fn a_counterbored_hole_from_a_standard_keeps_its_stated_sizes() {
     let bytes = hole_with(
@@ -1217,6 +1309,7 @@ fn thin_extrusions_refuse_unscoped_design_construction() {
                         .find(|p| p["parameterId"] == "entities")
                         .unwrap()["parameterId"] = json!("wallShape");
                     params.push(json!({"parameterId":"entities","queries":[]}));
+                    params.push(json!({"parameterId":"domain","value":"MODEL"}));
                     params.extend([
                         json!({"parameterId":"midplane","value":midplane}),
                         json!({"parameterId":"flipWall","value":flip}),
@@ -1859,6 +1952,7 @@ fn a_filtered_query_that_is_not_a_region_query_keeps_the_extrude_native() {
 }
 
 mod planes;
+mod tied_regions;
 
 #[test]
 fn schema_version_1_spellings_decode_to_the_same_document() {

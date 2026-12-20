@@ -343,9 +343,30 @@ fn a_record_end_without_its_word_refuses_a_far_object_another_byte_and_a_missing
     // A byte above one does not end a record.
     let other = record_lead(&[0, 0, 2, 0], &[1, 128]);
     assert!(record_end_from(&other).is_err());
-    // No object follows.
-    assert!(record_end_from(&[0; 8]).is_err());
+    // Nothing follows the record's f64.
     assert!(record_end_from(&[]).is_err());
+}
+
+#[test]
+fn a_record_end_without_its_word_can_run_to_the_stream_end() {
+    assert_eq!(record_end_from(&[0; 8]), Ok(8));
+    assert_eq!(record_end_from(&[0; 47]), Ok(47));
+    assert!(record_end_from(&[0; 65]).is_err());
+}
+
+#[test]
+fn a_thread_pitch_can_stand_after_twenty_zero_bytes_of_a_record_end() {
+    let mut lead = vec![0; 20];
+    lead.extend_from_slice(&0.00125_f64.to_le_bytes());
+    lead.extend_from_slice(&1_u32.to_le_bytes());
+    lead.extend_from_slice(&[0; 11]);
+    assert_eq!(
+        record_end_from(&record_lead(&lead, &[1, 128])),
+        Ok(lead.len())
+    );
+    let mut farther = vec![0; 24];
+    farther.extend_from_slice(&lead[20..]);
+    assert!(record_end_from(&record_lead(&farther, &[1, 128])).is_err());
 }
 
 #[test]
@@ -610,17 +631,21 @@ fn instances_from(bytes: &[u8]) -> (Res<Vec<V>>, usize) {
 }
 
 #[test]
-fn a_flagged_instance_list_holds_u32_one_in_its_zero_bytes() {
+fn an_instance_list_can_hold_u32_one_in_its_zero_bytes_after_either_word() {
     let mut flagged = vec![0; 52];
     flagged[4] = 1;
-    for (word, zeros) in [(0, vec![0; 52]), (2, vec![0; 52]), (2, flagged.clone())] {
+    for (word, zeros) in [
+        (0, vec![0; 52]),
+        (2, vec![0; 52]),
+        (2, flagged.clone()),
+        (0, flagged.clone()),
+    ] {
         let bytes = instance_list(word, &[9, 6, 3, 0], &zeros);
         let (read, end) = instances_from(&bytes);
         assert_eq!(read.map(|keys| keys.len()).ok(), Some(4), "{word}");
         assert_eq!(end, bytes.len());
     }
-    // Only the flagged list holds the u32 `1`, and only words `0` and `2` open a list.
-    assert!(instances_from(&instance_list(0, &[9], &flagged)).0.is_err());
+    // Only words `0` and `2` open a list.
     assert!(instances_from(&instance_list(1, &[9], &[0; 52])).0.is_err());
 }
 

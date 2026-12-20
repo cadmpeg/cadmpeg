@@ -135,7 +135,7 @@ pub fn members(ir: &mut CadIr) -> &mut Vec<Member> {
     match &mut ir.design.containers[0] {
         Container::Ordered { members, .. } => members,
         Container::Unordered { .. } | Container::Unstated { .. } => {
-            unreachable!("the timeline is ordered")
+            panic!("the timeline is ordered")
         }
     }
 }
@@ -192,6 +192,7 @@ pub fn push_sketch(ir: &mut CadIr, key: &str, frame: FrameValue, curves: Vec<Pla
             resolved: Some(frame),
             resolved_in: BTreeMap::new(),
         })),
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -330,7 +331,7 @@ pub fn push_extrusion(ir: &mut CadIr, key: &str, sketch: &str, boolean: Boolean,
 pub fn extrude<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Extrude {
     match &mut feature(ir, key).definition.operation {
         FeatureOperation::Extrude(extrude) => extrude,
-        other => unreachable!("{key} is an extrusion: {other:?}"),
+        other => panic!("{key} is an extrusion: {other:?}"),
     }
 }
 

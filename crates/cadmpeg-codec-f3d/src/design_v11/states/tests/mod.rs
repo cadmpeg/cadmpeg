@@ -40,11 +40,11 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
-    attach_bound, bind, contest, held, history_owners, holding, inherited_bodies, mark_current,
-    marked, omitted, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed,
-    targets, unresolved, unstated, unstated_starts, wants, CarryStop, Chain, Consumed, Entry,
-    History, Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope, Tail, Tails,
-    Walk,
+    attach_bound, bind, bridged, contest, held, history_owners, holding, inherited_bodies,
+    mark_current, marked, omitted, placed, plan, poses_assumed, project, resolve, role, stopped,
+    tails_assumed, targets, unresolved, unstated, unstated_starts, wants, CarryStop, Chain,
+    Consumed, Entry, History, Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope,
+    Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -736,11 +736,8 @@ fn run_stopping(
     let mut losses = unstated(definition, &entries, &planned)
         .into_iter()
         .chain(unresolved(definition, &entries, &histories))
-        .chain(
-            gaps.iter()
-                .chain(&stop)
-                .filter_map(|stop| stopped(definition, stop)),
-        )
+        .chain(gaps.iter().filter_map(|gap| bridged(definition, gap)))
+        .chain(stop.iter().filter_map(|stop| stopped(definition, stop)))
         .collect::<Vec<_>>();
     if !planned.is_empty() {
         losses.extend(placed(definition, &entries, &histories, &inferred));
