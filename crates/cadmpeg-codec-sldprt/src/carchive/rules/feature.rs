@@ -16,6 +16,7 @@ mod hole_data;
 mod own_bytes;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
+mod thread;
 
 /// Version preference for the named-object header (DR-1245).
 const NAMED_STRING_VERSION: u32 = 10000;
@@ -3914,11 +3915,21 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             refgeo(r, &class)?;
         }
     }
+    let end_point = if let Some(at) = thread::end_point_at(r) {
+        // Zero bytes, a point and zero bytes to the end of the stream.
+        r.p = at;
+        let point = V::List(f64s(r, 3)?);
+        r.p = r.len();
+        point
+    } else {
+        V::None
+    };
     Ok(V::map([
         ("n", n),
         ("size", V::from(size)),
         ("pitch", V::from(pitch)),
         ("lib", V::from(lib)),
+        ("end_point", end_point),
     ]))
 }
 
