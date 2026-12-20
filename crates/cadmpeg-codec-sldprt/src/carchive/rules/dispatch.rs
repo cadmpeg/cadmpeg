@@ -247,6 +247,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFilletSurfIdRep_c" => |r| idrep::rep(r),
         "moFixedRefPlnData_c" => |r| feature::ref_plane::refplndata(r),
         "moFlatPattern_c" => |r| sheetmetal::flatpattern(r),
+        "moFold_c" | "moUnFold_c" => |r| sheetmetal::fold(r),
         "moFoldUpDownFeatXformData_c" => |r| sheetmetal::foldfeatxform(r),
         "moFoldUpDownSketchFolder_c" => |r| feature::nonefolder(r, "moFoldUpDownSketchFolder_c"),
         "moFoldUpDownSketchXformData_c" => |r| sheetmetal::foldsketchxform(r),

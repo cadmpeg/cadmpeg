@@ -5413,6 +5413,18 @@ pub(crate) mod flat_pattern_tail_block {
     pub(crate) const END_ZERO: usize = 164;
 }
 
+/// Byte offsets for the `fold_head` record.
+///
+/// Spec §Extrusion feature objects. Record length 58 B.
+///
+/// ```text
+/// The bytes a sheet-metal fold (`moFold_c`) or unfold (`moUnFold_c`) writes after its feature-object block, before its mark record.
+/// ```
+pub(crate) mod fold_head {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 58;
+}
+
 /// Byte offsets for the `ui_bend_trailer` record.
 ///
 /// Spec §Extrusion feature objects. Record length 130 B.
