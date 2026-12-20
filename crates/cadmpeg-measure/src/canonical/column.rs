@@ -2844,6 +2844,10 @@ const POWER_MAX_REL_ERR: f64 = 5.0e-13;
 /// Maximum ratio `w_max / w_min` admitted for rational span-power evaluation.
 const POWER_WEIGHT_RATIO_LIMIT: f64 = 64.0;
 
+/// Minimum non-zero lane magnitude relative to span pole scale required to
+/// guarantee `LaneProductSums` does not trigger a coordinate-lane replay.
+const PCURVE_REPLAY_AVOID_RATIO: f64 = 1.0e-9;
+
 /// Knot span index and binary search step count matching
 /// `cadmpeg_ir::eval::basis::bspline_span_counting`.
 pub(crate) fn find_nurbs_span_counting(
@@ -2902,36 +2906,29 @@ const fn span_interior_steps(degree: usize, count: usize, span_idx: usize) -> us
     steps
 }
 
-/// Exact nominal work units charged by `cadmpeg_ir::eval::pcurve_point_and_tangent`
-/// (and `pcurve_uv` under a work slice) for a NURBS pcurve of degree `1..=3`
-/// with `count` poles, `rational` weights, and `steps` span-search iterations.
+/// Exact work units charged by `cadmpeg_ir::eval::pcurve_point_and_tangent`
+/// (and `pcurve_uv` under a work slice) for a non-cancelling polynomial NURBS
+/// pcurve of degree `1..=3` with `steps` span-search iterations.
 ///
 /// For polynomial pcurves (`w = 1`), the derivative basis sums vanish so the
 /// weight lane replays once in each of the first- and second-derivative sums
-/// (`+(degree + 1)` each). For rational pcurves, positive non-cancelling
-/// weights avoid weight-lane replays in the nominal case.
-const fn nurbs_pcurve_eval_work(
-    degree: usize,
-    count: usize,
-    rational: bool,
-    steps: usize,
-) -> Option<usize> {
+/// (`+(degree + 1)` each), while `PcurveSpanPower::sample` rejects any point
+/// whose coordinate value, first derivative, or second derivative could trigger
+/// a coordinate-lane replay in `LaneProductSums`.
+const fn nurbs_pcurve_eval_work(degree: usize, steps: usize) -> Option<usize> {
     let fixed = match degree {
         1 => 2,
-        2 => 68 + if rational { 0 } else { 6 },
-        3 => 99 + if rational { 0 } else { 8 },
+        2 => 68 + 6,
+        3 => 99 + 8,
         _ => return None,
     };
-    let weight_collect = if rational { count } else { 0 };
-    let Some(with_steps) = weight_collect.checked_add(steps) else {
-        return None;
-    };
-    with_steps.checked_add(fixed)
+    steps.checked_add(fixed)
 }
 
-/// Precomputed binary64 Horner power coefficients for one knot span of a 2D
-/// NURBS pcurve (degree `1..=3`), guarded to stay strictly within `1e-12`
-/// relative error of the exact reference evaluator (no FMA).
+/// Precomputed binary64 Horner power coefficients for one knot span of a
+/// polynomial 2D NURBS pcurve (degree `1..=3`), guarded to stay strictly
+/// within `1e-12` relative error of the exact reference evaluator (no FMA) and
+/// to match its exact `WorkBudget` debit.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PcurveSpanPower {
     span: usize,
@@ -2940,17 +2937,19 @@ pub(crate) struct PcurveSpanPower {
     high: f64,
     scale: f64,
     degree: usize,
-    count: usize,
-    rational: bool,
     reference: [f64; 2],
-    /// `[u_off, v_off, w]` polynomial coefficients in `tau`, lowest power first.
-    point: [[f64; 3]; 4],
-    /// Derivative of `point` with respect to parameter `t`.
-    along: [[f64; 3]; 3],
+    /// `[u_off, v_off]` polynomial coefficients in `tau`, lowest power first.
+    point: [[f64; 2]; 4],
+    /// First derivative of `point` with respect to parameter `t`.
+    along: [[f64; 2]; 3],
+    /// Second derivative of `point` with respect to parameter `t`.
+    accel: [[f64; 2]; 2],
     /// Conservative L1 magnitude bounds for cancellation checks.
-    point_bound: [f64; 3],
-    along_bound: [f64; 3],
-    min_weight: f64,
+    point_bound: [f64; 2],
+    along_bound: [f64; 2],
+    /// Maximum absolute pole coordinate per axis in this span (for exact
+    /// `LaneProductSums` replay-avoidance checks on degree `2..=3`).
+    max_abs_pole: [f64; 2],
     domain_low: f64,
     domain_high: f64,
     interior_steps: usize,
@@ -2966,14 +2965,13 @@ impl PcurveSpanPower {
             high,
             scale: 0.0,
             degree: 0,
-            count: 0,
-            rational: false,
             reference: [0.0; 2],
-            point: [[0.0; 3]; 4],
-            along: [[0.0; 3]; 3],
-            point_bound: [0.0; 3],
-            along_bound: [0.0; 3],
-            min_weight: 0.0,
+            point: [[0.0; 2]; 4],
+            along: [[0.0; 2]; 3],
+            accel: [[0.0; 2]; 2],
+            point_bound: [0.0; 2],
+            along_bound: [0.0; 2],
+            max_abs_pole: [0.0; 2],
             domain_low: 0.0,
             domain_high: 0.0,
             interior_steps: 0,
@@ -2993,7 +2991,7 @@ impl PcurveSpanPower {
         } else {
             self.interior_steps
         };
-        nurbs_pcurve_eval_work(self.degree, self.count, self.rational, steps)
+        nurbs_pcurve_eval_work(self.degree, steps)
     }
 
     pub(crate) fn of(
@@ -3002,13 +3000,15 @@ impl PcurveSpanPower {
     ) -> Option<Self> {
         use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 
+        let PcurveNurbsPoles::Polynomial { points } = nurbs.pole_rows() else {
+            return None;
+        };
         let degree = usize::try_from(nurbs.degree()).ok()?;
         if degree == 0 || degree > 3 {
             return None;
         }
         let knots = nurbs.knots().as_slice();
-        let poles = nurbs.pole_rows();
-        let count = poles.count();
+        let count = points.len();
         if count <= degree || span_idx < degree || span_idx >= count {
             return None;
         }
@@ -3033,93 +3033,50 @@ impl PcurveSpanPower {
             *dst = sum;
         }
 
-        let mut point = [[0.0_f64; 3]; 4];
-        let mut point_bound = [0.0_f64; 3];
-        let mut along_bound = [0.0_f64; 3];
-        let (reference, rational, min_weight) = match poles {
-            PcurveNurbsPoles::Polynomial { points } => {
-                let start = points.get(base)?.get();
-                let reference = [start.u, start.v];
-                for r in 0..=degree {
-                    let p = points.get(base + r)?.get();
-                    let du = p.u - reference[0];
-                    let dv = p.v - reference[1];
-                    point_bound[0] += b_abs[r] * du.abs();
-                    point_bound[1] += b_abs[r] * dv.abs();
-                    for power in 0..=degree {
-                        let c = basis[r][power];
-                        point[power][0] += c * du;
-                        point[power][1] += c * dv;
-                    }
-                    for power in 0..degree {
-                        let order = f64_from_index(power + 1)? * scale;
-                        let cd = (order * basis[r][power + 1]).abs();
-                        along_bound[0] += cd * du.abs();
-                        along_bound[1] += cd * dv.abs();
-                    }
-                }
-                (reference, false, 1.0)
+        let start = points.get(base)?.get();
+        let reference = [start.u, start.v];
+        let mut point = [[0.0_f64; 2]; 4];
+        let mut point_bound = [0.0_f64; 2];
+        let mut along_bound = [0.0_f64; 2];
+        let mut max_abs_pole = [0.0_f64; 2];
+        for r in 0..=degree {
+            let p = points.get(base + r)?.get();
+            max_abs_pole[0] = max_abs_pole[0].max(p.u.abs());
+            max_abs_pole[1] = max_abs_pole[1].max(p.v.abs());
+            let du = p.u - reference[0];
+            let dv = p.v - reference[1];
+            point_bound[0] += b_abs[r] * du.abs();
+            point_bound[1] += b_abs[r] * dv.abs();
+            for power in 0..=degree {
+                let c = basis[r][power];
+                point[power][0] += c * du;
+                point[power][1] += c * dv;
             }
-            PcurveNurbsPoles::Rational { points } => {
-                let first = points.get(base)?;
-                let w0 = first.weight.get();
-                if !(w0 > 0.0 && w0.is_normal()) {
-                    return None;
-                }
-                let start = first.point.get();
-                let reference = [start.u, start.v];
-                let mut w_min = w0;
-                let mut w_max = w0;
-                for r in 0..=degree {
-                    let pole = points.get(base + r)?;
-                    let w = pole.weight.get();
-                    if !(w > 0.0 && w.is_normal()) {
-                        return None;
-                    }
-                    w_min = w_min.min(w);
-                    w_max = w_max.max(w);
-                    if w_max > POWER_WEIGHT_RATIO_LIMIT * w_min {
-                        return None;
-                    }
-                    let p = pole.point.get();
-                    let nu = w * p.u - w * reference[0];
-                    let nv = w * p.v - w * reference[1];
-                    point_bound[0] += b_abs[r] * nu.abs();
-                    point_bound[1] += b_abs[r] * nv.abs();
-                    point_bound[2] += b_abs[r] * w;
-                    for power in 0..=degree {
-                        let c = basis[r][power];
-                        point[power][0] += c * nu;
-                        point[power][1] += c * nv;
-                        point[power][2] += c * w;
-                    }
-                    for power in 0..degree {
-                        let order = f64_from_index(power + 1)? * scale;
-                        let cd = (order * basis[r][power + 1]).abs();
-                        along_bound[0] += cd * nu.abs();
-                        along_bound[1] += cd * nv.abs();
-                        along_bound[2] += cd * w;
-                    }
-                }
-                (reference, true, w_min)
+            for power in 0..degree {
+                let order = f64_from_index(power + 1)? * scale;
+                let cd = (order * basis[r][power + 1]).abs();
+                along_bound[0] += cd * du.abs();
+                along_bound[1] += cd * dv.abs();
             }
-        };
+        }
 
-        let mut along = [[0.0_f64; 3]; 3];
+        let mut along = [[0.0_f64; 2]; 3];
         for power in 0..degree {
             let order = f64_from_index(power + 1)? * scale;
             along[power][0] = order * point[power + 1][0];
             along[power][1] = order * point[power + 1][1];
-            if rational {
-                along[power][2] = order * point[power + 1][2];
-            }
         }
+        let scale_sq = scale * scale;
+        let accel = [
+            [2.0 * scale_sq * point[2][0], 2.0 * scale_sq * point[2][1]],
+            [6.0 * scale_sq * point[3][0], 6.0 * scale_sq * point[3][1]],
+        ];
 
         // Convert conservative L1 basis + Horner coefficient bounds directly
         // into absolute rounding error bounds (eps-scaled, no FMA).
-        let mut p_err = [0.0_f64; 3];
-        let mut d_err = [0.0_f64; 3];
-        for lane in 0..3 {
+        let mut p_err = [0.0_f64; 2];
+        let mut d_err = [0.0_f64; 2];
+        for lane in 0..2 {
             let mut h_p = 0.0_f64;
             for row in &point {
                 h_p += row[lane].abs();
@@ -3132,8 +3089,12 @@ impl PcurveSpanPower {
             d_err[lane] = f64::EPSILON * (8.0 * h_d + 16.0 * along_bound[lane]);
         }
 
-        let mut finite = reference[0].is_finite() && reference[1].is_finite();
-        for lane in 0..3 {
+        let mut finite = reference[0].is_finite()
+            && reference[1].is_finite()
+            && scale_sq.is_finite()
+            && max_abs_pole[0].is_finite()
+            && max_abs_pole[1].is_finite();
+        for lane in 0..2 {
             finite &= p_err[lane].is_finite() && d_err[lane].is_finite();
         }
         for row in &point {
@@ -3142,6 +3103,11 @@ impl PcurveSpanPower {
             }
         }
         for row in &along {
+            for val in row {
+                finite &= val.is_finite();
+            }
+        }
+        for row in &accel {
             for val in row {
                 finite &= val.is_finite();
             }
@@ -3156,14 +3122,13 @@ impl PcurveSpanPower {
             high,
             scale,
             degree,
-            count,
-            rational,
             reference,
             point,
             along,
+            accel,
             point_bound: p_err,
             along_bound: d_err,
-            min_weight,
+            max_abs_pole,
             domain_low,
             domain_high,
             interior_steps,
@@ -3185,148 +3150,57 @@ impl PcurveSpanPower {
             (self.along[2][lane] * tau + self.along[1][lane]) * tau + self.along[0][lane]
         };
         let [ru, rv] = self.reference;
-        if !self.rational {
-            let ou = horner(0);
-            let ov = horner(1);
-            let u = ru + ou;
-            let v = rv + ov;
-            let du = slope(0);
-            let dv = slope(1);
-            if !(u.is_finite() && v.is_finite() && du.is_finite() && dv.is_finite()) {
-                return None;
-            }
-            if self.point_bound[0] != 0.0
-                && 8.0 * f64::EPSILON * ru.abs() + self.point_bound[0] > POWER_MAX_REL_ERR * u.abs()
-            {
-                return None;
-            }
-            if self.point_bound[1] != 0.0
-                && 8.0 * f64::EPSILON * rv.abs() + self.point_bound[1] > POWER_MAX_REL_ERR * v.abs()
-            {
-                return None;
-            }
-            if self.along_bound[0] != 0.0 && self.along_bound[0] > POWER_MAX_REL_ERR * du.abs() {
-                return None;
-            }
-            if self.along_bound[1] != 0.0 && self.along_bound[1] > POWER_MAX_REL_ERR * dv.abs() {
-                return None;
-            }
-            return Some(([u, v], [du, dv]));
-        }
-        let w = horner(2);
-        if !(w.is_normal() && w >= 0.5 * self.min_weight) {
-            return None;
-        }
-        let inv_w = 1.0 / w;
-        if !inv_w.is_normal() {
-            return None;
-        }
-        let ou = horner(0) * inv_w;
-        let ov = horner(1) * inv_w;
+        let ou = horner(0);
+        let ov = horner(1);
         let u = ru + ou;
         let v = rv + ov;
-        let wd = slope(2);
-        let du = (slope(0) - ou * wd) * inv_w;
-        let dv = (slope(1) - ov * wd) * inv_w;
+        let du = slope(0);
+        let dv = slope(1);
         if !(u.is_finite() && v.is_finite() && du.is_finite() && dv.is_finite()) {
             return None;
         }
-        if self.point_bound[0] != 0.0 {
-            let err = 8.0 * f64::EPSILON * ru.abs()
-                + (self.point_bound[0] + ou.abs() * self.point_bound[2]) * inv_w;
-            if err > POWER_MAX_REL_ERR * u.abs() {
+        if self.point_bound[0] != 0.0
+            && 8.0 * f64::EPSILON * ru.abs() + self.point_bound[0] > POWER_MAX_REL_ERR * u.abs()
+        {
+            return None;
+        }
+        if self.point_bound[1] != 0.0
+            && 8.0 * f64::EPSILON * rv.abs() + self.point_bound[1] > POWER_MAX_REL_ERR * v.abs()
+        {
+            return None;
+        }
+        if self.along_bound[0] != 0.0 && self.along_bound[0] > POWER_MAX_REL_ERR * du.abs() {
+            return None;
+        }
+        if self.along_bound[1] != 0.0 && self.along_bound[1] > POWER_MAX_REL_ERR * dv.abs() {
+            return None;
+        }
+        // For degree 2..=3, `pcurve_point_and_tangent` (and `pcurve_uv` under a
+        // work slice) evaluates point, first derivative, and second derivative
+        // through `LaneProductSums`, which adds `+(degree + 1)` work whenever a
+        // non-zero lane cancels below `eps * largest`. Reject any sample where
+        // a coordinate lane could trigger a replay so our debit matches the
+        // reference evaluator exactly.
+        if self.degree >= 2 {
+            let d2u = self.accel[1][0] * tau + self.accel[0][0];
+            let d2v = self.accel[1][1] * tau + self.accel[0][1];
+            let scale_sq = self.scale * self.scale;
+            if self.max_abs_pole[0] > 0.0
+                && (u.abs() <= PCURVE_REPLAY_AVOID_RATIO * self.max_abs_pole[0]
+                    || du.abs() <= PCURVE_REPLAY_AVOID_RATIO * self.scale * self.max_abs_pole[0]
+                    || d2u.abs() <= PCURVE_REPLAY_AVOID_RATIO * scale_sq * self.max_abs_pole[0])
+            {
                 return None;
             }
-        }
-        if self.point_bound[1] != 0.0 {
-            let err = 8.0 * f64::EPSILON * rv.abs()
-                + (self.point_bound[1] + ov.abs() * self.point_bound[2]) * inv_w;
-            if err > POWER_MAX_REL_ERR * v.abs() {
-                return None;
-            }
-        }
-        if self.along_bound[0] != 0.0 || self.along_bound[2] != 0.0 {
-            let err = (self.along_bound[0]
-                + ou.abs() * self.along_bound[2]
-                + (self.point_bound[0] * inv_w) * wd.abs())
-                * inv_w
-                + du.abs() * (self.point_bound[2] * inv_w);
-            if err > POWER_MAX_REL_ERR * du.abs() {
-                return None;
-            }
-        }
-        if self.along_bound[1] != 0.0 || self.along_bound[2] != 0.0 {
-            let err = (self.along_bound[1]
-                + ov.abs() * self.along_bound[2]
-                + (self.point_bound[1] * inv_w) * wd.abs())
-                * inv_w
-                + dv.abs() * (self.point_bound[2] * inv_w);
-            if err > POWER_MAX_REL_ERR * dv.abs() {
+            if self.max_abs_pole[1] > 0.0
+                && (v.abs() <= PCURVE_REPLAY_AVOID_RATIO * self.max_abs_pole[1]
+                    || dv.abs() <= PCURVE_REPLAY_AVOID_RATIO * self.scale * self.max_abs_pole[1]
+                    || d2v.abs() <= PCURVE_REPLAY_AVOID_RATIO * scale_sq * self.max_abs_pole[1])
+            {
                 return None;
             }
         }
         Some(([u, v], [du, dv]))
-    }
-
-    #[inline]
-    pub(crate) fn sample_uv(&self, t: f64) -> Option<[f64; 2]> {
-        if !self.usable {
-            return None;
-        }
-        let tau = (t - self.low) * self.scale;
-        let horner = |lane: usize| {
-            ((self.point[3][lane] * tau + self.point[2][lane]) * tau + self.point[1][lane]) * tau
-                + self.point[0][lane]
-        };
-        let [ru, rv] = self.reference;
-        if !self.rational {
-            let u = ru + horner(0);
-            let v = rv + horner(1);
-            if !(u.is_finite() && v.is_finite()) {
-                return None;
-            }
-            if self.point_bound[0] != 0.0
-                && 8.0 * f64::EPSILON * ru.abs() + self.point_bound[0] > POWER_MAX_REL_ERR * u.abs()
-            {
-                return None;
-            }
-            if self.point_bound[1] != 0.0
-                && 8.0 * f64::EPSILON * rv.abs() + self.point_bound[1] > POWER_MAX_REL_ERR * v.abs()
-            {
-                return None;
-            }
-            return Some([u, v]);
-        }
-        let w = horner(2);
-        if !(w.is_normal() && w >= 0.5 * self.min_weight) {
-            return None;
-        }
-        let inv_w = 1.0 / w;
-        if !inv_w.is_normal() {
-            return None;
-        }
-        let ou = horner(0) * inv_w;
-        let ov = horner(1) * inv_w;
-        let u = ru + ou;
-        let v = rv + ov;
-        if !(u.is_finite() && v.is_finite()) {
-            return None;
-        }
-        if self.point_bound[0] != 0.0 {
-            let err = 8.0 * f64::EPSILON * ru.abs()
-                + (self.point_bound[0] + ou.abs() * self.point_bound[2]) * inv_w;
-            if err > POWER_MAX_REL_ERR * u.abs() {
-                return None;
-            }
-        }
-        if self.point_bound[1] != 0.0 {
-            let err = 8.0 * f64::EPSILON * rv.abs()
-                + (self.point_bound[1] + ov.abs() * self.point_bound[2]) * inv_w;
-            if err > POWER_MAX_REL_ERR * v.abs() {
-                return None;
-            }
-        }
-        Some([u, v])
     }
 }
 
@@ -3422,13 +3296,13 @@ pub(crate) fn pcurve_fast_eval(
     if eval.work.remaining() < work {
         return Ok(None);
     }
-    let sampled = if need_tangent {
-        power.sample(t)
-    } else {
-        power.sample_uv(t).map(|uv| (uv, [0.0; 2]))
-    };
-    let Some(result) = sampled else {
+    let Some(result) = power.sample(t) else {
         return Ok(None);
+    };
+    let result = if need_tangent {
+        result
+    } else {
+        (result.0, [0.0; 2])
     };
     drop(guards);
     eval.charge(work)?;
@@ -3573,12 +3447,15 @@ impl CurveSpanPower {
                         return None;
                     }
                     let p = pole.point.get();
-                    let nx = w * p.x - w * reference[0];
-                    let ny = w * p.y - w * reference[1];
-                    let nz = w * p.z - w * reference[2];
-                    point_bound[0] += b_abs[r] * nx.abs();
-                    point_bound[1] += b_abs[r] * ny.abs();
-                    point_bound[2] += b_abs[r] * nz.abs();
+                    let nx = w * (p.x - reference[0]);
+                    let ny = w * (p.y - reference[1]);
+                    let nz = w * (p.z - reference[2]);
+                    let rx_scale = w * (p.x.abs() + reference[0].abs());
+                    let ry_scale = w * (p.y.abs() + reference[1].abs());
+                    let rz_scale = w * (p.z.abs() + reference[2].abs());
+                    point_bound[0] += b_abs[r] * (nx.abs() + rx_scale);
+                    point_bound[1] += b_abs[r] * (ny.abs() + ry_scale);
+                    point_bound[2] += b_abs[r] * (nz.abs() + rz_scale);
                     point_bound[3] += b_abs[r] * w;
                     for power in 0..=degree {
                         let c = basis[r][power];
@@ -3590,9 +3467,9 @@ impl CurveSpanPower {
                     for power in 0..degree {
                         let order = f64_from_index(power + 1)? * scale;
                         let cd = (order * basis[r][power + 1]).abs();
-                        along_bound[0] += cd * nx.abs();
-                        along_bound[1] += cd * ny.abs();
-                        along_bound[2] += cd * nz.abs();
+                        along_bound[0] += cd * (nx.abs() + rx_scale);
+                        along_bound[1] += cd * (ny.abs() + ry_scale);
+                        along_bound[2] += cd * (nz.abs() + rz_scale);
                         along_bound[3] += cd * w;
                     }
                 }
@@ -5456,103 +5333,6 @@ mod tests {
                     .expect("deg3"),
                 },
             ),
-            (
-                "rat_deg1",
-                PcurveGeometry::Nurbs {
-                    nurbs: PcurveNurbs::new(
-                        1,
-                        vec![0.0, 0.0, 0.5, 1.0, 1.0],
-                        PcurveNurbsPoles::Rational {
-                            points: vec![
-                                WeightedPole2 {
-                                    point: Point2::new(1.5, 2.5),
-                                    weight: NonZeroReal::new(1.0).expect("w"),
-                                },
-                                WeightedPole2 {
-                                    point: Point2::new(3.0, 4.2),
-                                    weight: NonZeroReal::new(2.5).expect("w"),
-                                },
-                                WeightedPole2 {
-                                    point: Point2::new(4.4, 3.7),
-                                    weight: NonZeroReal::new(0.8).expect("w"),
-                                },
-                            ],
-                        },
-                        false,
-                    )
-                    .expect("rdeg1"),
-                },
-            ),
-            (
-                "rat_deg2",
-                PcurveGeometry::Nurbs {
-                    nurbs: PcurveNurbs::new(
-                        2,
-                        vec![0.0, 0.0, 0.0, 0.45, 1.0, 1.0, 1.0],
-                        PcurveNurbsPoles::Rational {
-                            points: vec![
-                                WeightedPole2 {
-                                    point: Point2::new(5.0, 3.0),
-                                    weight: NonZeroReal::new(1.0).expect("w"),
-                                },
-                                WeightedPole2 {
-                                    point: Point2::new(6.2, 4.8),
-                                    weight: NonZeroReal::new(4.0).expect("w"),
-                                },
-                                WeightedPole2 {
-                                    point: Point2::new(7.7, 3.9),
-                                    weight: NonZeroReal::new(0.75).expect("w"),
-                                },
-                                WeightedPole2 {
-                                    point: Point2::new(9.1, 5.2),
-                                    weight: NonZeroReal::new(1.6).expect("w"),
-                                },
-                            ],
-                        },
-                        false,
-                    )
-                    .expect("rdeg2"),
-                },
-            ),
-            (
-                "rat_deg3",
-                PcurveGeometry::Nurbs {
-                    nurbs: PcurveNurbs::new(
-                        3,
-                        vec![0.0, 0.0, 0.0, 0.0, 0.35, 0.65, 1.0, 1.0, 1.0, 1.0],
-                        PcurveNurbsPoles::Rational {
-                            points: vec![
-                                WeightedPole2 {
-                                    point: Point2::new(2.0, 4.0),
-                                    weight: NonZeroReal::new(1.0).expect("w"),
-                                },
-                                WeightedPole2 {
-                                    point: Point2::new(3.1, 5.2),
-                                    weight: NonZeroReal::new(3.2).expect("w"),
-                                },
-                                WeightedPole2 {
-                                    point: Point2::new(4.4, 4.7),
-                                    weight: NonZeroReal::new(0.6).expect("w"),
-                                },
-                                WeightedPole2 {
-                                    point: Point2::new(5.8, 6.3),
-                                    weight: NonZeroReal::new(2.1).expect("w"),
-                                },
-                                WeightedPole2 {
-                                    point: Point2::new(6.9, 5.9),
-                                    weight: NonZeroReal::new(1.3).expect("w"),
-                                },
-                                WeightedPole2 {
-                                    point: Point2::new(8.2, 7.1),
-                                    weight: NonZeroReal::new(0.9).expect("w"),
-                                },
-                            ],
-                        },
-                        false,
-                    )
-                    .expect("rdeg3"),
-                },
-            ),
         ];
 
         let builder = Builder::new();
@@ -5637,6 +5417,84 @@ mod tests {
             );
         }
         assert!(max_rel <= 1.0e-12, "max_rel={max_rel}");
+
+        // Equal-weight rational pcurve, translated rational pcurve, and
+        // constant-coordinate degree-2 polynomial pcurve (which triggers
+        // coordinate-lane replays in `LaneProductSums`) all fall back cleanly
+        // with zero charge.
+        let fallback_cases = [
+            PcurveGeometry::Nurbs {
+                nurbs: PcurveNurbs::new(
+                    2,
+                    vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+                    PcurveNurbsPoles::Rational {
+                        points: vec![
+                            WeightedPole2 {
+                                point: Point2::new(1.0, 2.0),
+                                weight: NonZeroReal::new(2.0).expect("w"),
+                            },
+                            WeightedPole2 {
+                                point: Point2::new(2.0, 3.0),
+                                weight: NonZeroReal::new(2.0).expect("w"),
+                            },
+                            WeightedPole2 {
+                                point: Point2::new(3.0, 2.5),
+                                weight: NonZeroReal::new(2.0).expect("w"),
+                            },
+                            WeightedPole2 {
+                                point: Point2::new(4.0, 4.0),
+                                weight: NonZeroReal::new(2.0).expect("w"),
+                            },
+                        ],
+                    },
+                    false,
+                )
+                .expect("eq_rat"),
+            },
+            PcurveGeometry::Nurbs {
+                nurbs: PcurveNurbs::new(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    PcurveNurbsPoles::Rational {
+                        points: vec![
+                            WeightedPole2 {
+                                point: Point2::new(1_000_000.0, 0.0),
+                                weight: NonZeroReal::new(1.3).expect("w"),
+                            },
+                            WeightedPole2 {
+                                point: Point2::new(1_000_001.0, 0.0),
+                                weight: NonZeroReal::new(1.7).expect("w"),
+                            },
+                        ],
+                    },
+                    false,
+                )
+                .expect("trans_rat"),
+            },
+            PcurveGeometry::Nurbs {
+                nurbs: PcurveNurbs::new(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    PcurveNurbsPoles::Polynomial {
+                        points: vec![
+                            Point2::new(5.0, 1.0),
+                            Point2::new(5.0, 2.5),
+                            Point2::new(5.0, 4.0),
+                        ],
+                    },
+                    false,
+                )
+                .expect("const_u"),
+            },
+        ];
+        for geom in &fallback_cases {
+            let mut fb_cache = None;
+            let before_fb = eval.work.slice().consumed();
+            assert!(pcurve_fast_eval(&eval, geom, 0.25, true, &mut fb_cache)
+                .expect("fb ok")
+                .is_none());
+            assert_eq!(eval.work.slice().consumed(), before_fb);
+        }
 
         // High weight ratio (> 64) falls back cleanly with zero charge.
         let high_weight = PcurveGeometry::Nurbs {
@@ -5860,6 +5718,53 @@ mod tests {
                 }
             }
         }
+
+        // Translated rational degree-1 3D curve must be rejected by the
+        // reference-scale guard so `nurbs_curve_point_and_tangent_cached`
+        // falls back cleanly to `nurbs_curve_point_and_tangent_fast`.
+        let translated_rat_curve = NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            NurbsPoles3::Rational {
+                points: vec![
+                    WeightedPole3 {
+                        point: Point3::new(1_000_000.0, 0.0, 0.0),
+                        weight: cadmpeg_ir::scalar::NonZeroReal::new(1.3).expect("w"),
+                    },
+                    WeightedPole3 {
+                        point: Point3::new(1_000_001.0, 0.0, 0.0),
+                        weight: cadmpeg_ir::scalar::NonZeroReal::new(1.7).expect("w"),
+                    },
+                ],
+            },
+            false,
+        )
+        .expect("translated rat curve");
+        let translated_power = CurveSpanPower::of(&translated_rat_curve, 1).expect("power");
+        assert!(
+            translated_power.sample_local(0.25).is_none(),
+            "translated rational curve must fall back under reference-scale guard"
+        );
+        let translated_cache = std::sync::Mutex::new(None::<CurveSpanPower>);
+        let (tcp, tct) = nurbs_curve_point_and_tangent_cached(
+            &eval,
+            &translated_rat_curve,
+            0.25,
+            Placement::identity(),
+            Some(&translated_cache),
+        )
+        .expect("cached ok")
+        .expect("cached some");
+        let (tfp, tft) = nurbs_curve_point_and_tangent_fast(
+            &eval,
+            &translated_rat_curve,
+            0.25,
+            Placement::identity(),
+        )
+        .expect("fast ok")
+        .expect("fast some");
+        assert_eq!(tcp.x.to_bits(), tfp.x.to_bits());
+        assert_eq!(tct.x.to_bits(), tft.x.to_bits());
 
         // Verify SpanPower::sample_batch::<15> and <7> are bit-identical to scalar sample.
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
