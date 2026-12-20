@@ -45,16 +45,28 @@ pub(crate) fn standard_edge_rows(
 }
 
 const INDEXED_VISUALIZATION_POINT_MARKER: [u8; 6] = [0xff, 0xff, 0x02, 0x00, 0x01, 0xff];
+const INDEXED_VISUALIZATION_POINT_TOKEN: [u8; 5] = [0xff, 0xff, 0x02, 0x00, 0x01];
+const INDEXED_VISUALIZATION_ATTRIBUTE_PREFIX: [u8; 3] = [0x01, 0x00, 0x01];
 const INDEXED_VISUALIZATION_POINT_HEADER_LEN: usize = point_header::LEN;
 const RAW_VISUALIZATION_POINT_STRIDE: usize = point_row::LEN;
 
 /// Bind trim-handle endpoints through the indexed visualization-point lane.
 ///
-/// Admission is atomic: the file must contain one structurally complete table,
-/// every terminal handle must select a decoded vertex coordinate exactly, and
-/// every decoded vertex coordinate must be selected by at least one terminal
-/// handle. Unsupported table modes are left unbound.
+/// The fixed wide header is tried first. A `count()` header, including a
+/// mode-0 attribute prefix, is used only when that wide header does not bind.
+/// Admission stays atomic: terminal handles must select every stored coordinate
+/// row, and a second exact table that selects a different endpoint pair leaves
+/// the lane unbound.
 pub(crate) fn visualization_endpoint_pairs(
+    source: &[u8],
+    edge_rows: &[EdgeRow],
+    point_coordinates: &[[f32; 3]],
+) -> Option<Vec<[usize; 2]>> {
+    wide_visualization_endpoint_pairs(source, edge_rows, point_coordinates)
+        .or_else(|| counted_visualization_endpoint_pairs(source, edge_rows, point_coordinates))
+}
+
+fn wide_visualization_endpoint_pairs(
     source: &[u8],
     edge_rows: &[EdgeRow],
     point_coordinates: &[[f32; 3]],
@@ -144,6 +156,226 @@ pub(crate) fn visualization_endpoint_pairs(
 
     let mut pairs = Vec::new();
 
+    for row in edge_rows {
+        let pair = (|| {
+            Some([
+                *point_by_handle.get(row.handles().first()?)?,
+                *point_by_handle.get(row.handles().last()?)?,
+            ])
+        })()?;
+        pairs.push(pair);
+    }
+    Some(pairs)
+}
+
+fn counted_visualization_endpoint_pairs(
+    source: &[u8],
+    edge_rows: &[EdgeRow],
+    point_coordinates: &[[f32; 3]],
+) -> Option<Vec<[usize; 2]>> {
+    let mut point_by_bits = HashMap::new();
+    for (point, coordinates) in point_coordinates.iter().enumerate() {
+        let key = coordinates.map(f32::to_bits);
+        if point_by_bits.insert(key, point).is_some() {
+            return None;
+        }
+    }
+    let mut terminal_handles = HashSet::new();
+    for row in edge_rows {
+        for handle in [row.handles().first(), row.handles().last()]
+            .into_iter()
+            .flatten()
+        {
+            terminal_handles.insert(*handle);
+        }
+    }
+    let mut admitted = None;
+    let mut start = 0usize;
+    while start < source.len() {
+        let Some(relative) = source[start..]
+            .windows(INDEXED_VISUALIZATION_POINT_TOKEN.len())
+            .position(|window| window == INDEXED_VISUALIZATION_POINT_TOKEN)
+        else {
+            break;
+        };
+        let token = start + relative;
+        start = token.checked_add(1)?;
+        let Some(coordinates) = decode_counted_point_table(source, token) else {
+            continue;
+        };
+        let Some(pairs) = endpoint_pairs_from_coordinates(
+            &coordinates,
+            edge_rows,
+            &terminal_handles,
+            &point_by_bits,
+            point_coordinates.len(),
+        ) else {
+            continue;
+        };
+        if admitted.as_ref().is_some_and(|previous| previous != &pairs) {
+            return None;
+        }
+        admitted = Some(pairs);
+    }
+    admitted
+}
+
+fn read_counted(bytes: &[u8], position: &mut usize) -> Option<usize> {
+    let first = *bytes.get(*position)?;
+    *position = position.checked_add(1)?;
+    if first != 0xff {
+        return Some(usize::from(first));
+    }
+    let value = View::u32_le_at(bytes, *position)?;
+    *position = position.checked_add(4)?;
+    usize::try_from(value).ok()
+}
+
+fn has_prefix(bytes: &[u8], position: usize, prefix: &[u8]) -> bool {
+    position
+        .checked_add(prefix.len())
+        .and_then(|end| bytes.get(position..end))
+        == Some(prefix)
+}
+
+/// Decode one `ff ff 02 00 01` table whose counts use `count()`.
+///
+/// After the two counts, either `00 00 00 mode` or the mode-0 attribute
+/// prefix `01 00 01 0k` (`k` is 1 or 2), `entry_count * k` finite binary32
+/// words, and `00`. Those words are not coordinates.
+fn decode_counted_point_table(source: &[u8], token: usize) -> Option<Vec<[u32; 3]>> {
+    let mut position = token.checked_add(INDEXED_VISUALIZATION_POINT_TOKEN.len())?;
+    let count = read_counted(source, &mut position)?;
+    let secondary = read_counted(source, &mut position)?;
+    // Mode 0 stores one control byte per four entries. A count that cannot
+    // fit that lane in the unread suffix is not a table, and it also rejects
+    // a widened count that would scan past the input.
+    let unread = source.len().saturating_sub(position);
+    let control_bytes = count.checked_add(3).map_or(usize::MAX, |value| value / 4);
+    if count == 0 || secondary > count || control_bytes > unread {
+        return None;
+    }
+    let mode = if has_prefix(source, position, &INDEXED_VISUALIZATION_ATTRIBUTE_PREFIX) {
+        let width = *source.get(position.checked_add(3)?)?;
+        if width != 1 && width != 2 {
+            return None;
+        }
+        let words = count.checked_mul(usize::from(width))?;
+        let values = position.checked_add(4)?;
+        let term = values.checked_add(words.checked_mul(4)?)?;
+        if *source.get(term)? != 0 {
+            return None;
+        }
+        let mut at = values;
+        for _ in 0..words {
+            if !View::f32_le_at(source, at)?.is_finite() {
+                return None;
+            }
+            at = at.checked_add(4)?;
+        }
+        position = term.checked_add(1)?;
+        0
+    } else if has_prefix(source, position, &[0, 0, 0]) {
+        let mode = *source.get(position.checked_add(3)?)?;
+        position = position.checked_add(4)?;
+        mode
+    } else {
+        return None;
+    };
+    match mode {
+        0 => decode_compressed_coordinates(source, &mut position, count),
+        1 if count - secondary <= 1 => decode_raw_coordinates(source, &mut position, count),
+        _ => None,
+    }
+}
+
+fn decode_raw_coordinates(
+    source: &[u8],
+    position: &mut usize,
+    count: usize,
+) -> Option<Vec<[u32; 3]>> {
+    let mut coordinates = Vec::new();
+    for _ in 0..count {
+        let x = View::f32_le_at(source, *position)?;
+        let y = View::f32_le_at(source, position.checked_add(point_row::Y)?)?;
+        let z = View::f32_le_at(source, position.checked_add(point_row::Z)?)?;
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return None;
+        }
+        coordinates.push([x.to_bits(), y.to_bits(), z.to_bits()]);
+        *position = position.checked_add(RAW_VISUALIZATION_POINT_STRIDE)?;
+    }
+    Some(coordinates)
+}
+
+fn decode_compressed_coordinates(
+    source: &[u8],
+    position: &mut usize,
+    count: usize,
+) -> Option<Vec<[u32; 3]>> {
+    let packed_len = count.checked_add(3)? / 4;
+    let controls = *position;
+    *position = position.checked_add(packed_len)?;
+    let scalar_count = read_counted(source, position)?;
+    let scalars = *position;
+    let mut coordinates = Vec::new();
+    let mut previous = [0.0f32; 3].map(f32::to_bits);
+    let mut used = 0usize;
+    for index in 0..count {
+        let packed = *source.get(controls.checked_add(index / 4)?)?;
+        let code = (packed >> (2 * (index % 4))) & 3;
+        let mut read_scalar = || -> Option<u32> {
+            if used >= scalar_count {
+                return None;
+            }
+            let at = scalars.checked_add(used.checked_mul(4)?)?;
+            used = used.checked_add(1)?;
+            let value = View::f32_le_at(source, at)?;
+            value.is_finite().then_some(value.to_bits())
+        };
+        let point = match code {
+            0 => [read_scalar()?, read_scalar()?, read_scalar()?],
+            1 => previous,
+            2 => [previous[0], previous[1], read_scalar()?],
+            3 => [previous[0], read_scalar()?, read_scalar()?],
+            _ => return None,
+        };
+        previous = point;
+        coordinates.push(point);
+    }
+    (used == scalar_count).then_some(coordinates)
+}
+
+fn endpoint_pairs_from_coordinates(
+    coordinates: &[[u32; 3]],
+    edge_rows: &[EdgeRow],
+    terminal_handles: &HashSet<u32>,
+    point_by_bits: &HashMap<[u32; 3], usize>,
+    point_count: usize,
+) -> Option<Vec<[usize; 2]>> {
+    if terminal_handles
+        .iter()
+        .any(|handle| usize::try_from(*handle).map_or(true, |handle| handle >= coordinates.len()))
+    {
+        return None;
+    }
+    let mut point_by_handle = HashMap::new();
+    for handle in terminal_handles {
+        let key = coordinates[usize::try_from(*handle).ok()?];
+        let &point = point_by_bits.get(&key)?;
+        point_by_handle.insert(*handle, point);
+    }
+    if point_by_handle.len() != terminal_handles.len() {
+        return None;
+    }
+    let mut matched_points = HashSet::new();
+    for point in point_by_handle.values().copied() {
+        matched_points.insert(point);
+    }
+    if matched_points.len() != point_count {
+        return None;
+    }
+    let mut pairs = Vec::new();
     for row in edge_rows {
         let pair = (|| {
             Some([
