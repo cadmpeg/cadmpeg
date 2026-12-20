@@ -12805,7 +12805,7 @@ name = "marker"
 offset = 0
 type = "bytes[5]"
 source = "spec"
-anchor = "| +0 | `00 ff ff 00 00` |"
+anchor = "| +0 | a byte `0` or `1`, then `ff ff 00 00` |"
 
 [[record.field]]
 name = "slot"
@@ -12892,7 +12892,7 @@ name = "marker"
 offset = 0
 type = "bytes[5]"
 source = "spec"
-anchor = "| +0 | `00 ff ff 00 00` |"
+anchor = "| +0 | a byte `0` or `1`, then `ff ff 00 00` |"
 
 [[record.field]]
 name = "slot"
@@ -12971,7 +12971,7 @@ name = "marker"
 offset = 0
 type = "bytes[5]"
 source = "spec"
-anchor = "| +0 | `00 ff ff 00 00` |"
+anchor = "| +0 | a byte `0` or `1`, then `ff ff 00 00` |"
 
 [[record.gap]]
 offset = 5
@@ -19298,6 +19298,29 @@ anchor = "and u32 `0` (40 bytes from the first u32 `4`)"
 value = 0
 
 [[record]]
+name = "fold_head"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sheetmetal.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "then 58 bytes (fourteen zero bytes and three little-endian u32 with zero bytes between them), a mark record"
+size = 58
+endianness = "little"
+note = "The bytes a sheet-metal fold (`moFold_c`) or unfold (`moUnFold_c`) writes after its feature-object block, before its mark record."
+
+[[record.field]]
+name = "zero_lead"
+offset = 0
+type = "bytes[14]"
+source = "spec"
+anchor = "fourteen zero bytes and three little-endian u32"
+endianness = "n/a"
+
+[[record.gap]]
+offset = 14
+size = 44
+note = "Three little-endian u32 with zero bytes between them; the specification does not give their offsets, and the rule reads no field of them."
+
+[[record]]
 name = "ui_bend_trailer"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
 kind = "byte"
@@ -21083,12 +21106,11 @@ size = 13
 endianness = "little"
 
 [[record.field]]
-name = "sentinel"
+name = "word"
 offset = 0
 type = "u32"
-value = 4294967295
 source = "spec"
-anchor = "u32 `0xffffffff`, eight zero bytes, and one native byte"
+anchor = "a u32 word (`0xffffffff`, `0` or another value)"
 
 [[record.field]]
 name = "zeros"

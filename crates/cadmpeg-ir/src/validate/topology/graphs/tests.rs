@@ -261,7 +261,7 @@ fn loopless_model(faces: &[(&str, usize, &str)], shell_count: usize) -> crate::C
             ),
             "placed sphere" => placed(sphere()),
             "placed plane" => placed(placed(plane())),
-            other => unreachable!("{other}"),
+            other => panic!("{other}"),
         };
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),

@@ -365,7 +365,8 @@
               "kind": "sketch",
               "value": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@800"
             }
-          }
+          },
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-sketch-placement#3054"
         }
       ],
       "sketches": [

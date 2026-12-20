@@ -177,16 +177,30 @@ pub(super) fn pattern_body_count(list: &Ptr) -> Option<usize> {
 }
 
 /// One of a body pattern's two identifier rosters: a u32 count, that many u32,
-/// a u32 sentinel and eight zero bytes.
+/// a u32 word (i32 `-1`, `0` or another value) and eight zero bytes.
 fn pattern_body_ids(reader: &mut Reader<'_>) -> Res<Vec<V>> {
     let count = reader.u32()?;
     if count > PATTERN_BODY_ID_LIMIT {
         return Err(bad("pattern body identifier count"));
     }
     let ids = u32s(reader, count)?;
-    reader.expect_bytes(&[0xff; 4], "pattern body identifier sentinel")?;
+    reader.u32()?;
     reader.expect_zeros(8, "pattern body identifier zeros")?;
     Ok(ids)
+}
+
+/// The bytes before a body pattern's matrix index helper: the flag byte `1`, or u16 `0` and
+/// u32 `1`.
+const PATTERN_HELPER_FLAGS: [&[u8]; 2] = [&[1], &[0, 0, 1, 0, 0, 0]];
+
+/// The u16 `0` that a circular pattern writes before its axis reference, or none when the
+/// reference object follows at once.
+pub(super) fn cirpattern_axis_lead(reader: &Reader<'_>) -> usize {
+    if objat(reader, reader.p) {
+        0
+    } else {
+        2
+    }
 }
 
 /// The block of a circular pattern that writes its body identifiers: two
@@ -199,10 +213,14 @@ pub(super) fn pattern_body_block(
     let saved = reader.snapshot();
     let result = (|| -> Res<PatternBlock> {
         let first = pattern_body_ids(reader)?;
-        reader.expect_bytes(&[1], "pattern body helper flag")?;
-        if !isclass(reader, reader.p, &["moMatrixIndexHelper_c"])? {
+        let Some(flags) = PATTERN_HELPER_FLAGS.into_iter().find(|flags| {
+            reader.eq(reader.p, flags)
+                && isclass(reader, reader.p + flags.len(), &["moMatrixIndexHelper_c"])
+                    .unwrap_or(false)
+        }) else {
             return Err(bad("pattern body matrix helper"));
-        }
+        };
+        reader.skip(flags.len());
         reader.ptr(Some(&["moMatrixIndexHelper_c"]))?;
         let second = pattern_body_ids(reader)?;
         let helper_byte = reader.u8()?;
@@ -567,7 +585,7 @@ fn pattern_fields(
         let taken = reader.p >= 2
             && reader.zeros(reader.p - 2, 2)
             && isclass(reader, reader.p, &["moTempAxisRef_w"])?;
-        if !taken {
+        if !taken && cirpattern_axis_lead(reader) != 0 {
             reader.expect_bytes(&[0, 0], "cirpattern u16 0")?;
         }
         if reader.zeros(reader.p, 4) && objat(reader, reader.p + 4) {

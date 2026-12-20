@@ -266,7 +266,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                 parameterization, ..
             } = definition
             else {
-                unreachable!();
+                panic!("unexpected branch");
             };
             *parameterization = None;
         });
@@ -341,7 +341,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                 ..
             } = definition
             else {
-                unreachable!();
+                panic!("unexpected branch");
             };
             let supports = intersection.supports();
             let tolerance = intersection.tolerance().get();
@@ -420,7 +420,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                 ..
             } = definition
             else {
-                unreachable!();
+                panic!("unexpected branch");
             };
             let supports = intersection.supports();
             let endpoints = intersection.endpoints();

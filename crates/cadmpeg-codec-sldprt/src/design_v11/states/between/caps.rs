@@ -48,6 +48,9 @@ pub(in crate::design_v11) struct Caps<'a> {
     pub(in crate::design_v11) entities: &'a [SketchEntity<Planar>],
     /// The source identifier of each feature's history record.
     pub(in crate::design_v11) producers: HashMap<FeatureId, u32>,
+    /// The sketch entity that generates each side face, by the producer's
+    /// source identifier and the entity's local identifier.
+    pub(in crate::design_v11) generators: &'a HashMap<(u32, u32), SketchEntityId>,
 }
 
 impl Caps<'_> {
@@ -81,10 +84,13 @@ impl Caps<'_> {
         ) else {
             return Ok(None);
         };
-        let Some(loops) = cap_loops(state, i64::from(producer), frame, &curves)? else {
-            return Ok(None);
-        };
-        Ok(Self::picks(sketch, &loops, &curves))
+        if let Some(loops) = cap_loops(state, i64::from(producer), frame, &curves)? {
+            return Ok(Self::picks(sketch, &loops, &curves));
+        }
+        Ok(
+            side_loops(sketch, state, producer, self.generators, &curves)
+                .and_then(|loops| Self::picks(sketch, &loops, &curves)),
+        )
     }
 
     /// The region picks of `sketch` that the cap `loops` bound, where they
@@ -124,6 +130,79 @@ impl Caps<'_> {
             *frame.x_axis.as_raw(),
         ))
     }
+}
+
+/// The loops of sketch curves whose side faces the extrusion `producer`
+/// made in `state`: the curves that generate its side faces, where they
+/// form closed chains of whole curves that meet no other, and where a region
+/// of the sketch that shares a curve with them is not bounded by them alone.
+/// A curve whose side face a later feature took, or that the extrusion
+/// merged into another face, leaves its chain open, and no loops are stated.
+/// A side face whose curve the identity records do not join leaves the side
+/// curves incomplete, and no loops are stated.
+fn side_loops(
+    sketch: &SketchId,
+    state: &HeldState,
+    producer: u32,
+    generators: &HashMap<(u32, u32), SketchEntityId>,
+    curves: &HashMap<&SketchEntityId, &PlanarCurve>,
+) -> Option<Vec<Vec<SketchEntityId>>> {
+    use super::super::super::names::class::{FROM_SKETCH_ENTITY, FROM_SKETCH_ENTITY_3INT};
+    let mut sides = std::collections::HashSet::new();
+    for (entity, entry) in &state.names {
+        let (EntityRef::Face(_), Some(native)) = (entity, &entry.native) else {
+            continue;
+        };
+        let NativeNameValue::Integers(values) = &native.value else {
+            continue;
+        };
+        let lists = face_lists(values).unwrap_or_else(|| vec![values.as_slice()]);
+        for list in lists {
+            let &[code, source, _, 0, local, ..] = list else {
+                continue;
+            };
+            let (Ok(code), Ok(source), Ok(local)) = (
+                u32::try_from(code),
+                u32::try_from(source),
+                u32::try_from(local),
+            ) else {
+                continue;
+            };
+            if (code == FROM_SKETCH_ENTITY || code == FROM_SKETCH_ENTITY_3INT) && source == producer
+            {
+                sides.insert(generators.get(&(source, local))?);
+            }
+        }
+    }
+    let side_curves = curves
+        .iter()
+        .filter(|(entity, _)| sides.contains(**entity))
+        .map(|(&entity, &curve)| (entity, curve))
+        .collect::<HashMap<_, _>>();
+    if side_curves.is_empty() || side_curves.len() != sides.len() {
+        return None;
+    }
+    // A region that cut or added no material makes no side face, as a
+    // region that the extrusion does not take does. Only a region left out
+    // that shares a curve with a side curve shows that the extrusion did not
+    // take it.
+    let shown = profile_check::region_curves(sketch, curves)?
+        .iter()
+        .any(|region| {
+            region.iter().any(|entity| sides.contains(entity))
+                && !region.iter().all(|entity| sides.contains(entity))
+        });
+    if !shown {
+        return None;
+    }
+    let arrangement = profile_check::arrange(sketch, &side_curves, |_| true).ok()?;
+    let chains = profile_check::whole_chains(&arrangement, &side_curves)?;
+    Some(
+        chains
+            .into_iter()
+            .map(|chain| chain.into_iter().cloned().collect())
+            .collect(),
+    )
 }
 
 /// The loops of sketch curves that the caps of the extrusion `producer` bound

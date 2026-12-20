@@ -72,7 +72,7 @@ fn work_plane_refuses_nonzero_axis_states_and_direction_controls() {
             0 => candidate.fields.z_flip.value = 1,
             1 => candidate.fields.axis_flipped.as_mut().unwrap().value = 1,
             2 => candidate.fields.use_u_direction.as_mut().unwrap().value = 2,
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         let mut scope = scope(&placement);
         let losses = super::bind(std::slice::from_mut(&mut scope), &[candidate]);
@@ -101,7 +101,7 @@ fn work_plane_modern_frames_refuse_unchecked_periodic_and_direction_modes_with_l
                 1 => candidate.fields.use_u_direction.as_mut().unwrap().value = 2,
                 2 => candidate.fields.z_flip.value = 1,
                 3 => candidate.fields.axis_flipped.as_mut().unwrap().value = 1,
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
             let mut scope = crate::test_support::work_plane::scope(&candidate);
             let losses = super::bind(std::slice::from_mut(&mut scope), &[candidate]);

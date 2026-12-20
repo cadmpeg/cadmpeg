@@ -828,7 +828,7 @@ fn spine_contact_pcurve_inverts_linear_and_rational_support_parameters() {
 
         let mut rational_folded = folded.clone();
         let PcurveGeometry::Nurbs { nurbs } = &mut rational_folded else {
-            unreachable!("folded test pcurve is NURBS");
+            panic!("folded test pcurve is NURBS");
         };
         *nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
             nurbs.degree(),
@@ -944,7 +944,7 @@ fn blend_contact_matches_separate_analytic_offset_carriers() {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
         &mut ir.geometry.surfaces[1].geometry
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let origin = cylinder_surface.origin();
     let axis = cylinder_surface.frame().axis().as_raw();
@@ -988,7 +988,7 @@ fn blend_contact_matches_separate_analytic_offset_carriers() {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) =
         &mut ir.geometry.surfaces[3].geometry
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let origin = plane_surface.origin();
     let normal = plane_surface.frame().axis().as_raw();
@@ -1104,7 +1104,7 @@ fn blend_contact_matches_concentric_blend_carriers() {
         .unwrap();
     outer_definition.edit_definition(|definition| {
         let ProceduralSurfaceDefinition::Blend(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut edited_supports = definition_payload.supports().clone();
         let supports = &mut edited_supports;

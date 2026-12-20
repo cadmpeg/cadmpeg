@@ -438,7 +438,7 @@ mod boundaries {
                 *curve = circle(22, 10.0);
                 let CurveGeometry::Solved(SolvedCurveGeometry::Circle(moved)) = &mut curve.geometry
                 else {
-                    unreachable!("fixture circle");
+                    panic!("fixture circle");
                 };
                 *moved = CircleCurve::try_new(
                     Point3::new(1.5, 2.0, 10.0),

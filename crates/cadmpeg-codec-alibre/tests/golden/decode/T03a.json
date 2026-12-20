@@ -2578,7 +2578,6 @@
               "alibre:brep:entity#139"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#140"
@@ -2592,7 +2591,6 @@
               "alibre:brep:entity#32"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#22"
@@ -2605,7 +2603,6 @@
               "alibre:brep:entity#30"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#31"
@@ -2618,7 +2615,6 @@
               "alibre:brep:entity#43"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#44"
@@ -2632,7 +2628,6 @@
               "alibre:brep:entity#65"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#58"
@@ -2646,7 +2641,6 @@
               "alibre:brep:entity#15"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#9"
@@ -2659,7 +2653,6 @@
               "alibre:brep:entity#72"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#73"
@@ -2672,7 +2665,6 @@
               "alibre:brep:entity#13"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#14"
@@ -2685,7 +2677,6 @@
               "alibre:brep:entity#89"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#90"
@@ -2699,7 +2690,6 @@
               "alibre:brep:entity#99"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#104"
@@ -3292,7 +3282,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -5878,6 +5868,7 @@
           "bom_properties": {},
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
+          "kind": "part",
           "occurrences": [],
           "storage": {
             "document": {},
@@ -6347,18 +6338,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.record-extensions-unprojected",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the extended entity base stores an integer in 125 record(s), and a body record stores one more in 1; the source states neither, and the decoder drops them",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -6424,7 +6403,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -7584,7 +7563,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4e7d9f50f9bd0406a3019bc79f1c925fe6b35524a322d53fd875aa6cf45c114a",
+    "content_digest": "fce5242a6624e12c4acb79c6ab728fcf7fd82768036294bcbcb51ecebd1fb41d",
     "decode_digest": "18519a9995c05dd9bc455e03a7883193c27b67547c4547e38f8ae5642c57d879",
     "file_digests": {},
     "retained_records": {},

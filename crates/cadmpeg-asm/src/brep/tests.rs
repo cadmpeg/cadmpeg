@@ -287,7 +287,7 @@ fn constant_circular_plane_plane_blend_reduces_to_tangent_cylinder() {
         spine: Some(spine), ..
     } = &mut definition
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     spine
         .try_map_control_points(|index, point| {
@@ -358,7 +358,7 @@ fn constant_circular_plane_cylinder_blend_reduces_to_tangent_torus() {
     let nurbs::proc_surface::DecodedProceduralSurfaceDefinition::Blend { supports, .. } =
         &mut definition
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     supports[0] = Some(plane(
         Point3::new(0.0, 0.0, -1.0),

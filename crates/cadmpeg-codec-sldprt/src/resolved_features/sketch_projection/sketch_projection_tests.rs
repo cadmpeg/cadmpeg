@@ -604,7 +604,7 @@ fn a_line_end_at_an_ellipse_vertex_moves_to_the_ellipse_end() {
     super::join_line_ends_to_curves(&mut entities).unwrap();
     let ends = |index: usize| match entities[index].geometry.definition() {
         SketchGeometryDefinition::Line { start, end } => (start.get(), end.get()),
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     };
     let (_, end) = ends(1);
     assert!(end.u.abs() < 1e-12 && (end.v - 0.5).abs() < 1e-12);

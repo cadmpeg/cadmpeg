@@ -98,24 +98,44 @@ pub(in crate::design::decode) fn edge_recipe_prelude_length(
 
 /// Decode the alternate two-clause edge-recipe grammar owned by `SurfacePatch`.
 ///
-/// The six fields in each clause are delimiter-bounded by `-1`. The first and
-/// second fields name face references, the third and fifth fields name edge
-/// references, and the fourth and sixth fields are zero pairs. The final field
-/// is a counted sequence of the standard eight-word topology entries.
+/// After the seven-word prelude, each of the two clauses begins with its
+/// boundary-face reference count (`>= 1`), followed by that many single-word
+/// `-1`-delimited face-reference ordinal fields and four fixed `-1`-delimited
+/// fields (`[2, edge_ord_0]`, `[0, 0]`, `[edge_ord_1]`, `[0, 0]`). The final
+/// field is a counted sequence of the standard eight-word topology entries.
 pub(crate) fn surface_patch_recipe_structure(
     program: &[i32],
     reference_count: usize,
 ) -> Option<crate::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure> {
     let mut remaining = program.get(7..)?;
-    let (&root, tail) = remaining.split_first()?;
-    if root != 2 {
-        return None;
-    }
-    remaining = tail;
     let mut clauses = Vec::new();
     for _ in 0..2 {
+        let (&face_count_word, tail) = remaining.split_first()?;
+        let face_count = usize::try_from(face_count_word)
+            .ok()
+            .filter(|count| *count >= 1)?;
+        remaining = tail;
         let mut fields = Vec::new();
-        for _ in 0..6 {
+        let mut face_reference_ordinals = Vec::with_capacity(face_count);
+        let ordinal_word = |word: i32| {
+            let ordinal = usize::try_from(word).ok()?;
+            (ordinal < reference_count).then_some(u32::try_from(ordinal).ok()?)
+        };
+        for _ in 0..face_count {
+            let delimiter_at = remaining.iter().position(|word| *word == -1)?;
+            if delimiter_at > 2 {
+                return None;
+            }
+            let field = remaining.get(..delimiter_at)?;
+            if field.len() != 1 || field[0] < 0 {
+                return None;
+            }
+            face_reference_ordinals.push(ordinal_word(field[0])?);
+            fields.push(field.to_vec());
+            remaining = remaining.get(delimiter_at + 1..)?;
+        }
+        let mut trailing_fields = Vec::with_capacity(4);
+        for _ in 0..4 {
             let delimiter_at = remaining.iter().position(|word| *word == -1)?;
             if delimiter_at > 2 {
                 return None;
@@ -125,9 +145,8 @@ pub(crate) fn surface_patch_recipe_structure(
             if field.is_empty() || field.iter().any(|word| *word < 0) {
                 return None;
             }
-            let tail = remaining.get(delimiter_at + 1..)?;
-            remaining = tail;
-            fields.push(field);
+            remaining = remaining.get(delimiter_at + 1..)?;
+            trailing_fields.push(field);
         }
         let (&payload_entry_count, tail) = remaining.split_first()?;
         let Ok(payload_entry_count) = u32::try_from(payload_entry_count) else {
@@ -148,12 +167,10 @@ pub(crate) fn surface_patch_recipe_structure(
             return None;
         }
         remaining = tail;
-        let [first, second, third, fourth, fifth, sixth] = fields.as_slice() else {
+        let [third, fourth, fifth, sixth] = trailing_fields.as_slice() else {
             return None;
         };
-        if !(first.len() == 1 || first.len() == 2 && first[0] == 2)
-            || second.len() != 1
-            || third.len() != 2
+        if third.len() != 2
             || third[0] != 2
             || fourth.as_slice() != [0, 0]
             || fifth.len() != 1
@@ -161,13 +178,8 @@ pub(crate) fn surface_patch_recipe_structure(
         {
             return None;
         }
-        let ordinal = |field: &[i32], position: usize| {
-            let ordinal = usize::try_from(*field.get(position)?).ok()?;
-            (ordinal < reference_count).then_some(u32::try_from(ordinal).ok()?)
-        };
-        let face_reference_ordinals =
-            (|| Some([ordinal(first, first.len() - 1)?, ordinal(second, 0)?]))()?;
-        let edge_reference_ordinals = (|| Some([ordinal(third, 1)?, ordinal(fifth, 0)?]))()?;
+        let edge_reference_ordinals = [ordinal_word(third[1])?, ordinal_word(fifth[0])?];
+        fields.extend(trailing_fields);
         clauses.push(
             crate::records::topology::edge_recipe::DesignSurfacePatchRecipeClause {
                 fields,

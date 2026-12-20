@@ -73,9 +73,10 @@ fn a_parametric_face_target_is_a_native_face_termination() {
         let Extent::One(side) = extent else {
             panic!("one-sided extrusion");
         };
-        let Termination::ToFace { native } = &side.termination else {
+        let Termination::ToFace { native, source } = &side.termination else {
             panic!("native face termination")
         };
+        assert_eq!(*source, crate::feature::operation::FaceSelection::Surface);
         assert_eq!(*native, parametric_surface(21, form).id());
         let definition = &feature;
         assert_eq!(
@@ -134,51 +135,59 @@ fn the_extension_control_depends_on_the_segment_major_version() {
 }
 
 #[test]
-fn a_target_face_projection_pushes_one_note_per_feature() {
-    for (extra, wording) in [
-        (
-            vec![
-                test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-                parametric_surface(21, 73),
-            ],
-            "Extrusion target retains its parametric surface record as a native face selection; the stored parameters do not identify the body face.",
-        ),
-        (
-            vec![
-                test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-                plane_surface(21),
-            ],
-            "Extrusion target retains its stored planar face geometry; its body-face identity remains unresolved.",
-        ),
-    ] {
-        configured_extent_extrusion(
-            7,
-            false,
-            &[(13, 20), (18, 21)],
-            extra,
-            |_| {},
-            |source, label, index, projected| {
-                assert!(projected.is_some());
-                let arena = DecodeArena::new();
-                let (ctx, _) =
-                    DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-                        .expect("projection context");
-                let mut losses = Vec::new();
-                assert!(
-                    crate::feature::extrusion::project(&ctx, source, label, index, &mut losses)
-                        .is_some()
-                );
-                let notes = losses
-                    .iter()
-                    .filter(|note| {
-                        note.code.local_code() == "feature.extrusion-target-face-native"
-                    })
-                    .collect::<Vec<_>>();
-                assert_eq!(notes.len(), 1);
-                assert_eq!(notes[0].message, wording);
-            },
-        );
-    }
+fn a_parametric_target_face_projection_pushes_one_note() {
+    configured_extent_extrusion(
+        7,
+        false,
+        &[(13, 20), (18, 21)],
+        vec![
+            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
+            parametric_surface(21, 73),
+        ],
+        |_| {},
+        |source, label, index, projected| {
+            assert!(projected.is_some());
+            let arena = DecodeArena::new();
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+                .expect("projection context");
+            let mut losses = Vec::new();
+            assert!(
+                crate::feature::extrusion::project(&ctx, source, label, index, &mut losses)
+                    .is_some()
+            );
+            let notes = losses
+                .iter()
+                .filter(|note| note.code.local_code() == "feature.extrusion-target-face-native")
+                .collect::<Vec<_>>();
+            assert_eq!(notes.len(), 1);
+            assert_eq!(
+                notes[0].message,
+                "Extrusion target retains its parametric surface record as a native face selection; the stored parameters do not identify the body face."
+            );
+        },
+    );
+}
+
+#[test]
+fn a_form_25_target_plane_states_the_extent() {
+    let feature = extent_extrusion(
+        7,
+        false,
+        &[(13, 20), (18, 21)],
+        vec![
+            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
+            plane_surface(21),
+        ],
+    )
+    .expect("form-25 extent");
+    let (extent, _) = extrude_definition(&feature);
+    let Extent::One(side) = extent else {
+        panic!("one-sided extent")
+    };
+    assert!(matches!(
+        &side.termination,
+        Termination::ToPlane(target) if target.source == PlaneSource::FaceSurface
+    ));
 }
 
 #[test]
@@ -281,7 +290,7 @@ fn from_plane_to_parametric_face_retains_both_targets() {
                 panic!("one-sided extent")
             };
             assert!(
-                matches!(&side.termination, Termination::ToFace { native } if *native == target.id())
+                matches!(&side.termination, Termination::ToFace { native, source } if *native == target.id() && *source == crate::feature::operation::FaceSelection::Surface)
             );
         }
     }

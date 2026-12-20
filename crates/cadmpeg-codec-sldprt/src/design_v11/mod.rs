@@ -436,6 +436,22 @@ pub(crate) fn project(
     let body_thicknesses =
         crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes);
     let overridden = sheet_metal::overridden_templates(histories, &templates, &body_thicknesses);
+    let restated = sheet_metal::restatements(histories, |record| {
+        let Some(owner) = timeline.features_by_record.get(record) else {
+            return Vec::new();
+        };
+        entries
+            .names_of(owner)
+            .into_iter()
+            .map(|name| {
+                let value = entries
+                    .owned(owner, name)
+                    .and_then(|parameter| entries.held(parameter))
+                    .and_then(|held| held.1);
+                (name.to_owned(), value)
+            })
+            .collect()
+    });
     let mut configured = Vec::new();
     for (configuration, lane) in
         configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes)
@@ -545,6 +561,7 @@ pub(crate) fn project(
             rules: &sheet_metal_rules,
             conversions: &conversions,
             overridden: &overridden,
+            restated: &restated,
         },
     };
     let state = |timeline: &mut tree::Timeline| {
@@ -815,6 +832,7 @@ pub(crate) fn project(
             let caps = states::between::Caps {
                 sketches: &sketches.records,
                 entities: &sketches.entities,
+                generators: names.generators(),
                 producers: timeline
                     .features
                     .iter()

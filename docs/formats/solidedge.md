@@ -292,6 +292,8 @@ items in order. A feature is an object of class `CLSID_JMPart` or
 
 ### 4.2 Feature kind
 
+A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6.6. Unread operands mark the feature unstated. See DR-1017.
+
 The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
 Bit `0x10` set states that the feature is suppressed.
 
@@ -354,10 +356,11 @@ name of a folder is the name of the record that carries the identifier of its
 
 A profile is a group of cluster-0 objects with consecutive identifiers: a
 `CLSID_JProfileSet` object `S`, the `CLSID_JProfile` object `S` + 1, and
-the `CLSID_JProfile2d` object `S` + 2. A profile is stored only when a
-feature consumes it. All lengths are metres and all angles are radians.
+the `CLSID_JProfile2d` object `S` + 2. A profile can be consumed by a feature or listed directly in the navigator. All lengths are metres and all angles are radians.
 In some documents the `CLSID_JProfile2d` object has another identifier; the
 identifier at offset 127 of the `CLSID_JProfile` object names it.
+
+A navigator entry of class `CLSID_JProfile` names the profile directly. The decoder reads it as a standalone sketch with `sketch.standalone-assumed`. The profile owns the sketch once. A feature that uses the profile names this sketch and does not state a second one. A member list of another class leaves the operation unresolved. A curve member that does not read charges `sketch.unread`, and the sketch states its other curves. The stored frame supplies placement. `sketch.relations-unread` counts the constraints, dimensions and other members that are not transferred. Trailing profile fields are not read.
 
 A `CLSID_JProfile` object stores the sketch frame:
 
@@ -377,6 +380,15 @@ offset 8 is the member count `n`, and `n` `u32` member identifiers follow
 it.
 A member identifier `0xFFFFFFFF` names no object; the profile of a revolved
 protrusion lists one.
+The identifier `0xFFFFFFFD` is read as an empty entry too, because its
+cluster bits name no cluster of the document. The decoder charges
+`sketch.empty-member-assumed`.
+An identifier with the same cluster number as the first held item, that the
+cluster does not hold, and whose serial is in the free list of the space map
+(§3.1) names an object that the document deleted. The
+decoder reads it as a member that no longer exists and charges
+`sketch.deleted-member-assumed`. Any other identifier that the cluster does
+not hold is an unread curve with `sketch.unread`.
 
 ### 5.2 Profile curves
 
@@ -393,6 +405,19 @@ offsets 10, 18 and 26 are the centre x, y and the radius. The `f64` at
 offsets 35 and 43 are the start and end angles, measured from the local x
 axis towards the local y axis. The arc runs from the start angle to the end
 angle in that sense.
+
+A member of class `CLSID_JBspCurve2d` is a spline curve.
+The `u32` at object offset 18 is the pole count `n`.
+The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame.
+One byte follows the last pole. Then come a `u32` count `m` of distinct
+knots, `m` `u32` multiplicities, and `m` `f64` knot values in increasing
+order. The first multiplicity is the order of the curve, and the
+multiplicities sum to `n` plus the order. A curve that does not meet this
+is unread with `sketch.unread`; the sketch states its other curves.
+If a curve member does not read, the owning feature has unstated members.
+Unread constraints do not set this field.
+No weight field is known. Each readable spline is read as polynomial with
+`sketch.polynomial-assumed`.
 
 A member of class `CLSID_JKeyPoint2d` joins two curves and stores no
 coordinate. Members of other classes are constraints, dimensions and other
@@ -705,6 +730,27 @@ axis +Y give -1440 degrees from the start and +1440 degrees from the end. The he
 advance along the axis. For constant pitch it equals pitch times revolution count. The
 file stores all three values and does not state which two the user entered.
 The initial helix radius is the distance from the axis to the section.
+
+### 6.6 Part copy
+
+Let `p` be the offset after the counted function name, including its zero byte (§4.2). Each slot below is a little-endian `u32` object identifier at `p` plus the stated offset.
+
+| Offset from `p` | Referenced class | Reading |
+| ---: | --- | --- |
+| 68 | `CLSID_JMPartReference` | Source reference; required class gate |
+| 96 | `Double Value Object` | Assumed x scale |
+| 124 | `Double Value Object` | Assumed y scale |
+| 152 | `Double Value Object` | Assumed z scale |
+| 180 | `ReferencePlaneObject` | Optional plane |
+| 208 | `Double Value Object` | Native numeric option |
+| 264 | `ReferencePlaneObject` | Plane |
+| 516 | `CLSID_JMPartReference` | Second source reference |
+
+A `CLSID_JMPartReference` names a `CLSID_JSite` with the `u32` at object offset 28. The site's `JSite<N>/\x01Ole` stream uses the document-link reader of §9.3. A readable document path states an external product definition, and `Link.document` names that definition. Do not print this path in diagnostics.
+
+Read the double objects as in §6.1. Read the first three as x, y and z scale factors under `feature.part-copy-assumed`. Keep each readable factor as a native option. Equal positive factors also state `Link.scale`; unequal factors have no uniform scale. Keep the fourth double as `copy_double_4`, with no semantic assumption.
+
+If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, placement, associativity, mirror controls and separate result body are unread. Set `bodies` to `None` and mark the feature `unstated`. Never assign the final part body to this feature. Charge `feature.part-copy-unread` for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
 
 ## 7. Holes, rounds, chamfers and thin walls
 
@@ -2224,6 +2270,53 @@ the first following sentinel as the assumed count boundary and charges
 When display segments are unread and the base curve record is readable,
 the decoder retains that geometry and record boundary. This fallback charges
 `drawing.curve-segments-unread`.
+
+### 14.7 Drawing annotation text
+
+Offsets in this section are object offsets.
+
+A `CLSID_JTextBox` object is a text box.
+Two `f64` at object offsets 8 and 16 are the x and y of the text box
+in the frame of its sheet, in metres.
+The `u32` at offset 24 is the count of UTF-16LE code units
+of the text, which starts at offset 28 with no terminal NUL. Let `E` be the
+end of the text. The `f64` at `E + 5` and `E + 13` are the width and the
+height of the box in metres.
+
+A `CLSID_JBalloon` object is a balloon.
+The `u16` at offset 65 is its count of UTF-16LE code units
+in the form that has one; the text starts at offset 67, and the count
+includes a terminal NUL. No field that names this form is known. The decoder
+applies offsets 65 and 67 to every balloon and reads a text only when the
+counted units end at a NUL and hold no other NUL. It charges
+`drawing.annotation-assumed` for the form. A balloon whose units do not end
+in this way is not stated, and `drawing.balloon-unread` counts it.
+
+A working sheet names its text boxes and balloons in its reference sequence
+(section 14.2). The decoder states each of them as a note or a balloon on that
+sheet, with the position of a text box. `drawing.annotation-assumed` marks the
+reading of the text and the position. The rotation, text height and leader are
+not read, nor is the position of a balloon.
+
+Text boxes and balloons that reach no working sheet are not stated.
+`drawing.note-unread` and `drawing.balloon-unread` count them, and also report
+a text that does not read.
+
+A background wrapper stores its sheet reference at object offset 8.
+A working sheet can name a `CLSID_JBackgroundSheetWrapper` in its initial
+reference sequence. Its target must be a `JSheet Object`. The decoder adds
+the target sheet's annotation references to those of the working sheet.
+The wrapper prefix supplies no numeric transform. The decoder assumes that
+the background preserves the working sheet frame and charges
+`drawing.annotation-assumed`. An annotation of a background sheet is stated
+once on each working sheet that shows the background. An annotation that more
+than one working sheet lists directly stays counted and is not placed. A layer
+membership list states no sheet ownership.
+
+Property text remains unread as a displayed string. A property expression
+must not be substituted for its evaluated display value. Balloon positions
+and leader endpoints remain unresolved; a pair of finite numbers alone does
+not establish a sheet point.
 
 
 ## 15. Sheet metal

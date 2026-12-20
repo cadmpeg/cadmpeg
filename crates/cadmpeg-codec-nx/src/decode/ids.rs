@@ -8,7 +8,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::{identity_component, identity_key};
 
 /// The format component every NX identity carries.
-const NX: FormatId = FormatId::new(crate::dialect::registry_ids::FORMAT);
+const NX: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
 
 /// The `<format>:<scope>` half of every identity the NX decoder mints.
 #[derive(Debug, Clone, PartialEq, Eq)]

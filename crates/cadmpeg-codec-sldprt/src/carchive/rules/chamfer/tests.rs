@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::test_support::carchive::{flange_display, with_display_reader};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -299,4 +300,57 @@ fn a_zero_run_that_ends_at_no_edge_is_no_lead() {
         read_lead(&[0; 54], HashMap::new()),
         (None, Vec::new(), Vec::new())
     );
+}
+
+#[test]
+fn a_chamfer_end_block_can_end_ten_zero_bytes_before_the_next_object() {
+    let bytes = chamfer_end(66, 1, &zeros_then(10, NEXT));
+    assert_eq!(read_end(&bytes), Ok((1, bytes.len() - NEXT.len())));
+}
+
+#[test]
+fn the_head_of_a_chamfer_end_block_can_stand_before_display_objects() {
+    let mut bytes = vec![0; CHAMFER_END_ZEROS];
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(&FILLET_END[..CHAMFER_END_HEAD]);
+    bytes.extend(flange_display());
+    let read = with_display_reader(&bytes, |r| end(r).map(|word| (word, r.p)));
+    assert_eq!(read, Ok((1, bytes.len())));
+}
+
+#[test]
+fn a_display_group_is_a_u32_of_one_or_two_four_zero_bytes_and_a_display_object() {
+    let group = |word: u32, zeros: [u8; 4]| {
+        let bytes = [&word.to_le_bytes()[..], &zeros, &flange_display()].concat();
+        with_display_reader(&bytes, |r| display_group(r))
+    };
+    assert_eq!(group(1, [0; 4]), Ok(true));
+    assert_eq!(group(2, [0; 4]), Ok(true));
+    assert_eq!(group(3, [0; 4]), Ok(false));
+    assert_eq!(group(0, [0; 4]), Ok(false));
+    assert_eq!(group(2, [0, 0, 1, 0]), Ok(false));
+}
+
+/// The declaration of a `moCompLoop_c` object.
+const LOOP: &[u8] = b"\xff\xff\x01\x00\x0c\x00moCompLoop_c";
+
+#[test]
+fn a_word_lead_of_one_to_four_and_four_zero_bytes_stands_before_an_edge_face_or_loop() {
+    for word in 1..=4_u32 {
+        for next in [EDGE, LOOP] {
+            let bytes = [&word.to_le_bytes()[..], &[0; 4], next].concat();
+            assert_eq!(
+                read_lead(&bytes, HashMap::new()),
+                (Some(8), Vec::new(), Vec::new()),
+                "{word}"
+            );
+        }
+    }
+    for bytes in [
+        [&5_u32.to_le_bytes()[..], &[0; 4], LOOP].concat(),
+        [&2_u32.to_le_bytes()[..], &[0, 0, 0, 1], LOOP].concat(),
+        [&2_u32.to_le_bytes()[..], &[0; 4], NEXT].concat(),
+    ] {
+        assert_eq!(read_lead(&bytes, HashMap::new()).0, None);
+    }
 }

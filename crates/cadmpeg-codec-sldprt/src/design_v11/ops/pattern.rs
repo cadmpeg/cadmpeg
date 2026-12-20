@@ -234,15 +234,8 @@ impl Reader<'_> {
                 picks::text(source, None)
             });
             picks::named(seeds)
-        } else if let Some(seed) = one(&operands.seeds) {
-            if let Some(sources) = self.record.properties.get("Seeds") {
-                let selected = sources.trim().parse::<u32>().ok();
-                if !matches!((selected, seed.source_value()), (Some(stated), Some(selected)) if stated == selected)
-                {
-                    self.configuration_conflict();
-                }
-            }
-            picks::named(std::iter::once(result(seed)))
+        } else if !operands.seeds.is_empty() {
+            picks::named(operands.seeds.iter().map(|seed| result(seed)))
         } else if let Some((faces, partly)) = self.copy_face_seeds() {
             self.out.face_named_seeds.push(self.feature.id.clone());
             if partly {
@@ -439,6 +432,9 @@ impl Reader<'_> {
             construction.resolved = axis;
             construction
         } else {
+            if axis.is_none() {
+                self.unread("the axis of a circular pattern");
+            }
             self.placed("the axis reference of a circular pattern", axis)
         };
         let axis = match segment {
@@ -469,6 +465,16 @@ impl Reader<'_> {
                 self.unread("the angle of a circular pattern");
             }
             Spacing::Pitch { count, pitch }
+        } else if turn.is_some_and(|turn| turn.get() > 0.0)
+            && self
+                .value(count, &ValueKind::Integer, self::count)
+                .and_then(|value| value.0)
+                == Some(2)
+        {
+            Spacing::Pitch {
+                count: self.count(count),
+                pitch: angle.and_then(|name| self.named_size(name, &ANGLE, Angle::new)),
+            }
         } else {
             let count = self
                 .named_size(count, &ValueKind::Integer, |value| {
@@ -491,6 +497,7 @@ impl Reader<'_> {
                     option,
                 ))
             }));
+            self.unread("the spacing interpretation of a circular pattern");
             Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
         };
         PatternLayout::Circular(CircularLayout {

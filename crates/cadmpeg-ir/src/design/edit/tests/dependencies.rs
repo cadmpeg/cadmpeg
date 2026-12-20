@@ -170,7 +170,7 @@ fn a_state_read_and_an_explicit_pick_of_the_same_feature_have_distinct_edges() {
     });
     let mut record = bound(3, 1);
     let FeatureOperation::Native { native_options, .. } = &mut record.definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     native_options.insert(
         crate::codec_name!("test:inputs"),

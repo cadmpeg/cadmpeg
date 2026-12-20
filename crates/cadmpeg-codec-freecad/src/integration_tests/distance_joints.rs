@@ -99,6 +99,7 @@ fn connector(connector: &JointConnector) -> (&'static str, Option<String>, Optio
         JointConnector::Frame(construction) => ("frame", &construction.inputs),
         JointConnector::Plane(construction) => ("plane", &construction.inputs),
         JointConnector::Axis(construction) => ("axis", &construction.inputs),
+        JointConnector::Direction(construction) => ("direction", &construction.inputs),
         JointConnector::Point(construction) => ("point", &construction.inputs),
         JointConnector::Entity(selection) => panic!("{selection:?}"),
     };

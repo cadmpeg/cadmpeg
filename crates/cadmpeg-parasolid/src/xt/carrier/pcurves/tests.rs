@@ -695,7 +695,6 @@ fn exact_boundary_pair_matches_serial_refusal_when_geometry_budget_exhausts() {
 
     let mut ir = CadIr::empty();
     let curve_id = CurveId::mint("nx:s0:curve#0").unwrap();
-    let proc_id = ProceduralCurveId::mint("nx:s0:intersection#0").unwrap();
     let cyl_a = SurfaceId::mint("nx:s0:surface#0").unwrap();
     let cyl_b = SurfaceId::mint("nx:s0:surface#1").unwrap();
     ir.geometry.curves.push(Curve {
@@ -729,7 +728,8 @@ fn exact_boundary_pair_matches_serial_refusal_when_geometry_budget_exhausts() {
     }
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     let task = super::ExactBoundary {
-        id: &proc_id,
+        procedural_index: 0,
+        edge_index: 0,
         owner: &curve_id,
         supports: [&cyl_a, &cyl_b],
         endpoints: [Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],

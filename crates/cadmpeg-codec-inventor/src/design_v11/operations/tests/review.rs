@@ -28,6 +28,63 @@ fn opaque_collections_keep_unread_members_and_group_identity() {
 }
 
 #[test]
+fn one_sided_profile_plane_distance_states_the_negated_draft() {
+    for stored in [-0.2, 0.2] {
+        let mut recorded = extrude_record();
+        let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+            panic!("extrude")
+        };
+        **extent = operation::Extent::One(operation::Side {
+            termination: operation::Termination::Blind(
+                cadmpeg_ir::scalar::NonZeroLength::new(8.0).expect("length"),
+            ),
+            draft: Some(cadmpeg_ir::scalar::SlopeAngle::new(stored).expect("draft")),
+        });
+        let FeatureOperation::Extrude(value) = admit(&recorded) else {
+            panic!("extrude")
+        };
+        let draft = value.draft.expect("draft");
+        let cadmpeg_ir::design::dimension::Dimension::Literal(angle) = draft.end.expect("end")
+        else {
+            panic!("literal end draft")
+        };
+        assert_eq!(angle.get(), -stored);
+        assert!(draft.start.is_none());
+        assert_eq!(
+            draft.neutral,
+            Some(cadmpeg_ir::design::ops::swept::DraftNeutral::Origin)
+        );
+        assert!(draft.holes.is_none());
+    }
+}
+
+#[test]
+fn sheet_distance_extrude_keeps_a_draft_native() {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, solid, .. } = &mut recorded else {
+        panic!("extrude")
+    };
+    *solid = false;
+    **extent = operation::Extent::One(operation::Side {
+        termination: operation::Termination::Blind(
+            cadmpeg_ir::scalar::NonZeroLength::new(8.0).expect("length"),
+        ),
+        draft: Some(cadmpeg_ir::scalar::SlopeAngle::new(-0.2).expect("draft")),
+    });
+    let mut ir = part(&extrude_record());
+    let losses = project_noted(&mut ir, recorded);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureDesignOperationNative.kind()
+    );
+    let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
+        panic!("extrude");
+    };
+    assert!(value.draft.is_none());
+}
+
+#[test]
 fn extrusion_draft_keeps_unread_sign_and_neutral_plane_native() {
     for angle in [-0.2, 0.2] {
         let mut recorded = extrude_record();

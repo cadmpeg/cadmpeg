@@ -314,7 +314,7 @@ fn native_patch_edits_analytic_carriers_beside_untyped_surfaces() {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) =
             &mut plane.geometry
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let origin = plane_surface.origin();
         let normal = plane_surface.frame().axis().as_raw();
@@ -337,7 +337,7 @@ fn native_patch_edits_analytic_carriers_beside_untyped_surfaces() {
             .unwrap();
         let CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) = &mut line.geometry
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let direction = line_curve.direction();
         let mut origin = line_curve.origin().get();

@@ -344,7 +344,7 @@ macro_rules! define_model_index {
             }
 
             pub(crate) fn warm_geometry_with_workers(&self, workers: usize) {
-                const TASKS: usize = 11;
+                const TASKS: usize = 12;
                 if workers <= 1 {
                     return;
                 }
@@ -408,6 +408,9 @@ macro_rules! define_model_index {
                         }
                         10 => {
                             self.child_lists();
+                        }
+                        11 => {
+                            self.identity_universe();
                         }
                         _ => {}
                     }

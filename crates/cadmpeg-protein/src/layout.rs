@@ -10,7 +10,7 @@
 pub(crate) mod instance_stream_header {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 16;
-    /// Offset of `declared_size` (`u32`, little-endian). Spec §2.
+    /// Offset of `declared_size` (`u16`, little-endian). Spec §2.
     pub(crate) const DECLARED_SIZE: usize = 0;
 }
 
