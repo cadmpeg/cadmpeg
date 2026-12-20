@@ -70,6 +70,8 @@ pub(crate) fn operation(class: &str) -> Operation {
         "GSMOffset" => Operation::OffsetSurface,
         "Thickness" => Operation::Thickness,
         "Hole" | "CATSm_Hole3D" => Operation::Hole,
+        // Principal planes of a catalog that opens with `catalogManager`.
+        "xy-plane" | "yz-plane" | "zx-plane" => Operation::Plane,
         "Thread" => Operation::Thread,
         "RectPattern" | "CircPattern" | "UserPattern" | "Mirror" => Operation::Pattern,
         "UdfFeature" => Operation::Template,

@@ -95,6 +95,26 @@ pub(super) struct Unstated {
     pub(super) reason: String,
 }
 
+/// The part root of a catalog that stores the part name in place of
+/// `MechanicalPart`: one member list, one main body, and one plane list.
+fn part_root_fields(container: &CatiaFeatureContainer) -> bool {
+    if container.unsegmented_payload_offset.is_some() {
+        return false;
+    }
+    let mut lists = 0usize;
+    let mut tools = 0usize;
+    let mut planes = 0usize;
+    for segment in &container.segments {
+        match (segment.name.as_str(), &segment.value) {
+            ("_FtrList", CatiaSegmentValue::List(_)) => lists += 1,
+            ("MainTool", CatiaSegmentValue::Token(_)) => tools += 1,
+            ("_ReferencePlanes", CatiaSegmentValue::List(_)) => planes += 1,
+            _ => {}
+        }
+    }
+    lists == 1 && tools == 1 && planes == 1
+}
+
 const ORDERED_BODY_CLASS: &str = "MechanicalTool";
 const MAIN_BODY_CLASS: &str = "HybridBody";
 const SET_CLASSES: [&str; 3] = [ORDERED_BODY_CLASS, MAIN_BODY_CLASS, "GSMTool"];
@@ -114,10 +134,24 @@ pub(super) fn read<'a>(
     if in_scope.is_empty() {
         return Ok(None);
     }
-    let mut roots = in_scope
+    let named = in_scope
         .iter()
-        .filter(|container| container.class.name == "MechanicalPart");
-    let (Some(root), None) = (roots.next().copied(), roots.next()) else {
+        .filter(|container| container.class.name == "MechanicalPart")
+        .copied()
+        .collect::<Vec<_>>();
+    let root = if let [root] = named.as_slice() {
+        *root
+    } else if named.is_empty() {
+        let shaped = in_scope
+            .iter()
+            .filter(|container| part_root_fields(container))
+            .copied()
+            .collect::<Vec<_>>();
+        let [root] = shaped.as_slice() else {
+            return Err("the modelling graphs store no part root or several");
+        };
+        *root
+    } else {
         return Err("the modelling graphs store no part root or several");
     };
     let graph_offset = native

@@ -1809,6 +1809,8 @@ entry   := <inclusive_len:u8> <utf8[inclusive_len-1]>
 
 `total_len` includes the marker and length field. The entries consume the frame exactly. A `7C02` candidate contained by another complete catalog extent is entry data, not an independent catalog. The catalog names source classes and fields available to the serialized object schema; a name does not declare an object instance.
 
+A source-schema catalog opens with `CATCatalogManager`, `catalogManager`, `catalogLinks`, and an empty entry, or with `catalogManager`, `catalogLinks`, and an empty entry. Both openings use this entry grammar. The shorter opening does not store `CATCatalogManager`, and it does not shift the ordinals of the entries that follow. A frame whose first entry is neither opening is not a source-schema catalog.
+
 ### 7.3 `7C08` object graph
 
 An object graph is preceded by a contiguous entity-table run containing one `7C05` record for each serialized `7C09` record. A nested `7C05` record is `7C 05 <total_len:u32le> <lead:00|01|02|07> <definition> <value> <record_suffix>`, where `definition := 7C 06 <definition_len:u32le> <definition_prefix> EA <entity_id:u32le> <definition_suffix>` and `value := 7C 07 <value_len:u32le> <value_payload>`. Lead `07` uses those same nested frames. Both nested lengths are total lengths measured from their markers. The definition frame ends at the value marker, and the value frame ends at or before the enclosing record end. An inline entity record is `7C 05 <total_len:u32le> 03 <inline_body>` and has no nested `7C06` or `7C07` frame; preserve the complete body including lead `03`, and do not assign definition, value, or suffix semantics to it. Within a nested definition prefix or an inline body, `32` begins a fixed-width five-byte atom, so an `EA` among its four value bytes is not an identity delimiter. The unique source-ordered path of `EA <entity_id:u32le>` candidates whose nonzero identities strictly increase across the complete run selects one identity per record; identities may be sparse. A nested definition that begins with the compact prefix of §7.3.2 and then `EA <entity_id:u32le>` for a nonzero identity uses that `EA` as its only identity delimiter. An `EA` later in that definition is not a delimiter. The prefix is recognized from its lead, flags, and two field tokens, without a catalog. Inline bodies keep the candidate scan. One `DE` byte separates the run from its paired `7C08` marker, and the run has the same record count as that graph. Pair `7C05` and `7C09` records by serialized position. Preserve the complete definition prefix, definition suffix, value payload, record suffix, or inline body according to the selected form.
@@ -2012,6 +2014,8 @@ A nested `7C05` record is in the compact record form when its complete definitio
 
 A tag byte is never `32`, so the first byte of each field gives its form.
 
+A definition prefix that is not this compact form names its class by its first token. A first byte `34` through `33 + n`, for a catalog of `n` entries, selects zero-based ordinal `byte − 34`. A first token `32 <ordinal:u32le>` whose ordinal is `1` through `n` selects one-based ordinal `ordinal`. Another value selects no class. The bytes after that token are not a second field. A compact prefix is recognized first: a lead `00`, `01`, `08`, or `10` is not this token.
+
 The class field names the record's class. The second field selects one entry of the same catalog:
 
 | Class | Entry the second field selects |
@@ -2061,6 +2065,8 @@ Preserve each segment's field tag or wide ordinal, payload offset, selected entr
 | `HybridBody` | the main body where the root's `MainTool` selects it; a body where its `_FtrList` lists a solid feature; otherwise a body, an ordered geometrical set, or a geometrical set |
 | `GSMTool` | an ordered geometrical set or a geometrical set |
 
+In a catalog that opens with `catalogManager` and stores no `MechanicalPart` entry, the part root is the one record whose complete segment walk has one `_FtrList` list, one `MainTool` entity, and one `_ReferencePlanes` list. Its class entry is the part's stored name.
+
 A solid feature is a record of class `Pad`, `Pocket`, `Shaft`, `Groove`, `Hole`, `Rib`, `Slot`, `Stiffener`, `EdgeFillet`, `TritangentFillet`, `Chamfer`, `Draft`, `Shell`, `Thickness`, `ThickSurface`, `CloseSurface`, `SewSurface`, `Add`, `Remove`, `Assemble`, `Intersect`, `Split`, `RemoveFace`, `Thread`, or `Mirror`. Only a body holds a solid feature.
 
 Each container's `_FtrList` segment lists its members in stored order. A member that is a container is a set nested in the set that lists it. A member list states containment and order.
@@ -2079,7 +2085,7 @@ The part root's other segments are its remaining fields:
 | `MainTool` | entity | the main body |
 | `_ReferencePlanes` | list | the principal planes |
 
-The root's other fields, such as `PartAlgoConfigs`, have the same segment form. The `_ReferencePlanes` list selects the same three `GSMPlane` records as the first three members of the root's `_FtrList`.
+The root's other fields, such as `PartAlgoConfigs`, have the same segment form. The `_ReferencePlanes` list selects the same three `GSMPlane` records as the first three members of the root's `_FtrList`. A catalog that opens with `catalogManager` names its principal-plane records `xy-plane`, `yz-plane`, and `zx-plane`. Each of those classes states a plane feature.
 
 A Boolean feature's `_FtrList` starts with the result record. The list can end after the result or carry a second member. When that member is a body, it is the Boolean's tool. `ToolList` lists the tool body independently of the result list. In the two-member form it can repeat the second member. The tool body stands outside the set member lists. A `Remove` can also store a record of class `Boolean` as the second member. A Boolean feature listed by a body targets that body.
 
@@ -2088,7 +2094,7 @@ The compact class of a member names its feature kind. Each class below has the o
 | Family | Classes |
 |---|---|
 | `Sketch` | `PRTSketch`, `Sketch` |
-| `Datum` | `Point`, `GSMPoint`, `GSMPointBetween`, `GSMPointCenter`, `GSMPointCoord`, `GSMPointOnCurve`, `GSMPointOnPlane`, `GSMPointOnSurface`, `GSMPlane`, `GSMPlane2Lines`, `GSMPlaneAngle`, `GSMPlaneBetween`, `GSMPlaneEquation`, `GSMPlaneNormal`, `GSMPlaneOffset`, `GSMPlaneOffsetPt`, `GSMPlaneTangent`, `AxisSystem` |
+| `Datum` | `Point`, `GSMPoint`, `GSMPointBetween`, `GSMPointCenter`, `GSMPointCoord`, `GSMPointOnCurve`, `GSMPointOnPlane`, `GSMPointOnSurface`, `GSMPlane`, `GSMPlane2Lines`, `GSMPlaneAngle`, `GSMPlaneBetween`, `GSMPlaneEquation`, `GSMPlaneNormal`, `GSMPlaneOffset`, `GSMPlaneOffsetPt`, `GSMPlaneTangent`, `xy-plane`, `yz-plane`, `zx-plane`, `AxisSystem` |
 | `Extrude` | `Pad`, `Pocket`, `GSMExtrude` |
 | `Revolve` | `Shaft`, `Groove` |
 | `Sweep` | `Rib`, `Slot` |
