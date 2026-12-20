@@ -149,7 +149,7 @@ fn an_edited_joint_is_named() {
     let cadmpeg_ir::design::feature::FeatureOperation::Joint(operation) =
         &mut joint.definition.operation
     else {
-        unreachable!("a joint feature");
+        panic!("a joint feature");
     };
     operation.alignment = match operation.alignment {
         None => Some(cadmpeg_ir::design::ops::shared::Alignment::Aligned),

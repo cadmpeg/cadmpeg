@@ -1512,7 +1512,7 @@ mod tests {
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
             "data": "AQID"
         }) else {
-            unreachable!("object fixture")
+            panic!("object fixture")
         };
         let raw_source = pinned_document_with_unknown(source_fields);
         assert!(document_local_sha256(

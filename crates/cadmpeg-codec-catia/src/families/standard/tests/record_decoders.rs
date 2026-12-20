@@ -1044,7 +1044,7 @@ fn standard_surface_roster_walks_freeform_and_analytic_records() {
         }
     ));
     let StandardSurfaceRecord::Freeform { bounds, .. } = &records[0] else {
-        unreachable!("freeform roster row")
+        panic!("freeform roster row")
     };
     assert_eq!(
         bounds.aabb_center.map(cadmpeg_ir::scalar::FiniteReal::get),

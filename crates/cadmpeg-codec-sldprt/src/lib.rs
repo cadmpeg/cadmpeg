@@ -496,7 +496,7 @@ impl Written {
 }
 
 impl CodecBackend for SldprtCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
@@ -568,7 +568,7 @@ impl EncoderBackend for SldprtCodec {
     const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
     const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));
+    const TARGET: Catalog = cadmpeg_ir::write_catalog!(dialect::TARGETS, Some(0));
 
     fn plan_resolved(
         &self,

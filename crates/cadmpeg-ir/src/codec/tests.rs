@@ -41,7 +41,7 @@ fn decoded(ir: CadIr) -> Decoded {
 fn decode_result(ir: CadIr) -> DecodeResult {
     DecodeResult::new(
         decoded(ir),
-        FormatId::new("test"),
+        crate::format_id!("test"),
         DecodeDepth::Design,
         &DecodePolicy::default(),
     )
@@ -86,7 +86,7 @@ fn reject_floor_kind() -> LossKind {
 }
 
 impl CodecBackend for RejectFloorCodec {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
 
     fn detect_impl(
         &self,
@@ -124,7 +124,7 @@ impl CodecBackend for RejectFloorCodec {
 struct GeometryOnlyCodec;
 
 impl CodecBackend for GeometryOnlyCodec {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
 
     fn detect_impl(
         &self,
@@ -200,7 +200,7 @@ struct ForeignIdentityCodec;
 struct CyclicModelCodec;
 
 impl CodecBackend for CyclicModelCodec {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
 
     fn detect_impl(
         &self,
@@ -230,7 +230,7 @@ impl CodecBackend for CyclicModelCodec {
 }
 
 impl CodecBackend for ForeignIdentityCodec {
-    const FORMAT: FormatId = FormatId::new("selected");
+    const FORMAT: FormatId = crate::format_id!("selected");
 
     fn detect_impl(
         &self,
@@ -273,7 +273,10 @@ impl CodecBackend for ForeignIdentityCodec {
 
 #[test]
 fn the_sealed_wrapper_reports_the_backend_format() {
-    assert_eq!(Codec::id(&ForeignIdentityCodec), FormatId::new("selected"));
+    assert_eq!(
+        Codec::id(&ForeignIdentityCodec),
+        crate::format_id!("selected")
+    );
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, root) =
         DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::default())
@@ -342,7 +345,7 @@ fn sealed_decode_keeps_a_cyclic_model_and_validation_reports_the_cycle() {
 struct DesignProjectionFailureCodec;
 
 impl CodecBackend for DesignProjectionFailureCodec {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
 
     fn detect_impl(
         &self,
@@ -617,7 +620,7 @@ fn a_decode_result_keeps_the_body_it_was_given() {
                 b"test source",
             )),
         },
-        FormatId::new("test"),
+        crate::format_id!("test"),
         DecodeDepth::Container,
         &DecodePolicy::default(),
     )
@@ -661,7 +664,7 @@ fn the_document_records_the_depth_the_backend_reported() {
         decoded.body.transfer = transfer;
         let result = DecodeResult::new(
             decoded,
-            FormatId::new("test"),
+            crate::format_id!("test"),
             transfer.depth(),
             &DecodePolicy::default(),
         )
@@ -696,7 +699,7 @@ fn the_wrapper_flags_each_requested_class_left_undelivered() {
         decoded.body.transfer = crate::report::decode::DecodeTransfer::at(delivered, true);
         let result = DecodeResult::new(
             decoded,
-            FormatId::new("test"),
+            crate::format_id!("test"),
             requested,
             &DecodePolicy::default(),
         )
@@ -734,7 +737,7 @@ fn a_class_the_source_holds_beyond_the_delivered_depth_is_charged_once() {
         decoded.body.source_holds(Design);
         let result = DecodeResult::new(
             decoded,
-            FormatId::new("test"),
+            crate::format_id!("test"),
             requested,
             &DecodePolicy::default(),
         )
@@ -777,7 +780,7 @@ fn the_wrapper_records_only_the_classes_a_request_names_when_the_rest_are_empty(
         );
         let result = DecodeResult::new(
             decoded,
-            FormatId::new("test"),
+            crate::format_id!("test"),
             requested,
             &DecodePolicy::default(),
         )
@@ -802,7 +805,7 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
         decoded.body.transfer = crate::report::decode::DecodeTransfer::at(depth, true);
         let result = DecodeResult::new(
             decoded,
-            FormatId::new("test"),
+            crate::format_id!("test"),
             depth,
             &DecodePolicy::default(),
         )
@@ -823,7 +826,7 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
         crate::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true);
     let result = DecodeResult::new(
         decoded,
-        FormatId::new("test"),
+        crate::format_id!("test"),
         DecodeDepth::Geometry,
         &DecodePolicy::default(),
     )
@@ -872,7 +875,7 @@ struct RepeatedIdentityCodec {
 }
 
 impl CodecBackend for RepeatedIdentityCodec {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
 
     fn detect_impl(
         &self,
@@ -1033,7 +1036,7 @@ impl PastTheBoundCodec {
 }
 
 impl CodecBackend for PastTheBoundCodec {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
 
     fn detect_impl(
         &self,
@@ -1197,7 +1200,7 @@ impl LargePastTheBoundCodec {
 }
 
 impl CodecBackend for LargePastTheBoundCodec {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
 
     fn detect_impl(
         &self,
@@ -1403,7 +1406,7 @@ fn given_up(ir: CadIr) -> (DecodeResult, Vec<LossNote>) {
         (&mut omitted, ContentDigest::Omit),
     ] {
         result
-            .record_content_digest(&ctx, FormatId::new("test"), digest)
+            .record_content_digest(&ctx, crate::format_id!("test"), digest)
             .expect("a record past the bound does not refuse the decode");
     }
     content_digest::assert_same_give_ups(&result, &omitted);
@@ -1692,7 +1695,7 @@ fn records_past_the_bound_in_one_walk_are_each_given_up_at_their_place() {
 struct GivenUpPointCodec;
 
 impl CodecBackend for GivenUpPointCodec {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
 
     fn detect_impl(
         &self,
@@ -1783,7 +1786,7 @@ fn the_sealed_wrapper_names_each_record_dropped_with_a_given_up_record_in_its_on
 pub(super) struct ChargesLabelCodec(pub(super) fn(&mut CadIr), pub(super) &'static str);
 
 impl CodecBackend for ChargesLabelCodec {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
 
     fn detect_impl(
         &self,

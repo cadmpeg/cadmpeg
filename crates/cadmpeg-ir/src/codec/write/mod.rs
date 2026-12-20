@@ -2095,7 +2095,7 @@ fn plan_cadir_core<'a>(
 }
 
 impl EncoderBackend for CadirEncoder {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     /// The document states its own depth, so a container-only dump is a
     /// faithful CADIR document.

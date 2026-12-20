@@ -1205,7 +1205,7 @@ fn step_writer_rejects_unknown_datum_reference_modifiers() {
         .find(|annotation| matches!(annotation.definition, PmiDefinition::DatumSystem { .. }))
         .expect("datum system");
     let PmiDefinition::DatumSystem { references } = &mut system.definition else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     references[0].modifiers.push(DatumModifier::Native(
         crate::pmi_words::native("unknown_modifier").expect("a name"),

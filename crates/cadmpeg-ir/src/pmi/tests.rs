@@ -391,7 +391,7 @@ fn composite_tolerance_requires_a_matching_parent_and_no_cycle() {
 
     let PmiDefinition::GeometricTolerance { tolerance, .. } = &mut ir.model.pmi[1].definition
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *tolerance = GeometricToleranceKind::Position;
     assert_eq!(pmi_findings(&ir), 1);
@@ -399,19 +399,19 @@ fn composite_tolerance_requires_a_matching_parent_and_no_cycle() {
     let lower_id = ir.model.pmi[1].id.clone();
     let PmiDefinition::GeometricTolerance { composite_of, .. } = &mut ir.model.pmi[0].definition
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *composite_of = Some(lower_id);
     let PmiDefinition::GeometricTolerance { tolerance, .. } = &mut ir.model.pmi[1].definition
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *tolerance = GeometricToleranceKind::Flatness;
     assert_eq!(pmi_findings(&ir), 2);
 
     let PmiDefinition::GeometricTolerance { composite_of, .. } = &mut ir.model.pmi[1].definition
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *composite_of = Some(PmiId::mint("test:model:pmi#missing").unwrap());
     assert_eq!(pmi_findings(&ir), 1);

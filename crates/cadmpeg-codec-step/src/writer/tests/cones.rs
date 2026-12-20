@@ -444,7 +444,7 @@ fn written_cone_round_trip(ir: &CadIr) -> (ExportReport, String, CadIr) {
 fn a_cone_past_a_right_angle_is_written_with_the_supplementary_semi_angle() {
     let ir = circular_cone_cube(2.0);
     let SurfaceGeometry::Solved(source) = ir.geometry.surfaces[0].geometry.clone() else {
-        unreachable!("the fixture surface is solved")
+        panic!("the fixture surface is solved")
     };
     let (report, text, decoded) = written_cone_round_trip(&ir);
 
@@ -471,7 +471,7 @@ fn a_cone_past_a_right_angle_is_written_with_the_supplementary_semi_angle() {
         })
         .expect("written cone surface");
     let SolvedSurfaceGeometry::Cone(written_cone) = written else {
-        unreachable!("matched a cone")
+        panic!("matched a cone")
     };
     assert!(
         (written_cone.half_angle().get() - (std::f64::consts::PI - 2.0)).abs()

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::products::ProductDefinitionKind;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::AlibreLossCode;
@@ -305,7 +306,38 @@ pub(crate) struct History {
     /// read, if one does not; the features from that position on may follow
     /// an operation the history does not hold.
     pub(crate) first_unread: Option<usize>,
+    /// The `subType` of the document profile: 1 for a part, 2 for an
+    /// assembly, and 4 for a sheet-metal part. `None` when the profile states
+    /// no `subType`, or states two that differ.
+    pub(crate) document_subtype: Option<i64>,
     pub(crate) losses: Vec<LossNote>,
+}
+
+impl History {
+    /// The kind of product that the document subtype names. A value outside
+    /// 1, 2, and 4 names none.
+    pub(crate) fn document_kind(&self) -> Option<ProductDefinitionKind> {
+        match self.document_subtype? {
+            1 | 4 => Some(ProductDefinitionKind::Part),
+            2 => Some(ProductDefinitionKind::Assembly),
+            _ => None,
+        }
+    }
+}
+
+/// The `subType` that the profiles of the stream state.
+pub(crate) fn document_subtype(part: &Part21) -> Option<i64> {
+    let mut found = part
+        .instances
+        .values()
+        .filter(|instance| instance.name == "PROFILE")
+        .filter_map(|profile| profile.arg(0).and_then(Value::refs))
+        .flatten()
+        .filter_map(|id| part.of(id, "INTEGERVALUEPAIR"))
+        .filter(|pair| pair.arg(0).and_then(Value::as_str) == Some("subType"))
+        .filter_map(|pair| pair.arg(1).and_then(Value::as_int));
+    let first = found.next()?;
+    found.all(|other| other == first).then_some(first)
 }
 
 fn solid_output_shape(operation: &Instance, part: &Part21) -> bool {
@@ -1202,6 +1234,7 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
         plane_at: BTreeMap::new(),
         axis_at: BTreeMap::new(),
         history: History {
+            document_subtype: document_subtype(part),
             length_unit: length_unit(part),
             ..History::default()
         },

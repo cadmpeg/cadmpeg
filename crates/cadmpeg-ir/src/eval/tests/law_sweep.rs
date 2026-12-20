@@ -371,14 +371,14 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
     *cache = Some(SolvedSurfaceGeometry::Nurbs(bilinear_surface()));
     ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::Sweep(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let (Some(mut native),) = (definition_payload
             .native()
             .as_deref()
             .map(|native| Box::new(native.to_raw())),)
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
 
         let form = native
@@ -423,14 +423,14 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
 
     ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::Sweep(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let (Some(mut native),) = (definition_payload
             .native()
             .as_deref()
             .map(|native| Box::new(native.to_raw())),)
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
 
         let form = native
@@ -446,7 +446,7 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
                 value: cadmpeg_core::nonblank_literal!("unsupported-law"),
             };
         } else {
-            unreachable!()
+            panic!("unexpected branch")
         }
         *definition_payload = crate::geometry::surface_payloads::SweepSurfacePayload::try_new(
             definition_payload.profile().clone(),
