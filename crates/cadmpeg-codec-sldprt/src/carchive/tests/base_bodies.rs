@@ -127,6 +127,34 @@ fn base_body_head_list_values_survive_the_walk() {
     assert_eq!(body.properties["BaseBodyHead_M_1"], "19");
 }
 
+/// A base body whose head is followed by `zeros` zero bytes and the trailer, with no mark record.
+fn unmarked_base_body_stream(zeros: usize) -> Vec<u8> {
+    let class = "moBaseBody_c";
+    let mut rest = vec![0xff, 0xff, 0x01, 0x00];
+    rest.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
+    rest.extend_from_slice(class.as_bytes());
+    rest.extend(feature_head("Base"));
+    rest.extend(base_body_head_bytes(&[]));
+    rest.extend(vec![0; zeros]);
+    rest.extend(cstring(""));
+    rest.extend_from_slice(&1_u32.to_le_bytes());
+    rest.extend(cstring("Body"));
+    stream(3, &rest)
+}
+
+#[test]
+fn a_base_body_can_write_64_zero_bytes_in_place_of_its_mark_record() {
+    let bytes = unmarked_base_body_stream(64);
+    let known = BTreeMap::from([(1, NODE_NAME.to_owned())]);
+    let walk = walk_with_known(&bytes, &known, 17000);
+    assert_eq!(walk.status, Status::End);
+    let body = &walk.base_bodies[0];
+    assert_eq!(body.properties["BaseBodyTrailerWord"], "1");
+    assert_eq!(body.properties["BaseBodyTrailerName"], "Body");
+    let walk = walk_with_known(&unmarked_base_body_stream(62), &known, 17000);
+    assert!(matches!(walk.status, Status::Stop(_)));
+}
+
 #[test]
 fn a_complete_body_head_survives_an_incomplete_trailer() {
     let mut bytes = base_body_stream(true);
