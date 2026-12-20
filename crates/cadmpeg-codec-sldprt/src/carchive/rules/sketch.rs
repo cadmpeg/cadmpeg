@@ -6473,6 +6473,15 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
                 ("plane", V::from(plane)),
             ]));
         }
+        if let Some(z) = context_plane_word_end(r) {
+            // Zero bytes and u32 `1`, then the next object.
+            r.skip(z + 4);
+            return Ok(V::map([
+                ("fid", V::from(fid)),
+                ("ts", V::from(ts)),
+                ("plane", V::from(plane)),
+            ]));
+        }
         let mut x = vec![0; 31];
         x.push(1);
         x.extend_from_slice(&[0; 15]);
@@ -6627,6 +6636,29 @@ fn plane_flag_value_tail(r: &Reader<'_>, at: usize) -> Option<usize> {
     (0..=PLANE_TAIL_ZEROS)
         .find(|&z| r.zeros(from, z) && objat(r, from + z))
         .map(|z| from + z)
+        .or_else(|| {
+            // A u32 `1` among the zero bytes.
+            (0..=PLANE_TAIL_ZEROS).find_map(|z| {
+                let word = from + z;
+                (r.zeros(from, z) && r.eq(word, &[1, 0, 0, 0]))
+                    .then(|| {
+                        (0..=PLANE_FLAG_TAIL_REACH)
+                            .find(|&t| r.zeros(word + 4, t) && objat(r, word + 4 + t))
+                    })
+                    .flatten()
+                    .map(|t| word + 4 + t)
+            })
+        })
+}
+
+/// The most zero bytes before the u32 `1` that can end an in-context plane before the next object.
+const CONTEXT_PLANE_WORD_LEAD: usize = 40;
+
+/// The zero bytes before the u32 `1` that can end an in-context plane when the next object follows
+/// that word at once.
+fn context_plane_word_end(r: &Reader<'_>) -> Option<usize> {
+    (0..=CONTEXT_PLANE_WORD_LEAD)
+        .find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &[1, 0, 0, 0]) && objat(r, r.p + z + 4))
 }
 
 /// The most flag bytes after a box-form plane's zero bytes.

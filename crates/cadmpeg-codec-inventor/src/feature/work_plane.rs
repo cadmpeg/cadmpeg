@@ -39,7 +39,7 @@ pub(crate) fn frame(record: &PmDcWorkPlane) -> Option<PlaneFrame> {
 }
 
 /// The plane of a work-plane record, when its frame admits.
-pub(super) fn plane(record: &PmDcWorkPlane) -> Option<PlaneValue> {
+pub(crate) fn plane(record: &PmDcWorkPlane) -> Option<PlaneValue> {
     let frame = frame(record)?;
     Some(PlaneValue {
         origin: frame.origin,

@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::topology::{
     Body, ChildLists, Coedge, Edge, Face, Loop, LoopBoundary, LoopBoundaryRole, Point, Sense,
     Shell, Vertex,
@@ -37,6 +38,12 @@ use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
+
+/// The least clearance gain that moves an elliptical cone net's section start.
+const START_CLEARANCE_GAIN: f64 = 1.0e-12;
+
+/// The height within which a face's end states the apex of an elliptical cone.
+const APEX_HEIGHT_ROUNDING: f64 = 1.0e-9;
 
 /// Arena lookup map pairing each record reference with its dense arena index.
 pub(super) struct ArenaMap<'a, T>(FastMap<&'a str, (usize, &'a T)>);
@@ -114,6 +121,137 @@ pub(crate) struct ModelTables<'a> {
 }
 
 impl<'a> ModelTables<'a> {
+    /// The heights and section start of the net that writes the elliptical
+    /// cone `cone` exactly, over the faces that use it.
+    ///
+    /// The band covers the height of every vertex and of three interior
+    /// points of each edge that evaluates, each end widened by a quarter of
+    /// the band and by a thousandth of the section radius, and stopped
+    /// halfway to the apex, or at the apex itself when the face reaches it,
+    /// so that an edge that leaves its sampled points stays inside the net
+    /// without crossing the apex its normal has no sense at. The section
+    /// start is the one of 32 evenly spaced angles, none on an
+    /// ellipse axis, that lies furthest from every vertex angle modulo a
+    /// quarter turn. An evaluation that a resource limit refuses propagates
+    /// the limit.
+    pub(super) fn elliptical_cone_extent(
+        &self,
+        admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
+        surface_id: &str,
+        cone: &cadmpeg_ir::geometry::analytic::ConeSurface,
+    ) -> Result<Option<geometry::ConeNetExtent>, ResourceLimit> {
+        const CANDIDATES: u32 = 64;
+        let origin = cone.origin().get();
+        let axis = *cone.frame().axis().as_raw();
+        let reference = *cone.frame().reference().as_raw();
+        let transverse = axis.cross(reference);
+        let ratio = cone.ratio().get();
+        let slope = cone.half_angle().get().portable_tan();
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        let mut section = Vec::new();
+        for face in &self.ir.geometry.faces {
+            if face.surface.as_str() != surface_id {
+                continue;
+            }
+            let Some(loops) = face.loops.boundary() else {
+                continue;
+            };
+            for loop_id in loops {
+                let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
+                    continue;
+                };
+                for coedge_id in lp.coedges() {
+                    let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied() else {
+                        continue;
+                    };
+                    let Some(edge) = self.edges.get(coedge.edge.as_str()).copied() else {
+                        continue;
+                    };
+                    for vertex in [edge.start(), edge.end()].into_iter().flatten() {
+                        let Some(vertex) = self.vertices.get(vertex.as_str()).copied() else {
+                            continue;
+                        };
+                        let Some(point) = self.points.get(vertex.point.as_str()).copied() else {
+                            continue;
+                        };
+                        let local = point.position().get().vector_from(origin);
+                        low = low.min(local.dot(axis));
+                        high = high.max(local.dot(axis));
+                        section.push(
+                            (local.dot(transverse) / ratio).portable_atan2(local.dot(reference)),
+                        );
+                    }
+                    let (Some(curve), Some(range)) = (edge.curve(), edge.param_range()) else {
+                        continue;
+                    };
+                    let [t0, t1] = range.get();
+                    for fraction in [0.25, 0.5, 0.75] {
+                        let at = t0 + (t1 - t0) * fraction;
+                        if let Some(point) = cadmpeg_ir::eval::finite_or_refusal(
+                            cadmpeg_ir::eval::model_curve_point_by_id(
+                                admission,
+                                &self.model_index,
+                                curve,
+                                at,
+                            ),
+                        )? {
+                            let height = point.get().vector_from(origin).dot(axis);
+                            low = low.min(height);
+                            high = high.max(height);
+                        }
+                    }
+                }
+            }
+        }
+        if !low.is_finite() || !high.is_finite() {
+            return Ok(None);
+        }
+        let turn = std::f64::consts::PI / 2.0;
+        let clearance = |candidate: f64| {
+            section.iter().fold(turn / 2.0, |best, angle| {
+                let offset = (angle - candidate).rem_euclid(turn);
+                best.min(offset.min(turn - offset))
+            })
+        };
+        let mut start = std::f64::consts::PI / 32.0;
+        let mut widest = clearance(start);
+        for step in (3..CANDIDATES).step_by(2) {
+            let candidate = f64::from(step) * std::f64::consts::PI / 32.0;
+            let found = clearance(candidate);
+            if found > widest + START_CLEARANCE_GAIN {
+                widest = found;
+                start = candidate;
+            }
+        }
+        let radius = cone.radius().get();
+        let pad = 0.25 * (high - low) + 1.0e-3 * radius;
+        let mut heights = [low - pad, high + pad];
+        if slope != 0.0 {
+            // The apex is where the section radius vanishes. A band end
+            // stops halfway from its face to it; a face that reaches the
+            // apex ends its band at the apex, and a face with vertices on
+            // both sides of it crosses it, which the net refuses.
+            let apex = -radius / slope;
+            if apex > high + APEX_HEIGHT_ROUNDING {
+                heights[1] = (high + pad).min(high + 0.5 * (apex - high));
+            } else if apex < low - APEX_HEIGHT_ROUNDING {
+                heights[0] = (low - pad).max(low - 0.5 * (low - apex));
+            } else {
+                if low >= apex - APEX_HEIGHT_ROUNDING {
+                    heights[0] = heights[0].max(apex);
+                }
+                if high <= apex + APEX_HEIGHT_ROUNDING {
+                    heights[1] = heights[1].min(apex);
+                }
+            }
+        }
+        if heights[0] >= heights[1] {
+            return Ok(None);
+        }
+        Ok(Some(geometry::ConeNetExtent { heights, start }))
+    }
+
     /// Faces with no implicit outer bound whose loops enclose no area.
     pub(super) fn find_zero_area_faces(&self) -> BTreeSet<&'a str> {
         self.ir
@@ -909,6 +1047,7 @@ pub(super) trait EmitStore<'a> {
     fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart>;
     fn surface_normal_reversed(&self, surface_id: &str) -> bool;
     fn surface_is_fitted_helix(&self, surface_id: &str) -> bool;
+    fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool;
 
     fn get_curve(&mut self, id: &'a str) -> Option<Ref>;
     fn insert_curve(&mut self, id: &'a str, r: Ref);
@@ -969,8 +1108,11 @@ pub(super) trait EmitStore<'a> {
     fn record_unknown_surface_face(&mut self, id: &'a str);
     fn record_unsplit_open_edge(&mut self, id: &'a str);
     fn record_fitted_surface_pcurve(&mut self, id: &'a str);
+    fn record_elliptical_cone_net_surface(&mut self, id: &'a str);
+    fn record_elliptical_cone_net_pcurve(&mut self, id: &'a str);
     fn record_unwritten_pcurve_carrier(&mut self, id: &'a str);
     fn record_edge_split_error(&mut self, error: cadmpeg_core::CodecError);
+    fn record_surface_error(&mut self, error: cadmpeg_core::CodecError);
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String);
     fn loss(&mut self, code: StepLossCode, message: String);
 }
@@ -1633,6 +1775,8 @@ fn emit_edge_curve_with<'a, S: EmitStore<'a>>(
             pcurve_refs.push(pcurve);
         } else if s.surface_is_fitted_helix(surface_id) {
             s.record_fitted_surface_pcurve(pcurve_id);
+        } else if s.surface_is_elliptical_cone_net(surface_id) {
+            s.record_elliptical_cone_net_pcurve(pcurve_id);
         } else if s.surface_chart(surface_id).is_some() {
             s.loss(
                 StepLossCode::PcurveCarrierUnwritable,
@@ -1716,6 +1860,11 @@ fn emit_pcurve_with<'a, S: EmitStore<'a>>(
     s.tables().curves.get(edge.curve()?.as_str())?;
     let surface = emit_surface_with(s, surface_id)?;
     if s.surface_is_fitted_helix(surface_id) {
+        return None;
+    }
+    // The net that writes an elliptical cone exactly states its own u
+    // parameter, not the stored section angle, so its pcurves are left out.
+    if s.surface_is_elliptical_cone_net(surface_id) {
         return None;
     }
     let range = if let Some(&precomputed) = s
@@ -1901,12 +2050,39 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
         } else if let Some(solved) = solved.filter(|solved| geometry::surface_is_supported(solved))
         {
             let basis = geometry::emitted_basis(solved);
-            let reference = geometry::surface(s.emitter(), solved)?;
-            s.push_analytic_surface(WrittenAnalyticSurface::Carrier(basis));
-            let chart = geometry::WrittenChart::of(basis);
-            let reversed_normal = chart.is_some_and(geometry::WrittenChart::reverses_normal)
-                || matches!(basis, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
-            (reference, chart, reversed_normal)
+            // A rational net states an elliptical cone exactly; STEP has no
+            // analytic surface for one.
+            let mut net = None;
+            if let Some(cone) = geometry::unplaced_elliptical_cone(solved) {
+                match s.tables().elliptical_cone_extent(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Write(s.context()),
+                    surface_id,
+                    cone,
+                ) {
+                    Ok(extent) => {
+                        net =
+                            extent.and_then(|extent| geometry::elliptical_cone_net(cone, &extent));
+                    }
+                    Err(limit) => {
+                        // A refused evaluation propagates the limit; the cone
+                        // is not reduced to a circular carrier for it.
+                        s.record_surface_error(limit.into());
+                        return None;
+                    }
+                }
+            }
+            if let Some(net) = net {
+                let reference = geometry::nurbs_surface(s.emitter(), &net)?;
+                s.record_elliptical_cone_net_surface(surface_id);
+                (reference, None, net.normal_reversed())
+            } else {
+                let reference = geometry::surface(s.emitter(), solved)?;
+                s.push_analytic_surface(WrittenAnalyticSurface::Carrier(basis));
+                let chart = geometry::WrittenChart::of(basis);
+                let reversed_normal = chart.is_some_and(geometry::WrittenChart::reverses_normal)
+                    || matches!(basis, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
+                (reference, chart, reversed_normal)
+            }
         } else {
             let (procedural, surface) = s.resolve_approx_surface(surface_id)?;
             let reference = geometry::surface(s.emitter(), &surface)?;

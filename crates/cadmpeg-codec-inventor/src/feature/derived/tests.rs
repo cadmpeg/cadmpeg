@@ -114,7 +114,15 @@ fn property_wire_keeps_all_source_references() {
 #[test]
 fn unsupported_component_versions_lengths_and_lists_remain_untyped() {
     let bytes = component();
-    for version in [18, 20, 22, 24, 26, 28, 32] {
+    for version in [18_u8, 20] {
+        assert!(super::parser(
+            super::COMPONENT_TYPE,
+            cadmpeg_core::decode::View::over_retained(&bytes),
+            version
+        )
+        .is_some());
+    }
+    for version in [17_u8, 21, 22, 24, 26, 28, 32] {
         assert!(super::parser(
             super::COMPONENT_TYPE,
             cadmpeg_core::decode::View::over_retained(&bytes),
@@ -225,7 +233,9 @@ fn component_at(version: u8, suffix: u32) -> Vec<u8> {
     push_u32(&mut bytes, fields::MARKER_VALUE);
     push_u32(&mut bytes, fields::COUNT_VALUE);
     push_u32(&mut bytes, 0x8000_0005);
-    push_u32(&mut bytes, suffix);
+    if version >= 21 {
+        push_u32(&mut bytes, suffix);
+    }
     bytes
 }
 
@@ -256,7 +266,8 @@ fn versions_25_and_31_refuse_wrong_stamp_count_length_suffix_and_version() {
             assert!(parsed(&source, true, version).is_err());
         }
         let source = source_at(version, &[-1, 7]);
-        assert!(super::parser(super::SOURCE_TYPE, view(&source), version ^ 2).is_none());
+        let other = if version < 28 { 28 } else { 25 };
+        assert!(super::parser(super::SOURCE_TYPE, view(&source), other).is_none());
         for len in 0..source.len() {
             assert!(parsed(&source[..len], true, version).is_err());
         }
@@ -356,7 +367,8 @@ fn segment_major_16_component_keeps_variable_lists_native() {
 
 #[test]
 fn segment_major_16_source_loss_names_variable_component_questions() {
-    assert!(super::native_source_loss(&[]).is_none());
+    assert!(super::native_source_loss(&[], 0).expect("count").is_none());
+    assert!(super::native_source_loss(&[], 1).is_err());
     for version in [16, 19] {
         let label = json::from_value(cadmpeg_core::json!({
             "id": "inventor:pmdc:feature-label#generated-0",
@@ -370,7 +382,9 @@ fn segment_major_16_source_loss_names_variable_component_questions() {
             "participants": {"marker": 2, "references": []}
         }))
         .expect("derived label");
-        let note = super::native_source_loss(&[label]).expect("native source loss");
+        let note = super::native_source_loss(std::slice::from_ref(&label), 0)
+            .expect("count")
+            .expect("native source loss");
         assert_eq!(
             note.code,
             crate::loss::InventorLossCode::FeatureDerivedSourceNative
@@ -381,5 +395,76 @@ fn segment_major_16_source_loss_names_variable_component_questions() {
         if version == 16 {
             assert!(note.message.ends_with("1 segment-major-16 component(s) retain variable lists with unresolved bounds and roles, source-body selection, and placement."));
         }
+        assert!(super::native_source_loss(&[label], 1)
+            .expect("count")
+            .is_none());
     }
+}
+
+#[test]
+fn versions_18_through_31_follow_header_stamps_and_the_version_21_suffix() {
+    for (version, stamps, source_len, component_len) in [
+        (18_u8, &[][..], 26_usize, 54_usize),
+        (20, &[], 26, 54),
+        (21, &[], 26, 58),
+        (22, &[], 26, 58),
+        (24, &[-1], 30, 58),
+        (26, &[-1, 7], 34, 58),
+        (27, &[-1, 7], 34, 58),
+        (28, &[-1, 7], 38, 62),
+        (29, &[-1, 7], 38, 62),
+        (30, &[-1, 7], 38, 62),
+    ] {
+        let source = source_at(version, stamps);
+        assert_eq!(source.len(), source_len);
+        let record = parsed(&source, true, version).expect("source");
+        assert_eq!(record.header.stamps, stamps);
+        assert_eq!(record.header.flags_extension.is_some(), version >= 28);
+        assert!(super::parser(super::SOURCE_TYPE, view(&source), version).is_some());
+        let component = component_at(version, 0);
+        assert_eq!(component.len(), component_len);
+        assert!(parsed(&component, false, version).is_ok());
+        assert!(super::parser(super::COMPONENT_TYPE, view(&component), version).is_some());
+        if component_len > 54 {
+            let bare = &component[..component.len() - 4];
+            assert!(super::parser(super::COMPONENT_TYPE, view(bare), version).is_none());
+        }
+    }
+    assert!(super::parser(super::SOURCE_TYPE, view(&source_at(27, &[-1, 7])), 28).is_none());
+    assert!(super::parser(super::COMPONENT_TYPE, view(&component_at(28, 0)), 27).is_none());
+    assert!(super::parser(super::COMPONENT_TYPE, view(&component_at(21, 1)), 21).is_none());
+}
+
+#[test]
+fn external_document_names_one_path_leaf_and_rejects_stems_and_ties() {
+    let references = [
+        ("inventor:ufrx:external-reference#0", r"C:\parts\Source.ipt"),
+        ("inventor:ufrx:external-reference#1", "library/Other.ipt"),
+    ];
+    assert_eq!(
+        super::external_document(Some("Solid1::Source.ipt"), references),
+        Some("inventor:ufrx:external-reference#0")
+    );
+    assert_eq!(
+        super::external_document(Some("solid1::source.ipt"), references),
+        Some("inventor:ufrx:external-reference#0")
+    );
+    assert_eq!(
+        super::external_document(Some("Source.ipt"), references),
+        Some("inventor:ufrx:external-reference#0")
+    );
+    assert_eq!(
+        super::external_document(Some("Solid1::Source"), references),
+        None
+    );
+    assert_eq!(super::external_document(Some("Solid1"), references), None);
+    assert_eq!(super::external_document(None, references), None);
+    let tied = [
+        ("inventor:ufrx:external-reference#0", r"a\Source.ipt"),
+        ("inventor:ufrx:external-reference#1", "b/Source.ipt"),
+    ];
+    assert_eq!(
+        super::external_document(Some("Body::Source.ipt"), tied),
+        None
+    );
 }

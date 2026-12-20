@@ -1808,6 +1808,23 @@ mod tests {
         assert_eq!(frames[0].bytes(), [RECORD_MARKER, &record].concat());
     }
 
+    #[test]
+    fn a_nonzero_high_page_size_word_still_frames_the_stream() {
+        let mut record = Vec::new();
+        for value in ["S", "guid", "base", "library"] {
+            push_lp(&mut record, value);
+        }
+        let mut stream = paged_stream(&[&record]);
+        stream[2..4].copy_from_slice(&0x4559_u16.to_le_bytes());
+        let frames =
+            framing::record_frames(&stream).expect("the high header word does not gate framing");
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].bytes(), [RECORD_MARKER, &record].concat());
+
+        stream[0..2].copy_from_slice(&0x0087_u16.to_le_bytes());
+        assert!(framing::record_frames(&stream).is_err());
+    }
+
     /// Lay records out as `InstanceProperties.bin` does: a 16-byte stream header,
     /// then a marker page, continuation pages, and a terminal page per record.
     fn paged_stream(records: &[&[u8]]) -> Vec<u8> {

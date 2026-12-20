@@ -745,14 +745,67 @@ pub fn inspect_with_source(
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let token_table = nurbs::toks::SubtypeTable::from_records(records)
         .with_save_format_version(header.and_then(|header| header.save_format_version));
+    inspect_with_source_table(
+        scratch,
+        records,
+        bytes,
+        (header, &token_table),
+        stream,
+        format,
+    )
+}
+
+/// [`inspect_with_source`] against a subtype table the caller built.
+///
+/// A history state materializes one revision of each entity slot. A `{ref N}`
+/// in those records indexes definition `N` of the carrier stream, whose
+/// definitions continue through records the state does not list.
+pub fn inspect_with_source_table(
+    scratch: &ScratchContext<'_>,
+    records: &[impl AsRef<Record>],
+    bytes: &[u8],
+    tables: (
+        Option<&crate::kernel_header::KernelHeader>,
+        &nurbs::toks::SubtypeTable,
+    ),
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     decode_graph(
         scratch,
         records,
-        (header, &token_table),
+        tables,
         stream,
         format,
         Purpose::Inspect(Some(bytes)),
         None,
+    )
+}
+
+/// [`inspect_with_source_table`] sharing the decoded carriers of one stream.
+///
+/// The history states of one carrier are record tables of that stream. A
+/// record that several tables hold decodes to the same carrier in each.
+/// `carriers` keeps each carrier the last table decoded or took, and the next
+/// table takes it where its context accepts that decode. The caller ends the
+/// table after the decode, including when the decode fails.
+pub fn inspect_with_source_carriers(
+    scratch: &ScratchContext<'_>,
+    records: &[impl AsRef<Record>],
+    bytes: &[u8],
+    header: Option<&crate::kernel_header::KernelHeader>,
+    carriers: &carriers::StreamCarriers<'_>,
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    decode_graph(
+        scratch,
+        records,
+        (header, carriers.table()),
+        stream,
+        format,
+        Purpose::Inspect(Some(bytes)),
+        Some(carriers),
     )
 }
 

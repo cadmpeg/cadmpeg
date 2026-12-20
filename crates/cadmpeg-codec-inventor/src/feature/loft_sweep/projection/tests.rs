@@ -224,3 +224,51 @@ mod surface {
         );
     }
 }
+
+#[test]
+fn refused_selection_guards_keep_face_loops_and_ambiguity_unresolved() {
+    use crate::feature::tests::{reference, test_property};
+    use crate::feature::PmDcFeaturePropertyKind;
+
+    let profile = |value: u8| {
+        test_property(
+            0,
+            PmDcFeaturePropertyKind::ProfileSelection {
+                entity_link: reference(5),
+                value,
+            },
+        )
+    };
+    // A zero-value profile selection states its kernel-entity link.
+    assert_eq!(selection_link_ordinal(&profile(0)), Some(4));
+    assert!(states_sketch_wire(&profile(0)));
+    // Any other value states no zero-value selection.
+    assert_eq!(selection_link_ordinal(&profile(1)), None);
+
+    let section = |source_value: u32, source_index: u32| {
+        let mut record = test_property(
+            0,
+            PmDcFeaturePropertyKind::LoftSection {
+                entity_link: reference(5),
+                value: 0,
+                condition: reference(8),
+                parameters: [reference(9), reference(10)],
+                map_value: 0,
+                source_value,
+                option: crate::pmdc::PmDcReference::from_packed(0),
+            },
+        );
+        record.edit(|payload| payload.header.source_index = source_index);
+        record
+    };
+    // A sketch wire stores source value 1 under another source index.
+    let sketch_wire = section(1, 2);
+    assert!(states_sketch_wire(&sketch_wire));
+    assert_eq!(selection_link_ordinal(&sketch_wire), Some(4));
+    // A face loop stores its own source index.
+    assert!(!states_sketch_wire(&section(2, 2)));
+    // Source index 1 cannot be told apart from a sketch wire.
+    assert!(!states_sketch_wire(&section(1, 1)));
+    // Any other source value states neither form.
+    assert!(!states_sketch_wire(&section(3, 2)));
+}

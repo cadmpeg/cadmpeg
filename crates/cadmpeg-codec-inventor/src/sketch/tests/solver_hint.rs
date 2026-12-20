@@ -76,10 +76,17 @@ fn a_perpendicular_relation_with_a_solver_hint_projects() {
 }
 
 #[test]
-fn a_perpendicular_relation_with_an_unknown_hint_code_stays_native() {
+fn a_perpendicular_relation_with_an_unknown_hint_code_transfers_as_a_native_relation() {
     let projected = project_square_with_hinted_perpendicular(3);
-    assert_eq!(projected.unresolved_sketches, 1);
-    assert!(projected.reads.constraints.is_empty());
+    assert_eq!(projected.unresolved_sketches, 0);
+    assert_eq!(projected.unresolved_constraints, 0);
+    assert_eq!(projected.relation_map_native, 1);
+    assert_eq!(projected.reads.constraints.len(), 1);
+    let relation = &projected.reads.constraints[0].design.relation;
+    let cadmpeg_ir::design::ops::sketch::SketchRelation::Native { kind, .. } = relation else {
+        panic!("native relation")
+    };
+    assert_eq!(kind.as_str(), "inventor:perpendicular");
 }
 
 /// The same record read as a perpendicular relation with the same operands.

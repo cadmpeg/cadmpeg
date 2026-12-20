@@ -116,6 +116,24 @@ pub(crate) fn push_record<T>(
     Ok(())
 }
 
+/// Admit a record whose body the decoder does not read, keeping its identity.
+pub(crate) fn push_identity(
+    ctx: &DecodeContext<'_>,
+    records: &mut Vec<RecordIdentity>,
+    type_id: [u8; 16],
+    segment_token: &IdentityKey,
+    ordinal: u32,
+    operation: &'static str,
+) -> Result<(), CodecError> {
+    ctx.charge_entities(1, operation)?;
+    records.push(RecordIdentity {
+        segment_token: segment_token.clone(),
+        record_ordinal: ordinal,
+        type_id: RecordTypeId::from_bytes(type_id),
+    });
+    Ok(())
+}
+
 impl<T: RecordPayload> Located<T> {
     pub(crate) fn id(&self) -> String {
         self.identity.id(T::KIND)

@@ -166,6 +166,42 @@ fn a_chooser_can_write_u32_one_before_the_next_object_for_its_hop_lists() {
 }
 
 #[test]
+fn an_in_context_plane_can_end_with_u32_one_before_the_next_object() {
+    let ending = |zeros: usize, after: usize| {
+        let mut bytes = vec![0; zeros];
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(vec![0; after]);
+        bytes.extend(declaration("moRefAxis_c"));
+        bytes
+    };
+    with_reader(&ending(29, 0), |r| {
+        assert_eq!(super::context_plane_word_end(r), Some(29));
+    });
+    with_reader(&ending(31, 15), |r| {
+        assert_eq!(super::context_plane_word_end(r), None);
+    });
+}
+
+#[test]
+fn a_plane_flag_value_tail_can_hold_u32_one_among_its_zero_bytes() {
+    let mut bytes = vec![1, 0, 0];
+    bytes.extend(0.0454_f64.to_le_bytes());
+    bytes.extend([0; 48]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 8]);
+    let end = bytes.len();
+    bytes.extend(declaration("moFromEndSpec_c"));
+    with_reader(&bytes, |r| {
+        assert_eq!(super::plane_flag_value_tail(r, 0), Some(end));
+    });
+    let mut other = bytes.clone();
+    other[3 + 8 + 48] = 2;
+    with_reader(&other, |r| {
+        assert_eq!(super::plane_flag_value_tail(r, 0), None);
+    });
+}
+
+#[test]
 fn a_named_plane_record_follows_a_null_pointer() {
     let mut bytes = plane_record_head(0x100);
     bytes[0] = 5;

@@ -81,6 +81,7 @@ impl Walk for JointConnector {
             Self::Frame(f0) => f0.walk(into),
             Self::Plane(f0) => f0.walk(into),
             Self::Axis(f0) => f0.walk(into),
+            Self::Direction(f0) => f0.walk(into),
             Self::Point(f0) => f0.walk(into),
             Self::Entity(f0) => f0.walk(into),
         }

@@ -300,3 +300,121 @@ fn thread_definition_keeps_catalog_text_when_sizing_stays_native() -> TestResult
     );
     Ok(())
 }
+
+#[test]
+fn tapped_hole_thread_note_states_validated_minor_diameter_and_pitch() -> TestResult {
+    use crate::feature::tests::{test_feature_at, test_label};
+    use crate::record_identity::RecordTypeId;
+    let source = test_feature_at(25, 0, 9, &[]);
+    let mut label = test_label(0, 1, crate::feature::HOLE_CLASS_ID, &[]);
+    label.edit(|value| value.save_version_major = 25);
+    let mut definition = Located::new(
+        parsed("4", "M4x0.7", "ISO Metric profile", 0xee, "0.7")?,
+        RecordTypeId::from_bytes(TYPE),
+        source.identity.segment_token.clone(),
+        2,
+    );
+    definition.edit(|value| {
+        value.save_version_major = 25;
+        value.values[5] = "3.242".to_string();
+    });
+    let bore = PositiveLength::new(3.242).ok_or("bore diameter")?;
+    let fields = hole_fields(&source, &label, std::slice::from_ref(&definition), bore)
+        .ok_or("missing hole thread fields")?;
+    assert_eq!(
+        fields.standard.as_ref().map(NonBlankString::as_str),
+        Some("ISO Metric profile")
+    );
+    assert_eq!(
+        fields.designation.as_ref().map(NonBlankString::as_str),
+        Some("M4x0.7")
+    );
+    assert_eq!(
+        fields.class.as_ref().map(NonBlankString::as_str),
+        Some("synthetic class")
+    );
+    assert_eq!(fields.minor_diameter.map(PositiveLength::get), Some(3.242));
+    assert_eq!(fields.pitch.map(PositiveLength::get), Some(0.7));
+    assert!(!fields.is_partial());
+    // Either decimal separator reads the same value.
+    definition.edit(|value| value.values[5] = "3,242".to_string());
+    let fields = hole_fields(&source, &label, std::slice::from_ref(&definition), bore)
+        .ok_or("missing hole thread fields")?;
+    assert_eq!(fields.minor_diameter.map(PositiveLength::get), Some(3.242));
+    assert!(!fields.is_partial());
+    // A minor diameter that differs from the bore stays native.
+    definition.edit(|value| value.values[5] = "3.3".to_string());
+    let fields = hole_fields(&source, &label, std::slice::from_ref(&definition), bore)
+        .ok_or("missing hole thread fields")?;
+    assert!(fields.minor_diameter.is_none());
+    assert!(fields.pitch.is_some());
+    assert!(fields.is_partial());
+    // A pitch that differs from the designation stays native.
+    definition.edit(|value| {
+        value.values[5] = "3.242".to_string();
+        value.values[7] = "0.8".to_string();
+    });
+    let fields = hole_fields(&source, &label, std::slice::from_ref(&definition), bore)
+        .ok_or("missing hole thread fields")?;
+    assert!(fields.minor_diameter.is_some());
+    assert!(fields.pitch.is_none());
+    assert!(fields.is_partial());
+    // A thread-annotation label does not own the note for a hole.
+    let mut thread_label = test_label(0, 1, crate::feature::THREAD_CLASS_ID, &[]);
+    thread_label.edit(|value| value.save_version_major = 25);
+    assert!(hole_fields(
+        &source,
+        &thread_label,
+        std::slice::from_ref(&definition),
+        bore
+    )
+    .is_none());
+    // No note owned by the hole states no thread.
+    assert!(hole_fields(&source, &label, &[], bore).is_none());
+    Ok(())
+}
+
+#[test]
+fn tapped_hole_thread_partial_loss_pins_native_readings() -> TestResult {
+    assert!(hole_partial_loss(0).is_none());
+    let loss = hole_partial_loss(2).ok_or("missing hole-thread loss")?;
+    assert_eq!(loss.code.local_code(), "feature.hole-thread-partial");
+    assert!(loss.message.contains("remains native"));
+    assert!(layout_native_loss(0).is_none());
+    let loss = layout_native_loss(3).ok_or("missing layout-native loss")?;
+    assert_eq!(
+        loss.code.local_code(),
+        "feature.thread-definition-layout-native"
+    );
+    assert!(loss.message.contains("stay native"));
+    Ok(())
+}
+
+#[test]
+fn thread_definition_admission_spans_versions_while_sizing_stays_measured() -> TestResult {
+    use crate::feature::tests::{test_feature_at, test_label};
+    use crate::record_identity::RecordTypeId;
+    for version in [15u8, 23, 25, 28, 30] {
+        let source = test_feature_at(version, 0, 9, &[]);
+        let mut label = test_label(0, 1, crate::feature::THREAD_CLASS_ID, &[]);
+        label.edit(|value| value.save_version_major = version);
+        let mut definition = Located::new(
+            parsed("6", "M6x1", "ANSI Metric M Profile", 0x10ea, "1")?,
+            RecordTypeId::from_bytes(TYPE),
+            source.identity.segment_token.clone(),
+            2,
+        );
+        definition.edit(|value| value.save_version_major = version);
+        let value = fields(&source, &label, std::slice::from_ref(&definition));
+        assert_eq!(
+            value.standard.as_ref().map(NonBlankString::as_str),
+            Some("ANSI Metric M Profile"),
+            "version {version}"
+        );
+        assert!(
+            value.diameter.is_none(),
+            "sizing stays measured at 19 and 21 only, version {version}"
+        );
+    }
+    Ok(())
+}
