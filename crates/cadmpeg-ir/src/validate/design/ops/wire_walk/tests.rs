@@ -528,6 +528,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         owner: fid.clone(),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

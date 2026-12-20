@@ -62,7 +62,7 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                     "SketchDatumPoint",
                 ][..],
                 'd' => &["DatumPlane", "Sketch", "AdditiveCylinder"][..],
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             };
             let actual_group = members
                 .iter()
@@ -230,7 +230,7 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                     [1.0, -11.0, 3.0],
                     [9.0, -3.0, 15.0],
                 ),
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             };
             assert!(
                 (volume - expected_volume).abs() < EPS_PRIMITIVE_VOLUME,
@@ -289,7 +289,7 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                     })
                     .unwrap();
                 let EntityDefinition::Free(PlanarCurve::Point(position)) = &point.definition else {
-                    unreachable!()
+                    panic!("unexpected branch")
                 };
                 assert!((position.get().u - 5.0).abs() < EPS_PRIMITIVE_FRAME);
                 assert!((position.get().v + 7.0).abs() < EPS_PRIMITIVE_FRAME);

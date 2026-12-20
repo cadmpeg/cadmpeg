@@ -42,6 +42,7 @@ fn divided_rectangle() -> (Sketch, Vec<SketchEntity>, Vec<SketchEntityUse>) {
             name: None,
             visible: None,
             frame: crate::design::test_support::sketch_frame(),
+            origin: None,
             profiles: Vec::new(),
             native_ref: None,
         },
@@ -1209,4 +1210,255 @@ fn holes_outside_the_selected_exterior_do_not_reject_its_subdivisions() {
     )
     .unwrap();
     assert!(selected(&sketch, &entities, &members).is_none());
+}
+
+type MemberProgram = Vec<(SketchEntityUse, [u32; 2])>;
+
+fn twin_circle_lens(
+    include_twin: bool,
+    cutter_center_x: f64,
+) -> (Sketch, Vec<SketchEntity>, MemberProgram) {
+    let (sketch, _, _) = divided_rectangle();
+    let r = cadmpeg_ir::scalar::Length::new(3.5).unwrap();
+    let mut entities = vec![SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#lens-circle-a").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), r).unwrap(),
+    )];
+    if include_twin {
+        entities.push(SketchEntity::new(
+            SketchEntityId::mint("synthetic:test:id#lens-circle-b").unwrap(),
+            sketch.id.clone(),
+            SketchGeometry::circle(Point2::new(0.0, 0.0), r).unwrap(),
+        ));
+    }
+    let cutter_r = 6.0_f64;
+    let dx = -cutter_center_x;
+    let ix = (cutter_r * cutter_r - r.get() * r.get() - dx * dx) / (2.0 * dx);
+    let iy = (r.get() * r.get() - ix * ix).sqrt();
+    let half = iy.atan2(ix - cutter_center_x);
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#lens-arc").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::arc(
+            Point2::new(cutter_center_x, 0.0),
+            cadmpeg_ir::scalar::Length::new(cutter_r).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(-half).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(half).unwrap(),
+        )
+        .unwrap(),
+    ));
+    let use_ = |id: &SketchEntityId, reversed: bool| SketchEntityUse {
+        entity: id.clone(),
+        reversed,
+    };
+    let mut program = vec![
+        (use_(entities[0].id(), false), [3, 3]),
+        (use_(entities[0].id(), false), [2, 3]),
+        (use_(entities.last().unwrap().id(), false), [1, 1]),
+    ];
+    if include_twin {
+        program.push((use_(entities[1].id(), false), [3, 3]));
+        program.push((use_(entities[1].id(), false), [2, 3]));
+    }
+    (sketch, entities, program)
+}
+
+#[test]
+fn twin_circles_with_adjacent_pieces_canceling_pi_resolve_with_assumption() {
+    let (sketch, entities, program) = twin_circle_lens(true, -6.0);
+    let run = |members: Vec<(SketchEntityUse, [u32; 2])>, assume: bool| {
+        let work = ProfileGeometryWork::new();
+        let regions = crate::test_support::with_decode_context(|ctx| {
+            resolve_rings(
+                &sketch,
+                &entities,
+                &[members],
+                LOOP_UNION_TOLERANCE,
+                &work,
+                ctx,
+                assume,
+            )
+        })
+        .unwrap();
+        work.finish_selection();
+        (regions, work.losses())
+    };
+
+    let (regions, losses) = run(program.clone(), true);
+    let regions = regions.expect("twin circle lens must resolve when assumed pi cancels");
+    assert_eq!(regions.len(), 1);
+    let SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    } = &regions[0]
+    else {
+        panic!("expected trimmed region");
+    };
+    assert!(hole_boundaries.is_empty());
+    let expected_sweep = 2.0 * (std::f64::consts::PI - (-(3.5_f64) / 12.0).acos());
+    let circle_sweep: f64 = outer_boundary
+        .iter()
+        .filter(|use_| use_.entity == *entities[0].id() || use_.entity == *entities[1].id())
+        .map(|use_| {
+            let [s, e] = use_.parameter_range.endpoints();
+            (e - s).abs()
+        })
+        .sum();
+    assert!((circle_sweep - expected_sweep).abs() < 1.0e-7);
+    let [loss] = losses.as_slice() else {
+        panic!("expected one assumption loss, got {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.kind()
+    );
+
+    // Order invariance: reversing member list resolves identically.
+    let mut reversed = program;
+    reversed.reverse();
+    let (rev_regions, rev_losses) = run(reversed, true);
+    assert_eq!(rev_regions.unwrap().len(), 1);
+    assert_eq!(rev_losses.len(), 1);
+}
+
+#[test]
+fn twin_circle_pi_cancellation_rejects_unprovable_and_exact_cases() {
+    let (sketch, entities, program) = twin_circle_lens(true, -6.0);
+    let run = |sk: &Sketch,
+               ents: &[SketchEntity],
+               members: &[(SketchEntityUse, [u32; 2])],
+               assume: bool| {
+        let work = ProfileGeometryWork::new();
+        crate::test_support::with_decode_context(|ctx| {
+            resolve_rings(
+                sk,
+                ents,
+                &[members.to_vec()],
+                LOOP_UNION_TOLERANCE,
+                &work,
+                ctx,
+                assume,
+            )
+        })
+        .unwrap()
+    };
+
+    // Exact pass (assume_twin_circles = false) stays unresolved.
+    assert!(run(&sketch, &entities, &program, false).is_none());
+
+    // Dropping piece [3, 3] leaves piece [2, 3] bounded by pi -> stays unresolved.
+    let only_two: Vec<_> = program
+        .iter()
+        .filter(|(_, words)| *words != [3, 3])
+        .cloned()
+        .collect();
+    assert!(run(&sketch, &entities, &only_two, true).is_none());
+
+    // Without a coincident twin circle, extra piece count stays unresolved.
+    let (solo_sketch, solo_entities, solo_program) = twin_circle_lens(false, -6.0);
+    assert!(run(&solo_sketch, &solo_entities, &solo_program, true).is_none());
+
+    // Real cut at angle pi in the member list leaves no room for an assumed node at pi -> stays unresolved.
+    let (pi_sketch, mut pi_entities, mut pi_program) = twin_circle_lens(true, -6.0);
+    let pi_cutter = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#pi-cutter").unwrap(),
+        pi_sketch.id.clone(),
+        SketchGeometry::line(Point2::new(-5.0, 0.0), Point2::new(-2.0, 0.0)).unwrap(),
+    );
+    pi_program.push((
+        SketchEntityUse {
+            entity: pi_cutter.id().clone(),
+            reversed: false,
+        },
+        [1, 1],
+    ));
+    pi_entities.push(pi_cutter);
+    assert!(run(&pi_sketch, &pi_entities, &pi_program, true).is_none());
+}
+
+#[test]
+fn coincident_overlapping_line_split_by_interior_curve_resolves_independently_of_order_and_names() {
+    let build = |prefix: &str, reverse_members: bool| {
+        let (sketch, _, _) = divided_rectangle();
+        let line = |name: &str, a: Point2, b: Point2| {
+            SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:{prefix}:id#{name}")).unwrap(),
+                sketch.id.clone(),
+                SketchGeometry::line(a, b).unwrap(),
+            )
+        };
+        let long_bottom = line("bot_long", Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
+        let short_bottom = line("bot_short", Point2::new(0.0, 0.0), Point2::new(4.0, 0.0));
+        let right = line("right", Point2::new(7.0, 0.0), Point2::new(7.0, 3.0));
+        let top_a = line("top_a", Point2::new(7.0, 3.0), Point2::new(0.0, 3.0));
+        let top_b = line("top_b", Point2::new(7.0, 3.0), Point2::new(0.0, 3.0));
+        let left = line("left", Point2::new(0.0, 3.0), Point2::new(0.0, 0.0));
+        let divider = line("divider", Point2::new(2.0, 0.0), Point2::new(2.0, 3.0));
+        let entities = vec![
+            long_bottom.clone(),
+            short_bottom.clone(),
+            right.clone(),
+            top_a.clone(),
+            top_b.clone(),
+            left.clone(),
+            divider,
+        ];
+        let u = |e: &SketchEntity| SketchEntityUse {
+            entity: e.id().clone(),
+            reversed: false,
+        };
+        let mut program = vec![
+            (u(&short_bottom), [1, 1]),
+            (u(&long_bottom), [1, 3]),
+            (u(&long_bottom), [2, 3]),
+            (u(&right), [1, 1]),
+            (u(&top_a), [1, 1]),
+            (u(&top_b), [1, 1]),
+            (u(&left), [1, 1]),
+        ];
+        if reverse_members {
+            program.reverse();
+        }
+        (sketch, entities, program)
+    };
+
+    for (prefix, rev) in [("alpha", false), ("zzz_renamed", true)] {
+        let (sketch, entities, program) = build(prefix, rev);
+        let work = ProfileGeometryWork::new();
+        let regions = crate::test_support::with_decode_context(|ctx| {
+            resolve_rings(
+                &sketch,
+                &entities,
+                &[program],
+                LOOP_UNION_TOLERANCE,
+                &work,
+                ctx,
+                false,
+            )
+        })
+        .unwrap();
+        work.finish_selection();
+        let regions = regions.expect("coincident overlapping line split by divider must resolve");
+        assert_eq!(regions.len(), 2);
+        assert!(work.losses().is_empty(), "{:?}", work.losses());
+    }
+
+    // Negative case: omitting the non-coincident piece [2, 3] leaves the ring uncovered.
+    let (sketch, entities, mut incomplete) = build("neg", false);
+    incomplete.retain(|(use_, words)| !(use_.entity == *entities[0].id() && *words == [2, 3]));
+    let work = ProfileGeometryWork::new();
+    let result = crate::test_support::with_decode_context(|ctx| {
+        resolve_rings(
+            &sketch,
+            &entities,
+            &[incomplete],
+            LOOP_UNION_TOLERANCE,
+            &work,
+            ctx,
+            true,
+        )
+    })
+    .unwrap();
+    assert!(result.is_none());
 }

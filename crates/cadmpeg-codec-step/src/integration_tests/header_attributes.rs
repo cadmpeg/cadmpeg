@@ -164,3 +164,104 @@ fn long_header_strings_and_lists_are_kept_whole() {
     assert_eq!(attributes["file_name.author.64"], "a64");
     assert_eq!(attributes["file_name.author.99"], "a99");
 }
+
+#[test]
+fn protocol_context_readability_controls_opaque_retention() {
+    use crate::loss::StepLossCode;
+    use cadmpeg_test_support::EditableDecodeResult;
+
+    for (context, readable) in [
+        ("APPLICATION_CONTEXT('a','b')", false),
+        (
+            "(APPLICATION_CONTEXT('a')PRODUCT_CONTEXT('b',#1,'c'))",
+            false,
+        ),
+        (r"APPLICATION_CONTEXT('\X2\00\X0\')", false),
+        ("APPLICATION_CONTEXT('a')", true),
+    ] {
+        let context_record = format!("#1={context};");
+        let source = format!(
+            "ISO-10303-21;HEADER;FILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));ENDSEC;DATA;\
+             {context_record}#2=APPLICATION_PROTOCOL_DEFINITION('s','n',2000,#1);\
+             ENDSEC;END-ISO-10303-21;"
+        );
+        let decoded = EditableDecodeResult::from(
+            StepCodec::default()
+                .decode(&mut Cursor::new(source), &DecodeOptions::default())
+                .expect("decode protocol context"),
+        );
+        let attributes = decoded
+            .ir()
+            .source
+            .as_ref()
+            .unwrap()
+            .attributes
+            .iter()
+            .map(|(key, value)| (key.as_str().to_owned(), value.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let mut expected = expected(&[
+            ("application_protocol_definition.2.status", "s"),
+            (
+                "application_protocol_definition.2.application_interpreted_model_schema_name",
+                "n",
+            ),
+            (
+                "application_protocol_definition.2.application_protocol_year",
+                "2000",
+            ),
+            ("application_protocol_definition.2.application", "#1"),
+        ]);
+        if readable {
+            expected.insert(
+                "application_protocol_definition.2.application_context.application".to_owned(),
+                "a".to_owned(),
+            );
+        }
+        let actual = attributes
+            .into_iter()
+            .filter(|(key, _)| key.starts_with("application_protocol_definition."))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(actual, expected, "{context}");
+        let unknowns = decoded.ir().native_unknowns("step").unwrap();
+        let context_unknowns = unknowns
+            .iter()
+            .filter(|record| record.id.as_str().ends_with("#1"))
+            .collect::<Vec<_>>();
+        assert_eq!(context_unknowns.len(), usize::from(!readable), "{context}");
+        if let Some(record) = context_unknowns.first() {
+            let retained = decoded
+                .source_fidelity()
+                .retained_record(record.id.as_str())
+                .expect("retain unreadable context bytes");
+            assert_eq!(
+                retained.data(),
+                Some(context_record.as_bytes()),
+                "{context}"
+            );
+        }
+        let losses = &decoded.report().losses;
+        let context_losses = losses
+            .iter()
+            .filter(|loss| {
+                loss.code == StepLossCode::OpaqueRecordPreserved.kind()
+                    && loss.message.contains("APPLICATION_CONTEXT")
+            })
+            .count();
+        assert_eq!(
+            context_losses,
+            usize::from(!readable),
+            "{context}: {losses:?}"
+        );
+        if readable {
+            assert!(
+                !losses
+                    .iter()
+                    .any(|loss| loss.code == StepLossCode::OpaqueRecordPreserved.kind()),
+                "{losses:?}"
+            );
+            assert!(unknowns
+                .iter()
+                .all(|record| !record.id.as_str().ends_with("#2")));
+        }
+    }
+}

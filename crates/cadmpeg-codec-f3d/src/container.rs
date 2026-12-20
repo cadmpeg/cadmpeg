@@ -262,6 +262,9 @@ pub(crate) enum F3dContainerKind {
         design_asset_folder: String,
         /// Primary GUID of the Design asset's per-asset manifest.
         design_asset_guid: String,
+        /// Sibling folder of the listed base that holds no `Manifest.dat` and
+        /// lost the choice to the Design asset folder.
+        shadowed_asset_folder: Option<String>,
         /// Dialect classified from the document manifest.
         matched: DialectMatch,
     },
@@ -1339,6 +1342,7 @@ fn scan_in<'a, 'h: 'a>(
         F3dContainerKind::Document {
             design_asset_folder: design_asset.folder,
             design_asset_guid: design_asset.asset_guid,
+            shadowed_asset_folder: design_asset.shadowed_folder,
             matched,
         }
     } else if inflated_entries.contains_key("Manifest.json")

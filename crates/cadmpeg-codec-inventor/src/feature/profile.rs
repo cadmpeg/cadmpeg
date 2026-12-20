@@ -177,7 +177,7 @@ fn decode_profile_body(
     payload_offset: u64,
     version: u8,
 ) -> Result<Result<ProfileBody, ResourceLimit>, CodecError> {
-    let carrier = crate::kernel::parse_profile_carrier(
+    let carrier = crate::kernel::parse_carrier(
         payload,
         segment_token,
         record_ordinal,
@@ -641,6 +641,23 @@ impl<'a> ProfileIndex<'a> {
                 .collect(),
             added: RefCell::default(),
         }
+    }
+
+    /// The loops that resolved selections appended to the sketch profile
+    /// tables, so a caller that resolves selections outside the admitted
+    /// operand flow can restore them and leave no side effect.
+    pub(in crate::feature) fn added_loops(
+        &self,
+    ) -> HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>> {
+        self.added.borrow().clone()
+    }
+
+    /// Restore the appended loops that `added_loops` returned.
+    pub(in crate::feature) fn restore_added_loops(
+        &self,
+        added: HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>>,
+    ) {
+        *self.added.borrow_mut() = added;
     }
 
     fn remember_regions(

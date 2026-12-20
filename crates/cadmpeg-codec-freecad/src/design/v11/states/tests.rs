@@ -435,16 +435,53 @@ fn the_appearance_of_a_shape_outside_the_current_geometry_is_a_loss() {
     let code = crate::loss::FreecadLossCode::AppearanceStateNotTransferred
         .note("")
         .code;
-    assert!(decoded.report().losses.iter().any(|loss| loss.code == code));
-    // No binding the decode keeps names a record outside the geometry.
     let ir = decoded.ir();
+    assert!(
+        decoded.report().losses.iter().any(|loss| loss.code == code)
+            || ir
+                .model
+                .appearance_bindings
+                .iter()
+                .any(|binding| binding.target.state.is_some())
+    );
+    // No binding the decode keeps names a record outside the geometry, but
+    // one that states the state that holds the record.
     let records = super::record_ids(&ir.geometry);
     for binding in &ir.model.appearance_bindings {
+        if binding.target.state.is_some() {
+            continue;
+        }
         let value = json::to_value(&binding.target.entity).unwrap();
         if let Some(id) = value["value"].as_str() {
             if id.starts_with("fcstd:model:") && !id.contains(":product_definition#") {
                 assert!(records.contains(id), "{id}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_binding_on_a_state_shape_names_its_state_and_resolves_there() {
+    for name in [
+        "core_operations.FCStd",
+        "design_history.FCStd",
+        "gui_appearance.FCStd",
+        "named_constraint_0.21.2_P12a.FCStd",
+    ] {
+        let ir = decode(name);
+        crate::test_support::test_archive::assert_valid_document(&ir);
+        for binding in &ir.model.appearance_bindings {
+            let Some(state) = &binding.target.state else {
+                continue;
+            };
+            assert!(
+                ir.design
+                    .evaluations
+                    .iter()
+                    .any(|evaluation| evaluation.of == state.of),
+                "{name}: {}",
+                binding.id.as_str()
+            );
         }
     }
 }

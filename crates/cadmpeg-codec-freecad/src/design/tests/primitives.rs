@@ -607,7 +607,7 @@ fn distinguishes_absent_and_malformed_part_extrusion_flags() {
                 matches!(&extrude.direction, Some(ExtrudeDirection::Along { direction, .. }) if direction.resolved.as_ref().unwrap().as_raw().z == 1.0)
             ),
             "Symmetric" => assert!(matches!(extrude.span, Some(Span::Between { .. }))),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     }
     let valid = [
@@ -639,7 +639,7 @@ fn distinguishes_absent_and_malformed_part_extrusion_flags() {
                 matches!(&extrude.direction, Some(ExtrudeDirection::Along { direction, .. }) if direction.resolved.as_ref().unwrap().as_raw().z == -1.0)
             ),
             "Symmetric" => assert!(matches!(extrude.span, Some(Span::Symmetric { .. }))),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     }
 
@@ -795,7 +795,7 @@ fn distinguishes_absent_and_malformed_revolution_flags() {
             ),
             "AllowMultiFace" => assert_eq!(revolve.loops, None),
             "Solid" => assert_eq!(revolve.output.body, Some(BodyForm::Sheet)),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     }
     let valid = [
@@ -853,7 +853,7 @@ fn distinguishes_absent_and_malformed_revolution_flags() {
             ),
             "AllowMultiFace" => assert_eq!(revolve.loops, Some(LoopNesting::OneLevel)),
             "Solid" => assert_eq!(revolve.output.body, Some(BodyForm::Solid)),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     }
 
@@ -1285,10 +1285,10 @@ fn transfers_parametric_part_helix_and_spiral_construction() {
     ));
     assert!(curve.native_options.contains_key("fcstd:SegmentLength"));
     let Operation::Curve(curve) = &feature("Helix").definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let CurveDefinition::Helix(helix) = &curve.definition else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(
         matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchHeight { pitch: Some(Dimension::Literal(pitch)), height: Some(Dimension::Literal(height)) }), taper: Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(Dimension::Parameter(_))) } if pitch.get() == 4.0 && height.get() == 20.0)

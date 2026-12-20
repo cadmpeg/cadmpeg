@@ -15,12 +15,48 @@ use crate::loss::AlibreLossCode;
 pub(crate) const SAB_STREAM: &str = "SAB_DATA";
 /// Stream holding the Alibre feature model as STEP text.
 pub(crate) const STEP_STREAM: &str = "STEP_DATA";
+
+/// The stream that repeats the parameters of `STEP_DATA`.
+pub(crate) const PARAMETER_STREAM: &str = "DESIGN_PARAMETER_DATA";
 /// Stream holding the component references of an assembly.
 pub(crate) const CONSTITUENTS_STREAM: &str = "CONSTITUENTS";
 /// The stream of the names of the faces and the topology signatures.
 pub(crate) const AUTOGRAPH_STREAM: &str = "AUTOGRAPH_DATA";
+const GLOBAL_CACHE_STREAM: &str = "GLOBAL_PARAMETER_DATA_CACHE";
 const PROPERTIES_STREAM: &str = "PROP_DATA";
 const VERSION_STREAM: &str = "VERSION";
+
+/// `head` followed by zero bytes up to `N` bytes.
+const fn padded<const N: usize>(head: &[u8]) -> [u8; N] {
+    let mut bytes = [0; N];
+    let mut at = 0;
+    while at < head.len() {
+        bytes[at] = head[at];
+        at += 1;
+    }
+    bytes
+}
+
+const GLOBAL_CACHE_EMPTY: [u8; 20] = padded(&[]);
+const PROPERTY_EMPTY: [u8; 12] = padded(&[1]);
+const THREAD_EMPTY: [u8; 12] = padded(&[1, 0x56]);
+const HOLE_EMPTY: [u8; 20] = padded(&[0, 0x56]);
+
+/// The streams that hold no content in one fixed form, with that form.
+const EMPTY_FORMS: [(&str, &[u8]); 5] = [
+    (GLOBAL_CACHE_STREAM, &GLOBAL_CACHE_EMPTY),
+    ("CUSTOM_ITEM_PROP_DATA", &PROPERTY_EMPTY),
+    ("STANDARD_DESIGN_PROP_DATA", &PROPERTY_EMPTY),
+    ("EXTERNAL_THREAD_OPERATIONS_DATA", &THREAD_EMPTY),
+    ("HOLE_OPERATIONS_DATA", &HOLE_EMPTY),
+];
+
+/// Whether the bytes of the named stream are the empty form of that stream.
+pub(crate) fn is_empty_form(name: &str, bytes: &[u8]) -> bool {
+    EMPTY_FORMS
+        .iter()
+        .any(|(stream, form)| name.eq_ignore_ascii_case(stream) && bytes == *form)
+}
 
 /// The kind of document a compound file holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,22 +146,42 @@ impl<'a> AlibreContainer<'a> {
             .collect()
     }
 
-    /// The loss naming the streams whose content the IR does not carry.
-    pub(crate) fn undecoded_streams_loss(&self) -> Option<LossNote> {
-        let names: Vec<&str> = self
-            .snapshot
+    /// The names of the streams that no reader consumes, in directory order:
+    /// every stream that `consumed` rejects and whose bytes are not a known
+    /// empty form.
+    fn unread_streams(
+        &self,
+        ctx: &DecodeContext<'a>,
+        consumed: impl Fn(&str) -> bool,
+    ) -> Vec<&str> {
+        self.snapshot
             .entries()
             .iter()
             .filter_map(|entry| match entry {
                 CompoundEntry::Stream(stream) => Some(stream.path()),
                 CompoundEntry::Storage(_) => None,
             })
+            .filter(|name| !consumed(name))
             .filter(|name| {
-                [SAB_STREAM, STEP_STREAM, AUTOGRAPH_STREAM]
-                    .iter()
-                    .all(|read| !name.eq_ignore_ascii_case(read))
+                !self
+                    .stream(ctx, name)
+                    .is_ok_and(|view| is_empty_form(name, view.window()))
             })
-            .collect();
+            .collect()
+    }
+
+    /// The loss naming the streams whose content the IR does not carry.
+    pub(crate) fn undecoded_streams_loss(
+        &self,
+        ctx: &DecodeContext<'a>,
+        parameters_carried: bool,
+    ) -> Option<LossNote> {
+        let names = self.unread_streams(ctx, |name| {
+            [SAB_STREAM, STEP_STREAM, AUTOGRAPH_STREAM]
+                .iter()
+                .any(|read| name.eq_ignore_ascii_case(read))
+                || (parameters_carried && name.eq_ignore_ascii_case(PARAMETER_STREAM))
+        });
         (!names.is_empty()).then(|| {
             AlibreLossCode::SourceStreamsUndecoded
                 .note(format!("streams without a decoder: {}", names.join(", ")))
@@ -134,18 +190,12 @@ impl<'a> AlibreContainer<'a> {
 
     /// The loss naming the streams of an assembly whose content the IR does
     /// not carry: every stream but `STEP_DATA`, which the assembly reader
-    /// decodes.
-    pub(crate) fn undecoded_assembly_streams_loss(&self) -> Option<LossNote> {
-        let names: Vec<&str> = self
-            .snapshot
-            .entries()
-            .iter()
-            .filter_map(|entry| match entry {
-                CompoundEntry::Stream(stream) => Some(stream.path()),
-                CompoundEntry::Storage(_) => None,
-            })
-            .filter(|name| !name.eq_ignore_ascii_case(STEP_STREAM))
-            .collect();
+    /// decodes, and the streams in a known empty form.
+    pub(crate) fn undecoded_assembly_streams_loss(
+        &self,
+        ctx: &DecodeContext<'a>,
+    ) -> Option<LossNote> {
+        let names = self.unread_streams(ctx, |name| name.eq_ignore_ascii_case(STEP_STREAM));
         (!names.is_empty()).then(|| {
             AlibreLossCode::SourceStreamsUndecoded.note(format!(
                 "streams without a decoder: {}; the component references of CONSTITUENTS repeat those of STEP_DATA",
@@ -251,7 +301,7 @@ fn classify(entry: &CompoundEntry) -> ContainerRole {
 
 #[cfg(test)]
 mod tests {
-    use super::{has_alibre_evidence, version_document_guid};
+    use super::{has_alibre_evidence, is_empty_form, version_document_guid};
 
     #[test]
     fn the_document_guid_follows_the_first_bar_of_the_version_text() {
@@ -266,6 +316,19 @@ mod tests {
             None
         );
         assert_eq!(version_document_guid(b"a|58F88938-2D66"), None);
+    }
+
+    #[test]
+    fn an_empty_form_must_match_its_stream_and_every_byte() {
+        let mut thread = vec![1, 0x56];
+        thread.resize(12, 0);
+        assert!(is_empty_form("EXTERNAL_THREAD_OPERATIONS_DATA", &thread));
+        assert!(!is_empty_form("CUSTOM_ITEM_PROP_DATA", &thread));
+        thread[11] = 1;
+        assert!(!is_empty_form("EXTERNAL_THREAD_OPERATIONS_DATA", &thread));
+        assert!(is_empty_form("GLOBAL_PARAMETER_DATA_CACHE", &[0; 20]));
+        assert!(!is_empty_form("GLOBAL_PARAMETER_DATA_CACHE", &[0; 19]));
+        assert!(!is_empty_form("PROP_DATA", &[0; 20]));
     }
 
     fn paths(names: &[&str]) -> Vec<String> {

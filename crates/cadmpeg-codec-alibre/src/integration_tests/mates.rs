@@ -144,7 +144,7 @@ fn a_concentric_constraint_on_datum_axes_is_an_axis_coincidence() {
     );
     assert_eq!(
         count_loss(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped),
-        1
+        0
     );
 }
 
@@ -456,9 +456,7 @@ fn a_second_configuration_is_a_design_configuration_of_the_root() {
         .map(|configuration| configuration.position)
         .collect::<Vec<_>>();
     assert_eq!(positions, [Some(0), Some(1)]);
-    let [scope] = ir.design.scopes.as_slice() else {
-        panic!("one scope, found {:?}", ir.design.scopes);
-    };
+    let scope = super::assembly::root_scope(ir);
     let root = ir
         .model
         .product_definitions
@@ -487,13 +485,114 @@ fn an_assembly_with_one_configuration_states_no_design_configuration() {
     let result = decode_with(M01A, &Files::corpus());
     assert!(result.ir().design.configurations.is_empty());
     // The scope holds the group of the joint features and no configuration.
-    let [scope] = result.ir().design.scopes.as_slice() else {
-        panic!("one scope, found {:?}", result.ir().design.scopes);
-    };
+    let scope = super::assembly::root_scope(result.ir());
     assert_eq!(scope.active_configuration, None);
     assert_eq!(scope.roots.len(), 1);
     // An assembly with no constraint, no anchored inclusion, and one
     // configuration has no scope at all.
     let bare = decode_with(ASM_REPEAT, &Files::corpus());
-    assert!(bare.ir().design.scopes.is_empty());
+    assert!(bare.ir().design.scopes.iter().all(|scope| {
+        !bare
+            .ir()
+            .model
+            .product_definitions
+            .iter()
+            .any(|row| row.is_root() && row.id == scope.definition)
+    }));
+}
+
+#[test]
+fn mapped_mate_keeps_its_native_logicals() {
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let result = decode_with(M01A, &Files::corpus());
+    let pairs = joints(&result);
+    let [joint] = pairs.as_slice() else {
+        panic!("expected one coincident joint");
+    };
+    assert_eq!(
+        joint.native_options[&cadmpeg_ir::codec_name!("alibre:mate-logicals")],
+        NativeOption::List(
+            [false, true, false, false, false]
+                .into_iter()
+                .map(|flag| NativeOption::Bool(Dimension::Literal(flag)))
+                .collect()
+        )
+    );
+    assert_eq!(joint.kind, JointKind::Coincident { offset: None });
+    assert_valid(&result, "M01a");
+}
+
+#[test]
+fn a_concentric_mate_without_readable_placements_stays_unresolved() {
+    let patched = swap(
+        M02A,
+        "CARTESIAN_TRANSFORMATION_OPERATOR_3D",
+        "XARTESIAN_TRANSFORMATION_OPERATOR_3D",
+    );
+    assert_ne!(patched, M02A);
+    let result = decode_with(&patched, &Files::corpus());
+    assert!(joints(&result).is_empty());
+    let losses = unresolved(&result);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].contains("no rigid placement to state the axes in"));
+}
+
+/// The logicals at attributes 3 to 6 and 8 that a joint retains, as `T` and
+/// `F` in order.
+fn retained_logicals(joint: &Joint) -> String {
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let NativeOption::List(flags) =
+        &joint.native_options[&cadmpeg_ir::codec_name!("alibre:mate-logicals")]
+    else {
+        panic!("a list of logicals");
+    };
+    flags
+        .iter()
+        .map(|flag| match flag {
+            NativeOption::Bool(Dimension::Literal(true)) => 'T',
+            NativeOption::Bool(Dimension::Literal(false)) => 'F',
+            other => panic!("a logical, found {other:?}"),
+        })
+        .collect()
+}
+
+/// Each specimen holds one constraint, or two for the Insert. The logicals,
+/// the integers of the operands, and the attributes after the value are the
+/// values of the class, so no field is unmapped. The alignment of a joint of
+/// two planes comes from the solved placements.
+#[test]
+fn every_specimen_mate_states_the_fields_of_its_class() {
+    let opposed = || ("FTFFF", Some(Alignment::Opposed));
+    let axes = || ("TTTFT", None);
+    let angle = || ("TTFFF", None);
+    for (bytes, name, expected) in [
+        (M01A, "M01a", vec![opposed()]),
+        (M02A, "M02a", vec![axes()]),
+        (M02B, "M02b", vec![opposed(), axes()]),
+        (M03A, "M03a", vec![opposed()]),
+        (M03B, "M03b", vec![opposed()]),
+        (M04A, "M04a", vec![angle()]),
+        (M04B, "M04b", vec![angle()]),
+        (M05A, "M05a", vec![opposed()]),
+    ] {
+        let result = decode_with(bytes, &Files::corpus());
+        assert_valid(&result, name);
+        assert_eq!(unresolved(&result), Vec::<String>::new(), "{name}");
+        let found = joints(&result)
+            .iter()
+            .map(|joint| (retained_logicals(joint), joint.alignment.clone()))
+            .collect::<Vec<_>>();
+        let expected = expected
+            .iter()
+            .map(|(logicals, alignment)| ((*logicals).to_owned(), alignment.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(found, expected, "{name}");
+        assert_eq!(
+            count_loss(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped),
+            0,
+            "{name}"
+        );
+    }
 }

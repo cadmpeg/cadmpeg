@@ -265,11 +265,17 @@ fn unsupported_derived_forms_keep_native_features_and_valid_native_links() {
                 f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
                     == Some("inventor:pmdc:feature#dc-1")
             })
-            .expect("native derived feature");
-        assert!(matches!(
-            &feature.definition.operation,
-            FeatureOperation::Native { .. }
-        ));
+            .expect("derived feature");
+        // Version 18 uses the same source and component body as version 19.
+        let stored = change == 0;
+        assert_eq!(
+            matches!(
+                &feature.definition.operation,
+                FeatureOperation::Stored { .. }
+            ),
+            stored,
+            "mutation {change}"
+        );
         assert!(report.losses.iter().any(|loss| loss.code
             == InventorLossCode::FeatureDerivedSourceNative
                 .note("source retention")
