@@ -152,6 +152,26 @@ fn mode_one_derives_the_increasing_map_onto_the_header_range() {
 }
 
 #[test]
+fn class_bf_and_the_wide_header_use_the_c0_productions() {
+    let bytes = affine();
+    let short = parse(0xc0, &bytes).expect("class c0");
+    assert_eq!(parse(0xbf, &bytes).expect("class bf"), short);
+    let mut wide = Vec::new();
+    wide.extend_from_slice(&bytes[..3]);
+    wide.extend_from_slice(&[0x01, 0x00, 0x00, 0x00, bytes[4], 0x00]);
+    wide.extend_from_slice(&bytes[6..]);
+    assert_eq!(parse(0xc0, &wide).expect("wide class c0"), short);
+    assert_eq!(parse(0xbf, &wide).expect("wide class bf"), short);
+    assert_eq!(
+        parse(0xc1, &wide).expect("wide class c1"),
+        parse(0xc1, &bytes).expect("class c1")
+    );
+    wide.push(0);
+    assert!(parse(0xbf, &wide).is_none());
+    assert!(parse(0xbf, &[0x81, 0x81, 0x81, 0, 0]).is_none());
+}
+
+#[test]
 fn class_c0_mode_three_keeps_the_header_when_active_limits_differ() {
     let mut bytes = affine();
     bytes[62..70].copy_from_slice(&0.0_f64.to_le_bytes());

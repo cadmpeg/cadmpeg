@@ -264,24 +264,19 @@ fn e5_topology_follows_face_loop_and_serialized_edge_members() {
             .collect::<Vec<_>>(),
         vec![600, 601]
     );
-    assert_eq!(topology.pcurves.len(), 7);
+    assert_eq!(topology.pcurves.len(), 6);
+    assert!(!topology.pcurves.contains_key(&403));
+    assert!(!topology.bounds.contains_key(&900));
     assert!(matches!(
         topology.pcurves[&400],
         crate::families::e5::graph::E5Pcurve::Line { direction, .. }
             if direction == finite_pair([1.0, 0.0])
     ));
-    assert_eq!(topology.bounds[&900].entries[0].parameter.get(), 0.25);
-    assert_eq!(topology.bounds[&900].entries[1].representation, 200);
     assert_eq!(topology.curve_supports[&200].pcurves(), &[400, 410]);
     assert_eq!(
         topology.curve_supports[&200].range,
         finite_pair([-10.0, 10.0])
     );
-    assert!(matches!(
-        topology.pcurves[&403],
-        crate::families::e5::graph::E5Pcurve::Jet { ref sites, .. }
-            if sites.iter().map(|site| site.knot.get()).collect::<Vec<_>>() == [0.0, 1.0]
-    ));
 
     let mut missing_support = bytes.clone();
     let support_start = missing_support
