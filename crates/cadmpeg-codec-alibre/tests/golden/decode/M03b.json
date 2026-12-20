@@ -4179,14 +4179,15 @@
                   "extra": [
                     {
                       "admission": {
-                        "kind": "admitted"
+                        "kind": "unverified",
+                        "using": "save-format-217"
                       },
                       "declared": {
                         "reference_width": "4",
                         "save_format_major": "33",
                         "save_format_minor": "0"
                       },
-                      "dialect": "acis:save-format-33"
+                      "dialect": "acis:save-format-binary-other"
                     }
                   ],
                   "primary": {
@@ -4528,7 +4529,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 1e-6
+      "linear": 9.999999999999999e-6
     },
     "units": {
       "angle": "radian",
@@ -4593,6 +4594,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "assembly.member-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P01a: the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "history.dimension-annotation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -4611,18 +4624,6 @@
           }
         },
         "message": "component P01a: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-tolerance-unmerged",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P01a: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
         "severity": "warning"
       }
     ],
@@ -5397,7 +5398,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "5c6fc26ce0e3c1c8cd32908a39ea9c88f120244c2e5dae869000a83a3ff580c5",
+    "content_digest": "75ad6cb2cd4a7285ed97cbad90a4e15d35acd87a478b62aa77a31fc191f4095d",
     "decode_digest": "79cb6f6d63223fb86d2152f222840474c6316082d8419aef02d6048a426d764a",
     "file_digests": {},
     "retained_records": {},

@@ -1022,16 +1022,15 @@ fn datums_off_the_origin_or_absent_are_reported() {
 }
 
 #[test]
-fn a_component_with_other_tolerances_than_the_assembly_is_reported() {
+fn the_assembly_states_the_tolerances_of_its_components() {
     let synth = Synth::new(vec![
         Inc::new("a/asm_box", BOX_GUID),
         Inc::new("a/asm_box", BOX_GUID),
     ]);
     let result = decode_synth(&synth, &Beside::parts());
-    let losses = losses_of(&result, AlibreLossCode::AssemblyMemberToleranceUnmerged);
-    // The component is merged once.
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].starts_with("component asm_box: states the document tolerances"));
+    // The SAB_DATA header of the part states `resabs` 1e-6 cm.
+    assert!((result.ir().tolerances.linear.get() - 1.0e-5).abs() <= 1.0e-18);
+    assert!(losses_of(&result, AlibreLossCode::AssemblyMemberToleranceUnmerged).is_empty());
 }
 
 /// The GUID of the datum of `asm_box` of this kind whose direction is `direction`.
