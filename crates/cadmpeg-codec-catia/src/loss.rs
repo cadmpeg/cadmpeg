@@ -266,6 +266,16 @@ pub(crate) enum CatiaLossCode {
     AttributesPmiCompositeLinkUntransferred,
     /// Visualization value blocks lack a proven typed face or body target.
     AttributesVisualizationUnbound,
+    /// A class-`0x97` circle uses the 56-byte numeric remainder.
+    ///
+    /// That remainder stores one trailing marker whose value is 1, in place of
+    /// the two tail scalars of the 64-byte remainder. The circle is transferred.
+    GeometryE5ShortCircleRemainder,
+    /// A class-`0x09` loop omits its surface reference.
+    ///
+    /// The face surface reference supplies the loop surface. The sign trailer
+    /// keeps the standard prefix and omits the terminal zero word.
+    TopologyE5LoopSurfaceOmitted,
 }
 }
 
@@ -423,6 +433,8 @@ impl CatiaLossCode {
                 "attributes.pmi-composite-link-untransferred"
             }
             Self::AttributesVisualizationUnbound => "attributes.visualization-unbound",
+            Self::GeometryE5ShortCircleRemainder => "geometry.e5-short-circle-remainder",
+            Self::TopologyE5LoopSurfaceOmitted => "topology.e5-loop-surface-omitted",
         }
     }
 
@@ -465,7 +477,9 @@ impl CatiaLossCode {
             | Self::GeometryRollingOffsetReadingInferred
             | Self::GeometrySplineEndpointReadingInferred
             | Self::GeometrySphericalStationReadingInferred
-            | Self::GeometryPcurveTerminalReadingInferred => LossTaxonomy::DecodeDiagnostic,
+            | Self::GeometryPcurveTerminalReadingInferred
+            | Self::GeometryE5ShortCircleRemainder
+            | Self::TopologyE5LoopSurfaceOmitted => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryCarrierSummary => LossTaxonomy::CarrierSummary,
             Self::GeometryRollingSheetExtended
             | Self::GeometryRuledSheetExtended
@@ -699,6 +713,8 @@ mod tests {
                 "attributes.pmi-field-key-unresolved",
                 "attributes.pmi-composite-link-untransferred",
                 "attributes.visualization-unbound",
+                "geometry.e5-short-circle-remainder",
+                "topology.e5-loop-surface-omitted",
             ]
         );
     }
