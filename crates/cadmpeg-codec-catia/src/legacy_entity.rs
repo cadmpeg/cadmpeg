@@ -1705,5 +1705,68 @@ fn text_value_allow_empty(bytes: &[u8]) -> Option<&str> {
         .then_some(value)
 }
 
+/// The class name at the end of one identity interval.
+///
+/// The interval ends with `<inclusive-length> <name> <selector> 80 <B>
+/// 80 <B> 80 <C> 00 <a> 00 <b>`. The two `B` words are equal and nonzero.
+/// `selector` is `80 <A>` with `A` nonzero, or a page byte `D1..E4` and one
+/// low byte. The name is the longest token that the length byte frames.
+pub(crate) fn class_suffix(interval: &[u8]) -> Option<String> {
+    let mut end = interval.len().checked_sub(4)?;
+    let closer = interval.get(end..end + 4)?;
+    if closer[0] != 0 || closer[2] != 0 {
+        return None;
+    }
+    let mut words = [0_u32; 3];
+    for word in &mut words {
+        if end < 5 || interval[end - 5] != 0x80 {
+            return None;
+        }
+        *word = View::u32_le_at(interval, end - 4)?;
+        end -= 5;
+    }
+    if words[1] == 0 || words[1] != words[2] {
+        return None;
+    }
+    if end >= 5 && interval[end - 5] == 0x80 {
+        if View::u32_le_at(interval, end - 4)? == 0 {
+            return None;
+        }
+        end -= 5;
+    } else if end >= 2 && (0xd1..=0xe4).contains(&interval[end - 2]) {
+        end -= 2;
+    } else {
+        return None;
+    }
+    let mut found = None;
+    let limit = end.min(64);
+    for name_len in 1..limit {
+        let Some(start) = end.checked_sub(name_len) else {
+            break;
+        };
+        if start == 0 {
+            break;
+        }
+        if usize::from(interval[start - 1]) != name_len + 1 {
+            continue;
+        }
+        if let Some(name) = class_token(&interval[start..end]) {
+            found = Some(name);
+        }
+    }
+    found
+}
+
+fn class_token(bytes: &[u8]) -> Option<String> {
+    let (first, rest) = bytes.split_first()?;
+    if !first.is_ascii_alphabetic() && *first != b'_' {
+        return None;
+    }
+    rest.iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+        .then_some(())?;
+    Some(std::str::from_utf8(bytes).ok()?.to_owned())
+}
+
 #[cfg(test)]
 mod tests;

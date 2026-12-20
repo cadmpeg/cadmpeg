@@ -26,13 +26,15 @@ pub(crate) const PLANES: [&str; 9] = [
 
 /// The operation of each feature class. A class with none here holds no
 /// operation the decoder knows.
-pub(super) fn operation(class: &str) -> Operation {
+pub(crate) fn operation(class: &str) -> Operation {
     match class {
-        SKETCH => Operation::UnreadSketch,
-        "GSMPoint" | "GSMPointBetween" | "GSMPointCenter" | "GSMPointCoord" | "GSMPointOnCurve"
-        | "GSMPointOnPlane" | "GSMPointOnSurface" => Operation::Point,
+        SKETCH | "Sketch" => Operation::UnreadSketch,
+        "Point" | "GSMPoint" | "GSMPointBetween" | "GSMPointCenter" | "GSMPointCoord"
+        | "GSMPointOnCurve" | "GSMPointOnPlane" | "GSMPointOnSurface" => Operation::Point,
         "AxisSystem" => Operation::AxisSystem,
-        "GSMLine" | "GSMLinePtDir" | "GSMLinePtPt" | "GSMAxisLine" => Operation::Curve(Curve::Line),
+        "Line" | "GSMLine" | "GSMLinePtDir" | "GSMLinePtPt" | "GSMAxisLine" => {
+            Operation::Curve(Curve::Line)
+        }
         "GSMHelix" => Operation::Curve(Curve::Helix),
         "GSMSpiral" => Operation::Curve(Curve::Spiral),
         "GSMIntersect" => Operation::Curve(Curve::Intersection),

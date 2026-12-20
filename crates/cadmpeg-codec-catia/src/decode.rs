@@ -3894,7 +3894,7 @@ fn finish_decode(
     }
     if !native.legacy_entity_runs.is_empty() {
         report.losses.push((CatiaLossCode::HistoryLegacyRunsUnresolved).note(format!(
-            "{native_data} {} legacy design run(s) with {legacy_schema_program_count} complete compact schema program(s), containing {legacy_schema_identifier_count} complete identifier packet(s), and {legacy_entity_identity_count} source-ordered entity identity marker(s), comprising {legacy_identity_lead_81_count} lead-81, {legacy_identity_lead_82_count} lead-82, {legacy_identity_lead_e5_count} lead-E5, and {legacy_identity_lead_fd_count} lead-FD record(s), {legacy_role_selector_count} complete schema role selector(s), including {legacy_selected_role_count} unresolved schema-selected role name(s) and {legacy_role_field_binding_count} immediate schema-field binding(s), {legacy_schema_field_count} complete role-bounded schema field(s), {legacy_text_field_count} complete schema text field(s), including {legacy_e3_role_tail_text_field_count} with E3 paged-role tails and {legacy_role_text_field_count} role-bound text field(s), {legacy_relation_count} typed expression/signature pair(s), including {legacy_parameter_relation_count} with exact parameter identities, {legacy_synchronous_state_count} relation update-state field(s), comprising {legacy_synchronous_relation_count} synchronous and {legacy_asynchronous_relation_count} asynchronous state(s), {legacy_type_descriptor_count} type descriptor(s), including {legacy_literal_type_descriptor_count} literal name(s), {legacy_scalar_value_count} typed scalar evaluation(s), including {legacy_named_scalar_value_count} named scalar(s), {legacy_string_value_count} string value(s), including {legacy_named_string_value_count} named string(s), and {legacy_integer_value_count} signed integer value(s), including {legacy_named_integer_value_count} named integer(s); {} legacy parameter(s), including {} resolved through descriptor selectors, and {} local-input legacy formula(s) transferred, while remaining selector semantics, unbound relation ownership and parameters, unresolved selector types, feature semantics, and feature history remain unresolved.",
+            "{native_data} {} legacy design run(s) with {legacy_schema_program_count} complete compact schema program(s), containing {legacy_schema_identifier_count} complete identifier packet(s), and {legacy_entity_identity_count} source-ordered entity identity marker(s), comprising {legacy_identity_lead_81_count} lead-81, {legacy_identity_lead_82_count} lead-82, {legacy_identity_lead_e5_count} lead-E5, and {legacy_identity_lead_fd_count} lead-FD record(s), {legacy_role_selector_count} complete schema role selector(s), including {legacy_selected_role_count} unresolved schema-selected role name(s) and {legacy_role_field_binding_count} immediate schema-field binding(s), {legacy_schema_field_count} complete role-bounded schema field(s), {legacy_text_field_count} complete schema text field(s), including {legacy_e3_role_tail_text_field_count} with E3 paged-role tails and {legacy_role_text_field_count} role-bound text field(s), {legacy_relation_count} typed expression/signature pair(s), including {legacy_parameter_relation_count} with exact parameter identities, {legacy_synchronous_state_count} relation update-state field(s), comprising {legacy_synchronous_relation_count} synchronous and {legacy_asynchronous_relation_count} asynchronous state(s), {legacy_type_descriptor_count} type descriptor(s), including {legacy_literal_type_descriptor_count} literal name(s), {legacy_scalar_value_count} typed scalar evaluation(s), including {legacy_named_scalar_value_count} named scalar(s), {legacy_string_value_count} string value(s), including {legacy_named_string_value_count} named string(s), and {legacy_integer_value_count} signed integer value(s), including {legacy_named_integer_value_count} named integer(s); {} legacy parameter(s), including {} resolved through descriptor selectors, and {} local-input legacy formula(s) transferred, while remaining selector semantics, unbound relation ownership and parameters, unresolved selector types, and unread feature operands remain unresolved.",
             native.legacy_entity_runs.len(),
             formula_transfer.legacy_parameter_count,
             formula_transfer.legacy_selector_parameter_count,
@@ -3924,6 +3924,17 @@ fn finish_decode(
                 appearance_transfer.transferred_packets(),
             )));
     }
+    let legacy_features = if design_feature_transfer.operations.is_empty() {
+        crate::legacy_features::transfer(
+            ctx,
+            scan.data.as_ref(),
+            &native,
+            matches!(modeling_graph_scope, ModelingGraphScope::Unresolved),
+        )?
+    } else {
+        crate::legacy_features::Transfer::default()
+    };
+    let use_legacy = !legacy_features.operations.is_empty();
     if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
         let design = ir.design.clone();
         let definitions = ir.model.product_definitions.clone();
@@ -3937,7 +3948,11 @@ fn finish_decode(
                 &crate::design_v11::Records {
                     parameters: &formula_transfer.parameters,
                     constraints: &design_feature_transfer.constraints,
-                    operations: &design_feature_transfer.operations,
+                    operations: if use_legacy {
+                        &legacy_features.operations
+                    } else {
+                        &design_feature_transfer.operations
+                    },
                 },
                 &mut report.losses,
             )
@@ -3950,6 +3965,7 @@ fn finish_decode(
                     .note(format!("catia v11 design layer is not stated: {error}")),
             );
         } else {
+            crate::legacy_features::apply(&mut ir, &legacy_features);
             let mut stated =
                 cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
             crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
