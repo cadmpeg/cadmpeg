@@ -449,6 +449,9 @@ fn finish_decode(
         .find(|record| record.data() == Some(scan.data.as_ref()))
         .map(|record| cadmpeg_ir::ids::Identity::from(record.id().clone()));
     given_up.extend(refusal.take_given_up(ctx, image.as_ref())?);
+    if let Some(main) = scan.main_data_stream() {
+        crate::display_mesh::attach(scan.data.as_ref(), main, &mut ir, &mut report);
+    }
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         &mut admitted_model_entities,
