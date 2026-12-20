@@ -1380,3 +1380,39 @@ fn a_handle_tail_context_component_can_end_with_a_point() {
     assert!(tail.get("point").truthy());
     assert_eq!(reader.p, end);
 }
+
+/// The standard tail after a context component (twelve zero bytes, i32 `-1`,
+/// u16 `0`, a null or back-reference pointer and the entity name) is not a
+/// point: the walk keeps the pointer and the name.
+#[test]
+fn a_handle_tail_context_component_with_a_named_pointer_is_not_a_point() {
+    for pointer in [[0, 0], [1, 0]] {
+        let mut bytes = vec![0; 4];
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend(crate::test_support::carchive::declaration(
+            "moGlobalVarRefWrapper_c",
+        ));
+        bytes.extend_from_slice(&[0; 12]);
+        bytes.extend_from_slice(&[0xff; 4]);
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&pointer);
+        bytes.extend_from_slice(&[0; 6]);
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 5]);
+        for unit in "Line1".encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        let end = bytes.len();
+        bytes.extend(crate::test_support::carchive::declaration("moCompFace_c"));
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(16000));
+        let tail = cseh_tail(&mut reader, false).expect("the tail reads");
+        let V::List(items) = &tail else {
+            panic!("the standard tail is a pointer and a name: {tail:?}");
+        };
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[1].as_str(), Some("Line1"));
+        assert_eq!(reader.p, end);
+    }
+}

@@ -5046,8 +5046,9 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             return Ok(n);
         } else if r.eq(r.p, &zeros12_then(&[0xff; 4]))
             && (0..3).all(|i| {
-                r.pf64(r.p + CSEH_POINT_LEAD + 8 * i)
-                    .is_ok_and(f64::is_finite)
+                r.pf64(r.p + CSEH_POINT_LEAD + 8 * i).is_ok_and(|v| {
+                    v == 0.0 || (CSEH_POINT_MIN..FACE_FORM_BOX_LIMIT).contains(&v.abs())
+                })
             })
             && objat(r, r.p + CSEH_POINT_LEAD + 24)
         {
@@ -5242,6 +5243,9 @@ const ENTITY_NAME_LONG_LEAD: usize = 12;
 const CSEH_NAME_REACH: usize = 32;
 /// The twelve zero bytes and i32 `-1` before the point of a context component's tail.
 const CSEH_POINT_LEAD: usize = 16;
+/// The smallest non-zero magnitude of a coordinate of that point; the
+/// standard tail's pointer and name read as smaller values.
+const CSEH_POINT_MIN: f64 = 1.0e-30;
 
 /// The most items a sheet-metal sketch's bend block writes.
 const BEND_ITEMS_MAX: usize = 256;
