@@ -2260,6 +2260,137 @@ mod tests {
         assert!(measured.records.is_empty(), "{:?}", measured.records);
         assert!(measured.outside.is_empty(), "{:?}", measured.outside);
     }
+
+    #[test]
+    fn chunked_canonical_json_and_sidecar_byte_identical_to_serial() {
+        use crate::annotations::AnnotationBuilder;
+        use crate::source_fidelity::{DecodeSidecar, RetainedSourceRecord, SourceFidelity};
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, Spool};
+
+        #[derive(Debug, Default)]
+        struct Buffer(std::sync::Mutex<Vec<u8>>);
+        impl Spool for Buffer {
+            fn restart(&self) {
+                self.0.lock().unwrap().clear();
+            }
+            fn append(&self, bytes: &[u8]) {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+            }
+        }
+
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_recursion_depth = 1024;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+
+        let mut ir = CadIr::empty();
+        for i in 0..1600_usize {
+            ir.geometry.points.push(crate::topology::Point::new(
+                format!("test:model:pt#{i}").try_into().unwrap(),
+                crate::units::FinitePoint3::new(crate::math::Point3::new(
+                    f64::from(u32::try_from(i).unwrap()) * 0.25,
+                    -0.0,
+                    1.5,
+                ))
+                .unwrap(),
+                None,
+            ));
+        }
+        let mut records = Vec::with_capacity(1400);
+        for i in 0..1400_usize {
+            let id = format!("test:scope:item#{i:04}");
+            let json = format!("{{\"id\":\"{id}\",\"seq\":{i},\"z\":-0.0}}");
+            records.push(NativeRecord::from_canonical_flat(&ctx, &id, json, 1).unwrap());
+        }
+        ir.native
+            .namespace_mut(crate::codec_id!("test"))
+            .set_arena_records("items", records)
+            .unwrap();
+        ir.finalize();
+
+        let mut serial_bytes = Vec::new();
+        super::finite_json::write_canonical_json_erased(
+            super::finite_json::admission::CanonicalAdmission::limited(&ctx, "serial reference"),
+            &mut serial_bytes,
+            &|serializer| {
+                ir.serialize_pretty_erased(
+                    serializer,
+                    super::finite_json::admission::CanonicalAdmission::limited(
+                        &ctx,
+                        "serial reference",
+                    ),
+                )
+            },
+        )
+        .unwrap();
+        let serial_digest = super::digest::Sha256Digest::from_bytes(super::sha256(&serial_bytes));
+
+        let spool = Buffer::default();
+        let (res, measured) = super::measured_content_digest(&ctx, &ir, Some(&spool));
+        let rendering = res.unwrap();
+        let content_digest = rendering.content_digest();
+        assert_eq!(spool.0.lock().unwrap().as_slice(), serial_bytes.as_slice());
+        assert_eq!(content_digest, serial_digest);
+        assert!(measured.records.is_empty());
+
+        // Depth exhaustion refusal falls back cleanly and matches bounded probe.
+        let deep = crate::bounds::MAX_DOCUMENT_DEPTH - 4;
+        let deep_json = format!(
+            "{{\"id\":\"test:scope:item#9999\",\"x\":{}{}}}",
+            "[".repeat(deep),
+            "]".repeat(deep)
+        );
+        let deep_rec =
+            NativeRecord::from_canonical_flat(&ctx, "test:scope:item#9999", deep_json, deep + 1)
+                .unwrap();
+        let mut deep_ir = ir.clone();
+        deep_ir
+            .native
+            .namespace_mut(crate::codec_id!("test"))
+            .set_arena_records("items", vec![deep_rec])
+            .unwrap();
+        deep_ir.finalize();
+        let (deep_res, deep_measured) = super::measured_content_digest(&ctx, &deep_ir, None);
+        deep_res.unwrap();
+        assert!(!deep_measured.records.is_empty());
+
+        // DecodeSidecar::write_bound parallel chunk path byte-identical to serial.
+        let mut fidelity = SourceFidelity::new(content_digest.clone());
+        let mut builder = AnnotationBuilder::new();
+        for i in 0..900_usize {
+            let id = format!("test:entity:item#{i:04}");
+            fidelity
+                .insert_retained_record(
+                    id.clone().try_into().unwrap(),
+                    RetainedSourceRecord::whole(
+                        crate::provenance::SourceOwner::Root,
+                        format!("{{\"id\":\"{id}\",\"i\":{i}}}").into_bytes(),
+                    ),
+                )
+                .unwrap();
+            builder.exactness(id, crate::Exactness::ByteExact);
+        }
+        let annotations = builder.build();
+        let mut serial_sidecar = Vec::new();
+        DecodeSidecar::write_bound_serial(
+            &mut serial_sidecar,
+            &content_digest,
+            &cadmpeg_core::json!({ "ok": true }),
+            &fidelity,
+            &annotations,
+        )
+        .unwrap();
+        let mut parallel_sidecar = Vec::new();
+        DecodeSidecar::write_bound(
+            &mut parallel_sidecar,
+            &content_digest,
+            &cadmpeg_core::json!({ "ok": true }),
+            &fidelity,
+            &annotations,
+        )
+        .unwrap();
+        assert_eq!(parallel_sidecar, serial_sidecar);
+    }
 }
 
 #[cfg(test)]

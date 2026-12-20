@@ -165,11 +165,13 @@ struct Extent<'a> {
 /// Each record of `topology`, a `Topology` of `graph`, by identity, keeping
 /// the first of a repeated one.
 fn locate<'a>(graph: &RefGraph<'a>, topology: &'a Topology) -> Records<'a> {
-    let mut located = Records::default();
+    let topology_records = records(topology);
+    let mut located =
+        Records::with_capacity_and_hasher(topology_records.len(), FastBuildHasher::default());
     let Some(first) = graph.first_slot(topology) else {
         return located;
     };
-    for (slot, (_, id, _)) in (first..).zip(records(topology)) {
+    for (slot, (_, id, _)) in (first..).zip(topology_records) {
         located.entry(id).or_insert_with(|| graph.located(slot));
     }
     located
@@ -406,114 +408,177 @@ pub(super) fn check_resolved_states(
     }
     let forest = Forest::of_evaluations(evaluations);
     let (bottoms, children) = forest.branches();
+    let bottoms: Vec<(Bottom<'_>, Vec<usize>)> = bottoms.into_iter().collect();
     let mut by_record = vec![Vec::new(); evaluations.len()];
     let mut ruled = vec![Vec::new(); evaluations.len()];
-    let rule_workers = if bottoms.len() == 1 { workers } else { 1 };
-    for (below, roots) in bottoms {
-        let Some(state) = resolver.bottom(true, below) else {
-            continue;
-        };
-        // Each fork needs a thread-local design index and a copy of the
-        // bottom. Bound the copies across all current bases by the amount
-        // of new topology. The empty bottom has only one group of roots.
-        let changed = roots
+    let mut committed_bottoms = 0;
+    if bottoms.len() >= 2 && workers > 1 {
+        let weights: Vec<usize> = bottoms
             .iter()
-            .filter_map(|&at| evaluations[at].content.as_ref())
-            .map(|content| content.delta.records.vertices.len() + content.delta.records.edges.len())
-            .sum::<usize>();
-        let copies = match below {
-            Bottom::Empty => workers,
-            Bottom::Current(..) => changed / state.len().max(evaluations.len()),
-        };
-        let width = copies.min(workers).min(roots.len()).max(1);
-        let batches: Vec<_> = roots.chunks(roots.len().div_ceil(width)).collect();
-        // Each batch checks its states' rules on threads in proportion to
-        // the new topology below its roots.
-        let weighted = batches
-            .iter()
-            .map(|&batch| (batch, below_roots(evaluations, &children, batch)))
-            .collect::<Vec<_>>();
-        let total = weighted
-            .iter()
-            .map(|&(_, weight)| weight)
-            .sum::<usize>()
-            .max(1);
+            .map(|(_, roots)| below_roots(evaluations, &children, roots))
+            .collect();
+        let total = weights.iter().sum::<usize>().max(1);
         #[cfg(test)]
         let cap = crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
-        let forks = ctx.fork_each(width, &weighted, |ctx, &(batch, weight)| {
-            let run = || {
-                let index = DesignRecords::new(ir);
-                let rules = StateRules::new(ctx, ids.native_view());
-                let per_batch_cap = (workers / width).max(1);
-                let rule_workers = (workers * weight).div_ceil(total).clamp(1, per_batch_cap);
-                let mut ruled = vec![Vec::new(); evaluations.len()];
-                let walked = rules
-                    .run(rule_workers, &mut ruled, |checks| {
-                        let mut walked = Vec::new();
-                        forest.walk_roots(
-                            state.clone(),
-                            batch,
-                            &children,
-                            batch.last() == roots.last(),
-                            |at, record, state| {
-                                let (Stored::Evaluation(evaluation), Some(delta)) =
-                                    (record, record.delta())
-                                else {
-                                    return Ok(());
-                                };
-                                let mut found = Vec::new();
-                                let applied = apply_evaluation(
-                                    &index,
-                                    state,
-                                    evaluation,
-                                    delta,
-                                    &unproduced,
-                                    &mut found,
-                                )?;
-                                checks.check(
-                                    at,
-                                    state,
-                                    &applied,
-                                    evaluation.id.as_str(),
-                                    evaluation.status == EvaluationStatus::Current,
-                                )?;
-                                let mut stored = Vec::new();
-                                check_stored_bodies(&index, evaluation, state, &mut stored);
-                                walked.push((at, found, stored));
-                                Ok(())
-                            },
-                        )?;
-                        Ok(walked)
-                    })
-                    .ok()?;
-                let mut results = Vec::new();
-                for (at, mut found, stored) in walked {
-                    found.append(&mut ruled[at]);
-                    found.extend(stored);
-                    if !found.is_empty() {
-                        results.push((at, found));
-                    }
-                }
-                Some(results)
-            };
-            #[cfg(test)]
-            if let Some(cap) = cap {
-                return crate::test_support::evaluation_work::with_evaluation_cap(cap, run);
-            }
-            run()
-        });
-        let mut committed = 0;
-        for (fork, batch) in forks.into_iter().zip(&batches) {
-            if !ctx.commit_fork(&fork) {
+        let wave_size = workers.checked_mul(4).unwrap_or(workers);
+        for wave_start in (0..bottoms.len()).step_by(wave_size) {
+            let wave_end = (wave_start + wave_size).min(bottoms.len());
+            let wave: Vec<usize> = (wave_start..wave_end).collect();
+            if wave.len() < 2 {
                 break;
             }
-            for (at, found) in fork.value {
-                by_record[at] = found;
+            let forks = ctx.fork_each(workers, &wave, |fork_ctx, &idx| {
+                let weight = weights[idx];
+                let run = || {
+                    let (below, roots) = &bottoms[idx];
+                    let Some(initial_state) = resolver.bottom(true, *below) else {
+                        return Some(Vec::new());
+                    };
+                    let rules = StateRules::new(fork_ctx, ids.native_view());
+                    let inner_workers = if bottoms.len() >= workers {
+                        1
+                    } else {
+                        (workers * weight).div_ceil(total).clamp(1, workers)
+                    };
+                    let mut ruled = vec![Vec::new(); evaluations.len()];
+                    let mut state = Some(initial_state);
+                    let walked = rules
+                        .run(inner_workers, &mut ruled, |checks| {
+                            let state = match state.take() {
+                                Some(state) => state,
+                                None => match resolver.bottom(true, *below) {
+                                    Some(state) => state,
+                                    None => return Ok(Vec::new()),
+                                },
+                            };
+                            WalkBottom {
+                                index,
+                                forest: &forest,
+                                children: &children,
+                                unproduced: &unproduced,
+                            }
+                            .walk(state, roots, true, checks)
+                        })
+                        .ok()?;
+                    let mut results = Vec::new();
+                    for (at, mut found, stored) in walked {
+                        found.append(&mut ruled[at]);
+                        found.extend(stored);
+                        if !found.is_empty() {
+                            results.push((at, found));
+                        }
+                    }
+                    Some(results)
+                };
+                #[cfg(test)]
+                if let Some(cap) = cap {
+                    return crate::test_support::evaluation_work::with_evaluation_cap(cap, run);
+                }
+                run()
+            });
+            let mut wave_refused = forks.len() < wave.len();
+            for fork in forks {
+                if !ctx.commit_fork(&fork) {
+                    wave_refused = true;
+                    break;
+                }
+                for (at, found) in fork.value {
+                    by_record[at] = found;
+                }
+                committed_bottoms += 1;
             }
-            committed += batch.len();
+            if wave_refused {
+                break;
+            }
         }
-        if committed == roots.len() {
+    }
+    let rule_workers = if bottoms.len() == 1 { workers } else { 1 };
+    for (below, roots) in &bottoms[committed_bottoms..] {
+        let Some(state) = resolver.bottom(true, *below) else {
             continue;
+        };
+        let mut committed = 0;
+        if bottoms.len() == 1 && workers > 1 && roots.len() > 1 {
+            // Each fork keeps a copy of the bottom. Bound the copies across all
+            // current bases by the amount of new topology. The empty bottom has
+            // only one group of roots.
+            let changed = roots
+                .iter()
+                .filter_map(|&at| evaluations[at].content.as_ref())
+                .map(|content| {
+                    content.delta.records.vertices.len() + content.delta.records.edges.len()
+                })
+                .sum::<usize>();
+            let copies = match below {
+                Bottom::Empty => workers,
+                Bottom::Current(..) => changed / state.len().max(evaluations.len()),
+            };
+            let width = copies.min(workers).min(roots.len()).max(1);
+            let batches: Vec<_> = roots.chunks(roots.len().div_ceil(width)).collect();
+            // Each batch checks its states' rules on threads in proportion to
+            // the new topology below its roots.
+            let weighted = batches
+                .iter()
+                .map(|&batch| (batch, below_roots(evaluations, &children, batch)))
+                .collect::<Vec<_>>();
+            let total = weighted
+                .iter()
+                .map(|&(_, weight)| weight)
+                .sum::<usize>()
+                .max(1);
+            #[cfg(test)]
+            let cap =
+                crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
+            let forks = ctx.fork_each(width, &weighted, |fork_ctx, &(batch, weight)| {
+                let run = || {
+                    let rules = StateRules::new(fork_ctx, ids.native_view());
+                    let per_batch_cap = (workers / width).max(1);
+                    let rule_workers = (workers * weight).div_ceil(total).clamp(1, per_batch_cap);
+                    let mut ruled = vec![Vec::new(); evaluations.len()];
+                    let walked = rules
+                        .run(rule_workers, &mut ruled, |checks| {
+                            WalkBottom {
+                                index,
+                                forest: &forest,
+                                children: &children,
+                                unproduced: &unproduced,
+                            }
+                            .walk(
+                                state.clone(),
+                                batch,
+                                batch.last() == roots.last(),
+                                checks,
+                            )
+                        })
+                        .ok()?;
+                    let mut results = Vec::new();
+                    for (at, mut found, stored) in walked {
+                        found.append(&mut ruled[at]);
+                        found.extend(stored);
+                        if !found.is_empty() {
+                            results.push((at, found));
+                        }
+                    }
+                    Some(results)
+                };
+                #[cfg(test)]
+                if let Some(cap) = cap {
+                    return crate::test_support::evaluation_work::with_evaluation_cap(cap, run);
+                }
+                run()
+            });
+            for (fork, batch) in forks.into_iter().zip(&batches) {
+                if !ctx.commit_fork(&fork) {
+                    break;
+                }
+                for (at, found) in fork.value {
+                    by_record[at] = found;
+                }
+                committed += batch.len();
+            }
+            if committed == roots.len() {
+                continue;
+            }
         }
         let rules = StateRules::new(ctx, ids.native_view());
         let mut state = Some(state);
@@ -521,40 +586,19 @@ pub(super) fn check_resolved_states(
             let state = match state.take() {
                 Some(state) => state,
                 None => {
-                    let Some(state) = resolver.bottom(true, below) else {
+                    let Some(state) = resolver.bottom(true, *below) else {
                         return Ok(Vec::new());
                     };
                     state
                 }
             };
-            let mut results = Vec::new();
-            forest.walk_roots(
-                state,
-                &roots[committed..],
-                &children,
-                true,
-                |at, record, state| {
-                    let (Stored::Evaluation(evaluation), Some(delta)) = (record, record.delta())
-                    else {
-                        return Ok(());
-                    };
-                    let mut found = Vec::new();
-                    let applied =
-                        apply_evaluation(index, state, evaluation, delta, &unproduced, &mut found)?;
-                    checks.check(
-                        at,
-                        state,
-                        &applied,
-                        evaluation.id.as_str(),
-                        evaluation.status == EvaluationStatus::Current,
-                    )?;
-                    let mut stored = Vec::new();
-                    check_stored_bodies(index, evaluation, state, &mut stored);
-                    results.push((at, found, stored));
-                    Ok(())
-                },
-            )?;
-            Ok(results)
+            WalkBottom {
+                index,
+                forest: &forest,
+                children: &children,
+                unproduced: &unproduced,
+            }
+            .walk(state, &roots[committed..], true, checks)
         })?;
         for (at, mut found, stored) in results {
             found.append(&mut ruled[at]);
@@ -564,6 +608,59 @@ pub(super) fn check_resolved_states(
     }
     findings.extend(by_record.into_iter().flatten());
     Ok(())
+}
+
+struct WalkBottom<'ir, 'g, 'b> {
+    index: &'b DesignRecords<'ir>,
+    forest: &'b Forest<'g>,
+    children: &'b [Vec<usize>],
+    unproduced: &'b BTreeSet<&'ir BodyId>,
+}
+
+type BottomWalkItem = (usize, Vec<Finding>, Vec<Finding>);
+
+impl<'g> WalkBottom<'_, 'g, '_> {
+    fn walk(
+        &self,
+        state: State<'g>,
+        roots: &[usize],
+        last_group: bool,
+        checks: &mut state_topology::Checks<'_, '_, '_, 'g>,
+    ) -> Result<Vec<BottomWalkItem>, CodecError> {
+        let mut results = Vec::new();
+        self.forest.walk_roots(
+            state,
+            roots,
+            self.children,
+            last_group,
+            |at, record, state| {
+                let (Stored::Evaluation(evaluation), Some(delta)) = (record, record.delta()) else {
+                    return Ok(());
+                };
+                let mut found = Vec::new();
+                let applied = apply_evaluation(
+                    self.index,
+                    state,
+                    evaluation,
+                    delta,
+                    self.unproduced,
+                    &mut found,
+                )?;
+                checks.check(
+                    at,
+                    state,
+                    &applied,
+                    evaluation.id.as_str(),
+                    evaluation.status == EvaluationStatus::Current,
+                )?;
+                let mut stored = Vec::new();
+                check_stored_bodies(self.index, evaluation, state, &mut stored);
+                results.push((at, found, stored));
+                Ok(())
+            },
+        )?;
+        Ok(results)
+    }
 }
 
 /// The vertices and edges that the deltas of `roots` and of every
@@ -863,3 +960,147 @@ mod state_topology;
 mod tests;
 pub(crate) mod visit;
 mod walk;
+
+#[cfg(test)]
+mod multi_scope_tests {
+    use super::check_resolved_states;
+    use crate::design::container::{Container, OrderedKind, Rollback};
+    use crate::design::evaluation::{EvaluationStatus, StateBase, StateContent, StateDelta};
+    use crate::design::ids::ConfigurationId;
+    use crate::design::refs::{Evaluated, Member, Position};
+    use crate::design::scope::DesignScope;
+    use crate::ids::{BodyId, ProductDefinitionId};
+    use crate::index::ModelIndex;
+    use crate::products::{ProductDefinition, ProductDefinitionKind, Storage};
+    use crate::report::check::Finding;
+    use crate::validate::design::fixture::{
+        body, configuration, document, evaluation, feature, id, stored, unresolved,
+    };
+    use crate::validate::design::records::DesignRecords;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn resolved_states_parallel_bottoms_matches_serial_on_multi_scope_refusals() {
+        let base = document();
+        let body_id: BodyId = body(&base);
+        let mut ir = base;
+        for scope_idx in 1..9_usize {
+            let scope_id: ProductDefinitionId = id("definition", &format!("part-{scope_idx}"));
+            let cfg_id: ConfigurationId = id("configuration", &format!("cfg-{scope_idx}"));
+            let tl_id: crate::design::ids::ContainerId =
+                id("container", &format!("tl-{scope_idx}"));
+            let feat_a = feature(&format!("feat-a-{scope_idx}"));
+            let feat_b = feature(&format!("feat-b-{scope_idx}"));
+            let mut f_a = unresolved(
+                &format!("feat-a-{scope_idx}"),
+                crate::design::feature::OperationFamily::Extrude,
+            );
+            f_a.id = feat_a.clone();
+            let mut f_b = unresolved(
+                &format!("feat-b-{scope_idx}"),
+                crate::design::feature::OperationFamily::Fillet,
+            );
+            f_b.id = feat_b.clone();
+            ir.design.features.push(f_a);
+            ir.design.features.push(f_b);
+
+            ir.model.product_definitions.push(ProductDefinition {
+                kind: Some(ProductDefinitionKind::Part),
+                bodies: vec![body_id.clone()],
+                ..ProductDefinition::new(scope_id.clone(), Storage::Embedded)
+            });
+
+            let mut cfg = configuration(&format!("cfg-{scope_idx}"), None);
+            cfg.id = cfg_id.clone();
+            cfg.scope = scope_id.clone();
+            ir.design.configurations.push(cfg);
+
+            ir.design.containers.push(Container::Ordered {
+                name: None,
+                id: tl_id.clone(),
+                kind: OrderedKind::Timeline,
+                members: vec![
+                    Member::Feature(feat_a.clone()),
+                    Member::Feature(feat_b.clone()),
+                ],
+                folders: Vec::new(),
+                rollback: Some(Rollback::End),
+                placement: None,
+            });
+
+            let scope = DesignScope {
+                definition: scope_id.clone(),
+                roots: vec![tl_id],
+                active_configuration: Some(cfg_id.clone()),
+                active_arrangements: BTreeSet::new(),
+                occurrences: BTreeMap::new(),
+                current: ir.design.scopes[0].current.clone(),
+                unproduced: BTreeSet::default(),
+                unstated: None,
+            };
+            ir.design.scopes.push(scope);
+
+            let mut content_a = stored(StateBase::Current(Position::After(Member::Feature(
+                feat_b.clone(),
+            ))));
+            if scope_idx % 3 == 0 {
+                content_a
+                    .delta
+                    .owners
+                    .insert(body_id.clone(), Some(id("definition", "other")));
+                content_a.delta.owners.insert(
+                    id("body", &format!("missing-{scope_idx}")),
+                    Some(id("definition", "part")),
+                );
+            }
+            let mut eval_a = evaluation(
+                &format!("eval-a-{scope_idx}"),
+                "base",
+                Evaluated::State(Position::After(Member::Feature(feat_a))),
+                Some(content_a),
+            );
+            eval_a.scope = scope_id.clone();
+            eval_a.configuration = Some(cfg_id.clone());
+            ir.design.evaluations.push(eval_a);
+
+            let mut eval_b = evaluation(
+                &format!("eval-b-{scope_idx}"),
+                "base",
+                Evaluated::State(Position::After(Member::Feature(feat_b))),
+                Some(StateContent {
+                    base: StateBase::Empty,
+                    delta: StateDelta::default(),
+                }),
+            );
+            eval_b.scope = scope_id;
+            eval_b.configuration = Some(cfg_id);
+            eval_b.status = EvaluationStatus::Stale;
+            ir.design.evaluations.push(eval_b);
+        }
+        ir.finalize();
+
+        let run = |workers: usize, max_depth: u64| {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_recursion_depth = max_depth;
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+            let index = ModelIndex::build(&ir);
+            let records = DesignRecords::new(&ir);
+            let mut findings: Vec<Finding> = Vec::new();
+            let res = check_resolved_states(&ctx, &records, &index, workers, &mut findings);
+            (res.is_ok(), findings)
+        };
+
+        let (ok_1, findings_1) = run(1, 1024);
+        let (ok_n, findings_n) = run(8, 1024);
+        assert!(ok_1 && ok_n);
+        assert_eq!(findings_1, findings_n);
+
+        // Tighter recursion/refusal depth budget: 1T and 8T must match identically.
+        let (ref_ok_1, ref_findings_1) = run(1, 1);
+        let (ref_ok_n, ref_findings_n) = run(8, 1);
+        assert_eq!(ref_ok_1, ref_ok_n);
+        assert_eq!(ref_findings_1, ref_findings_n);
+    }
+}

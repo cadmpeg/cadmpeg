@@ -133,7 +133,8 @@ fn widen_on(
     workers: usize,
 ) -> Vec<LossNote> {
     let arena = DecodeArena::new();
-    let read = |key: &str| !computed(annotations, key);
+    let computed_keys = build_computed_keys(annotations, workers);
+    let read = |key: &str| !computed_keys.contains(key);
     let measured = DecodeContext::from_root_bytes_limit(&[], &arena, policy)
         .map_err(CodecError::from)
         .and_then(|(ctx, _)| {
@@ -145,7 +146,7 @@ fn widen_on(
             let stopped = if parallel
                 && ctx
                     .try_transaction(&DecodeArena::new(), |local| {
-                        states.measure_batches(local, ir, annotations, workers)
+                        states.measure_batches(local, ir, &computed_keys, workers)
                     })
                     .is_ok()
             {
@@ -189,27 +190,37 @@ fn widen_on(
     let linear = ir.tolerances.linear;
     let mut largest = 0.0_f64;
     let mut widened = Vec::new();
-    let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
-    for vertex in &mut ir.geometry.vertices {
-        let Some(tolerance) = current
-            .get(vertex.id.as_str())
-            .copied()
-            .and_then(PositiveLength::new)
-        else {
-            continue;
-        };
-        builder.derived_field(&vertex.id, TOLERANCE);
-        let before = vertex.tolerance.unwrap_or(linear).get();
-        vertex.tolerance = Some(tolerance);
-        largest = largest.max(tolerance.get() - before);
-        widened.push(vertex.id.as_str().to_owned());
+    let has_current_widening = !current.is_empty()
+        && ir.geometry.vertices.iter().any(|v| {
+            current
+                .get(v.id.as_str())
+                .copied()
+                .and_then(PositiveLength::new)
+                .is_some()
+        });
+    if has_current_widening || !written.is_empty() {
+        let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+        for vertex in &mut ir.geometry.vertices {
+            let Some(tolerance) = current
+                .get(vertex.id.as_str())
+                .copied()
+                .and_then(PositiveLength::new)
+            else {
+                continue;
+            };
+            builder.derived_field(&vertex.id, TOLERANCE);
+            let before = vertex.tolerance.unwrap_or(linear).get();
+            vertex.tolerance = Some(tolerance);
+            largest = largest.max(tolerance.get() - before);
+            widened.push(vertex.id.as_str().to_owned());
+        }
+        for (key, increase) in written {
+            builder.derived_field(&key, TOLERANCE);
+            largest = largest.max(increase);
+            widened.push(key.as_str().to_owned());
+        }
+        *annotations = builder.build();
     }
-    for (key, increase) in written {
-        builder.derived_field(&key, TOLERANCE);
-        largest = largest.max(increase);
-        widened.push(key.as_str().to_owned());
-    }
-    *annotations = builder.build();
     let mut losses = Vec::new();
     if !widened.is_empty() {
         widened.sort_unstable();
@@ -357,13 +368,14 @@ impl<'w> StateWidening<'w> {
         &mut self,
         ctx: &DecodeContext<'_>,
         ir: &CadIr,
-        annotations: &Annotations,
+        computed_keys: &HashSet<&str, FastBuildHasher>,
         workers: usize,
     ) -> Result<(), ()> {
         let mut jobs = Vec::new();
         let mut pending = Vec::new();
         let mut records = 0;
         let mut retry = false;
+        let mut key_buf = String::new();
         visit_resolved_states(ctx, ir, &mut |state| {
             if retry {
                 return Ok(());
@@ -386,11 +398,17 @@ impl<'w> StateWidening<'w> {
             let mut excluded = HashSet::default();
             let mut sources = HashMap::default();
             let geometry = &alone.geometry;
-            if !annotations.exactness().is_empty() {
+            if !computed_keys.is_empty() {
                 for id in geometry.identities() {
                     let blocked = match state.source(id) {
-                        Some(holder) => computed(annotations, &format!("{holder} {id}")),
-                        None => computed(annotations, id),
+                        Some(holder) => {
+                            key_buf.clear();
+                            key_buf.push_str(holder);
+                            key_buf.push(' ');
+                            key_buf.push_str(id);
+                            computed_keys.contains(key_buf.as_str())
+                        }
+                        None => computed_keys.contains(id),
                     };
                     if blocked {
                         excluded.insert(id.to_owned());
@@ -822,20 +840,73 @@ const CONVERTED: [&str; 7] = [
 /// Whether the annotations mark the record computed rather than read: the
 /// record is not byte-exact, or a field other than its `tolerance` is not,
 /// other than a [`CONVERTED`] field that is derived.
-fn computed(annotations: &Annotations, id: &str) -> bool {
-    annotations.exactness().get(id).is_some_and(|note| {
-        note.entity() != Exactness::ByteExact
-            || note
-                .fields()
-                .iter()
-                .any(|(field, exactness)| match exactness {
-                    Exactness::ByteExact => false,
-                    Exactness::Derived => {
-                        *field != TOLERANCE && !CONVERTED.contains(&field.as_str())
+fn note_is_computed(note: &crate::annotations::ExactnessNote) -> bool {
+    note.entity() != Exactness::ByteExact
+        || note
+            .fields()
+            .iter()
+            .any(|(field, exactness)| match exactness {
+                Exactness::ByteExact => false,
+                Exactness::Derived => *field != TOLERANCE && !CONVERTED.contains(&field.as_str()),
+                Exactness::Inferred | Exactness::Unknown => *field != TOLERANCE,
+            })
+}
+
+fn build_computed_keys(
+    annotations: &Annotations,
+    workers: usize,
+) -> HashSet<&str, FastBuildHasher> {
+    let exactness = annotations.exactness();
+    if exactness.is_empty() {
+        return HashSet::with_hasher(FastBuildHasher::default());
+    }
+    if workers > 1 && exactness.len() >= 1024 {
+        let entries: Vec<(&str, &crate::annotations::ExactnessNote)> =
+            exactness.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        let chunks: Vec<&[(&str, &crate::annotations::ExactnessNote)]> = entries
+            .chunks(entries.len().div_ceil(workers).max(256))
+            .collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let collected = std::sync::Mutex::new(Vec::new());
+        let worker = || {
+            let mut local = Vec::new();
+            loop {
+                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(chunk) = chunks.get(idx) else {
+                    break;
+                };
+                for &(key, note) in *chunk {
+                    if note_is_computed(note) {
+                        local.push(key);
                     }
-                    Exactness::Inferred | Exactness::Unknown => *field != TOLERANCE,
-                })
-    })
+                }
+            }
+            if !local.is_empty() {
+                collected
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(local);
+            }
+        };
+        let helpers = workers.min(chunks.len()) - 1;
+        cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
+        let parts = collected
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let total: usize = parts.iter().map(Vec::len).sum();
+        let mut set = HashSet::with_capacity_and_hasher(total, FastBuildHasher::default());
+        for part in parts {
+            set.extend(part);
+        }
+        return set;
+    }
+    let mut set = HashSet::with_hasher(FastBuildHasher::default());
+    for (key, note) in exactness {
+        if note_is_computed(note) {
+            set.insert(key.as_str());
+        }
+    }
+    set
 }
 
 /// The distance of each vertex from each carrier it was measured from, by

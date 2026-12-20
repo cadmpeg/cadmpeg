@@ -108,9 +108,37 @@ pub(crate) fn write_step_outcome_with_workers(
     context: &cadmpeg_core::decode::DecodeContext<'_>,
     workers: usize,
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
-    write_step_outcome_inner(ir, w, schema, opts, recovered_edges, context, workers)
+    write_step_outcome_inner(
+        ir,
+        w,
+        schema,
+        opts,
+        OverlayInput {
+            recovered_edges,
+            edge_overrides: &[],
+            coedge_overrides: &[],
+            extra_curves_doc: None,
+        },
+        context,
+        workers,
+    )
 }
 
+pub(crate) struct EdgeRecoveryOverlay {
+    pub(crate) recovered_edges: HashSet<EdgeId>,
+    pub(crate) edge_overrides: Vec<Edge>,
+    pub(crate) coedge_overrides: Vec<cadmpeg_ir::topology::Coedge>,
+    pub(crate) extra_curves: Vec<cadmpeg_ir::geometry::Curve>,
+}
+
+struct OverlayInput<'a> {
+    recovered_edges: HashSet<EdgeId>,
+    edge_overrides: &'a [Edge],
+    coedge_overrides: &'a [cadmpeg_ir::topology::Coedge],
+    extra_curves_doc: Option<&'a CadIr>,
+}
+
+#[cfg(test)]
 pub(crate) fn write_step_outcome(
     ir: &CadIr,
     w: &mut (impl Write + ?Sized),
@@ -124,7 +152,42 @@ pub(crate) fn write_step_outcome(
         w,
         schema,
         opts,
-        recovered_edges,
+        OverlayInput {
+            recovered_edges,
+            edge_overrides: &[],
+            coedge_overrides: &[],
+            extra_curves_doc: None,
+        },
+        context,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+pub(crate) fn write_step_outcome_overlay(
+    ir: &CadIr,
+    w: &mut (impl Write + ?Sized),
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    overlay: EdgeRecoveryOverlay,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
+    let extra_doc = (!overlay.extra_curves.is_empty()).then(|| {
+        let mut doc = CadIr::empty();
+        doc.tolerances = ir.tolerances;
+        doc.geometry.curves = overlay.extra_curves;
+        doc
+    });
+    write_step_outcome_inner(
+        ir,
+        w,
+        schema,
+        opts,
+        OverlayInput {
+            recovered_edges: overlay.recovered_edges,
+            edge_overrides: &overlay.edge_overrides,
+            coedge_overrides: &overlay.coedge_overrides,
+            extra_curves_doc: extra_doc.as_ref(),
+        },
         context,
         cadmpeg_core::parallelism(),
     )
@@ -135,7 +198,7 @@ fn write_step_outcome_inner(
     w: &mut (impl Write + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
-    recovered_edges: HashSet<EdgeId>,
+    overlay: OverlayInput<'_>,
     context: &cadmpeg_core::decode::DecodeContext<'_>,
     workers: usize,
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
@@ -145,7 +208,15 @@ fn write_step_outcome_inner(
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(ir);
     let ir = cageless.as_ref().unwrap_or(ir);
     let (ir, dangling) = without_dangling_occurrences(ir);
-    let mut b = Builder::new(&ir, schema, recovered_edges, context)?;
+    let mut b = Builder::new_with_overlay(
+        &ir,
+        schema,
+        overlay.recovered_edges,
+        overlay.edge_overrides,
+        overlay.coedge_overrides,
+        overlay.extra_curves_doc,
+        context,
+    )?;
     b.model_name = &opts.product_name;
     b.preserve_source_product_ids = opts.preserve_source_product_ids;
     b.cage_bodies = cage_bodies;
@@ -833,13 +904,41 @@ impl<'a> Deref for Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
+    #[cfg(test)]
     pub(crate) fn new(
         ir: &'a CadIr,
         schema: StepSchema,
         recovered_edges: HashSet<EdgeId>,
         context: &'a cadmpeg_core::decode::DecodeContext<'a>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
+        Self::new_with_overlay(ir, schema, recovered_edges, &[], &[], None, context)
+    }
+
+    pub(crate) fn new_with_overlay(
+        ir: &'a CadIr,
+        schema: StepSchema,
+        recovered_edges: HashSet<EdgeId>,
+        edge_overrides: &'a [Edge],
+        coedge_overrides: &'a [cadmpeg_ir::topology::Coedge],
+        extra_curves_doc: Option<&'a CadIr>,
+        context: &'a cadmpeg_core::decode::DecodeContext<'a>,
+    ) -> Result<Self, cadmpeg_core::CodecError> {
         let geom = &ir.geometry;
+        let extra_curves: &'a [cadmpeg_ir::geometry::Curve] =
+            extra_curves_doc.map_or(&[], |doc| doc.geometry.curves.as_slice());
+        let coedge_override_map: FastMap<&'a str, &'a cadmpeg_ir::topology::Coedge> =
+            if coedge_overrides.is_empty() {
+                FastMap::default()
+            } else {
+                let mut map = FastMap::with_capacity_and_hasher(
+                    coedge_overrides.len(),
+                    FastBuildHasher::default(),
+                );
+                for coedge in coedge_overrides {
+                    map.insert(coedge.id.as_str(), coedge);
+                }
+                map
+            };
         let use_parallel_tables =
             cadmpeg_core::parallelism() > 1 && geom.faces.len() + geom.edges.len() >= 512;
 
@@ -866,6 +965,10 @@ impl<'a> Builder<'a> {
                 FastBuildHasher::default(),
             );
             for coedge in &geom.coedges {
+                let coedge = coedge_override_map
+                    .get(coedge.id.as_str())
+                    .copied()
+                    .unwrap_or(coedge);
                 let Some((surface, face)) = coedge_faces.get(coedge.id.as_str()) else {
                     continue;
                 };
@@ -924,8 +1027,16 @@ impl<'a> Builder<'a> {
                     slot_topo_b = Some((
                         face_emit::ArenaMap::from_slice(&geom.loops, |l| l.id.as_str()),
                         face_emit::ArenaMap::from_slice(&geom.vertices, |v| v.id.as_str()),
-                        face_emit::ArenaMap::from_slice(&geom.edges, |e| e.id.as_str()),
-                        face_emit::ArenaMap::from_slice(&geom.coedges, |c| c.id.as_str()),
+                        face_emit::ArenaMap::from_slice_with_overrides(
+                            &geom.edges,
+                            edge_overrides,
+                            |e| e.id.as_str(),
+                        ),
+                        face_emit::ArenaMap::from_slice_with_overrides(
+                            &geom.coedges,
+                            coedge_overrides,
+                            |c| c.id.as_str(),
+                        ),
                     ));
                 });
                 scope.spawn(|| {
@@ -951,7 +1062,11 @@ impl<'a> Builder<'a> {
                     }
                     slot_geom = Some((
                         face_emit::ArenaMap::from_slice(&geom.surfaces, |s| s.id.as_str()),
-                        face_emit::ArenaMap::from_slice(&geom.curves, |c| c.id.as_str()),
+                        face_emit::ArenaMap::from_slice_with_extras(
+                            &geom.curves,
+                            extra_curves,
+                            |c| c.id.as_str(),
+                        ),
                         face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
                         procedural_surfaces,
                         procedural_curves,
@@ -974,8 +1089,16 @@ impl<'a> Builder<'a> {
                 (
                     face_emit::ArenaMap::from_slice(&geom.loops, |l| l.id.as_str()),
                     face_emit::ArenaMap::from_slice(&geom.vertices, |v| v.id.as_str()),
-                    face_emit::ArenaMap::from_slice(&geom.edges, |e| e.id.as_str()),
-                    face_emit::ArenaMap::from_slice(&geom.coedges, |c| c.id.as_str()),
+                    face_emit::ArenaMap::from_slice_with_overrides(
+                        &geom.edges,
+                        edge_overrides,
+                        |e| e.id.as_str(),
+                    ),
+                    face_emit::ArenaMap::from_slice_with_overrides(
+                        &geom.coedges,
+                        coedge_overrides,
+                        |c| c.id.as_str(),
+                    ),
                 )
             });
             let (surfaces, curves, pcurves, procedural_surfaces, procedural_curves) = slot_geom
@@ -1002,7 +1125,11 @@ impl<'a> Builder<'a> {
                     }
                     (
                         face_emit::ArenaMap::from_slice(&geom.surfaces, |s| s.id.as_str()),
-                        face_emit::ArenaMap::from_slice(&geom.curves, |c| c.id.as_str()),
+                        face_emit::ArenaMap::from_slice_with_extras(
+                            &geom.curves,
+                            extra_curves,
+                            |c| c.id.as_str(),
+                        ),
                         face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
                         procedural_surfaces,
                         procedural_curves,
@@ -1057,16 +1184,25 @@ impl<'a> Builder<'a> {
                 face_emit::ArenaMap::from_slice(&geom.faces, |f| f.id.as_str()),
                 face_emit::ArenaMap::from_slice(&geom.loops, |l| l.id.as_str()),
                 face_emit::ArenaMap::from_slice(&geom.vertices, |v| v.id.as_str()),
-                face_emit::ArenaMap::from_slice(&geom.edges, |e| e.id.as_str()),
-                face_emit::ArenaMap::from_slice(&geom.coedges, |c| c.id.as_str()),
+                face_emit::ArenaMap::from_slice_with_overrides(&geom.edges, edge_overrides, |e| {
+                    e.id.as_str()
+                }),
+                face_emit::ArenaMap::from_slice_with_overrides(
+                    &geom.coedges,
+                    coedge_overrides,
+                    |c| c.id.as_str(),
+                ),
                 face_emit::ArenaMap::from_slice(&geom.surfaces, |s| s.id.as_str()),
-                face_emit::ArenaMap::from_slice(&geom.curves, |c| c.id.as_str()),
+                face_emit::ArenaMap::from_slice_with_extras(&geom.curves, extra_curves, |c| {
+                    c.id.as_str()
+                }),
                 face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
                 procedural_surfaces,
                 procedural_curves,
                 cadmpeg_ir::index::ModelIndex::new_model_only(ir),
             )
         };
+        let extra_model_index = extra_curves_doc.map(cadmpeg_ir::index::ModelIndex::new_model_only);
 
         let resolve_carrier = |id: &str| {
             surfaces
@@ -1132,6 +1268,7 @@ impl<'a> Builder<'a> {
             edge_coedges,
             coedge_faces,
             model_index,
+            extra_model_index,
             coedge_edge_occurrences: FastMap::default(),
             edge_occurrence_pcurves: FastMap::default(),
             split_edges: BTreeSet::new(),
@@ -3895,6 +4032,13 @@ impl<'a> Builder<'a> {
             .geometry
             .edges
             .iter()
+            .map(|edge| {
+                self.tables
+                    .edges
+                    .get(edge.id.as_str())
+                    .copied()
+                    .unwrap_or(edge)
+            })
             .filter_map(|edge| edge.carrier.curve())
             .map(cadmpeg_ir::ids::CurveId::as_str)
             .chain(
@@ -3926,7 +4070,12 @@ impl<'a> Builder<'a> {
                     .insert(surface.id.as_str().to_owned());
             }
         }
-        for curve in &self.ir.geometry.curves {
+        for curve in self.ir.geometry.curves.iter().chain(
+            self.tables
+                .extra_model_index
+                .iter()
+                .flat_map(|idx| idx.ir().geometry.curves.iter()),
+        ) {
             if !self.curve_refs.contains_key(curve.id.as_str())
                 && !self.point_loop_curves.contains(curve.id.as_str())
                 && (owned_curves.contains(curve.id.as_str())
@@ -4005,6 +4154,12 @@ impl<'a> Builder<'a> {
             .geometry
             .curves
             .iter()
+            .chain(
+                self.tables
+                    .extra_model_index
+                    .iter()
+                    .flat_map(|idx| idx.ir().geometry.curves.iter()),
+            )
             .filter(|curve| {
                 !self.curve_refs.contains_key(curve.id.as_str())
                     && !owned_curves.contains(curve.id.as_str())
@@ -4618,6 +4773,12 @@ impl<'a> Builder<'a> {
             walker.visit_surface(surface.id.as_str(), 0);
         }
         for edge in &self.ir.geometry.edges {
+            let edge = self
+                .tables
+                .edges
+                .get(edge.id.as_str())
+                .copied()
+                .unwrap_or(edge);
             if let Some(curve) = edge.curve() {
                 walker.visit_curve(curve.as_str(), 0);
             }
