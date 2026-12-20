@@ -1148,6 +1148,7 @@ fn decode_container<'a>(
                     carrier,
                     &history_read,
                     &crate::feature::history_states::Inputs {
+                        results: &results,
                         features: &feature_inventory.features,
                         nodes: Nodes {
                             nodes,
@@ -1156,7 +1157,6 @@ fn decode_container<'a>(
                         kernel_links: &feature_inventory.kernel_entity_links,
                         wrapper_links: &links,
                         properties: &feature_inventory.properties,
-                        results: &results,
                     },
                 )?;
                 if !history.records.is_empty() {

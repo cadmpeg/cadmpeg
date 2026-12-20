@@ -116,10 +116,9 @@ pub(crate) fn charge(
             let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
                 return;
             };
-            if held_bodies
-                .iter()
-                .any(|body| body.role == Role::Result && &body.feature == feature)
-            {
+            if held_bodies.iter().any(|body| {
+                matches!(body.role, Role::Result | Role::LinkedResult) && &body.feature == feature
+            }) {
                 for body in &state.records().bodies {
                     produced.insert((body.id.as_str().to_owned(), feature.as_str().to_owned()));
                 }

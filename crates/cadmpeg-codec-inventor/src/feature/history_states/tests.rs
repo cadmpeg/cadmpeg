@@ -720,6 +720,7 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         operations.insert(feature.id(), extrude_record());
     }
     let inputs = |wrapper_links| Inputs {
+        results: &[],
         features: &features,
         nodes: Nodes {
             nodes: &model,
@@ -728,7 +729,6 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         kernel_links: &links,
         wrapper_links,
         properties: &wrappers,
-        results: &[],
     };
     let records = join(&index(), &inputs(&joins));
     let summary: Vec<_> = records
@@ -778,6 +778,7 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
     let records = join(
         &index(),
         &Inputs {
+            results: &[],
             features: &features,
             nodes: Nodes {
                 nodes: &model,
@@ -786,7 +787,6 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
             kernel_links: &links,
             wrapper_links: &joins,
             properties: &wrappers,
-            results: &[],
         },
     );
     assert_eq!(
@@ -821,6 +821,7 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
     let records = join(
         &index(),
         &Inputs {
+            results: &[],
             features: &features,
             nodes: Nodes {
                 nodes: &model,
@@ -829,7 +830,6 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
             kernel_links: &links,
             wrapper_links: &joins,
             properties: &wrappers,
-            results: &[],
         },
     );
     // Source 5 first appears in state 1, which loses key 9.
@@ -892,6 +892,7 @@ fn a_validated_arena_refuses_a_forged_record() {
     let features = [source(1, 5, &[])];
     let model = [node(&features[0], "Extrude")];
     let inputs = Inputs {
+        results: &[],
         features: &features,
         nodes: Nodes {
             nodes: &model,
@@ -900,7 +901,6 @@ fn a_validated_arena_refuses_a_forged_record() {
         kernel_links: &[],
         wrapper_links: &[],
         properties: &[],
-        results: &[],
     };
     let carrier = ActiveCarrierRecord::Unavailable {
         id: "fixture".to_owned(),
@@ -916,6 +916,12 @@ fn a_validated_arena_refuses_a_forged_record() {
             .collect::<Vec<_>>()
     };
     assert!(selected(&records).is_empty());
+    let mut stored_result = records.clone();
+    stored_result[0].body_key = Some(7);
+    assert!(selected(&stored_result).is_empty());
+    let mut unchecked_split = records.clone();
+    unchecked_split[0].kind = SPLIT_TAG.to_owned();
+    assert_eq!(selected(&unchecked_split).len(), 1);
     let mut wrong_source = records.clone();
     wrong_source[0].source_index = 6;
     assert_eq!(selected(&wrong_source).len(), 1);
@@ -1032,4 +1038,38 @@ fn losses_count_unbound_split_and_base_features_and_unread_chains() {
         step_effects: BTreeMap::new(),
     })
     .is_empty());
+}
+
+#[test]
+fn result_wrapper_link_supplies_a_non_base_feature_body_key() {
+    let feature = source(1, 6, &[]);
+    let wrappers = [wrapper_property(10)];
+    let links = [link(20, 7)];
+    let joins = [wrapper_link(&wrappers[0], &links[0])];
+    let model = [node(&feature, "Extrude")];
+    let operations = BTreeMap::from([(feature.id(), extrude_record())]);
+    let results = [crate::feature::result::FeatureResult::new(
+        &feature.identity,
+        vec![cadmpeg_core::text::NonBlankString::new(wrappers[0].id()).unwrap()],
+        wrappers[0].id(),
+    )
+    .unwrap()
+    .unwrap()];
+    let features = [feature];
+    let records = join(
+        &index(),
+        &Inputs {
+            results: &results,
+            features: &features,
+            nodes: Nodes {
+                nodes: &model,
+                operations: &operations,
+            },
+            kernel_links: &links,
+            wrapper_links: &joins,
+            properties: &wrappers,
+        },
+    );
+    assert_eq!(records[0].binding, Binding::Bound);
+    assert_eq!(records[0].body_key, Some(7));
 }

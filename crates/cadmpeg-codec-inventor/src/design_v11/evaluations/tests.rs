@@ -93,6 +93,7 @@ fn history_body(key: &str, ordinal: u32, consumed: bool, slot: u32) -> HeldBody 
         id: Identity::new(format!("inventor:history-body:nest#h{ordinal:04}")).expect("id"),
         feature: FeatureId::mint(format!("inventor:design:feature#{key}")).expect("id"),
         role: if consumed { Role::Split } else { Role::Base },
+        result_key_absent: false,
         slot: body(slot).id,
         ordinal,
         identifier: 12,
@@ -1002,6 +1003,23 @@ fn a_split_cannot_enter_a_state_older_than_its_predecessors_bound_result() {
 }
 
 #[test]
+fn absent_stored_result_key_charges_the_sole_body_assumption() {
+    let mut body = history_body("result", 0, false, 9);
+    body.role = Role::Result;
+    body.result_key_absent = true;
+    let mut losses = Vec::new();
+    charge_unnamed(&body, true, true, &mut losses);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureResultBodyAssumed.kind()
+    );
+    assert!(losses[0]
+        .message
+        .contains("The stored result key is absent from the state; the sole body is assumed."));
+}
+
+#[test]
 fn a_stated_result_body_is_not_charged_as_assumed() {
     let held = |stated: bool| HeldBody {
         id: Identity::new("inventor:history-body:nest#h0000").expect("id"),
@@ -1010,6 +1028,7 @@ fn a_stated_result_body_is_not_charged_as_assumed() {
         slot: body(7).id,
         ordinal: 1,
         identifier: 12,
+        result_key_absent: false,
         stated,
     };
     let mut losses = Vec::new();
