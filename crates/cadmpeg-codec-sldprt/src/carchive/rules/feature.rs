@@ -9,6 +9,7 @@ mod blend;
 mod bounding_box;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
+mod detail_folder;
 pub(crate) mod dimension;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
@@ -1807,6 +1808,14 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         // The children reach the stream's end: the block has no tail.
         return Ok(V::from(kids));
     }
+    if let Some(end) = (class == "moInkMarkupFolder_c")
+        .then(|| super::bitmap::gif_image_end(reader))
+        .flatten()
+    {
+        // The markup's image (its u16 length and the GIF bytes) ends the block.
+        reader.p = end;
+        return Ok(V::from(kids));
+    }
     let hole_flag = hole_flag_without_input_word(reader, class, count)?;
     let mut word = reader.pu16(reader.p)?;
     if count != 0
@@ -2697,6 +2706,12 @@ pub(crate) fn nonefolder(r: &mut Reader<'_>, c: &str) -> Res<V> {
             n.set("group", grouped_components_tail(r)?);
         }
         return Ok(n);
+    }
+    if c == "moDetailFolder_c" {
+        if let Some((author, kids)) = detail_folder::author_record(r, c)? {
+            n.set("author", author);
+            n.set("author_kids", kids);
+        }
     }
     let mut z0 = 0;
     while c == "moDetailFolder_c" && z0 < 64 && r.p + z0 < r.len() && r.byte(r.p + z0)? == 0 {
