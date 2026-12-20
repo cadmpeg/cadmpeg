@@ -6,6 +6,12 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 
+use crate::layout::{
+    oleps_property_identifier_offset as directory, oleps_property_set_header as set_header,
+    oleps_section_descriptor as descriptor, oleps_stream_header as header,
+    oleps_typed_value_header as typed,
+};
+
 /// An audit that deliberately excludes source values.
 #[derive(Debug, Serialize)]
 pub struct ScrubReport {
@@ -71,18 +77,27 @@ fn word(bytes: &[u8], offset: usize) -> Option<usize> {
     usize::try_from(view.u32_le()?).ok()
 }
 
+fn short(bytes: &[u8], offset: usize) -> Option<u16> {
+    let mut view = View::over_retained(bytes);
+    view.skip(offset)?;
+    view.u16_le()
+}
+
 fn properties(bytes: &mut [u8], name: &str, report: &mut ScrubReport) -> Option<()> {
-    if bytes.get(..2)? != [0xfe, 0xff] || word(bytes, 0)? >> 16 > 1 {
+    if short(bytes, header::BYTE_ORDER)? != header::BYTE_ORDER_VALUE
+        || short(bytes, header::VERSION)? > 1
+    {
         return None;
     }
-    let sections = word(bytes, 24)?;
+    let sections = word(bytes, header::SECTION_COUNT)?;
     if !(1..=2).contains(&sections) {
         return None;
     }
-    let mut previous_end = 28 + sections * 20;
+    let mut previous_end = header::LEN + sections * descriptor::LEN;
     for section in 0..sections {
-        let descriptor = 28 + section * 20;
-        let guid = bytes.get(descriptor..descriptor + 16)?;
+        let descriptor = header::LEN + section * descriptor::LEN;
+        let guid =
+            bytes.get(descriptor + descriptor::FMTID..descriptor + descriptor::SECTION_OFFSET)?;
         let known =
             guid == [
                 0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27,
@@ -97,10 +112,10 @@ fn properties(bytes: &mut [u8], name: &str, report: &mut ScrubReport) -> Option<
                         0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00,
                         0x2b, 0x2c, 0xf9, 0xae,
                     ];
-        let base = word(bytes, descriptor + 16)?;
-        let size = word(bytes, base)?;
+        let base = word(bytes, descriptor + descriptor::SECTION_OFFSET)?;
+        let size = word(bytes, base + set_header::SIZE)?;
         let end = base.checked_add(size)?;
-        if base < previous_end || end > bytes.len() || size < 8 {
+        if base < previous_end || end > bytes.len() || size < set_header::LEN {
             return None;
         }
         previous_end = end;
@@ -111,22 +126,54 @@ fn properties(bytes: &mut [u8], name: &str, report: &mut ScrubReport) -> Option<
             continue;
         }
         let set = bytes.get_mut(base..end)?;
-        let count = word(set, 4)?;
-        View::over_retained(set).counted(u64::try_from(count).ok()?, 8)?;
-        let directory_end = 8usize.checked_add(count.checked_mul(8)?)?;
+        let count = word(set, set_header::PROPERTY_COUNT)?;
+        View::over_retained(set).counted(u64::try_from(count).ok()?, directory::LEN)?;
+        let directory_end = set_header::LEN.checked_add(count.checked_mul(directory::LEN)?)?;
+        let entry_offset = |index| set_header::LEN + index * directory::LEN;
         let mut previous = directory_end;
+        let mut codepage = None;
         for index in 0..count {
-            let pid = word(set, 8 + index * 8)?;
-            let offset = word(set, 12 + index * 8)?;
+            let entry = entry_offset(index);
+            let pid = word(set, entry + directory::PID)?;
+            let offset = word(set, entry + directory::VALUE_OFFSET)?;
             let next = if index + 1 == count {
                 size
             } else {
-                word(set, 20 + index * 8)?
+                word(set, entry_offset(index + 1) + directory::VALUE_OFFSET)?
             };
-            if offset < previous || offset % 4 != 0 || next <= offset || next > size {
+            if offset < previous
+                || !offset.is_multiple_of(typed::LEN)
+                || next <= offset
+                || next > size
+            {
                 return None;
             }
             previous = next;
+            if pid == 1 {
+                let control = set.get(offset..next)?;
+                if codepage.is_some()
+                    || short(control, typed::TYPE)? != 2
+                    || short(control, typed::PADDING)? != typed::PADDING_VALUE
+                {
+                    return None;
+                }
+                let encoding = short(control, typed::LEN)?;
+                if !matches!(encoding, 65001 | 1200) {
+                    return None;
+                }
+                codepage = Some(encoding);
+            }
+        }
+        let codepage = codepage?;
+        for index in 0..count {
+            let entry = entry_offset(index);
+            let pid = word(set, entry + directory::PID)?;
+            let offset = word(set, entry + directory::VALUE_OFFSET)?;
+            let next = if index + 1 == count {
+                size
+            } else {
+                word(set, entry_offset(index + 1) + directory::VALUE_OFFSET)?
+            };
             let value = set.get_mut(offset..next)?;
             let field = format!("{name}: section {section}: PID {pid}");
             if pid == 0 {
@@ -139,20 +186,28 @@ fn properties(bytes: &mut [u8], name: &str, report: &mut ScrubReport) -> Option<
                     .push(format!("{field}: codepage control retained"));
                 continue;
             }
-            let kind = word(value, 0)?;
+            let kind = short(value, typed::TYPE)?;
+            if short(value, typed::PADDING)? != typed::PADDING_VALUE {
+                return None;
+            }
             let length = match kind {
                 0 | 1 => continue,
                 2 | 11 => 2,
                 3 | 4 | 19 => 4,
                 5 | 7 | 20 | 21 | 64 => 8,
                 30 | 31 => {
-                    let count = word(value, 4)?;
-                    let width = if kind == 31 { 2 } else { 1 };
+                    let count = word(value, typed::LEN)?;
+                    let width = if kind == 31 || codepage == 1200 {
+                        2
+                    } else {
+                        1
+                    };
                     let length = count.checked_mul(width)?;
                     if count == 0 {
                         return None;
                     }
-                    let data = value.get_mut(8..8usize.checked_add(length)?)?;
+                    let payload = typed::LEN + size_of::<u32>();
+                    let data = value.get_mut(payload..payload.checked_add(length)?)?;
                     let before = data.to_vec();
                     for character in data.chunks_exact_mut(width) {
                         character.fill(0);
@@ -169,7 +224,7 @@ fn properties(bytes: &mut [u8], name: &str, report: &mut ScrubReport) -> Option<
                     continue;
                 }
             };
-            let payload = value.get_mut(4..4 + length)?;
+            let payload = value.get_mut(typed::LEN..typed::LEN + length)?;
             if payload.iter().any(|byte| *byte != 0) {
                 payload.fill(0);
                 report.changed.push(field);
