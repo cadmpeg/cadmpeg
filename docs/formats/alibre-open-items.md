@@ -22,9 +22,17 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the leading integer, flags, four doubles, and vector after the curve bounds of `skinsur` state, and how do they select section matching and end conditions?
 
-**Known.** The two-section form starts with an integer, three flags, and the integer 2. Each section stores four doubles of `-1`, its section parameter (0 or 1), a `straight` descriptor (position, vector, scalar) or an `ellipse` descriptor (position, two vectors, scalar), two optional curve bounds, a vector, `null_surface`, a double 0, `null_law`, and `null_pcurve`. An integer 0 and an enum 0 precede the solved `nubs` block; its fit tolerance and six zero array counts close the subtype. The cache-fit tolerance is separate from the header `resabs`. The decoder carries the fitted block as the face carrier and keeps the construction untyped (`alibre/geometry.procedural-surface-untyped`). The coedge pcurves decode from `exppc` blocks or from the selected support slot of a summary `parcur` construction.
+**Known.** The two-section form starts with an integer, three flags, and the integer 2. Each section stores four doubles of `-1`, its section parameter (0 or 1), a `straight` descriptor (position, vector, scalar) or an `ellipse` descriptor (position, two vectors, scalar), two optional curve bounds, a vector, `null_surface`, a double 0, `null_law`, and `null_pcurve`. An integer 0 and an enum 0 precede the solved `nubs` block; its fit tolerance and six zero array counts close the subtype. The cache-fit tolerance is separate from the header `resabs`. The decoder carries the fitted block as the face carrier. It states a ruled surface when the fitted block is linear in `v` (`alibre.md` §2.5), and keeps the construction untyped (`alibre/geometry.procedural-surface-untyped`) in each other case. The three booleans are false, true, and false, the four doubles are -1, the vector is zero, and the law name is `null_law` in every loft that reads. The coedge pcurves decode from `exppc` blocks or from the selected support slot of a summary `parcur` construction.
 
 **Need.** A loft between two sections with a known profile, saved with each guide and tangency control changed in turn, with the leading integer, section flags, four doubles, vector, and law name compared against the controls.
+
+### ALB-23. Spring curve members after the parameter curves
+
+**Question.** What do the members of a `blndsprngcur` record after its two parameter curves state?
+
+**Known.** In `varfillet_revolve.AD_PRT` the second parameter curve is `nullbs`. Two doubles of -1, two false booleans, three integers 0, a double -1, an enum 2, a false boolean, and a true or false boolean follow it. This sequence is not the cache-first tail of `asm.md` §6.3. The decoder reads the two supports and the two parameter curves for the coedge that selects one, and keeps the curve construction untyped.
+
+**Need.** Save variable fillets that differ in one end condition, and a constant fillet that ends on a spring curve. Compare the members after the parameter curves.
 
 ## 2. Feature history
 
@@ -48,17 +56,17 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the logical and integer attributes of the operation and end-condition entities state?
 
-**Known.** `BLINDANGLEENDCONDITION` attribute 0 and `THROUGHALLENDCONDITION` attribute 2 are logicals. `EXTRUDESKETCHOPERATION` stores the integer 0 at attribute 1 and the integer 2 at attribute 7, and a logical at attribute 9. `HOLEOPERATION` stores the integer 1 at attribute 1 and two logicals after the shape. `SIMPLEHOLE` stores the integer list `(0)` at attribute 0 and integers and logicals after the end condition. `FILLETOPERATION` stores two logicals at attributes 5 and 6, false in every fillet read, constant and variable. `BLOCKPRIMITIVE` ends with a logical. `DESIGNSKETCH` stores integers at attributes 4 to 6, an integer list such as `(0,4)` at attribute 7, a list of text numbers at attribute 8, and a null at attribute 9. `DESIGNSTATE` holds nine attributes, for example `DESIGNSTATE('Origin',0,#207,.T.,$,#192,#219,$,$)`. The decoder reads the name (0), the index (1), which it checks against the position of the state and reports as `alibre/history.state-index-mismatch` where they disagree, and the operation (2). `BLOCKPRIMITIVE` attribute 3 is an ordinal that the decoder does not read. Attribute 3 is a logical that is true in every committed state, 4 and 7 are null, 5 references a `PRODUCTVERSION` record, 6 references the `DESIGNPARTSTATECONTEXT`, and 8 references a `PRODUCTVERSION` record in the states of sketches and modeling features and is null in the others. The meaning of the logical at 3 and of the references at 4 to 8 is unknown, and the decoder reads none of them.
+**Known.** `BLINDANGLEENDCONDITION` attribute 0 and `THROUGHALLENDCONDITION` attribute 2 are logicals. `EXTRUDESKETCHOPERATION` attribute 1 selects addition (0) or removal (1). Attribute 7 stores the integer 2 and attribute 9 stores a logical. `REVOLVESKETCHOPERATION` attribute 1 is 0 in each revolution read, and each of these revolutions makes the first solid. Thus the meaning of attribute 1 for a later or subtractive revolution is not proven, and the decoder keeps that boolean unset; attribute 6 stores the integer 2 and attribute 9 stores a logical. `HOLEOPERATION` stores the integer 1 at attribute 1 and two logicals after the shape. `SIMPLEHOLE` stores the integer list `(0)` at attribute 0 and integers and logicals after the end condition. `FILLETOPERATION` stores two logicals at attributes 5 and 6, false in every fillet read, constant and variable. `BLOCKPRIMITIVE` ends with a logical. `DESIGNSKETCH` stores integers at attributes 4 to 6, an integer list such as `(0,4)` at attribute 7, a list of text numbers at attribute 8, and a null at attribute 9. `DESIGNSTATE` holds nine attributes, for example `DESIGNSTATE('Origin',0,#207,.T.,$,#192,#219,$,$)`. The decoder reads the name (0), the index (1), which it checks against the position of the state and reports as `alibre/history.state-index-mismatch` where they disagree, and the operation (2). `BLOCKPRIMITIVE` attribute 3 is an ordinal that the decoder does not read. Attribute 3 is a logical that is true in every committed state, 4 and 7 are null, 5 references a `PRODUCTVERSION` record, 6 references the `DESIGNPARTSTATECONTEXT`, and 8 references a `PRODUCTVERSION` record in the states of sketches and modeling features and is null in the others. The meaning of the logical at 3 and of the references at 4 to 8 is unknown, and the decoder reads none of them.
 
-**Need.** One save of each operation with a single control changed (symmetric extrusion, extrusion to a face, hole direction, construction geometry in a sketch, each of the two fillet logicals), with the changed attribute compared.
+**Need.** One save of each operation with a single control changed (a revolution that joins a solid, a revolution that cuts a solid, symmetric extrusion, extrusion to a face, hole direction, construction geometry in a sketch, each of the two fillet logicals), with the changed attribute compared.
 
 ### ALB-07. Edge and face selection
 
 **Question.** Which edges of a fillet and which face of a sketch does a `TOPOLOGYSIGNATURE` select, in a part with more than one choice?
 
-**Known.** `alibre.md` §4.7 gives the resolution: the text `#<n>` is a signature record of `AUTOGRAPH_DATA`, whose target is a face record or an edge between two face records, and a face of `SAB_DATA` names its face record by its `Autograph-Alibre-attrib`. It resolves a fillet of one edge, of several edges in one operation, and several fillets in turn; a sketch on a cap of an extrusion, normal or reversed, and on a lateral face; and a sketch on a face that a later feature trims. A face that a later feature splits carries the record it was split from and a piece record, and no signature that names the record resolves. `FF` names the cap on the plane of the sketch and `BF` the cap at the far end of an extrusion, whichever way it runs.
+**Known.** `alibre.md` §4.7 gives the resolution: the text `#<n>` is a signature record of `AUTOGRAPH_DATA`, whose target is a face record or an edge between two face records, and a face of `SAB_DATA` names its face record by its `Autograph-Alibre-attrib`. It resolves a fillet of one edge, of several edges in one operation, and several fillets in turn; a sketch on a cap of an extrusion, normal or reversed, and on a lateral face; and a sketch on a face that a later feature trims. A face that a later feature splits carries the record it was split from and a piece record, and no signature that names the record resolves. `FF` names the cap on the plane of the sketch and `BF` the cap at the far end of an extrusion, whichever way it runs. A partial revolution stores `FF` on its angle-zero cap and `BF` on its end-angle cap. A loft stores `FF` on the first section cap and `BF` on the last section cap.
 
-**Need.** The `FF` and `BF` records of a revolution and of a loft, with the cap of each; the signature of an edge or a face used by a feature other than a fillet or a sketch (a hole direction, an extrusion to a face); and a face that a later feature merges with another, to show what its record then names.
+**Need.** Save a revolution with unequal profile segments, change one segment, and compare its lateral face records with the swept segments. Save a loft with unequal section profiles, change a section segment, and compare the lateral face records with the section segments. Save a hole whose direction selects a face and an extrusion whose end selects a face, and compare their signatures. Save a feature that merges two faces and compare the records before and after the merge. For a split face, save a part with a sketch on one piece and a second sketch on the other piece, each made after the split. Save a fillet of an edge of a face that a later cut splits, before and after the cut, and compare the signature records.
 
 ### ALB-16. Variable fillet chain origin
 
@@ -94,11 +102,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-03. Other streams
 
-**Question.** What do `PROP_DATA`, `VERSION`, `AUTOGRAPH_DATA`, `HOLE_OPERATIONS_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `GLOBAL_PARAMETER_DATA_CACHE`, and `LIGHT_CONFIGURATION_DATA` hold?
+**Question.** What are the auxiliary configuration fields, hole-operation payload fields, nonempty property and thread records, and the remaining `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` fields?
 
-**Known.** A part stores all of these streams. `AUTOGRAPH_DATA` holds the face, fillet-face, piece, and signature records of `alibre.md` §4.7, whose fields are all stated there except the zeros: the second and fourth fields of a face record and the two fields of an edge record after its class hold 0 in every record read, and the decoder does not interpret them. The streams other than `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` hold at most 48 bytes.
+**Known.** The empty forms of §1.2 of `alibre.md` are known with no content, and the decoder does not list them. §1.3 of that file states, for each unread stream, what the corpus shows and the save that settles it. `DESIGN_PARAMETER_DATA` holds parameter names, scalar types, configuration data, and values. Its extent changes with the parameter list. `HOLE_OPERATIONS_DATA` has a 20-byte empty form and a 362-byte populated form; the populated form changes with hole dimensions. `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, and `STANDARD_DESIGN_PROP_DATA` have 12-byte empty forms. `GLOBAL_PARAMETER_DATA_CACHE` has a 20-byte zero-filled form. `LIGHT_CONFIGURATION_DATA` has a 48-byte single-configuration form and an 86-byte two-configuration form. Its configuration names repeat those of `STEP_DATA`; other fields vary between parts and assemblies. `AUTOGRAPH_DATA` holds face, fillet-face, piece, and signature records (§4.7); the second and fourth fields of a face record and the two fields after an edge record's class have the value zero and remain uninterpreted.
 
-**Need.** Parts that change one document property, one hole operation, or one thread at a time, with the stream changes compared.
+**Need.** Save a part with two configurations and distinct parameter values, then change only the active configuration. Compare the parameter and light-configuration streams against the configuration records in `STEP_DATA`. Add a second hole, then change its diameter, depth, and placement separately and compare the hole stream. Add one external thread and one custom property separately and compare their nonempty records. Change one standard design property and compare its stream.
 
 ### ALB-21. Design parameter stream with more than one set of values
 
@@ -122,7 +130,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the extra integer of the entity base and the extra integer of the `body` record mean?
 
-**Known.** The extra base integer takes the value `-1`, and the `body` integer the value `0`. The decoder removes both before it reads the class fields, and it reports the removal as `alibre/source.record-extensions-unprojected`.
+**Known.** The extra base integer takes the value `-1`, and the `body` integer the value `0`. Every record of the corpus parts stores these constants, and the entity id integer of every record is also `-1`. The decoder removes both before it reads the class fields, and it reports `alibre/source.record-extensions-unprojected` only for a record that stores another value.
 
 **Need.** A save of a part with several bodies, with the `body` integers compared.
 
@@ -130,9 +138,9 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the logicals of a mate operation state, and what does a signature of an edge name?
 
-**Known.** `alibre.md` §5.2.1 lists the entities of a constraint. The specimens `M01a` to `M05a` hold a coincident, a distance (7.5 and 20 mm), a concentric, and an angle (30 and 60 degrees) mate, and an Insert as two constraints. A bracketed signature is a face record of the `AUTOGRAPH_DATA` stream of the component, and the decoder resolves it to the face that the part names and states the joint: `Coincident` for a coincident or a distance mate of two planar faces (with the signed separation as the offset for a distance), `Concentric` for a concentric mate of two cylindrical faces or two datum axes, and `Angle` for an angle mate of two planar faces, each checked against the solved placements of the file. The decoder reports as `alibre/assembly.constraint-unresolved` an operand that no face of the component states, a face that is neither planar nor cylindrical, and a mate whose placements do not hold its value, and the logicals as `alibre/assembly.constraint-field-unmapped`. Mapped joints retain the logicals at attributes 3 to 6 and 8 in order as the native boolean list `alibre:mate-logicals`; their control meanings remain unknown. The integer after the second zero of a record is 3 in every specimen; the decoder compares it as stated.
+**Known.** `alibre.md` §5.2.1 lists the entities of a constraint. The specimens `M01a` to `M05a` hold a coincident, a distance (7.5 and 20 mm), a concentric, and an angle (30 and 60 degrees) mate, and an Insert as two constraints. A bracketed signature is a face record of the `AUTOGRAPH_DATA` stream of the component, and the decoder resolves it to the face that the part names and states the joint: `Coincident` for a coincident or a distance mate of two planar faces (with the signed separation as the offset for a distance), `Concentric` for a concentric mate of two cylindrical faces or two datum axes, and `Angle` for an angle mate of two planar faces, each checked against the solved placements of the file. The decoder reports as `alibre/assembly.constraint-unresolved` an operand that no face of the component states, a face that is neither planar nor cylindrical, and a mate whose placements do not hold its value, and a field that differs from the value of its class as `alibre/assembly.constraint-field-unmapped`. Mapped joints retain the logicals at attributes 3 to 6 and 8 in order as the native boolean list `alibre:mate-logicals`; their control meanings remain unknown, because every specimen of a class states the same values. The integer after the second zero of a record is 3 in every specimen; the decoder compares it as stated.
 
-**Need.** A coincident mate with the aligned sense and a mate with the second operand flipped, to compare the logicals at attributes 3 to 6 and 8; a distance mate with a negative distance; a mate on an edge, a cone, a sphere, or a face of a feature that is not an extrusion or a hole, to read the signature that names it; a part whose faces carry a record with an integer other than 3 after the second zero; an angle mate whose second operand is flipped, to state which of the angle and its supplement the mate holds.
+**Need.** A coincident mate with the aligned sense and a mate with the second operand flipped, to compare the logicals at attributes 3 to 6 and 8; a mate with a lock, a limit, or a second distance, one at a time, to compare attributes 10 to 12; a distance mate with a negative distance; a mate on an edge, a cone, a sphere, or a face of a feature that is not an extrusion or a hole, to read the signature that names it; a part whose faces carry a record with an integer other than 3 after the second zero; an angle mate whose second operand is flipped, to state which of the angle and its supplement the mate holds.
 
 **Note.** Operand saves needed: Save an assembly with one mate on a member origin plane, then replace that operand with an offset datum plane. Repeat with an origin axis and a derived axis. Save each state with its component parts and a STEP export. Save separate mates on a split face, a sketch line, and an edge, before and after a parameter edit that changes the referenced feature. Include a suppressed component and a nested member. These saves must distinguish datum GUID lookup, member ownership, and persistent topology selection. A meaning without corpus evidence remains unmapped.
 
@@ -167,3 +175,43 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** The specification lists the attribute shapes of the full-solid records. The decoder states a solid only for these shapes, and leaves the body form unset for any other. `LOFTOPERATION` has solid output; the loft record has no thickness parameter. No thin specimen has been read.
 
 **Need.** Save a thin extrusion, a thin revolution, and a thin sweep. Change the wall thickness and the wall side in separate saves. Compare the operation attributes and the parameter references.
+
+### ALB-18. Block dimension references
+
+**Question.** What do the two references of `BLOCKDIMENSION` select?
+
+**Known.** `BLOCKDIMENSION` has two reference attributes. The history reader has no class-specific projection for this record.
+
+**Need.** Save a block primitive with three unequal dimensions. Change each dimension separately, then rename one dimension. Compare both references and their target records before and after each edit.
+
+### ALB-19. Spatial sketch constraint and axis references
+
+**Question.** What do the fields of `CONSTRAINTPAIRXYZ`, `REFERENCEAXISXYZ`, and `REFERENCEDEPENDENTXYZ` select?
+
+**Known.** `CONSTRAINTPAIRXYZ` has a list, a reference, three integers, two nulls, and a real. `REFERENCEAXISXYZ` has an enumeration, three references, and a list. `REFERENCEDEPENDENTXYZ` has a reference and an integer. `CONSTRAINTCONTEXTXYZ` stores its constraint list at attribute 0. The sketch reader retains unmapped constraints with their class.
+
+**Need.** Save a spatial sketch of two unequal lines. Add coincidence, parallelism, perpendicularity, and an axis constraint in separate saves. Change one constrained point and reverse one line. Compare the constraint records, the axis references, the dependent references, and the referenced geometry after each change.
+
+### ALB-20. Tangent mate controls
+
+**Question.** Which attributes of `TANGENTMATEOPERATION` select the tangent geometry, contact side, and offset?
+
+**Known.** The attribute types are list, reference, list, four enumerations, integer, enumeration, null, real, integer, and enumeration. The assembly reader has no class-specific tangent mate projection.
+
+**Need.** Save an assembly with a cylinder tangent to a plane. Reverse the contact side, change the offset, and suppress the mate in separate saves. Repeat with two cylinders. Compare the operation attributes, selection records, and occurrence transforms after each change.
+
+### ALB-22. Presentation controls and part configurations
+
+**Question.** Which profile controls state decimal precision, which records select a part configuration, and which document fields have portable meaning?
+
+**Known.** `INTEGERVALUEPAIR` stores `Distance Units` with value 3, `Distance Precision` with value 3, and `Angle Precision` with value 2. `MEASUREMENTFORMATPAIR` selects primary and dual distance formats by name. A primary single-segment format stores the suffix `"` and scale 25.4; a dual format stores `mm` and scale 1. The segment also stores integers and logicals. The primary inch unit maps independently of these controls. Font, hatch, configuration, version, and remaining profile controls retain the presentation loss.
+
+**Need.** Save a dimensioned part with primary units changed from inches to millimetres, then change decimal precision, fractional display, dual units, font, and hatch separately. Compare profile pairs, segment fields, and dimension formats. Save a second named part configuration with one changed parameter and one suppressed feature; compare configuration records and the active selection. Change one non-identity document field at a time and compare its STEP records. Exclude property-stream and identity values.
+
+### ALB-26. Dimension annotation placement and format controls
+
+**Question.** Which roles do the linear dimension axis, point fields, and presentation controls have?
+
+**Known.** `DESIGNDIMENSION` references a presentation, a plane, and a parameter at attributes 1, 2, and 3. `LINEARDIMENSION` repeats the parameter at attribute 2, references planar points at attributes 16, 17, and 21, and references `OWNEDAXISUV` at attribute 18. `DIMENSIONANNOTATION` references a point holder, a composite measurement, and text bundles. The decoder retains the plane and three points on the design parameter. The extent parameter is bound through the operation end condition. No sketch entity reference occurs in these fields.
+
+**Need.** Save an extrusion with only dimension text moved, then with its witness-line spacing changed, then with its measurement unit, decimal count, and tolerance changed separately. Compare the three point fields, the owned axis, the annotation point holder, and the measurement and text records. Repeat for a revolution with a displayed angle dimension.

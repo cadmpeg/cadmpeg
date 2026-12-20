@@ -29,43 +29,9 @@ pub(crate) fn relation_stays_native(
             true
         }
         Kind::CircleParameter { .. } => false,
-        Kind::CircleCenter {
-            entity: first,
-            center: second,
-        }
-        | Kind::Midpoint {
-            entity: first,
-            point: second,
-            ..
-        }
-        | Kind::SplinePoint {
-            spline: first,
-            point: second,
-        }
-        | Kind::Coincident { first, second }
-        | Kind::Parallel { first, second, .. }
-        | Kind::Perpendicular { first, second, .. }
-        | Kind::Tangent { first, second, .. }
-        | Kind::HorizontalDistance { first, second, .. }
-        | Kind::VerticalDistance { first, second, .. }
-        | Kind::EqualRadius { first, second }
-        | Kind::EqualLength { first, second }
-        | Kind::Distance { first, second, .. }
-        | Kind::Angle { first, second, .. }
-        | Kind::HorizontalAlignment { first, second }
-        | Kind::VerticalAlignment { first, second }
-        | Kind::Collinear { first, second, .. } => [first, second].into_iter().any(non_geometric),
-        Kind::Horizontal { entity, .. }
-        | Kind::Vertical { entity, .. }
-        | Kind::Radius { entity, .. }
-        | Kind::Diameter { entity, .. }
-        | Kind::Fix { entity } => non_geometric(entity),
-        Kind::Symmetric {
-            first,
-            second,
-            axis,
-        } => [first, second, axis].into_iter().any(non_geometric),
-        Kind::EqualDistance { first, second } => first.into_iter().chain(second).any(non_geometric),
+        _ => super::operand_references(&constraint.kind)
+            .into_iter()
+            .any(|(_, reference)| non_geometric(reference)),
     }
 }
 
@@ -73,6 +39,15 @@ pub(crate) fn closed_ellipse(entity: &PmDcSketchEntity) -> bool {
     entity.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(super::ELLIPSE_TYPE)
         && matches!(&entity.kind, PmDcSketchEntityKind::Ellipse { points, state: 1, .. }
         if curve_ends(points) == Some(CurveEnds::Closed))
+}
+
+/// Whether the record is an ellipse piece: state 0 with two endpoint point
+/// references. The piece runs counterclockwise from the first point to the
+/// second on the stored ellipse.
+pub(crate) fn bounded_ellipse(entity: &PmDcSketchEntity) -> bool {
+    entity.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(super::ELLIPSE_TYPE)
+        && matches!(&entity.kind, PmDcSketchEntityKind::Ellipse { points, state: 0, .. }
+        if matches!(curve_ends(points), Some(CurveEnds::Bounded(_, _))))
 }
 
 fn native_reason(
@@ -91,9 +66,11 @@ fn native_reason(
         ),
         PmDcSketchEntityKind::Spline { .. } => super::spline::native_reason(entity, entities),
         PmDcSketchEntityKind::MemberCurve { data } => Some(data.native_reason()),
-        PmDcSketchEntityKind::Ellipse { .. } if !closed_ellipse(entity) => Some(
-            "ellipse state and endpoints require a directed trim rule",
-        ),
+        PmDcSketchEntityKind::Ellipse { .. }
+            if !closed_ellipse(entity) && !bounded_ellipse(entity) =>
+        {
+            Some("ellipse state and endpoints require a directed trim rule")
+        }
         PmDcSketchEntityKind::Point { .. }
         | PmDcSketchEntityKind::Line { .. }
         | PmDcSketchEntityKind::Circle { .. }
@@ -101,7 +78,22 @@ fn native_reason(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
+    native_loss_notes(entities, &HashSet::new())
+}
+
+/// Curve losses for a sketch inventory. A polygon whose stored sides are one
+/// regular polygon is the lines of that polygon, so it is not a native curve.
+pub(crate) fn native_losses_of(inventory: &SketchInventory) -> Vec<LossNote> {
+    let established = super::polygon::classify(inventory);
+    native_loss_notes(&inventory.entities, &established.entities)
+}
+
+fn native_loss_notes(
+    entities: &[PmDcSketchEntity],
+    established_polygons: &HashSet<(&str, u32)>,
+) -> Vec<LossNote> {
     let sources = if entities
         .iter()
         .any(|entity| matches!(entity.kind, PmDcSketchEntityKind::Spline { .. }))
@@ -120,6 +112,12 @@ pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
     };
     let mut counts = BTreeMap::new();
     for entity in entities {
+        if established_polygons.contains(&(
+            entity.identity.segment_token.as_str(),
+            entity.identity.record_ordinal,
+        )) {
+            continue;
+        }
         if let Some(reason) = native_reason(entity, &sources) {
             let code = match entity.kind {
                 PmDcSketchEntityKind::Spline { .. } => InventorLossCode::SketchSplineCurveNative,
@@ -222,6 +220,7 @@ pub(super) fn member_loss_counts<'a>(
 ) -> Vec<LossNote> {
     let mut counts = BTreeMap::new();
     let mut box_members = 0usize;
+    let mut group_members = 0usize;
     let mut seen = HashSet::new();
     for (token, ordinal, record_type) in records {
         if unresolved.contains(&(token, ordinal)) {
@@ -230,6 +229,10 @@ pub(super) fn member_loss_counts<'a>(
                 && admitted.contains(&(token, ordinal))
             {
                 box_members += 1;
+            } else if super::group_member::is_group_member_type(record_type)
+                && admitted.contains(&(token, ordinal))
+            {
+                group_members += 1;
             } else {
                 *counts.entry(record_type).or_insert(0usize) += 1;
             }
@@ -238,6 +241,9 @@ pub(super) fn member_loss_counts<'a>(
     let mut losses = Vec::new();
     if box_members != 0 {
         losses.push(super::box_member::member_loss(box_members));
+    }
+    if group_members != 0 {
+        losses.push(super::group_member::member_loss(group_members));
     }
     losses.extend(counts.into_iter().map(|(record_type, count)| {
         if super::text::is_text_member_type(record_type) {
@@ -257,10 +263,14 @@ pub(super) fn member_loss_counts<'a>(
     losses
 }
 
-/// The unqualified constraint-header word assumed to name no parameter.
+/// The unqualified constraint-header word that geometric relations store in
+/// the parameter field. The word is a parameter reference only when its top
+/// bit is set; an unqualified word is a plain number and names no parameter.
 const NO_PARAMETER: u32 = 16;
 
-/// Whether a constraint-header parameter reference names no parameter.
+/// Whether a constraint-header parameter word names no parameter: the null
+/// word or the unqualified plain word geometric relations store. Other
+/// unqualified words do not occur in the records read and stay native.
 fn names_no_parameter(parameter: super::PmDcReference) -> bool {
     parameter.index() == 0 || (!parameter.qualified() && parameter.index() == NO_PARAMETER)
 }
@@ -323,14 +333,6 @@ pub(crate) fn relation_losses(inventory: &SketchInventory) -> Vec<LossNote> {
             .is_none_or(|curve| !midpoint_supported(constraint, curve.planar.as_ref()))
         {
             native_count += 1;
-        } else if constraint
-            .header
-            .parameter
-            .is_some_and(|parameter| !parameter.qualified() && parameter.index() == NO_PARAMETER)
-        {
-            losses.push(InventorLossCode::SketchMidpointParameterAssumed.note(
-                "Read the unqualified midpoint constraint-header parameter word 16 as naming no parameter. See DE-03."
-            ));
         }
     }
     if native_count != 0 {

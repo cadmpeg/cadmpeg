@@ -12,7 +12,6 @@ use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design::decode::placement_construction::work_planes::foot_origin_placements;
 use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
-use crate::history::face_resolution::historical_brep_source;
 use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::AsmHistory;
 use crate::ids::{document_prefix, native_stream};
@@ -188,18 +187,6 @@ impl BodySlotIndex {
             .map(|(h_idx, _)| h_idx);
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
-    }
-
-    pub(super) fn find_by_id(&self, id: &str) -> Option<&IndexedHistoryBodySlots> {
-        self.histories.iter().find(|history| history.id == id)
-    }
-
-    pub(super) fn unique_by_source(&self, blob: &str) -> Option<&IndexedHistoryBodySlots> {
-        let mut matches = self.histories.iter().filter(|history| {
-            historical_brep_source(&history.id)
-                .is_some_and(|source| blob.strip_prefix("BREP.") == Some(source))
-        });
-        matches.next().filter(|_| matches.next().is_none())
     }
 
     pub(super) fn build(

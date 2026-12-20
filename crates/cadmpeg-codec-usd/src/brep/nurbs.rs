@@ -16,39 +16,141 @@ const REMOVAL_CHECKS: usize = 8;
 
 /// Points of a curve at evenly spaced parameters, from the start of its
 /// domain.
-pub(crate) struct Seeds<'c, const N: usize> {
-    curve: &'c Nurbs<N>,
+type SeedSamples<const N: usize> = ([f64; 2], f64, Vec<(f64, [f64; N])>, bool);
+
+pub(crate) struct OwnedSeeds<const N: usize> {
+    curve: Nurbs<N>,
     domain: [f64; 2],
     step: f64,
     points: Vec<(f64, [f64; N])>,
     infallible: bool,
 }
 
+impl<const N: usize> OwnedSeeds<N> {
+    /// Whether an evaluated curve point proves the distance is within `limit`.
+    pub(crate) fn within(&self, target: [f64; N], limit: f64) -> bool {
+        within_points(
+            &self.curve,
+            self.domain,
+            self.step,
+            &self.points,
+            self.infallible,
+            target,
+            limit,
+        )
+    }
+}
+
+pub(crate) struct Seeds<'c, const N: usize> {
+    curve: &'c Nurbs<N>,
+    domain: [f64; 2],
+    step: f64,
+    points: Vec<(f64, [f64; N])>,
+}
+
+fn within_squared(least_sq: f64, limit: f64, limit_sq_lo: f64, limit_sq_hi: f64) -> bool {
+    least_sq <= limit_sq_lo || (least_sq <= limit_sq_hi && least_sq.sqrt() <= limit)
+}
+
+fn bracket_points<const N: usize>(
+    domain: [f64; 2],
+    step: f64,
+    points: &[(f64, [f64; N])],
+    target: [f64; N],
+) -> ((f64, f64), [f64; 2]) {
+    let [low, high] = domain;
+    let mut best = (low, f64::INFINITY);
+    for (at, (t, point)) in points.iter().enumerate() {
+        let value = squared_distance(*point, target);
+        if at == 0 || value < best.1 {
+            best = (*t, value);
+        }
+    }
+    (best, [(best.0 - step).max(low), (best.0 + step).min(high)])
+}
+
+fn distance_from_bracket_curve<const N: usize>(
+    curve: &Nurbs<N>,
+    target: [f64; N],
+    ((_, mut least), [mut left, mut right]): ((f64, f64), [f64; 2]),
+    limit: Option<f64>,
+) -> Option<f64> {
+    let distance = |t: f64| {
+        curve
+            .point_at(t)
+            .map(|point| squared_distance(point, target))
+    };
+    let mut first = right - INVERSE_GOLDEN_RATIO * (right - left);
+    let mut second = left + INVERSE_GOLDEN_RATIO * (right - left);
+    let (mut at_first, mut at_second) = (distance(first)?, distance(second)?);
+    let limit_bounds = limit.filter(|l| *l >= 0.0).map(|l| {
+        let lo = (l * (1.0 - 4.0 * f64::EPSILON)).max(0.0);
+        let hi = l * (1.0 + 4.0 * f64::EPSILON);
+        (l, lo * lo, hi * hi)
+    });
+    for _ in 0..DISTANCE_ITERATIONS {
+        least = least.min(at_first).min(at_second);
+        if let Some((limit, limit_sq_lo, limit_sq_hi)) = limit_bounds {
+            if within_squared(least, limit, limit_sq_lo, limit_sq_hi) {
+                return Some(least.sqrt());
+            }
+        } else if limit.is_some_and(|limit| least.sqrt() <= limit) {
+            return Some(least.sqrt());
+        }
+        if at_first <= at_second {
+            (right, second, at_second) = (second, first, at_first);
+            first = right - INVERSE_GOLDEN_RATIO * (right - left);
+            at_first = distance(first)?;
+        } else {
+            (left, first, at_first) = (first, second, at_second);
+            second = left + INVERSE_GOLDEN_RATIO * (right - left);
+            at_second = distance(second)?;
+        }
+    }
+    Some(least.min(at_first).min(at_second).sqrt())
+}
+
+fn within_points<const N: usize>(
+    curve: &Nurbs<N>,
+    domain: [f64; 2],
+    step: f64,
+    points: &[(f64, [f64; N])],
+    infallible: bool,
+    target: [f64; N],
+    limit: f64,
+) -> bool {
+    let bracket = bracket_points(domain, step, points, target);
+    let ((_, least), _) = bracket;
+    if infallible && limit >= 0.0 {
+        let limit_lo = (limit * (1.0 - 4.0 * f64::EPSILON)).max(0.0);
+        let limit_hi = limit * (1.0 + 4.0 * f64::EPSILON);
+        if within_squared(least, limit, limit_lo * limit_lo, limit_hi * limit_hi) {
+            return true;
+        }
+    }
+    distance_from_bracket_curve(curve, target, bracket, infallible.then_some(limit))
+        .is_some_and(|gap| gap <= limit)
+}
+
 impl<const N: usize> Seeds<'_, N> {
     /// The parameter and squared distance of the seed nearest `target`, and
     /// the bracket of the domain one seed step either side of it.
     fn bracket(&self, target: [f64; N]) -> ((f64, f64), [f64; 2]) {
-        let [low, high] = self.domain;
-        let mut best = (low, f64::INFINITY);
-        for (at, (t, point)) in self.points.iter().enumerate() {
-            let value = squared_distance(*point, target);
-            if at == 0 || value < best.1 {
-                best = (*t, value);
-            }
-        }
-        let step = self.step;
-        (best, [(best.0 - step).max(low), (best.0 + step).min(high)])
+        bracket_points(self.domain, self.step, &self.points, target)
     }
 
     /// Whether an evaluated curve point proves the distance is within `limit`.
+    #[cfg(test)]
     pub(crate) fn within(&self, target: [f64; N], limit: f64) -> bool {
-        let bracket = self.bracket(target);
-        let ((_, least), _) = bracket;
-        if self.infallible && least.sqrt() <= limit {
-            return true;
-        }
-        self.distance_from_bracket(target, bracket, self.infallible.then_some(limit))
-            .is_some_and(|gap| gap <= limit)
+        within_points(
+            self.curve,
+            self.domain,
+            self.step,
+            &self.points,
+            self.curve.infallible_points(),
+            target,
+            limit,
+        )
     }
 
     /// The parameter of the curve's domain whose point is nearest `target`.
@@ -79,39 +181,7 @@ impl<const N: usize> Seeds<'_, N> {
     /// most the curve's movement over 1e-9 of the bracket.
     #[cfg(test)]
     pub(crate) fn distance(&self, target: [f64; N]) -> Option<f64> {
-        self.distance_from_bracket(target, self.bracket(target), None)
-    }
-
-    fn distance_from_bracket(
-        &self,
-        target: [f64; N],
-        ((_, mut least), [mut left, mut right]): ((f64, f64), [f64; 2]),
-        limit: Option<f64>,
-    ) -> Option<f64> {
-        let distance = |t: f64| {
-            self.curve
-                .point_at(t)
-                .map(|point| squared_distance(point, target))
-        };
-        let mut first = right - INVERSE_GOLDEN_RATIO * (right - left);
-        let mut second = left + INVERSE_GOLDEN_RATIO * (right - left);
-        let (mut at_first, mut at_second) = (distance(first)?, distance(second)?);
-        for _ in 0..DISTANCE_ITERATIONS {
-            least = least.min(at_first).min(at_second);
-            if limit.is_some_and(|limit| least.sqrt() <= limit) {
-                return Some(least.sqrt());
-            }
-            if at_first <= at_second {
-                (right, second, at_second) = (second, first, at_first);
-                first = right - INVERSE_GOLDEN_RATIO * (right - left);
-                at_first = distance(first)?;
-            } else {
-                (left, first, at_first) = (first, second, at_second);
-                second = left + INVERSE_GOLDEN_RATIO * (right - left);
-                at_second = distance(second)?;
-            }
-        }
-        Some(least.min(at_first).min(at_second).sqrt())
+        distance_from_bracket_curve(self.curve, target, self.bracket(target), None)
     }
 }
 
@@ -143,10 +213,36 @@ pub(crate) fn point_at<const N: usize>(
             .checked_sub(1)?
             .clamp(degree, last)
     };
-    // Homogeneous rows of the `degree + 1` control points of the span,
-    // one after another.
-    let width = N + 1;
     let first = span.checked_sub(degree)?;
+    if degree <= 3
+        && weights
+            .get(first..=span)
+            .is_some_and(|w| w.iter().all(|v| *v == 1.0))
+    {
+        let mut work = [[0.0; N]; 4];
+        let pts = points.get(first..=span)?;
+        for (dst, src) in work[..=degree].iter_mut().zip(pts) {
+            *dst = *src;
+        }
+        for level in 1..=degree {
+            for j in (level..=degree).rev() {
+                let index = first + j;
+                let denominator = knots[index + degree + 1 - level] - knots[index];
+                let alpha = if denominator == 0.0 {
+                    0.0
+                } else {
+                    (t - knots[index]) / denominator
+                };
+                let one_minus = 1.0 - alpha;
+                let prev = work[j - 1];
+                for (dst, prev_val) in work[j].iter_mut().zip(prev) {
+                    *dst = alpha * *dst + one_minus * prev_val;
+                }
+            }
+        }
+        return Some(work[degree]);
+    }
+    let width = N + 1;
     let len = (degree + 1) * width;
     let mut stack = [0.0; STACK_VALUES];
     let mut heap = Vec::new();
@@ -526,9 +622,29 @@ impl<const N: usize> Nurbs<N> {
         self.seeds()?.nearest(target)
     }
 
-    /// The evenly spaced points that seed each nearest-point search on this
-    /// curve.
     pub(crate) fn seeds(&self) -> Option<Seeds<'_, N>> {
+        let (domain, step, points, _) = self.seed_samples()?;
+        Some(Seeds {
+            curve: self,
+            domain,
+            step,
+            points,
+        })
+    }
+
+    /// Consumes `self` into owned spaced seed samples shareable across threads.
+    pub(crate) fn into_owned_seeds(self) -> Option<OwnedSeeds<N>> {
+        let (domain, step, points, infallible) = self.seed_samples()?;
+        Some(OwnedSeeds {
+            curve: self,
+            domain,
+            step,
+            points,
+            infallible,
+        })
+    }
+
+    fn seed_samples(&self) -> Option<SeedSamples<N>> {
         let [low, high] = self.domain()?;
         let samples = 4 * (self.points.len() + 1) * (self.degree + 1);
         let step = (high - low) / cadmpeg_core::convert::f64_from_index(samples)?;
@@ -538,13 +654,7 @@ impl<const N: usize> Nurbs<N> {
             let t = low + step * cadmpeg_core::convert::f64_from_index(sample)?;
             points.push((t, self.point_at(t)?));
         }
-        Some(Seeds {
-            curve: self,
-            domain: [low, high],
-            step,
-            points,
-            infallible: self.infallible_points(),
-        })
+        Some(([low, high], step, points, self.infallible_points()))
     }
 
     /// A conservative proof that de Boor evaluation cannot lack a weight or
@@ -638,3 +748,112 @@ pub(crate) fn harmonic_arc<const N: usize>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod polynomial_tests {
+    use super::{point_at, Nurbs, STACK_VALUES};
+
+    #[test]
+    fn usd_polynomial_point_at_and_seeds_within_exact_parity() {
+        let homogeneous_ref =
+            |degree: usize, knots: &[f64], points: &[[f64; 3]], weights: &[f64], t: f64| {
+                let low = knots[degree];
+                let high = knots[points.len()];
+                let t = t.clamp(low, high);
+                let last = points.len() - 1;
+                let span = if t >= high {
+                    last
+                } else {
+                    (knots.partition_point(|k| *k <= t) - 1).clamp(degree, last)
+                };
+                let first = span - degree;
+                let width = 4;
+                let mut work = vec![0.0; (degree + 1) * width];
+                assert!(work.len() <= STACK_VALUES);
+                for (row, idx) in (first..=span).enumerate() {
+                    let w = weights[idx];
+                    for axis in 0..3 {
+                        work[row * width + axis] = points[idx][axis] * w;
+                    }
+                    work[row * width + 3] = w;
+                }
+                for level in 1..=degree {
+                    for j in (level..=degree).rev() {
+                        let index = first + j;
+                        let den = knots[index + degree + 1 - level] - knots[index];
+                        let alpha = if den == 0.0 {
+                            0.0
+                        } else {
+                            (t - knots[index]) / den
+                        };
+                        for axis in 0..width {
+                            let prev = work[(j - 1) * width + axis];
+                            let val = &mut work[j * width + axis];
+                            *val = alpha * *val + (1.0 - alpha) * prev;
+                        }
+                    }
+                }
+                let w = work[degree * width + 3];
+                [
+                    work[degree * width] / w,
+                    work[degree * width + 1] / w,
+                    work[degree * width + 2] / w,
+                ]
+            };
+
+        for (degree, knots, points) in [
+            (
+                1_usize,
+                vec![0.0, 0.0, 0.5, 1.0, 1.0],
+                vec![[0.0, 0.0, 0.0], [1.0, 2.0, -0.5], [3.0, 1.0, 2.0]],
+            ),
+            (
+                2_usize,
+                vec![0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0],
+                vec![
+                    [0.0, 0.0, 0.0],
+                    [0.5, 1.2, 0.3],
+                    [1.5, -0.4, 1.1],
+                    [2.5, 0.8, -0.2],
+                ],
+            ),
+            (
+                3_usize,
+                vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0],
+                vec![
+                    [0.0, 0.0, 0.0],
+                    [0.3, 1.0, 0.2],
+                    [0.9, -0.6, 0.8],
+                    [1.7, 1.4, -0.5],
+                    [2.2, 0.1, 1.0],
+                ],
+            ),
+        ] {
+            let weights = vec![1.0; points.len()];
+            for step in 0..=40 {
+                let t = f64::from(step) / 40.0;
+                let fast = point_at(degree, &knots, &points, &weights, t).unwrap();
+                let slow = homogeneous_ref(degree, &knots, &points, &weights, t);
+                for axis in 0..3 {
+                    assert!((fast[axis] - slow[axis]).abs() <= 1e-15);
+                }
+            }
+
+            let nurbs = Nurbs {
+                degree,
+                knots,
+                points,
+                weights,
+            };
+            let seeds = nurbs.seeds().unwrap();
+            let owned = nurbs.clone().into_owned_seeds().unwrap();
+            let on = nurbs.point_at(0.37).unwrap();
+            let near_target = [on[0] + 1.0e-4, on[1], on[2]];
+            let exact_dist = seeds.distance(near_target).unwrap();
+            assert!(seeds.within(near_target, exact_dist * (1.0 + 1e-12)));
+            assert!(owned.within(near_target, exact_dist * (1.0 + 1e-12)));
+            assert!(!seeds.within(near_target, exact_dist * 0.5));
+            assert!(!owned.within(near_target, exact_dist * 0.5));
+        }
+    }
+}

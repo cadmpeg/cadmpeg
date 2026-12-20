@@ -1954,6 +1954,8 @@ pub(in crate::writer) fn validate_body_native_key_edits(
     let baseline_material_assignments = baseline_native.map_or(&[][..], |native| {
         native.design_material_assignments.as_slice()
     });
+    let baseline_body_bindings =
+        baseline_native.map_or(&[][..], |native| native.design_body_bindings.as_slice());
     let baseline = baseline_native
         .map_or(&[][..], |native| native.body_native_keys.as_slice())
         .iter()
@@ -1980,6 +1982,15 @@ pub(in crate::writer) fn validate_body_native_key_edits(
             )));
         }
         if after.asm_body_key != before.asm_body_key {
+            if baseline_body_bindings.iter().any(|binding| {
+                binding.selector_ordinal
+                    && (binding.body.as_ref() == Some(&before.body)
+                        || before.source_brep.as_deref() == Some(binding.blob_name()))
+            }) {
+                return Err(CodecError::NotImplemented(format!(
+                    "F3D body-key edit in a blob whose body maps are read as ordinals: {id}"
+                )));
+            }
             let key = after.asm_body_key.map_or(Ok(-1), |key| {
                 i64::try_from(key).map_err(|_| {
                     CodecError::NotImplemented(format!("F3D ASM body key exceeds i64::MAX: {key}"))

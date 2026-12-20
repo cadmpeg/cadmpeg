@@ -67,6 +67,22 @@ const FACE_SELECTION_WORDS_MAX: u32 = 8;
 /// The zero bytes before a face selection's identifier.
 const FACE_SELECTION_LEAD: usize = 10;
 
+/// How far the -12345 run of a face selection's tail can stand from the reader's position.
+const FACE_SELECTION_RUN_REACH: usize = 40;
+
+/// Whether a face selection's tail of the long form stands at the reader's position: ten zero
+/// bytes, no object, and the -12345 run of its handle block within reach.
+pub(crate) fn selection_tail_follows(r: &Reader<'_>) -> bool {
+    !objat(r, r.p)
+        && r.zeros(r.p, FACE_SELECTION_LEAD)
+        && r.find(
+            &M12345,
+            r.p + FACE_SELECTION_LEAD,
+            r.p + FACE_SELECTION_RUN_REACH,
+        )
+        .is_some()
+}
+
 /// A face selection's tail after its `moSingleFaceRef_w`: ten zero bytes,
 /// the u32 identifier, u32 `0`, i32 `-1` or `0`, u32 `0`, two i32 `-12345`, u32
 /// `0`, the version and eight zero bytes (or three i32 `-12345`, u32 `0`, the

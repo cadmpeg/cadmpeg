@@ -326,7 +326,7 @@ fn reversed_offset_pcurve_reverses_its_basis_and_signed_side() {
                         let basis = offset_pcurve.basis();
                         basis
                     }
-                    _ => unreachable!(),
+                    _ => panic!("unexpected branch"),
                 },
                 8.0 - parameter,
             )
