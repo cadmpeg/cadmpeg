@@ -101,3 +101,42 @@ fn a_second_box_form_holds_four_f64_a_flag_and_zero_bytes() {
     let mut reader = Reader::new(&ctx, &wrong, 0, HashMap::new(), 2, Some(16000));
     assert!(bbox2(&mut reader).is_err());
 }
+
+/// A body selector of `ids`, a u32 word and eight zero bytes, then `next`.
+fn selector_then(ids: &[u32], next: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(ids.len()).unwrap().to_le_bytes().to_vec();
+    for id in ids {
+        bytes.extend(id.to_le_bytes());
+    }
+    bytes.extend(0x3a_u32.to_le_bytes());
+    bytes.extend([0; 8]);
+    bytes.extend(next);
+    bytes
+}
+
+fn selector_len(bytes: &[u8], last: bool) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 2, Some(16000));
+    crate::carchive::rules::feature::bounding_box::body_selector_len(&reader, last)
+}
+
+#[test]
+fn a_body_of_a_box_list_can_be_followed_by_its_selector() {
+    let body = declaration("moCompSolidBody_c");
+    assert_eq!(
+        selector_len(&selector_then(&[0x67], &body), false),
+        Some(20)
+    );
+    assert_eq!(
+        selector_len(&selector_then(&[0x67, 0x68], &body), false),
+        Some(24)
+    );
+    let ids = [&1_u32.to_le_bytes()[..], &0x0075_8236_u32.to_le_bytes()].concat();
+    assert_eq!(selector_len(&selector_then(&[0x67], &ids), true), Some(20));
+    assert_eq!(selector_len(&selector_then(&[0x67], &ids), false), None);
+    let mut bytes = selector_then(&[0x67], &body);
+    bytes[12] = 1;
+    assert_eq!(selector_len(&bytes, false), None);
+}

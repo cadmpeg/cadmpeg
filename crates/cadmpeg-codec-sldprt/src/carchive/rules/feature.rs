@@ -17,6 +17,7 @@ pub(crate) mod mirror_stock;
 mod own_bytes;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
+mod revolve_head;
 mod sketched_bend;
 mod thread;
 
@@ -132,8 +133,12 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("bbox body count"));
     }
     let mut bodies = Vec::new();
-    for _ in 0..count {
+    for index in 0..count {
         bodies.push(r.ptr(Some(&["moCompSolidBody_c"]))?);
+        if let Some(len) = bounding_box::body_selector_len(r, index + 1 == count) {
+            // The body's selector after it.
+            r.skip(len);
+        }
     }
     let count = r.u32()?;
     if count > 4096 {
@@ -4368,6 +4373,12 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
                     break;
                 }
                 reader.ptr(None)?;
+            }
+            if !found {
+                if let Some(at) = revolve_head::axis_list_after_text(reader)? {
+                    reader.p = at;
+                    found = true;
+                }
             }
             if !found {
                 return Err(bad("revolve: no axis list"));

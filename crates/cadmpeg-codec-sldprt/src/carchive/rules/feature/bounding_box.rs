@@ -5,6 +5,30 @@ use super::{
     zrun_to, Reader, Res, FFFEFF, LONG_REF_EXTRA, LONG_REF_MARK, SPLIT_ITEMS, V,
 };
 
+/// The most identifiers a body selector in a bounding box's body list holds.
+const BODY_SELECTOR_IDS: u32 = 64;
+/// The bytes of such a selector after its identifiers: a u32 word and eight zero bytes.
+const BODY_SELECTOR_TAIL: usize = 12;
+/// The most identifiers that can follow a bounding box's body list.
+const BODY_LIST_IDS: u32 = 4096;
+
+/// The length of the body selector at the reader's position after a body of a bounding box's
+/// body list: a u32 count *n*, *n* u32 identifiers, a u32 word and eight zero bytes, then the
+/// next body, or after the `last` body the u32 count of the list's identifiers.
+pub(super) fn body_selector_len(r: &Reader<'_>, last: bool) -> Option<usize> {
+    let n = r
+        .pu32(r.p)
+        .ok()
+        .filter(|n| (1..=BODY_SELECTOR_IDS).contains(n))?;
+    let ids = 4 * usize::try_from(n).ok()?;
+    let len = 4 + ids + BODY_SELECTOR_TAIL;
+    let next = r.p + len;
+    (r.zeros(r.p + 4 + ids + 4, BODY_SELECTOR_TAIL - 4)
+        && (isclass(r, next, &["moCompSolidBody_c"]).unwrap_or(false)
+            || (last && r.pu32(next).is_ok_and(|count| count <= BODY_LIST_IDS))))
+    .then_some(len)
+}
+
 /// The bytes of a bounding box's longest zero and flag tail before the next
 /// object.
 const BBOX_FLAG_TAIL: usize = 18;
