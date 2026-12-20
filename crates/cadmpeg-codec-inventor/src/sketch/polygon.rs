@@ -18,8 +18,8 @@ use super::{
     PmDcSketchEntityKind, SketchInventory,
 };
 
-/// Kernel linear tolerance, in internal centimetres. Angular steps use the
-/// same bound in radians.
+/// Kernel linear tolerance, in internal centimetres. Central-angle steps
+/// compare as arc length at the circumradius against the same bound.
 const TOLERANCE_CM: f64 = 1e-6;
 
 /// Polygon records and relations that the regular-boundary rule admits.
