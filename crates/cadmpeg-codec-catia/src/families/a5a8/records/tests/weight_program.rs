@@ -274,6 +274,31 @@ fn direct_nonpositive_weight_refuses_the_surface_without_a_loss() {
 }
 
 #[test]
+fn alternate_a8_terminal_suffix_charges_the_weight_grid_loss() {
+    let code = crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred
+        .note("")
+        .code;
+    let plain = crate::test_support::test_a5a8::a8_inline_tail_surface_stream();
+    let mut plain_refusal = crate::nurbs::LaneRefusals::new();
+    let plain_surfaces =
+        super::super::a8_surfaces(&plain, &mut plain_refusal).expect("plain a8 tail");
+    assert_eq!(plain_surfaces.len(), 1);
+    assert!(plain_refusal
+        .take_notes()
+        .iter()
+        .all(|note| note.code != code));
+
+    let mut bytes = plain;
+    let suffix = bytes.len() - 6;
+    bytes[suffix..].copy_from_slice(&[0x01, 0x00, 0x01, 0x00, 0x07, 0x01]);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surfaces = super::super::a8_surfaces(&bytes, &mut refusal).expect("alternate a8 terminal");
+    assert_eq!(surfaces.len(), 1);
+    let notes = refusal.take_notes();
+    assert_eq!(notes.iter().filter(|note| note.code == code).count(), 1);
+}
+
+#[test]
 fn alternate_terminal_suffix_charges_the_weight_grid_loss() {
     let mut tail = a5_surface_tail();
     let suffix = tail.len() - 6;

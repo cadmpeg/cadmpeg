@@ -2383,9 +2383,11 @@ fn a8_surface_from_parsed(
         return Ok(None);
     }
 
-    if a8_surface_suffix_start(data, pole_start, end).is_none() {
+    let Some(tail_end) = a8_surface_suffix_start(data, pole_start, end) else {
         return Ok(None);
-    }
+    };
+    let alternate_terminal =
+        surface_tail(data, pole_start, tail_end, false).is_some_and(|tail| tail.alternate_terminal);
     let Some(frame_bytes) = data.get(pos..end) else {
         return Ok(None);
     };
@@ -2432,6 +2434,13 @@ fn a8_surface_from_parsed(
             format_args!("a8 NURBS surface record #{object_id} at byte {pos}"),
         ),
     };
+    let note_at = match on_refusal {
+        A8Refusal::GiveUp(physical) => physical(pos),
+        A8Refusal::Note => pos,
+    };
+    if geometry.is_some() && alternate_terminal {
+        refusal.push_surface_weight_grid_inferred(note_at);
+    }
     Ok(geometry.map(|geometry| FreeformSurface {
         pos,
         identity: Some(object_id),

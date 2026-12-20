@@ -100,7 +100,7 @@ pub(crate) enum CatiaLossCode {
     GeometryPlaneBoundsNotTransferred,
     /// Extended rational weight-row controls use an inferred expansion.
     GeometrySurfaceWeightsInferred,
-    /// A rational surface stores an unmarked weight grid or terminal suffix `01 00 01 00 07 01`.
+    /// A NURBS surface stores an unmarked weight grid or terminal suffix `01 00 01 00 07 01`.
     GeometrySurfaceWeightGridInferred,
     /// A degree-4 multi-span axis expands with interior multiplicity 2.
     GeometryNurbsDegree4InteriorInferred,

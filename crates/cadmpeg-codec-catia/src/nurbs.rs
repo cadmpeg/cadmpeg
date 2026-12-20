@@ -439,7 +439,7 @@ impl LaneRefusals {
 
     pub(crate) fn push_surface_weight_grid_inferred(&mut self, source: usize) {
         self.notes.push(crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred.note(format!(
-            "Rational A5 surface at offset {source} uses an unmarked weight grid or terminal suffix 01 00 01 00 07 01."
+            "NURBS surface at offset {source} uses an unmarked weight grid or terminal suffix 01 00 01 00 07 01."
         )));
     }
 
