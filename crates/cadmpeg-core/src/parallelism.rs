@@ -38,6 +38,13 @@ pub fn join_pool<F: Fn() + Sync, R>(helpers: usize, task: &F, caller: impl FnOnc
     WorkerPool::global().join(helpers, task, caller)
 }
 
+/// Returns the number of idle helper permits currently available in the
+/// process's worker pool.
+#[must_use]
+pub fn available_helpers() -> usize {
+    WorkerPool::global().free_workers()
+}
+
 type IdleCleanups = Mutex<Vec<fn()>>;
 
 static WORKER_IDLE_CLEANUPS: OnceLock<IdleCleanups> = OnceLock::new();

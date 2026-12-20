@@ -1936,8 +1936,6 @@ impl<'r> Reader<'r, '_> {
             }
             let outer_workers = self.workers;
             let heavy_inner_workers = (outer_workers / 2).max(1);
-            let light_cap = outer_workers.min(4);
-            let light_floor = 2.min(light_cap);
             let active_outer = AtomicUsize::new(0);
             let indices = (0..parallel).collect::<Vec<_>>();
             let options = ForkOptions {
@@ -1945,9 +1943,9 @@ impl<'r> Reader<'r, '_> {
                 max_inflight_weight: Some(WINDOW),
             }
             .with_heavy_weight(8 << 20);
-            let mut wave_ends = vec![(2 * workers).min(parallel)];
+            let mut wave_ends = vec![workers.min(parallel)];
             let step = (4 * workers).clamp(16, 64);
-            let mut next = 2 * workers;
+            let mut next = workers;
             while next < parallel {
                 next = (next + step).min(parallel);
                 wave_ends.push(next);
@@ -1975,11 +1973,11 @@ impl<'r> Reader<'r, '_> {
                             WorkBudget::drawing_from(&state_pool, work),
                         );
                         let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
+                        let active = active_outer.load(Relaxed).max(1);
                         let item_workers = if histories[index].blob.bytes.len() > (8 << 20) {
                             heavy_inner_workers
-                        } else if outer_workers > 1 {
-                            (outer_workers / active_outer.load(Relaxed).max(1))
-                                .clamp(light_floor, light_cap)
+                        } else if active < outer_workers && end - start < outer_workers {
+                            (outer_workers / active).clamp(1, 4)
                         } else {
                             1
                         };
@@ -2016,10 +2014,23 @@ impl<'r> Reader<'r, '_> {
                     if attempt.cancelled
                         || attempt.items != reach.targets(head.as_ref(), wants, index, projected).1
                     {
-                        if end == parallel {
-                            break 'waves;
-                        }
-                        continue 'waves;
+                        let fallback_workers = if histories[index].blob.bytes.len() > (8 << 20) {
+                            self.workers
+                        } else {
+                            1
+                        };
+                        let rerun = read(
+                            self.ctx,
+                            &reader,
+                            &revision_work,
+                            index,
+                            Reach(reach.0),
+                            None,
+                            fallback_workers,
+                        )?;
+                        reach.0 = reach.0.min(rerun.stop);
+                        out.push(rerun.walk);
+                        continue;
                     }
                     if *state > reader.work.remaining()
                         || *revision > revision_work.remaining()
