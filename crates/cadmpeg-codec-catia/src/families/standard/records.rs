@@ -939,7 +939,9 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
             )))
         }
         AnalyticSurfaceKind::Torus => {
-            // torus: cx cy cz ax ay signed_major minor; sign(major) carries sign(az).
+            // torus: cx cy cz ax ay signed_major minor; sign(major) is sign(az).
+            // The carrier is the full torus of radius |major|. When minor exceeds
+            // that radius the point set also contains the sheet across the axis.
             let (cx, cy, cz, ax, ay, major, minor) = (
                 view.f32_be()?,
                 view.f32_be()?,
