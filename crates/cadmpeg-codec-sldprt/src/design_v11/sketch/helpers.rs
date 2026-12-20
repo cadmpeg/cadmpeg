@@ -380,6 +380,8 @@ pub(in crate::design_v11) fn leave_out(design: &mut Design, helpers: &Helpers) -
     let candidates = helpers.relations.iter().collect::<HashSet<_>>();
     let entities = std::mem::take(&mut design.sketch_entities);
     let constraints = std::mem::take(&mut design.sketch_constraints);
+    let evaluations = std::mem::take(&mut design.evaluations);
+    let names = std::mem::take(&mut design.names);
     let (bare, rest): (Vec<_>, Vec<_>) = constraints
         .iter()
         .partition(|constraint| candidates.contains(&constraint.id));
@@ -396,6 +398,8 @@ pub(in crate::design_v11) fn leave_out(design: &mut Design, helpers: &Helpers) -
         .collect::<Option<Vec<_>>>();
     design.sketch_entities = entities;
     design.sketch_constraints = constraints;
+    design.evaluations = evaluations;
+    design.names = names;
     let (Ok(rest), Ok(value), Some(mentions)) = (rest, value, mentions) else {
         return left;
     };

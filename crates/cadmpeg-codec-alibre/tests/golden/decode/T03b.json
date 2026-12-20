@@ -896,7 +896,67 @@
             }
           },
           "name": "Depth2",
-          "native_options": {},
+          "native_options": {
+            "alibre:dimension-placements": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "list",
+                  "value": [
+                    {
+                      "kind": "frame",
+                      "value": {
+                        "origin": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "x_axis": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 1.0
+                        },
+                        "y_axis": {
+                          "x": -1.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "z_axis": {
+                          "x": 0.0,
+                          "y": -1.0,
+                          "z": 0.0
+                        }
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 0.0,
+                        "y": 10.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 10.0,
+                        "y": 10.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 5.0,
+                        "y": 20.0,
+                        "z": 0.0
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
           "owner": {
             "kind": "feature",
             "value": "alibre:step:feature#307"
@@ -945,7 +1005,67 @@
             }
           },
           "name": "Depth4",
-          "native_options": {},
+          "native_options": {
+            "alibre:dimension-placements": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "list",
+                  "value": [
+                    {
+                      "kind": "frame",
+                      "value": {
+                        "origin": {
+                          "x": -5.0,
+                          "y": 0.0,
+                          "z": 10.0
+                        },
+                        "x_axis": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 1.0
+                        },
+                        "y_axis": {
+                          "x": -1.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "z_axis": {
+                          "x": 0.0,
+                          "y": -1.0,
+                          "z": 0.0
+                        }
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 0.0,
+                        "y": 3.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 4.0,
+                        "y": 3.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 2.0,
+                        "y": 6.0,
+                        "z": 0.0
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
           "owner": {
             "kind": "feature",
             "value": "alibre:step:feature#309"
@@ -994,7 +1114,67 @@
             }
           },
           "name": "Depth6",
-          "native_options": {},
+          "native_options": {
+            "alibre:dimension-placements": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "list",
+                  "value": [
+                    {
+                      "kind": "frame",
+                      "value": {
+                        "origin": {
+                          "x": 0.0,
+                          "y": -15.0,
+                          "z": 5.0
+                        },
+                        "x_axis": {
+                          "x": 0.0,
+                          "y": -1.0,
+                          "z": 0.0
+                        },
+                        "y_axis": {
+                          "x": -1.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "z_axis": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": -1.0
+                        }
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 0.0,
+                        "y": 5.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 3.0,
+                        "y": 5.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 1.5,
+                        "y": 10.0,
+                        "z": 0.0
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
           "owner": {
             "kind": "feature",
             "value": "alibre:step:feature#311"
@@ -8761,14 +8941,15 @@
           "extra": [
             {
               "admission": {
-                "kind": "admitted"
+                "kind": "unverified",
+                "using": "save-format-217"
               },
               "declared": {
                 "reference_width": "4",
                 "save_format_major": "33",
                 "save_format_minor": "0"
               },
-              "dialect": "acis:save-format-33"
+              "dialect": "acis:save-format-binary-other"
             }
           ],
           "primary": {
@@ -8803,14 +8984,15 @@
         "extra": [
           {
             "admission": {
-              "kind": "admitted"
+              "kind": "unverified",
+              "using": "save-format-217"
             },
             "declared": {
               "reference_width": "4",
               "save_format_major": "33",
               "save_format_minor": "0"
             },
-            "dialect": "acis:save-format-33"
+            "dialect": "acis:save-format-binary-other"
           }
         ],
         "primary": {
@@ -8840,12 +9022,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.dimension-annotation-unmapped",
-            "kind": "feature_history_retained",
+            "code": "source.kernel-dialect-unverified",
+            "kind": "source_dialect_unverified",
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude2 holds a dimension annotation, which the history does not map",
+        "message": "the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
         "severity": "warning"
       },
       {
@@ -8857,7 +9039,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude4 holds a dimension annotation, which the history does not map",
+        "message": "state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
         "severity": "warning"
       },
       {
@@ -8869,7 +9051,19 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude6 holds a dimension annotation, which the history does not map",
+        "message": "state Extrude4: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.dimension-annotation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "state Extrude6: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
         "severity": "warning"
       },
       {
@@ -10553,7 +10747,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "55d783ef0d589288d8a6569df01806ddb28f7274c36c86e9a3852073b5424ae0",
+    "content_digest": "d7c70f951ec26155f4a5b162d405504a5adde692d727ae5f24a2dd83b2414897",
     "decode_digest": "f2a240e49d2467188b681cb52c508b397d517528884522c4c3824456ff66054a",
     "file_digests": {},
     "retained_records": {},

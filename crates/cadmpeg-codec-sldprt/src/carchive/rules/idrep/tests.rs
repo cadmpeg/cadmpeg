@@ -367,3 +367,25 @@ fn punch_and_sculpt_edge_identities_wrap_a_hop_and_end_with_their_tail_words() {
         assert_eq!(reader.p, end, "{class}");
     }
 }
+
+#[test]
+fn a_circular_identity_ends_its_tail_before_eight_zero_bytes_and_a_handle_block_version() {
+    let mut bytes = declaration("moCirPatternSurfIdRep_c");
+    bytes.extend([0; 2]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend([0; 10]);
+    bytes.extend([0; 2]);
+    bytes.extend(3_u32.to_le_bytes());
+    let end = bytes.len();
+    bytes.extend([0; 8]);
+    bytes.extend(4400_u32.to_le_bytes());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {
+        panic!("object");
+    };
+    assert_eq!(value.get("tail"), &V::List(vec![V::Int(3)]));
+    assert_eq!(reader.p, end);
+}

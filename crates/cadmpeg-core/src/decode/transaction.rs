@@ -51,9 +51,9 @@ pub(super) enum Event {
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Charges {
     amounts: [u64; 3],
-    depth: i128,
-    peak: i128,
-    minimum: i128,
+    depth: i64,
+    peak: i64,
+    minimum: i64,
 }
 
 pub(super) fn record(events: &mut Vec<Event>, event: Event) {
@@ -78,10 +78,13 @@ pub(super) fn record(events: &mut Vec<Event>, event: Event) {
                     .checked_add(amount)
                     .map(|total| batch.amounts[index] = total)
             } else {
-                batch.depth.checked_add(i128::from(amount)).map(|depth| {
-                    batch.depth = depth;
-                    batch.peak = batch.peak.max(depth);
-                })
+                i64::try_from(amount)
+                    .ok()
+                    .and_then(|delta| batch.depth.checked_add(delta))
+                    .map(|depth| {
+                        batch.depth = depth;
+                        batch.peak = batch.peak.max(depth);
+                    })
             }
         }
         Event::Leave => batch.depth.checked_sub(1).map(|depth| {
@@ -113,9 +116,9 @@ pub(super) struct Trace {
     recording: Cell<bool>,
     open: Cell<bool>,
     amounts: [Cell<u64>; 3],
-    depth: Cell<i128>,
-    peak: Cell<i128>,
-    minimum: Cell<i128>,
+    depth: Cell<i64>,
+    peak: Cell<i64>,
+    minimum: Cell<i64>,
 }
 
 impl Trace {
@@ -162,6 +165,7 @@ impl Trace {
         self.events.replace(events)
     }
 
+    #[inline]
     fn add(&self, slot: usize, amount: u64) -> Option<()> {
         self.open_group();
         let total = self.amounts[slot].get().checked_add(amount)?;
@@ -169,9 +173,11 @@ impl Trace {
         Some(())
     }
 
+    #[inline]
     fn enter(&self, amount: u64) -> Option<()> {
+        let delta = i64::try_from(amount).ok()?;
         self.open_group();
-        let depth = self.depth.get().checked_add(i128::from(amount))?;
+        let depth = self.depth.get().checked_add(delta)?;
         self.depth.set(depth);
         self.peak.set(self.peak.get().max(depth));
         Some(())
@@ -249,16 +255,23 @@ impl Charges {
     }
 
     fn replay(self, candidate: &DecodeContext<'_>) -> bool {
-        let initial = candidate.budget.state().depth;
-        let minimum = i128::from(initial) + self.minimum;
-        let maximum = i128::from(initial) + self.peak;
-        let final_depth = i128::from(initial) + self.depth;
-        if minimum < 0 || maximum > i128::from(candidate.policy().limits.max_recursion_depth) {
-            return false;
-        }
-        let Ok(final_depth) = u64::try_from(final_depth) else {
+        let Ok(initial) = i64::try_from(candidate.budget.state().depth) else {
             return false;
         };
+        let (Some(minimum), Some(maximum), Some(final_depth)) = (
+            initial.checked_add(self.minimum),
+            initial.checked_add(self.peak),
+            initial.checked_add(self.depth),
+        ) else {
+            return false;
+        };
+        let (Ok(maximum), Ok(final_depth)) = (u64::try_from(maximum), u64::try_from(final_depth))
+        else {
+            return false;
+        };
+        if minimum < 0 || maximum > candidate.policy().limits.max_recursion_depth {
+            return false;
+        }
         for (dimension, amount) in [
             ResourceDimension::DecompressedBytes,
             ResourceDimension::RetainedBytes,
@@ -607,10 +620,13 @@ impl<'a> DecodeContext<'a> {
         if self.resource_refusal().is_some() {
             return false;
         }
+        let Ok(peak) = i64::try_from(max_peak) else {
+            return false;
+        };
         let batch = Charges {
             amounts,
             depth: 0,
-            peak: i128::from(max_peak),
+            peak,
             minimum: 0,
         };
         let arena = DecodeArena::new();

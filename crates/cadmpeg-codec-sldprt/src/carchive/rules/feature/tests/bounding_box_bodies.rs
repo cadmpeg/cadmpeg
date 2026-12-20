@@ -52,6 +52,10 @@ fn bounding_box_body_lists_end_before_the_mark_and_keep_native_values() {
             panic!("bodies")
         };
         assert_eq!(bodies.len(), usize::from(count));
+        assert_eq!(
+            native.get("selectors"),
+            &V::List(vec![V::None; usize::from(count)])
+        );
         let snapshot = reader.snapshot();
         reader.native_body_lists.clear();
         reader.restore(snapshot);
@@ -100,4 +104,72 @@ fn a_second_box_form_holds_four_f64_a_flag_and_zero_bytes() {
         DecodeContext::from_root_bytes(&wrong, &arena, &DecodePolicy::desktop()).expect("context");
     let mut reader = Reader::new(&ctx, &wrong, 0, HashMap::new(), 2, Some(16000));
     assert!(bbox2(&mut reader).is_err());
+}
+
+/// A body selector of `ids`, a u32 word and eight zero bytes, then `next`.
+fn selector_then(ids: &[u32], next: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(ids.len()).unwrap().to_le_bytes().to_vec();
+    for id in ids {
+        bytes.extend(id.to_le_bytes());
+    }
+    bytes.extend(0x3a_u32.to_le_bytes());
+    bytes.extend([0; 8]);
+    bytes.extend(next);
+    bytes
+}
+
+fn selector_len(bytes: &[u8], last: bool) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 2, Some(16000));
+    crate::carchive::rules::feature::bounding_box::body_selector_len(&reader, last)
+}
+
+#[test]
+fn a_body_of_a_box_list_can_be_followed_by_its_selector() {
+    let body = declaration("moCompSolidBody_c");
+    assert_eq!(
+        selector_len(&selector_then(&[0x67], &body), false),
+        Some(20)
+    );
+    assert_eq!(
+        selector_len(&selector_then(&[0x67, 0x68], &body), false),
+        Some(24)
+    );
+    let list = |words: [u32; 4]| {
+        let mut bytes = Vec::new();
+        for word in [1_u32, 0x0075_8236].into_iter().chain(words) {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.extend(declaration("moNodeName_c"));
+        bytes
+    };
+    let ids = list([27, 109, 53, 1]);
+    assert_eq!(selector_len(&selector_then(&[0x67], &ids), true), Some(20));
+    assert_eq!(selector_len(&selector_then(&[0x67], &ids), false), None);
+    // The list's identifiers without a selector, whose words could read as a selector's.
+    assert_eq!(selector_len(&list([27, 0, 0, 1]), true), None);
+    let short = [&1_u32.to_le_bytes()[..], &0x0075_8236_u32.to_le_bytes()].concat();
+    assert_eq!(selector_len(&selector_then(&[0x67], &short), true), None);
+    let mut bytes = selector_then(&[0x67], &body);
+    bytes[12] = 1;
+    assert_eq!(selector_len(&bytes, false), None);
+}
+
+#[test]
+fn a_box_body_selector_keeps_its_identifiers_and_word() {
+    let bytes = selector_then(&[0x67, 0x68], &declaration("moCompSolidBody_c"));
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 2, Some(16000));
+    let selector = crate::carchive::rules::feature::bounding_box::body_selector(&mut reader)
+        .expect("selector");
+    assert_eq!(
+        selector.get("ids"),
+        &V::List(vec![V::Int(0x67), V::Int(0x68)])
+    );
+    assert_eq!(selector.get("word"), &V::Int(0x3a));
+    assert_eq!(reader.p, 24);
 }
