@@ -35,6 +35,12 @@ current levels require those matrices and representative fixtures.
 
 ## Implemented slices above the score
 
+- A standard face with one loop takes that loop as its outer boundary. On a
+  plane, cylinder, or cone, several loops take the unique largest chart polygon
+  as the outer loop when every other polygon lies strictly inside it and the
+  boundaries do not touch or cross. The cylinder and cone chart is unwrapped
+  axial angle and height. A full-turn loop, a boundary through the axis, and
+  every other multi-loop carrier stay unspecified.
 - A complete standard face run emits a display tessellation. A unique complete
   indexed visualization-point table supplies trim handle `h` from table entry
   `h`. Triangle groups keep trim-record order.
