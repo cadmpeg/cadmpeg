@@ -2468,7 +2468,8 @@ fn unique_largest_descriptor<'a>(
 /// census. An admitted standard edge-table grammar is a complete nested FBB
 /// spine and owns route selection over a coherent E5 walk. An FBB-only grammar
 /// is a partial spine; when it coexists with a coherent E5 walk, E5 owns the
-/// route. Anything that matches no invariant is [`Variant::Unknown`].
+/// route. A closing planar kind-`0x01` point-run solid is standard nested.
+/// Anything that matches no invariant is [`Variant::Unknown`].
 fn identify_variant(
     ctx: &DecodeContext<'_>,
     inner: Option<&InnerDir>,
@@ -2481,7 +2482,18 @@ fn identify_variant(
         // A standard edge table establishes a complete nested FBB body. It
         // takes precedence over an unrelated E5 stream in the same container.
         (Some(_), Some(brep)) if census.fbb_runs > 0 => {
-            let variant = identify_fbb_variant(ctx, main_data_stream.unwrap_or(brep), census)?;
+            let mut variant = identify_fbb_variant(ctx, main_data_stream.unwrap_or(brep), census)?;
+            // Tag `03` rows are not an edge grammar. This nested solid is
+            // admitted only when the planar closure actually emits a body.
+            if variant == Variant::Unknown {
+                if let Some(main) = main_data_stream {
+                    if let Some(surfaces) = brep.strip_prefix(main) {
+                        if crate::families::standard::point_run::admits(main, surfaces) {
+                            variant = Variant::StandardNested;
+                        }
+                    }
+                }
+            }
             if variant == Variant::FbbOnly && coherent_e5 {
                 Variant::E5Stream
             } else {
