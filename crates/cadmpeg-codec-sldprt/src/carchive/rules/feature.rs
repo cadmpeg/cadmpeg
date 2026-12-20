@@ -13,6 +13,7 @@ pub(crate) mod dimension;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
 mod hole_data;
+mod mark_word_guid;
 pub(crate) mod mirror_stock;
 mod own_bytes;
 pub(crate) mod pattern;
@@ -5424,6 +5425,21 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
             V::List(entries),
             V::from(tail_word),
         ]));
+    }
+    let at = r.p - 4;
+    if let Some(word) = mark_word_guid::word_guid_at(r, at) {
+        // u16 `0`, a word, ten zero bytes and the GUID, then the next object.
+        r.p = at + mark_word_guid::WORD_GUID_LEAD;
+        let guid = r.cstring()?;
+        if objat(r, r.p) {
+            return Ok(V::List(vec![
+                V::from("guid"),
+                V::from(big_x),
+                V::from(guid),
+                V::List(Vec::new()),
+                V::from(word),
+            ]));
+        }
     }
     Err(bad(format!("pmark g {g} at +{}", r.p)))
 }
