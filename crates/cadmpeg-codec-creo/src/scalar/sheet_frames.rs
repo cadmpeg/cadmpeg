@@ -82,40 +82,45 @@ fn directions(
         sign_groups,
         group_count,
     } = direction_slots(body, cache, require_axis_column)?;
-    if rotation_plane_axes(&values).is_none() {
-        let mut valid = None;
-        for mask in 1usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
-            let mut candidate = values;
-            for (index, group) in sign_groups.iter().enumerate() {
-                if group.is_some_and(|group| mask & (1 << group) != 0) {
-                    candidate[index] = -candidate[index];
-                }
-            }
-            if rotation_plane_axes(&candidate).is_some() {
-                if valid.is_some() && !require_axis_column {
-                    return None;
-                }
-                if valid.is_none_or(|previous: [f64; 12]| {
-                    // The base `41` reading is negative; when several sign
-                    // assignments are right-handed, keep the one closest to the
-                    // positive `3f` reading.
-                    candidate.iter().sum::<f64>() > previous.iter().sum::<f64>()
-                }) {
-                    valid = Some(candidate);
-                }
-            }
-        }
-        values = valid?;
-    }
-    let axis_column = (0..3).any(|column| {
-        [0usize, 2].into_iter().any(|axis| {
-            (0..3).all(|row| {
-                let value = values[row * 3 + column].abs();
-                (value - if row == axis { 1.0 } else { 0.0 }).abs() <= EPS_SUPPORT_FRAME_AGREEMENT
+    let axis_column = |values: &[f64; 12]| {
+        (0..3).any(|column| {
+            [0usize, 2].into_iter().any(|axis| {
+                (0..3).all(|row| {
+                    let value = values[row * 3 + column].abs();
+                    (value - if row == axis { 1.0 } else { 0.0 }).abs()
+                        <= EPS_SUPPORT_FRAME_AGREEMENT
+                })
             })
         })
-    });
-    (!require_axis_column || axis_column).then_some(())?;
+    };
+    let mut valid = None;
+    for mask in 0usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
+        let mut candidate = values;
+        for (index, group) in sign_groups.iter().enumerate() {
+            if group.is_some_and(|group| mask & (1 << group) != 0) {
+                candidate[index] = -candidate[index];
+            }
+        }
+        if rotation_plane_axes(&candidate).is_none() {
+            continue;
+        }
+        if require_axis_column && !axis_column(&candidate) {
+            continue;
+        }
+        if valid.is_some() && !require_axis_column {
+            return None;
+        }
+        if valid.is_none_or(|previous: [f64; 12]| {
+            // The base `41` reading is negative; when several sign
+            // assignments are right-handed, keep the one closest to the
+            // positive `3f` reading.
+            candidate.iter().sum::<f64>() > previous.iter().sum::<f64>()
+        }) {
+            valid = Some(candidate);
+        }
+    }
+    values = valid?;
+    (!require_axis_column || axis_column(&values)).then_some(())?;
     rotation_plane_axes(&values)?;
     Some((values, cursor))
 }
@@ -390,6 +395,24 @@ mod tests {
         assert!((normal[0] + 0.8).abs() < 1.0e-9);
         assert!((normal[1] + 0.6).abs() < 1.0e-9);
         assert!(normal[2].abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn axis_column_rotation_prefers_the_positive_right_handed_assignment() {
+        let mut body = Vec::new();
+        for _ in 0..2 {
+            body.push(0x41);
+            body.extend_from_slice(&1.0_f64.to_be_bytes()[1..]);
+            body.extend_from_slice(&[0x18, 0x18, 0x18]);
+        }
+        body.extend_from_slice(&[0x0f, 0x18, 0x18, 0x18]);
+        let (frame, end) =
+            plane_prefix(&body, &ScalarCache::default()).expect("axis-column rotation");
+        assert_eq!(end, body.len());
+        assert_eq!(
+            frame.get(),
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+        );
     }
 
     #[test]

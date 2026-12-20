@@ -403,6 +403,37 @@ fn counted_two_chart_reads_a4_and_constant_replacements() {
 }
 
 #[test]
+fn counted_two_chart_prefers_angular_mode_with_an_angle_literal() {
+    let body = [0x11, 0x00, 0x14, 0x00, 0xe7, 0x0a];
+    let mut payload = b"crv_array\0\xe0\x01crv_id\0\x09\xe0\x02crv_pnt_arr\0\xf9\x03\x04".to_vec();
+    payload.extend_from_slice(&body);
+    payload.extend_from_slice(b"\xe0\x01crv_hdr_geom_ptr[0]\0\x0a\xe0\x01crv_hdr_geom_ptr[1]\0\x0b\xe0\x01next_crv_hdr_ptr[0]\0\x09\xe0\x01next_crv_hdr_ptr[1]\0\x09topol_ref_data\0");
+    let (records, angular_ids) = crate::decode::with_service_context(|ctx| {
+        crate::curve::two_chart_pcurve_samples_with_modes(
+            ctx,
+            &payload,
+            Some(&BTreeSet::from([10, 11])),
+            &mut Vec::new(),
+        )
+    })
+    .expect("angular named samples");
+    assert_eq!(angular_ids, BTreeSet::from([9]));
+    let [record] = records.as_slice() else {
+        panic!("one named angular sample record");
+    };
+    let expected = f64::from_bits((3.0 * std::f64::consts::FRAC_PI_2).to_bits() & !0xff);
+    assert_eq!(record.samples.len(), 3);
+    assert_eq!(record.samples[0][0][0], std::f64::consts::PI);
+    assert!(record
+        .samples
+        .iter()
+        .flatten()
+        .flatten()
+        .skip(1)
+        .all(|value| *value == expected));
+}
+
+#[test]
 fn counted_two_chart_ignores_the_enclosing_row_trailer() {
     let faces = BTreeSet::from([10, 11]);
     let mut payload = b"topol_ref_data\0".to_vec();

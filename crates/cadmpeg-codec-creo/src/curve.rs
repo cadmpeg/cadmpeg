@@ -7937,7 +7937,7 @@ fn two_chart_angular_sample_count(
     count: u32,
     cache: &scalar::ScalarCache,
 ) -> Option<(usize, usize, TwoChartScalarMode)> {
-    [TwoChartScalarMode::Legacy, TwoChartScalarMode::Angular]
+    [TwoChartScalarMode::Angular, TwoChartScalarMode::Legacy]
         .into_iter()
         .find_map(|mode| {
             let mut cursor = start;

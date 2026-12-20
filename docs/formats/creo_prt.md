@@ -3149,9 +3149,10 @@ replaces the literal's low IEEE byte with `low`; the literal is an angle or one
 of `04`, `0e`, `0f`, `10`, and `18`. For this replacement, `04` has IEEE image
 `3f ef ff ff ff ff ff ff`. The replacement supplies the value used by following
 repeats. A two-row counted or count-bound replay body that completes the floating
-eight-slot endpoint production uses that production. Other frames that complete
-the legacy two-chart production use that production. The angular alternative requires complete scalar consumption, the
-exact declared sample extent, and an additional angle literal. These conditions
+eight-slot endpoint production uses that production. A frame with an
+additional angle literal uses the angular production when it consumes the
+complete scalar body with the exact declared sample extent; other frames that
+complete the legacy two-chart production use that production. These conditions
 select the scalar production for every sample in the frame.
 
 A curve with raw type `01` and owner class `911` Hole defines an axial
