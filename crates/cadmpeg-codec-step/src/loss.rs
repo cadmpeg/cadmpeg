@@ -213,6 +213,10 @@ pub(crate) enum StepLossCode {
     TessellationInvalidCardinality,
     /// A tessellation body has no writable AP242 tessellation link.
     TessellationBodyLinkUnwritable,
+    /// A display mesh was omitted.
+    TessellationDisplayOmitted,
+    /// A mesh of unresolved role was written.
+    TessellationRoleUnresolved,
     /// Tessellation metadata was reduced because STEP cannot represent it.
     TessellationMetadataReduced,
     /// Topology is not reachable from any emitted region shape item.
@@ -372,6 +376,9 @@ pub(crate) enum StepLossCode {
     FaceNoWritableBounds,
     /// A face was omitted because one of its bounds could not be written.
     FaceIncompleteBounds,
+    /// A face was omitted because each of its loops runs one seam edge out
+    /// and back on one parameter-space curve and encloses no area.
+    FaceZeroAreaOmitted,
     /// A face's implicit outer boundary has no STEP bound.
     FaceImplicitOuterBoundUnwritable,
     /// A loop was omitted because its record is missing.
@@ -603,6 +610,8 @@ impl StepLossCode {
             Self::TessellationTextureAssignments => "tessellation.texture-assignments",
             Self::TessellationInvalidCardinality => "tessellation.invalid-cardinality",
             Self::TessellationBodyLinkUnwritable => "tessellation.body-link-unwritable",
+            Self::TessellationDisplayOmitted => "tessellation.display-omitted",
+            Self::TessellationRoleUnresolved => "tessellation.role-unresolved",
             Self::TessellationMetadataReduced => "tessellation.metadata-reduced",
             Self::TopologyUnreachableFromRegion => "topology.unreachable-from-region",
             Self::AnalyticSurfaceNormalized => "geometry.analytic-surface-normalized",
@@ -682,6 +691,7 @@ impl StepLossCode {
             Self::FaceOmittedUnclassifiedLoop => "topology.face-omitted-unclassified-loop",
             Self::FaceNoWritableBounds => "topology.face-no-writable-bounds",
             Self::FaceIncompleteBounds => "topology.face-incomplete-bounds",
+            Self::FaceZeroAreaOmitted => "topology.face-zero-area-omitted",
             Self::FaceImplicitOuterBoundUnwritable => {
                 "topology.face-implicit-outer-bound-unwritable"
             }
@@ -902,6 +912,7 @@ impl StepLossCode {
             | Self::FaceOmittedInnerLoop
             | Self::FaceNoWritableBounds
             | Self::FaceIncompleteBounds
+            | Self::FaceZeroAreaOmitted
             | Self::FaceImplicitOuterBoundUnwritable
             | Self::LoopRecordMissing
             | Self::LoopVertexMissing
@@ -969,9 +980,10 @@ impl StepLossCode {
             Self::OccurrencePlacementNotRigid | Self::BodyNonRigidTransform => {
                 LossTaxonomy::BodyTransformNotApplied
             }
-            Self::TessellationRequiresAp242 | Self::TessellationInvalidCardinality => {
-                LossTaxonomy::TessellationOmitted
-            }
+            Self::TessellationRequiresAp242
+            | Self::TessellationInvalidCardinality
+            | Self::TessellationDisplayOmitted => LossTaxonomy::TessellationOmitted,
+            Self::TessellationRoleUnresolved => LossTaxonomy::ReferenceGraphNotClosed,
             Self::AnalyticSurfaceNormalized => LossTaxonomy::AnalyticSurfaceNormalized,
             Self::EllipticalConeReduced => LossTaxonomy::EllipticalConeReduced,
             Self::CurvelessEdgeOmitted => LossTaxonomy::CurvelessEdgeOmitted,
@@ -1158,6 +1170,8 @@ mod tests {
                 "tessellation.texture-assignments",
                 "tessellation.invalid-cardinality",
                 "tessellation.body-link-unwritable",
+                "tessellation.display-omitted",
+                "tessellation.role-unresolved",
                 "tessellation.metadata-reduced",
                 "topology.unreachable-from-region",
                 "geometry.analytic-surface-normalized",
@@ -1231,6 +1245,7 @@ mod tests {
                 "topology.face-omitted-unclassified-loop",
                 "topology.face-no-writable-bounds",
                 "topology.face-incomplete-bounds",
+                "topology.face-zero-area-omitted",
                 "topology.face-implicit-outer-bound-unwritable",
                 "topology.loop-record-missing",
                 "topology.loop-vertex-missing",

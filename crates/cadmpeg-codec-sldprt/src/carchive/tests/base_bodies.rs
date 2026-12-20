@@ -284,6 +284,32 @@ fn a_short_block_tail_keeps_a_head_before_an_unread_mark() {
 }
 
 #[test]
+fn a_short_block_tail_whose_marker_opens_with_byte_one_locates_the_head() {
+    let mut bytes = short_base_body_stream(true);
+    let marker = imported_name_offset() + 2 + cstring("Base").len() + 19;
+    for (flag, read) in [(1, true), (2, false)] {
+        bytes[marker] = flag;
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let body = super::super::recover_base_body(
+            &ctx,
+            &bytes,
+            imported_name_offset(),
+            "Base",
+            Some(17000),
+        )
+        .unwrap()
+        .body;
+        assert_eq!(
+            body.map(|body| body.properties["BaseBodyHead_M_1"].clone()),
+            read.then(|| "19".to_owned()),
+            "{flag}"
+        );
+    }
+}
+
+#[test]
 fn a_short_block_tail_requires_its_two_field() {
     use crate::layout::feature_object_block_tail_short as short;
 

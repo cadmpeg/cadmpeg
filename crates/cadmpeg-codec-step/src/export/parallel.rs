@@ -488,7 +488,7 @@ impl<'a> Builder<'a> {
         let solid = closed
             && !partial
             && outer.is_some_and(|(_, shell_closed)| shell_closed)
-            && voids.len() == void_ids.len()
+            && voids.len() == self.written_void_count(void_ids)
             && voids.iter().all(|(_, shell_closed)| *shell_closed);
         let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
         shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
@@ -1399,6 +1399,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
             .stated_shell_faces(&shell.id)
             .iter()
             .map(|f| f.id.as_str())
+            .filter(|face| !self.tables.is_zero_area_face(face))
             .collect();
         let mut face_refs = Vec::with_capacity(face_ids.len());
         let prior_losses = self.local_topology_relation_losses.len();
@@ -1829,7 +1830,7 @@ fn emit_brep_region_chunk<'a>(
     if runner.needs_serial {
         return ChunkOutcome::NeedsSerial;
     }
-    if runner.chunk.outer.is_none() {
+    if runner.chunk.outer.is_none() && !runner.tables.is_zero_area_shell(outer_id.as_str()) {
         runner.topology_relation_loss(
             format!("region:{region_id}:outer-shell:{outer_id}"),
             StepLossCode::RegionNoWritableOuterShell,
@@ -1843,7 +1844,7 @@ fn emit_brep_region_chunk<'a>(
         if runner.needs_serial {
             return ChunkOutcome::NeedsSerial;
         }
-        if void.is_none() {
+        if void.is_none() && !runner.tables.is_zero_area_shell(sid.as_str()) {
             runner.topology_relation_loss(
                 format!("region:{region_id}:void-shell:{sid}"),
                 StepLossCode::RegionOmittedVoidShell,
@@ -1870,6 +1871,9 @@ pub(super) fn split_non_manifold_edges_into<'a>(tables: &mut ModelTables<'a>, sh
             continue;
         };
         for face in tables.children.stated_shell_faces(&shell.id) {
+            if tables.is_zero_area_face(face.id.as_str()) {
+                continue;
+            }
             for loop_id in face.loops.stated() {
                 let Some(lp) = tables.loops.get(loop_id.as_str()).copied() else {
                     continue;

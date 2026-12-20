@@ -7,7 +7,7 @@ pub(crate) mod axis;
 pub(crate) mod base_body;
 mod blend;
 mod bounding_box;
-pub(crate) use bounding_box::bbox;
+pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 pub(crate) mod dimension;
 pub(crate) mod extrusion_block;
@@ -1497,7 +1497,16 @@ pub(crate) fn tailat(r: &Reader<'_>, s: usize) -> Res<Option<usize>> {
     }
     let n = usize::from(r.byte(s + 3)?);
     let e = s + 4 + 2 * n;
-    Ok((r.eq(e, &[0x00, 0xff, 0xff, 0x00, 0x00]) && r.eq(e + 54, &[0x02, 0x00])).then_some(e))
+    Ok(
+        (r.b.get(e..).is_some_and(opens_with_tail_marker) && r.eq(e + 54, &[0x02, 0x00]))
+            .then_some(e),
+    )
+}
+
+/// Whether `bytes` opens with a block tail marker: a byte `0` or `1`, then
+/// `ff ff 00 00` (`sldprt.md` §2.3).
+pub(crate) fn opens_with_tail_marker(bytes: &[u8]) -> bool {
+    matches!(bytes, [0 | 1, 0xff, 0xff, 0x00, 0x00, ..])
 }
 
 /// The block bytes between a rebuild message and the block's tail string.
@@ -8348,6 +8357,7 @@ fn false_mark_at(r: &Reader<'_>, at: usize) -> bool {
 /// The framed features whose block can open with an identity list.
 const FRAMED_IDENTITY_OWNERS: &[&str] = &[
     "moEmboss_c",
+    "moSculpt_c",
     "moExtendRefSurface_c",
     "moTrimRefSurface_c",
     "moSplit_c",
@@ -8382,7 +8392,7 @@ const FRAME_VALUES_REACH: usize = 16384;
 
 /// The position of the next named feature (an object followed at once by its `moNodeName_c`)
 /// within `reach` of `from`, when no other object stands before it.
-fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
+pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
     let Some(next) = next_object_within(r, from, reach)? else {
         return Ok(None);
     };

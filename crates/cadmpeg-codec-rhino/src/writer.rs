@@ -130,35 +130,17 @@ fn is_support(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> bool {
         .is_some_and(|source| source.geometry_role == Some(cadmpeg_ir::SourceGeometryRole::Support))
 }
 
-/// Each mesh that displays a body the archive holds as a Brep: a body that
-/// holds a face. 3DM keeps a Brep's display mesh in the Brep's own render
-/// cache, which this writer does not write, so the writer withholds the mesh
-/// rather than write it again as a separate object.
-fn withheld_body_meshes(ir: &CadIr) -> std::collections::BTreeSet<&str> {
-    let geometry = &ir.geometry;
-    let regions = geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), region.body.as_str()))
-        .collect::<std::collections::HashMap<_, _>>();
-    let shells = geometry
-        .shells
-        .iter()
-        .map(|shell| (shell.id.as_str(), shell.region.as_str()))
-        .collect::<std::collections::HashMap<_, _>>();
-    let breps = geometry
-        .faces
-        .iter()
-        .filter_map(|face| regions.get(shells.get(face.shell.as_str())?))
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
+/// Meshes for which the writer has no display-data form.
+fn withheld_display_meshes(ir: &CadIr) -> std::collections::BTreeSet<&str> {
+    use cadmpeg_ir::tessellation::Meshed;
     ir.model
         .tessellations
         .iter()
         .filter(|mesh| {
-            mesh.of
-                .body()
-                .is_some_and(|body| breps.contains(body.as_str()))
+            matches!(
+                mesh.of,
+                Meshed::Body { .. } | Meshed::Display { .. } | Meshed::Presentation { .. }
+            )
         })
         .map(|mesh| mesh.id.as_str())
         .collect()
@@ -1954,8 +1936,7 @@ fn prepare_write(
             written_carriers.insert(surface.id.as_str());
         }
     }
-    let withheld = withheld_body_meshes(ir);
-    let mut unbound = Vec::new();
+    let withheld = withheld_display_meshes(ir);
     for mesh in ir
         .model
         .tessellations
@@ -2003,15 +1984,18 @@ fn prepare_write(
         if own_name != written_mesh_name {
             cut_names.push(mesh.id.as_str().to_owned());
         }
+        if matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Unresolved) {
+            losses.push(RhinoLossCode::WriterUnresolvedMesh.note(format!(
+                "mesh '{}' was written with an unresolved role",
+                mesh.id
+            )));
+        }
         if !omitted.is_empty() {
             losses.push(RhinoLossCode::WriterMeshDataOmitted.note(format!(
                 "mesh {} is written without its {}, which a 3DM mesh does not hold",
                 mesh.id,
                 omitted.join(", ")
             )));
-        }
-        if mesh.of.body().is_some() {
-            unbound.push(mesh.id.as_str().to_owned());
         }
     }
 
@@ -2231,10 +2215,6 @@ fn prepare_write(
     losses.extend(RhinoLossCode::WriterValueOmitted.listed(
         "writes these polylines as degree-1 NURBS curves without their chordal deflection",
         deflected,
-    ));
-    losses.extend(RhinoLossCode::WriterValueOmitted.listed(
-        "writes these meshes as standalone objects without their body binding",
-        unbound,
     ));
     losses.extend(RhinoLossCode::WriterValueOmitted.listed(
         "writes these NURBS carriers without their periodic flag, which 3DM derives from the \

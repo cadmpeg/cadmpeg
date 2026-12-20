@@ -80,13 +80,18 @@ pub(crate) struct PmDcModelRootPayload {
     pub(crate) terminal_value: u32,
     /// The u32 that the segment-major-11 and -12 model root stores after
     /// `terminal_value`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_trailing_value"
+    )]
     pub(crate) trailing_value: Option<u32>,
 }
 
 pub(crate) type PmDcModelRoot = Located<PmDcModelRootPayload>;
 
 cadmpeg_core::named_optional_field!(deserialize_flags_extension, u32, "flags_extension");
+cadmpeg_core::named_optional_field!(deserialize_trailing_value, u32, "trailing_value");
 
 impl RecordPayload for PmDcModelRootPayload {
     const KIND: &'static str = "model-root";

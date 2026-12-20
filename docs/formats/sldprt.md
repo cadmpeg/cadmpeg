@@ -2006,7 +2006,7 @@ The tail of the block has offsets from the end of the +55 string:
 
 | Offset | Field |
 | --- | --- |
-| +0 | `00 ff ff 00 00` |
+| +0 | a byte `0` or `1`, then `ff ff 00 00` |
 | +5 | one byte, `01` or `03` |
 | +6 | eight `ff` bytes |
 | +14 | little-endian f32 `-1` |
@@ -2159,6 +2159,8 @@ An identity-representation object writes u16 `0` (a long reference, u16 `0x7fff`
 | `moFromSktEnt3IntSurfIdRep_c`, `moMacroFeatEdgeIdRep_c`, `moEndFace3IntSurfIdRep_c`, `moSideFace3IntSurfIdRep_c`, `moPenetratedFace3IntSurfIdRep_c`, `moCornerRelief3IntSurfIdRep_c` | three little-endian u32 |
 | `moSurfaceIdRep_c`, `moIndirectSurfIdRep_c` | none |
 | `moPLineInterSurfIdRep_c` | an object pointer to the hop it carries, then two little-endian u32 |
+| `moPunchSurfIdRep_c` | an object pointer to the hop it carries, then a little-endian i32 |
+| `moRightSculptEdgeIdRep_c`, `moLeftSculptEdgeIdRep_c` | an object pointer to the hop it carries, then two little-endian u32 |
 | `moCopySurfIdRep_c` | an object pointer to the hop it copies, then up to three little-endian u32; the u32 end at the next hop. A copy hop that a `moPLineSurfIdRep_c` or `moPLineProjIdRep_c` carries writes two u32, and a copy hop that carries a `moDerivedSurfIdRep_c` writes one |
 | `moLPatternSurfIdRep_c` | an object pointer to the hop it repeats, then two little-endian u32 instance indices, the first direction then the second; the second index is `0` when the second direction places no copy |
 | `moCirPatternSurfIdRep_c`, `moCirPatternSurfIdRep2_c`, `moPttnBodyEdgeIdRep_c` | an object pointer to the hop it repeats, then little-endian u32 instance number and u32 `0`; the u32 `0` is absent when a hop follows the instance number, or the reference's eight zero bytes and version follow it with no room for the u32 |
@@ -2421,6 +2423,8 @@ In an in-context part, `00 00`, little-endian u16 `1`, a context component, twel
 
 A `moOneContour_c` writes a little-endian u16 count and that many edge references. A loop component (`moCompLoop_c`) can write u32 `1` and u32 `0` after its reference, before the next object. A contour group block with no groups writes u32 `100000` and u16 `0`. An in-context group with no groups can also write six zero bytes, i32 `-1`, 17 zero bytes, two little-endian u32, u16 `0` and one chain of entity identifiers (u32 `0xfffe`, a little-endian u16 count, that many u32 and four zero bytes) before the settings' u32 `0`.
 
+A `moBBoxCenterData2_c` writes little-endian u32 `3`, four f64, u32 `0`, a little-endian u32 flag (`0` or `1`) and six zero bytes.
+
 A contour group block writes u32 `100000` + *g*, u16 *g* and *g* groups, each a `moOneContour_c`, a u16 count and that many `moBBoxCenterData_c` objects, a u16 and the u32 group identifier; a sketch tail and a `moContourChooser_c` (in place of its hop lists, after zero, four or eight bytes) write it. A chooser box's hop lists can follow a small little-endian u32. A feature whose in-place children reach the stream's end writes no block tail. In a reference's hops after its counted ones, u32 `0`, `1` or `2` and u32 `0` can stand before a hop. A wrapping identity hop's tail words end at u16 `0` followed by a further hop.
 
 In a framed feature block, zero bytes, a little-endian u16 count and that many small u32 (an index list) can stand before the next object. An edge reference whose last hop is followed by u32 `1` or `2` writes four zero bytes after its trailer. Six zero bytes (u32 `0` and u16 `0`) can stand between two hops of a reference. Up to sixteen zero bytes can stand before a hop that follows a reference's counted hops. A face or edge reference whose first u32 is `2` or `5` has a 36-byte header and holds a `moVertexRef_c` before its counted hops.
@@ -2607,9 +2611,9 @@ Types `1` and `2` write two more bytes, or in their place the display object of 
 
 In some parts of `swVersion` 10000 the face form holds two i32 `-12345` in place of three, and eight zero bytes in place of twelve before the four f64 (open item EV-55): the two-sentinel face form writes eight zero bytes, a little-endian u32, twelve bytes (zero bytes, or four zero bytes, i32 `-1` and four zero bytes), the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes. In a file of `swVersion` below 10000 the two-sentinel face form writes four zero bytes in place of the eight before its u32, and its version word can be a multiple of 100 from 4400. In place of those five bytes, a target that is a body writes (after an optional u16 `0`) a little-endian u32 identifier, a little-endian u32, a byte `1`, a little-endian u16 count and that many bodies (each a `moCompSolidBody_c` with its face reference), a handle block up to its i32 `-1`, a box of four f64 and u32 `0`; the extrusion's 76-byte block then holds a little-endian u32 identifier, a little-endian u32 and an f64 (the offset) in its first sixteen bytes; after a target written with u16 `0` before it, the block also opens with u16 `0`.
 
-A target body in an in-context part can instead be followed by values and the support sequence of a sketch's face group (u16 `0`, u16 `1`, a context component and the face geometry). In an up-to-surface end, a plane reference, which holds its own geometry, is followed by the next object with no support block. A swept surface (`moSweepRefSurface_c`) is a framed feature. A wrap (`moEmboss_c`) and a deform (`moDeform_c`) are framed features.
+A target body in an in-context part can instead be followed by values and the support sequence of a sketch's face group (u16 `0`, u16 `1`, a context component and the face geometry). In an up-to-surface end, a plane reference, which holds its own geometry, is followed by the next object with no support block. A swept surface (`moSweepRefSurface_c`) is a framed feature. A wrap (`moEmboss_c`) and a deform (`moDeform_c`) are framed features. An intersect (`moSculpt_c`) is a framed feature.
 
-Before the first object of the block of a wrap, an extended surface (`moExtendRefSurface_c`), a trimmed surface (`moTrimRefSurface_c`), a split (`moSplit_c`), a face deletion (`moDelFace_c`) or a knit surface (`moSewRefSurface_c`), within 256 bytes of its start, a little-endian u16 count and that many identity objects (`*IdRep_c`, the first as a declaration or a class tag) can stand (their owner can be a long back-reference, `ff 7f` and a u32); further counted lists of the same form can follow at once; the mark record follows them. When no object stands among a framed block's values, the block ends at the next named feature (an object followed at once by its `moNodeName_c`) within 4096 bytes.
+Before the first object of the block of a wrap, an intersect, an extended surface (`moExtendRefSurface_c`), a trimmed surface (`moTrimRefSurface_c`), a split (`moSplit_c`), a face deletion (`moDelFace_c`) or a knit surface (`moSewRefSurface_c`), within 256 bytes of its start, a little-endian u16 count and that many identity objects (`*IdRep_c`, the first as a declaration or a class tag) can stand (their owner can be a long back-reference, `ff 7f` and a u32); further counted lists of the same form can follow at once; the mark record follows them. When no object stands among a framed block's values, the block ends at the next named feature (an object followed at once by its `moNodeName_c`) within 4096 bytes.
 
 A `moEdgeData_c` in its block holds one object, an end-point reference. In a mold parting line's block, a `moMoldPartingLineData_c` writes a little-endian u32 and its edge (a `moCompEdge_c`); a `moMPLEdgeElem` holds one edge and a `moMPLStraddleFaceSplitInfo_c` one face. A `moMoldCoreCavitySolidsData_c` writes an object pointer to its core and cavity feature, a little-endian u16 count and that many bodies. Type `3` (up to a vertex) continues with u32 `0`, four zero bytes and a `moEndPointRef_w`; when the point's handle block and the point follow, the block ends with ten zero bytes, or with twelve zero bytes and i32 `-1`, before the point (three f64); in an in-context part that reference writes zero bytes, u16 `1`, a context component, twelve zero bytes, an optional i32 `-1`, the point (three f64), the fraction along the edge as an f64 and u16 `0`.
 
@@ -2888,6 +2892,8 @@ The thread's values can hold a class tag's bytes; the next object stands after i
 
 A sheet-metal flat pattern (`moTemplateFlatPattern_c`, and `moFlatPattern_c` after a `moSheetMetal_c`, in files of `swVersion` 16000) writes the feature, whose block holds its bend-lines sketch features (and, for `moFlatPattern_c`, a `moFoldUpDownSketchFolder_c`, whose children can be followed by `moProfileRef_w` references (each to a `moCompProfile_c`; a child's reference can stand before the next child), followed by a `moFoldUpDownSketchXformData_c` of sixteen zero bytes and a `moFoldUpDownFeatXformData_c` of eight zero bytes before the block's twelve zero bytes), then 122 bytes (as a sheet-metal feature's), a null pointer and a `moCompFeature_c`.
 
+A sheet-metal fold (`moFold_c`) or unfold (`moUnFold_c`) writes the feature, whose block holds a `moFoldUpDownSketchFolder_c`, then 58 bytes (fourteen zero bytes and three little-endian u32 with zero bytes between them), a mark record, a little-endian u16 count and that many little-endian u16 identities, the fixed face (`moCompFace_c`), u16 `0`, a little-endian u32 flag (`0` or `1`) and a `moCompFeature_c`. An unfold then writes a transform (sixteen f64), a `moCompEdge_c` and an f64. A fold writes u16 `0`.
+
 A `moTemplateFlatPattern_c` then writes 269 bytes ending in u32 `4` four times, i32 `-1`, u32 `0`, u32 `1` and an identifier, and a `moPerBodySheetMetalDataNew_c` (a little-endian u16 count, that many little-endian u32 body identifiers, and two u32). A `moFlatPattern_c` can write, in place of the 17 bytes and the sheet-metal component, values up to its two fixed faces (`moCompFace_c`, u16 `0` between), then values, the u32 run `4`, `4`, `4`, `4`, i32 `-1`, u32 `0` and two little-endian u32, and a `moPerBodySheetMetalDataNew_c`.
 
 A `moPerBodySheetMetalDataNew_c` can have a long class tag. A `moFlatPattern_c` writes 17 bytes, a `moCompSheetmetalFeat_c`, sixteen zero bytes, its two fixed faces (`moCompFace_c`, u16 `0` between), 66 bytes (two f64 `0.005` among them) or fourteen bytes and a `featureStateData_c` (two little-endian u32, an optional nested `featureStateData_c` and bytes holding the two f64 up to the next object), a `moCompFeature_c` (optionally followed by six zero bytes, u32 `1`, a little-endian u16 count and that many further `moCompFeature_c` objects) and 168 bytes of f64 values that end the stream (open item EV-23), or block values (four u32 `4` among them) and a `moPerBodySheetMetalDataNew_c` before the next object.
@@ -2960,7 +2966,7 @@ An up-to-body handle block with two i32 `-12345` writes, after the version, eigh
 
 A `moCompRefAxis_c` (a reference axis used by a sketch) writes its component, the feature number, a time stamp, bytes up to a handle block whose identifier precedes its three i32 `-12345` (or three little-endian u32) by twelve zero bytes (u32 `0`, the version, twelve zero bytes, i32 `-1` after them), and the axis geometry (105 bytes: a value, a point, a direction, two f64 `0.5`); the next object ends it (open item EV-23). A `moCompRefSurface_c` (a reference surface used by a feature) has the layout of `moCompRefAxis_c`. A surface feature (`moRefSurface_c`) can write, after its mark record, u16 `0` and a second `moPMarkRecord_c`.
 
-After its mark record, a surface feature can write zero and flag bytes, u32 `0` or `1`, a little-endian u32 count and that many identifier pairs, then up to three little-endian u32 words before the next object or a `CString`. A plane by references can end with u16 `0` before the next object, at the end of the stream, or with values up to the next object that end with u32 `1`, that are a flag byte, eight `ff` bytes and flag bytes, or that are u16 `0`, values and u16 `0`.
+After its mark record, a surface feature can write zero and flag bytes, u32 `0` or `1`, a little-endian u32 count and that many identifier pairs, then up to three little-endian u32 words before the next object or a `CString`. A plane by references can end with u16 `0` before the next object, at the end of the stream, or with values up to the next object that end with u32 `1`, that are a flag byte, eight `ff` bytes and flag bytes, or that are u16 `0`, values and u16 `0`. In an in-context part it can end with u16 `0`, u16 `1`, a component and a copy of the face's geometry with no class declaration in it, up to the next named object.
 
 A `moCircleRef_w` reference of a plane by references to a sketch arc writes its `moCompSketchEntHandle_c`, whose handle block (three i32 `-12345`, u32 `0` and the version) ends with twelve zero bytes, an optional i32 `-1` and the arc's parameter range (two f64); a zero byte, eight `ff` bytes, six zero bytes, the circle as seven f64 (centre, axis and radius), a little-endian u32 flag (`0` or `1`) and u16 `0` follow. A box plane's tail can be zero bytes and up to four little-endian u32 words (each at most `0x10000`) before the next object. In the block of a framed feature (a `moDraft_c` direction's `moDirectionSpec_c`), a box plane's zero bytes can be followed by the feature's own values up to its next object.
 
@@ -3008,7 +3014,7 @@ A relation entry's eight leading zero bytes can be followed by up to eight more 
 
 A `moCompAtomBody_c` writes its `moUnitComponent_c` object; in a parting line's tail each is followed by a little-endian u32 count, that many identifiers, i32 `-1` and zero bytes, and the tail can hold u32 `1` and a compressed body. A `moCompSilhEdge_c` (a silhouette edge) has the layout of `moCompEdge_c` followed by the `moFaceRef_c` objects of the faces it bounds, and `moSilhEdgeRef_c` has that of `moEdgeRef_c`. A `moCompSilhVertex_c` (a silhouette vertex) has the layout of `moCompSilhEdge_c`, and `moSilhVertexRef_c` that of `moEdgeRef_c`; a sketch's reference to it writes a little-endian u32 (`9`, `12`), two f64, a u32 (`1`, `2`), ten zero bytes, an identifier, u32 `0`, the configuration number as a u32, u32 `0`, three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, u16 `0`, the backed-up point and a name.
 
-A vertex reference can write two i32 `-12345` in place of three. In these silhouette references the i32 `-1` and its zero bytes can be absent: an edge reference then writes 22 zero bytes before its name (or, with two i32 `-12345`, 18 or 22), and a vertex reference after a context component writes fourteen zero bytes before its back-reference. The i32 `-1` can be absent. In an in-context part, u32 `0`, a `moContextChainComponent_c`, twelve zero bytes, i32 `-1` and u16 `0` stand in place of the ten zero bytes up to the u16 `0`. A silhouette edge reference's tail can be twelve zero bytes, i32 `-1` and two zero bytes, followed by its backed-up geometry objects, up to sixteen zero bytes and its name.
+A vertex reference can write two i32 `-12345` in place of three. In these silhouette references the i32 `-1` and its zero bytes can be absent: an edge reference then writes 22 zero bytes before its name (or, with two i32 `-12345`, 18 or 22), and a vertex reference after a context component writes fourteen zero bytes before its back-reference. The i32 `-1` can be absent. In an in-context part, u32 `0`, a `moContextChainComponent_c`, twelve zero bytes, i32 `-1` and u16 `0` stand in place of the ten zero bytes up to the u16 `0`. After the context component of a handle's tail, twelve zero bytes, i32 `-1` and a point (three f64) can stand before the next object in place of the u16 `0`. A silhouette edge reference's tail can be twelve zero bytes, i32 `-1` and two zero bytes, followed by its backed-up geometry objects, up to sixteen zero bytes and its name.
 
 A sketch's external reference to a silhouette edge can also have no frame: after its u32 and two f64, zero bytes, an identifier, three u32, three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, ten zero bytes and the name. A sketch's external reference to a silhouette edge (`swVersion` 16000 and 19000) then writes a little-endian u32 (`9`, `10` or `12`), two f64 (π or `0`, then a tolerance), zero bytes (62), little-endian u32 `1`, a frame (a flag byte, twelve or three f64 and f64 `1`), a zero byte, and the tail of a `moCompSketchEntHandle_c` without its first u32. A `suObArray` is an MFC `CObArray`, written as a `suObList` is.
 
@@ -3188,6 +3194,8 @@ The table lists the classes whose bodies this specification describes, the strea
 | `moGeneralCurveRef_w` | either | no | §2 |
 | `moHeader_c` | either | no | §2.2 |
 | `moFlatPattern_c` | `ResolvedFeatures` | yes | §2 |
+| `moFold_c` | `ResolvedFeatures` | yes | §2 |
+| `moUnFold_c` | `ResolvedFeatures` | yes | §2 |
 | `moFoldUpDownFeatXformData_c` | `ResolvedFeatures` | no | §2 |
 | `moFoldUpDownSketchXformData_c` | `ResolvedFeatures` | no | §2 |
 | `moFoldUpDownSketchXformPropertyData_c` | `ResolvedFeatures` | no | §2 |
@@ -3946,6 +3954,21 @@ are not. The decoder reads the start caps where the state holds
 them, else the end caps. Where the caps it reads are such caps and the sketch's
 curves bound other regions too, the decoder picks the regions that the caps
 bound. Otherwise it keeps the pick of the whole sketch.
+
+Where the state holds no such cap, as for a cut through a wall, the side faces
+of the extrusion show its regions. A side face carries the role of a face swept
+from a sketch curve (`moFromSktEntSurfIdRep_c` 74 or `moFromSktEnt3IntSurfIdRep_c`
+83) with the extrusion's identifier and the curve's local identifier, which the
+sketch's identity records join to the curve. Where the curves that generate side
+faces of the extrusion in its own stored state form closed chains of whole curves
+that meet no other curve, and a region of the sketch that shares a curve with
+those chains is not bounded by them alone, the decoder picks the regions that
+the chains bound. A region that cuts or adds no material makes no side face,
+whether or not the extrusion takes it, so a region that shares no curve with the
+chains shows nothing, and the decoder then keeps the pick of the whole sketch.
+Where a side face of the extrusion names a local identifier that the identity
+records do not join to one curve of the sketch, the side curves are incomplete,
+and the decoder keeps the pick of the whole sketch.
 
 A single-face component selection that supplies only the source and local
 identity selects a face only when that pair has one distinct current target.

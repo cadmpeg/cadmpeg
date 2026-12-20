@@ -317,7 +317,7 @@ struct UfrxRecordWire {
     original_file_name: Option<String>,
     caption: Option<String>,
     representation: Option<UfrxRepresentationRecord>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_legacy_active_design_view")]
     legacy_active_design_view: Option<String>,
     model_state_count: u64,
     #[serde(default)]
@@ -674,9 +674,17 @@ pub(crate) struct ExternalReferenceRecordWire {
     pub(crate) occurrence_count: u32,
     pub(crate) version: u32,
     pub(crate) flags: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_member_row"
+    )]
     pub(crate) member_row: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_member_value"
+    )]
     pub(crate) member_value: Option<u32>,
 }
 
@@ -1628,6 +1636,13 @@ mod tests {
 
 // Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_document_id, String, "document_id");
+cadmpeg_core::named_optional_field!(
+    deserialize_legacy_active_design_view,
+    String,
+    "legacy_active_design_view"
+);
+cadmpeg_core::named_optional_field!(deserialize_member_row, String, "member_row");
+cadmpeg_core::named_optional_field!(deserialize_member_value, u32, "member_value");
 cadmpeg_core::named_optional_field!(deserialize_nested_state, [u16; 2], "nested_state");
 cadmpeg_core::named_optional_field!(
     deserialize_nested_level_of_detail,

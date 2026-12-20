@@ -16,7 +16,7 @@ use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
-use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::topology::{
@@ -115,6 +115,7 @@ pub(crate) struct ModelTables<'a> {
     pub(super) implicit_outer_bounds: FastMap<&'a str, OuterBound>,
     pub(super) seam_rings: FastMap<&'a str, SeamRing<'a>>,
     pub(super) collapsed_curveless_coedges: BTreeSet<&'a str>,
+    pub(super) zero_area_faces: BTreeSet<&'a str>,
     pub(super) omitted_prototype_bodies: FastSet<BodyId>,
     pub(super) precomputed_directed_ranges: FastMap<(&'a str, usize), Option<[f64; 2]>>,
 }
@@ -249,6 +250,47 @@ impl<'a> ModelTables<'a> {
             return Ok(None);
         }
         Ok(Some(geometry::ConeNetExtent { heights, start }))
+    }
+
+    /// Faces with no implicit outer bound whose loops enclose no area.
+    pub(super) fn find_zero_area_faces(&self) -> BTreeSet<&'a str> {
+        self.ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| {
+                !self.implicit_outer_bounds.contains_key(face.id.as_str())
+                    && encloses_no_area(self, face)
+            })
+            .map(|face| face.id.as_str())
+            .collect()
+    }
+
+    /// Whether the writer omits `face` because it encloses no area.
+    pub(super) fn is_zero_area_face(&self, face: &str) -> bool {
+        self.zero_area_faces.contains(face)
+    }
+
+    /// Whether every stated face of `shell` is a zero-area face, so the
+    /// shell has nothing to write and is left out with them.
+    /// How many of `void_ids` the writer writes: a void shell of only
+    /// zero-area faces is left out with them.
+    pub(super) fn written_void_count(&self, void_ids: &[ShellId]) -> usize {
+        void_ids
+            .iter()
+            .filter(|shell| !self.is_zero_area_shell(shell.as_str()))
+            .count()
+    }
+
+    pub(super) fn is_zero_area_shell(&self, shell: &str) -> bool {
+        let Some(shell) = self.shells.get(shell) else {
+            return false;
+        };
+        let faces = self.children.stated_shell_faces(&shell.id);
+        !faces.is_empty()
+            && faces
+                .iter()
+                .all(|face| self.is_zero_area_face(face.id.as_str()))
     }
 
     pub(super) fn unsolved_helix(
@@ -1108,6 +1150,10 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         return None;
     }
 
+    if s.tables().is_zero_area_face(face_id) {
+        return None;
+    }
+
     let spindle_bound = match &outer_bound {
         Some(OuterBound::Closed(bound)) => match bound.as_ref() {
             closed_surfaces::ClosedBound::Spindle(spindle) => Some(spindle.clone()),
@@ -1254,6 +1300,50 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     });
     s.insert_face(face_id, advanced_face);
     Some(advanced_face)
+}
+
+/// Whether every loop of `face` is one edge used forward and reversed whose
+/// two coedges carry equal parameter-space curves.
+fn encloses_no_area(tables: &ModelTables<'_>, face: &Face) -> bool {
+    let Some(loops) = face.loops.boundary() else {
+        return false;
+    };
+    let mut any = false;
+    for loop_id in loops.iter() {
+        let Some(loop_) = tables.loops.get(loop_id.as_str()) else {
+            return false;
+        };
+        let [first, second] = loop_.coedges() else {
+            return false;
+        };
+        let (Some(first), Some(second)) = (
+            tables.coedges.get(first.as_str()),
+            tables.coedges.get(second.as_str()),
+        ) else {
+            return false;
+        };
+        if first.edge != second.edge || first.sense == second.sense {
+            return false;
+        }
+        let ([first_use], [second_use]) = (first.pcurves.as_slice(), second.pcurves.as_slice())
+        else {
+            return false;
+        };
+        if first_use.parameter_range != second_use.parameter_range {
+            return false;
+        }
+        let (Some(first_curve), Some(second_curve)) = (
+            tables.pcurves.get(first_use.pcurve.as_str()),
+            tables.pcurves.get(second_use.pcurve.as_str()),
+        ) else {
+            return false;
+        };
+        if first_curve.geometry != second_curve.geometry {
+            return false;
+        }
+        any = true;
+    }
+    any
 }
 
 fn emit_loop_with<'a, S: EmitStore<'a>>(
