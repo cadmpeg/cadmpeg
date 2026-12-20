@@ -425,7 +425,7 @@ fn emit_carrier_surface_dense(
                 emit_skin_surface(out, i, embedded, format)?
             }
             DecodedProceduralSurfaceDefinition::RevisionSkin(embedded) => {
-                emit_revision_skin(out, i, embedded, format)?
+                emit_revision_skin(out, i, embedded, format)
             }
             DecodedProceduralSurfaceDefinition::Net(embedded) => {
                 emit_net_surface(out, i, embedded, format)?
@@ -1959,15 +1959,15 @@ fn emit_revision_skin(
     i: i64,
     embedded: Box<EmbeddedRevisionSkin>,
     format: IdFormat,
-) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
+) -> ProceduralSurfaceDefinition {
     let embedded = *embedded;
     let entries = embedded
         .entries
         .into_iter()
         .enumerate()
         .map(|(entry_index, entry)| emit_revision_skin_entry(out, i, format, entry_index, entry))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(ProceduralSurfaceDefinition::RevisionSkin {
+        .collect();
+    ProceduralSurfaceDefinition::RevisionSkin {
         construction: Box::new(
             cadmpeg_ir::geometry::skin_surfaces::RevisionSkinConstruction {
                 revision: embedded.revision,
@@ -1979,7 +1979,7 @@ fn emit_revision_skin(
                 tail_flag: embedded.tail_flag,
             },
         ),
-    })
+    }
 }
 
 fn emit_revision_skin_entry(
@@ -1988,7 +1988,7 @@ fn emit_revision_skin_entry(
     format: IdFormat,
     entry_index: usize,
     entry: EmbeddedRevisionSkinEntry,
-) -> Result<cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry, cadmpeg_core::CodecError> {
+) -> cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry {
     let mut members = Vec::new();
     for (member_index, member) in entry.members.into_iter().enumerate() {
         let curve = brep_id!(
@@ -2044,15 +2044,7 @@ fn emit_revision_skin_entry(
         });
         auxiliaries.push(id);
     }
-    let formula = match entry.formula {
-        EmbeddedLawFormula::Null => cadmpeg_ir::geometry::laws::LawFormula::Null {},
-        EmbeddedLawFormula::Named { .. } => {
-            return Err(cadmpeg_core::CodecError::malformed(
-                "revision skin formula is not null_law",
-            ));
-        }
-    };
-    Ok(cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry {
+    cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry {
         scalars: entry.scalars,
         members,
         path,
@@ -2061,8 +2053,7 @@ fn emit_revision_skin_entry(
         flag: entry.flag,
         vector: entry.vector,
         scalar: entry.scalar,
-        formula,
-    })
+    }
 }
 
 fn emit_net_surface(

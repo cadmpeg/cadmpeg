@@ -364,7 +364,7 @@ rewrite_enum!(SilhouetteKind, []; {
 });
 rewrite_record!(SkinSurfaceConstruction<R, V, P>, [R, V, P]; {surface_boolean, surface_normal, surface_direction, count, parameter, layout, direction, trailing_parameter, formula, parameter_curve, discontinuities, discontinuity_flag});
 rewrite_record!(RevisionSkinConstruction, []; {revision, flags, entries, closing, cache, discontinuities, tail_flag});
-rewrite_record!(RevisionSkinEntry, []; {scalars, members, path, path_endpoints, auxiliaries, flag, vector, scalar, formula});
+rewrite_record!(RevisionSkinEntry, []; {scalars, members, path, path_endpoints, auxiliaries, flag, vector, scalar});
 rewrite_record!(RevisionSkinMember, []; {type_code, curve, endpoints, first_flag, asm_extension, subdata, vector});
 rewrite_enum!(SkinSurfaceLayout<R, V>, [R, V]; {
     Profiles {profiles, path, tail},

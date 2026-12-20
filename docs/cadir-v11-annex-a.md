@@ -7722,10 +7722,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "description": "Double serialized after the vector. Retained as stored. Not a length\nand not an input of the ruled blend.",
       "type": "number",
       "format": "double"
-    },
-    "formula": {
-      "description": "Law formula. Only `null_law` is admitted for this record.",
-      "$ref": "#/$defs/LawFormula"
     }
   },
   "additionalProperties": false,
@@ -7736,8 +7732,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     "auxiliaries",
     "flag",
     "vector",
-    "scalar",
-    "formula"
+    "scalar"
   ]
 }
 ```

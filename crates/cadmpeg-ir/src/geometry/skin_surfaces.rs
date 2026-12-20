@@ -193,8 +193,6 @@ pub struct RevisionSkinEntry {
     /// Double serialized after the vector. Retained as stored. Not a length
     /// and not an input of the ruled blend.
     pub scalar: f64,
-    /// Law formula. Only `null_law` is admitted for this record.
-    pub formula: LawFormula,
 }
 
 /// Revision-integer `skin_spl_sur` construction.

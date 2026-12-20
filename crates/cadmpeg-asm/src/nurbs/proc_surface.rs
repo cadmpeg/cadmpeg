@@ -1472,8 +1472,6 @@ pub struct EmbeddedRevisionSkinEntry {
     pub vector: Vector3,
     /// Double serialized after the vector. Not a length.
     pub scalar: f64,
-    /// Law formula. Only `null_law` is admitted.
-    pub formula: EmbeddedLawFormula,
 }
 
 /// Revision-integer `skin_spl_sur` before stable IR ids are assigned.
@@ -3014,11 +3012,12 @@ fn revision_skin_entry(
     let flag = cur.take_long()?;
     let vector = cur.take_vector3()?;
     let scalar = cur.take_f64()?;
-    let formula = match law_formula(ctx, cur)? {
-        Ok(EmbeddedLawFormula::Null) => EmbeddedLawFormula::Null,
+    // Only `null_law` is admitted, so the formula is read and not kept.
+    match law_formula(ctx, cur)? {
+        Ok(EmbeddedLawFormula::Null) => {}
         Ok(_) => return None,
         Err(error) => return Some(Err(error)),
-    };
+    }
     if !matches!(cur.take_ident(), Some("null_pcurve" | "nullbs")) {
         return None;
     }
@@ -3031,7 +3030,6 @@ fn revision_skin_entry(
         flag,
         vector: Vector3::new(vector[0], vector[1], vector[2]),
         scalar,
-        formula,
     }))
 }
 
@@ -5716,5 +5714,41 @@ mod tests {
         let mut extra = with_extension;
         extra.insert(extra.len() - 1, Token::Long(1));
         assert!(procedural_surface_resolving_refs(&ctx, &extra, &later).is_none());
+    }
+
+    #[test]
+    fn revision_skin_member_endpoints_are_stored_radians() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
+        policy.limits.max_recursion_depth = 8;
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("test ctx");
+        let table = SubtypeTable::from_records(&[]).with_save_format_version(Some(23000));
+        let mut tokens = revision_skin_tokens(true);
+        let after_curve = 14 + minimal_curve_toks().len();
+        assert_eq!(
+            tokens[after_curve..after_curve + 2],
+            [Token::False, Token::False]
+        );
+        tokens.splice(
+            after_curve..after_curve + 2,
+            [
+                Token::True,
+                Token::Double(0.5),
+                Token::True,
+                Token::Double(2.0),
+            ],
+        );
+        let decoded = procedural_surface_resolving_refs(&ctx, &tokens, &table)
+            .expect("revision skin candidate")
+            .expect("revision skin decodes");
+        let DecodedProceduralSurfaceDefinition::RevisionSkin(construction) = decoded.definition()
+        else {
+            panic!("revision skin definition");
+        };
+        assert_eq!(
+            construction.entries[0].members[0].endpoints,
+            [Some(0.5), Some(2.0)]
+        );
     }
 }
