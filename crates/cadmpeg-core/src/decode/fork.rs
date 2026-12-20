@@ -267,7 +267,7 @@ impl DecodeContext<'_> {
             workers,
             max_inflight_weight: None,
         };
-        self.fan_out(WorkerPool::global(), options, items, |_| 0, fork, beside)
+        self.fan_out(WorkerPool::global(), options, items, |_| 0, &fork, beside)
     }
 
     /// [`Self::fork_each`] under `options`, with `weigh` giving the weight
@@ -282,7 +282,7 @@ impl DecodeContext<'_> {
         fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
     ) -> Vec<Forked<T>> {
         let no_task = None::<fn(&DecodeContext<'_>) -> Option<()>>;
-        self.fan_out(WorkerPool::global(), options, items, weigh, fork, no_task)
+        self.fan_out(WorkerPool::global(), options, items, weigh, &fork, no_task)
             .0
     }
 
@@ -296,17 +296,20 @@ impl DecodeContext<'_> {
         fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
         beside: Option<impl FnOnce(&DecodeContext<'_>) -> Option<B>>,
     ) -> (Vec<Forked<T>>, Option<Forked<B>>) {
-        self.fan_out(WorkerPool::global(), options, items, weigh, fork, beside)
+        self.fan_out(WorkerPool::global(), options, items, weigh, &fork, beside)
     }
 
     /// Runs the fan-out of [`Self::fork_each_with`] and `beside` on `pool`.
+    ///
+    /// `fork` is type-erased here so the nested worker closures below do not
+    /// carry the caller's capture tree into `Sync` trait-solver recursion.
     fn fan_out<'i, I: Sync, T: Send, B>(
         &self,
         workers_pool: &WorkerPool,
         options: impl Into<ForkSchedule>,
         items: &'i [I],
         weigh: impl Fn(&I) -> u64,
-        fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
+        fork: &(dyn Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync),
         beside: Option<impl FnOnce(&DecodeContext<'_>) -> Option<B>>,
     ) -> (Vec<Forked<T>>, Option<Forked<B>>) {
         let schedule = options.into();
