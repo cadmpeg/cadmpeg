@@ -460,10 +460,14 @@ fn referenced_carrier_face(
         };
         class_of.insert(id, class);
     }
-    topology
+    let result_faces = topology
         .faces
         .iter()
-        .any(|face| matches!(class_of.get(&face.surface).copied(), Some(0xd4 | 0xf4)))
+        .map(|face| face.record_id)
+        .collect::<HashSet<_>>();
+    crate::families::e5::graph::face_surface_references(stream).any(|(face, surface)| {
+        result_faces.contains(&face) && matches!(class_of.get(&surface).copied(), Some(0xd4 | 0xf4))
+    })
 }
 
 fn derive_e5_vertices(

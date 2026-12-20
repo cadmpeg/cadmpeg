@@ -219,14 +219,11 @@ fn sample_lane(view: &mut View<'_>, count: usize) -> Option<Vec<FiniteReal>> {
 
 /// Admit the complete payload. Unknown or malformed modes remain native-only.
 pub(crate) fn parse(class: u8, payload: &[u8]) -> Option<E5CurveSupport> {
-    let count = match class {
-        0xc0 => 1,
-        0xc1 => 2,
+    let count: u8 = match (class, payload.first().copied()) {
+        (0xc0, Some(0x81)) => 1,
+        (0xc0 | 0xc1, Some(0x82)) => 2,
         _ => return None,
     };
-    if payload.first() != Some(&(0x80 + count)) {
-        return None;
-    }
     let mut position = 1;
     let mut curves = [0; 2];
     for curve in curves.iter_mut().take(usize::from(count)) {
@@ -258,6 +255,35 @@ pub(crate) fn parse(class: u8, payload: &[u8]) -> Option<E5CurveSupport> {
         };
         return support.valid().then_some(support);
     }
+    if class == 0xc0 && mode == 1 {
+        let map_accuracy = NonNegativeLength::new(view.f64_le()?)?;
+        let co_domain = range(&mut view)?;
+        let fit_tolerance = NonNegativeLength::new(view.f64_le()?)?;
+        if view.u32_le() != Some(0)
+            || !view.is_empty()
+            || map_accuracy.get().to_bits() != fit_tolerance.get().to_bits()
+        {
+            return None;
+        }
+        let co_span = co_domain[1].get() - co_domain[0].get();
+        let reference_span = reference_range[1].get() - reference_range[0].get();
+        let scale = NonZeroReal::new(reference_span / co_span)?;
+        let offset = FiniteReal::new(reference_range[0].get() - scale.get() * co_domain[0].get())?;
+        let support = E5CurveSupport {
+            kind: E5CurveSupportKind::Intersection {
+                curves,
+                correspondence: E5EquivalentParameters {
+                    map_accuracy,
+                    co_domain,
+                    program: E5ParameterProgram::Affine { scale, offset },
+                    active_reference_limits: reference_range,
+                    fit_tolerance,
+                },
+            },
+            range: reference_range,
+        };
+        return support.valid().then_some(support);
+    }
     if !matches!(mode, 3 | 5) {
         return None;
     }
@@ -279,11 +305,19 @@ pub(crate) fn parse(class: u8, payload: &[u8]) -> Option<E5CurveSupport> {
             co_parameters,
         }
     };
-    let (active_reference_limits, fit_tolerance) =
+    let (stored_active_limits, fit_tolerance) =
         (|| Some((range(&mut view)?, NonNegativeLength::new(view.f64_le()?)?)))()?;
     if view.u32_le() != Some(0) || !view.is_empty() {
         return None;
     }
+    // A class-`0xc0` record keeps the header range as its useful reference
+    // interval. Its stored active-limit pair may be a different ordered
+    // interval; the affine map is checked against the header.
+    let active_reference_limits = if class == 0xc0 {
+        reference_range
+    } else {
+        stored_active_limits
+    };
     let support = E5CurveSupport {
         kind: E5CurveSupportKind::Intersection {
             curves,

@@ -836,12 +836,14 @@ fn coherent_e5_record_count(data: &[u8]) -> usize {
     best
 }
 
-/// Return every valid `E5 0D 03` frame in a bounded stream region.
+/// Return every geometry frame in a bounded stream region.
 ///
-/// The complete E5 carrier stream may interleave these frames with other
-/// framed E5 records. Route selection still uses [`coherent_e5_record_count`] because
-/// it needs a contiguous declared-stride walk; carrier decoders need the
-/// complete frame inventory instead.
+/// The inventory is every valid `E5 0D 03` frame, plus an `E5 0D 13` frame
+/// whose class is `0xc8`. That kind-`0x13` frame is a plane carrier with the
+/// class-`0xc8` payload. Every other `E5 0D 13` frame and every `E5 0D 83`
+/// frame stays outside the inventory; the search resumes at its declared end.
+/// Route selection still uses [`coherent_e5_record_count`] because it needs a
+/// contiguous declared-stride walk.
 pub(crate) fn all_e5_record_spans(data: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut search = 0;
     std::iter::from_fn(move || loop {
@@ -849,11 +851,15 @@ pub(crate) fn all_e5_record_spans(data: &[u8]) -> impl Iterator<Item = Range<usi
             return None;
         }
         if let Some(end) = e5_frame_end(data, search).filter(|_| data[search + 2] != 0x03) {
+            if data[search + 2] == 0x13 && data[search + 3] == 0xc8 {
+                let start = search;
+                search = end;
+                return Some(start..end);
+            }
             search = end;
             continue;
         }
-        let relative = memchr::memmem::find(&data[search..], E5_MARKER)?;
-        let start = search + relative;
+        let start = next_geometry_frame(data, search)?;
         let Some(end) = e5_frame_end(data, start) else {
             search = start + 1;
             continue;
@@ -861,6 +867,27 @@ pub(crate) fn all_e5_record_spans(data: &[u8]) -> impl Iterator<Item = Range<usi
         search = end;
         return Some(start..end);
     })
+}
+
+/// The next `E5 0D 03` frame, or the next kind-`0x13` class-`0xc8` plane,
+/// whichever starts first at or after `search`.
+fn next_geometry_frame(data: &[u8], mut search: usize) -> Option<usize> {
+    let plane_marker = [0xe5, 0x0d, 0x13, 0xc8];
+    loop {
+        let record = memchr::memmem::find(&data[search..], E5_MARKER).map(|offset| search + offset);
+        let plane =
+            memchr::memmem::find(&data[search..], &plane_marker).map(|offset| search + offset);
+        let start = match (record, plane) {
+            (Some(record), Some(plane)) => record.min(plane),
+            (Some(record), None) => record,
+            (None, Some(plane)) => plane,
+            (None, None) => return None,
+        };
+        if e5_frame_end(data, start).is_some() {
+            return Some(start);
+        }
+        search = start.checked_add(1)?;
+    }
 }
 
 fn e5_record_walk_count(data: &[u8], start: usize) -> (usize, usize) {

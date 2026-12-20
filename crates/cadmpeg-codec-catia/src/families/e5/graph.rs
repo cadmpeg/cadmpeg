@@ -214,6 +214,15 @@ impl E5Pcurve {
             | Self::Nurbs { surface, .. } => *surface,
         }
     }
+
+    fn set_surface(&mut self, resolved: u32) {
+        match self {
+            Self::Line { surface, .. }
+            | Self::Circle { surface, .. }
+            | Self::Jet { surface, .. }
+            | Self::Nurbs { surface, .. } => *surface = resolved,
+        }
+    }
 }
 
 /// A class-`0x01` body record resolved through its class-`0x08` root record:
@@ -399,6 +408,7 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
         if by_id.len() != records.len() {
             return None;
         }
+        let aliases = carrier_aliases(&records, &by_id);
         let stage_bodies = parse_bodies(&records, &by_id)?;
         let result_body = select_result_body(stage_bodies)?;
         let result_faces: HashSet<u32> = result_body
@@ -417,6 +427,11 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
             if matches!(record.class, 0x96 | 0x97 | 0xa0 | 0xaa) {
                 let pcurve = parse_pcurve(record)?;
                 pcurves.insert(record.id, pcurve);
+            }
+        }
+        for pcurve in pcurves.values_mut() {
+            if let Some(surface) = carrier_of(&by_id, &aliases, pcurve.surface_record_id()) {
+                pcurve.set_surface(surface);
             }
         }
         let mut bounds = BTreeMap::new();
@@ -470,12 +485,12 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
         let mut closed_curve_supports = HashSet::new();
         let mut reachable_edges = HashSet::new();
         for face in raw_faces {
-            resolves_to_carrier(&by_id, face.surface)?;
+            let surface = carrier_of(&by_id, &aliases, face.surface)?;
             let mut resolved_loops = Vec::new();
             for (loop_position, loop_id) in face.loops.into_iter().enumerate() {
                 let raw = loops.get(&loop_id)?;
-                let loop_surface = raw.surface.unwrap_or(face.surface);
-                if loop_surface != face.surface {
+                let loop_surface = carrier_of(&by_id, &aliases, raw.surface.unwrap_or(surface))?;
+                if loop_surface != surface {
                     return None;
                 }
                 if raw.outer != (loop_position == 0) {
@@ -573,7 +588,7 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
             }
             faces.push(E5Face {
                 record_id: face.id,
-                surface: face.surface,
+                surface,
                 trailer_sign: face.trailer_sign,
                 loops: resolved_loops,
             });
@@ -704,12 +719,16 @@ pub(crate) fn e5_carrier_aliases(bytes: &[u8]) -> HashMap<u32, u32> {
             return HashMap::new();
         }
     }
+    carrier_aliases(&records, &by_id)
+}
+
+fn carrier_aliases(records: &[Record<'_>], by_id: &HashMap<u32, &Record<'_>>) -> HashMap<u32, u32> {
     let mut aliases = HashMap::new();
-    for record in &records {
+    for record in records {
         if !matches!(record.class, 0xf1 | 0xd4 | 0xf4) {
             continue;
         }
-        if let Some(carrier) = resolves_to_carrier(&by_id, record.id) {
+        if let Some(carrier) = resolves_to_carrier(by_id, record.id) {
             if record.class == 0xf4
                 && !matches!(
                     by_id.get(&carrier).map(|target| target.class),
@@ -722,6 +741,18 @@ pub(crate) fn e5_carrier_aliases(bytes: &[u8]) -> HashMap<u32, u32> {
         }
     }
     aliases
+}
+
+/// The direct carrier a face, loop, or p-curve surface reference names.
+fn carrier_of(
+    by_id: &HashMap<u32, &Record<'_>>,
+    aliases: &HashMap<u32, u32>,
+    id: u32,
+) -> Option<u32> {
+    if is_direct_surface_carrier(by_id.get(&id)?.class) {
+        return Some(id);
+    }
+    aliases.get(&id).copied()
 }
 
 fn resolves_to_carrier(by_id: &HashMap<u32, &Record<'_>>, id: u32) -> Option<u32> {
@@ -2014,11 +2045,74 @@ mod tests {
             .expect("rooted orientation")
             .iter()
             .all(|member| member.reversed));
+        let mut kind13 = bytes.clone();
+        let plane = kind13
+            .windows(4)
+            .position(|window| window == [0xe5, 0x0d, 0x03, 0xc8])
+            .expect("plane record");
+        kind13[plane + 2] = 0x13;
+        let kind13 = parse_topology(&kind13).expect("kind-13 plane carrier");
+        assert_eq!(kind13.faces[0].surface, 258);
         for (offset, sign) in [(16, -1_i16), (20, 1_i16)] {
             let mut unknown = bytes.clone();
             unknown[root + offset..root + offset + 2].copy_from_slice(&sign.to_le_bytes());
             assert!(parse_topology(&unknown).is_none());
         }
+    }
+
+    fn wrapper_payload(carrier: u16, len: usize) -> Vec<u8> {
+        let carrier = carrier.to_le_bytes();
+        let mut payload = vec![0x85, 0x18, carrier[0], carrier[1], 0x80, 0x80, 0x80, 0x80];
+        payload.resize(len, 0);
+        payload
+    }
+
+    fn retarget_surface_token(bytes: &mut [u8], from: u16, to: u16) {
+        let from = from.to_le_bytes();
+        let to = to.to_le_bytes();
+        let from = [0x18, from[0], from[1]];
+        let to = [0x18, to[0], to[1]];
+        let mut index = 0;
+        while index + 3 <= bytes.len() {
+            if bytes[index..index + 3] == from {
+                bytes[index..index + 3].copy_from_slice(&to);
+                index += 3;
+            } else {
+                index += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn topology_resolves_a_surface_wrapper_to_its_carrier() {
+        let mut bytes = Vec::new();
+        append_closed_face(&mut bytes, ONE_FACE);
+        append_compact_root(&mut bytes, 70, 71, &[60]);
+        // Lead, five references (one token and four short ones), and the 9-byte tail.
+        let payload = wrapper_payload(ONE_FACE.surface, 17);
+        retarget_surface_token(&mut bytes, ONE_FACE.surface, 300);
+        append_e5_record(&mut bytes, 0xf4, 300, &payload);
+        let topology = parse_topology(&bytes).expect("wrapper resolves to the carrier");
+        assert_eq!(topology.faces[0].surface, u32::from(ONE_FACE.surface));
+        assert!(topology.faces[0]
+            .loops
+            .iter()
+            .all(|loop_| loop_.surface == 258));
+        assert!(topology
+            .pcurves
+            .values()
+            .all(|pcurve| pcurve.surface_record_id() == 258));
+    }
+
+    #[test]
+    fn topology_rejects_a_wrapper_whose_target_is_not_a_carrier() {
+        let mut bytes = Vec::new();
+        append_closed_face(&mut bytes, ONE_FACE);
+        append_compact_root(&mut bytes, 70, 71, &[60]);
+        retarget_surface_token(&mut bytes, ONE_FACE.surface, 300);
+        append_e5_record(&mut bytes, 0xd4, 400, &[0x81, 0x80]);
+        append_e5_record(&mut bytes, 0xf1, 300, &wrapper_payload(400, 44));
+        assert!(parse_topology(&bytes).is_none());
     }
 
     #[test]

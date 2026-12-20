@@ -118,3 +118,51 @@ fn incomplete_or_inconsistent_programs_are_rejected() {
     bytes[22 + 24..22 + 32].copy_from_slice(&0.0_f64.to_le_bytes());
     assert!(admit(&bytes).is_none());
 }
+
+fn mode_one() -> Vec<u8> {
+    let mut tail = Vec::new();
+    for value in [0.125_f64, 0.0, 3.0, 0.125] {
+        tail.extend_from_slice(&value.to_le_bytes());
+    }
+    tail.extend_from_slice(&0_u32.to_le_bytes());
+    payload(1, &tail)
+}
+
+#[test]
+fn mode_one_derives_the_increasing_map_onto_the_header_range() {
+    let support = parse(0xc0, &mode_one()).expect("mode-1 support");
+    let E5CurveSupportKind::Intersection {
+        curves,
+        correspondence,
+    } = &support.kind
+    else {
+        panic!("intersection production");
+    };
+    assert_eq!(*curves, [1, 2]);
+    assert_eq!(support.range.map(FiniteReal::get), [2.0, 8.0]);
+    assert_eq!(correspondence.co_domain.map(FiniteReal::get), [0.0, 3.0]);
+    assert_eq!(
+        correspondence.active_reference_limits.map(FiniteReal::get),
+        [2.0, 8.0]
+    );
+    assert!(
+        matches!(correspondence.program, E5ParameterProgram::Affine { scale, offset }
+        if scale.get() == 2.0 && offset.get() == 2.0)
+    );
+}
+
+#[test]
+fn class_c0_mode_three_keeps_the_header_when_active_limits_differ() {
+    let mut bytes = affine();
+    bytes[62..70].copy_from_slice(&0.0_f64.to_le_bytes());
+    bytes[70..78].copy_from_slice(&1.0_f64.to_le_bytes());
+    assert!(admit(&bytes).is_none());
+    let support = parse(0xc0, &bytes).expect("header range stays useful");
+    let E5CurveSupportKind::Intersection { correspondence, .. } = &support.kind else {
+        panic!("intersection production");
+    };
+    assert_eq!(
+        correspondence.active_reference_limits.map(FiniteReal::get),
+        [2.0, 8.0]
+    );
+}
