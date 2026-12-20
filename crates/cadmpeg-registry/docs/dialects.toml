@@ -1227,7 +1227,7 @@ aliases = ["adprt"]
 id = "alibre:cfb-acis-binary"
 title = "Alibre Design part, compound file with an ACIS binary body"
 discriminants = { cfb_streams = "SAB_DATA and STEP_DATA", sab_magic = "ACIS BinaryFile" }
-seam = "the host row is Admitted when the ACIS stream frames. The separate kernel layer is acis:save-format-33 with Admitted admission at the stream's save format 33. Any other save format selects acis:save-format-binary-other with Unverified admission, and it charges source.kernel-dialect-unverified"
+seam = "the host row is Admitted when the ACIS stream frames. The separate kernel layer is acis:save-format-33 with Admitted admission at the stream's save format 33. A save format inside the verified Spatial ACIS bands (217 and 218) selects that band's row with Admitted admission. Any other save format, outside those bands, selects acis:save-format-binary-other with Unverified admission, and it charges source.kernel-dialect-unverified"
 witness = "corpus:corpus/alibre/box.AD_PRT"
 
 [[dialect]]

@@ -10,7 +10,8 @@
 //! assembly, `alibre:cfb-assembly`, admitted, with no kernel layer.
 //! The ACIS save format is banded on the separate `acis:` kernel layer owned by
 //! `cadmpeg-asm`. Save format 33, which every committed Alibre part declares, is
-//! admitted; any other save format is unverified and charged.
+//! admitted, as are the verified Spatial ACIS bands (217 and 218); any other
+//! save format is unverified and charged.
 
 use cadmpeg_asm::acis_header;
 use cadmpeg_asm::kernel_header::BinaryHeader;
@@ -145,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn any_other_save_format_is_unverified_and_charged() {
+    fn save_formats_outside_the_verified_bands_are_unverified_and_charged() {
         for save_format in [0, 3200, 3400] {
             let bytes = acis_stream(save_format);
             let stream = kernel_stream(&bytes).unwrap();
