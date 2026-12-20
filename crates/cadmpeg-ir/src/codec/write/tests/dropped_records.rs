@@ -90,7 +90,7 @@ fn the_cadir_writer_keeps_one_owner_of_a_procedural_construction() {
             .clone()
     };
     let [(owner, owner_line), (released, released_line)] = carriers.as_slice() else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     assert_eq!(
         stated(owner),
@@ -195,7 +195,7 @@ fn the_cadir_writer_keeps_a_stored_state_whose_delta_holds_an_unowned_constructi
             .clone()
     };
     let [(owner, owner_line), (released, released_line)] = solved.as_slice() else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     assert_eq!(
         stated(owner),

@@ -1712,7 +1712,7 @@ fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
                     30 => 10.0,
                     31 => 30.0,
                     32 => 15.0,
-                    _ => unreachable!(),
+                    _ => panic!("unexpected branch"),
                 };
                 let x = carrier.origin().get().x + parameter * carrier.direction().as_raw().x;
                 assert!((x - expected_x).abs() < 1.0e-12);

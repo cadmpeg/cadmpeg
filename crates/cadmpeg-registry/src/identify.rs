@@ -150,7 +150,6 @@ mod tests {
     #[test]
     fn compound_detection_under_a_small_cap_keeps_prefix_candidates() {
         use crate::ResolveSourceError;
-        use cadmpeg_ir::codec::FormatId;
 
         let mut bytes = nx_compound_prefix();
         let cap = bytes.len();
@@ -165,10 +164,10 @@ mod tests {
 
         assert!(match found {
             Ok(Inspected { format, .. }) | Err(InspectError::Codec { format, .. }) => {
-                format == FormatId::new("nx")
+                format == cadmpeg_ir::format_id!("nx")
             }
             Err(InspectError::Unresolved(ResolveSourceError::Ambiguous(tie))) => {
-                tie.candidates().contains(&FormatId::new("nx"))
+                tie.candidates().contains(&cadmpeg_ir::format_id!("nx"))
             }
             _ => false,
         });
@@ -428,7 +427,7 @@ mod tests {
     fn an_exhausted_budget_keeps_the_format_and_reports_the_failure() {
         use crate::Selection;
         use cadmpeg_core::CodecError;
-        use cadmpeg_ir::codec::{Confidence, FormatId};
+        use cadmpeg_ir::codec::Confidence;
 
         let bytes = include_bytes!("../../cadmpeg-codec-rhino/tests/golden/fixtures/arc.3dm");
         let starved = InspectOptions {
@@ -450,7 +449,7 @@ mod tests {
         else {
             panic!("expected a typed inspection failure: {found:?}");
         };
-        assert_eq!(*format, FormatId::new("rhino"));
+        assert_eq!(*format, cadmpeg_ir::format_id!("rhino"));
         assert_eq!(*confidence, Confidence::High);
         assert!(matches!(error, CodecError::ResourceLimit(_)), "{error}");
 

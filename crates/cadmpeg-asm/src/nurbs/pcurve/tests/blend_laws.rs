@@ -296,7 +296,7 @@ fn cacheless_law_surface_tails_decode_at_both_integer_widths() {
                     }
                 }
                 3 | 4 => {}
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
             for _ in 0..6 {
                 push_int(&mut bytes, 0x04, 0, int_width);

@@ -349,7 +349,7 @@ fn refinement_keeps_support_pcurves_within_their_endpoint_contract() {
         };
         brep.procedural_curves[0].edit_definition(|definition| {
             let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
-                unreachable!();
+                panic!("unexpected branch");
             };
             context.set_unmapped_pcurve(0, Some(pcurve));
         });
@@ -369,7 +369,7 @@ fn refinement_keeps_support_pcurves_within_their_endpoint_contract() {
         let ProceduralCurveDefinition::Intersection { context, .. } =
             brep.procedural_curves[0].definition()
         else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         assert!(context.sides()[0].pcurve.is_some());
     }

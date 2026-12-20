@@ -1775,7 +1775,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     ir.design.containers = projected.containers;
     let mut detached = ir.clone();
     let Container::Ordered { members, .. } = &mut detached.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let owner = members.remove(0);
     let group = ContainerId::mint("f3d:member.f3d@design:container#sketches").unwrap();

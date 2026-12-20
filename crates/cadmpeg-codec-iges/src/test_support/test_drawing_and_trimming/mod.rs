@@ -1019,12 +1019,12 @@ pub(crate) fn transformed_subfigure_definition_file(
     let definition_parameters: &[u8] = match definition_type {
         308 => b"308,0,3HDEF,1,3;",
         320 => b"320,0,3HNET,1,3,1,,,0;",
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     };
     let instance_parameters: &[u8] = match instance_type {
         408 => b"408,5,0,0,0,1;",
         420 => b"420,5,0,0,0,1,,,1,,,0;",
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     };
     let mut entries = Vec::from([
         Entry {

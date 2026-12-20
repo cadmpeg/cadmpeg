@@ -716,7 +716,7 @@ fn stamped_law_intcurve_round_trips_byte_exactly() {
         ..
     } = procedural.definition()
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let version = version.as_ref().expect("version stamp");
     assert_eq!(version.stamp(), 20900);
@@ -805,7 +805,7 @@ fn legacy_law_intcurve_round_trips_byte_exactly() {
         .find(|curve| matches!(curve.definition(), ProceduralCurveDefinition::Law { .. }))
         .expect("legacy law construction");
     let ProceduralCurveDefinition::Law { version, .. } = procedural.definition() else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(version.is_none());
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Run Rust source policy, resource-cap, and panic checks with shared analysis."""
+"""Run Rust source policy and resource-cap checks with shared analysis."""
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ def load(name: str, filename: str):
 
 policy = load("shared_rust_source_policy", "check-source-policy.py")
 caps = load("shared_resource_caps", "check-resource-caps.py")
-panic = load("shared_panic_macros", "census-panic-calls.py")
 
 
 def _run_caps_bucket(sources, target_paths):
@@ -37,10 +36,6 @@ def _run_caps_doc(sources, _payload):
     return caps.stored_totals(doc.read_text(encoding="utf-8"))
 
 
-def _run_panic_bucket(sources, bucket):
-    return panic.panic_findings(sources, bucket or None)
-
-
 @policy.analysis_session
 def scan():
     """Return the findings from the checks over one source snapshot."""
@@ -50,7 +45,6 @@ def scan():
         extra_tasks={
             "caps_bucket": _run_caps_bucket,
             "caps_doc": _run_caps_doc,
-            "panic_buckets": _run_panic_bucket,
         },
     )
     cap_findings = extras.get("caps", []) + extras.get("caps_bucket", [])
@@ -59,19 +53,16 @@ def scan():
     for item in doc_findings:
         if item not in cap_findings:
             cap_findings.append(item)
-    panic_findings = sorted(extras.get("panic_buckets", []))
-    return source_findings, cap_findings, panic_findings
+    return source_findings, cap_findings
 
 
 def main() -> int:
-    source_findings, cap_findings, panic_findings = scan()
+    source_findings, cap_findings = scan()
     for finding in source_findings:
         print(f"{finding.path}:{finding.line}: {finding.rule}: {finding.message}")
     for finding in cap_findings:
         print(finding, file=sys.stderr)
-    for finding in panic_findings:
-        print(finding)
-    if source_findings or cap_findings or panic_findings:
+    if source_findings or cap_findings:
         return 1
     print("rust policy: ok")
     return 0

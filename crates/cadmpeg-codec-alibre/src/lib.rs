@@ -47,7 +47,7 @@ use dialect::registry_ids::FORMAT;
 pub struct AlibreCodec;
 
 impl CodecBackend for AlibreCodec {
-    const FORMAT: FormatId = FormatId::new(FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(FORMAT);
 
     fn detect_impl(
         &self,
