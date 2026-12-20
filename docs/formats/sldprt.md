@@ -2736,7 +2736,15 @@ is the one dimension of the template whose name is not `D` and a number; the
 application writes that name in its user-interface language. A
 `moSheetMetal_c` that has such a thickness dimension, as in a part with no
 template, holds the defaults of a rule in the same way. A `moSheetMetal_c`
-after a template has only numbered dimensions and holds no rule. Repeated template
+after a template has only numbered dimensions and holds no rule. A
+`moSheetMetal_c`, or a record of no class that has the type token `Sheet-Metal`,
+with at least one dimension, whose dimensions are all `D1`, `D2`, `D3` or `D6`, each
+equal to the same-named dimension of a template of its history, restates that
+template: the nearest such template before it in the history, or the only such
+template where none lies before it. Its design operation is `ApplyRule` with the
+template's rule, and it charges `design.sheet-template-fields-unread` for its
+body selection and remaining settings. A `moSheetMetal_c` with a thickness, a
+`D7` or another dimension, no dimension, an unread value, or a differing value, stays native. Repeated template
 readings must agree on the complete allowance form. The template establishes
 sheet-metal defaults at its history position. Its design operation is
 `ApplyRule`, with a reference to the template rule and the record's parameters

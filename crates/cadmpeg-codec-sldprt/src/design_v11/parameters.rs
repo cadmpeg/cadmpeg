@@ -1062,6 +1062,15 @@ impl<'a> Entries<'a> {
         self.by_owner.get(&(owner.clone(), name.to_owned()))
     }
 
+    /// The names of the parameters that `owner` holds.
+    pub(super) fn names_of(&self, owner: &FeatureId) -> Vec<&str> {
+        self.by_owner
+            .keys()
+            .filter(|(feature, _)| feature == owner)
+            .map(|(_, name)| name.as_str())
+            .collect()
+    }
+
     /// Whether `id` is one of these parameters.
     pub(super) fn contains(&self, id: &ParameterId) -> bool {
         self.ids.contains(id)
