@@ -37,6 +37,33 @@ A part holds the streams `SAB_DATA` and `STEP_DATA`. An assembly file holds `STE
 
 `GLOBAL_PARAMETER_DATA_CACHE` has a zero-filled empty form. `CUSTOM_ITEM_PROP_DATA` and `STANDARD_DESIGN_PROP_DATA` share an empty form. `EXTERNAL_THREAD_OPERATIONS_DATA` has a separate empty form. These forms do not supply additional feature or parameter content to the IR. The fields that remain uninterpreted are listed in ALB-03.
 
+### 1.2 Empty forms
+
+Five streams hold one constant byte string when they state no content. Every corpus part carries `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, and `HOLE_OPERATIONS_DATA`, and every corpus part and assembly carries `GLOBAL_PARAMETER_DATA_CACHE`.
+
+| Stream | Empty form |
+| --- | --- |
+| `GLOBAL_PARAMETER_DATA_CACHE` | 20 zero bytes. |
+| `CUSTOM_ITEM_PROP_DATA` | 12 bytes: `01`, then 11 zero bytes. |
+| `STANDARD_DESIGN_PROP_DATA` | 12 bytes: `01`, then 11 zero bytes. |
+| `EXTERNAL_THREAD_OPERATIONS_DATA` | 12 bytes: `01 56`, then 10 zero bytes. |
+| `HOLE_OPERATIONS_DATA` | 20 bytes: `00 56`, then 18 zero bytes. |
+
+The decoder treats a stream with exactly this form as known, with no model content, and does not list it. Any other length or byte lists the stream. Every corpus file carries these four property and thread forms and the cache form unchanged. `HOLE_OPERATIONS_DATA` holds the 20-byte form in every part without a `HOLEOPERATION`. The two parts with a `HOLEOPERATION` (`box_hole.AD_PRT`, `P03a.AD_PRT`) hold a 362-byte stream that differs between the two files only in two doubles at offsets 241 and 265, and each double equals the diameter parameter of the `SIMPLEHOLE` (0.6 and 0.5 cm). The other bytes of that stream remain unread, so the decoder lists it.
+
+### 1.3 Streams that remain unread
+
+Each stream below stays in `alibre/source.streams-undecoded`. The corpus does not fix a meaning for the unread bytes, and the decoder assigns none.
+
+| Stream | What the corpus shows | The save that settles it |
+| --- | --- | --- |
+| `PROP_DATA` | Every corpus file holds a different stream of 945 to 1302 bytes, with a repeated record frame of a length, a count, and a name or value text. The record frames are the same in parts and assemblies. | Save one part and change one document property at a time, with all other properties kept, and compare the streams. |
+| `VERSION` | The text form of §1. The decoder reads only the document GUID. The integer before the last is 1 in a part, 2 in an assembly, and 7 in the sheet-metal part; the last integer is 1 in every file. | Save one part as a plain part and as a sheet-metal part, then change the document revision, and compare the integers. |
+| `LIGHT_CONFIGURATION_DATA` | The configuration names repeat the configuration names of `STEP_DATA` in every corpus file. A part holds one block with the integer 1 and one colour pair, which equals the first and third values of the colour list of its `DESIGNPARTCONFIGURATION` in every corpus part; the corpus holds one colour pair. An assembly holds one block for each configuration with the integer 2. | Save a part with two configurations, give each configuration a different colour, and compare the stream with the colour list of the `DESIGNPARTCONFIGURATION` records. |
+| `HOLE_OPERATIONS_DATA` (362 bytes) | The two corpus holes differ only in the diameter, stored twice. | Save parts with a counterbored hole, a hole of a stated depth, and two holes, one change at a time, and compare the streams. |
+| `CONSTITUENTS` | The records repeat the component references of `STEP_DATA` (§5.3). The framing bytes are not read. | Save one assembly with a changed component count and compare the framing bytes. |
+| `DESIGN_PARAMETER_DATA` | Read when it matches the parameters of `STEP_DATA` (§4.4.2). | A part with two configurations (ALB-21). |
+
 ## 2. The `SAB_DATA` stream
 
 The stream is an ACIS binary stream as [`asm.md`](asm.md) §1 defines for the `ACIS BinaryFile` magic. The four header words are the save-format version (`3300` for ACIS 33.0), the record count, the entity count, and the flags. The three header strings are the product family, the product version string, and the save date. The three header doubles are `scale`, `resabs`, and `resnor`.
@@ -71,7 +98,7 @@ The two-section `skinsur` body starts with an integer, three booleans, and the s
 
 ## 3. Decode
 
-The decoder reports the primary dialect `alibre:cfb-acis-binary` and the kernel dialect `acis:save-format-binary-other`. The save format 33 is outside the verified Spatial ACIS bands, so the kernel layer is unverified and decode reports `alibre/source.kernel-dialect-unverified`. `alibre/source.streams-undecoded` lists every stream other than `SAB_DATA`, `STEP_DATA`, `AUTOGRAPH_DATA` (§4.7), and a `DESIGN_PARAMETER_DATA` stream that states nothing beyond the decoded parameters (§4.4.2).
+The decoder reports the primary dialect `alibre:cfb-acis-binary` and the kernel dialect `acis:save-format-binary-other`. The save format 33 is outside the verified Spatial ACIS bands, so the kernel layer is unverified and decode reports `alibre/source.kernel-dialect-unverified`. `alibre/source.streams-undecoded` lists every stream other than `SAB_DATA`, `STEP_DATA`, `AUTOGRAPH_DATA` (§4.7), a `DESIGN_PARAMETER_DATA` stream that states nothing beyond the decoded parameters (§4.4.2), and a stream that holds the empty form of §1.2.
 
 A `SAB_DATA` stream without the ACIS binary magic or without a record-stream boundary classifies as `alibre:unknown`, and decode refuses it as an unsupported dialect.
 
@@ -302,7 +329,7 @@ An Alibre assembly is a compound file of the same kind as a part. It holds no `S
 | `CONSTITUENTS` | The component references as framed text records (§5.3). |
 | `PROP_DATA` | Document properties. |
 | `VERSION` | An XML element with the repository identity, followed by a path and identifiers. |
-| `GLOBAL_PARAMETER_DATA_CACHE` | 20 bytes of zero. |
+| `GLOBAL_PARAMETER_DATA_CACHE` | 20 bytes of zero (§1.2). |
 | `LIGHT_CONFIGURATION_DATA` | Configuration names and auxiliary fields (§1.1). |
 
 The decoder detects an assembly from the streams `CONSTITUENTS` and `STEP_DATA` and the absence of `SAB_DATA`, and reports the dialect `alibre:cfb-assembly`, admitted, with no kernel layer.
@@ -406,7 +433,7 @@ A decode reports these losses, each with the code `alibre/<code>`:
 | `assembly.entities-unread` | The stream holds an entity name that the reader does not know, or the lists at attributes 22 and 23 of the assembly are not empty. |
 | `assembly.constraint-unresolved` | A constraint states no joint: an operand is neither a GUID nor a face record (an edge, a fillet-face record), a GUID that is no datum of its component, a face record that no face of its component states, that the part does not name, or whose face a later feature split into pieces (§4.7), a face of a surface other than a plane or a cylinder, a connector of another kind than the mate needs, a member that belongs to no inclusion or names a component of a subassembly, or a component that is not decoded; the placements put two planes at another distance than the mate states, put two normals at another angle, or put two axes apart; or the planes are not parallel. One loss counts all constraints and lists the first 16 with the reason for each operand. |
 | `assembly.constraint-field-unmapped` | The mate logicals at attributes 3 to 6 and 8 have unknown semantics. Mapped joints retain them in order as the boolean list `alibre:mate-logicals` in native options. Attributes 10 to 12 of a distance or angle mate and attributes 2 to 5 of each operand are omitted. One loss counts all constraints. |
-| `source.streams-undecoded` | `CONSTITUENTS`, `PROP_DATA`, `VERSION`, and the two cache streams carry no decoded content. |
+| `source.streams-undecoded` | A stream outside the read streams and the empty forms of §1.2 carries no decoded content. The corpus files list `PROP_DATA`, `VERSION`, and `LIGHT_CONFIGURATION_DATA`; an assembly adds `CONSTITUENTS`; the two parts with a hole add `HOLE_OPERATIONS_DATA`. §1.3 states what settles each. |
 
 The decoder does not resolve the edges that a constraint names, the logicals of a mate operation (ALB-09), the configuration of the component that an inclusion uses (ALB-11), or the suppressed state of a nested component and the placement of a component of a flexible subassembly (ALB-12).
 
