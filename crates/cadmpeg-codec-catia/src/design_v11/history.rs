@@ -203,7 +203,7 @@ impl Charges {
             (
                 self.sketches,
                 CatiaLossCode::DesignSketchEntitiesUnread,
-                "sketch(es) are stated without their entities, which the decoder does not read",
+                "sketch(es) are stated while construction, profile membership, or a roster curve stays unread",
             ),
         ] {
             if !records.is_empty() {
@@ -398,7 +398,9 @@ impl Statements<'_, '_> {
         self.ctx.charge_entities(1, "project a CATIA sketch")?;
         self.sketches
             .push(sketches::sketch(record, options, at.clone()));
-        self.charges.sketches.push(record.id.as_str().to_owned());
+        if record.geometry_unread {
+            self.charges.sketches.push(record.id.as_str().to_owned());
+        }
         for constraint in self
             .constraint_records
             .iter()

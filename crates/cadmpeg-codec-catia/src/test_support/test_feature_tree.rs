@@ -56,23 +56,47 @@ pub(crate) fn stream_with_sketches(records: &[(u32, Vec<u8>, Vec<u8>)]) -> Vec<u
     stream_with_catalog(records, &catalog)
 }
 
+/// One entity in a synthetic catalog stream, with its object payload and value.
+pub(crate) struct ValuedEntity {
+    pub(crate) entity_id: u32,
+    pub(crate) prefix: Vec<u8>,
+    pub(crate) payload: Vec<u8>,
+    pub(crate) value: Vec<u8>,
+}
+
 /// [`stream`] with `catalog` in place of [`CATALOG`].
 pub(crate) fn stream_with_catalog(
     records: &[(u32, Vec<u8>, Vec<u8>)],
     catalog: &[&str],
 ) -> Vec<u8> {
+    stream_with_catalog_values(
+        &records
+            .iter()
+            .map(|(entity_id, prefix, payload)| ValuedEntity {
+                entity_id: *entity_id,
+                prefix: prefix.clone(),
+                payload: payload.clone(),
+                value: Vec::new(),
+            })
+            .collect::<Vec<_>>(),
+        catalog,
+    )
+}
+
+/// [`stream_with_catalog`] with an entity value payload beside each object payload.
+pub(crate) fn stream_with_catalog_values(records: &[ValuedEntity], catalog: &[&str]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for (entity_id, prefix, _) in records {
+    for record in records {
         bytes.extend(entity_table_record_with_definition_and_value(
-            *entity_id,
-            prefix,
-            &[],
+            record.entity_id,
+            &record.prefix,
+            &record.value,
         ));
     }
     bytes.push(0xde);
     let objects = records
         .iter()
-        .map(|(_, _, payload)| object_graph_record(&[0x12, 0x82, 0x84], payload))
+        .map(|record| object_graph_record(&[0x12, 0x82, 0x84], &record.payload))
         .collect::<Vec<_>>();
     bytes.extend(object_graph_from_records(&objects));
     bytes.extend(catalog_stream(catalog));

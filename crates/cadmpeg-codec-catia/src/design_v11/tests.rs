@@ -1301,6 +1301,123 @@ fn a_tree_sketch_with_no_decoded_sketch_is_an_unresolved_sketch() {
     assert_design_survives_cadir(ir);
 }
 
+/// A compact entity that selects `PRTSketch` and then `Sketch` is a sketch.
+/// Its object-record references are the roster. A unique orthonormal support
+/// chart places the frame. Point and line packets on that roster stay native,
+/// and the sketch reports the entity loss (§7.3).
+#[test]
+fn a_compact_sketch_keeps_its_support_chart_and_leaves_curves_native() {
+    use crate::test_support::test_feature_tree::{
+        stream_with_catalog_values, ValuedEntity, CATALOG,
+    };
+
+    let mut catalog = CATALOG.to_vec();
+    catalog.extend(["PRTSketch", "Sketch", "SketchSupport", "2DPoint", "2DLine"]);
+    let mut records = part()
+        .into_iter()
+        .map(|(entity_id, prefix, payload)| ValuedEntity {
+            entity_id,
+            prefix,
+            payload,
+            value: Vec::new(),
+        })
+        .collect::<Vec<_>>();
+    records[3].prefix = vec![0x00, 0x08, SKETCH, SKETCH + 1];
+    // `81` plus the compact entity atom: entities 8, 9, and 10.
+    records[3].payload = vec![0x81, 0x88, 0x81, 0x89, 0x81, 0x8a, 0xfe];
+    records.push(ValuedEntity {
+        entity_id: 8,
+        prefix: vec![0x00, 0x08, 0x45, 0x45],
+        payload: vec![0xfe],
+        value: field_packet(support_chart()),
+    });
+    records.push(ValuedEntity {
+        entity_id: 9,
+        prefix: vec![0x00, 0x08, 0x46, 0x46],
+        payload: vec![0xfe],
+        value: field_packet(point_packet(1.0, 2.0)),
+    });
+    records.push(ValuedEntity {
+        entity_id: 10,
+        prefix: vec![0x00, 0x08, 0x47, 0x47],
+        payload: vec![0xfe],
+        value: field_packet(line_packet()),
+    });
+    // A second sketch names the same point record. The point stays native.
+    records.push(ValuedEntity {
+        entity_id: 11,
+        prefix: vec![0x00, 0x08, SKETCH, SKETCH + 1],
+        payload: vec![0x81, 0x89, 0xfe],
+        value: Vec::new(),
+    });
+    let result = decode(
+        outer_container_catpart(&stream_with_catalog_values(&records, &catalog)).0,
+        &DecodeOptions::default(),
+    );
+    let ir = result.ir();
+    let sketch = ir
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| entity(sketch.id.as_str()) == 5)
+        .expect("the compact sketch");
+    let plane = sketch_plane(sketch);
+    assert!(plane.inputs.is_empty());
+    let frame = plane.resolved.as_ref().expect("support chart");
+    assert_eq!(*frame.origin.as_raw(), Point3::new(0.0, 0.0, 0.0));
+    assert_eq!(
+        [frame.x_axis, frame.y_axis, frame.z_axis].map(|axis| *axis.as_raw()),
+        [
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ]
+    );
+    assert!(ir.design.sketch_entities.is_empty());
+    assert!(ir
+        .design
+        .sketches
+        .iter()
+        .any(|other| entity(other.id.as_str()) == 11));
+    assert!(has_loss(
+        &result,
+        CatiaLossCode::DesignSketchEntitiesUnread,
+        sketch.id.as_str()
+    ));
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+    assert_design_survives_cadir(ir);
+}
+
+/// A schema selector, a paged counter, the packet, and a trailing atom.
+fn field_packet(packet: Vec<u8>) -> Vec<u8> {
+    let mut bytes = vec![0x7f, 0xd5, 0x3f];
+    bytes.extend(packet);
+    bytes.push(0x80);
+    bytes
+}
+
+fn point_packet(u: f64, v: f64) -> Vec<u8> {
+    let mut bytes = vec![0xe8, 0xe4, 0x07, 0x37, 0x83, 0x81, 0xe6];
+    bytes.extend_from_slice(&u.to_le_bytes());
+    bytes.push(0xe6);
+    bytes.extend_from_slice(&v.to_le_bytes());
+    bytes.push(0xfe);
+    bytes
+}
+
+fn line_packet() -> Vec<u8> {
+    vec![
+        0xe8, 0xe4, 0x07, 0x37, 0x88, 0x81, 0xe8, 0xe8, 0xe7, 0xe8, 0xe8, 0xe7, 0xe7, 0xfe,
+    ]
+}
+
+fn support_chart() -> Vec<u8> {
+    vec![
+        0xe8, 0xe0, 0x07, 0x37, 0x8a, 0x81, 0xe8, 0xe7, 0xe8, 0xe8, 0xe8, 0xe7, 0xe8, 0xe8, 0xe8,
+        0xfe,
+    ]
+}
+
 /// A sketch whose placement the decoder resolves keeps its frame: the
 /// origin, the u axis as x, the normal as z, and z × x as y (§6.1).
 #[test]
@@ -1399,6 +1516,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
                 normal: Vector3::new(1.0, 0.0, 0.0),
                 u_axis: Vector3::new(0.0, 1.0, 0.0),
             }),
+            geometry_unread: true,
         })),
         parents: Vec::new(),
     }];

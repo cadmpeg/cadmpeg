@@ -71,7 +71,7 @@ pub(crate) enum Curve {
 /// does not read holds the kind the class establishes and no operand.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Operation {
-    /// The feature owns this sketch. The sketch's entities are stored and not read.
+    /// The feature owns this sketch.
     Sketch(Box<SketchRecord>),
     /// A sketch record the decoder admits no sketch for.
     UnreadSketch,
