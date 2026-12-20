@@ -984,7 +984,67 @@
             }
           },
           "name": "D1",
-          "native_options": {},
+          "native_options": {
+            "alibre:dimension-placements": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "list",
+                  "value": [
+                    {
+                      "kind": "frame",
+                      "value": {
+                        "origin": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "x_axis": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 1.0
+                        },
+                        "y_axis": {
+                          "x": -1.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "z_axis": {
+                          "x": 0.0,
+                          "y": -1.0,
+                          "z": 0.0
+                        }
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 0.0,
+                        "y": 10.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 10.0,
+                        "y": 10.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 5.0,
+                        "y": 20.0,
+                        "z": 0.0
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
           "owner": {
             "kind": "feature",
             "value": "alibre:m0@step:feature#193"
@@ -1033,7 +1093,67 @@
             }
           },
           "name": "D1",
-          "native_options": {},
+          "native_options": {
+            "alibre:dimension-placements": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "list",
+                  "value": [
+                    {
+                      "kind": "frame",
+                      "value": {
+                        "origin": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "x_axis": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 1.0
+                        },
+                        "y_axis": {
+                          "x": -1.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "z_axis": {
+                          "x": 0.0,
+                          "y": -1.0,
+                          "z": 0.0
+                        }
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 0.0,
+                        "y": 10.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 15.0,
+                        "y": 10.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 7.5,
+                        "y": 20.0,
+                        "z": 0.0
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
           "owner": {
             "kind": "feature",
             "value": "alibre:m1@step:feature#159"
@@ -6037,7 +6157,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_box: state E1 holds a dimension annotation, which the history does not map",
+        "message": "component asm_box: state E1: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
         "severity": "warning"
       },
       {
@@ -6085,7 +6205,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_cylinder: state E1 holds a dimension annotation, which the history does not map",
+        "message": "component asm_cylinder: state E1: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
         "severity": "warning"
       },
       {
@@ -7114,7 +7234,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "a405c7974b692bdaa18f2bd502e331b7940079d89f799e466308b9ff2820cbbc",
+    "content_digest": "c9211c888099a18f34b24122b46b8f2f15965c46673ed6189fc0ac0e74a9f022",
     "decode_digest": "30c1986989047bfb06a16990a47ebcc6add85ae072d668e9955567e65c7be860",
     "file_digests": {},
     "retained_records": {},
