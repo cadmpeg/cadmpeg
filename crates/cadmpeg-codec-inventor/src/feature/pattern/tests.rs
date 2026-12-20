@@ -586,7 +586,7 @@ fn project_fixture_with_spacings(
             let mut changed = native.clone();
             let mut payload = (**record).clone();
             let Operand::Line { state: value, .. } = &mut payload else {
-                unreachable!();
+                panic!("unexpected branch");
             };
             *value = state;
             changed[position] = Located::new(
@@ -1400,7 +1400,7 @@ fn pattern_header_shape_and_extensions_gate_projection_and_validation() {
                     payload.property_slots.pop();
                 }
                 "extension" => payload.extension_values.push(0),
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
             let source = Located::new(payload, original.identity.type_id.clone(), segment(), 20);
             assert!(project_fixture(&source, |_, _, _| {}).is_none(), "{field}");

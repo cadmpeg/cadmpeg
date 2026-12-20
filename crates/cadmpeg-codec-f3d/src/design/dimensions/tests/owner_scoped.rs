@@ -267,7 +267,7 @@ fn owner_scoped_radial_dimensions_preserve_repeated_measurements() {
     .with_construction(entity.construction)
     .with_native_ref(entity.native_ref.clone());
     let SketchGeometry::Curve(PlanarCurve::Circle { radius, .. }) = &mut duplicate.geometry else {
-        unreachable!("test entity is circular")
+        panic!("test entity is circular")
     };
     *radius = cadmpeg_ir::scalar::PositiveLength::try_from(
         cadmpeg_ir::scalar::Length::new(radius.get() + RADIUS_PERTURBATION).unwrap(),

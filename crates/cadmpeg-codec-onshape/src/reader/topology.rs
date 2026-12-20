@@ -6,6 +6,7 @@ use std::rc::Rc;
 use cadmpeg_core::json;
 use serde_json::Value;
 
+mod evaluations;
 mod next;
 
 const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;

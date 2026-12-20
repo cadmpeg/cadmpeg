@@ -910,7 +910,7 @@ fn unsupported_operands_keep_the_family_and_pin_loss() {
             let FeatureOperation::Unresolved { native_options, .. } =
                 &ir.design.features[0].definition.operation
             else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             assert!(
                 matches!(native_options.get(&cadmpeg_ir::codec_name!("inventor:paired_bend")),

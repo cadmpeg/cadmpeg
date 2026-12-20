@@ -1575,12 +1575,31 @@ impl StreamUnits {
         delta: TableDelta<'_>,
         source: Source<'_, '_>,
     ) -> Result<Decoded, CodecError> {
+        let max_workers = (cadmpeg_core::parallelism() / 2).max(1);
+        self.decode_delta_with_workers(ctx, records, delta, source, max_workers)
+    }
+
+    /// Like [`Self::decode_delta`], capping nested unit fan-out to
+    /// `max_workers` and the worker pool's currently available helpers.
+    ///
+    /// # Errors
+    ///
+    /// The error of the decode of a unit, a refusal, or a graph whose rows
+    /// do not keep the order of their decode.
+    pub fn decode_delta_with_workers(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        records: &[impl AsRef<Record> + Sync],
+        delta: TableDelta<'_>,
+        source: Source<'_, '_>,
+        max_workers: usize,
+    ) -> Result<Decoded, CodecError> {
         let last = self.graph.take();
         let decoded = match last {
-            Some(last) => self.decode_from(ctx, records, delta, Some(last), source),
+            Some(last) => self.decode_from(ctx, records, delta, Some(last), source, max_workers),
             None => {
                 *self = Self::default();
-                self.decode_from(ctx, records, TableDelta::Full, None, source)
+                self.decode_from(ctx, records, TableDelta::Full, None, source, max_workers)
             }
         };
         if decoded.is_err() || ctx.resource_refusal().is_some() {
@@ -1746,6 +1765,7 @@ impl StreamUnits {
         delta: TableDelta<'_>,
         last: Option<AsmBrep>,
         source: Source<'_, '_>,
+        max_workers: usize,
     ) -> Result<Decoded, CodecError> {
         let had_last = last.is_some();
         let mut last = last.unwrap_or_default();
@@ -2038,7 +2058,12 @@ impl StreamUnits {
                 )
             })
         };
-        let workers = (cadmpeg_core::parallelism() / 2).max(1);
+        let available = cadmpeg_core::parallelism::available_helpers();
+        let workers = match available.checked_add(1) {
+            Some(limit) => max_workers.min(limit),
+            None => max_workers,
+        }
+        .max(1);
         let mut pending = Vec::new();
         if workers > 1 && members.len() >= 2 && dirty_positions.len() >= 512 {
             // Bound the number of private subtype reach tables even when

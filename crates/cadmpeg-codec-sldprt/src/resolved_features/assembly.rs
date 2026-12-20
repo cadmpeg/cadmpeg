@@ -521,7 +521,7 @@ fn type_scalars_from_archive(
     let allowances = std::mem::take(&mut walk.sheet_allowances);
     if !walk.native_body_lists.is_empty() {
         losses.push(SldprtLossCode::FeatureBoundingBoxBodyListNative.note(format!(
-            "{} bounding-box body lists retain their component pointers, identifiers and trailing words in the native stream; their selection role is unresolved",
+            "{} bounding-box body lists retain their component pointers, body selectors, identifiers and trailing words in the native stream; their selection role is unresolved",
             walk.native_body_lists.len()
         )));
     }

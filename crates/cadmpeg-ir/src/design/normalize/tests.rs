@@ -1646,7 +1646,7 @@ fn innermost_value(ir: &CadIr, key: &str) -> Option<ScalarDimension> {
 struct DeepCodec;
 
 impl CodecBackend for DeepCodec {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
 
     fn detect_impl(&self, _: &DecodeContext<'_>, _: View<'_>) -> Result<Confidence, CodecError> {
         Ok(Confidence::No)

@@ -63,7 +63,7 @@ fn second_shell(nodes: &mut Nodes, kind: u16) {
             V([0.0, 0.0, 1.0]),
             V([1.0, 0.0, 0.0]),
         ]),
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     }
     nodes.push((kind, 21, surface));
 }

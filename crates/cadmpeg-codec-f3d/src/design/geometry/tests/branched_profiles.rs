@@ -633,7 +633,7 @@ fn node_order(entities: &[SketchEntity]) -> Vec<usize> {
                     center.get(),
                     Point2::new(center.get().u + radius.get(), 0.0),
                 ],
-                _ => unreachable!("fixture holds lines and arcs"),
+                _ => panic!("fixture holds lines and arcs"),
             };
             (entity, ends)
         })

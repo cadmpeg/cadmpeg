@@ -1890,4 +1890,6 @@ mod give_up_cause;
 
 mod metadata_recovery;
 
+mod retired_appearances;
+
 mod topology_appearance;

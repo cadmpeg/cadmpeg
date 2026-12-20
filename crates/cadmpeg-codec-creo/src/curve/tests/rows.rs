@@ -403,7 +403,7 @@ fn counted_two_chart_reads_a4_and_constant_replacements() {
 }
 
 #[test]
-fn counted_two_chart_prefers_angular_mode_with_an_angle_literal() {
+fn named_angular_samples_prefer_angular_mode_with_an_angle_literal() {
     let body = [0x11, 0x00, 0x14, 0x00, 0xe7, 0x0a];
     let mut payload = b"crv_array\0\xe0\x01crv_id\0\x09\xe0\x02crv_pnt_arr\0\xf9\x03\x04".to_vec();
     payload.extend_from_slice(&body);
@@ -1814,4 +1814,99 @@ fn complete_curve_row_linkage_accepts_extended_compact_links() {
     assert!(!complete_curve_row_linkage(&[
         0xf8, 0xea, 0x01, 0x00, 0x00, 0x15
     ]));
+}
+
+#[test]
+fn counted_two_chart_prefers_complete_angular_production_when_both_complete() {
+    let tail = [0x47, 0xae, 0x14, 0x7a, 0xe1, 0x48];
+    let mut first_row = vec![0x11, 0x4f];
+    first_row.extend_from_slice(&tail);
+    first_row.extend_from_slice(&[0x18, 0x18]);
+    let payload = two_chart_body_payload(2, &first_row);
+    let faces = BTreeSet::from([10, 11]);
+    let mut losses = Vec::new();
+    let (records, angular_ids) = crate::decode::with_service_context(|ctx| {
+        crate::curve::two_chart_pcurve_samples_with_modes(ctx, &payload, Some(&faces), &mut losses)
+    })
+    .expect("counted frame");
+    let [record] = records.as_slice() else {
+        panic!("one counted fc 02 frame");
+    };
+    assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
+    let expected = f64::from_be_bytes([
+        0x3f, tail[0], tail[1], tail[2], tail[3], tail[4], tail[5], 0x00,
+    ]);
+    assert_eq!(record.samples.len(), 2);
+    assert_eq!(record.samples[0][0], [std::f64::consts::PI, expected]);
+    assert_eq!(record.samples[0][1], [0.0, 0.0]);
+    assert_eq!(record.samples[1], [[0.0; 2]; 2]);
+}
+
+#[test]
+fn counted_two_chart_tags_angular_frame_with_identical_legacy_slots() {
+    let faces = BTreeSet::from([10, 11]);
+    for (first_row, expected) in [
+        (
+            &[0x11, 0x18, 0x18, 0x18][..],
+            [[std::f64::consts::PI, 0.0], [0.0, 0.0]],
+        ),
+        (
+            &[0x11, 0x00, 0x0f, 0x00, 0x18, 0x18][..],
+            [[std::f64::consts::PI, 1.0], [0.0, 0.0]],
+        ),
+        (
+            &[0x11, 0xe7, 0x03][..],
+            [
+                [std::f64::consts::PI, std::f64::consts::PI],
+                [std::f64::consts::PI, std::f64::consts::PI],
+            ],
+        ),
+    ] {
+        let payload = two_chart_body_payload(2, first_row);
+        let mut losses = Vec::new();
+        let (records, angular_ids) = crate::decode::with_service_context(|ctx| {
+            crate::curve::two_chart_pcurve_samples_with_modes(
+                ctx,
+                &payload,
+                Some(&faces),
+                &mut losses,
+            )
+        })
+        .expect("counted frame");
+        let [record] = records.as_slice() else {
+            panic!("one counted fc 02 frame");
+        };
+        assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
+        assert_eq!(record.samples[0], expected);
+        assert_eq!(record.samples[1], [[0.0; 2]; 2]);
+    }
+}
+
+#[test]
+fn angular_legacy_compatibility_requires_identical_slots() {
+    let faces = BTreeSet::from([10, 11]);
+    let decode = |first_row: &[u8]| {
+        let payload = two_chart_body_payload(2, first_row);
+        let mut losses = Vec::new();
+        let (records, angular_ids, legacy_compatible_ids) =
+            crate::decode::with_service_context(|ctx| {
+                crate::curve::two_chart_pcurve_samples_with_modes_and_legacy(
+                    ctx,
+                    &payload,
+                    Some(&faces),
+                    &mut losses,
+                )
+            })
+            .expect("counted frame");
+        let [record] = records.as_slice() else {
+            panic!("one counted fc 02 frame");
+        };
+        assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
+        legacy_compatible_ids
+    };
+    assert_eq!(decode(&[0x11, 0x18, 0x18, 0x18]).len(), 1);
+    let mut differing = vec![0x11, 0x4f];
+    differing.extend_from_slice(&[0x47, 0xae, 0x14, 0x7a, 0xe1, 0x48]);
+    differing.extend_from_slice(&[0x18, 0x18]);
+    assert!(decode(&differing).is_empty());
 }

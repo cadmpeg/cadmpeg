@@ -24,7 +24,7 @@ impl SourceImage<'_> {
         }
         match self {
             Self::Owned(bytes) => bytes,
-            Self::Borrowed(_) => unreachable!("borrowed image converted to owned storage"),
+            Self::Borrowed(_) => panic!("borrowed image converted to owned storage"),
         }
     }
 }

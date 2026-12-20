@@ -49,19 +49,19 @@ fn sketch_text_keeps_rectangle_and_projects_content_and_anchor() {
         .unwrap();
     assert_eq!(entity.construction, Some(true));
     let EntityDefinition::Defined { form, .. } = &entity.definition else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let EntityForm::Text(text) = form.as_ref() else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert_eq!(text.text.content.as_str(), "SIZE");
     assert_eq!(text.text.font.as_ref().unwrap().as_str(), "Arial");
     let Some(Dimension::Literal(height)) = &text.text.height else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!((height.get() - 4.0).abs() < 1e-12);
     let Some(Dimension::Literal(angle)) = &text.text.angle else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
     let anchor = entities
@@ -74,7 +74,7 @@ fn sketch_text_keeps_rectangle_and_projects_content_and_anchor() {
         })
         .unwrap();
     let EntityDefinition::Free(PlanarCurve::Point(point)) = &anchor.definition else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!((point.as_raw().u - 2.0).abs() < 1e-12);
     assert!((point.as_raw().v - 3.0).abs() < 1e-12);

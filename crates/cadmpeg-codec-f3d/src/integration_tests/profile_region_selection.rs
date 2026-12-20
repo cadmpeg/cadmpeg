@@ -882,7 +882,7 @@ fn disjoint_loops_select_only_witnessed_loop_independent_of_curve_order() {
                             cadmpeg_core::convert::truncate_f64_to_i64(end.get().v.round())
                                 .unwrap(),
                         ),
-                        _ => unreachable!(),
+                        _ => panic!("unexpected branch"),
                     }
                 })
                 .collect::<Vec<_>>(),

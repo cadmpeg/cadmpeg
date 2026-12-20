@@ -77,7 +77,7 @@ fn periodic_nurbs_parameters_preserve_phase_and_wrap_for_evaluation() {
         .unwrap()
         .geometry
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     {
         let replacement = false;
