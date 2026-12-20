@@ -1805,6 +1805,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     let hole_flag = hole_flag_without_input_word(reader, class, count)?;
     let mut word = reader.pu16(reader.p)?;
     let short_head = count != 0
+        && hole_flag.is_none()
         && reader.eq(reader.p, &[1, 0, 0, 0])
         && reader.zeros(reader.p + 4, 4)
         && tailat(reader, reader.p + 8 + fixed(class))?.is_some();
