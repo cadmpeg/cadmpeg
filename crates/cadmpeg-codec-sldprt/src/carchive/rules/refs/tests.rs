@@ -317,3 +317,19 @@ fn a_handle_block_can_write_three_words_in_place_of_its_minus_12345_run() {
     }
     assert!(handle_block_end(&handle_block([0x44, 2, 0], 13)).is_err());
 }
+
+#[test]
+fn only_the_ten_zero_form_takes_three_words_in_place_of_its_minus_12345_run() {
+    // The form that opens with zero bytes, u32 `1`, u32 `0`, an identifier and twelve zero bytes.
+    let mut bytes = vec![0; 4];
+    for word in [1_u32, 0, 0x65] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([0; 12]);
+    for word in [0x44_u32, 2, 0, 0, 14000] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([0; 12]);
+    bytes.extend([0xff; 4]);
+    assert!(handle_block_end(&bytes).is_err());
+}
