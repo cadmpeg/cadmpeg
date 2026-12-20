@@ -3400,13 +3400,16 @@ In an ND layout, faces whose surface rows have a null owner are outside material
 body boundaries. The remaining surface-row owners give the body grouping when
 the selected count does not equal the admitted component count or a component
 has no admitted face or solved edge. A component is owned by a body when each
-of its remaining faces has one visible row and every such row names that body.
-A component is unowned when none of its faces has a visible row; it is not a
-body, and its references remain native. Owned components that name one body
-form that body.
-The grouping requires at least one owning body, no more owning bodies than the
-selected count, and an admitted face or solved edge in each body. A component
-that is neither owned nor unowned leaves body ownership unresolved.
+of its admitted faces that is not an active-datum surface has one visible row
+and every such row names that body; active-datum faces have no visible row and
+do not constrain the owner. A component whose admitted faces name only quilt or
+null owners remains native and its admitted face identifiers are reported as
+unowned. A component is unowned when none of its faces has a visible row; it is
+not a body, and its references remain native. A component that mixes body-owned
+and non-body-owned visible rows, or whose admitted face misses a visible row,
+leaves body ownership unresolved. Owned components that name one body form that
+body. The grouping requires at least one owning body, no more owning bodies
+than the selected count, and an admitted face or solved edge in each body.
 
 ND layouts share `var_arr`, `segtab`, `order_table`, `ent_tab`, and `vert_tab`, joined by `ext_id`.
 

@@ -1833,8 +1833,9 @@ fn counted_two_chart_prefers_complete_angular_production_when_both_complete() {
         panic!("one counted fc 02 frame");
     };
     assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
-    let expected =
-        f64::from_be_bytes([0x3f, tail[0], tail[1], tail[2], tail[3], tail[4], tail[5], 0x00]);
+    let expected = f64::from_be_bytes([
+        0x3f, tail[0], tail[1], tail[2], tail[3], tail[4], tail[5], 0x00,
+    ]);
     assert_eq!(record.samples.len(), 2);
     assert_eq!(record.samples[0][0], [std::f64::consts::PI, expected]);
     assert_eq!(record.samples[0][1], [0.0, 0.0]);
