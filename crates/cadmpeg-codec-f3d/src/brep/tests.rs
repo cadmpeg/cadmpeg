@@ -262,7 +262,7 @@ fn body_key_retention_keeps_only_the_selected_connected_graph() {
         ..Brep::default()
     };
 
-    with_context(|ctx| brep.retain_body_keys(ctx, &HashSet::from([20])))
+    with_context(|ctx| brep.retain_body_keys(ctx, &HashSet::from([20]), false))
         .expect("retain body graph");
 
     assert_eq!(brep.asm.bodies.len(), 1);
@@ -386,9 +386,10 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
             },
         ],
         sketch_region_bodies_omitted: 0,
+        ordinal_blobs: std::collections::BTreeSet::new(),
     };
 
-    with_context(|ctx| brep.retain_body_keys(ctx, &HashSet::from([10])))
+    with_context(|ctx| brep.retain_body_keys(ctx, &HashSet::from([10]), false))
         .expect("retain body graph");
 
     assert_eq!(brep.sketch_curve_links.len(), 1);
@@ -440,7 +441,7 @@ fn body_key_retention_preserves_selectorless_neutral_roots() {
         ..Brep::default()
     };
 
-    with_context(|ctx| brep.retain_body_keys(ctx, &HashSet::from([10])))
+    with_context(|ctx| brep.retain_body_keys(ctx, &HashSet::from([10]), false))
         .expect("retain body graph");
 
     assert_eq!(brep.asm.bodies.len(), 2);
@@ -504,7 +505,7 @@ fn design_body_selectors_prefer_exact_keys_then_fall_back_to_ordinals() {
     };
 
     assert_eq!(
-        brep.body_selectors_for(&HashSet::from([0])).unwrap(),
+        brep.body_selectors_for(&HashSet::from([0]), false).unwrap(),
         HashMap::from([(
             BodyId::mint("f3d:brep:entity#1").expect("identity grammar"),
             0
@@ -513,12 +514,125 @@ fn design_body_selectors_prefer_exact_keys_then_fall_back_to_ordinals() {
 
     brep.asm.body_native_keys = vec![native_key(0, 436)];
     assert_eq!(
-        brep.body_selectors_for(&HashSet::from([0])).unwrap(),
+        brep.body_selectors_for(&HashSet::from([0]), false).unwrap(),
         HashMap::from([(
             BodyId::mint("f3d:brep:entity#0").expect("identity grammar"),
             0
         )])
     );
+}
+
+fn keyed(ordinal: u32, key: u64) -> BodyNativeKey {
+    BodyNativeKey {
+        source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+            crate::ids::ID_FORMAT,
+        ),
+        body: BodyId::mint(format!("f3d:brep:entity#{ordinal}")).expect("identity grammar"),
+        record_index: ordinal,
+        body_ordinal: ordinal,
+        source_brep: Some("BREP.source.smb".into()),
+        asm_body_key: Some(key),
+    }
+}
+
+#[test]
+fn a_body_map_reads_ordinals_only_when_keys_name_a_body_twice_and_ordinals_name_each_once() {
+    let keys = [keyed(0, 1), keyed(1, 5), keyed(2, 9)];
+    let reads = |keys: &[BodyNativeKey], selectors: &[u64]| {
+        super::body_map_reads_ordinals(
+            keys,
+            &selectors.iter().copied().collect(),
+            &selectors.iter().copied().collect(),
+        )
+    };
+    assert!(reads(&keys, &[0, 1, 2]));
+    assert!(!reads(&keys, &[0, 1, 7]));
+    assert!(!reads(&keys, &[0, 1]));
+    assert!(!reads(&keys, &[0, 2]));
+    assert!(!reads(&[keyed(0, 1), keyed(1, 0), keyed(2, 2)], &[0, 1, 2]));
+    assert!(!reads(&[keyed(1, 2), keyed(2, 5), keyed(3, 9)], &[1, 2, 3]));
+}
+
+fn keyed_body(body: u32, ordinal: u32, key: u64) -> BodyNativeKey {
+    BodyNativeKey {
+        body: BodyId::mint(format!("f3d:brep:entity#{body}")).expect("identity grammar"),
+        ..keyed(ordinal, key)
+    }
+}
+
+#[test]
+fn a_body_map_keeps_the_key_reading_when_two_bodies_share_an_ordinal() {
+    let keys = [keyed(0, 1), keyed(1, 5), keyed_body(2, 1, 9)];
+    let selectors = [0, 1];
+    assert!(!super::body_map_reads_ordinals(
+        &keys,
+        &selectors.into_iter().collect(),
+        &selectors.into_iter().collect(),
+    ));
+}
+
+#[test]
+fn a_body_map_keeps_the_key_reading_when_a_selector_matches_two_keys() {
+    let keys = [keyed(0, 1), keyed(1, 1), keyed(2, 0)];
+    let selectors = [0, 1, 2];
+    assert!(!super::body_map_reads_ordinals(
+        &keys,
+        &selectors.into_iter().collect(),
+        &selectors.into_iter().collect(),
+    ));
+}
+
+#[test]
+fn a_body_map_keeps_the_key_reading_when_only_a_history_only_selector_names_a_body_twice() {
+    let keys = [keyed(0, 1), keyed(1, 5), keyed(2, 9)];
+    assert!(!super::body_map_reads_ordinals(
+        &keys,
+        &[1, 2].into_iter().collect(),
+        &[0, 1, 2].into_iter().collect(),
+    ));
+    assert!(super::body_map_reads_ordinals(
+        &keys,
+        &[0, 1].into_iter().collect(),
+        &[0, 1, 2].into_iter().collect(),
+    ));
+}
+
+#[test]
+fn a_body_map_of_partly_keyed_bodies_reads_ordinals_when_its_keys_name_a_body_twice() {
+    let unkeyed = |ordinal| BodyNativeKey {
+        asm_body_key: None,
+        ..keyed(ordinal, 0)
+    };
+    let keys = [keyed(0, 1), unkeyed(1), unkeyed(2)];
+    let selectors = [0, 1, 2];
+    assert!(super::body_map_reads_ordinals(
+        &keys,
+        &selectors.into_iter().collect(),
+        &selectors.into_iter().collect(),
+    ));
+}
+
+#[test]
+fn an_ordinal_selector_that_matches_two_bodies_is_refused() {
+    let keys = [keyed(0, 1), keyed(1, 5), keyed_body(2, 1, 9)];
+    let error = super::resolve_map_selector(keys.iter(), 1, true).unwrap_err();
+    assert!(
+        error.to_string().contains("matches multiple body ordinals"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_ordinal_body_map_resolves_each_selector_by_ordinal_alone() {
+    let keys = [keyed(0, 1), keyed(1, 5), keyed(2, 9)];
+    let resolve = |selector, ordinals| {
+        super::resolve_map_selector(keys.iter(), selector, ordinals)
+            .expect("selector resolves")
+            .map(BodyId::as_str)
+    };
+    assert_eq!(resolve(1, true), Some("f3d:brep:entity#1"));
+    assert_eq!(resolve(1, false), Some("f3d:brep:entity#0"));
+    assert_eq!(resolve(5, true), None);
 }
 
 #[test]
@@ -545,7 +659,7 @@ fn design_body_selectors_report_the_smallest_colliding_pair() {
     };
     for _ in 0..8 {
         let selectors: HashSet<u64> = (0..8).chain(1000..1008).collect();
-        let error = brep.body_selectors_for(&selectors).unwrap_err();
+        let error = brep.body_selectors_for(&selectors, false).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -744,7 +858,7 @@ fn sketch_regions_leave_a_keyless_blob_and_selectors_count_the_remaining_bodies(
     assert_eq!(ordinals, [(2, 0), (4, 1)]);
     assert_eq!(brep.asm.bodies.len(), 2);
     assert_eq!(brep.asm.faces.len(), 2);
-    let selected = brep.body_selectors_for(&HashSet::from([0])).unwrap();
+    let selected = brep.body_selectors_for(&HashSet::from([0]), false).unwrap();
     assert_eq!(
         selected.keys().map(BodyId::as_str).collect::<Vec<_>>(),
         ["f3d:brep:entity#2001"]

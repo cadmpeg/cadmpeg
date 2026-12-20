@@ -453,7 +453,7 @@ mod tests {
     struct ScriptedCodec(fn(DecodeDepth) -> Decoded);
 
     impl CodecBackend for ScriptedCodec {
-        const FORMAT: FormatId = FormatId::new("test");
+        const FORMAT: FormatId = cadmpeg_ir::format_id!("test");
 
         fn detect_impl(
             &self,

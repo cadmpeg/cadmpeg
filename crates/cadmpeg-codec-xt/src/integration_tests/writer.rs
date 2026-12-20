@@ -618,7 +618,7 @@ fn an_offset_of_a_reversed_nurbs_reads_back_with_its_distance_and_face_sense() {
             panic!("one offset construction reads back");
         };
         let ProceduralSurfaceDefinition::Offset(offset) = procedural.definition() else {
-            unreachable!("the filter keeps offsets");
+            panic!("the filter keeps offsets");
         };
         assert!(
             (offset.distance().get() - 2.0).abs() <= POSITION_TOLERANCE,

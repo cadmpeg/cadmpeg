@@ -79,7 +79,7 @@ fn complete_authored_inputs_cover_nested_sketch_geometry_and_constraints() {
             "authored_nested_circle" => [0, 0, 1, 0, 0],
             "authored_nested_ellipse" => [0, 0, 0, 1, 0],
             "authored_nested_nurbs" => [4, 0, 0, 0, 2],
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         };
         assert_eq!(kinds, expected, "{name}: exact authored primitive roster");
         assert_eq!(
@@ -193,7 +193,7 @@ fn complete_authored_inputs_cover_presentation_metadata_and_pmi() {
                 assert_eq!(native.pmi_dimensions[0].display_text(), Some("25.000 mm"));
                 assert_eq!(ir.design.parameters.len(), 1);
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     }
 }

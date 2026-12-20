@@ -392,6 +392,26 @@ fn feature_mirror_seeds_plane_refusals_and_replay() {
         } else {
             assert_eq!(op["kind"], "unresolved", "{mode}");
         }
+        if mode == "later" {
+            let codes: Vec<_> = result
+                .report()
+                .losses
+                .iter()
+                .map(|loss| loss.code.to_string())
+                .collect();
+            assert!(
+                codes
+                    .iter()
+                    .any(|code| code == "onshape/history.design-operation-unresolved"),
+                "{codes:?}"
+            );
+            assert!(
+                !codes
+                    .iter()
+                    .any(|code| code == "onshape/mirror.form-unsupported"),
+                "{codes:?}"
+            );
+        }
         review::validate(result);
     }
 }

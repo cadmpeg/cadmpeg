@@ -1,4 +1,5 @@
 use super::*;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 
 const TOLERANCE: f64 = 1.0e-12;
 
@@ -274,6 +275,8 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
         feature: edge_record.to_string(),
         source: Some(33),
         bend: Some(bend_record.to_string()),
+        bends: vec![bend_record.to_string()],
+        children_disagree: false,
         form: Some(Form {
             position: Some(Position::MaterialInside),
             datum: Some(Datum::OuterSharp),
@@ -283,6 +286,13 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
             edge: [0.005, 0.0, 0.0],
         }),
     }];
+    assert_eq!(
+        bend_lengths(&flanges, &timeline, &entries),
+        vec![entries
+            .owned(&timeline.features[bend].id, "D7")
+            .unwrap()
+            .clone()]
+    );
     let rules = [rule];
     let solid = cube_with_bend(2.0, 3.5);
     let brep = Brep {
@@ -304,15 +314,41 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
         entities: &entities,
         stated: &read,
     };
+    let key = cadmpeg_ir::codec_name!("sldprt:retained_setting");
+    let value = NativeOption::Text(Dimension::Literal(NonBlankString::new("stored").unwrap()));
+    let FeatureOperation::Native {
+        native_options,
+        source_settings,
+        ..
+    } = &mut timeline.features[edge].definition.operation
+    else {
+        panic!("native flange")
+    };
+    native_options.insert(key.clone(), value.clone());
+    source_settings.insert(key.clone(), value.clone());
     let typed = project(&mut timeline.features, &brep, &inputs);
     assert!(typed.unprojected.is_empty(), "{:?}", typed.unprojected);
 
+    assert_eq!(typed.notes.len(), 1);
+    assert_eq!(
+        typed.notes[0].code,
+        SldprtLossCode::DesignSheetFlangeReliefUnread.kind()
+    );
+    assert_eq!(
+        timeline.features[edge].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
     let FeatureOperation::SheetMetal(sheet) = &timeline.features[edge].definition.operation else {
         panic!("sheet metal")
     };
+    assert_eq!(sheet.native_options.get(&key), Some(&value));
+    assert_eq!(sheet.source_settings.get(&key), Some(&value));
     let SheetMetalKind::Flange(flange) = &sheet.kind else {
         panic!("flange")
     };
+    assert!(flange.bend.relief.is_none());
+    assert_eq!(flange.position, Some(BendPosition::MaterialInside));
+    assert_eq!(flange.height_datum, Some(HeightDatum::OuterSharp));
     let Picks::Named(picks) = &flange.edges.picks else {
         panic!("named edge")
     };
@@ -338,4 +374,178 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
     let on_ring =
         (0..ring.len()).any(|index| ring[index] == start && ring[(index + 1) % ring.len()] == end);
     assert!(on_ring, "{start:?} {end:?} is no edge of {ring:?}");
+}
+
+#[test]
+fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
+    use crate::records::{FeatureInputLane, FeatureInputName, ObjectId};
+
+    let keywords = br#"<Keywords Name="Bracket">
+        <Feature Name="Edge" Type="Edge-Flange" id="33"/>
+        <Feature Name="Bend A" Type="OneBend" id="34">
+            <Dimension Name="D7">12.5</Dimension>
+        </Feature>
+        <Feature Name="Bend B" Type="OneBend" id="35">
+            <Dimension Name="D7">8</Dimension>
+        </Feature>
+        <Feature Name="Stop" Type="Cut" id="36"/>
+        <Feature Name="Later" Type="OneBend" id="37">
+            <Dimension Name="D7">4</Dimension>
+        </Feature>
+    </Keywords>"#;
+    let ir = super::super::tests::part_with_history(
+        keywords,
+        &[
+            ("moEdgeFlange_c", "Edge", 33),
+            ("moOneBend_c", "Bend A", 34),
+            ("moOneBend_c", "Bend B", 35),
+            ("moCut_c", "Stop", 36),
+            ("moOneBend_c", "Later", 37),
+        ],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
+    let entries = Entries::new(
+        &native.feature_histories,
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    let d7 = |name: &str| {
+        let feature = timeline
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("missing {name}"));
+        entries
+            .owned(&feature.id, "D7")
+            .unwrap_or_else(|| panic!("{name} has no D7"))
+            .clone()
+    };
+    let name = |source: u32, offset: u64| FeatureInputName {
+        id: format!("name:{source}"),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset,
+        object_id: ObjectId::from_value(source),
+        value: format!("object-{source}"),
+    };
+    let lane = |names: Vec<FeatureInputName>| FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: vec![0_u8; 2_000].into(),
+        classes: Vec::new(),
+        names,
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    let stop = 1_000_u64;
+    // Bend B is named before Bend A, against history order. Two children leave
+    // `bend` empty, so the lengths have to come from `bends`.
+    let two = crate::resolved_features::edge_flanges::read(
+        &native.feature_histories,
+        &[lane(vec![
+            name(33, 0),
+            name(35, 100),
+            name(34, 200),
+            name(36, stop),
+        ])],
+    );
+    assert!(two[0].bend.is_none());
+    assert_eq!(two[0].bends.len(), 2);
+    assert_eq!(
+        bend_lengths(&two, &timeline, &entries),
+        vec![d7("Bend B"), d7("Bend A")]
+    );
+    let first_only = crate::resolved_features::edge_flanges::read(
+        &native.feature_histories,
+        &[lane(vec![
+            name(33, 0),
+            name(34, 100),
+            name(36, stop),
+            name(37, stop + 50),
+        ])],
+    );
+    assert_eq!(
+        bend_lengths(&first_only, &timeline, &entries),
+        vec![d7("Bend A")]
+    );
+
+    let flanges = crate::resolved_features::edge_flanges::read(
+        &native.feature_histories,
+        &[
+            lane(vec![
+                name(33, 0),
+                name(34, 100),
+                name(35, 200),
+                name(36, stop),
+            ]),
+            lane(vec![name(33, 0), name(36, stop)]),
+        ],
+    );
+    let edge = timeline
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Edge"))
+        .expect("the edge flange");
+    let noted = child_list_note(&flanges, &timeline.features).expect("a child-list note");
+    assert_eq!(noted.code, SldprtLossCode::DesignOperandUnread.kind());
+    assert!(noted.message.contains(edge.id.as_str()));
+    assert!(flanges[0].children_disagree);
+    assert!(flanges[0].bends.is_empty());
+
+    // One lane names Bend A only. The other also names Bend B. The shared
+    // child keeps its D7. Zero payloads leave the bend block unread.
+    let one_and_two = crate::resolved_features::edge_flanges::read(
+        &native.feature_histories,
+        &[
+            lane(vec![name(33, 0), name(34, 100), name(36, stop)]),
+            lane(vec![
+                name(33, 0),
+                name(35, 80),
+                name(34, 100),
+                name(36, stop),
+            ]),
+        ],
+    );
+    assert!(one_and_two[0].bend.is_none());
+    assert!(one_and_two[0].children_disagree);
+    assert_eq!(
+        bend_lengths(&one_and_two, &timeline, &entries),
+        vec![d7("Bend A")]
+    );
+}
+
+#[test]
+fn localized_bookkeeping_kinds_leave_the_sheet_unchanged() {
+    for (kind, unchanged) in [
+        ("sldprt:Blech", true),
+        ("sldprt:Abwicklung", true),
+        ("sldprt:Skizzen-Transformation", true),
+        ("sldprt:Zuschnittslistenelement", true),
+        ("sldprt:Kante-Lasche", false),
+        ("sldprt:Blechkantenrand", false),
+        ("sldprt:Ecke brechen", false),
+    ] {
+        let feature: Feature = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "id": "sldprt:model:feature#900:7",
+            "definition": {"operation": {"kind": "native", "value": {
+                "kind": kind, "native_options": {}, "source_settings": {}
+            }}}
+        }))
+        .unwrap();
+        assert_eq!(leaves_sheet(&feature), unchanged, "{kind}");
+    }
 }

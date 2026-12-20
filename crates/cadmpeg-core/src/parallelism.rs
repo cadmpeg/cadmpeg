@@ -38,6 +38,41 @@ pub fn join_pool<F: Fn() + Sync, R>(helpers: usize, task: &F, caller: impl FnOnc
     WorkerPool::global().join(helpers, task, caller)
 }
 
+/// Returns the number of idle helper permits currently available in the
+/// process's worker pool.
+#[must_use]
+pub fn available_helpers() -> usize {
+    WorkerPool::global().free_workers()
+}
+
+type IdleCleanups = Mutex<Vec<fn()>>;
+
+static WORKER_IDLE_CLEANUPS: OnceLock<IdleCleanups> = OnceLock::new();
+
+/// Registers a cleanup hook called on each worker thread when it becomes idle.
+/// Duplicate function pointers are registered once.
+pub fn register_worker_idle_cleanup(hook: fn()) {
+    let hooks = WORKER_IDLE_CLEANUPS.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = hooks.lock().unwrap_or_else(PoisonError::into_inner);
+    if !guard
+        .iter()
+        .any(|&existing| std::ptr::fn_addr_eq(existing, hook))
+    {
+        guard.push(hook);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn run_worker_idle_cleanups() {
+    let Some(hooks) = WORKER_IDLE_CLEANUPS.get() else {
+        return;
+    };
+    let hooks: Vec<fn()> = hooks.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    for hook in hooks {
+        hook();
+    }
+}
+
 /// Time the items of one [`Schedule::ordered`] call run on the calling thread
 /// before the rest start worker threads, so that a short call starts none.
 const SERIAL_SPAN: Duration = Duration::from_millis(5);
@@ -149,6 +184,7 @@ impl Schedule {
 
 /// The stack of a worker thread: that of a main thread, so that a worker
 /// runs what the calling thread runs.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WORKER_STACK_BYTES: usize = 8 << 20;
 
 /// Bounds on the results [`stream`] holds before its consumer takes them.

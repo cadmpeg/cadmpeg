@@ -52,7 +52,7 @@ fn procedural_surface_stores_hold_their_admitted_construction_records() {
     assert_eq!(*factor, FiniteReal::new(1.25).unwrap());
     assert_eq!(admitted.taper().to_raw(), taper);
     let TaperSurfaceKind::Ruled { draft, .. } = &taper else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     // The tail refusal precedes the parameter refusal, as before.
     assert_eq!(
@@ -143,7 +143,7 @@ fn procedural_curve_stores_hold_their_admitted_construction_records() {
         parameter_range, ..
     } = &range
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     for (side, scale) in [
         (

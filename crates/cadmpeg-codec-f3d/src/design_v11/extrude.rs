@@ -631,23 +631,22 @@ fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
     }
 }
 
-/// The symmetric reading named by the measurement word, or by the same
-/// legacy reading that [`F3dLossCode::FeatureExtrudeSymmetricDistanceAssumed`]
-/// charges when the word is absent.
-fn symmetric_measure(prologue: DesignExtrudePrologue, source: &Source<'_>) -> SymmetricMeasure {
-    let each_side = match prologue.distance_tail() {
-        Some(tail) => tail.measurement == DesignExtrudeMeasurement::EachSide,
-        None => {
-            let indexed = !source.held("AlongDistance").is_empty();
-            source.scope.assumes_symmetric_distance_each_side(indexed)
-                || prologue.side_extent_discriminators() == Some([1, 1])
-        }
-    };
-    if each_side {
-        SymmetricMeasure::PerSide
-    } else {
-        SymmetricMeasure::Total
+/// The symmetric reading named by the explicit measurement word, when the
+/// record states one.
+fn symmetric_measure(prologue: DesignExtrudePrologue) -> Option<SymmetricMeasure> {
+    match prologue.distance_tail()?.measurement {
+        DesignExtrudeMeasurement::EachSide => Some(SymmetricMeasure::PerSide),
+        DesignExtrudeMeasurement::WholeTravel => Some(SymmetricMeasure::Total),
+        DesignExtrudeMeasurement::Sided => None,
     }
+}
+
+/// The loss note emitted when a symmetric Extrude has a distance but no stated
+/// measurement convention.
+fn unstated_measure_message(feature: &cadmpeg_ir::design::ids::FeatureId) -> String {
+    format!(
+        "Extrude {feature} leaves the symmetric span's measure unstated: the native record stores no symmetric measurement convention."
+    )
 }
 
 fn extent(
@@ -740,14 +739,20 @@ fn extent(
         }
         Some(Form::SymmetricDistance) => {
             let amount = measures.along.as_ref().and_then(|along| along.length(sign));
+            let measure = symmetric_measure(prologue);
             if amount.is_none() {
                 source.unstated("the distance of the extent");
+            } else if measure.is_none() {
+                losses.push(
+                    F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated
+                        .note(unstated_measure_message(source.feature)),
+                );
             }
             return Extent {
                 reversed: distance_reversed,
                 span: Some(Span::Symmetric {
                     amount,
-                    measure: Some(symmetric_measure(prologue, source)),
+                    measure,
                     limit: None,
                 }),
                 sides: Sides::Symmetric,
@@ -1027,20 +1032,6 @@ fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mu
                 "Extrude {feature} assumes the second-side control preserves the face termination (DR-329)."
             )));
         }
-        Some(Form::SymmetricDistance)
-            if prologue.distance_tail().is_none()
-                && prologue.side_extent_discriminators() != Some([1, 1]) =>
-        {
-            let parameter = !source.held("AlongDistance").is_empty();
-            let reading = if source.scope.assumes_symmetric_distance_each_side(parameter) {
-                "each side"
-            } else {
-                "the whole travel"
-            };
-            losses.push(F3dLossCode::FeatureExtrudeSymmetricDistanceAssumed.note(format!(
-                "Extrude {feature} assumes the symmetric distance applies to {reading} (DR-78)."
-            )));
-        }
         _ => {}
     }
     if let Some(word) = prologue.opaque_distance_word() {
@@ -1187,6 +1178,130 @@ fn draft(
         }
     }
     None
+}
+
+/// Resolves unstated symmetric `Extrude` span measures from stored input and
+/// after evaluations, marking derived measures and clearing their unstated
+/// loss notes.
+pub(super) fn resolve_symmetric_measures(
+    ir: &mut cadmpeg_ir::CadIr,
+    records: &super::records::Records,
+    projected_scope: Option<&cadmpeg_ir::ids::ProductDefinitionId>,
+    marks: &mut Vec<super::exactness::Mark>,
+    losses: &mut Vec<LossNote>,
+) {
+    use std::collections::{HashMap, HashSet};
+
+    use cadmpeg_core::decode::ResourceLimits;
+    use cadmpeg_ir::design::container::Container;
+    use cadmpeg_ir::design::edit::SymmetricStartPolicy;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::Span;
+    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::Exactness;
+
+    let limits = ResourceLimits::desktop();
+    let empty_start_features: std::collections::BTreeSet<_> = records
+        .design_parameter_scopes
+        .iter()
+        .filter(|scope| scope.input_states.iter().any(|state| state.empty))
+        .map(crate::record_ids::neutral_feature_id)
+        .collect();
+
+    let mut container_by_id: HashMap<&str, &Container, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(ir.design.containers.len(), FastBuildHasher::default());
+    for container in &ir.design.containers {
+        container_by_id
+            .entry(container.id().as_str())
+            .or_insert(container);
+    }
+
+    let mut feature_scope_map: HashMap<
+        &str,
+        &cadmpeg_ir::design::scope::DesignScope,
+        FastBuildHasher,
+    > = HashMap::default();
+    for scope in &ir.design.scopes {
+        for container_id in &scope.roots {
+            if let Some(Container::Ordered { members, .. }) =
+                container_by_id.get(container_id.as_str()).copied()
+            {
+                for member in members {
+                    if let Member::Feature(fid) = member {
+                        feature_scope_map.entry(fid.as_str()).or_insert(scope);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut candidates = Vec::new();
+    let mut requests = Vec::new();
+    for (feature_idx, feature) in ir.design.features.iter().enumerate() {
+        let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+            continue;
+        };
+        let Some(Span::Symmetric {
+            amount: Some(_),
+            measure: None,
+            limit: None,
+        }) = &extrude.span
+        else {
+            continue;
+        };
+        let feature_scope = feature_scope_map.get(feature.id.as_str()).copied();
+        let in_projected_root = match (projected_scope, feature_scope) {
+            (Some(root), Some(scope)) => &scope.definition == root,
+            _ => false,
+        };
+        let scope_cfg = feature_scope.and_then(|scope| scope.active_configuration.as_ref());
+        let start_policy = if in_projected_root && empty_start_features.contains(&feature.id) {
+            SymmetricStartPolicy::VerifiedEmptyStart
+        } else {
+            SymmetricStartPolicy::RequireStoredState
+        };
+        candidates.push((feature_idx, feature.id.clone()));
+        requests.push((&feature.id, scope_cfg, start_policy));
+    }
+
+    if requests.is_empty() {
+        return;
+    }
+
+    let resolved = ir.resolve_symmetric_extrude_measures_with_policy(&requests, &limits);
+    let mut updates = Vec::new();
+    for ((feature_idx, fid), measured) in candidates.into_iter().zip(resolved) {
+        if let Some(measured) = measured {
+            updates.push((feature_idx, fid, measured));
+        }
+    }
+
+    if updates.is_empty() {
+        return;
+    }
+
+    let unstated_code = F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated.kind();
+    let cleared: HashSet<String, FastBuildHasher> = updates
+        .iter()
+        .map(|(_, fid, _)| unstated_measure_message(fid))
+        .collect();
+    losses.retain(|loss| !(loss.code == unstated_code && cleared.contains(&loss.message)));
+
+    for (feature_idx, fid, measured) in updates {
+        if let Some(feature) = ir.design.features.get_mut(feature_idx) {
+            if let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation {
+                if let Some(Span::Symmetric { measure, .. }) = &mut extrude.span {
+                    *measure = Some(measured);
+                    marks.push(super::exactness::Mark {
+                        feature: fid,
+                        field: "value.span.measure".to_owned(),
+                        exactness: Exactness::Derived,
+                    });
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

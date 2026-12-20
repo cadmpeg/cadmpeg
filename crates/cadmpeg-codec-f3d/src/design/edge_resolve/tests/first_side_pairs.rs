@@ -83,6 +83,20 @@ fn three_reference_members_take_the_one_distinct_pair_assignment() {
 }
 
 #[test]
+fn three_reference_members_fall_back_to_changed_reference_edges_when_shared_is_empty() {
+    let mut operands = members();
+    operands[1].recipe_reference_contexts[2]
+        .shared_edge_slots
+        .clear();
+    assert_eq!(assign(&operands), Some(vec![10, 11, 12]));
+
+    operands[1].recipe_reference_contexts[2]
+        .changed_reference_edge_slots
+        .clear();
+    assert_eq!(assign(&operands), None);
+}
+
+#[test]
 fn two_assignments_leave_the_group_unassigned() {
     let operands = members();
     assert_eq!(assign(&operands[..2]), None);

@@ -323,6 +323,7 @@ mod physics;
 mod placed_trims;
 mod scene;
 mod seam_turns;
+mod solvers;
 mod sphere_caps;
 mod subsets;
 mod textures;

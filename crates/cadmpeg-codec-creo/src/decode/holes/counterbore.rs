@@ -562,7 +562,7 @@ pub(in crate::decode) fn counterbore_directed_placement(
         return Ok(None);
     };
     let boundary = |ids: &[u32], radius: f64| {
-        counterbore_source_boundary_circle(scan, ir, source_carriers, feature_id, ids, radius)
+        cylinder_plane_boundary_circles(scan, ir, source_carriers, feature_id, ids, radius)
     };
     let bore_radius = 0.5 * bore_diameter;
     let counterbore_radius = 0.5 * counterbore_diameter;
@@ -575,14 +575,16 @@ pub(in crate::decode) fn counterbore_directed_placement(
     let boundary_placement = match boundaries {
         (Some(counterbore), None, None, Some(bore))
         | (None, Some(bore), Some(counterbore), None) => {
-            counterbore_directed_span(counterbore, bore, counterbore_depth).map(
-                |(face, position, direction, extent)| CounterborePlacement {
+            counterbore_end_circles(&counterbore, &bore, counterbore_depth)
+                .and_then(|(counterbore, bore)| {
+                    counterbore_directed_span(counterbore, bore, counterbore_depth)
+                })
+                .map(|(face, position, direction, extent)| CounterborePlacement {
                     face: Some(face),
                     position,
                     direction,
                     extent,
-                },
-            )
+                })
         }
         _ => None,
     };
@@ -847,101 +849,186 @@ pub(in crate::decode) fn counterbore_directed_span(
     ))
 }
 
-fn counterbore_source_boundary_circle(
+/// A circular boundary of a source cylinder on an adjacent plane: the plane
+/// row id, the circle center, and the circle axis.
+pub(in crate::decode) type BoundaryCircle = (u32, Point3, [f64; 3]);
+
+/// Every circular boundary of the given radius that a patch of the source
+/// cylinder shares through a type-0 topology edge with a plane whose normal
+/// is the circle axis and which contains the circle center. All patches of
+/// the source must give the same circles, one per plane.
+pub(in crate::decode) fn cylinder_plane_boundary_circles(
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
     cylinder_ids: &[u32],
     radius: f64,
-) -> Result<Option<(u32, Point3, [f64; 3])>, CodecError> {
+) -> Result<Option<Vec<BoundaryCircle>>, CodecError> {
     let local_planes = placed_planes(scan)?;
     let unique_edges =
         crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id);
     Ok((|| {
-        let boundary_for = |cylinder_id| {
-            exactly_one(unique_edges.iter().copied().filter_map(|edge| {
-                (edge.feature_id == feature_id && edge.type_byte == 0).then_some(())?;
-                let cylinder = std::num::NonZeroU32::new(cylinder_id)?;
-                let other = match edge.faces {
-                    [Some(left), Some(right)] if left == cylinder => right.get(),
-                    [Some(left), Some(right)] if right == cylinder => left.get(),
-                    _ => return None,
-                };
-                let plane = crate::surface::unique_surface_row(&scan.surfaces.rows, other)?;
-                (plane.kind == crate::surface::SurfaceKind::Plane).then_some(())?;
-                let curve = exactly_one(ir.geometry.curves.iter().filter(|curve| {
-                    crate::identity::matches_numbered_identity(
-                        curve.id.as_str(),
-                        "creo:visibgeom:curve#",
-                        edge.id,
-                    )
-                }))?;
-                let Some(SolvedCurveGeometry::Circle(circle_curve)) =
-                    source_carriers.curve_geometry(curve).solved()
-                else {
-                    return None;
-                };
-                let center = circle_curve.center().get();
-                let candidate = circle_curve.radius().get();
-                ((candidate - radius).abs() <= EPS_COUNTERBORE_GEOMETRY).then_some(())?;
-                let axis = unit_length(*circle_curve.frame().axis());
-                let plane = reconciled_model_plane(&local_planes, ir, source_carriers, other)?;
-                let normal = normalize(plane.normal)?;
-                let alignment = axis
+        let boundaries_for = |cylinder_id| {
+            let mut circles: Vec<BoundaryCircle> = Vec::new();
+            for edge in unique_edges.iter().copied() {
+                let Some(circle) = (|| {
+                    (edge.feature_id == feature_id && edge.type_byte == 0).then_some(())?;
+                    let cylinder = std::num::NonZeroU32::new(cylinder_id)?;
+                    let other = match edge.faces {
+                        [Some(left), Some(right)] if left == cylinder => right.get(),
+                        [Some(left), Some(right)] if right == cylinder => left.get(),
+                        _ => return None,
+                    };
+                    let plane = crate::surface::unique_surface_row(&scan.surfaces.rows, other)?;
+                    (plane.kind == crate::surface::SurfaceKind::Plane).then_some(())?;
+                    let curve = exactly_one(ir.geometry.curves.iter().filter(|curve| {
+                        crate::identity::matches_numbered_identity(
+                            curve.id.as_str(),
+                            "creo:visibgeom:curve#",
+                            edge.id,
+                        )
+                    }))?;
+                    let Some(SolvedCurveGeometry::Circle(circle_curve)) =
+                        source_carriers.curve_geometry(curve).solved()
+                    else {
+                        return None;
+                    };
+                    let center = circle_curve.center().get();
+                    let candidate = circle_curve.radius().get();
+                    ((candidate - radius).abs() <= EPS_COUNTERBORE_GEOMETRY).then_some(())?;
+                    let axis = unit_length(*circle_curve.frame().axis());
+                    let plane = reconciled_model_plane(&local_planes, ir, source_carriers, other)?;
+                    let normal = normalize(plane.normal)?;
+                    let alignment = axis
+                        .iter()
+                        .zip(normal)
+                        .map(|(left, right)| left * right)
+                        .sum::<f64>()
+                        .abs();
+                    let distance = [
+                        center.x - plane.origin[0],
+                        center.y - plane.origin[1],
+                        center.z - plane.origin[2],
+                    ]
                     .iter()
                     .zip(normal)
-                    .map(|(left, right)| left * right)
+                    .map(|(delta, normal)| delta * normal)
                     .sum::<f64>()
                     .abs();
-                let distance = [
-                    center.x - plane.origin[0],
-                    center.y - plane.origin[1],
-                    center.z - plane.origin[2],
-                ]
-                .iter()
-                .zip(normal)
-                .map(|(delta, normal)| delta * normal)
-                .sum::<f64>()
-                .abs();
-                let scale = [
-                    center.x,
-                    center.y,
-                    center.z,
-                    plane.origin[0],
-                    plane.origin[1],
-                    plane.origin[2],
-                    radius,
-                ]
-                .into_iter()
-                .map(f64::abs)
-                .fold(1.0, f64::max);
-                ((alignment - 1.0).abs() <= EPS_COUNTERBORE_GEOMETRY
-                    && distance <= EPS_COUNTERBORE_GEOMETRY * scale)
-                    .then_some(())?;
-                Some((other, center, axis))
-            }))
+                    let scale = [
+                        center.x,
+                        center.y,
+                        center.z,
+                        plane.origin[0],
+                        plane.origin[1],
+                        plane.origin[2],
+                        radius,
+                    ]
+                    .into_iter()
+                    .map(f64::abs)
+                    .fold(1.0, f64::max);
+                    ((alignment - 1.0).abs() <= EPS_COUNTERBORE_GEOMETRY
+                        && distance <= EPS_COUNTERBORE_GEOMETRY * scale)
+                        .then_some(())?;
+                    Some((other, center, axis))
+                })() else {
+                    continue;
+                };
+                match circles.iter().find(|known| known.0 == circle.0) {
+                    Some(known) if known.1 == circle.1 => {}
+                    Some(_) => return None,
+                    None => circles.push(circle),
+                }
+            }
+            circles.sort_by_key(|circle| circle.0);
+            (!circles.is_empty()).then_some(circles)
         };
-        let mut boundaries = cylinder_ids.iter().copied().map(boundary_for);
+        let mut boundaries = cylinder_ids.iter().copied().map(boundaries_for);
         let first = boundaries.next()??;
         for candidate in boundaries {
             let candidate = candidate?;
-            if !(candidate.0 == first.0
-                && candidate.1 == first.1
-                && candidate
-                    .2
-                    .iter()
-                    .zip(first.2)
-                    .map(|(left, right)| left * right)
-                    .sum::<f64>()
-                    .abs()
-                    >= 1.0 - EPS_COUNTERBORE_GEOMETRY)
-            {
+            let same = candidate.len() == first.len()
+                && candidate.iter().zip(&first).all(|(left, right)| {
+                    left.0 == right.0
+                        && left.1 == right.1
+                        && left
+                            .2
+                            .iter()
+                            .zip(right.2)
+                            .map(|(left, right)| left * right)
+                            .sum::<f64>()
+                            .abs()
+                            >= 1.0 - EPS_COUNTERBORE_GEOMETRY
+                });
+            if !same {
                 return None;
             }
         }
         Some(first)
     })())
+}
+
+/// The entry circle of the counterbore cylinder and the exit circle of the
+/// bore cylinder among their boundary circles. A cylinder with one boundary
+/// circle contributes it. A cylinder with two contributes the one that is not
+/// on the shoulder plane, which both cylinders meet; the counterbore
+/// cylinder's own two circles must lie the stored counterbore depth apart.
+fn counterbore_end_circles(
+    counterbore: &[BoundaryCircle],
+    bore: &[BoundaryCircle],
+    counterbore_depth: f64,
+) -> Option<(BoundaryCircle, BoundaryCircle)> {
+    match (counterbore, bore) {
+        ([entry], [exit]) => Some((*entry, *exit)),
+        ([_, _], [_, _]) => {
+            let shoulder = exactly_one(
+                counterbore
+                    .iter()
+                    .map(|circle| circle.0)
+                    .filter(|plane| bore.iter().any(|circle| circle.0 == *plane)),
+            )?;
+            let entry = exactly_one(counterbore.iter().filter(|circle| circle.0 != shoulder))?;
+            let exit = exactly_one(bore.iter().filter(|circle| circle.0 != shoulder))?;
+            let counterbore_shoulder =
+                exactly_one(counterbore.iter().filter(|circle| circle.0 == shoulder))?;
+            let bore_shoulder = exactly_one(bore.iter().filter(|circle| circle.0 == shoulder))?;
+            let distance = [
+                entry.1.x - counterbore_shoulder.1.x,
+                entry.1.y - counterbore_shoulder.1.y,
+                entry.1.z - counterbore_shoulder.1.z,
+            ]
+            .iter()
+            .map(|value| value * value)
+            .sum::<f64>()
+            .sqrt();
+            let apart = [
+                counterbore_shoulder.1.x - bore_shoulder.1.x,
+                counterbore_shoulder.1.y - bore_shoulder.1.y,
+                counterbore_shoulder.1.z - bore_shoulder.1.z,
+            ]
+            .iter()
+            .map(|value| value * value)
+            .sum::<f64>()
+            .sqrt();
+            let scale = [
+                entry.1.x,
+                entry.1.y,
+                entry.1.z,
+                counterbore_shoulder.1.x,
+                counterbore_shoulder.1.y,
+                counterbore_shoulder.1.z,
+                counterbore_depth,
+            ]
+            .into_iter()
+            .map(f64::abs)
+            .fold(1.0, f64::max);
+            ((distance - counterbore_depth).abs() <= EPS_COUNTERBORE_GEOMETRY * scale
+                && apart <= EPS_COUNTERBORE_GEOMETRY * scale)
+                .then_some((*entry, *exit))
+        }
+        _ => None,
+    }
 }
 
 pub(in crate::decode) fn counterbore_source_patch_geometries(

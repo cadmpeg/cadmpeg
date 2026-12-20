@@ -16,12 +16,30 @@ const REF_DIM_FRAME_FLAG: usize = 16;
 /// The bytes of a reference dimension's tail after its direction.
 const REF_DIM_TAIL: usize = 11;
 
+/// The bytes of a reference dimension's direction: three f64.
+const REF_DIM_DIRECTION: usize = 24;
+
+/// How far the squared length of a stored unit direction can lie from `1`.
+const UNIT_TOLERANCE: f64 = 1e-9;
+
+/// Whether three f64 at `at` form a unit vector.
+fn unit_vector_at(r: &Reader<'_>, at: usize) -> bool {
+    let Ok(values) = (0..3)
+        .map(|i| r.pf64(at + 8 * i))
+        .collect::<Result<Vec<f64>, _>>()
+    else {
+        return false;
+    };
+    (values.iter().map(|v| v * v).sum::<f64>() - 1.0).abs() < UNIT_TOLERANCE
+}
+
 /// `moRefDim2E_c`: a dimension between two references. Three u32 words
 /// (a kind, an identifier, a type; a u16 identifier and a `moDimTolerance_c` can stand in place of
 /// the second), sixteen bytes, a flag byte, twelve f64
 /// (a rotation and a translation) when the flag is `1` or else three f64,
 /// a scale f64, a zero byte, a direction flag byte, three f64 when that
-/// flag is `1`, and eleven bytes.
+/// flag is `1`, and eleven bytes. A byte `1` and a second direction (three f64) can stand in
+/// place of the first of those bytes.
 pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
     let kind = r.u32()?;
     let (id, tolerance) = if isclass(r, r.p + 2, &["moDimTolerance_c"])? {
@@ -74,7 +92,17 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         } else {
             0
         };
-        direction_flag + 1 + 8 * direction + REF_DIM_TAIL
+        let tail_at = direction_flag + 1 + 8 * direction;
+        let second = if direction == 3
+            && r.eq(r.p + tail_at, &[1])
+            && r.eq(r.p + tail_at + 1 + REF_DIM_DIRECTION, &[1])
+            && unit_vector_at(r, r.p + tail_at + 1)
+        {
+            REF_DIM_DIRECTION
+        } else {
+            0
+        };
+        tail_at + second + REF_DIM_TAIL
     };
     // The frame flag stands after sixteen or seventeen bytes.
     let shifted = body_len(REF_DIM_FRAME_FLAG + 1);

@@ -136,7 +136,7 @@ fn python_body_member_resolves_tip_and_unresolved_tip_keeps_body() {
             matches!(&bend.definition.operation, FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::FeaturePython")
         );
         let FeatureOperation::Native { native_options, .. } = &bend.definition.operation else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         for option in ["fcstd:Proxy.class", "fcstd:Proxy.module"] {
             assert!(

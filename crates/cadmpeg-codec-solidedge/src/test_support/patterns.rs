@@ -38,6 +38,8 @@ const PATTERN_GUID: [u8; 16] = [
 
 /// The seed feature, the pattern group and the fast-pattern part.
 const SEED: u32 = 10;
+/// The second seed feature of a mirror of two seeds.
+const SECOND_SEED: u32 = 13;
 const GROUP: u32 = 11;
 const FAST_PART: u32 = 12;
 /// The profile group of the fast-pattern part, and its first member.
@@ -94,7 +96,12 @@ fn group_body() -> Vec<u8> {
 
 /// The document of `objects` plus the seed feature, the group `group` and the
 /// base planes, whose navigator lists the seed and the group.
-fn assemble(group: Vec<u8>, mut extra: Vec<Object>) -> Vec<u8> {
+fn assemble(group: Vec<u8>, extra: Vec<Object>) -> Vec<u8> {
+    assemble_listed(group, extra, &[SEED, GROUP])
+}
+
+/// As [`assemble`], with a navigator that lists `listed`.
+fn assemble_listed(group: Vec<u8>, mut extra: Vec<Object>, listed: &[u32]) -> Vec<u8> {
     let mut objects = Vec::new();
     for id in 1..=3 {
         objects.push(Object {
@@ -122,11 +129,23 @@ fn assemble(group: Vec<u8>, mut extra: Vec<Object>) -> Vec<u8> {
         flags: 0,
         body: vec![0; 8],
     });
+    if listed.contains(&SECOND_SEED) {
+        objects.push(Object {
+            id: SECOND_SEED,
+            form: 1,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        });
+    }
+    let mut listed = listed.to_vec();
+    if extra.iter().any(|object| object.id == PLANE) {
+        listed.push(PLANE);
+    }
     objects.push(Object {
         id: 5000,
         form: 4,
         flags: 0,
-        body: navigator_body([1, 2, 3], &[SEED, GROUP]),
+        body: navigator_body([1, 2, 3], &listed),
     });
     objects.append(&mut extra);
     objects.sort_by_key(|object| object.id);
@@ -138,11 +157,9 @@ fn assemble(group: Vec<u8>, mut extra: Vec<Object>) -> Vec<u8> {
     ])
 }
 
-/// A document with a pattern group over the seed feature.
-pub(crate) fn pattern_document(spec: &PatternSpec<'_>) -> Vec<u8> {
-    let mut group = group_body();
-    put_words(&mut group, 106, &[FAST_PART]);
-    put_words(&mut group, 337, &[spec.seed]);
+/// The profile objects of a pattern: the profile group of the pattern part,
+/// whose first member is the `CLSID_JPattern2d` object [`FIRST_MEMBER`].
+pub(super) fn pattern_profile_objects(spec: &PatternSpec<'_>) -> Vec<Object> {
     let mut members = vec![Member2d::Constraint];
     members.extend(spec.geometry.iter().map(|member| match member {
         Member2d::Line(values) => Member2d::Line(*values),
@@ -157,6 +174,24 @@ pub(crate) fn pattern_document(spec: &PatternSpec<'_>) -> Vec<u8> {
             object.body = pattern_2d_body(spec);
         }
     }
+    extra
+}
+
+/// The class names of a pattern document, by form, and the identifier of the
+/// pattern object.
+pub(super) const fn pattern_class_names() -> [&'static str; 21] {
+    PATTERN_CLASSES
+}
+
+/// The identifier of the `CLSID_JPattern2d` object of [`pattern_profile_objects`].
+pub(super) const PATTERN_2D_OBJECT: u32 = FIRST_MEMBER;
+
+/// A document with a pattern group over the seed feature.
+pub(crate) fn pattern_document(spec: &PatternSpec<'_>) -> Vec<u8> {
+    let mut group = group_body();
+    put_words(&mut group, 106, &[FAST_PART]);
+    put_words(&mut group, 337, &[spec.seed]);
+    let mut extra = pattern_profile_objects(spec);
     extra.push(Object {
         id: FAST_PART,
         form: 1,
@@ -167,23 +202,36 @@ pub(crate) fn pattern_document(spec: &PatternSpec<'_>) -> Vec<u8> {
 }
 
 /// A mirror group.
-pub(crate) struct MirrorSpec {
+pub(crate) struct MirrorSpec<'a> {
     /// The seed count the group stores.
     pub(crate) count: u32,
-    /// The seed identifier stored at offset 96.
-    pub(crate) seed: u32,
+    /// The seed identifiers stored from offset 96. Object 13 is a listed
+    /// feature as well as object 10.
+    pub(crate) seeds: &'a [u32],
     /// The point and normal of the plane object, in metres, or `None` for a
     /// group that names no plane.
     pub(crate) plane: Option<([f64; 3], [f64; 3])>,
 }
 
 /// A document with a mirror group over the seed feature.
-pub(crate) fn mirror_document(spec: &MirrorSpec) -> Vec<u8> {
+pub(crate) fn mirror_document(spec: &MirrorSpec<'_>) -> Vec<u8> {
+    let listed: &[u32] = if spec.seeds.contains(&SECOND_SEED) {
+        &[SEED, SECOND_SEED, GROUP]
+    } else {
+        &[SEED, GROUP]
+    };
+    mirror_document_listing(spec, listed)
+}
+
+/// As [`mirror_document`], with a navigator that lists `listed`.
+pub(crate) fn mirror_document_listing(spec: &MirrorSpec<'_>, listed: &[u32]) -> Vec<u8> {
     let mut group = group_body();
-    put_words(&mut group, 92, &[spec.count, spec.seed]);
+    put_words(&mut group, 92, &[spec.count]);
+    put_words(&mut group, 96, spec.seeds);
     let mut extra = Vec::new();
     if let Some((point, normal)) = spec.plane {
-        put_words(&mut group, 329, &[PLANE]);
+        let at = 325 + 4 * usize::try_from(spec.count).unwrap();
+        put_words(&mut group, at, &[PLANE]);
         let mut body = vec![0_u8; 61 - 8];
         put_reals(&mut body, 13, &point);
         put_reals(&mut body, 37, &normal);
@@ -194,5 +242,31 @@ pub(crate) fn mirror_document(spec: &MirrorSpec) -> Vec<u8> {
             body,
         });
     }
-    assemble(group, extra)
+    assemble_listed(group, extra, listed)
+}
+
+pub(crate) fn fast_mirror_document(seed: u32, part_form: u16, plane_form: u16) -> Vec<u8> {
+    let mut group = group_body();
+    put_words(&mut group, 106, &[FAST_PART]);
+    put_words(&mut group, 337, &[seed]);
+    let mut plane = vec![0; 61 - 8];
+    put_reals(&mut plane, 13, &[0.02, 0.0, 0.0]);
+    put_reals(&mut plane, 37, &[1.0, 0.0, 0.0]);
+    assemble(
+        group,
+        vec![
+            Object {
+                id: FAST_PART,
+                form: part_form,
+                flags: 0,
+                body: part_body_with_profile("JMFastMirrorFunction", 68, PLANE),
+            },
+            Object {
+                id: PLANE,
+                form: plane_form,
+                flags: 0,
+                body: plane,
+            },
+        ],
+    )
 }

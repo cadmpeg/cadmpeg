@@ -351,13 +351,6 @@ pub(super) fn project(
                 .note("Retained the Split surface-trim kept side natively."),
         );
     }
-    if let Operation::TrimAtPlane { keep, .. } = &operation {
-        if plane_trim::side_assumed(source, *keep) {
-            losses.push(crate::loss::InventorLossCode::FeatureSplitPlaneSideAssumed.note(
-                "Applied the work-plane trim Boolean-to-side rule from the settled segment versions.",
-            ));
-        }
-    }
     index.note_operation(&source.id(), operation);
     Some(Ok(result))
 }

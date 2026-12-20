@@ -15,31 +15,38 @@ use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Topology};
 use crate::ids::ProductDefinitionId;
+use crate::index::FastBuildHasher;
 use crate::topology::EdgeCarrier;
 
 use super::records::PositionKey;
 use super::resolved::{records, Arena};
 
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
+type FastSet<T> = HashSet<T, FastBuildHasher>;
+
 /// The records of one `Topology`, by id.
-fn entities(topology: &Topology) -> HashMap<&str, Arena> {
-    records(topology)
-        .into_iter()
-        .map(|(arena, id, _)| (id, arena))
-        .collect()
+fn entities(topology: &Topology) -> FastMap<&str, Arena> {
+    let topology_records = records(topology);
+    let mut map =
+        FastMap::with_capacity_and_hasher(topology_records.len(), FastBuildHasher::default());
+    for (arena, id, _) in topology_records {
+        map.insert(id, arena);
+    }
+    map
 }
 
 /// One evaluation's own records and removals.
 struct Layer<'a> {
     evaluation: &'a Evaluation,
-    entities: HashMap<&'a str, Arena>,
-    removed: HashSet<&'a str>,
+    entities: FastMap<&'a str, Arena>,
+    removed: FastSet<&'a str>,
 }
 
 /// The extent of one current state: the records its bodies reach.
 pub(super) struct Extent<'a> {
     pub(super) scope: &'a str,
     pub(super) state: &'a CurrentState,
-    pub(super) records: HashSet<&'a str>,
+    pub(super) records: FastSet<&'a str>,
 }
 
 /// The records one `instance_bodies` entry of the current geometry reaches.
@@ -51,20 +58,20 @@ pub(super) struct Instance<'a> {
 /// The resolved states of a document's evaluations and current states.
 pub(in crate::validate) struct States<'a> {
     ir: &'a CadIr,
-    geometry: HashMap<&'a str, Arena>,
-    layers: HashMap<&'a str, Layer<'a>>,
+    geometry: FastMap<&'a str, Arena>,
+    layers: FastMap<&'a str, Layer<'a>>,
     pub(super) extents: Vec<Arc<Extent<'a>>>,
-    extents_by_scope: HashMap<&'a str, Vec<usize>>,
-    extent_by_scope_position: HashMap<(&'a str, PositionKey<'a>), usize>,
+    extents_by_scope: FastMap<&'a str, Vec<usize>>,
+    extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize>,
     pub(super) instances: Vec<Instance<'a>>,
     /// The records the unproduced bodies of each scope reach.
-    unproduced: HashMap<&'a str, HashSet<&'a str>>,
+    unproduced: FastMap<&'a str, FastSet<&'a str>>,
 }
 
 /// A stored evaluation's chain of deltas, from its own down.
 pub(super) struct Chain<'s, 'a> {
     /// Each delta's records and the records it removes from its base.
-    pub(super) layers: Vec<(&'a Topology, &'s HashSet<&'a str>)>,
+    pub(super) layers: Vec<(&'a Topology, &'s FastSet<&'a str>)>,
     /// The current state's extent the chain ends on, where it ends on one.
     pub(super) bottom: Option<&'s Extent<'a>>,
 }
@@ -77,23 +84,28 @@ enum Bottom<'s, 'a> {
 
 impl<'a> States<'a> {
     pub(in crate::validate) fn new(ir: &'a CadIr) -> Self {
-        let mut layers = HashMap::new();
+        let mut layers = FastMap::with_capacity_and_hasher(
+            ir.design.evaluations.len(),
+            FastBuildHasher::default(),
+        );
         for evaluation in &ir.design.evaluations {
             let Some(content) = &evaluation.content else {
                 continue;
             };
-            layers
-                .entry(evaluation.id.as_str())
-                .or_insert_with(|| Layer {
+            layers.entry(evaluation.id.as_str()).or_insert_with(|| {
+                let mut removed = FastSet::with_capacity_and_hasher(
+                    content.delta.removed.len(),
+                    FastBuildHasher::default(),
+                );
+                for record in &content.delta.removed {
+                    removed.insert(Arena::of_record(record).1);
+                }
+                Layer {
                     evaluation,
                     entities: entities(&content.delta.records),
-                    removed: content
-                        .delta
-                        .removed
-                        .iter()
-                        .map(|record| Arena::of_record(record).1)
-                        .collect(),
-                });
+                    removed,
+                }
+            });
         }
         let has_extents = ir
             .design
@@ -102,38 +114,127 @@ impl<'a> States<'a> {
             .any(|scope| !scope.current.is_empty());
         let mut extents: Vec<Arc<Extent<'a>>> = Vec::new();
         let mut instances: Vec<Instance<'a>> = Vec::new();
-        let mut unproduced: HashMap<&'a str, HashSet<&'a str>> = HashMap::new();
+        let mut unproduced: FastMap<&'a str, FastSet<&'a str>> =
+            FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
         if has_extents {
             let reach = Reach::new(&ir.geometry);
-            for scope in &ir.design.scopes {
-                unproduced
-                    .entry(scope.definition.as_str())
-                    .or_default()
-                    .extend(
-                        reach.reached_from(scope.unproduced.iter().map(crate::ids::BodyId::as_str)),
-                    );
-                for state in &scope.current {
-                    extents.push(Arc::new(Extent {
-                        scope: scope.definition.as_str(),
-                        state,
-                        records: reach
-                            .reached_from(state.bodies.iter().map(crate::ids::BodyId::as_str)),
-                    }));
+            let scope_count = ir.design.scopes.len();
+            let def_count = ir.model.product_definitions.len();
+            let workers = cadmpeg_core::parallelism();
+            if workers > 1 && scope_count + def_count >= 4 {
+                type ScopeExtentsSlot<'s> =
+                    std::sync::Mutex<Option<(FastSet<&'s str>, Vec<Arc<Extent<'s>>>)>>;
+                let total_tasks = scope_count + def_count;
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let scope_slots: Vec<ScopeExtentsSlot<'a>> = (0..scope_count)
+                    .map(|_| std::sync::Mutex::new(None))
+                    .collect();
+                let def_slots: Vec<std::sync::Mutex<Option<Vec<Instance<'a>>>>> = (0..def_count)
+                    .map(|_| std::sync::Mutex::new(None))
+                    .collect();
+                let worker = || loop {
+                    let task = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if task >= total_tasks {
+                        break;
+                    }
+                    if task < scope_count {
+                        let scope = &ir.design.scopes[task];
+                        let unprod = reach
+                            .reached_from(scope.unproduced.iter().map(crate::ids::BodyId::as_str));
+                        let mut scope_extents = Vec::with_capacity(scope.current.len());
+                        for state in &scope.current {
+                            scope_extents.push(Arc::new(Extent {
+                                scope: scope.definition.as_str(),
+                                state,
+                                records: reach.reached_from(
+                                    state.bodies.iter().map(crate::ids::BodyId::as_str),
+                                ),
+                            }));
+                        }
+                        *scope_slots[task]
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some((unprod, scope_extents));
+                    } else {
+                        let def_idx = task - scope_count;
+                        let definition = &ir.model.product_definitions[def_idx];
+                        let mut def_instances =
+                            Vec::with_capacity(definition.instance_bodies.len());
+                        for entry in &definition.instance_bodies {
+                            def_instances.push(Instance {
+                                path: &entry.occurrence,
+                                records: reach
+                                    .reached_from(
+                                        entry.bodies.iter().map(crate::ids::BodyId::as_str),
+                                    )
+                                    .into_iter()
+                                    .collect(),
+                            });
+                        }
+                        *def_slots[def_idx]
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some(def_instances);
+                    }
+                };
+                let helpers = workers.min(total_tasks) - 1;
+                cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
+                for (scope, slot) in ir.design.scopes.iter().zip(scope_slots) {
+                    if let Some((unprod, scope_extents)) = slot
+                        .into_inner()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    {
+                        unproduced
+                            .entry(scope.definition.as_str())
+                            .or_insert_with(|| FastSet::with_hasher(FastBuildHasher::default()))
+                            .extend(unprod);
+                        extents.extend(scope_extents);
+                    }
                 }
-            }
-            for definition in &ir.model.product_definitions {
-                for entry in &definition.instance_bodies {
-                    instances.push(Instance {
-                        path: &entry.occurrence,
-                        records: reach
-                            .reached_from(entry.bodies.iter().map(crate::ids::BodyId::as_str)),
-                    });
+                for slot in def_slots {
+                    if let Some(def_instances) = slot
+                        .into_inner()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    {
+                        instances.extend(def_instances);
+                    }
+                }
+            } else {
+                for scope in &ir.design.scopes {
+                    unproduced
+                        .entry(scope.definition.as_str())
+                        .or_insert_with(|| FastSet::with_hasher(FastBuildHasher::default()))
+                        .extend(
+                            reach.reached_from(
+                                scope.unproduced.iter().map(crate::ids::BodyId::as_str),
+                            ),
+                        );
+                    for state in &scope.current {
+                        extents.push(Arc::new(Extent {
+                            scope: scope.definition.as_str(),
+                            state,
+                            records: reach
+                                .reached_from(state.bodies.iter().map(crate::ids::BodyId::as_str)),
+                        }));
+                    }
+                }
+                for definition in &ir.model.product_definitions {
+                    for entry in &definition.instance_bodies {
+                        instances.push(Instance {
+                            path: &entry.occurrence,
+                            records: reach
+                                .reached_from(entry.bodies.iter().map(crate::ids::BodyId::as_str))
+                                .into_iter()
+                                .collect(),
+                        });
+                    }
                 }
             }
         }
-        let mut extents_by_scope: HashMap<&'a str, Vec<usize>> = HashMap::new();
-        let mut extent_by_scope_position: HashMap<(&'a str, PositionKey<'a>), usize> =
-            HashMap::new();
+        let mut extents_by_scope: FastMap<&'a str, Vec<usize>> =
+            FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
+        let mut extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize> =
+            FastMap::with_capacity_and_hasher(extents.len(), FastBuildHasher::default());
         for (i, extent) in extents.iter().enumerate() {
             extents_by_scope.entry(extent.scope).or_default().push(i);
             extent_by_scope_position
@@ -433,12 +534,19 @@ impl<'a> States<'a> {
 /// The child records of each record of one `Topology`, through the parent
 /// pointers and the edges, vertices, and carriers they use.
 struct Reach<'a> {
-    children: HashMap<&'a str, Vec<&'a str>>,
+    children: FastMap<&'a str, Vec<&'a str>>,
 }
 
 impl<'a> Reach<'a> {
     fn new(topology: &'a Topology) -> Self {
-        let mut children: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+        let cap = topology.regions.len()
+            + topology.shells.len()
+            + topology.faces.len()
+            + topology.loops.len()
+            + topology.coedges.len()
+            + topology.edges.len();
+        let mut children: FastMap<&'a str, Vec<&'a str>> =
+            FastMap::with_capacity_and_hasher(cap, FastBuildHasher::default());
         let mut add =
             |parent: &'a str, child: &'a str| children.entry(parent).or_default().push(child);
         for region in &topology.regions {
@@ -473,8 +581,8 @@ impl<'a> Reach<'a> {
         Self { children }
     }
 
-    fn reached_from(&self, bodies: impl Iterator<Item = &'a str>) -> HashSet<&'a str> {
-        let mut found = HashSet::new();
+    fn reached_from(&self, bodies: impl Iterator<Item = &'a str>) -> FastSet<&'a str> {
+        let mut found = FastSet::with_hasher(FastBuildHasher::default());
         let mut stack: Vec<&'a str> = bodies.collect();
         while let Some(record) = stack.pop() {
             if found.insert(record) {

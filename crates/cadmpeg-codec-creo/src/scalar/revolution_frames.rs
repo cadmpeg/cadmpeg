@@ -9,6 +9,21 @@ pub(crate) fn prefix(
     body: &[u8],
     cache: &ScalarCache,
 ) -> Option<Result<(FiniteVector<12>, usize), &'static str>> {
+    prefix_in_stream(body, cache, StatefulScalarKind::Plane)
+}
+
+pub(crate) fn cylinder_rotation_prefix(
+    body: &[u8],
+    cache: &ScalarCache,
+) -> Option<Result<(FiniteVector<12>, usize), &'static str>> {
+    prefix_in_stream(body, cache, StatefulScalarKind::CylinderRotation)
+}
+
+fn prefix_in_stream(
+    body: &[u8],
+    cache: &ScalarCache,
+    kind: StatefulScalarKind,
+) -> Option<Result<(FiniteVector<12>, usize), &'static str>> {
     let mut values = [0.0; 12];
     let mut cursor = 0;
     let mut slot = 0usize;
@@ -19,7 +34,13 @@ pub(crate) fn prefix(
             return None;
         }
         tiny_direction |= matches!(token, 0x19 | 0x32);
-        let (value, count, end) = run(body, cursor, slot.checked_sub(1).map(|i| values[i]), cache)?;
+        let (value, count, end) = run_in_stream(
+            body,
+            cursor,
+            slot.checked_sub(1).map(|i| values[i]),
+            cache,
+            kind,
+        )?;
         let next = slot.checked_add(count)?;
         values.get_mut(slot..next)?.fill(value);
         (next <= 9).then_some(())?;
@@ -30,7 +51,8 @@ pub(crate) fn prefix(
     let complete = (|| {
         rotation_plane_axes(&values)?;
         while slot < values.len() {
-            let (value, count, end) = run(body, cursor, Some(values[slot - 1]), cache)?;
+            let (value, count, end) =
+                run_in_stream(body, cursor, Some(values[slot - 1]), cache, kind)?;
             let next = slot.checked_add(count)?;
             values.get_mut(slot..next)?.fill(value);
             slot = next;
@@ -50,6 +72,31 @@ pub(crate) fn run(
     previous: Option<f64>,
     cache: &ScalarCache,
 ) -> Option<(f64, usize, usize)> {
+    run_in_stream(body, cursor, previous, cache, StatefulScalarKind::Plane)
+}
+
+fn run_rotation(
+    body: &[u8],
+    cursor: usize,
+    previous: Option<f64>,
+    cache: &ScalarCache,
+) -> Option<(f64, usize, usize)> {
+    run_in_stream(
+        body,
+        cursor,
+        previous,
+        cache,
+        StatefulScalarKind::CylinderRotation,
+    )
+}
+
+fn run_in_stream(
+    body: &[u8],
+    cursor: usize,
+    previous: Option<f64>,
+    cache: &ScalarCache,
+    kind: StatefulScalarKind,
+) -> Option<(f64, usize, usize)> {
     let token = View::over_retained(body).child(cursor, body.len())?.u8()?;
     let (value, end) = match token {
         0x19 | 0x32 => ieee8(body, cursor, if token == 0x19 { 0x3c } else { 0xbc })?,
@@ -59,15 +106,7 @@ pub(crate) fn run(
             raw[1..3].copy_from_slice(body.get(cursor + 1..cursor + 3)?);
             (super::be_f64(raw), cursor + 3)
         }
-        _ => {
-            return super::decode_stateful_scalar_run(
-                body,
-                cursor,
-                previous,
-                cache,
-                StatefulScalarKind::Plane,
-            )
-        }
+        _ => return super::decode_stateful_scalar_run(body, cursor, previous, cache, kind),
     };
     value.is_finite().then_some((value, 1, end))
 }
@@ -110,7 +149,7 @@ pub(crate) fn cylinder_prefix(
     body: &[u8],
     cache: &ScalarCache,
 ) -> Option<Result<(FiniteVector<12>, usize), &'static str>> {
-    if let Some(frame) = prefix(body, cache) {
+    if let Some(frame) = cylinder_rotation_prefix(body, cache) {
         return Some(frame);
     }
     let mut values = [0.0; 12];
@@ -123,7 +162,8 @@ pub(crate) fn cylinder_prefix(
             return None;
         }
         repeated |= matches!(token, 0xe4..=0xe6);
-        let (value, count, end) = run(body, cursor, slot.checked_sub(1).map(|i| values[i]), cache)?;
+        let (value, count, end) =
+            run_rotation(body, cursor, slot.checked_sub(1).map(|i| values[i]), cache)?;
         let next = slot.checked_add(count)?;
         values.get_mut(slot..next)?.fill(value);
         slot = next;
@@ -134,7 +174,7 @@ pub(crate) fn cylinder_prefix(
     let complete = (|| {
         rotation_plane_axes(&values)?;
         while slot < 12 {
-            let (value, count, end) = run(body, cursor, Some(values[slot - 1]), cache)?;
+            let (value, count, end) = run_rotation(body, cursor, Some(values[slot - 1]), cache)?;
             let next = slot.checked_add(count)?;
             values.get_mut(slot..next)?.fill(value);
             slot = next;

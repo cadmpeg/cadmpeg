@@ -24,7 +24,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{
@@ -41,7 +41,7 @@ use cadmpeg_ir::products::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use crate::assembly::{
     self, Assembly, Constraint, Datum, DatumKind, Datums, Inclusion, MateKind, Placement, Target,
@@ -110,6 +110,9 @@ struct Build {
     fidelity: cadmpeg_ir::SourceFidelity,
     losses: Vec<LossNote>,
     geometry_transferred: bool,
+    /// The document tolerances of each merged component with geometry, by
+    /// component file stem.
+    tolerances: Vec<(String, Tolerances)>,
     /// The definitions of the components, by lower-case file stem and upper-case
     /// document GUID, so that two documents of one file name stay apart.
     definitions: BTreeMap<(String, String), ProductDefinitionId>,
@@ -222,13 +225,14 @@ pub(crate) fn decode_assembly<'a>(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    losses.extend(container.undecoded_assembly_streams_loss());
+    losses.extend(container.undecoded_assembly_streams_loss(ctx));
     losses.extend(model_losses(&model));
     let mut build = Build {
         ir,
         fidelity: cadmpeg_ir::SourceFidelity::new(digest),
         losses,
         geometry_transferred: false,
+        tolerances: Vec::new(),
         definitions: BTreeMap::new(),
         scopes: 0,
         externals: 0,
@@ -263,6 +267,7 @@ pub(crate) fn decode_assembly<'a>(
         )?);
         prototypes.push(prototype);
     }
+    state_tolerances(&mut build);
     // The occurrences that a parent assembly names by the members of this one.
     let mut named = BTreeMap::new();
     for (inclusion, occurrence) in model.inclusions.iter().zip(&owned) {
@@ -532,6 +537,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
     let guided = model
         .inclusions
         .iter()
+        .filter(|inclusion| inclusion.guid.is_none())
         .map(|inclusion| {
             inclusion
                 .members
@@ -550,7 +556,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
         losses.push(AlibreLossCode::AssemblyMemberGuidUnmapped.note(format!(
             "{inclusions} inclusion(s) list {members} member(s) that state {guids} GUID(s) \
              (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of \
-             a subassembly); the occurrence carries the GUID of its inclusion only"
+             a subassembly); the inclusion has no GUID through which the occurrence can reference a native record"
         )));
     }
     losses
@@ -561,6 +567,49 @@ struct Opened<'a> {
     id: String,
     name: String,
     view: View<'a>,
+}
+
+/// The largest linear and the largest angular tolerance of `stated`.
+fn largest_tolerances(stated: &[(String, Tolerances)]) -> Option<Tolerances> {
+    stated
+        .iter()
+        .map(|(_, tolerances)| *tolerances)
+        .reduce(|largest, next| Tolerances {
+            linear: if next.linear.get() > largest.linear.get() {
+                next.linear
+            } else {
+                largest.linear
+            },
+            angular: if next.angular.get() > largest.angular.get() {
+                next.angular
+            } else {
+                largest.angular
+            },
+        })
+}
+
+/// States the document tolerances of the assembly, which stores none of its
+/// own: the largest that a component states. A component that states a
+/// tighter value is reported.
+fn state_tolerances(build: &mut Build) {
+    let Some(largest) = largest_tolerances(&build.tolerances) else {
+        return;
+    };
+    build.ir.tolerances = largest;
+    for (file, tolerances) in &build.tolerances {
+        if *tolerances != largest {
+            build
+                .losses
+                .push(AlibreLossCode::AssemblyMemberToleranceUnmerged.note(format!(
+                    "component {file}: states the document tolerances linear {} mm and angular {} rad; \
+                     the assembly states the largest of its components, linear {} mm and angular {} rad",
+                    tolerances.linear.get(),
+                    tolerances.angular.get(),
+                    largest.linear.get(),
+                    largest.angular.get()
+                )));
+        }
+    }
 }
 
 /// Whether a reason says that the file does not exist.
@@ -664,24 +713,8 @@ fn component(
                     }
                     loss
                 }));
-            if let Some(tolerances) = merged.tolerances_left_out {
-                build
-                    .losses
-                    .push(AlibreLossCode::AssemblyMemberToleranceUnmerged.note(format!(
-                        "component {file}: states the document tolerances linear {} mm and angular {} rad; \
-                         the assembly keeps linear {} mm and angular {} rad",
-                        tolerances.linear.get(),
-                        tolerances.angular.get(),
-                        build.ir.tolerances.linear.get(),
-                        build.ir.tolerances.angular.get()
-                    )));
-            }
-            if merged.design_left_out {
-                build
-                    .losses
-                    .push(AlibreLossCode::AssemblyMemberDesignUnmerged.note(format!(
-                    "component {file}: design records of the file are not merged into the assembly"
-                )));
+            if let Some(tolerances) = merged.tolerances {
+                build.tolerances.push((file.to_owned(), tolerances));
             }
             let mut nested = BTreeMap::new();
             for (guid, occurrence) in members {
@@ -912,6 +945,18 @@ fn place(
             .map_err(CodecError::malformed)?;
         let mut fields = serde_json::Map::new();
         fields.insert("guid".to_owned(), serde_json::Value::String(guid.clone()));
+        fields.insert(
+            "members".to_owned(),
+            cadmpeg_core::json!(inclusion
+                .members
+                .iter()
+                .map(|member| cadmpeg_core::json!({
+                    "record": member.id,
+                    "guid": member.guid,
+                    "target": member.target,
+                }))
+                .collect::<Vec<_>>()),
+        );
         let record = cadmpeg_ir::NativeRecord::new(id.clone(), fields)?;
         build
             .ir
@@ -1259,30 +1304,29 @@ fn mate(
     };
     let (kind, alignment) = match constraint.kind {
         MateKind::Concentric => {
-            if let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) {
-                // The axes of a concentric mate coincide in the placements of
-                // the file: parallel, and the second origin on the first axis.
-                let apart = [
-                    origin1[0] - origin0[0],
-                    origin1[1] - origin0[1],
-                    origin1[2] - origin0[2],
-                ];
-                let along = dot(apart, z0);
-                let off = norm([
-                    apart[0] - along * z0[0],
-                    apart[1] - along * z0[1],
-                    apart[2] - along * z0[2],
-                ]);
-                if !near(dot(z0, z1).abs(), 1.0) {
-                    return Err(
-                        "the axes are not parallel in the placements of the file".to_owned()
-                    );
-                }
-                if !near(off, 0.0) {
-                    return Err(format!(
-                        "the placements of the file put the axes {off} mm apart, and a concentric mate holds them together"
-                    ));
-                }
+            let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) else {
+                return Err("an occurrence has no rigid placement to state the axes in".to_owned());
+            };
+            // The axes of a concentric mate coincide in the placements of
+            // the file: parallel, and the second origin on the first axis.
+            let apart = [
+                origin1[0] - origin0[0],
+                origin1[1] - origin0[1],
+                origin1[2] - origin0[2],
+            ];
+            let along = dot(apart, z0);
+            let off = norm([
+                apart[0] - along * z0[0],
+                apart[1] - along * z0[1],
+                apart[2] - along * z0[2],
+            ]);
+            if !near(dot(z0, z1).abs(), 1.0) {
+                return Err("the axes are not parallel in the placements of the file".to_owned());
+            }
+            if !near(off, 0.0) {
+                return Err(format!(
+                    "the placements of the file put the axes {off} mm apart, and a concentric mate holds them together"
+                ));
             }
             (JointKind::Concentric, None)
         }
@@ -1369,7 +1413,16 @@ fn mate(
                 connectors: [first.connector, second.connector],
                 kind,
                 alignment,
-                native_options: NativeOptions::new(),
+                native_options: NativeOptions::from([(
+                    cadmpeg_ir::codec_name!("alibre:mate-logicals"),
+                    NativeOption::List(
+                        constraint
+                            .flags
+                            .iter()
+                            .map(|flag| NativeOption::Bool(Dimension::Literal(*flag)))
+                            .collect(),
+                    ),
+                )]),
                 source_settings: NativeOptions::new(),
             })),
             assembly: None,
@@ -1393,21 +1446,34 @@ fn describe(constraint: &Constraint) -> String {
     }
 }
 
-/// The loss for the attributes of the constraints that no joint carries.
+/// The loss for the constraints that state fields other than the values of
+/// their class, which no joint carries.
 fn field_loss(constraints: &[Constraint]) -> Option<LossNote> {
-    let first = constraints.first()?;
-    let flags = first
-        .flags
+    let deviating = constraints
         .iter()
-        .map(|flag| if *flag { 'T' } else { 'F' })
-        .collect::<String>();
+        .filter(|constraint| !constraint.deviations.is_empty())
+        .collect::<Vec<_>>();
+    if deviating.is_empty() {
+        return None;
+    }
+    let shown = deviating
+        .iter()
+        .take(MAX_LOSS_EXAMPLES)
+        .map(|constraint| {
+            format!(
+                "#{} {:?} states {}",
+                constraint.id,
+                constraint.name,
+                constraint.deviations.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
     Some(AlibreLossCode::AssemblyConstraintFieldUnmapped.note(format!(
-        "{} constraint(s) state attributes that no joint carries: the logicals at attributes 3 to 6 and 8 of the mate \
-         operation, attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; \
-         #{} {:?} states the logicals {flags}",
+        "{} of {} constraint(s) state fields that differ from the values of their class and that no joint carries: {shown}{}",
+        deviating.len(),
         constraints.len(),
-        first.id,
-        first.name
+        more(deviating.len())
     )))
 }
 
@@ -1799,5 +1865,21 @@ mod tests {
             1.0,
         ));
         assert!(third.is_err());
+    }
+
+    #[test]
+    fn the_largest_linear_and_angular_tolerance_of_the_components_apply() {
+        let stated = |linear, angular| {
+            (
+                "part".to_owned(),
+                cadmpeg_ir::units::Tolerances::new(linear, angular)
+                    .expect("positive finite tolerances"),
+            )
+        };
+        assert_eq!(super::largest_tolerances(&[]), None);
+        assert_eq!(
+            super::largest_tolerances(&[stated(1.0e-5, 1.0e-12), stated(1.0e-7, 1.0e-10)]),
+            Some(stated(1.0e-5, 1.0e-10).1)
+        );
     }
 }

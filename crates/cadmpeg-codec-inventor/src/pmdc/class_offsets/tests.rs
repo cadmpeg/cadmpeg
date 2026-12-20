@@ -64,10 +64,12 @@ fn the_layout_table_identifiers_round_trip() {
 }
 
 #[test]
-fn only_segment_majors_10_and_13_store_class_offsets() {
+fn only_segment_majors_10_through_13_store_class_offsets() {
     assert!(stores_class_offsets(10));
+    assert!(stores_class_offsets(11));
+    assert!(stores_class_offsets(12));
     assert!(stores_class_offsets(13));
-    for version in [9, 11, 12, 14, 15, 16, 31] {
+    for version in [9, 14, 15, 16, 31] {
         assert!(!stores_class_offsets(version));
     }
 }
@@ -76,7 +78,7 @@ fn only_segment_majors_10_and_13_store_class_offsets() {
 fn removing_the_words_yields_the_version_15_enumeration() {
     let marked = enumeration_marked();
     assert_eq!(marked.len(), 50);
-    for version in [10, 13] {
+    for version in [10, 12, 13] {
         let ranges = retained_ranges(type_id(EXTENT), version, &marked).expect("layout");
         assert_eq!(strip(&marked, &ranges), enumeration_v15());
     }
@@ -167,7 +169,7 @@ fn a_parameter_record_drops_the_word_after_its_name() {
     let after_name = 22 + 4 + 6 + 20;
     let marked = mark(&plain, &[6, 18, 30, 34, 38, after_name]);
     assert_eq!(marked.len() - after_name, 32);
-    for version in [10, 13] {
+    for version in [10, 12, 13] {
         let ranges = retained_ranges(
             type_id("264d8790d011f8d10008cabc0663dc09"),
             version,
@@ -196,7 +198,7 @@ fn expressions_drop_a_word_after_the_unit_and_after_each_operand() {
     literal.extend_from_slice(&2.0_f64.to_le_bytes());
     literal.extend_from_slice(&0_u16.to_le_bytes());
     let marked = mark(&literal, &[6, 14]);
-    for version in [10, 13] {
+    for version in [10, 12, 13] {
         let ranges = retained_ranges(
             type_id("047aa7f8d2118f09c0005a9a2378d04f"),
             version,
@@ -252,7 +254,7 @@ fn a_planar_sketch_drops_the_word_before_its_transform() {
         let before_transform = plain.len() - 16 + 4 * 6;
         let marked = mark(&plain, &[6, 18, 30, 38, 42, 46, before_transform]);
         assert_eq!(marked.len() - before_transform, 20);
-        for version in [10, 13] {
+        for version in [10, 12, 13] {
             let ranges = retained_ranges(
                 type_id("114d8790d011f8d10008cabc0663dc09"),
                 version,
@@ -293,7 +295,7 @@ fn a_profile_selection_drops_the_word_before_its_value() {
     plain.push(0);
     let marked = mark(&plain, &[6, 18, 30, 34, 42, 47]);
     assert_eq!(marked.len(), 51);
-    for version in [10, 13] {
+    for version in [10, 12, 13] {
         let ranges = retained_ranges(
             type_id("3b2477a4d1118f96000826bd0663dc09"),
             version,
@@ -385,7 +387,7 @@ fn constraint_records_drop_their_words_and_keep_the_version_15_length() {
     }
     let marked = mark(&plain, &[6, 18, 30, 38, 46, 50]);
     assert_eq!(marked.len(), 66);
-    for version in [10, 13] {
+    for version in [10, 12, 13] {
         let ranges = retained_ranges(
             type_id("944d8790d011f8d10008cabc0663dc09"),
             version,
@@ -518,7 +520,7 @@ fn a_fillet_edge_set_and_a_feature_dimension_drop_their_words_in_both_versions()
     plain.extend_from_slice(&[0, 0, 0, 0, 0]);
     plain.extend_from_slice(&0x8000_0043_u32.to_le_bytes());
     let marked = mark(&plain, &[6]);
-    for version in [10, 13] {
+    for version in [10, 12, 13] {
         let ranges = retained_ranges(
             type_id("b1377779d2116794a00049803603c8c9"),
             version,
@@ -527,4 +529,27 @@ fn a_fillet_edge_set_and_a_feature_dimension_drop_their_words_in_both_versions()
         .expect("dimension layout");
         assert_eq!(strip(&marked, &ranges), plain);
     }
+}
+
+#[test]
+fn a_segment_major_12_model_root_drops_its_own_trailing_words() {
+    const MODEL_ROOT: &str = "164d8790d011f8d10008cabc0663dc09";
+    // A plain record of 200 bytes takes six words, so the marked record is
+    // 224 bytes and the trailing words sit 170, 162, 142, and 54 bytes
+    // before its end.
+    let plain = vec![0xAA_u8; 200];
+    let marked_len = plain.len() + 6 * 4;
+    let mut positions = vec![6, 18];
+    for distance in [170, 162, 142, 54] {
+        positions.push(marked_len - distance);
+    }
+    positions.sort_unstable();
+    let marked = mark(&plain, &positions);
+    assert_eq!(marked.len(), marked_len);
+    let ranges = retained_ranges(type_id(MODEL_ROOT), 12, &marked).expect("version-12 layout");
+    assert_eq!(strip(&marked, &ranges), plain);
+    // The version-10 and version-13 distances select other positions, whose
+    // bytes are not words.
+    assert!(retained_ranges(type_id(MODEL_ROOT), 10, &marked).is_none());
+    assert!(retained_ranges(type_id(MODEL_ROOT), 13, &marked).is_none());
 }

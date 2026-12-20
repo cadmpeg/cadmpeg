@@ -18,7 +18,7 @@ use crate::feature::node::{Node, NodeKind};
 use crate::pmdc::{
     flags_extension, inventor_id, reference_list, Cursor, PmDcReference, PmDcReferenceList,
 };
-use crate::record_identity::{Located, RecordPayload};
+use crate::record_identity::{Located, RecordIdentity, RecordPayload};
 
 /// Type identifier of a `PmDc` model root.
 pub(crate) const MODEL_ROOT_TYPE: [u8; 16] = inventor_id(0x9087_4d16);
@@ -42,6 +42,11 @@ const MODEL_ROOT_V10_TRAILING_VALUES: usize = 5;
 /// Segment major version 10: index of the parameter-table reference among the
 /// model root values.
 const MODEL_ROOT_V10_TABLE_VALUE: usize = 4;
+/// The segment major versions whose model roots store four values after the
+/// identifiers and one further u32 after the terminal value.
+const MODEL_ROOT_TRAILING_VALUE_MAJORS: [u8; 2] = [11, 12];
+/// Segment major versions 11 and 12: u32 values after the identifiers.
+const MODEL_ROOT_V12_TRAILING_VALUES: usize = 4;
 /// Native family tag of the flat-pattern model feature.
 pub(crate) const FLAT_PATTERN_KIND: &str = "FlatPattern";
 
@@ -73,11 +78,20 @@ pub(crate) struct PmDcModelRootPayload {
     pub(crate) brep_segment: String,
     pub(crate) scale: cadmpeg_ir::scalar::FiniteReal,
     pub(crate) terminal_value: u32,
+    /// The u32 that the segment-major-11 and -12 model root stores after
+    /// `terminal_value`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_trailing_value"
+    )]
+    pub(crate) trailing_value: Option<u32>,
 }
 
 pub(crate) type PmDcModelRoot = Located<PmDcModelRootPayload>;
 
 cadmpeg_core::named_optional_field!(deserialize_flags_extension, u32, "flags_extension");
+cadmpeg_core::named_optional_field!(deserialize_trailing_value, u32, "trailing_value");
 
 impl RecordPayload for PmDcModelRootPayload {
     const KIND: &'static str = "model-root";
@@ -233,6 +247,17 @@ pub(crate) fn parse_model_root(
         }
         values.extend(cursor.u32_array::<MODEL_ROOT_V10_TRAILING_VALUES>("model root values")?);
         (values, identifiers, MODEL_ROOT_V10_TABLE_VALUE)
+    } else if MODEL_ROOT_TRAILING_VALUE_MAJORS.contains(&version) {
+        let mut values = cursor
+            .u32_array::<MODEL_ROOT_V10_LEADING_VALUES>("model root values")?
+            .to_vec();
+        let mut identifiers = Vec::with_capacity(MODEL_ROOT_V10_IDENTIFIERS);
+        for _ in 0..MODEL_ROOT_V10_IDENTIFIERS {
+            let identifier = cursor.take_array::<16>("model root value identifier")?;
+            identifiers.push(crate::pmdc::type_id_string(identifier));
+        }
+        values.extend(cursor.u32_array::<MODEL_ROOT_V12_TRAILING_VALUES>("model root values")?);
+        (values, identifiers, MODEL_ROOT_V10_TABLE_VALUE)
     } else {
         let values = cursor
             .u32_array::<MODEL_ROOT_VALUE_COUNT>("model root values")?
@@ -249,6 +274,10 @@ pub(crate) fn parse_model_root(
     let brep_segment = cursor.utf16(ctx, "model root B-rep segment name")?;
     let scale = cursor.f64("model root scale")?;
     let terminal_value = cursor.u32("model root terminal value")?;
+    let trailing_value = MODEL_ROOT_TRAILING_VALUE_MAJORS
+        .contains(&version)
+        .then(|| cursor.u32("model root trailing value"))
+        .transpose()?;
     cursor.finish("model root")?;
     Ok(PmDcModelRootPayload {
         save_version_major: version,
@@ -266,6 +295,7 @@ pub(crate) fn parse_model_root(
         brep_segment,
         scale,
         terminal_value,
+        trailing_value,
     })
 }
 
@@ -400,6 +430,44 @@ pub(crate) fn resolve_scopes(
     Ok(scopes)
 }
 
+/// Resolve the parameter-table nodes of an assembly's `AmDc` segment. A table
+/// node whose context reference names the segment's single browser root node
+/// owns document parameters, the same rule as a part table whose context names
+/// the document model root. A segment with no browser root or with more than
+/// one resolves no table, and a table whose context names no browser root
+/// resolves no owner.
+pub(crate) fn resolve_assembly_scopes(
+    roots: &[RecordIdentity],
+    tables: &[PmDcParameterTable],
+    scopes: &mut ParameterScopes,
+) {
+    let mut root_ordinals: HashMap<&str, Vec<u32>> = HashMap::new();
+    for root in roots {
+        root_ordinals
+            .entry(root.segment_token.as_str())
+            .or_default()
+            .push(root.record_ordinal);
+    }
+    for table in tables {
+        let token = table.identity.segment_token.as_str();
+        let Some(ordinals) = root_ordinals.get(token) else {
+            continue;
+        };
+        if ordinals.len() != 1 {
+            continue;
+        }
+        if table.context.record_ordinal() != Some(ordinals[0]) {
+            continue;
+        }
+        scopes.insert(
+            token,
+            table.identity.record_ordinal,
+            ParameterScope::Document,
+            &table.names,
+        );
+    }
+}
+
 /// One flat-pattern node for each flat-pattern model root of a
 /// segment that has exactly one document model root.
 ///
@@ -438,6 +506,9 @@ pub(crate) fn project_model_nodes(
             placed: false,
             below_end: false,
             flat_pattern: true,
+            holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: NodeKind::FlatPattern,
         });
         ordinal = ordinal

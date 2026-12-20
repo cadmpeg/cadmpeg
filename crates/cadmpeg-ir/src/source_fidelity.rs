@@ -180,6 +180,23 @@ impl DecodeSidecar {
         fidelity: &SourceFidelity,
         annotations: &Annotations,
     ) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
+        let workers = cadmpeg_core::parallelism();
+        let map_entries = annotations.provenance.len()
+            + annotations.exactness().len()
+            + fidelity.retained_records.len();
+        if workers > 1 && map_entries >= 512 {
+            return write_bound_parallel(writer, ir_sha256, report, fidelity, annotations, workers);
+        }
+        Self::write_bound_serial(writer, ir_sha256, report, fidelity, annotations)
+    }
+
+    pub(crate) fn write_bound_serial<R: Serialize + ?Sized>(
+        writer: &mut dyn std::io::Write,
+        ir_sha256: &Sha256Digest,
+        report: &R,
+        fidelity: &SourceFidelity,
+        annotations: &Annotations,
+    ) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
         let sidecar = BoundSidecar {
             ir_sha256,
             report,
@@ -737,6 +754,213 @@ impl Serialize for FidelityWrite<'_> {
             self.serialize_erased(adapter)
         })
     }
+}
+
+fn write_bound_parallel<R: Serialize + ?Sized>(
+    writer: &mut dyn std::io::Write,
+    ir_sha256: &Sha256Digest,
+    report: &R,
+    fidelity: &SourceFidelity,
+    annotations: &Annotations,
+    workers: usize,
+) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
+    use crate::hash::finite_json::CanonicalJsonError;
+    use cadmpeg_core::finite_json::{render_pretty_at, JsonFloats};
+
+    fn render_field<T: Serialize + ?Sized>(
+        level: usize,
+        out: &mut Vec<u8>,
+        key: &str,
+        value: &T,
+        trailing_comma: bool,
+    ) -> Result<(), CanonicalJsonError> {
+        out.resize(out.len() + 2 * level, b' ');
+        out.push(b'"');
+        out.extend_from_slice(key.as_bytes());
+        out.extend_from_slice(b"\": ");
+        render_pretty_at(level, JsonFloats::Canonical, out, &|s| value.serialize(s))
+            .map_err(CanonicalJsonError::from)?;
+        if trailing_comma {
+            out.push(b',');
+        }
+        out.push(b'\n');
+        Ok(())
+    }
+
+    let retained = RetainedWrite {
+        records: &fidelity.retained_records,
+        left_out: (!fidelity.cadir_stubs.is_empty()).then_some(&fidelity.cadir_stubs),
+    };
+    let unrep = unrepresented(retained.kept().map(|(_, record)| record));
+
+    let mut header = Vec::with_capacity(4096);
+    header.extend_from_slice(b"{\n");
+    render_field(1, &mut header, "ir_version", &IrVersion, true)?;
+    render_field(1, &mut header, "ir_sha256", ir_sha256, true)?;
+    render_field(1, &mut header, "report", report, true)?;
+    header.extend_from_slice(b"  \"fidelity\": {\n");
+    render_field(
+        2,
+        &mut header,
+        "decode_digest",
+        &fidelity.decode_digest,
+        true,
+    )?;
+    render_field(2, &mut header, "file_digests", &fidelity.file_digests, true)?;
+    if let Some(content_digest) = &fidelity.content_digest {
+        render_field(2, &mut header, "content_digest", content_digest, true)?;
+    }
+    render_field(
+        2,
+        &mut header,
+        "codec_digests",
+        &fidelity.codec_digests,
+        true,
+    )?;
+    render_field(2, &mut header, "unrepresented", &unrep, true)?;
+    header.extend_from_slice(b"    \"annotations\": {\n");
+    writer.write_all(&header).map_err(|e| {
+        CanonicalJsonError::from(cadmpeg_core::finite_json::FiniteJsonError::Write(e))
+    })?;
+
+    let provenance_entries: Vec<(
+        &crate::annotations::AnnotationKey,
+        &crate::provenance::AnnotationProvenance,
+    )> = annotations.provenance.iter().collect();
+    write_map_parallel(
+        writer,
+        3,
+        "provenance",
+        &provenance_entries,
+        1024,
+        workers,
+        true,
+    )?;
+    drop(provenance_entries);
+
+    let exactness_entries: Vec<(
+        &crate::annotations::AnnotationKey,
+        &crate::annotations::ExactnessNote,
+    )> = annotations.exactness().iter().collect();
+    write_map_parallel(
+        writer,
+        3,
+        "exactness",
+        &exactness_entries,
+        1024,
+        workers,
+        false,
+    )?;
+    drop(exactness_entries);
+
+    writer.write_all(b"    },\n").map_err(|e| {
+        CanonicalJsonError::from(cadmpeg_core::finite_json::FiniteJsonError::Write(e))
+    })?;
+
+    let retained_entries: Vec<(&UnknownId, &RetainedSourceRecord)> = retained.kept().collect();
+    write_map_parallel(
+        writer,
+        2,
+        "retained_records",
+        &retained_entries,
+        128,
+        workers,
+        false,
+    )?;
+
+    writer.write_all(b"  }\n}").map_err(|e| {
+        CanonicalJsonError::from(cadmpeg_core::finite_json::FiniteJsonError::Write(e))
+    })?;
+    Ok(())
+}
+
+fn write_map_parallel<K: Serialize + Sync, V: Serialize + Sync>(
+    writer: &mut dyn std::io::Write,
+    level: usize,
+    name: &str,
+    entries: &[(&K, &V)],
+    chunk_size: usize,
+    workers: usize,
+    trailing_comma: bool,
+) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
+    use crate::hash::finite_json::CanonicalJsonError;
+    use cadmpeg_core::finite_json::{render_pretty_at, JsonFloats};
+    use cadmpeg_core::parallelism::{stream, Window};
+
+    let write_err = |e: std::io::Error| {
+        CanonicalJsonError::from(cadmpeg_core::finite_json::FiniteJsonError::Write(e))
+    };
+    let mut prefix = Vec::with_capacity(2 * level + name.len() + 8);
+    prefix.resize(2 * level, b' ');
+    prefix.push(b'"');
+    prefix.extend_from_slice(name.as_bytes());
+    prefix.extend_from_slice(b"\": ");
+    if entries.is_empty() {
+        prefix.extend_from_slice(if trailing_comma { b"{},\n" } else { b"{}\n" });
+        return writer.write_all(&prefix).map_err(write_err);
+    }
+    prefix.extend_from_slice(b"{\n");
+    writer.write_all(&prefix).map_err(write_err)?;
+
+    let entry_level = level + 1;
+    let render_chunk = |slice: &[(&K, &V)], is_last: bool| -> Result<Vec<u8>, CanonicalJsonError> {
+        let mut out = Vec::with_capacity(slice.len() * 96);
+        for (idx, (key, value)) in slice.iter().enumerate() {
+            out.resize(out.len() + 2 * entry_level, b' ');
+            render_pretty_at(0, JsonFloats::Canonical, &mut out, &|s| key.serialize(s))
+                .map_err(CanonicalJsonError::from)?;
+            out.extend_from_slice(b": ");
+            render_pretty_at(entry_level, JsonFloats::Canonical, &mut out, &|s| {
+                value.serialize(s)
+            })
+            .map_err(CanonicalJsonError::from)?;
+            if !(is_last && idx + 1 == slice.len()) {
+                out.push(b',');
+            }
+            out.push(b'\n');
+        }
+        Ok(out)
+    };
+
+    let chunks: Vec<&[(&K, &V)]> = entries.chunks(chunk_size).collect();
+    let total_chunks = chunks.len();
+    if total_chunks < 2 || workers <= 1 {
+        let bytes = render_chunk(entries, true)?;
+        writer.write_all(&bytes).map_err(write_err)?;
+    } else {
+        let mut outcome: Result<(), CanonicalJsonError> = Ok(());
+        stream(
+            total_chunks,
+            workers.min(total_chunks),
+            Window {
+                items: 2 * workers,
+                weight: 16 << 20,
+            },
+            |at| render_chunk(chunks[at], at + 1 == total_chunks),
+            |res| res.as_ref().map_or(0, Vec::len),
+            |_at, res| match res {
+                Ok(bytes) => {
+                    if let Err(err) = writer.write_all(&bytes) {
+                        outcome = Err(write_err(err));
+                        false
+                    } else {
+                        true
+                    }
+                }
+                Err(err) => {
+                    outcome = Err(err);
+                    false
+                }
+            },
+        );
+        outcome?;
+    }
+
+    let mut suffix = Vec::with_capacity(2 * level + 4);
+    suffix.resize(2 * level, b' ');
+    suffix.extend_from_slice(if trailing_comma { b"},\n" } else { b"}\n" });
+    writer.write_all(&suffix).map_err(write_err)?;
+    Ok(())
 }
 
 /// The retained records a write states: each of `records` other than those

@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::products::ProductDefinitionKind;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::AlibreLossCode;
@@ -234,6 +236,8 @@ pub(crate) enum Operation {
     Sketch(Box<Sketch>),
     SpatialSketch(Box<SpatialSketch>),
     Extrude {
+        /// Whether the extrusion removes material; `None` for an unknown selector.
+        cut: Option<bool>,
         sketch: usize,
         end: End,
         reversed: bool,
@@ -288,10 +292,20 @@ pub(crate) struct Feature {
     pub(crate) operation: Operation,
 }
 
+#[derive(Debug)]
+pub(crate) struct DimensionAnnotation {
+    pub(crate) parameter: usize,
+    pub(crate) plane: Frame,
+    pub(crate) points: [Vec2; 3],
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct History {
+    pub(crate) length_unit: Option<UnitSymbol>,
     pub(crate) parameters: Vec<Parameter>,
+    pub(crate) dimension_annotations: Vec<DimensionAnnotation>,
     pub(crate) features: Vec<Feature>,
+    pub(crate) solid_outputs: std::collections::BTreeSet<u32>,
     /// The position in `features` of the state that holds each positive index
     /// of the list, which is the state number the face records of
     /// `AUTOGRAPH_DATA` give.
@@ -300,7 +314,101 @@ pub(crate) struct History {
     /// read, if one does not; the features from that position on may follow
     /// an operation the history does not hold.
     pub(crate) first_unread: Option<usize>,
+    /// The `subType` of the document profile: 1 for a part, 2 for an
+    /// assembly, and 4 for a sheet-metal part. `None` when the profile states
+    /// no `subType`, or states two that differ.
+    pub(crate) document_subtype: Option<i64>,
     pub(crate) losses: Vec<LossNote>,
+}
+
+impl History {
+    /// The kind of product that the document subtype names. A value outside
+    /// 1, 2, and 4 names none.
+    pub(crate) fn document_kind(&self) -> Option<ProductDefinitionKind> {
+        match self.document_subtype? {
+            1 | 4 => Some(ProductDefinitionKind::Part),
+            2 => Some(ProductDefinitionKind::Assembly),
+            _ => None,
+        }
+    }
+}
+
+/// The `subType` that the profiles of the stream state.
+pub(crate) fn document_subtype(part: &Part21) -> Option<i64> {
+    let mut found = part
+        .instances
+        .values()
+        .filter(|instance| instance.name == "PROFILE")
+        .filter_map(|profile| profile.arg(0).and_then(Value::refs))
+        .flatten()
+        .filter_map(|id| part.of(id, "INTEGERVALUEPAIR"))
+        .filter(|pair| pair.arg(0).and_then(Value::as_str) == Some("subType"))
+        .filter_map(|pair| pair.arg(1).and_then(Value::as_int));
+    let first = found.next()?;
+    found.all(|other| other == first).then_some(first)
+}
+
+fn solid_output_shape(operation: &Instance, part: &Part21) -> bool {
+    let (arity, settings): (usize, Vec<(usize, Value)>) = match operation.name.as_str() {
+        "EXTRUDESKETCHOPERATION" => {
+            // 0 adds material and 1 removes it. Both make a full solid.
+            if !matches!(operation.arg(1), Some(Value::Int(0 | 1))) {
+                return false;
+            }
+            (
+                10,
+                vec![
+                    (4, Value::Null),
+                    (5, Value::Null),
+                    (6, Value::Null),
+                    (7, Value::Int(2)),
+                    (8, Value::Null),
+                    (9, Value::Enum("F".into())),
+                ],
+            )
+        }
+        "REVOLVESKETCHOPERATION" => (
+            10,
+            vec![
+                (1, Value::Int(0)),
+                (4, Value::Null),
+                (5, Value::Null),
+                (6, Value::Int(2)),
+                (9, Value::Enum("F".into())),
+            ],
+        ),
+        "SWEEPSKETCHOPERATION" => {
+            let condition = operation
+                .arg(9)
+                .and_then(Value::as_ref)
+                .and_then(|id| part.get(id));
+            if !condition.is_some_and(|record| {
+                record.name == "SWEEPENTIREPATHCONDITION"
+                    && record.args.is_empty()
+                    && record.parts.is_empty()
+            }) {
+                return false;
+            }
+            (
+                11,
+                vec![
+                    (0, Value::List(Vec::new())),
+                    (1, Value::Int(0)),
+                    (4, Value::Null),
+                    (5, Value::Null),
+                    (6, Value::Null),
+                    (7, Value::Enum("F".into())),
+                    (8, Value::Int(2)),
+                    (10, Value::Enum("F".into())),
+                ],
+            )
+        }
+        _ => return false,
+    };
+    operation.args.len() == arity
+        && settings
+            .iter()
+            .all(|(index, value)| operation.arg(*index) == Some(value))
 }
 
 struct Reader<'a> {
@@ -1087,6 +1195,27 @@ enum Read {
     Unmapped(&'static str),
 }
 
+fn length_unit(part: &Part21) -> Option<UnitSymbol> {
+    let mut formats = part.instances.values().filter(|record| {
+        record.name == "MEASUREMENTFORMATPAIR"
+            && record.arg(0).and_then(Value::as_str) == Some("Distance Format")
+    });
+    let pair = formats.next()?;
+    if formats.next().is_some() {
+        return None;
+    }
+    let format = part.of(pair.arg(1)?.as_ref()?, "MEASUREMENTFORMAT")?;
+    let segments = format.arg(0)?.refs()?;
+    let [segment] = segments.as_slice() else {
+        return None;
+    };
+    let segment = part.of(*segment, "MEASUREMENTSEGMENTFORMAT")?;
+    match (segment.arg(6)?.as_str()?, segment.arg(10)?.as_real()?) {
+        ("\"", 25.4) => Some(UnitSymbol::In),
+        _ => None,
+    }
+}
+
 /// Reads the feature history, or `None` where the stream names another schema
 /// or holds no part state context.
 pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
@@ -1112,7 +1241,11 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
         sketch_at: BTreeMap::new(),
         plane_at: BTreeMap::new(),
         axis_at: BTreeMap::new(),
-        history: History::default(),
+        history: History {
+            document_subtype: document_subtype(part),
+            length_unit: length_unit(part),
+            ..History::default()
+        },
     };
     for table in part
         .instances
@@ -1257,17 +1390,50 @@ impl<'a> Reader<'a> {
     }
 
     fn sweep_sketch(&mut self, record: u32, role: &str) -> Result<usize, CodecError> {
-        self.sketch_feature(record).inspect_err(|_| {
-            let class = self
-                .part
-                .get(record)
-                .map_or("missing record", |item| item.name.as_str());
-            self.history
-                .losses
-                .push(AlibreLossCode::HistorySweepSketchUnresolved.note(format!(
-                    "sweep {role} record #{record} ({class}) has no decoded sketch state"
-                )));
-        })
+        let spatial = (role == "path")
+            .then(|| {
+                self.history.features.iter().position(|feature| {
+                    let Operation::SpatialSketch(sketch) = &feature.operation else {
+                        return false;
+                    };
+                    if sketch.record != record {
+                        return false;
+                    }
+                    let primitives = self
+                        .part
+                        .get(record)
+                        .and_then(|design| design.arg(1))
+                        .and_then(Value::as_ref)
+                        .and_then(|id| self.part.get(id))
+                        .and_then(|source| source.arg(1))
+                        .and_then(Value::refs)
+                        .unwrap_or_default();
+                    !primitives.is_empty()
+                        && primitives.iter().all(|id| {
+                            self.part
+                                .get(*id)
+                                .filter(|primitive| primitive.name == "FIGUREPRIMITIVEXYZ")
+                                .and_then(|primitive| primitive.arg(2))
+                                .and_then(Value::as_ref)
+                                .and_then(|id| self.part.get(id))
+                                .is_some_and(|geometry| geometry.name == "LINEXYZ")
+                        })
+                })
+            })
+            .flatten();
+        spatial
+            .map_or_else(|| self.sketch_feature(record), Ok)
+            .inspect_err(|_| {
+                let class = self
+                    .part
+                    .get(record)
+                    .map_or("missing record", |item| item.name.as_str());
+                self.history
+                    .losses
+                    .push(AlibreLossCode::HistorySweepSketchUnresolved.note(format!(
+                        "sweep {role} record #{record} ({class}) has no decoded sketch state"
+                    )));
+            })
     }
 
     fn feature(&mut self, state: &Instance, operation: &Instance) -> Result<Feature, CodecError> {
@@ -1365,6 +1531,11 @@ impl<'a> Reader<'a> {
                     .ok_or_else(|| bad("an end condition has no direction flag"))?;
                 self.dimension_annotations(operation, &name);
                 Operation::Extrude {
+                    cut: match operation.arg(1) {
+                        Some(Value::Int(0)) => Some(false),
+                        Some(Value::Int(1)) => Some(true),
+                        _ => None,
+                    },
                     sketch,
                     end: End::Blind(self.parameter(depth)?),
                     reversed,
@@ -1561,6 +1732,20 @@ impl<'a> Reader<'a> {
             }
             other => self.unmapped(other, &name),
         };
+        if matches!(
+            kind,
+            Operation::Extrude { .. } | Operation::Revolve { .. } | Operation::Sweep { .. }
+        ) {
+            if solid_output_shape(operation, self.part) {
+                self.history.solid_outputs.insert(state.id);
+            } else {
+                self.history
+                    .losses
+                    .push(AlibreLossCode::HistoryBodyFormUnresolved.note(format!(
+                        "state {name} has operation settings outside the proven solid form"
+                    )));
+            }
+        }
         Ok(Feature {
             record: state.id,
             name,
@@ -1568,21 +1753,57 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Charges the `DESIGNDIMENSION` list of attribute 0, which the history
-    /// does not map.
+    fn dimension_annotation(&mut self, record: u32) -> Result<DimensionAnnotation, CodecError> {
+        let dimension = self.get(record, "DESIGNDIMENSION", "not a DESIGNDIMENSION")?;
+        let parameter = reference(dimension, 3, "a dimension has no parameter")?;
+        let linear = self.get(
+            reference(dimension, 1, "a dimension has no presentation")?,
+            "LINEARDIMENSION",
+            "a dimension presentation is not linear",
+        )?;
+        if reference(linear, 2, "a linear dimension has no parameter")? != parameter {
+            return Err(bad("dimension parameter references disagree"));
+        }
+        let plane = frame(
+            self.part,
+            reference(dimension, 2, "a dimension has no plane")?,
+        )?;
+        let mut points = [[0.0; 2]; 3];
+        for (at, index) in [16, 17, 21].into_iter().enumerate() {
+            let value = point(
+                self.part,
+                reference(linear, index, "a dimension has no point")?,
+                2,
+            )?;
+            points[at] = [value[0] * CM_TO_MM, value[1] * CM_TO_MM];
+        }
+        Ok(DimensionAnnotation {
+            parameter: self.parameter(parameter)?,
+            plane,
+            points,
+        })
+    }
+
     fn dimension_annotations(&mut self, operation: &Instance, state: &str) {
-        if operation
-            .arg(0)
-            .and_then(Value::as_list)
-            .is_some_and(|dimensions| !dimensions.is_empty())
-        {
-            self.history
-                .losses
-                .push(
-                    AlibreLossCode::HistoryDimensionAnnotationUnmapped.note(format!(
-                    "state {state} holds a dimension annotation, which the history does not map"
-                )),
-                );
+        let Some(dimensions) = operation.arg(0).and_then(Value::as_list) else {
+            return;
+        };
+        for dimension in dimensions {
+            let result = dimension
+                .as_ref()
+                .ok_or_else(|| bad("a dimension is not a reference"))
+                .and_then(|record| self.dimension_annotation(record));
+            let detail = match result {
+                Ok(annotation) => {
+                    self.history.dimension_annotations.push(annotation);
+                    "parameter and placement retained; annotation style, measurement format and axis role remain unmapped".to_owned()
+                }
+                Err(reason) => format!("dimension record unread: {reason}"),
+            };
+            self.history.losses.push(
+                AlibreLossCode::HistoryDimensionAnnotationUnmapped
+                    .note(format!("state {state}: {detail}")),
+            );
         }
     }
 
@@ -1677,6 +1898,54 @@ mod tests {
             loss.message,
             "sweep path record #1 (DESIGNSKETCHXYZ) has no decoded sketch state"
         );
+    }
+
+    #[test]
+    fn spatial_sweep_paths_require_only_lines() {
+        for geometry in ["LINEXYZ", "ARCXYZ", "BSPLINEXYZ", "UNKNOWNXYZ"] {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+            let text = format!(
+                "DATA;
+                #1=DESIGNSKETCHXYZ('path',#2);
+                #2=SKETCHXYZ('',(#3,#4),(),(),#7);
+                #3=FIGUREPRIMITIVEXYZ((),(),#5);
+                #4=FIGUREPRIMITIVEXYZ((),(),#6);
+                #5=LINEXYZ($,#8,#9);
+                #6={geometry}($,#8,#9);
+                #7=CONSTRAINTCONTEXTXYZ((),());
+                #8=CARTESIAN_POINT($,(1.,2.,3.));
+                #9=VECTOR($,#10,4.);
+                #10=DIRECTION($,(0.,0.,1.)); ENDSEC;"
+            );
+            let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
+            let mut reader = Reader {
+                part: &part,
+                sketch_at: BTreeMap::new(),
+                plane_at: BTreeMap::new(),
+                axis_at: BTreeMap::new(),
+                history: History::default(),
+            };
+            let sketch = reader.spatial_sketch(part.get(1).unwrap()).unwrap();
+            reader.history.features.push(Feature {
+                record: 11,
+                name: "path".to_owned(),
+                operation: Operation::SpatialSketch(Box::new(sketch)),
+            });
+            assert_eq!(
+                reader.sweep_sketch(1, "path").is_ok(),
+                geometry == "LINEXYZ"
+            );
+            assert!(reader.sweep_sketch(1, "profile").is_err());
+            let unresolved = reader
+                .history
+                .losses
+                .iter()
+                .filter(|loss| loss.code == AlibreLossCode::HistorySweepSketchUnresolved.kind())
+                .count();
+            assert_eq!(unresolved, if geometry == "LINEXYZ" { 1 } else { 2 });
+        }
     }
 
     #[test]
@@ -2042,5 +2311,95 @@ ENDSEC;";
             reader.constraint(5, &sketch, &owners, &axes).unwrap(),
             Read::Unmapped(_)
         ));
+    }
+}
+
+#[cfg(test)]
+mod body_form_tests {
+    use super::*;
+
+    #[test]
+    fn an_unread_thickness_parameter_prevents_solid_output() {
+        for (name, args) in [
+            (
+                "EXTRUDESKETCHOPERATION",
+                vec![
+                    Value::List(vec![]),
+                    Value::Int(0),
+                    Value::Ref(2),
+                    Value::Ref(3),
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                    Value::Int(2),
+                    Value::Null,
+                    Value::Enum("F".into()),
+                ],
+            ),
+            (
+                "REVOLVESKETCHOPERATION",
+                vec![
+                    Value::List(vec![]),
+                    Value::Int(0),
+                    Value::Ref(2),
+                    Value::Ref(3),
+                    Value::Null,
+                    Value::Null,
+                    Value::Int(2),
+                    Value::Ref(7),
+                    Value::Ref(8),
+                    Value::Enum("F".into()),
+                ],
+            ),
+            (
+                "SWEEPSKETCHOPERATION",
+                vec![
+                    Value::List(vec![]),
+                    Value::Int(0),
+                    Value::Ref(2),
+                    Value::List(vec![Value::Ref(3)]),
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                    Value::Enum("F".into()),
+                    Value::Int(2),
+                    Value::Ref(9),
+                    Value::Enum("F".into()),
+                ],
+            ),
+        ] {
+            let mut part = Part21::default();
+            for (id, class) in [(9, "SWEEPENTIREPATHCONDITION"), (10, "DOUBLEPARAMETER")] {
+                part.instances.insert(
+                    id,
+                    Instance {
+                        id,
+                        name: class.into(),
+                        args: vec![],
+                        parts: vec![],
+                    },
+                );
+            }
+            let mut operation = Instance {
+                id: 1,
+                name: name.into(),
+                args,
+                parts: vec![],
+            };
+            assert!(solid_output_shape(&operation, &part));
+            operation.args[1] = Value::Int(1);
+            assert_eq!(
+                solid_output_shape(&operation, &part),
+                name == "EXTRUDESKETCHOPERATION"
+            );
+            operation.args[1] = Value::Int(2);
+            assert!(!solid_output_shape(&operation, &part));
+            operation.args[1] = Value::Int(0);
+            operation.args[4] = Value::Ref(10);
+            assert!(!solid_output_shape(&operation, &part));
+            operation.args[4] = Value::Null;
+            operation.args.push(Value::Null);
+            assert!(!solid_output_shape(&operation, &part));
+        }
     }
 }

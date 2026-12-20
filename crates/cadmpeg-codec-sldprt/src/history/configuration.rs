@@ -40,11 +40,13 @@ const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
 /// directions lives in the callers, around the shared calls below, not inside
 /// this prefix.
 #[derive(Clone, Copy)]
-pub(crate) enum HistoryEnrichment {
-    /// Decode path: includes `enrich_history_hole_constructions`.
-    Read,
-    /// Write path and configuration reprojection: omits hole constructions.
-    Write,
+pub(crate) enum HistoryEnrichment<'a> {
+    /// Decode path: includes `enrich_history_hole_constructions`, and reads
+    /// the start objects by the start class tags of the lane walks.
+    Read(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
+    /// Configuration reprojection: omits hole constructions, and reads the
+    /// start objects by the same walked start class tags as the decode path.
+    Write(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
 }
 
 /// Semantic-projection mode of `resolved_features::parameters::enrich_history_parameters`
@@ -82,17 +84,19 @@ pub(crate) fn enrich_history_semantic(
     lanes: &[crate::records::FeatureInputLane],
     supplemental_lanes: &[crate::records::FeatureInputLane],
     pmi_dimensions: &[crate::records::PmiDimension],
-    mode: HistoryEnrichment,
-    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    mode: HistoryEnrichment<'_>,
+    part: PartStatement,
 ) -> Result<(Datums, Vec<cadmpeg_ir::report::loss::LossNote>), cadmpeg_core::CodecError> {
+    let (HistoryEnrichment::Read(walked) | HistoryEnrichment::Write(walked)) = mode;
     crate::resolved_features::terminations::enrich_history_extrusion_terminations(
-        ctx, histories, lanes,
+        ctx, histories, lanes, walked,
     )?;
     let ambiguous_body_features =
         crate::resolved_features::terminations::enrich_history_combine_selections(
             histories, lanes,
         )?;
-    crate::resolved_features::terminations::enrich_history_sweep_profiles(histories, lanes);
+    let sweep_section_notes =
+        crate::resolved_features::terminations::enrich_history_sweep_profiles(histories, lanes);
     crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
         histories,
         lanes,
@@ -102,26 +106,31 @@ pub(crate) fn enrich_history_semantic(
     crate::resolved_features::direct_edits::enrich_history_move_face_translations(histories, lanes);
     crate::resolved_features::direct_edits::enrich_history_move_body_translations(histories, lanes);
     enrich_history_parameters_semantic(histories, lanes);
-    if matches!(mode, HistoryEnrichment::Read) {
+    if matches!(mode, HistoryEnrichment::Read(_)) {
         crate::resolved_features::holes::enrich_history_hole_constructions(histories, lanes);
         crate::resolved_features::holes::enrich_history_cosmetic_thread_diameters(histories, lanes);
     } else {
         crate::resolved_features::holes::
             enrich_history_cosmetic_thread_diameters_without_hole_constructions(histories, lanes, |_, _| {});
     }
-    let mut datums = Datums::read(ctx, histories, lanes, length_unit)?;
+    let mut datums = Datums::read(ctx, histories, lanes, part.length_unit)?;
     datums.state_distances(histories);
     crate::pmi::enrich_history_parameters(histories, pmi_dimensions);
     apply_evaluated_parameters(ctx, histories)?;
     datums.place(histories, lanes)?;
-    let mut losses = Vec::new();
+    let mut losses = sweep_section_notes;
     if ambiguous_body_features > 0 {
         losses.push(crate::loss::SldprtLossCode::FeatureBodyPathAmbiguous.note(format!(
             "{ambiguous_body_features} feature(s) retain ambiguous compact body-path candidates because a local identifier also spells a complete tagged entry."
         )));
     }
-    losses
-        .extend(crate::resolved_features::axes::enrich_history_revolution_inputs(histories, lanes));
+    losses.extend(
+        crate::resolved_features::axes::enrich_history_revolution_inputs(
+            histories,
+            lanes,
+            part.version,
+        ),
+    );
     Ok((datums, losses))
 }
 
@@ -201,6 +210,15 @@ pub(crate) fn project_configuration_design_states(
     project_configuration_design_states_within(ctx, parameters, sources, work_limit)
 }
 
+/// What a part states of itself that the history enrichments read.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PartStatement {
+    /// The length unit the part states, in which a bare display reads.
+    pub(crate) length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    /// The version of the part (`sldprt.md` §8.2).
+    pub(crate) version: Option<u32>,
+}
+
 /// The native records a configuration pass projects from.
 #[derive(Clone, Copy)]
 pub(crate) struct ConfigurationSources<'a> {
@@ -208,10 +226,11 @@ pub(crate) struct ConfigurationSources<'a> {
     pub(crate) histories: &'a [FeatureHistory],
     pub(crate) lanes: &'a [crate::records::FeatureInputLane],
     pub(crate) pmi_dimensions: &'a [crate::records::PmiDimension],
-    /// The length unit the part states, in which a bare display reads.
-    pub(crate) length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    pub(crate) part: PartStatement,
     /// The nodes of the histories that every lane enriches.
     pub(crate) nodes: &'a [Node],
+    /// The start class tags the lane walks read.
+    pub(crate) walked_starts: &'a crate::resolved_features::extrusion_start::WalkedStartTags,
 }
 
 fn project_configuration_design_states_within(
@@ -225,8 +244,9 @@ fn project_configuration_design_states_within(
         histories,
         lanes,
         pmi_dimensions,
-        length_unit,
+        part,
         nodes,
+        walked_starts,
     } = sources;
     let assignments =
         configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes);
@@ -322,8 +342,8 @@ fn project_configuration_design_states_within(
             scoped_lanes,
             &[],
             pmi_dimensions,
-            HistoryEnrichment::Write,
-            length_unit,
+            HistoryEnrichment::Write(walked_starts),
+            part,
         )?;
         let mut configuration_nodes = design_nodes::read(&projection, &datums, scoped_lanes)?;
         inherit_plane_references(&mut configuration_nodes, nodes);
@@ -585,7 +605,10 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 ctx,
                 &mut nodes,
                 &mut read.sketches,
-                &mut read.sketch_entities,
+                crate::resolved_features::profiles::CompactSketchEntities {
+                    projected: &mut read.sketch_entities,
+                    texts: &mut read.sketch_texts,
+                },
                 histories,
                 scoped_cached_lanes,
                 &mut losses,
@@ -601,6 +624,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 crate::resolved_features::profiles::MarkerSketchEntities {
                     projected: &mut read.sketch_entities,
                     held: &mut held_handles,
+                    texts: &mut read.sketch_texts,
                 },
                 crate::resolved_features::profiles::MarkerSources {
                     histories,
@@ -690,6 +714,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 spatial_entities: &mut read.spatial_sketch_entities,
             },
             &mut losses,
+            &|lane| exact.known_tags(lane),
         );
         read.configuration_sweep_paths
             .insert(configuration_id.clone(), sweep_paths);

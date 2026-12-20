@@ -31,7 +31,7 @@ const MIN_OVERLAP_FRACTION_TOLERANCE: f64 = 1.0e-6;
 
 /// Normalized `[0, 1]` coverage gap tolerance when checking that fragments and
 /// counted members mutually cover each other.
-const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
+pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
 enum RingCurveEntry {
     Analytic(ProfileBoundarySegment),
@@ -57,6 +57,29 @@ pub(super) fn ring_holds(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, true)
+}
+
+pub(super) fn ring_holds_without_circle_seams(
+    ring: &ArrangementRing,
+    members: &[(SketchEntityUse, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, false)
+}
+
+fn ring_holds_with_seams(
+    ring: &ArrangementRing,
+    members: &[(SketchEntityUse, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+    use_circle_seams: bool,
 ) -> Result<bool, CodecError> {
     let has_coincident = ring
         .fragments
@@ -162,7 +185,8 @@ pub(super) fn ring_holds(
         else {
             return Ok(false);
         };
-        if usize::try_from(*count).ok() != Some(curve_piece_list.pieces.len())
+        if use_circle_seams
+            && usize::try_from(*count).ok() != Some(curve_piece_list.pieces.len())
             && !circle_seams.is_empty()
         {
             cuts.extend(circle_seams);
@@ -410,7 +434,7 @@ fn collect_coincident_cuts(
 
 type SpanOverlap = ([f64; 2], [f64; 2]);
 
-fn coincident_interval_overlap(
+pub(super) fn coincident_interval_overlap(
     frag_entity: &SketchEntity,
     [f_lo, f_hi]: [f64; 2],
     mem_entity: &SketchEntity,
@@ -611,7 +635,7 @@ fn coincident_interval_overlap(
     }
 }
 
-fn unit_interval_covered(spans: &[[f64; 2]], eps: f64) -> bool {
+pub(super) fn unit_interval_covered(spans: &[[f64; 2]], eps: f64) -> bool {
     if spans.is_empty() {
         return false;
     }

@@ -28,8 +28,8 @@ use cadmpeg_registry::{
 use crate::application::artifact_store::{self, PayloadSpool, ReportDestination};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
 use crate::application::transcoder::{
-    self, emit_export_plan, export_target, ConversionPolicy, DestinationPolicy, SourceRequest,
-    StrictnessFlags, TargetSelection, Validation,
+    self, emit_cadir_stdout, emit_export_plan, export_target, ConversionPolicy, DestinationPolicy,
+    SourceRequest, StrictnessFlags, TargetSelection, Validation,
 };
 use crate::application::validators::validate_loaded;
 use crate::design_diff::{combine_verdicts, verdict_name, DesignDiff, DesignReport};
@@ -487,29 +487,51 @@ pub(crate) fn dump(
             }
         }
         let spool = destination.path().and_then(PayloadSpool::beside);
+        let readers = if destination.path().is_some() {
+            loader::DigestReaders::Any
+        } else {
+            loader::DigestReaders::None
+        };
         let loaded = loader::load_artifact_spooled(
             inputs,
             path,
             &args.options(),
             forced,
             spool.as_ref(),
-            loader::DigestReaders::Any,
+            readers,
         )?;
-        let encoder = build_encoder(Format::Cadir);
-        let mut input = loaded
-            .encode_input()
-            .with_limits(args.options().policy.limits);
-        if let Some(spool) = &spool {
-            input = input.with_spool(spool, loaded.rendering.as_ref());
-        }
-        let plan = encoder.plan(input).map_err(|error| {
-            ApplicationError::from(error)
-                .at_stage(RefusalStage::Plan)
-                .with_load(&loaded)
-        })?;
-        let emission =
+        let emission = if matches!(
+            destination,
+            crate::application::transcoder::ResolvedDestination::Stdout
+        ) {
+            let input = loaded
+                .encode_input()
+                .with_limits(args.options().policy.limits);
+            let plan = cadmpeg_ir::codec::write::CadirEncoder
+                .plan_stream(input)
+                .map_err(|error| {
+                    ApplicationError::from(error)
+                        .at_stage(RefusalStage::Plan)
+                        .with_load(&loaded)
+                })?;
+            emit_cadir_stdout(plan, &loaded.origin)
+                .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Export))?
+        } else {
+            let encoder = build_encoder(Format::Cadir);
+            let mut input = loaded
+                .encode_input()
+                .with_limits(args.options().policy.limits);
+            if let Some(spool) = &spool {
+                input = input.with_spool(spool, loaded.rendering.as_ref());
+            }
+            let plan = encoder.plan(input).map_err(|error| {
+                ApplicationError::from(error)
+                    .at_stage(RefusalStage::Plan)
+                    .with_load(&loaded)
+            })?;
             emit_export_plan(plan, Format::Cadir, &destination, &loaded.origin, spool)
-                .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Export))?;
+                .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Export))?
+        };
         print_export_emission(&mut io::stderr(), &emission, FullReport::of(report_path))?;
         if let Some(report) = loaded.decode_report() {
             print_decode_report(&mut io::stderr(), report, FullReport::of(report_path))?;

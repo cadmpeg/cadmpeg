@@ -309,6 +309,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             resolved: Some(plane_frame),
             resolved_in: BTreeMap::default(),
         })),
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -641,6 +642,7 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
         owner,
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

@@ -167,15 +167,46 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
             .iter()
             .map(|(state_id, topology)| (*state_id, &**topology))
             .collect();
-        let mut topology_queries = TopologyQueryCache::default();
-        for (position, scope, operand) in active {
-            if let Err(error) = bind_active_edge_operand_for_scope(
-                operand,
-                scope,
-                &terminal_topologies,
-                &mut topology_queries,
-            ) {
+        let workers = cadmpeg_core::parallelism();
+        if workers > 1 && active.len() >= 16 {
+            let active_locked: Vec<_> = active
+                .into_iter()
+                .map(|(position, scope, operand)| (position, scope, std::sync::Mutex::new(operand)))
+                .collect();
+            let chunk_size = (active_locked.len() / workers).clamp(4, 32);
+            let chunks: Vec<_> = active_locked.chunks(chunk_size).collect();
+            let errors = crate::scoped::ordered(chunks.len(), |ci| {
+                let mut topology_queries = TopologyQueryCache::default();
+                let mut local_first = None;
+                for (position, scope, operand) in chunks[ci] {
+                    let mut guard = operand
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Err(error) = bind_active_edge_operand_for_scope(
+                        *guard,
+                        scope,
+                        &terminal_topologies,
+                        &mut topology_queries,
+                    ) {
+                        keep_first_error(&mut local_first, *position, error);
+                    }
+                }
+                local_first
+            });
+            for (position, error) in errors.into_iter().flatten() {
                 keep_first_error(&mut first_error, position, error);
+            }
+        } else {
+            let mut topology_queries = TopologyQueryCache::default();
+            for (position, scope, operand) in active {
+                if let Err(error) = bind_active_edge_operand_for_scope(
+                    operand,
+                    scope,
+                    &terminal_topologies,
+                    &mut topology_queries,
+                ) {
+                    keep_first_error(&mut first_error, position, error);
+                }
             }
         }
     }
@@ -965,12 +996,12 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
     let structure = structure?;
     let [first, second] = &structure.clauses;
     let common_edge_reference = common_surface_patch_reference(
-        first.edge_reference_ordinals,
-        second.edge_reference_ordinals,
+        &first.edge_reference_ordinals,
+        &second.edge_reference_ordinals,
     )?;
     let common_face_reference = common_surface_patch_reference(
-        first.face_reference_ordinals,
-        second.face_reference_ordinals,
+        &first.face_reference_ordinals,
+        &second.face_reference_ordinals,
     )?;
     let edge_reference = usize::try_from(common_edge_reference)
         .ok()
@@ -1007,8 +1038,8 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
     }
 }
 
-pub(super) fn common_surface_patch_reference(left: [u32; 2], right: [u32; 2]) -> Option<u32> {
-    let mut common = left.into_iter().collect::<HashSet<_>>();
+pub(super) fn common_surface_patch_reference(left: &[u32], right: &[u32]) -> Option<u32> {
+    let mut common = left.iter().copied().collect::<HashSet<_>>();
     common.retain(|reference| right.contains(reference));
     (common.len() == 1)
         .then(|| common.into_iter().next())

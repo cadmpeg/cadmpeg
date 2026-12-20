@@ -678,7 +678,7 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
         }],
     ];
     // The instance's associative identifier is 10, so its first placed
-    // curve, the circle, is 12.
+    // curve, the circle, is 11.
     let instance_link = Located::new(
         PmDcEntityStyleLinkPayload {
             save_version_major: 22,
@@ -703,13 +703,137 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
     for edge in &mut body.wires[1].edges {
         edge.name = Some(EdgeName {
             naming_type: i64::from(NAMING_TYPE),
-            associative_id: 12,
+            associative_id: 11,
         });
     }
     let bodies = [body];
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let raw = [instance, circle];
     let style_links = [instance_link];
+    let mut index = ProfileIndex::new(&bodies, &links, &style_links, &raw, &entities);
+    for id in 1..=4 {
+        index.curves.insert(
+            ("segment", SKETCH_ORDINAL, id),
+            Some(format!("inventor:design:sketch-entity#segment-{}", 10 + id)),
+        );
+    }
+    let profile = index
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
+        .expect("resolved profile");
+    let ProfileRead::Regions { regions, .. } = profile else {
+        panic!("profile regions");
+    };
+    assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
+}
+
+#[test]
+fn a_block_instance_orders_curves_by_definition_link_and_bases_on_max_sketch_id() {
+    let style_link = |owner_one_based: u32, associative_id: u32, entity_type: u32, at: u32| {
+        Located::new(
+            PmDcEntityStyleLinkPayload {
+                save_version_major: 22,
+                header: PmDcLinkedHeader {
+                    header_value: 0,
+                    header_id: 0,
+                    values: [0; 2],
+                    flags_extension: None,
+                    owner: PmDcReference::new(owner_one_based, true).expect("owner reference"),
+                    parent: PmDcReference::new(0, false).expect("null reference"),
+                    next: PmDcReference::new(0, false).expect("null reference"),
+                },
+                value: 0,
+                associative_id,
+                entity_type,
+            },
+            RecordTypeId::from_bytes(ENTITY_STYLE_LINK_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            at,
+        )
+    };
+    let (mut sketch, mut entities) = square_with_hole();
+    let instance = raw_entity(
+        16,
+        SKETCH_ORDINAL + 1,
+        &cadmpeg_core::json!({
+            "form": "block_instance",
+            "definition": {"index": 41, "qualified": true},
+            "group": {"index": 0, "qualified": false},
+            "masks": [0x0111, 0x00ca],
+            "placement": [[1.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]],
+            "value": 1,
+        }),
+    );
+    let sketch_line = raw_entity(
+        17,
+        SKETCH_ORDINAL + 1,
+        &cadmpeg_core::json!({
+            "form": "line",
+            "points": {
+                "marker": 2,
+                "metadata": {"values": [2, 0], "width": "u32"},
+                "references": [
+                    {"index": 0, "qualified": false},
+                    {"index": 0, "qualified": false},
+                ],
+            },
+            "auxiliary": [],
+            "origin": [0.0, 0.0],
+            "direction": [1.0, 0.0],
+        }),
+    );
+    let circle_json = cadmpeg_core::json!({
+        "form": "circle",
+        "points": {
+            "marker": 2,
+            "metadata": {"values": [2, 0], "width": "u32"},
+            "references": [
+                {"index": 0, "qualified": false},
+                {"index": 0, "qualified": false},
+            ],
+        },
+        "auxiliary": [],
+        "center": {"index": 41, "qualified": true},
+        "radius": 0.3,
+        "state": 1,
+    });
+    // Record 41 has a lower entity-style associative id (10) than record 40 (20),
+    // so placed ids number record 41 before record 40, starting at 5 + 1 = 6.
+    let circle_later_id = raw_entity(40, 41, &circle_json);
+    let circle_earlier_id = raw_entity(41, 41, &circle_json);
+    let mut placed_first = entities[4].clone();
+    placed_first.id =
+        crate::sketch::block_curve_id(&instance, &circle_earlier_id).expect("placed curve id");
+    placed_first.native_ref = Some(circle_earlier_id.id());
+    entities[4] = placed_first.clone();
+    sketch.profiles = vec![
+        entities[..4]
+            .iter()
+            .map(|entity| CurveUse {
+                entity: entity.id.clone(),
+                reversed: false,
+            })
+            .collect(),
+        vec![CurveUse {
+            entity: placed_first.id.clone(),
+            reversed: false,
+        }],
+    ];
+    let mut body = profile_body((0.0, 0.0));
+    for edge in &mut body.wires[1].edges {
+        edge.name = Some(EdgeName {
+            naming_type: i64::from(NAMING_TYPE),
+            associative_id: 6,
+        });
+    }
+    let bodies = [body];
+    let links = [kernel_link(20, 7), kernel_link(21, 8)];
+    let raw = [instance, sketch_line, circle_later_id, circle_earlier_id];
+    let style_links = [
+        style_link(17, 2, super::BLOCK_INSTANCE_LINK_ENTITY_TYPE, 60),
+        style_link(18, 5, super::CURVE_LINK_ENTITY_TYPE, 61),
+        style_link(41, 20, super::CURVE_LINK_ENTITY_TYPE, 62),
+        style_link(42, 10, super::CURVE_LINK_ENTITY_TYPE, 63),
+    ];
     let mut index = ProfileIndex::new(&bodies, &links, &style_links, &raw, &entities);
     for id in 1..=4 {
         index.curves.insert(

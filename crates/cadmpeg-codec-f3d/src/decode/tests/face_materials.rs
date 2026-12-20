@@ -230,6 +230,7 @@ fn make_body_binding(
             component_owner: None,
             component_owner_unresolved: false,
             history_only: false,
+            selector_ordinal: false,
             consumers: Vec::new(),
             id: crate::ids::native_design_body_binding_id(stream, asm_key_offset),
             stream: stream.into(),
@@ -249,7 +250,7 @@ fn make_body_binding(
 
 #[test]
 fn default_body_names_are_identified() {
-    use super::super::is_default_body_name;
+    use crate::design::decode::presentation::is_default_body_name;
     assert!(is_default_body_name("Body"));
     assert!(is_default_body_name("Body1"));
     assert!(is_default_body_name("Body2"));

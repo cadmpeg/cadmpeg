@@ -62,7 +62,7 @@ pub(crate) fn current_headroom() -> Option<u64> {
 pub(crate) fn can_parallel_arena() -> bool {
     PROBE_RUN.with(|run| {
         run.get()
-            .is_some_and(|r| r.workers > 1 && r.depth_at_arena == 3)
+            .is_some_and(|r| r.workers > 1 && r.depth_at_arena == 2)
     })
 }
 
@@ -73,7 +73,7 @@ pub(crate) fn probe_arena_chunks<T: Serialize + Sync>(
 ) -> Option<usize> {
     type ProbeChunkResult = (Vec<(usize, Bound)>, Option<usize>);
     let run = PROBE_RUN.with(Cell::get)?;
-    if run.depth_at_arena != 3 || workers <= 1 {
+    if run.depth_at_arena != 2 || workers <= 1 {
         return None;
     }
     let remaining_headroom = match run.initial_headroom {
@@ -89,32 +89,34 @@ pub(crate) fn probe_arena_chunks<T: Serialize + Sync>(
         return None;
     }
     let next_chunk = std::sync::atomic::AtomicUsize::new(0);
+    let all_done = std::sync::Mutex::new(Vec::new());
+    let floats = run.floats;
+    let worker = || {
+        let mut out = Vec::new();
+        loop {
+            let slot = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(&(base_idx, chunk)) = chunks.get(slot) else {
+                break;
+            };
+            let res = probe_chunk(chunk, base_idx, floats, remaining_headroom);
+            out.push((slot, res));
+        }
+        if !out.is_empty() {
+            all_done
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .append(&mut out);
+        }
+    };
+    cadmpeg_core::parallelism::join_pool(workers.min(chunks.len()) - 1, &worker, worker);
     let mut results: Vec<Option<ProbeChunkResult>> =
         std::iter::repeat_with(|| None).take(chunks.len()).collect();
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers.min(chunks.len()))
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut out = Vec::new();
-                    loop {
-                        let slot = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(base_idx, chunk)) = chunks.get(slot) else {
-                            break out;
-                        };
-                        let res = probe_chunk(chunk, base_idx, run.floats, remaining_headroom);
-                        out.push((slot, res));
-                    }
-                })
-            })
-            .collect();
-        for handle in handles {
-            if let Ok(entries) = handle.join() {
-                for (slot, res) in entries {
-                    results[slot] = Some(res);
-                }
-            }
-        }
-    });
+    for (slot, res) in all_done
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        results[slot] = Some(res);
+    }
 
     let mut findings = Vec::new();
     let mut first_error_start = records.len();

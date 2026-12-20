@@ -193,11 +193,10 @@ pub(crate) struct Member {
     pub(crate) id: u32,
     /// The member's own hidden flag.
     pub(crate) hidden: bool,
-    /// The GUID of the member (attribute 5), which no occurrence carries.
+    /// The GUID of the member (attribute 5).
     pub(crate) guid: Option<String>,
     /// The GUID of the member of the subassembly that this member names
-    /// (attribute 6), or `None` for a member of the inclusion itself. No
-    /// occurrence carries it.
+    /// (attribute 6), or `None` for a member of the inclusion itself.
     pub(crate) target: Option<String>,
 }
 
@@ -298,7 +297,13 @@ pub(crate) struct Target {
     /// The text of the `TOPOLOGYSIGNATURE` (attribute 1): the GUID of a datum
     /// of the component, or the face record of a face.
     pub(crate) signature: String,
+    /// The integers at attributes 2 to 5 of the operand, when the proxy
+    /// states four.
+    pub(crate) codes: Option<[i64; 4]>,
 }
+
+/// The integers at attributes 2 to 5 of an operand, in every specimen.
+const OPERAND_CODES: [i64; 4] = [0, 0, 3, 0];
 
 /// One `DESIGNMATING` and the mate operation it names.
 #[derive(Debug, Clone, PartialEq)]
@@ -312,8 +317,13 @@ pub(crate) struct Constraint {
     /// The operands of the list at attribute 2 of the operation.
     pub(crate) others: Vec<Target>,
     /// The logicals at attributes 3 to 6 and 8 of the operation, which the
-    /// joint does not carry.
+    /// joint retains as native options.
     pub(crate) flags: [bool; 5],
+    /// The fields that differ from the values every specimen states for the
+    /// class: the logicals at attributes 3 to 6 and 8, the integers of the
+    /// operands, and attributes 10 to 12 of a distance or angle mate. Empty
+    /// when the constraint states the values of its class.
+    pub(crate) deviations: Vec<String>,
     /// The integer at attribute 7 when it is not the one the entity name
     /// states.
     pub(crate) odd_code: Option<i64>,
@@ -540,7 +550,15 @@ fn target(part: &Part21, id: u32) -> Option<Target> {
         .arg(0)?
         .as_str()?
         .to_owned();
-    Some(Target { member, signature })
+    let codes = (2..6)
+        .map(|index| proxy.arg(index).and_then(Value::as_int))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|codes| <[i64; 4]>::try_from(codes).ok());
+    Some(Target {
+        member,
+        signature,
+        codes,
+    })
 }
 
 /// The mate that a `DESIGNMATING` names, or why it does not read.
@@ -619,6 +637,7 @@ fn constraint(part: &Part21, id: u32) -> Result<Constraint, String> {
         ),
         MateKind::Coincident | MateKind::Concentric => None,
     };
+    let deviations = deviations(part, kind, operation, flags, &first, &others);
     Ok(Constraint {
         id,
         name,
@@ -626,9 +645,115 @@ fn constraint(part: &Part21, id: u32) -> Result<Constraint, String> {
         first,
         others,
         flags,
+        deviations,
         odd_code,
         value,
     })
+}
+
+/// The fields of a mate that differ from the values the specimens state for
+/// its class.
+fn deviations(
+    part: &Part21,
+    kind: MateKind,
+    operation: &Instance,
+    flags: [bool; 5],
+    first: &Target,
+    others: &[Target],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    // The logicals at attributes 3 to 6 and 8 are the same in every specimen
+    // of a class.
+    let usual = match kind {
+        MateKind::Concentric => [true, true, true, false, true],
+        MateKind::Coincident | MateKind::Distance => [false, true, false, false, false],
+        MateKind::Angle => [true, true, false, false, false],
+    };
+    for ((state, expected), index) in flags.iter().zip(usual).zip([3, 4, 5, 6, 8]) {
+        if *state != expected {
+            out.push(format!("attribute {index} is {}", logical(*state)));
+        }
+    }
+    for (position, operand) in std::iter::once(first).chain(others).enumerate() {
+        if operand.codes != Some(OPERAND_CODES) {
+            out.push(format!(
+                "operand {} states {:?} at attributes 2 to 5",
+                position + 1,
+                operand.codes
+            ));
+        }
+    }
+    let second_distance = |index: usize| {
+        operation
+            .arg(index)
+            .and_then(Value::as_ref)
+            .and_then(|parameter| part.of(parameter, "DOUBLEPARAMETER"))
+            .and_then(|parameter| parameter.arg(11))
+            .and_then(Value::as_real)
+    };
+    let x_vector = |index: usize| {
+        let record = operation
+            .arg(index)
+            .and_then(Value::as_ref)
+            .and_then(|id| part.of(id, "VECTOR"))?;
+        let direction = record
+            .arg(1)
+            .and_then(Value::as_ref)
+            .and_then(|id| vector(part, id, "DIRECTION"))?;
+        let length = record.arg(2).and_then(Value::as_real)?;
+        let unit_x = [1.0, 0.0, 0.0]
+            .iter()
+            .zip(direction)
+            .all(|(want, have)| (want - have).abs() <= ORIGIN_TOLERANCE);
+        Some(unit_x && (length - 1.0).abs() <= ORIGIN_TOLERANCE)
+    };
+    let shape = |ok: bool, index: usize, out: &mut Vec<String>| {
+        if !ok {
+            out.push(format!("attribute {index} is not the usual one"));
+        }
+    };
+    match kind {
+        MateKind::Distance => {
+            shape(
+                operation.arg(10).and_then(Value::as_logical) == Some(false),
+                10,
+                &mut out,
+            );
+            shape(
+                operation.arg(11).and_then(Value::as_int) == Some(2),
+                11,
+                &mut out,
+            );
+            shape(
+                second_distance(12).is_some_and(|value| value.abs() <= ORIGIN_TOLERANCE),
+                12,
+                &mut out,
+            );
+        }
+        MateKind::Angle => {
+            shape(x_vector(10) == Some(true), 10, &mut out);
+            shape(
+                operation.arg(11).and_then(Value::as_int) == Some(2),
+                11,
+                &mut out,
+            );
+            shape(operation.arg(12) == Some(&Value::Null), 12, &mut out);
+        }
+        MateKind::Coincident | MateKind::Concentric => {
+            if operation.args.len() > 9 {
+                out.push("the operation states attributes past 8".to_owned());
+            }
+        }
+    }
+    out
+}
+
+fn logical(state: bool) -> char {
+    if state {
+        'T'
+    } else {
+        'F'
+    }
 }
 
 /// The origin datums of a component: the entities that attribute 1 of its
@@ -931,5 +1056,101 @@ mod tests {
     #[test]
     fn the_known_entity_names_are_sorted_for_the_search() {
         assert!(KNOWN_ENTITIES.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    fn mate_fixture(entity: &str, operands: usize) -> super::Part21 {
+        use super::{Instance, Value};
+        let mut part = super::Part21::default();
+        let records = [
+            (
+                1,
+                "DESIGNMATING",
+                vec![Value::Str("mate".into()), Value::Ref(2)],
+            ),
+            (
+                2,
+                entity,
+                vec![
+                    Value::List(vec![]),
+                    Value::Ref(3),
+                    Value::List(vec![Value::Ref(3); operands]),
+                    Value::Enum("F".into()),
+                    Value::Enum("T".into()),
+                    Value::Enum("F".into()),
+                    Value::Enum("F".into()),
+                    Value::Int(1),
+                    Value::Enum("F".into()),
+                ],
+            ),
+            (
+                3,
+                "OPERATIONTARGETPROXY",
+                vec![Value::Ref(4), Value::Ref(5)],
+            ),
+            (4, "DESIGNMEMBER", vec![]),
+            (5, "TOPOLOGYSIGNATURE", vec![Value::Str("datum".into())]),
+        ];
+        for (id, name, args) in records {
+            part.instances.insert(
+                id,
+                Instance {
+                    id,
+                    name: name.into(),
+                    args,
+                    parts: vec![],
+                },
+            );
+        }
+        part
+    }
+
+    #[test]
+    fn known_mates_read_operand_lists_and_trailing_nulls() {
+        for operands in [0, 1, 2] {
+            for trailing in [0, 1, 2] {
+                let mut part = mate_fixture("COINCIDENTMATEOPERATION", operands);
+                part.instances
+                    .get_mut(&2)
+                    .unwrap()
+                    .args
+                    .extend(std::iter::repeat_n(super::Value::Null, trailing));
+                let mate = super::constraint(&part, 1).unwrap();
+                assert_eq!(mate.others.len(), operands);
+                assert!(mate.odd_code.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_mates_stay_unread_with_nulls_or_trailing_attributes() {
+        for operands in [0, 1, 2] {
+            for trailing in [0, 1, 2] {
+                let mut part = mate_fixture("TANGENTMATEOPERATION", operands);
+                part.instances
+                    .get_mut(&2)
+                    .unwrap()
+                    .args
+                    .extend(std::iter::repeat_n(super::Value::Null, trailing));
+                let error = super::constraint(&part, 1).unwrap_err();
+                assert!(error.contains("TANGENTMATEOPERATION"));
+                assert!(KNOWN_ENTITIES
+                    .binary_search(&"TANGENTMATEOPERATION")
+                    .is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn known_mates_refuse_null_operands_and_non_reference_lists() {
+        for value in [
+            super::Value::Null,
+            super::Value::List(vec![super::Value::Null]),
+        ] {
+            let mut part = mate_fixture("COINCIDENTMATEOPERATION", 1);
+            part.instances.get_mut(&2).unwrap().args[2] = value;
+            assert!(super::constraint(&part, 1)
+                .unwrap_err()
+                .contains("list of operands"));
+        }
     }
 }

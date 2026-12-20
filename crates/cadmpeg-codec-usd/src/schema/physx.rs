@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `PhysX` API schemas that the codec carries (spec §16.8).
+//! The solver API schemas that the codec carries: the `PhysX`, Newton, and
+//! `MuJoCo` schemas (spec §16.8, §16.9).
 //!
-//! Each attribute has a value kind and a unit. A unit that depends on the
+//! Each schema belongs to one solver. Each attribute has a value kind and a
+//! unit. A unit that depends on the
 //! joint degree of freedom, on the mimic joint's axes, or on another
 //! attribute of the schema resolves when the attribute is read.
 
+mod mujoco;
+mod newton;
 mod table;
+
+use std::collections::BTreeSet;
 
 use crate::schema::{attribute, Issues};
 use crate::stage::Prim;
@@ -143,18 +149,80 @@ impl Attribute {
     }
 }
 
+/// The schemas and attributes of one solver.
+struct Solver {
+    name: &'static str,
+    holders: &'static [(&'static str, Holder)],
+    attributes: &'static [Attribute],
+}
+
+/// The solvers whose schemas the codec carries.
+const SOLVERS: &[Solver] = &[
+    Solver {
+        name: "physx",
+        holders: table::HOLDERS,
+        attributes: table::ATTRIBUTES,
+    },
+    Solver {
+        name: "newton",
+        holders: newton::HOLDERS,
+        attributes: newton::ATTRIBUTES,
+    },
+    Solver {
+        name: "mujoco",
+        holders: mujoco::HOLDERS,
+        attributes: mujoco::ATTRIBUTES,
+    },
+];
+
+/// Carried schemas and the API schema that each applies as a built-in.
+const BUILT_IN: &[(&str, &str)] = &[
+    ("MjcEqualityJointAPI", "NewtonMimicAPI"),
+    ("MjcJointAPI", "NewtonJointAPI"),
+    ("NewtonArticulationRootAPI", "PhysicsArticulationRootAPI"),
+];
+
+/// The API schemas applied to `prim`: the authored ones and the built-in
+/// schemas of the carried ones.
+pub(crate) fn applied<'l>(prim: &Prim<'l>) -> BTreeSet<&'l str> {
+    let mut schemas = prim.api_schemas();
+    let built_in: Vec<&'static str> = BUILT_IN
+        .iter()
+        .filter(|(schema, _)| schemas.contains(schema))
+        .map(|(_, built_in)| *built_in)
+        .collect();
+    schemas.extend(built_in);
+    schemas
+}
+
+/// The solver and the holder of carried schema `schema`, without its
+/// instance name.
+fn carried(schema: &str) -> Option<(&'static str, Holder)> {
+    SOLVERS.iter().find_map(|solver| {
+        solver
+            .holders
+            .iter()
+            .find(|(name, _)| *name == schema)
+            .map(|(_, holder)| (solver.name, *holder))
+    })
+}
+
 /// The holder of carried schema `schema`, without its instance name.
 pub(crate) fn holder(schema: &str) -> Option<Holder> {
-    table::HOLDERS
-        .iter()
-        .find(|(name, _)| *name == schema)
-        .map(|(_, holder)| *holder)
+    carried(schema).map(|(_, holder)| holder)
+}
+
+/// The solver of carried schema `schema`, without its instance name, such
+/// as `physx`.
+pub(crate) fn solver(schema: &str) -> Option<&'static str> {
+    carried(schema).map(|(solver, _)| solver)
 }
 
 /// The attributes of carried schema `schema`.
 pub(crate) fn attributes(schema: &str) -> impl Iterator<Item = &'static Attribute> + '_ {
-    table::ATTRIBUTES
+    SOLVERS
         .iter()
+        .flat_map(|solver| solver.attributes)
         .filter(move |attribute| attribute.schema == schema)
 }
 
@@ -184,17 +252,21 @@ pub(crate) fn namespace(base: &str, instance: Option<&str>) -> Option<String> {
 }
 
 /// The authored properties of `prim` in the namespace of applied schema
-/// `schema` that the codec does not carry.
+/// `schema` that no carried schema applied to `prim` carries.
 pub(crate) fn uncarried(prim: &Prim<'_>, schema: &str) -> Vec<String> {
     let (base, instance) = split(schema);
     let Some(prefix) = namespace(base, instance) else {
         return Vec::new();
     };
+    let applied = applied(prim);
     prim.property_names()
         .into_iter()
         .filter(|name| name.starts_with(&prefix))
         .filter(|name| {
-            !attributes(base).any(|attribute| attribute.instance_name(instance) == *name)
+            !applied.iter().any(|applied| {
+                let (base, instance) = split(applied);
+                find(base, instance, name).is_some()
+            })
         })
         .map(str::to_owned)
         .collect()
