@@ -1437,10 +1437,9 @@ impl ReplaySolves {
             key.numbers(&[f64::from(u8::from(stretch.full_period))])?;
             Some(key)
         })();
-        solves.shared.stretch_fits.solve(
-            ctx,
-            &[&solves.shared.stretches],
-            &solves.shared.stretches,
+        solves.shared.stretch_fits.solve_with_wait(
+            (ctx, Some(&solves.shared.waiting_flights)),
+            (&[&solves.shared.stretches], &solves.shared.stretches),
             key,
             || fit().map(|cache| cache.map(Arc::new)),
             |cache| surface_bytes(cache.as_deref().map(|cache| &cache.surface)),
