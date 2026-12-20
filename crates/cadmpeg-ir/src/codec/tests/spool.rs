@@ -145,3 +145,64 @@ fn a_spooled_decode_that_gives_up_a_record_leaves_the_json_of_the_document_it_re
     assert_eq!(held.pop(), Some(b'\n'));
     assert_eq!(spooled, held);
 }
+
+#[test]
+fn a_cadir_stream_plan_matches_held_and_refuses_before_writing_bytes() {
+    let result = decode(None);
+    let held = held_payload(&result);
+    let mut streamed = Vec::new();
+    let stream_plan = CadirEncoder
+        .plan_stream(EncodeInput::new(
+            result.ir(),
+            Some(result.source_fidelity()),
+        ))
+        .unwrap();
+    let stream_report = stream_plan.write_to(&mut streamed).unwrap();
+    assert_eq!(streamed, held);
+
+    let held_report = CadirEncoder
+        .plan(EncodeInput::new(
+            result.ir(),
+            Some(result.source_fidelity()),
+        ))
+        .unwrap()
+        .report()
+        .clone();
+    assert_eq!(stream_report, held_report);
+
+    // Owned/modified document path (deep curve restated/dropped by bounds)
+    let mut deep_ir = unit_cube().unwrap();
+    super::add_procedural_curve(&mut deep_ir, "deep", None, Some(super::deep_line()));
+    let deep_held_plan = CadirEncoder
+        .plan(
+            EncodeInput::new(&deep_ir, None)
+                .with_limits(cadmpeg_core::decode::ResourceLimits::service()),
+        )
+        .unwrap();
+    let deep_held_report = deep_held_plan.report().clone();
+    let mut deep_held = Vec::new();
+    deep_held_plan.write_to(&mut deep_held).unwrap();
+
+    let deep_stream_plan = CadirEncoder
+        .plan_stream(
+            EncodeInput::new(&deep_ir, None)
+                .with_limits(cadmpeg_core::decode::ResourceLimits::service()),
+        )
+        .unwrap();
+    let mut deep_streamed = Vec::new();
+    let deep_stream_report = deep_stream_plan.write_to(&mut deep_streamed).unwrap();
+    assert_eq!(deep_streamed, deep_held);
+    assert_eq!(deep_stream_report, deep_held_report);
+
+    // Strictness refusal must happen in plan_stream before any bytes are written.
+    let strict = Strictness::default().with_code("export:value.unwritable");
+    let refused = CadirEncoder.plan_stream(
+        EncodeInput::new(&deep_ir, None)
+            .with_limits(cadmpeg_core::decode::ResourceLimits::service())
+            .with_strictness(&strict),
+    );
+    assert!(matches!(
+        refused,
+        Err(crate::codec::write::EncodeError::StrictRejected(_))
+    ));
+}

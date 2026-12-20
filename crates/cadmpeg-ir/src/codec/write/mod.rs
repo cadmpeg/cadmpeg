@@ -326,6 +326,14 @@ fn plan_output<E: EncoderBackend>(
     let body = encoder
         .plan_resolved(ctx, input, target.clone())
         .map_err(EncodeError::from_backend)?;
+    Ok(finish_plan_output::<E>(input, &target, body))
+}
+
+fn finish_plan_output<E: EncoderBackend>(
+    input: EncodeInput<'_>,
+    target: &impl TargetResolution,
+    body: ExportBody,
+) -> PlannedOutputBody {
     let ExportBody {
         bytes,
         census,
@@ -551,7 +559,7 @@ fn plan_output<E: EncoderBackend>(
     };
     report.synthesis_cause = synthesis_cause;
     report.lowering = lowering;
-    Ok((report, coverage, payload, annotations))
+    (report, coverage, payload, annotations)
 }
 
 /// The loss of the factory of each table-driven member.
@@ -1815,6 +1823,277 @@ impl std::error::Error for StrictWriteRejection {}
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CadirEncoder;
 
+enum StreamIr<'a> {
+    Borrowed(&'a CadIr),
+    Owned(Box<CadIr>),
+}
+
+/// A planned CADIR export that streams canonical JSON directly to its
+/// destination without buffering the full payload in memory.
+pub struct CadirStreamPlan<'a> {
+    ir: StreamIr<'a>,
+    plan: ExportPlan,
+}
+
+impl std::fmt::Debug for CadirStreamPlan<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CadirStreamPlan")
+            .field("report", &self.plan.report)
+            .finish_non_exhaustive()
+    }
+}
+
+impl CadirStreamPlan<'_> {
+    /// Returns the complete plan-time export report.
+    #[must_use]
+    pub fn report(&self) -> &ExportReport {
+        &self.plan.report
+    }
+
+    /// Streams the canonical JSON payload followed by a trailing newline to
+    /// `writer` and returns the plan-time report.
+    pub fn write_to(self, writer: &mut dyn Write) -> Result<ExportReport, EncodeError> {
+        let ir = match &self.ir {
+            StreamIr::Borrowed(ir) => *ir,
+            StreamIr::Owned(ir) => ir.as_ref(),
+        };
+        crate::hash::write_canonical_json_stream(ir, writer).map_err(|error| match error {
+            crate::hash::finite_json::CanonicalJsonError::Serialize(error) if error.is_io() => {
+                EncodeError::Io(std::io::Error::from(error))
+            }
+            other => EncodeError::failed(CodecError::Malformed(other.to_string())),
+        })?;
+        writer.write_all(b"\n")?;
+        Ok(self.plan.report)
+    }
+}
+
+impl CadirEncoder {
+    /// Plans a CADIR export for direct streaming without holding the serialized
+    /// payload bytes in memory or requiring a spool file.
+    ///
+    /// Every bound, canonicality, validation, and strictness check completes
+    /// before this returns `Ok`, preserving refusal-before-first-byte behavior.
+    pub fn plan_stream<'a>(
+        &self,
+        input: EncodeInput<'a>,
+    ) -> Result<CadirStreamPlan<'a>, EncodeError> {
+        crate::document::check_state_chain_limit(input.ir, &input.limits)
+            .map_err(EncodeError::from_backend)?;
+        let outputs = planned_outputs(input.ir, input.outputs, Self::DEFINITION_PER_FILE)?;
+        let [_] = outputs.as_slice() else {
+            return Err(EncodeError::failed(CodecError::malformed(
+                "the CADIR stream plan holds more than one output",
+            )));
+        };
+        let unchecked = EncodeInput {
+            validation: None,
+            spool: None,
+            rendering: None,
+            ..input
+        };
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy {
+            limits: input.limits,
+        };
+        let session = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        <Self as EncoderBackend>::TARGET
+            .resolve(unchecked.ir, unchecked.target, Self::FORMAT)
+            .map_err(EncodeError::from_backend)?;
+        let planned = plan_cadir_core(&session, unchecked, true).map_err(EncodeError::from_backend);
+        if let Some(limit) = session.resource_refusal() {
+            return Err(EncodeError::from_backend(CodecError::ResourceLimit(limit)));
+        }
+        let (body, ir) = planned?;
+        let (report, coverage, payload, annotations) =
+            finish_plan_output::<Self>(unchecked, &(), body);
+        let census = report.census.clone();
+        let mut plan = ExportPlan {
+            report,
+            payloads: vec![payload],
+            censuses: vec![census],
+            format: Self::FORMAT,
+            coverage,
+            outputs,
+            annotations,
+        };
+        if let Some(validation) = input.validation {
+            plan.charge_carried_errors(input.ir, validation);
+        }
+        match input.strictness.first_refused(&plan.report.losses, false) {
+            None => Ok(CadirStreamPlan { ir, plan }),
+            Some(entry) => Err(EncodeError::StrictRejected(StrictWriteRejection {
+                report: Box::new(plan.report),
+                entry,
+            })),
+        }
+    }
+}
+
+fn plan_cadir_core<'a>(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'a>,
+    stream: bool,
+) -> Result<(ExportBody, StreamIr<'a>), CodecError> {
+    let malformed = |error: crate::hash::finite_json::CanonicalJsonError| {
+        CodecError::Malformed(error.to_string())
+    };
+    let mut owned = input
+        .fidelity
+        .filter(|fidelity| !fidelity.cadir_stubs.is_empty())
+        .map(|fidelity| {
+            let mut ir = input.ir.clone();
+            for id in &fidelity.cadir_stubs {
+                ir.native.remove_records("cadir", "unknowns", id);
+            }
+            ir
+        });
+    let mut modified_after_clean = false;
+    let source_ir = owned.as_ref().unwrap_or(input.ir);
+    let mut losses = match canonical::canonical_form(ctx, source_ir)? {
+        Some((ir, losses)) => {
+            owned = Some(ir);
+            modified_after_clean = true;
+            losses
+        }
+        None => Vec::new(),
+    };
+    if let Some(fidelity) = input.fidelity {
+        if fidelity.has_cadir_read_losses() {
+            let names = fidelity
+                .cadir_dropped
+                .iter()
+                .chain(&fidelity.cadir_stubs)
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>();
+            losses.push(loss::ExportLossCode::SourceDropped.note(format!(
+                "the CADIR write omits records given up or released by the read: {}; parts: {}",
+                names.into_iter().collect::<Vec<_>>().join(", "),
+                fidelity
+                    .cadir_parts
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )));
+        }
+    }
+    let mut native = NativeDispositions::written();
+    let spool = if stream { None } else { input.spool };
+    let rendered = spool
+        .zip(input.rendering)
+        .filter(|_| owned.is_none() && !modified_after_clean);
+    let (mut payload, measured) = if stream {
+        let current = owned.as_ref().unwrap_or(input.ir);
+        match crate::hash::probe_canonical_bounds(current) {
+            Ok(measured) => (None, measured),
+            Err(refusal) => {
+                let (ir, unwritable) =
+                    without_unwritable_records(ctx, current, &refusal, &mut native)?;
+                losses.extend(unwritable);
+                let measured = crate::hash::probe_canonical_bounds(&ir);
+                debug_assert!(
+                    measured.is_ok(),
+                    "a document without each record whose canonical JSON alone is refused \
+                     writes: every value outside the records is a checked type"
+                );
+                let measured = measured.map_err(malformed)?;
+                owned = Some(ir);
+                (None, measured)
+            }
+        }
+    } else {
+        match rendered {
+            Some((spool, rendering)) => (
+                Some(CadirPayload::Spooled(spool, rendering.clone())),
+                crate::bounds::Measured::default(),
+            ),
+            None => {
+                let current = owned.as_ref().unwrap_or(input.ir);
+                match CadirPayload::measured(current, spool) {
+                    Ok((payload, measured)) => (Some(payload), measured),
+                    Err(refusal) => {
+                        let (ir, unwritable) =
+                            without_unwritable_records(ctx, current, &refusal, &mut native)?;
+                        losses.extend(unwritable);
+                        let measured = CadirPayload::measured(&ir, spool);
+                        debug_assert!(
+                            measured.is_ok(),
+                            "a document without each record whose canonical JSON alone is refused \
+                             writes: every value outside the records is a checked type"
+                        );
+                        let (payload, measured) = measured.map_err(malformed)?;
+                        owned = Some(ir);
+                        (Some(payload), measured)
+                    }
+                }
+            }
+        }
+    };
+    if !measured.records.is_empty() || !measured.outside.is_empty() {
+        let current = owned.as_ref().unwrap_or(input.ir);
+        let (ir, unwritable) = within_the_bounds(ctx, current, &measured, &mut native)?;
+        losses.extend(unwritable);
+        if !stream {
+            payload = Some(CadirPayload::of_bytes(
+                crate::hash::finite_json::to_canonical_json_string(&ir)
+                    .map_err(malformed)?
+                    .into_bytes(),
+                spool,
+            ));
+        }
+        owned = Some(ir);
+    }
+    if holds_records(input.ir) && !holds_records(owned.as_ref().unwrap_or(input.ir)) {
+        losses.push(output_empty(
+            "the written CADIR document holds no record: each record of the document is \
+             dropped or needs one that is",
+        ));
+        let empty = without_records(owned.as_ref().unwrap_or(input.ir));
+        if !stream {
+            let written = crate::hash::finite_json::to_canonical_json_string(&empty);
+            debug_assert!(
+                written.is_ok(),
+                "the CADIR empty file writes: it holds no record, and each document-level \
+                 field it states is a checked type"
+            );
+            payload = Some(CadirPayload::of_bytes(
+                written.map_err(malformed)?.into_bytes(),
+                spool,
+            ));
+        }
+        owned = Some(empty);
+    }
+    let ir = owned.as_ref().unwrap_or(input.ir);
+    let (bytes, spooled) = match payload {
+        Some(payload) => payload.finish(),
+        None => (Vec::new(), None),
+    };
+    declare_absent_native_records(input.ir, ir, &mut native);
+    // CADIR is the neutral document itself: there is no container to
+    // replay or patch, so this encoder has one path and states it.
+    let mut body = ExportBody::synthesized(
+        bytes,
+        ir,
+        ArenaCoverage::Declared(coverage::cadir_dispositions()),
+        native,
+    );
+    body.spooled = spooled;
+    body.losses = losses;
+    body.annotations = input.fidelity.map(|fidelity| {
+        let mut annotations = fidelity.annotations.clone();
+        if !annotations.is_empty() && !std::ptr::eq(ir, input.ir) {
+            annotations.remove(&crate::annotations::Removed::before(input.ir).after(ir));
+        }
+        annotations
+    });
+    let stream_ir = match owned {
+        Some(owned) => StreamIr::Owned(Box::new(owned)),
+        None => StreamIr::Borrowed(input.ir),
+    };
+    Ok((body, stream_ir))
+}
+
 impl EncoderBackend for CadirEncoder {
     const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
@@ -1836,125 +2115,7 @@ impl EncoderBackend for CadirEncoder {
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
-        let malformed = |error: crate::hash::finite_json::CanonicalJsonError| {
-            CodecError::Malformed(error.to_string())
-        };
-        let cleaned = input
-            .fidelity
-            .filter(|fidelity| !fidelity.cadir_stubs.is_empty())
-            .map(|fidelity| {
-                let mut ir = input.ir.clone();
-                for id in &fidelity.cadir_stubs {
-                    ir.native.remove_records("cadir", "unknowns", id);
-                }
-                ir
-            });
-        let source_ir = cleaned.as_ref().unwrap_or(input.ir);
-        let (mut canonical, mut losses) = match canonical::canonical_form(ctx, source_ir)? {
-            Some((ir, losses)) => (Some(ir), losses),
-            None => (None, Vec::new()),
-        };
-        if let Some(fidelity) = input.fidelity {
-            if fidelity.has_cadir_read_losses() {
-                let names = fidelity
-                    .cadir_dropped
-                    .iter()
-                    .chain(&fidelity.cadir_stubs)
-                    .cloned()
-                    .collect::<std::collections::BTreeSet<_>>();
-                losses.push(loss::ExportLossCode::SourceDropped.note(format!(
-                    "the CADIR write omits records given up or released by the read: {}; parts: {}",
-                    names.into_iter().collect::<Vec<_>>().join(", "),
-                    fidelity.cadir_parts.iter().cloned().collect::<Vec<_>>().join("; ")
-                )));
-            }
-        }
-        let mut native = NativeDispositions::written();
-        let spool = input.spool;
-        let rendered = spool
-            .zip(input.rendering)
-            .filter(|_| cleaned.is_none() && canonical.is_none());
-        let (mut payload, measured) = match rendered {
-            Some((spool, rendering)) => (
-                CadirPayload::Spooled(spool, rendering.clone()),
-                crate::bounds::Measured::default(),
-            ),
-            None => match CadirPayload::measured(canonical.as_ref().unwrap_or(source_ir), spool) {
-                Ok(measured) => measured,
-                Err(refusal) => {
-                    let (ir, unwritable) = without_unwritable_records(
-                        ctx,
-                        canonical.as_ref().unwrap_or(source_ir),
-                        &refusal,
-                        &mut native,
-                    )?;
-                    losses.extend(unwritable);
-                    let measured = CadirPayload::measured(&ir, spool);
-                    debug_assert!(
-                        measured.is_ok(),
-                        "a document without each record whose canonical JSON alone is refused \
-                         writes: every value outside the records is a checked type"
-                    );
-                    let measured = measured.map_err(malformed)?;
-                    canonical = Some(ir);
-                    measured
-                }
-            },
-        };
-        let source = canonical.as_ref().unwrap_or(source_ir);
-        let written;
-        let ir = if measured.records.is_empty() && measured.outside.is_empty() {
-            source
-        } else {
-            let (ir, unwritable) = within_the_bounds(ctx, source, &measured, &mut native)?;
-            losses.extend(unwritable);
-            payload = CadirPayload::of_bytes(
-                crate::hash::finite_json::to_canonical_json_string(&ir)
-                    .map_err(malformed)?
-                    .into_bytes(),
-                spool,
-            );
-            written = ir;
-            &written
-        };
-        let empty;
-        let ir = if holds_records(input.ir) && !holds_records(ir) {
-            losses.push(output_empty(
-                "the written CADIR document holds no record: each record of the document is \
-                 dropped or needs one that is",
-            ));
-            empty = without_records(ir);
-            let written = crate::hash::finite_json::to_canonical_json_string(&empty);
-            debug_assert!(
-                written.is_ok(),
-                "the CADIR empty file writes: it holds no record, and each document-level \
-                 field it states is a checked type"
-            );
-            payload = CadirPayload::of_bytes(written.map_err(malformed)?.into_bytes(), spool);
-            &empty
-        } else {
-            ir
-        };
-        let (bytes, spooled) = payload.finish();
-        declare_absent_native_records(input.ir, ir, &mut native);
-        // CADIR is the neutral document itself: there is no container to
-        // replay or patch, so this encoder has one path and states it.
-        let mut body = ExportBody::synthesized(
-            bytes,
-            ir,
-            ArenaCoverage::Declared(coverage::cadir_dispositions()),
-            native,
-        );
-        body.spooled = spooled;
-        body.losses = losses;
-        body.annotations = input.fidelity.map(|fidelity| {
-            let mut annotations = fidelity.annotations.clone();
-            if !annotations.is_empty() && !std::ptr::eq(ir, input.ir) {
-                annotations.remove(&crate::annotations::Removed::before(input.ir).after(ir));
-            }
-            annotations
-        });
-        Ok(body)
+        plan_cadir_core(ctx, input, false).map(|(body, _)| body)
     }
 }
 
@@ -2239,7 +2400,7 @@ fn restate_expressions_past_the_bound(
             value_unwritable(CadirEncoder::NAME, &reason, [seed.id])
         })
         .collect();
-    let (_, measured) = crate::hash::measured_canonical_json(&*ir)
+    let measured = crate::hash::probe_canonical_bounds(&*ir)
         .map_err(|error| CodecError::Malformed(error.to_string()))?;
     Ok((losses, measured.records))
 }

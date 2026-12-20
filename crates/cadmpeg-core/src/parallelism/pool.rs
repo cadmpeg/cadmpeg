@@ -153,9 +153,14 @@ impl WorkerPool {
         self.shared.live.load(Ordering::Acquire)
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn free_workers(&self) -> usize {
         self.shared.free_workers.load(Ordering::Acquire)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn free_workers(&self) -> usize {
+        0
     }
 
     #[cfg(not(target_arch = "wasm32"))]
