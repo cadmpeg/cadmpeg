@@ -696,3 +696,30 @@ fn a_zero_distance_second_direction_states_no_coincident_instances() {
         assert_eq!((second.count, second.pitch), (3, 0.0), "{pattern}");
     }
 }
+
+#[test]
+fn pattern_intervals_leave_no_unowned_body_history() {
+    let files: [&[u8]; 6] = [
+        include_bytes!("../../../../corpus/f3d/two_target_pattern.f3d"),
+        include_bytes!("../../../../corpus/f3d/sym_q3_both.f3d"),
+        include_bytes!("../../../../corpus/f3d/sym_q3_dir2only.f3d"),
+        include_bytes!("../../../../corpus/f3d/sym_q4_dir2only.f3d"),
+        include_bytes!("../../../../corpus/f3d/sym_q3_dir1only.f3d"),
+        include_bytes!("../../../../corpus/f3d/strip_cut.f3d"),
+    ];
+    for bytes in files {
+        let decoded = F3dCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap();
+        for loss in &decoded.report().losses {
+            assert!(
+                !matches!(
+                    loss.code.to_string().as_str(),
+                    "f3d/feature.body-history-incomplete"
+                        | "f3d/feature.body-history-owner-unresolved"
+                ),
+                "{loss:?}"
+            );
+        }
+    }
+}

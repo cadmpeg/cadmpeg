@@ -67,8 +67,8 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                 accepted_local = start;
                 let [seed_u, seed_v] = seed.coordinates();
                 FinitePoint2::from_coordinates(
-                    u_domain.project(ExtendedReal::from_finite(seed_u)),
-                    v_domain.project(ExtendedReal::from_finite(seed_v)),
+                    u_domain.project_axis(surface.u_periodic(), ExtendedReal::from_finite(seed_u)),
+                    v_domain.project_axis(surface.v_periodic(), ExtendedReal::from_finite(seed_v)),
                 )
             }
             None => {
@@ -199,8 +199,14 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
             let mut accepted = false;
             for _ in 0..MAX_LINE_SEARCH_STEPS {
                 let candidate = FinitePoint2::from_coordinates(
-                    u_domain.project(ExtendedReal::stepped(u, scale, step_u)),
-                    v_domain.project(ExtendedReal::stepped(v, scale, step_v)),
+                    u_domain.project_axis(
+                        surface.u_periodic(),
+                        ExtendedReal::stepped(u, scale, step_u),
+                    ),
+                    v_domain.project_axis(
+                        surface.v_periodic(),
+                        ExtendedReal::stepped(v, scale, step_v),
+                    ),
                 );
                 if !sliced
                     && candidate.u.to_bits() == parameters.u.to_bits()
@@ -275,6 +281,15 @@ thread_local! {
     };
 }
 
+fn clear_coarse_grids() {
+    COARSE_GRIDS.with(|grids| {
+        let mut grids = grids.borrow_mut();
+        grids.grids.clear();
+        grids.grids.shrink_to_fit();
+        grids.poles = 0;
+    });
+}
+
 /// The coarse grids one thread keeps, by the address of the surface each was
 /// last searched on.
 struct CoarseGrids {
@@ -324,9 +339,13 @@ impl CoarseGrid {
 
     /// Keep this grid of `surface` for the next search on it.
     fn keep(self: Box<Self>, surface: &NurbsSurface) {
+        static REGISTER_CLEANUP: std::sync::Once = std::sync::Once::new();
         if self.surface.is_none() {
             return;
         }
+        REGISTER_CLEANUP.call_once(|| {
+            cadmpeg_core::parallelism::register_worker_idle_cleanup(clear_coarse_grids);
+        });
         let poles = self.poles();
         COARSE_GRIDS.with(|grids| {
             let mut grids = grids.borrow_mut();

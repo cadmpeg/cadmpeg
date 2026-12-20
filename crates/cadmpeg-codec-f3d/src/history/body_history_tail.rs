@@ -129,6 +129,24 @@ pub(crate) struct Change<'a> {
     pub(crate) placement: Option<PlacedState>,
 }
 
+pub(crate) fn cover_interval<'a>(change: Change<'a>, interval: &[PlacedState]) -> Vec<Change<'a>> {
+    let covered = interval
+        .iter()
+        .filter(|state| {
+            change
+                .placement
+                .is_some_and(|end| end.history == state.history)
+        })
+        .map(|state| Change {
+            feature: change.feature,
+            ordinal: change.ordinal,
+            bodies: change.bodies,
+            placement: Some(*state),
+        })
+        .collect::<Vec<_>>();
+    std::iter::once(change).chain(covered).collect()
+}
+
 pub(crate) fn collect(
     changes: &[Change<'_>],
     histories: &[AsmHistory],
@@ -226,10 +244,16 @@ fn collect_with_work(
         });
         if results.iter().all(Option::is_some) && work.charge_by(limit - pool.remaining()) {
             let tails = results.into_iter().flatten().flatten().collect::<Vec<_>>();
+            for history in histories {
+                history.clear_topologies();
+            }
             return BodyHistoryTails { tails, unread };
         }
     }
     let tails = collect_group(changes, histories, &jobs, work);
+    for history in histories {
+        history.clear_topologies();
+    }
     BodyHistoryTails { tails, unread }
 }
 

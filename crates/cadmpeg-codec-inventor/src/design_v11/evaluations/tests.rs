@@ -31,6 +31,9 @@ fn feature(key: &str, ordinal: u64, kind: NodeKind, operation: Option<Operation>
             placed: true,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind,
         },
         operation,
@@ -94,6 +97,7 @@ fn history_body(key: &str, ordinal: u32, consumed: bool, slot: u32) -> HeldBody 
         slot: body(slot).id,
         ordinal,
         identifier: 12,
+        stated: false,
     }
 }
 
@@ -168,6 +172,7 @@ fn bound_history(
         }),
         state_before: after.checked_sub(1),
         body_key,
+        result_key: None,
         binding: Binding::Bound,
     }
 }
@@ -231,9 +236,13 @@ fn project_with_evidence(
     super::super::project(
         &ctx,
         &mut ir.ir,
-        &crate::feature::FeatureInventory::default(),
+        super::super::Inventories {
+            features: &crate::feature::FeatureInventory::default(),
+            spatial: &crate::sketch::spatial::Inventory::default(),
+        },
         super::super::ParameterRecords::default(),
         reads,
+        &std::collections::BTreeMap::new(),
         &mut losses,
     )
     .expect("projection");
@@ -1008,4 +1017,28 @@ fn absent_stored_result_key_charges_the_sole_body_assumption() {
     assert!(losses[0]
         .message
         .contains("The stored result key is absent from the state; the sole body is assumed."));
+}
+
+#[test]
+fn a_stated_result_body_is_not_charged_as_assumed() {
+    let held = |stated: bool| HeldBody {
+        id: Identity::new("inventor:history-body:nest#h0000").expect("id"),
+        feature: FeatureId::mint("inventor:design:feature#f").expect("id"),
+        role: Role::Result,
+        slot: body(7).id,
+        ordinal: 1,
+        identifier: 12,
+        result_key_absent: false,
+        stated,
+    };
+    let mut losses = Vec::new();
+    charge_unnamed(&held(false), true, true, &mut losses);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureResultBodyAssumed.note("").code
+    );
+    let mut losses = Vec::new();
+    charge_unnamed(&held(true), true, true, &mut losses);
+    assert!(losses.is_empty(), "{losses:?}");
 }

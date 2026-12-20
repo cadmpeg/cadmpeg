@@ -27,6 +27,7 @@ use cadmpeg_ir::products::{ProductDefinition, Storage};
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -152,7 +153,13 @@ fn write_step_outcome_inner(
         b.losses.push(note);
     }
     b.build_with_workers(workers);
+    if let Some(error) = b.precompute_error.take() {
+        return Err(error);
+    }
     if let Some(error) = b.edge_split_error.take() {
+        return Err(error);
+    }
+    if let Some(error) = b.surface_error.take() {
         return Err(error);
     }
     if let Some(limit) = b.approximations.resource_limit() {
@@ -164,7 +171,7 @@ fn write_step_outcome_inner(
 
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
-    emitter.write_data(w)?;
+    emitter.write_data_with_workers(workers, w)?;
     writeln!(w, "ENDSEC;")?;
     writeln!(w, "END-ISO-10303-21;")?;
     Ok(outcome)
@@ -240,6 +247,47 @@ mod tests {
     fn triangle_index_widens_before_one_based_conversion() {
         assert_eq!(super::step_triangle_index(0), 1);
         assert_eq!(super::step_triangle_index(u32::MAX), 4_294_967_296);
+    }
+
+    /// A resource limit that refuses the elliptical cone net propagates out
+    /// of the surface emission instead of reducing the cone to a circular
+    /// carrier.
+    #[test]
+    fn a_refused_elliptical_cone_net_propagates_its_limit() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+        use cadmpeg_ir::examples::unit_cube;
+        use cadmpeg_ir::geometry::analytic::ConeSurface;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use std::collections::HashSet;
+
+        let mut ir = unit_cube().expect("unit cube fixture is admitted");
+        ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+                0.4,
+                0.5,
+            )
+            .expect("finite elliptical cone"),
+        ));
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = 0;
+        let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        assert!(context.charge_entities(1, "test charge").is_err());
+        let surface_id = ir.geometry.surfaces[0].id.as_str();
+        let mut builder =
+            super::Builder::new(&ir, crate::StepSchema::Ap214, HashSet::new(), &context)
+                .expect("builder over the cone cube");
+        let written = super::face_emit::emit_surface_with(&mut builder, surface_id);
+        assert!(
+            written.is_none(),
+            "a refused net writes no circular carrier"
+        );
+        assert!(builder.surface_error.is_some(), "the refusal is recorded");
     }
 }
 
@@ -340,7 +388,7 @@ type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 /// A bounded batch of fitted helices. Defer error reporting and entity
 /// allocation until the writer reaches the construction.
-struct Helices<'a, H, T> {
+pub(super) struct Helices<'a, H, T> {
     pending: Vec<(&'a str, &'a H)>,
     ready: FastMap<&'a str, Result<T, HelixNurbsError>>,
 }
@@ -351,6 +399,36 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
             pending: Vec::new(),
             ready: FastMap::default(),
         }
+    }
+
+    fn pre_fit_tail(
+        &mut self,
+        context: &cadmpeg_core::decode::DecodeContext<'_>,
+        workers: usize,
+        count: usize,
+        fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
+    ) {
+        if workers < 2 || count == 0 || context.resource_refusal().is_some() {
+            return;
+        }
+        let split_at = if count < self.pending.len() {
+            self.pending.len() - count
+        } else {
+            0
+        };
+        let batch = self.pending.split_off(split_at);
+        let jobs: Vec<_> = batch.into_iter().rev().collect();
+        let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
+        for (&(name, _), fork) in jobs.iter().zip(forks) {
+            if !context.commit_fork(&fork) {
+                break;
+            }
+            self.ready.insert(name, fork.value);
+        }
+    }
+
+    pub(super) fn peek(&self, id: &str) -> Option<&Result<T, HelixNurbsError>> {
+        self.ready.get(id)
     }
 
     fn fit(
@@ -392,7 +470,9 @@ pub(crate) struct Builder<'a> {
     edge_midpoints: FastMap<&'a str, Ref>,
     /// The encode's evaluation session, under the caller's limits.
     context: &'a cadmpeg_core::decode::DecodeContext<'a>,
+    precompute_error: Option<cadmpeg_core::CodecError>,
     edge_split_error: Option<cadmpeg_core::CodecError>,
+    surface_error: Option<cadmpeg_core::CodecError>,
     edge_occurrence_refs: FastMap<(&'a str, usize), Vec<Ref>>,
     vertex_refs: FastMap<&'a str, Ref>,
     point_refs: FastMap<&'a str, Ref>,
@@ -413,6 +493,11 @@ pub(crate) struct Builder<'a> {
     failed_helix_fits: BTreeMap<String, &'static str>,
     /// Pcurves omitted because their surface is a fitted helix surface.
     fitted_surface_pcurves: BTreeSet<String>,
+    /// Elliptical cone surfaces written as rational nets, whose u parameter
+    /// is not the stored section angle.
+    elliptical_cone_net_surfaces: BTreeSet<String>,
+    /// Pcurves omitted because their surface is an elliptical cone net.
+    elliptical_cone_net_pcurves: BTreeSet<String>,
     /// Procedural surface constructions written as sampled B-spline
     /// carriers.
     sampled_surfaces: BTreeSet<String>,
@@ -519,8 +604,8 @@ pub(crate) struct Builder<'a> {
     angle_unit: Option<Ref>,
     ratio_unit: Option<Ref>,
     geometry_emission_depth: usize,
-    construction_supports: BTreeSet<String>,
-    construction_only: ownership::ConstructionOnly,
+    construction_supports: FastSet<&'a str>,
+    construction_only: ownership::ConstructionOnly<'a>,
     approximations: approximation::Approximator<'a>,
 }
 
@@ -754,8 +839,6 @@ impl<'a> Builder<'a> {
         recovered_edges: HashSet<EdgeId>,
         context: &'a cadmpeg_core::decode::DecodeContext<'a>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
-        let construction_supports = ownership::construction_supports(ir, context)?;
-        let construction_only = ownership::ConstructionOnly::new(ir, context)?;
         let geom = &ir.geometry;
         let use_parallel_tables =
             cadmpeg_core::parallelism() > 1 && geom.faces.len() + geom.edges.len() >= 512;
@@ -876,6 +959,7 @@ impl<'a> Builder<'a> {
                 });
             });
             let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+            model_index.warm_geometry();
             let (coedge_faces, edge_coedges) = slot_coedges.unwrap_or_else(build_coedge_maps);
             let (points, bodies, shells, children, faces) = slot_topo_a.unwrap_or_else(|| {
                 (
@@ -984,6 +1068,49 @@ impl<'a> Builder<'a> {
             )
         };
 
+        let resolve_carrier = |id: &str| {
+            surfaces
+                .key_of(id)
+                .or_else(|| curves.key_of(id))
+                .or_else(|| points.key_of(id))
+        };
+        let mut construction_supports = None;
+        let mut construction_only = None;
+        if use_parallel_tables && context.resource_refusal().is_none() {
+            enum OwnershipPart<'a> {
+                Supports(FastSet<&'a str>),
+                Only(ownership::ConstructionOnly<'a>),
+            }
+            let forks = context.fork_each(2, &[0_u8, 1_u8], |fork_ctx, &task| {
+                if task == 0 {
+                    ownership::construction_supports(ir, fork_ctx, resolve_carrier)
+                        .ok()
+                        .map(OwnershipPart::Supports)
+                } else {
+                    ownership::ConstructionOnly::new(ir, fork_ctx, resolve_carrier)
+                        .ok()
+                        .map(OwnershipPart::Only)
+                }
+            });
+            for forked in forks {
+                if !context.commit_fork(&forked) {
+                    break;
+                }
+                match forked.value {
+                    OwnershipPart::Supports(s) => construction_supports = Some(s),
+                    OwnershipPart::Only(o) => construction_only = Some(o),
+                }
+            }
+        }
+        let construction_supports = match construction_supports {
+            Some(s) => s,
+            None => ownership::construction_supports(ir, context, resolve_carrier)?,
+        };
+        let construction_only = match construction_only {
+            Some(o) => o,
+            None => ownership::ConstructionOnly::new(ir, context, resolve_carrier)?,
+        };
+
         let tables = face_emit::ModelTables {
             ir,
             schema,
@@ -1012,10 +1139,11 @@ impl<'a> Builder<'a> {
             implicit_outer_bounds: FastMap::default(),
             seam_rings: FastMap::default(),
             collapsed_curveless_coedges: BTreeSet::new(),
+            zero_area_faces: BTreeSet::new(),
             omitted_prototype_bodies: FastSet::default(),
             precomputed_directed_ranges: FastMap::default(),
         };
-        let mut builder = Builder {
+        let builder = Builder {
             tables,
             approximations: approximation::Approximator::new(ir, context),
             model_name: "cadmpeg_model",
@@ -1037,7 +1165,9 @@ impl<'a> Builder<'a> {
             ),
             edge_midpoints: FastMap::default(),
             context,
+            precompute_error: None,
             edge_split_error: None,
+            surface_error: None,
             edge_occurrence_refs: FastMap::default(),
             vertex_refs: FastMap::with_capacity_and_hasher(
                 geom.vertices.len(),
@@ -1057,6 +1187,8 @@ impl<'a> Builder<'a> {
             fitted_helix_surfaces: BTreeSet::new(),
             failed_helix_fits: BTreeMap::new(),
             fitted_surface_pcurves: BTreeSet::new(),
+            elliptical_cone_net_surfaces: BTreeSet::new(),
+            elliptical_cone_net_pcurves: BTreeSet::new(),
             sampled_surfaces: BTreeSet::new(),
             sampled_curves: BTreeSet::new(),
             written_analytic_surfaces: Vec::new(),
@@ -1134,12 +1266,30 @@ impl<'a> Builder<'a> {
             construction_supports,
             construction_only,
         };
-        builder.tables.pcurve_period_shifts = builder.tables.loop_pcurve_period_shifts(context)?;
-        builder.tables.implicit_outer_bounds = builder.implicit_outer_bounds()?;
-        builder.tables.seam_rings = builder.tables.seam_rings(context)?;
-        builder.tables.collapsed_curveless_coedges =
-            builder.tables.collapsed_curveless_coedges(context)?;
         Ok(builder)
+    }
+
+    pub(crate) fn precompute_tables(
+        &mut self,
+        workers: usize,
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+        let support_feet =
+            std::sync::Arc::<cadmpeg_ir::eval::nurbs_projection::SupportFeet>::default();
+        self.tables
+            .precompute_directed_ranges_with(self.context, workers, &support_feet);
+        self.tables.pcurve_period_shifts =
+            self.tables
+                .loop_pcurve_period_shifts_parallel(self.context, workers, &support_feet)?;
+        self.tables.implicit_outer_bounds =
+            self.implicit_outer_bounds_parallel(workers, &support_feet)?;
+        self.tables.seam_rings =
+            self.tables
+                .seam_rings_parallel(self.context, workers, &support_feet)?;
+        self.tables.collapsed_curveless_coedges = self
+            .tables
+            .collapsed_curveless_coedges_parallel(self.context, workers, &support_feet)?;
+        self.tables.zero_area_faces = self.tables.find_zero_area_faces();
+        Ok(())
     }
 
     fn loss(&mut self, code: StepLossCode, message: String) {
@@ -1172,8 +1322,10 @@ impl<'a> Builder<'a> {
             .flat_map(|(_, bodies)| bodies)
             .collect();
         self.fit_ahead(workers);
-        self.tables
-            .precompute_directed_ranges(self.context, workers);
+        if let Err(limit) = self.precompute_tables(workers) {
+            self.precompute_error = Some(limit.into());
+            return;
+        }
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -1210,6 +1362,7 @@ impl<'a> Builder<'a> {
         let standalone_items = self.emit_standalone_geometry();
         emitted_items.extend(standalone_items.iter().copied());
         self.model_items.clone_from(&emitted_items);
+        self.emit_tessellations();
         self.states_structure =
             cadmpeg_ir::products::stated_definitions(&self.ir.model.product_definitions)
                 .next()
@@ -1241,6 +1394,15 @@ impl<'a> Builder<'a> {
             );
             self.shape_representations
                 .insert(product_def_shape, representation);
+            let meshes = self
+                .ir
+                .model
+                .tessellations
+                .iter()
+                .filter(|mesh| !self.drawn.meshes.contains(mesh.id.as_str()))
+                .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
+                .collect::<Vec<_>>();
+            self.attach_tessellations(representation, &meshes, context);
         }
 
         // Every instance emitted from here on writes a record of the
@@ -1249,7 +1411,6 @@ impl<'a> Builder<'a> {
         self.scaffolding = self.emitter.instance_count();
 
         self.emit_visibility(context);
-        self.emit_tessellations(context);
         self.emit_presentation(context);
         self.emit_appearance_visibility();
         let drawings = drawing::Plan::of(self.ir, self.schema);
@@ -1452,11 +1613,28 @@ impl<'a> Builder<'a> {
             }
         }
 
-        // Face-level STYLED_ITEM only: OCCT/VTK viewers read colors from
-        // ADVANCED_FACE and ignore MANIFOLD_SOLID_BREP. Bodies with no face use
-        // the shape carrier for whole-body color.
+        // OCCT/VTK viewers read body colors from ADVANCED_FACE and ignore
+        // MANIFOLD_SOLID_BREP. Bodies with no face use the shape carrier.
         let mut style_refs: HashMap<String, Ref> = HashMap::new();
         let mut styled = Vec::new();
+        for mesh in &ir.model.tessellations {
+            let Meshed::Definition {
+                color: Some(color), ..
+            } = &mesh.of
+            else {
+                continue;
+            };
+            if ir.model.appearance_bindings.iter().any(|binding| {
+                matches!(&binding.target.entity, AppearanceTarget::Tessellation(id) if id == &mesh.id)
+                    && appearances.get(binding.appearance.as_str()).is_some_and(|appearance| appearance.base_color.is_some())
+            }) {
+                continue;
+            }
+            if let Some(item) = self.tessellation_step_refs.get(mesh.id.as_str()).copied() {
+                let style = self.surface_style(*color, "", &mut style_refs);
+                styled.push(self.emit_styled_item(style, item, false));
+            }
+        }
         let mut faces: Vec<(&str, Ref)> = self
             .face_step_refs
             .iter()
@@ -2293,6 +2471,32 @@ impl<'a> Builder<'a> {
                 "SHAPE_DEFINITION_REPRESENTATION",
                 &format!("{shape},{representation}"),
             );
+            let meshes = self
+                .ir
+                .model
+                .tessellations
+                .iter()
+                .filter(|mesh| match &mesh.of {
+                    Meshed::Definition { definition, .. } => {
+                        definition == &product.id
+                            || graph.shared_products.get(&product.id) == Some(definition)
+                    }
+                    Meshed::Body { body, .. } => product.bodies.contains(body),
+                    Meshed::Unresolved => root_product == Some(&product.id),
+                    Meshed::Display { definition } => {
+                        (definition == &product.id
+                            || graph.shared_products.get(&product.id) == Some(definition))
+                            && product.bodies.iter().any(|body| {
+                                self.body_item_refs
+                                    .get(body.as_str())
+                                    .is_some_and(|items| !items.is_empty())
+                            })
+                    }
+                    Meshed::Presentation { .. } => false,
+                })
+                .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
+                .collect::<Vec<_>>();
+            self.attach_tessellations(representation, &meshes, context);
             definitions.insert(product.id.clone(), definition);
             representations.insert(product.id.clone(), representation);
             self.shape_representations.insert(shape, representation);
@@ -2302,6 +2506,36 @@ impl<'a> Builder<'a> {
             .or_else(|| (occurrences.is_empty() && products.len() == 1).then(|| &products[0].id))
             .and_then(|product| representations.get(product))
             .copied();
+        if root_product.is_none() {
+            let meshes = self
+                .ir
+                .model
+                .tessellations
+                .iter()
+                .filter(|mesh| matches!(mesh.of, Meshed::Unresolved))
+                .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
+                .collect::<Vec<_>>();
+            if !meshes.is_empty() {
+                let shape = self.emit_product_structure();
+                let origin = geometry::placement(
+                    &mut self.emitter,
+                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                    cadmpeg_ir::units::UnitVector3::Z_AXIS,
+                    cadmpeg_ir::units::UnitVector3::X_AXIS,
+                );
+                let representation = self.emit_shape_representation(
+                    "unresolved meshes",
+                    Vec::new(),
+                    vec![origin],
+                    context,
+                );
+                self.emitter.emit(
+                    "SHAPE_DEFINITION_REPRESENTATION",
+                    &format!("{shape},{representation}"),
+                );
+                self.attach_tessellations(representation, &meshes, context);
+            }
+        }
         // An omitted prototype's bodies are charged below, not written at
         // the root.
         let owned = graph
@@ -2455,6 +2689,19 @@ impl<'a> Builder<'a> {
             cadmpeg_ir::units::UnitVector3::X_AXIS,
         );
         let representation = self.emit_shape_representation("", items, vec![origin], context);
+        let meshes = self
+            .ir
+            .model
+            .tessellations
+            .iter()
+            .filter(|mesh| {
+                mesh.of
+                    .body()
+                    .is_some_and(|id| bodies.iter().any(|body| &body.id == id))
+            })
+            .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
+            .collect::<Vec<_>>();
+        self.attach_tessellations(representation, &meshes, context);
         if let Some(root) = root {
             self.emitter.emit(
                 "SHAPE_REPRESENTATION_RELATIONSHIP",
@@ -2674,7 +2921,7 @@ impl<'a> Builder<'a> {
             self.split_non_manifold_edges(shells);
         }
         let outer = self.emit_shell_serial(outer_id.as_str(), closed, false);
-        if outer.is_none() {
+        if outer.is_none() && !self.is_zero_area_shell(outer_id.as_str()) {
             self.topology_relation_loss(
                 format!("region:{}:outer-shell:{}", region.id, outer_id),
                 StepLossCode::RegionNoWritableOuterShell,
@@ -2689,7 +2936,7 @@ impl<'a> Builder<'a> {
         for sid in void_ids {
             if let Some(void) = self.emit_shell_serial(sid.as_str(), closed, void_reversed) {
                 voids.push(void);
-            } else {
+            } else if !self.is_zero_area_shell(sid.as_str()) {
                 self.topology_relation_loss(
                     format!("region:{}:void-shell:{}", region.id, sid),
                     StepLossCode::RegionOmittedVoidShell,
@@ -2703,7 +2950,7 @@ impl<'a> Builder<'a> {
         let solid = closed
             && !partial
             && outer.is_some_and(|(_, shell_closed)| shell_closed)
-            && voids.len() == void_ids.len()
+            && voids.len() == self.written_void_count(void_ids)
             && voids.iter().all(|(_, shell_closed)| *shell_closed);
         let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
         shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
@@ -2806,6 +3053,7 @@ impl<'a> Builder<'a> {
             .stated_shell_faces(&shell.id)
             .iter()
             .map(|f| f.id.as_str())
+            .filter(|face| !self.is_zero_area_face(face))
             .collect();
         let mut face_refs = Vec::with_capacity(face_ids.len());
         let prior_losses = self.topology_relation_losses.len();
@@ -2865,7 +3113,10 @@ impl<'a> Builder<'a> {
                             .children
                             .stated_shell_faces(&shell.id)
                             .iter()
-                            .all(|face| self.face_step_refs.contains_key(face.id.as_str()))
+                            .all(|face| {
+                                self.face_step_refs.contains_key(face.id.as_str())
+                                    || self.is_zero_area_face(face.id.as_str())
+                            })
                 })
             })
         {
@@ -2895,6 +3146,9 @@ impl<'a> Builder<'a> {
             }
             for face in self.children.stated_shell_faces(&shell.id) {
                 let face_id = &face.id;
+                if self.is_zero_area_face(face_id.as_str()) {
+                    continue;
+                }
                 for loop_id in face.loops.stated() {
                     let Some(lp) = self.loops.get(loop_id.as_str()) else {
                         continue;
@@ -3463,6 +3717,19 @@ impl<'a> Builder<'a> {
                 hidden_without_items.push(body.id.as_str().to_owned());
             }
         }
+        for mesh in &self.ir.model.tessellations {
+            if matches!(
+                mesh.of,
+                Meshed::Definition {
+                    visible: Some(false),
+                    ..
+                }
+            ) {
+                if let Some(item) = self.tessellation_step_refs.get(mesh.id.as_str()).copied() {
+                    hidden.push(item);
+                }
+            }
+        }
         self.hidden_bodies_without_items
             .extend(hidden_without_items);
         let mut null_style = None;
@@ -3812,26 +4079,50 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn emit_tessellations(&mut self, context: Ref) {
+    fn emit_tessellations(&mut self) {
         if self.ir.model.tessellations.is_empty() {
             return;
         }
         if !self.schema.supports_tessellation() {
-            self.loss(
-                StepLossCode::TessellationRequiresAp242,
-                format!(
-                    "{} tessellation(s) require an AP242 target; {} does not carry \
-                     tessellated geometry",
-                    self.ir.model.tessellations.len(),
-                    self.schema.file_schema()
-                ),
-            );
+            for mesh in &self.ir.model.tessellations {
+                self.loss(StepLossCode::TessellationRequiresAp242, format!(
+                    "tessellation '{}' requires an AP242 target; {} does not carry tessellated geometry",
+                    mesh.id, self.schema.file_schema()
+                ));
+            }
             return;
         }
 
         let ir = self.ir;
-        let mut representation_items = Vec::new();
+        let graph = instances::lower(ir);
+        let has_structure = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
+            .next()
+            .is_some();
         for mesh in &ir.model.tessellations {
+            let omit_display = match &mesh.of {
+                Meshed::Display { definition } => {
+                    !has_structure
+                        || !graph.definitions.iter().any(|product| {
+                            !matches!(product.storage, Storage::External(_))
+                                && (&product.id == definition
+                                    || graph.shared_products.get(&product.id) == Some(definition))
+                                && product.bodies.iter().any(|body| {
+                                    self.body_item_refs
+                                        .get(body.as_str())
+                                        .is_some_and(|items| !items.is_empty())
+                                })
+                        })
+                }
+                Meshed::Presentation { .. } => !self.drawn.meshes.contains(mesh.id.as_str()),
+                _ => false,
+            };
+            if omit_display {
+                self.loss(
+                    StepLossCode::TessellationDisplayOmitted,
+                    format!("display mesh '{}' was not written", mesh.id),
+                );
+                continue;
+            }
             self.emitter.write_for(Some(mesh.id.as_str()));
             if !mesh.feature_edges().is_empty() {
                 self.loss(
@@ -3946,6 +4237,7 @@ impl<'a> Builder<'a> {
                             mesh.id, body
                         ),
                     );
+                    continue;
                 }
             }
             let mut reduced_fields = Vec::new();
@@ -3968,6 +4260,12 @@ impl<'a> Builder<'a> {
                     ),
                 );
             }
+            let mesh_name = match &mesh.of {
+                Meshed::Definition {
+                    name: Some(name), ..
+                } => name.as_str(),
+                _ => mesh.id.as_str(),
+            };
             let item = if let Some((kind, link)) = linked_body {
                 let triangles = mesh_triangles
                     .iter()
@@ -3985,7 +4283,7 @@ impl<'a> Builder<'a> {
                     "TRIANGULATED_FACE",
                     &format!(
                         "{},{coordinates},{},{normals},$,({point_indices}),({triangles})",
-                        string(mesh.id.as_str()),
+                        string(mesh_name),
                         mesh_vertices.len()
                     ),
                 );
@@ -3996,7 +4294,7 @@ impl<'a> Builder<'a> {
                     } else {
                         "TESSELLATED_SHELL"
                     },
-                    &format!("{},({face}),{link}", string(mesh.id.as_str())),
+                    &format!("{},({face}),{link}", string(mesh_name)),
                 )
             } else {
                 let triangles = mesh_triangles
@@ -4015,25 +4313,35 @@ impl<'a> Builder<'a> {
                     "TRIANGULATED_SURFACE_SET",
                     &format!(
                         "{},{coordinates},{},{normals},({point_indices}),({triangles})",
-                        string(mesh.id.as_str()),
+                        string(mesh_name),
                         mesh_vertices.len()
                     ),
                 )
             };
+            if matches!(mesh.of, Meshed::Unresolved) {
+                self.loss(
+                    StepLossCode::TessellationRoleUnresolved,
+                    format!("mesh '{}' was written with an unresolved role", mesh.id),
+                );
+            }
             self.tessellation_step_refs
                 .insert(mesh.id.to_string(), item);
             self.mesh_step_refs
                 .entry(mesh.id.to_string())
                 .or_insert(item);
-            if !self.drawn.meshes.contains(mesh.id.as_str()) {
-                representation_items.push(item);
-            }
         }
         self.emitter.write_for(None);
-        if !representation_items.is_empty() {
-            self.emitter.emit(
+    }
+
+    fn attach_tessellations(&mut self, representation: Ref, items: &[Ref], context: Ref) {
+        if !items.is_empty() {
+            let tessellated = self.emitter.emit(
                 "TESSELLATED_SHAPE_REPRESENTATION",
-                &format!("'',{},{context}", refs(&representation_items)),
+                &format!("'',{},{context}", refs(items)),
+            );
+            self.emitter.emit(
+                "SHAPE_REPRESENTATION_RELATIONSHIP",
+                &format!("'','',{representation},{tessellated}"),
             );
         }
     }
@@ -4301,6 +4609,8 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        let region_helix_surfaces = walker.helix_surfaces.len();
+        let region_helix_curves = walker.helix_curves.len();
         for face in &self.ir.geometry.faces {
             walker.visit_surface(face.surface.as_str(), 0);
         }
@@ -4320,6 +4630,15 @@ impl<'a> Builder<'a> {
         walker.helix_curves.reverse();
         self.helix_surfaces.pending = walker.helix_surfaces;
         self.helix_curves.pending = walker.helix_curves;
+        let tolerance = self.tables.ir.tolerances.linear;
+        self.helix_surfaces
+            .pre_fit_tail(self.context, workers, region_helix_surfaces, |h| {
+                helix_surface_nurbs(h, tolerance)
+            });
+        self.helix_curves
+            .pre_fit_tail(self.context, workers, region_helix_curves, |h| {
+                helix_nurbs(h, tolerance)
+            });
         self.approximations
             .fit_requests_ahead_with_workers(&walker.requests, workers);
     }
@@ -4393,6 +4712,10 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
             .procedural_surfaces
             .get(surface_id)
             .is_some_and(|procedural| self.fitted_helix_surfaces.contains(procedural.id.as_str()))
+    }
+
+    fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool {
+        self.elliptical_cone_net_surfaces.contains(surface_id)
     }
 
     fn get_curve(&mut self, id: &'a str) -> Option<Ref> {
@@ -4601,12 +4924,24 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         self.fitted_surface_pcurves.insert(id.to_owned());
     }
 
+    fn record_elliptical_cone_net_surface(&mut self, id: &'a str) {
+        self.elliptical_cone_net_surfaces.insert(id.to_owned());
+    }
+
+    fn record_elliptical_cone_net_pcurve(&mut self, id: &'a str) {
+        self.elliptical_cone_net_pcurves.insert(id.to_owned());
+    }
+
     fn record_unwritten_pcurve_carrier(&mut self, id: &'a str) {
         self.unwritten_pcurve_carriers.insert(id.to_owned());
     }
 
     fn record_edge_split_error(&mut self, error: cadmpeg_core::CodecError) {
         self.edge_split_error.get_or_insert(error);
+    }
+
+    fn record_surface_error(&mut self, error: cadmpeg_core::CodecError) {
+        self.surface_error.get_or_insert(error);
     }
 
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String) {
@@ -4859,7 +5194,8 @@ impl Builder<'_> {
             self.loss(
                 StepLossCode::EllipticalConeReduced,
                 format!(
-                    "{elliptical_cones} elliptical cone surface(s) were reduced to circular STEP CONICAL_SURFACE carriers"
+                    "{elliptical_cones} elliptical cone surface(s) state no writable exact net \
+                     and were reduced to circular STEP CONICAL_SURFACE carriers"
                 ),
             );
         }
@@ -4897,6 +5233,24 @@ impl Builder<'_> {
                         .map(String::as_str)
                         .collect::<Vec<_>>()
                         .join(", ")
+                ),
+            );
+        }
+        if !self.tables.zero_area_faces.is_empty() {
+            let faces = self
+                .tables
+                .zero_area_faces
+                .iter()
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.loss(
+                StepLossCode::FaceZeroAreaOmitted,
+                format!(
+                    "{} face(s) were omitted because each of their loops runs one seam edge \
+                     out and back on one parameter-space curve, so the face encloses no area; \
+                     their topology remains in the IR: {faces}",
+                    self.tables.zero_area_faces.len(),
                 ),
             );
         }
@@ -5711,6 +6065,15 @@ impl Builder<'_> {
                 format!(
                     "{} pcurve(s) on fitted helix surfaces were not written; the fitted surface does not keep the native profile parameter",
                     self.fitted_surface_pcurves.len()
+                ),
+            );
+        }
+        if !self.elliptical_cone_net_pcurves.is_empty() {
+            self.loss(
+                StepLossCode::PcurveOnEllipticalConeNet,
+                format!(
+                    "{} pcurve(s) on elliptical cone surfaces written as rational nets were not written; the net parameter is not the stored section angle",
+                    self.elliptical_cone_net_pcurves.len()
                 ),
             );
         }

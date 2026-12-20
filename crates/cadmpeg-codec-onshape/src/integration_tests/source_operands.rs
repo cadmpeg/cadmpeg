@@ -525,6 +525,73 @@ fn peer_booleans_use_the_stored_tool_order_without_a_target() {
 }
 
 #[test]
+fn a_boolean_with_a_feature_script_version_tag_still_decodes() {
+    let bytes = part_studio("derived", |document| {
+        document["features"][3] = feature(
+            "Cut",
+            "booleanBodies",
+            json!([
+                {"parameterId":"operationType","value":"UNION"},
+                {"parameterId":"tools","queries":[{"deterministicIds":["inserted","base"]}]},
+                {"parameterId":"keepTools","value":false},
+                {"parameterId":"asVersion","value":"V608_MERGE_FROM_TOOLS"},
+            ]),
+        );
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Cut");
+    assert_eq!(operation["kind"], "combine");
+    assert_eq!(operation["value"]["op"]["kind"], "join");
+    validate(result);
+}
+
+#[test]
+fn boolean_tools_keep_their_deterministic_ids_beside_a_query_string() {
+    let bytes = part_studio("derived", |document| {
+        document["features"][3] = feature(
+            "Cut",
+            "booleanBodies",
+            json!([
+                {"parameterId":"operationType","value":"UNION"},
+                {"parameterId":"tools","queries":[
+                    {"queryString":"query=makeQuery(id + \"Plate\", \"SWEPT_BODY\", EntityType.BODY, {});",
+                     "deterministicIds":["inserted","base"]}
+                ]},
+            ]),
+        );
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Cut");
+    assert_eq!(operation["kind"], "combine");
+    validate(result);
+}
+
+#[test]
+fn a_two_direction_extrude_states_its_second_extent_without_the_legacy_loss() {
+    let bytes = part_studio("plate-fillet", |document| {
+        let extrude = &mut document["features"][1];
+        parameter(extrude, "endBound")["value"] = json!("THROUGH_ALL");
+        rows(extrude).extend([
+            json!({"parameterId":"hasSecondDirection","value":true}),
+            json!({"parameterId":"secondDirectionBound","value":"BLIND"}),
+            json!({"parameterId":"secondDirectionDepth","expression":"3 mm"}),
+        ]);
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Plate");
+    let span = &operation["value"]["span"];
+    assert_eq!(span["kind"], "between");
+    assert_eq!(span["start"]["kind"], "amount");
+    assert_eq!(span["end"]["kind"], "through_all");
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.starts_with("hasSecondDirection ")));
+    validate(result);
+}
+
+#[test]
 fn an_up_to_face_extrude_extends_and_translates_its_limit() {
     for flip in [false, true] {
         let bytes = part_studio("plate-fillet", |document| {
@@ -1104,6 +1171,36 @@ fn a_variable_fillet_states_the_radius_at_each_edge_end() {
         assert!(!parameter_loss(&result, key, "Corner round"), "{key}");
     }
     validate(result);
+}
+
+#[test]
+fn a_constant_fillet_without_a_cross_section_reads_as_circular_and_charges_it() {
+    let bytes = edit(&fixture("plate-fillet"), |path, document| {
+        if path == "partstudios/studio/features.json" {
+            rows(&mut document["features"][2]).retain(|row| row["parameterId"] != "crossSection");
+        }
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Corner round");
+    assert_eq!(operation["kind"], "fillet");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "history.fillet-cross-section-assumed"));
+    validate(result);
+}
+
+#[test]
+fn a_variable_fillet_without_a_cross_section_stays_refused() {
+    let bytes = variable_fillet(&[vertex_item("v0", "3 mm")], |fillet| {
+        rows(fillet).retain(|row| row["parameterId"] != "crossSection");
+    });
+    let result = decode(&bytes);
+    assert_ne!(
+        design_operation(result.ir(), "Corner round")["kind"],
+        "fillet"
+    );
 }
 
 #[test]

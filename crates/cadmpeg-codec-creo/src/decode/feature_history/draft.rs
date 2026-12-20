@@ -4,6 +4,7 @@
 use super::super::holes::counterbore::{
     counterbore_axis_placement, counterbore_dimensions, counterbore_directed_placement,
 };
+use super::super::holes::drilled::body::drilled_hole_from_boundaries;
 use super::super::holes::drilled::{
     is_counterbore_hole, simple_drilled_hole_axis_placement, simple_drilled_hole_dimensions,
     simple_drilled_hole_envelope_spans, simple_drilled_hole_placement, simple_drilled_hole_recipe,
@@ -447,6 +448,30 @@ pub(in super::super) fn schema_operation(
             solved = compact_simple_hole_geometry(scan, feature_id);
         }
         let simple_form = solved.is_some() || compact_cylinder_id.is_some();
+        let boundary_drilled = if drilled_dimensions.is_none()
+            && drilled_placement.is_none()
+            && !simple_form
+            && !counterbore
+        {
+            placed_drilled_recipe
+                .map(|recipe| {
+                    drilled_hole_from_boundaries(
+                        scan,
+                        ir,
+                        source_carriers,
+                        feature_id,
+                        recipe.table,
+                    )
+                })
+                .transpose()?
+                .flatten()
+        } else {
+            None
+        };
+        let drilled_dimensions = drilled_dimensions
+            .or_else(|| boundary_drilled.map(|hole| (hole.diameter, hole.point_angle, hole.depth)));
+        let drilled_placement = drilled_placement
+            .or_else(|| boundary_drilled.map(|hole| (hole.position, hole.direction)));
         let result_surface_ids = feature_result_surface_ids_by_feature(
             &scan.features.entity_tables,
             &scan.surfaces.rows,
@@ -472,7 +497,8 @@ pub(in super::super) fn schema_operation(
                                     (None, None, None, None, None, false),
                                     |(position, direction)| {
                                         (
-                                            None,
+                                            boundary_drilled
+                                                .map(|hole| face_selection(hole.entry_face)),
                                             FinitePoint3::new(position),
                                             NonzeroVector3::new(direction),
                                             None,

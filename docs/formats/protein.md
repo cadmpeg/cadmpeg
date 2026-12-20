@@ -16,7 +16,7 @@ Schema XML, ZIP entry order, and schema inheritance are a text grammar over name
 
 ## 2. Instance stream header
 
-`InstanceProperties.bin` and `DefinitionIteratorProperties.bin` start with a 16-byte stream header. The first header word is the little-endian u32 page size and equals `0x88`. Bytes 4 through 11 hold two little-endian i32 words, each `-1`. Bytes 12 through 15 hold the little-endian u32 `0`. Open item DR-904 in [`f3d-open-items.md`](f3d-open-items.md) holds the role of these three words.
+`InstanceProperties.bin` and `DefinitionIteratorProperties.bin` start with a 16-byte stream header. The first header word holds the page size in its low 16 bits, which equal `0x88`; its high 16 bits are `0` in current packages, and some older packages store values there whose role is not established. Bytes 4 through 11 hold two little-endian i32 words, each `-1`. Bytes 12 through 15 hold the little-endian u32 `0`. Open item DR-904 in [`f3d-open-items.md`](f3d-open-items.md) holds the role of these three words.
 
 The bytes after the header are an exact multiple of the page size. A header without at least one complete page is malformed.
 

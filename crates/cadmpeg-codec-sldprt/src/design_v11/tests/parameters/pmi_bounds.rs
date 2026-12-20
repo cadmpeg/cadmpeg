@@ -110,6 +110,7 @@ pub(super) fn parameters_with_records(
             length_unit: Some(cadmpeg_ir::design::units::UnitSymbol::Mm),
             length_places: places,
             bound: std::collections::HashMap::new(),
+            conic_ratio: std::collections::HashSet::new(),
             measured: std::collections::HashMap::new(),
             driven: std::collections::HashSet::new(),
             manager,
@@ -278,6 +279,8 @@ fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
     let scalar = |statement| NamedScalar {
         stated: Some(statement),
         driving: true,
+        value: None,
+        class: None,
     };
     let named = [
         (

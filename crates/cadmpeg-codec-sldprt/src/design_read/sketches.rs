@@ -32,6 +32,33 @@ impl Sketch {
     }
 }
 
+/// A text of a planar sketch (§2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchText {
+    pub(crate) id: SketchEntityId,
+    pub(crate) sketch: SketchId,
+    pub(crate) content: String,
+    /// Its character format's font and size. `None` for a text with no
+    /// format of its own, which takes the document's.
+    pub(crate) format: Option<(String, SketchTextSize)>,
+    /// Its position in the sketch's coordinates. `None` for a text on a
+    /// path, whose path curve the decoder does not resolve, and for a
+    /// position that does not project.
+    pub(crate) anchor: Option<Point2>,
+}
+
+/// The size a sketch text's character format states.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SketchTextSize {
+    /// The cap height.
+    CapHeight(PositiveLength),
+    /// The font size in points.
+    Points(std::num::NonZeroU32),
+    /// A cap height slot that is neither positive nor `-1`, or a point
+    /// size of `0`.
+    Unread,
+}
+
 /// Where the coordinates of a sketch lie in model space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SketchPlacement {
@@ -48,6 +75,9 @@ pub(crate) struct SketchPlaneFrame {
     origin: FinitePoint3,
     normal: FiniteVector3,
     u_axis: FiniteVector3,
+    /// Whether the record of the frame marks a normal that points into the
+    /// face the sketch lies on (`sldprt.md` §2).
+    inward: bool,
 }
 
 impl SketchPlacement {
@@ -74,8 +104,27 @@ impl SketchPlacement {
                 origin,
                 normal,
                 u_axis,
+                inward: false,
             },
         })
+    }
+
+    /// The same frame, whose record marks a normal that points into the face
+    /// the sketch lies on where `inward` holds.
+    #[must_use]
+    pub(crate) fn with_inward_normal(self, inward: bool) -> Self {
+        match self {
+            Self::Unresolved {} => self,
+            Self::Resolved { frame } => Self::Resolved {
+                frame: SketchPlaneFrame { inward, ..frame },
+            },
+        }
+    }
+
+    /// Whether the record of the frame marks a normal that points into the
+    /// face the sketch lies on.
+    pub(crate) fn inward_normal(self) -> bool {
+        matches!(self, Self::Resolved { frame } if frame.inward)
     }
 
     /// The same axes at `origin`.
@@ -166,6 +215,45 @@ pub(crate) struct SketchEntityUse {
     pub(crate) reversed: bool,
 }
 
+/// Why a record of a sketch is no entity of the sketch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Helper {
+    /// A text's record; a point record whose selector has bit 0 set; a line,
+    /// arc or circle record of selector 1, 5 or 13, or of selector 8; or a
+    /// point record of type 2 or 19. Such a point stays a point of the sketch
+    /// where a curve that stays ends or centres on it, and is no position of
+    /// a hole.
+    Stated,
+    /// A point record of type 6 or 8, the point type (open item EV-253): no
+    /// point of the sketch where no curve that stays ends or centres on it,
+    /// nothing names it, and no feature that keeps the type picks the whole
+    /// sketch. A hole keeps type 6 and takes no type 8 point as a position.
+    PointType(u16),
+    /// A point record of selector 0 and point type 0. No point of the
+    /// sketch, including where a curve that stays ends or centres on it.
+    /// A relation or the rest of the design that names it keeps it. It is
+    /// a position of a hole while it stays in the position sketch. Where
+    /// the design leaves it out, the positions are unread when no position
+    /// point remains, and the decoder charges `design.hole-point-type-assumed`
+    /// (open item EV-253).
+    SelectorZero,
+    /// A curve handle whose slot holds no curve record. The handle states no
+    /// curve of the sketch: no layout of the sketch gives it curve geometry,
+    /// and the entity list of the application holds no curve for it. A
+    /// relation, a profile loop, a feature or a name keeps it.
+    Unlisted,
+}
+
+impl Helper {
+    /// Whether the record is no position of a hole: a stated helper, or a
+    /// point record of type 8 under the assumption of open item EV-253.
+    /// A point record of selector 0 and point type 0 is a position while
+    /// it stays.
+    pub(crate) fn no_position(self) -> bool {
+        matches!(self, Self::Stated | Self::PointType(8))
+    }
+}
+
 /// A point or a curve of a planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchEntity {
@@ -182,6 +270,9 @@ pub(crate) struct SketchEntity {
     pub(crate) endpoint_refs: Vec<String>,
     /// The id of the center record of an arc or a circle.
     pub(crate) center_ref: Option<String>,
+    /// Whether the record states a helper that is no sketch entity of its
+    /// own (`docs/formats/sldprt.md` §2.3), and on what evidence.
+    pub(crate) helper: Option<Helper>,
     pub(crate) geometry: SketchGeometry,
 }
 
@@ -197,6 +288,7 @@ impl SketchEntity {
             geometry_ref: None,
             endpoint_refs: Vec::new(),
             center_ref: None,
+            helper: None,
             geometry,
         }
     }

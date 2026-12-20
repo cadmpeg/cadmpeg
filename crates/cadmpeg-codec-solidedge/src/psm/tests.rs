@@ -58,6 +58,16 @@ fn type_table_parses_declarations_and_compact_records() {
 }
 
 #[test]
+fn type_table_accepts_the_declaration_link_word() {
+    let mut bytes = type_table(&["Alpha", "Beta"], &[1, 0]);
+    // The `u16` at declaration offset 22 does not take part in the class rule.
+    bytes[20 + 22..20 + 24].copy_from_slice(&0x000e_u16.to_le_bytes());
+    let table = TypeTable::parse(&bytes).unwrap();
+    assert_eq!(table.class_name(0, 0), Some("Beta"));
+    assert_eq!(table.class_name(1, 0), Some("Alpha"));
+}
+
+#[test]
 fn type_table_accepts_an_earlier_relation_word() {
     let mut bytes = type_table(&["Alpha", "Beta"], &[]);
     let second = type_table_section_header::LEN
@@ -206,6 +216,21 @@ fn type_table_rejects_what_does_not_walk() {
 }
 
 #[test]
+fn paired_declaration_words_preserve_all_class_routes() {
+    use crate::test_support::type_table_with_declaration_words;
+
+    for words in [[0xffff, 0xffff, 0xffff], [0xffff, 0x000e, 0x000e]] {
+        let bytes =
+            type_table_with_declaration_words(&["Alpha", "Beta", "Gamma"], &[2, 0xffff], &words);
+        let table = TypeTable::parse(&bytes).unwrap();
+        assert_eq!(table.class_name(0, 0), Some("Gamma"));
+        assert_eq!(table.class_name(0, 0x2000), Some("Alpha"));
+        assert_eq!(table.class_name(1, 0), Some("Beta"));
+        assert_eq!(table.class_name(2, 0), Some("Gamma"));
+    }
+}
+
+#[test]
 fn finite_declaration_relation_preserves_suffix_and_compact_links() {
     let mut bytes = type_table(&["Alpha", "Beta"], &[1, 0]);
     bytes[42..44].copy_from_slice(&7_u16.to_le_bytes());
@@ -215,4 +240,28 @@ fn finite_declaration_relation_preserves_suffix_and_compact_links() {
     assert_eq!(table.class_name(1, 0), Some("Alpha"));
     bytes.push(0);
     assert!(TypeTable::parse(&bytes).is_none());
+}
+
+#[test]
+fn a_free_serial_of_another_cluster_is_not_a_deleted_object() {
+    let objects = [
+        Object {
+            id: 200,
+            form: 8,
+            flags: 0,
+            body: vec![],
+        },
+        Object {
+            id: 201,
+            form: u16::MAX,
+            flags: 0,
+            body: vec![],
+        },
+    ];
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    assert!(cluster.is_freed(201));
+    assert!(!cluster.is_freed(0x2000 + 201));
+    assert!(!cluster.is_freed(200));
 }

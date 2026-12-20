@@ -8,6 +8,9 @@ use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::approximation::{
+    AheadKind, ApproximatorView, BatchCommitOutcome, ExactCurvePeek, SampledCurvePeek, SurfacePeek,
+};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -20,11 +23,13 @@ use cadmpeg_ir::topology::{BodyKind, Region};
 use super::closed_surfaces::ClosedBound;
 use super::face_emit::{self, EmitStore, ModelTables};
 use super::implicit_outer::OuterBound;
-use super::{Builder, FastMap, WrittenAnalyticSurface, WrittenSurface};
+use super::{Builder, FastMap, Helices, WrittenAnalyticSurface, WrittenSurface};
 use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
-use crate::writer::{push_ref, CoordinateKey, Emitter, NonFiniteMark, Ref, StepEmit};
+use crate::writer::{
+    push_ref, ChunkPiece, CoordinateKey, DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,
+};
 
 const WAVE_REGIONS: usize = 64;
 const WAVE_FACES: usize = 16_384;
@@ -99,12 +104,17 @@ impl<'a> Builder<'a> {
                 .sort_unstable_by_key(|&(_, reg_idx)| (Reverse(plan[reg_idx].face_count), reg_idx));
 
             let forks = {
-                let tables = &self.tables;
+                let sources = ChunkSources {
+                    tables: &self.tables,
+                    approximations: self.approximations.ahead_view(),
+                    helix_surfaces: &self.helix_surfaces,
+                    helix_curves: &self.helix_curves,
+                };
                 self.context
                     .fork_each(workers, &dispatch, |fork_ctx, &(_, reg_idx)| {
                         let meta = &plan[reg_idx];
                         Some(emit_brep_region_chunk(
-                            tables,
+                            &sources,
                             fork_ctx,
                             regions[reg_idx].id.as_str(),
                             meta.shells(),
@@ -137,20 +147,46 @@ impl<'a> Builder<'a> {
                     refused_at = Some(cursor);
                     break;
                 };
-                if matches!(forked.value, ChunkOutcome::NeedsSerial) {
-                    self.emit_region_serial(&regions[cursor], &plan[cursor], context, &mut items);
-                } else if !self.context.commit_fork(&forked) {
-                    refused_at = Some(cursor);
-                    break;
-                } else if let ChunkOutcome::Ready(chunk) = forked.value {
-                    self.stitch_brep_region_chunk(
-                        &regions[cursor],
-                        &plan[cursor],
-                        *chunk,
-                        context,
-                        &mut items,
-                        &mut scratch_params,
-                    );
+                match &forked.value {
+                    ChunkOutcome::NeedsSerial => {
+                        self.emit_region_serial(
+                            &regions[cursor],
+                            &plan[cursor],
+                            context,
+                            &mut items,
+                        );
+                    }
+                    ChunkOutcome::Ready(chunk) => {
+                        match self
+                            .approximations
+                            .commit_ahead_batch_with_chunk(&chunk.consumed_approximations, &forked)
+                        {
+                            BatchCommitOutcome::Committed => {
+                                if let ChunkOutcome::Ready(chunk) = forked.value {
+                                    self.stitch_brep_region_chunk(
+                                        &regions[cursor],
+                                        &plan[cursor],
+                                        *chunk,
+                                        context,
+                                        &mut items,
+                                        &mut scratch_params,
+                                    );
+                                }
+                            }
+                            BatchCommitOutcome::ApproximatorMismatch => {
+                                self.emit_region_serial(
+                                    &regions[cursor],
+                                    &plan[cursor],
+                                    context,
+                                    &mut items,
+                                );
+                            }
+                            BatchCommitOutcome::ContextRefused => {
+                                refused_at = Some(cursor);
+                                break;
+                            }
+                        }
+                    }
                 }
                 cursor += 1;
             }
@@ -242,6 +278,7 @@ impl<'a> Builder<'a> {
     ) {
         self.emitter.write_for(Some(region.body.as_str()));
 
+        let chunk_idx = self.emitter.next_deferred_chunk_index();
         let mut local_to_global = Vec::with_capacity(chunk.emitter.ops.len());
         let mut op_to_global_line = Vec::with_capacity(chunk.emitter.ops.len());
         let mut line_count_before_op = Vec::with_capacity(chunk.emitter.ops.len());
@@ -262,9 +299,9 @@ impl<'a> Builder<'a> {
                     start,
                     end,
                 } => {
-                    let body = &chunk.emitter.text[*start..*end];
-                    let (global_ref, line_opt) =
-                        self.emitter.emit_coord_from_chunk(*key, *finite, body);
+                    let (global_ref, line_opt) = self
+                        .emitter
+                        .emit_coord_deferred(*key, *finite, chunk_idx, *start, *end);
                     local_to_global.push(global_ref);
                     op_to_global_line.push(line_opt);
                 }
@@ -276,8 +313,10 @@ impl<'a> Builder<'a> {
                     scratch_params.clear();
                     for piece in &chunk.emitter.pieces[*piece_start..*piece_end] {
                         match *piece {
-                            Piece::Lit(s, e) => scratch_params.push_str(&chunk.emitter.text[s..e]),
-                            Piece::LocalRef(idx) => {
+                            ChunkPiece::Lit(s, e) => {
+                                scratch_params.push_str(&chunk.emitter.text[s..e]);
+                            }
+                            ChunkPiece::LocalRef(idx) => {
                                 push_ref(scratch_params, local_to_global[idx]);
                             }
                         }
@@ -293,20 +332,13 @@ impl<'a> Builder<'a> {
                     piece_start,
                     piece_end,
                 } => {
-                    let pieces = &chunk.emitter.pieces[*piece_start..*piece_end];
-                    let text = &chunk.emitter.text;
-                    let global_ref =
-                        self.emitter
-                            .emit_with_from_chunk(tally, *has_non_finite, |out| {
-                                for piece in pieces {
-                                    match *piece {
-                                        Piece::Lit(s, e) => out.push_str(&text[s..e]),
-                                        Piece::LocalRef(idx) => {
-                                            push_ref(out, local_to_global[idx]);
-                                        }
-                                    }
-                                }
-                            });
+                    let global_ref = self.emitter.emit_entity_deferred(
+                        tally,
+                        *has_non_finite,
+                        chunk_idx,
+                        *piece_start,
+                        *piece_end,
+                    );
                     local_to_global.push(global_ref);
                     op_to_global_line.push(Some(line_before));
                 }
@@ -349,6 +381,9 @@ impl<'a> Builder<'a> {
         }
         if let Some(error) = chunk.edge_split_error {
             self.edge_split_error.get_or_insert(error);
+        }
+        if let Some(error) = chunk.surface_error {
+            self.surface_error.get_or_insert(error);
         }
 
         self.written_analytic_surfaces
@@ -423,6 +458,12 @@ impl<'a> Builder<'a> {
         for id in chunk.fitted_surface_pcurves {
             self.fitted_surface_pcurves.insert(id.to_owned());
         }
+        for id in chunk.elliptical_cone_net_surfaces {
+            self.elliptical_cone_net_surfaces.insert(id.to_owned());
+        }
+        for id in chunk.elliptical_cone_net_pcurves {
+            self.elliptical_cone_net_pcurves.insert(id.to_owned());
+        }
         for id in chunk.unwritten_pcurve_carriers {
             self.unwritten_pcurve_carriers.insert(id.to_owned());
         }
@@ -436,13 +477,18 @@ impl<'a> Builder<'a> {
         for (r, c) in chunk.voids.into_iter().flatten() {
             voids.push((map_ref(r), c));
         }
+        self.emitter.push_deferred_chunk(DeferredChunk {
+            text: chunk.emitter.text,
+            pieces: chunk.emitter.pieces,
+            local_to_global,
+        });
 
         let partial = meta.complete.is_none();
         let closed = meta.is_closed();
         let solid = closed
             && !partial
             && outer.is_some_and(|(_, shell_closed)| shell_closed)
-            && voids.len() == void_ids.len()
+            && voids.len() == self.written_void_count(void_ids)
             && voids.iter().all(|(_, shell_closed)| *shell_closed);
         let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
         shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
@@ -997,12 +1043,6 @@ enum ChunkLoss {
     },
 }
 
-#[derive(Clone, Copy)]
-enum Piece {
-    Lit(usize, usize),
-    LocalRef(usize),
-}
-
 enum ChunkOp {
     PcurveContext,
     Coord {
@@ -1027,7 +1067,7 @@ enum ChunkOp {
 struct ChunkEmitter {
     schema: StepSchema,
     text: String,
-    pieces: Vec<Piece>,
+    pieces: Vec<ChunkPiece>,
     ops: Vec<ChunkOp>,
     scratch: String,
     key_scratch: String,
@@ -1080,9 +1120,9 @@ impl ChunkEmitter {
                                 let t_start = self.text.len();
                                 self.text.push_str(&input[lit_start..i]);
                                 let t_end = self.text.len();
-                                self.pieces.push(Piece::Lit(t_start, t_end));
+                                self.pieces.push(ChunkPiece::Lit(t_start, t_end));
                             }
-                            self.pieces.push(Piece::LocalRef(val - 1));
+                            self.pieces.push(ChunkPiece::LocalRef(val - 1));
                             i += 1 + digits;
                             lit_start = i;
                             continue;
@@ -1096,7 +1136,7 @@ impl ChunkEmitter {
             let t_start = self.text.len();
             self.text.push_str(&input[lit_start..]);
             let t_end = self.text.len();
-            self.pieces.push(Piece::Lit(t_start, t_end));
+            self.pieces.push(ChunkPiece::Lit(t_start, t_end));
         }
         (piece_start, self.pieces.len())
     }
@@ -1261,28 +1301,48 @@ struct RegionChunk<'a> {
     unknown_surface_faces: BTreeSet<&'a str>,
     unsplit_open_edges: BTreeSet<&'a str>,
     fitted_surface_pcurves: BTreeSet<&'a str>,
+    elliptical_cone_net_surfaces: BTreeSet<&'a str>,
+    elliptical_cone_net_pcurves: BTreeSet<&'a str>,
     unwritten_pcurve_carriers: BTreeSet<&'a str>,
     losses: Vec<ChunkLoss>,
     edge_split_error: Option<CodecError>,
+    surface_error: Option<CodecError>,
+    consumed_approximations: Vec<(AheadKind, &'a str)>,
     outer: Option<(Ref, bool)>,
     voids: Vec<Option<(Ref, bool)>>,
 }
 
 struct RegionChunkRunner<'t, 'a, 'c> {
     tables: &'t ModelTables<'a>,
+    approximations: ApproximatorView<'t, 'a>,
+    helix_surfaces: &'t Helices<'a, HelixSurfaceConstruction, NurbsSurface>,
+    helix_curves: &'t Helices<'a, HelixCurveConstruction, NurbsCurve>,
     context: &'c DecodeContext<'c>,
     chunk: RegionChunk<'a>,
     active_surfaces: BTreeSet<&'a str>,
     active_curves: BTreeSet<&'a str>,
+    local_exact_intersections: FastMap<&'a str, Option<SolvedCurveGeometry>>,
+    local_sampled_curves: FastMap<&'a str, Option<SolvedCurveGeometry>>,
+    local_surface_consumed: super::FastSet<&'a str>,
+    local_failed_surfaces: super::FastSet<&'a str>,
     depth: usize,
     local_topology_relation_losses: BTreeSet<String>,
     needs_serial: bool,
 }
 
 impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
-    fn new(tables: &'t ModelTables<'a>, context: &'c DecodeContext<'c>) -> Self {
+    fn new(
+        tables: &'t ModelTables<'a>,
+        approximations: ApproximatorView<'t, 'a>,
+        helix_surfaces: &'t Helices<'a, HelixSurfaceConstruction, NurbsSurface>,
+        helix_curves: &'t Helices<'a, HelixCurveConstruction, NurbsCurve>,
+        context: &'c DecodeContext<'c>,
+    ) -> Self {
         Self {
             tables,
+            approximations,
+            helix_surfaces,
+            helix_curves,
             context,
             chunk: RegionChunk {
                 emitter: ChunkEmitter::new(tables.schema),
@@ -1309,14 +1369,22 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
                 unknown_surface_faces: BTreeSet::new(),
                 unsplit_open_edges: BTreeSet::new(),
                 fitted_surface_pcurves: BTreeSet::new(),
+                elliptical_cone_net_surfaces: BTreeSet::new(),
+                elliptical_cone_net_pcurves: BTreeSet::new(),
                 unwritten_pcurve_carriers: BTreeSet::new(),
                 losses: Vec::new(),
                 edge_split_error: None,
+                surface_error: None,
+                consumed_approximations: Vec::new(),
                 outer: None,
                 voids: Vec::new(),
             },
             active_surfaces: BTreeSet::new(),
             active_curves: BTreeSet::new(),
+            local_exact_intersections: FastMap::default(),
+            local_sampled_curves: FastMap::default(),
+            local_surface_consumed: super::FastSet::default(),
+            local_failed_surfaces: super::FastSet::default(),
             depth: 0,
             local_topology_relation_losses: BTreeSet::new(),
             needs_serial: false,
@@ -1331,6 +1399,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
             .stated_shell_faces(&shell.id)
             .iter()
             .map(|f| f.id.as_str())
+            .filter(|face| !self.tables.is_zero_area_face(face))
             .collect();
         let mut face_refs = Vec::with_capacity(face_ids.len());
         let prior_losses = self.local_topology_relation_losses.len();
@@ -1430,6 +1499,10 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
             })
     }
 
+    fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool {
+        self.chunk.elliptical_cone_net_surfaces.contains(surface_id)
+    }
+
     fn get_curve(&mut self, id: &'a str) -> Option<Ref> {
         self.chunk.curve_refs.get(id).copied()
     }
@@ -1504,26 +1577,61 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
 
     fn resolve_unsolved_helix_surface(
         &mut self,
-        _id: &'a str,
+        id: &'a str,
         _helix: &'a HelixSurfaceConstruction,
     ) -> Option<NurbsSurface> {
+        if let Some(Ok(fitted)) = self.helix_surfaces.peek(id) {
+            return Some(fitted.clone());
+        }
         self.needs_serial = true;
         None
     }
 
     fn resolve_approx_surface(
         &mut self,
-        _surface_id: &'a str,
+        surface_id: &'a str,
     ) -> Option<(&'a str, SolvedSurfaceGeometry)> {
-        self.needs_serial = true;
-        None
+        let procedural = self.tables.procedural_surfaces.get(surface_id)?.id.as_str();
+        if self.local_failed_surfaces.contains(surface_id) {
+            return None;
+        }
+        if self.local_surface_consumed.contains(surface_id) {
+            self.needs_serial = true;
+            return None;
+        }
+        match self.approximations.peek_surface(surface_id) {
+            SurfacePeek::Failed => {
+                self.local_failed_surfaces.insert(surface_id);
+                None
+            }
+            SurfacePeek::Ahead(fitted) => {
+                self.local_surface_consumed.insert(surface_id);
+                self.chunk
+                    .consumed_approximations
+                    .push((AheadKind::Surface, surface_id));
+                match fitted {
+                    Some(nurbs) => Some((procedural, SolvedSurfaceGeometry::Nurbs(nurbs.clone()))),
+                    None => {
+                        self.local_failed_surfaces.insert(surface_id);
+                        None
+                    }
+                }
+            }
+            SurfacePeek::Miss => {
+                self.needs_serial = true;
+                None
+            }
+        }
     }
 
     fn resolve_unsolved_helix_curve(
         &mut self,
-        _id: &'a str,
+        id: &'a str,
         _helix: &'a HelixCurveConstruction,
     ) -> Option<NurbsCurve> {
+        if let Some(Ok(fitted)) = self.helix_curves.peek(id) {
+            return Some(fitted.clone());
+        }
         self.needs_serial = true;
         None
     }
@@ -1533,21 +1641,70 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         curve_id: &'a str,
         geometry: &'a CurveGeometry,
     ) -> Option<(SolvedCurveGeometry, Option<&'a str>)> {
-        if let Some(procedural) = self.tables.procedural_curves.get(curve_id).copied() {
-            if matches!(
-                procedural.definition(),
-                ProceduralCurveDefinition::Intersection { .. }
-            ) {
-                self.needs_serial = true;
-                return None;
+        let exact = if let Some(cached) = self.local_exact_intersections.get(curve_id) {
+            cached.clone()
+        } else {
+            match self.approximations.peek_exact_intersection(curve_id) {
+                ExactCurvePeek::Cached(opt) => {
+                    let cloned = opt.cloned();
+                    self.local_exact_intersections
+                        .insert(curve_id, cloned.clone());
+                    cloned
+                }
+                ExactCurvePeek::Ahead(opt) => {
+                    let cloned = opt.cloned();
+                    self.local_exact_intersections
+                        .insert(curve_id, cloned.clone());
+                    self.chunk
+                        .consumed_approximations
+                        .push((AheadKind::ExactIntersection, curve_id));
+                    cloned
+                }
+                ExactCurvePeek::NotApplicable => {
+                    self.local_exact_intersections.insert(curve_id, None);
+                    None
+                }
+                ExactCurvePeek::Miss => {
+                    self.needs_serial = true;
+                    return None;
+                }
             }
+        };
+        if let Some(exact) = exact {
+            let procedural = self.tables.procedural_curves.get(curve_id)?.id.as_str();
+            return Some((exact, Some(procedural)));
+        }
+        if let Some(chart) = self.approximations.chart_on_edge_vertices_ro(curve_id) {
+            return Some((chart, None));
         }
         if geometry::curve_is_supported(geometry) {
-            geometry.solved().cloned().map(|g| (g, None))
-        } else {
-            self.needs_serial = true;
-            None
+            return geometry.solved().cloned().map(|g| (g, None));
         }
+        let procedural = self.tables.procedural_curves.get(curve_id)?.id.as_str();
+        let sampled = if let Some(cached) = self.local_sampled_curves.get(curve_id) {
+            cached.clone()
+        } else {
+            match self.approximations.peek_sampled_curve(curve_id) {
+                SampledCurvePeek::Cached(opt) => {
+                    let cloned = opt.cloned();
+                    self.local_sampled_curves.insert(curve_id, cloned.clone());
+                    cloned
+                }
+                SampledCurvePeek::Ahead(opt) => {
+                    let cloned = opt.cloned();
+                    self.local_sampled_curves.insert(curve_id, cloned.clone());
+                    self.chunk
+                        .consumed_approximations
+                        .push((AheadKind::SampledCurve, curve_id));
+                    cloned
+                }
+                SampledCurvePeek::Miss => {
+                    self.needs_serial = true;
+                    return None;
+                }
+            }
+        };
+        sampled.map(|curve| (curve, Some(procedural)))
     }
 
     fn push_analytic_surface(&mut self, surface: WrittenAnalyticSurface<'a>) {
@@ -1610,12 +1767,24 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         self.chunk.fitted_surface_pcurves.insert(id);
     }
 
+    fn record_elliptical_cone_net_surface(&mut self, id: &'a str) {
+        self.chunk.elliptical_cone_net_surfaces.insert(id);
+    }
+
+    fn record_elliptical_cone_net_pcurve(&mut self, id: &'a str) {
+        self.chunk.elliptical_cone_net_pcurves.insert(id);
+    }
+
     fn record_unwritten_pcurve_carrier(&mut self, id: &'a str) {
         self.chunk.unwritten_pcurve_carriers.insert(id);
     }
 
     fn record_edge_split_error(&mut self, error: CodecError) {
         self.chunk.edge_split_error.get_or_insert(error);
+    }
+
+    fn record_surface_error(&mut self, error: CodecError) {
+        self.chunk.surface_error.get_or_insert(error);
     }
 
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String) {
@@ -1633,14 +1802,27 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
     }
 }
 
+struct ChunkSources<'t, 'a> {
+    tables: &'t ModelTables<'a>,
+    approximations: ApproximatorView<'t, 'a>,
+    helix_surfaces: &'t Helices<'a, HelixSurfaceConstruction, NurbsSurface>,
+    helix_curves: &'t Helices<'a, HelixCurveConstruction, NurbsCurve>,
+}
+
 fn emit_brep_region_chunk<'a>(
-    tables: &ModelTables<'a>,
+    sources: &ChunkSources<'_, 'a>,
     context: &DecodeContext<'_>,
     region_id: &str,
     region_shells: &[ShellId],
     closed: bool,
 ) -> ChunkOutcome<'a> {
-    let mut runner = RegionChunkRunner::new(tables, context);
+    let mut runner = RegionChunkRunner::new(
+        sources.tables,
+        sources.approximations,
+        sources.helix_surfaces,
+        sources.helix_curves,
+        context,
+    );
     let Some((outer_id, void_ids)) = region_shells.split_first() else {
         return ChunkOutcome::NeedsSerial;
     };
@@ -1648,7 +1830,7 @@ fn emit_brep_region_chunk<'a>(
     if runner.needs_serial {
         return ChunkOutcome::NeedsSerial;
     }
-    if runner.chunk.outer.is_none() {
+    if runner.chunk.outer.is_none() && !runner.tables.is_zero_area_shell(outer_id.as_str()) {
         runner.topology_relation_loss(
             format!("region:{region_id}:outer-shell:{outer_id}"),
             StepLossCode::RegionNoWritableOuterShell,
@@ -1662,7 +1844,7 @@ fn emit_brep_region_chunk<'a>(
         if runner.needs_serial {
             return ChunkOutcome::NeedsSerial;
         }
-        if void.is_none() {
+        if void.is_none() && !runner.tables.is_zero_area_shell(sid.as_str()) {
             runner.topology_relation_loss(
                 format!("region:{region_id}:void-shell:{sid}"),
                 StepLossCode::RegionOmittedVoidShell,
@@ -1673,7 +1855,10 @@ fn emit_brep_region_chunk<'a>(
         }
         runner.chunk.voids.push(void);
     }
-    if runner.chunk.edge_split_error.is_some() || context.resource_refusal().is_some() {
+    if runner.chunk.edge_split_error.is_some()
+        || runner.chunk.surface_error.is_some()
+        || context.resource_refusal().is_some()
+    {
         return ChunkOutcome::NeedsSerial;
     }
     ChunkOutcome::Ready(Box::new(runner.chunk))
@@ -1686,6 +1871,9 @@ pub(super) fn split_non_manifold_edges_into<'a>(tables: &mut ModelTables<'a>, sh
             continue;
         };
         for face in tables.children.stated_shell_faces(&shell.id) {
+            if tables.is_zero_area_face(face.id.as_str()) {
+                continue;
+            }
             for loop_id in face.loops.stated() {
                 let Some(lp) = tables.loops.get(loop_id.as_str()).copied() else {
                     continue;

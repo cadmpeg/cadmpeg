@@ -303,6 +303,7 @@ fn an_unedited_lane_is_written_as_stored() {
         Some(&lane),
         &native.feature_histories,
         &[],
+        &[],
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
     )
@@ -313,6 +314,7 @@ fn an_unedited_lane_is_written_as_stored() {
         &lane,
         Some(&decoded_lane),
         &native.feature_histories,
+        &[],
         &[],
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,

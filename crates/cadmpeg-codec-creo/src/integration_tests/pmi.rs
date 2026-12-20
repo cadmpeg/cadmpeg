@@ -532,6 +532,19 @@ fn keeps_a_tag_separate_when_unparsed_rows_can_repeat_its_label() {
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == crate::loss::CreoLossCode::PmiDatumDefinitionSlotAssumed.kind()
     }));
+    for code in [
+        crate::loss::CreoLossCode::PmiDatumTagBoundaryAssumed,
+        crate::loss::CreoLossCode::PmiDatumTargetUnresolved,
+    ] {
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == code.kind()),
+            "{code:?}"
+        );
+    }
     assert!(!datum_a.iter().any(|item| {
         item.targets
             .iter()

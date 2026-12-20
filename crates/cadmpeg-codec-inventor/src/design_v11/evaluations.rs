@@ -527,7 +527,7 @@ fn has_state(ir: &CadIr, member: &Member) -> bool {
 /// or consumes it where the feature's operation does not name it, and the
 /// identifier of its state where no `recorded` state holds it.
 fn charge_unnamed(body: &HeldBody, named: bool, recorded: bool, losses: &mut Vec<LossNote>) {
-    if body.role == Role::Result {
+    if body.role == Role::Result && !body.stated {
         let reason = if body.result_key_absent {
             " The stored result key is absent from the state; the sole body is assumed."
         } else {

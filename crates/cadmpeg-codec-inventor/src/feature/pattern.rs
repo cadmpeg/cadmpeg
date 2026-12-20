@@ -11,6 +11,7 @@ use crate::layout::{
     pm_dc_content_header as header, pm_dc_content_header_v28 as header_v28,
     pm_dc_pattern_cached_edge_body as cached_edge, pm_dc_pattern_cached_line_body as cached_line,
     pm_dc_pattern_cached_line_chain_entry as chain_entry,
+    pm_dc_pattern_count_binding_body as count_binding,
     pm_dc_pattern_selection_control_body as selection_control,
     pm_dc_pattern_suppression_pair as suppression_pair,
     pm_dc_pattern_suppression_prefix as suppression,
@@ -25,11 +26,15 @@ use cadmpeg_ir::units::NonzeroVector3;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-const SUPPRESSION_TYPE: [u8; 16] = [
+pub(super) const SUPPRESSION_TYPE: [u8; 16] = [
     0xbe, 0xf0, 0x6e, 0x8d, 0x35, 0x4c, 0xc7, 0xaa, 0xd7, 0xc8, 0x8d, 0xb7, 0xea, 0x9b, 0x0f, 0xfb,
 ];
 const SELECTION_CONTROL_TYPE: [u8; 16] = [
     0x5a, 0x4a, 0x68, 0x99, 0xd2, 0x11, 0x7f, 0xec, 0x60, 0x00, 0xb0, 0xab, 0xc8, 0x43, 0x3c, 0xb0,
+];
+/// The record that binds a count integer variable to a parameter.
+pub(super) const COUNT_BINDING_TYPE: [u8; 16] = [
+    0x14, 0xe8, 0xb3, 0x17, 0xd2, 0x11, 0x4d, 0x68, 0x60, 0x00, 0x34, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
 ];
 const EDGE_DIRECTION_TYPE: [u8; 16] = [
     0x7b, 0x45, 0x44, 0xa2, 0xab, 0x4d, 0x9e, 0x16, 0x85, 0x0c, 0x48, 0xa2, 0x1e, 0xdf, 0x9e, 0x3a,
@@ -49,6 +54,9 @@ pub(crate) struct Operands {
     records: HashMap<(String, u32), Option<Operand>>,
     raw: HashMap<(String, u32), Option<[u8; 16]>>,
     lengths: HashMap<(String, u32), u64>,
+    /// The parameter each count integer variable is bound to, by segment token
+    /// and the ordinal of the count record.
+    count_bindings: HashMap<(String, u32), Option<crate::pmdc::PmDcReference>>,
 }
 
 #[derive(Debug, Clone, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -184,6 +192,50 @@ impl Operands {
         })
     }
 
+    /// Reads a count binding: its marker, the parameter, and the count integer
+    /// variable that parameter drives. The count record keys the binding, and a
+    /// record that does not parse leaves its count a literal.
+    pub(super) fn read_count_binding(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        token: &str,
+        source: View<'_>,
+        version: u8,
+    ) -> Result<(), CodecError> {
+        let mut cursor = Cursor::new(source);
+        state_content_header(&mut cursor, version)?;
+        if cursor.u32("count binding marker")? != count_binding::MARKER_VALUE {
+            return Err(CodecError::malformed(
+                "Inventor pattern count binding marker is invalid",
+            ));
+        }
+        let parameter = cursor.reference("count binding parameter")?;
+        let count = cursor.reference("count binding count")?;
+        cursor.finish("pattern count binding")?;
+        let Some(ordinal) = count.record_ordinal() else {
+            return Ok(());
+        };
+        ctx.charge_entities(1, "admit Inventor pattern count binding")?;
+        let parameter = parameter.record_ordinal().map(|_| parameter);
+        match self.count_bindings.entry((token.to_owned(), ordinal)) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(parameter);
+            }
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                entry.insert(None);
+            }
+        }
+        Ok(())
+    }
+
+    /// The record of the parameter that drives the count record at `ordinal`.
+    fn count_parameter(&self, token: &str, ordinal: u32) -> Option<crate::pmdc::PmDcReference> {
+        self.count_bindings
+            .get(&(token.to_owned(), ordinal))?
+            .as_ref()
+            .copied()
+    }
+
     pub(super) fn read(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -240,7 +292,7 @@ impl Operands {
                 )
             })?
         };
-        if pairs.iter().any(|pair| pair[0] > first || pair[1] > second) {
+        if pairs.iter().any(|pair| pair[1] > first || pair[0] > second) {
             return Err(CodecError::malformed(
                 "Inventor pattern suppression coordinate exceeds its instance count",
             ));
@@ -691,18 +743,51 @@ fn axis(
     )?)
     .ok()?;
     let direction = direction(source, base + 4 + axis, index, operands)?;
-    if [6, 8, 10, 12]
+    if [8, 10, 12]
         .into_iter()
         .any(|offset| bool_at(source, base + offset + axis, index) != Some(false))
     {
+        return None;
+    }
+    let whole_length = bool_at(source, base + 6 + axis, index)?;
+    if whole_length && count < 2 {
         return None;
     }
     Some(super::operation::LinearAxis {
         direction,
         spacing,
         count,
+        count_parameter: count_parameter(source, base + axis, count, index, operands),
         symmetric: false,
+        whole_length,
     })
+}
+
+/// The parameter that drives the count in `slot_number`, when the record binds
+/// one to a dimensionless parameter whose value is that count.
+fn count_parameter(
+    source: &PmDcPatternFeature,
+    slot_number: usize,
+    count: u32,
+    index: &ProjectionIndex<'_>,
+    operands: &Operands,
+) -> Option<cadmpeg_ir::design::ids::ParameterId> {
+    let token = source.identity.segment_token.as_str();
+    let ordinal = slot(source, slot_number)?.record_ordinal()?;
+    let parameter = operands.count_parameter(token, ordinal)?;
+    let record = index
+        .parameters
+        .get(&(token, parameter.record_ordinal()?))
+        .and_then(Option::as_ref)?;
+    let bound = index.parameter_values.get(record.id().as_str())?;
+    match bound {
+        crate::design::ParameterValue::Real(value) if value.get() == f64::from(count) => {}
+        _ => return None,
+    }
+    Some(cadmpeg_ir::design::ids::ParameterId::compose(
+        &cadmpeg_ir::identity_namespace!("inventor", "design", "parameter"),
+        record.identity.key().ok()?,
+    ))
 }
 
 fn fixed_header(source: &PmDcPatternFeature) -> bool {
@@ -849,8 +934,8 @@ fn construction<'a>(
     if suppressed.iter().any(|pair| {
         pair.contains(&0)
             || *pair == [1, 1]
-            || pair[0] > first.count
-            || pair[1] > second.as_ref().map_or(1, |axis| axis.count)
+            || pair[1] > first.count
+            || pair[0] > second.as_ref().map_or(1, |axis| axis.count)
             || !distinct.insert(*pair)
     }) {
         return None;
@@ -879,19 +964,22 @@ impl LinearConstruction<'_> {
             "project Inventor pattern instance omissions",
         )?;
         for (position, pair) in omitted_instances.iter_mut().zip(self.suppressed) {
-            let (Some(first), Some(second)) = (pair[0].checked_sub(1), pair[1].checked_sub(1))
+            let (Some(along_second), Some(along_first)) =
+                (pair[0].checked_sub(1), pair[1].checked_sub(1))
             else {
                 return Ok(None);
             };
-            *position = [first, second];
+            *position = [along_first, along_second];
         }
         Ok(Some(super::operation::PatternLaw::Linear {
             direction: Some(self.first.direction),
             spacing: self.first.spacing,
             count: self.first.count,
+            count_parameter: self.first.count_parameter,
             second: self.second,
             omitted: omitted_instances,
             symmetric: false,
+            whole_length: self.first.whole_length,
         }))
     }
 }
@@ -1097,6 +1185,39 @@ pub(crate) fn computation_assumed_loss(
         crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed.note(format!(
             "Rectangular pattern {} uses {assumption}; its instances are read as translated copies of the seeds.",
             source.id()
+        )),
+    )
+}
+
+/// The assumption note for a direction whose stored spacing is the distance
+/// from its first instance to its last.
+pub(crate) fn whole_length_assumed_loss(
+    source: &PmDcPatternFeature,
+    properties: &[PmDcFeatureProperty],
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    if source.family != PmDcPatternFamily::Rectangular {
+        return None;
+    }
+    let base = direction_base(source.save_version_major);
+    let whole = (0..2)
+        .filter(|axis| {
+            unique_property(source, base + 6 + axis, properties).is_some_and(|record| {
+                matches!(
+                    record.kind,
+                    PmDcFeaturePropertyKind::Boolean { value: true, .. }
+                )
+            })
+        })
+        .map(|axis| (axis + 1).to_string())
+        .collect::<Vec<_>>();
+    if whole.is_empty() {
+        return None;
+    }
+    Some(
+        crate::loss::InventorLossCode::FeatureRectangularPatternWholeLengthAssumed.note(format!(
+            "Rectangular pattern {} states a whole length for direction {}; its instances are assumed to be split evenly over that length.",
+            source.id(),
+            whole.join(" and ")
         )),
     )
 }

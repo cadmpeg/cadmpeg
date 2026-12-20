@@ -564,6 +564,8 @@ pub(super) fn parse_construction_operand_group_in_stream(
                             | DesignOperandRole::PROFILE
                             | DesignOperandRole::ROLE_0X12
                     )
+                } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move) {
+                    role == DesignOperandRole::BODIES_A
                 } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Shell) {
                     paired_class_tag == "262"
                         && header.class_tag.as_str() == "291"
@@ -597,9 +599,12 @@ pub(super) fn parse_construction_operand_group_in_stream(
                                 .eq([header.record_index, member])
                         })
                 };
+                // A Move body group keeps the flag block of its ordinary tail.
+                let move_tail =
+                    design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move);
                 if !(has_independent_tail
                     && repeats_ordinal
-                    && flags == [0, 0]
+                    && (flags == [0, 0] || move_tail)
                     && first_tail_target > header.record_index
                     && offsets.is_some_and(|offsets| {
                         is_following_empty_extrude_record(

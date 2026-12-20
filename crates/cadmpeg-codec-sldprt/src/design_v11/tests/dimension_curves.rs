@@ -223,19 +223,13 @@ fn a_dimension_circle_on_a_stored_circle_is_left_out_for_it() {
     assert!(!in_design(&ir, "built"));
     assert_eq!(construction(&ir, "hole"), None);
     assert_eq!(dimensioned(&ir), entity("hole").as_str());
-    let message = note(&typed);
     assert!(
-        message.contains(&entry(
-            "built",
-            &format!(
-                "it repeats {}; left out; the dimension {DIAMETER} names that curve",
-                entity("hole").as_str()
-            )
-        )),
-        "{message}"
+        typed.dimension_circles.is_none(),
+        "one stored curve states the circle the dimension names: {:?}",
+        typed.dimension_circles
     );
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());
@@ -363,7 +357,7 @@ fn a_dimension_circle_no_face_lies_on_is_construction_and_its_unnamed_twin_is_le
         assert!(message.contains(&expected), "{message}");
     }
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());
@@ -453,17 +447,10 @@ fn a_native_distance_moves_to_the_curve_its_circle_repeats() {
     assert_eq!(dimensioned(&ir), entity("hole").as_str());
     assert!(relation_names(&ir, NATIVE_DISTANCE, "hole"));
     assert!(!relation_names(&ir, NATIVE_DISTANCE, "built"));
-    let message = note(&typed);
     assert!(
-        message.contains(&entry(
-            "built",
-            &format!(
-                "it repeats {}; left out; the dimensions {NATIVE_DISTANCE}, {DIAMETER} name \
-                 that curve",
-                entity("hole").as_str()
-            )
-        )),
-        "{message}"
+        typed.dimension_circles.is_none(),
+        "one stored curve states the circle both dimensions name: {:?}",
+        typed.dimension_circles
     );
     assert_no_design_findings(&ir);
 }
@@ -523,7 +510,11 @@ fn a_cylinder_keeps_a_circle_centered_on_a_stored_curve_but_not_a_repeat() {
     let (_, typed) = project(&mut ir, &HashSet::new());
     assert!(!in_design(&ir, "built"));
     assert_eq!(dimensioned(&ir), entity("hole").as_str());
-    assert!(note(&typed).contains(&format!("it repeats {}", entity("hole").as_str())));
+    assert!(
+        typed.dimension_circles.is_none(),
+        "the stored circle states the curve the dimension names: {:?}",
+        typed.dimension_circles
+    );
 }
 
 /// Two stored arcs on the built circle's carrier: the file does not say
@@ -642,11 +633,9 @@ fn a_dimension_circle_on_a_coaxial_cylinder_stays() {
         "{:?}",
         typed.dimension_circles
     );
-    let note = noted(
-        &typed.operations,
-        SldprtLossCode::DesignExtrudeProfileDiffers,
-    )
-    .expect("the hole the stored profile leaves out is reported");
+    let notes = typed.operation_notes();
+    let note = noted(&notes, SldprtLossCode::DesignExtrudeProfileDiffers)
+        .expect("the hole the stored profile leaves out is reported");
     assert!(
         note.message
             .contains("missing region, the pick leaves out a region of the stored profile"),

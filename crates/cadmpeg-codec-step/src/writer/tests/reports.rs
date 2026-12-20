@@ -804,7 +804,7 @@ fn writer_rejects_order_dependent_duplicate_target_styles() {
 }
 
 #[test]
-fn writer_reports_reduced_tessellation_metadata_and_body_links() {
+fn writer_reports_tessellations_without_body_links() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.model.tessellations.push(
         Tessellation::new(
@@ -849,12 +849,6 @@ fn writer_reports_reduced_tessellation_metadata_and_body_links() {
             && loss
                 .message
                 .contains("has no writable AP242 tessellation link")
-    }));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::TessellationMetadataReduced.kind()
-            && loss.message.contains("face ownership link(s)")
-            && loss.message.contains("chordal deflection")
-            && loss.message.contains("data channel(s)")
     }));
 }
 
@@ -1393,7 +1387,7 @@ fn subds_tessellations_and_source_associations_are_reported_as_losses() {
             && loss.severity == cadmpeg_ir::report::Severity::Warning
             && loss
                 .message
-                .contains("1 tessellation(s) require an AP242 target")
+                .contains("tessellation 'test:step:tessellation#0' requires an AP242 target")
     }));
     assert!(report.losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Metadata
@@ -1656,8 +1650,9 @@ fn a_reversed_torus_parameter_frame_is_reported_as_normalized() {
 
 #[test]
 fn elliptical_cone_reduction_is_reported() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+    // A placed elliptical cone states no net, so the circular reduction is
+    // reported.
+    let cone = SolvedSurfaceGeometry::Cone(
         cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -1667,17 +1662,8 @@ fn elliptical_cone_reduction_is_reported() {
             0.5,
         )
         .unwrap(),
-    ));
-
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-
+    );
+    let (report, _) = transformed_surface_report(cone);
     assert!(report.losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
             && loss.message.contains("elliptical cone surface(s)")
