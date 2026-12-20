@@ -301,6 +301,10 @@ pub(crate) enum CatiaLossCode {
     /// The face is omitted from the display tessellation. The note's leading
     /// count is the number of omitted faces.
     GeometryDisplayMeshFacesUnmapped,
+    /// An indexed visualization-point header does not admit one coordinate table.
+    ///
+    /// `docs/formats/catia.md` §5.4.2. The display tessellation is omitted.
+    GeometryDisplayMeshTableUnreadable,
 }
 }
 
@@ -470,6 +474,7 @@ impl CatiaLossCode {
             Self::GeometryE5ShortCircleRemainder => "geometry.e5-short-circle-remainder",
             Self::TopologyE5LoopSurfaceOmitted => "topology.e5-loop-surface-omitted",
             Self::GeometryDisplayMeshFacesUnmapped => "geometry.display-mesh-face-unmapped",
+            Self::GeometryDisplayMeshTableUnreadable => "geometry.display-mesh-table-unreadable",
         }
     }
 
@@ -538,6 +543,7 @@ impl CatiaLossCode {
             | Self::GeometryUnresolvedCarriers
             | Self::GeometryBrepNotTransferred
             | Self::GeometryDisplayMeshFacesUnmapped
+            | Self::GeometryDisplayMeshTableUnreadable
             | Self::GeometryPlaneParametersInvalid
             | Self::GeometryAnalyticPayloadInvalid
             | Self::GeometryParameterRangeInvalid
@@ -768,6 +774,7 @@ mod tests {
                 "topology.e5-loop-surface-omitted",
                 "assembly.placements-not-transferred",
                 "geometry.display-mesh-face-unmapped",
+                "geometry.display-mesh-table-unreadable",
             ]
         );
     }
