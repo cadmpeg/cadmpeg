@@ -369,6 +369,9 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
     })
     .or_else(|| exact_legacy_distance_extrude_prologue(bytes, start, reference_count_at))
     .or_else(|| exact_slotted_extrude_prologue(bytes, start, reference_count_at, reference_members))
+    .or_else(|| {
+        exact_opaque_distance_extrude_prologue(bytes, start, reference_count_at, reference_members)
+    })
 }
 
 pub(super) fn extrude_prologue_loss(
@@ -389,6 +392,7 @@ pub(super) fn extrude_prologue_loss(
                 legacy_class_415_symmetric_distance: false,
                 typed,
                 any_direction: !typed,
+                opaque_distance_word: true,
             },
             &mut failure,
         );
@@ -1212,6 +1216,7 @@ fn exact_current_extrude_prologue(
             legacy_class_415_symmetric_distance,
             typed: false,
             any_direction: false,
+            opaque_distance_word: false,
         },
         &mut "prologue layout",
     )
@@ -1234,6 +1239,30 @@ fn exact_slotted_extrude_prologue(
             legacy_class_415_symmetric_distance: false,
             typed: false,
             any_direction: true,
+            opaque_distance_word: false,
+        },
+        &mut "prologue layout",
+    )
+}
+
+/// The current Extrude prologue of a solid one-sided distance that holds an
+/// opaque word in its target-option field. Every other form is tried first.
+fn exact_opaque_distance_extrude_prologue(
+    bytes: &[u8],
+    start: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignExtrudePrologue> {
+    exact_current_extrude_prologue_with(
+        bytes,
+        start,
+        reference_count_at,
+        reference_members,
+        PrologueForm {
+            legacy_class_415_symmetric_distance: false,
+            typed: false,
+            any_direction: false,
+            opaque_distance_word: true,
         },
         &mut "prologue layout",
     )
@@ -1256,6 +1285,7 @@ pub(super) fn exact_typed_extrude_prologue(
             legacy_class_415_symmetric_distance: false,
             typed: true,
             any_direction: false,
+            opaque_distance_word: true,
         },
         &mut "prologue layout",
     )
@@ -1267,6 +1297,8 @@ struct PrologueForm {
     legacy_class_415_symmetric_distance: bool,
     typed: bool,
     any_direction: bool,
+    /// Whether a solid one-sided distance can hold any target-option word.
+    opaque_distance_word: bool,
 }
 
 /// The current Extrude prologue in one reference spelling. The typed form
@@ -1286,6 +1318,7 @@ fn exact_current_extrude_prologue_with(
         legacy_class_415_symmetric_distance,
         typed,
         any_direction,
+        opaque_distance_word: admits_opaque_word,
     } = form;
 
     if legacy_class_415_symmetric_distance
@@ -1737,10 +1770,7 @@ fn exact_current_extrude_prologue_with(
             (1, Some(tail)) => (Some(tail), None),
             (1, None) if mixed_to_face_control.is_some() => (None, None),
             (word, None)
-                if typed
-                    && [typed_prologue::OPERATION, shifted_typed::OPERATION]
-                        .iter()
-                        .any(|offset| start.checked_add(*offset) == Some(operation_offset))
+                if admits_opaque_word
                     && direction_face_extend_values == [1, 2]
                     && side_extent_discriminators == [1, 0]
                     && solid_operation

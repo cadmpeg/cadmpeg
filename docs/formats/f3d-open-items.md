@@ -4600,9 +4600,9 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Need.** Controlled saves that vary the auxiliary references and settings while keeping the selected cells and tools fixed.
 
-### DR-819. Opaque word in a typed one-sided distance Extrude
+### DR-819. Opaque word in a one-sided distance Extrude
 
-**Question.** What does a nonzero opaque distance word encode in the direct and shifted typed-reference scopes?
+**Question.** What does a nonzero opaque distance word encode?
 
 **Known.** Scopes with this word store a solid operation, a profile-plane start, and fixed distance and taper carriers. A Join transition inserts an end cap at the stored distance. A Cut transition opens the material between the start plane and the existing end cap within the stored travel.
 
