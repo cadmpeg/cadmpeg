@@ -76,6 +76,55 @@ fn annotation_of(stream: &str, annotation_bytes: Vec<u8>) -> DesignDimensionAnno
     .unwrap()
 }
 
+/// [`annotation_of`] with every reference spelled as a 51-byte typed local
+/// reference, and paired flag byte `0`.
+fn typed_annotation_of(stream: &str, annotation_bytes: Vec<u8>) -> DesignDimensionAnnotationFrame {
+    let owner_reference_at = 194 + u64_from_index(annotation_bytes.len()) + 1;
+    let operand =
+        |index: u32, at: u64| crate::records::dimensions::DesignDimensionAnnotationOperand {
+            geometry_record_index: std::num::NonZeroU32::new(index),
+            geometry_reference_offset: at + 1,
+            role: 1,
+            role_offset: at + 51,
+        };
+    DesignDimensionAnnotationFrame::try_new_typed(
+        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+            id: format!("{stream}:design-dimension-annotation-frame#50"),
+            companion_record_index: None,
+            governing_companion_record_index: 22,
+            byte_offset: 0,
+            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
+                .unwrap(),
+            record_index: 50,
+            frame_length: 600,
+            operands: vec![operand(0, 24), operand(40, 79), operand(41, 134)],
+            entity_genesis: None,
+            metadata_absent: false,
+            annotation_bytes,
+            annotation_byte_offset: 194,
+            governing_owner_record_index: 21,
+            governing_owner_reference_offset: owner_reference_at,
+            return_members: [40, 41]
+                .into_iter()
+                .zip([owner_reference_at + 55, owner_reference_at + 106])
+                .map(|(value, offset)| crate::records::identity::Located {
+                    value: std::num::NonZeroU32::new(value).unwrap(),
+                    offset,
+                })
+                .collect(),
+            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                "257".to_owned(),
+            )
+            .unwrap(),
+            paired_byte_offset: 600,
+            owner_reference: 100,
+            owner_reference_offset: 620,
+        },
+        0,
+    )
+    .unwrap()
+}
+
 /// The presentation frame of the fixture's dimension, with text style
 /// `style` after an empty property block.
 fn presentation(stream: &str, style: u8) -> DesignDimensionPresentationFrame {
@@ -284,4 +333,52 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
         driven(&[annotation_of(stream, measured(0, 0.25))], &[]),
         None
     );
+}
+
+/// A typed-reference frame gives its parameter the stored driven style also
+/// where the relation of the parameter comes from another frame.
+#[test]
+fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        pair,
+        group,
+        points,
+        entities,
+        ..
+    } = exact_pair();
+    for (style, driving) in [(1, Some(false)), (0, None)] {
+        let frame = typed_annotation_of(stream, styled(style));
+        let (constraints, kept) = crate::design::dimensions::project_dimension_constraints(
+            &crate::design::dimensions::DimensionConstraintInputs {
+                placements: std::slice::from_ref(&placement),
+                parameters: std::slice::from_ref(&parameter),
+                owners: std::slice::from_ref(&owner),
+                pairs: std::slice::from_ref(&pair),
+                groups: std::slice::from_ref(&group),
+                annotation_frames: std::slice::from_ref(&frame),
+                null_pairs: &[],
+                companions: std::slice::from_ref(&companion),
+                recipe_records: &[],
+                points: &points,
+                curves: &[],
+                entities: &entities,
+            },
+            &[],
+            &[],
+            EPS_DIMENSION_PROJECTION_LINEAR,
+        );
+        assert!(kept.is_empty(), "style {style}: {kept:?}");
+        assert!(
+            !constraints.is_empty()
+                && constraints
+                    .iter()
+                    .all(|constraint| constraint.driving == driving),
+            "style {style}: {constraints:#?}"
+        );
+    }
 }
