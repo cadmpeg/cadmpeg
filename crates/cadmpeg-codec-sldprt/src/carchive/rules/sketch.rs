@@ -279,6 +279,8 @@ fn settings_zeros_behind(reader: &Reader<'_>) -> bool {
             ))
 }
 
+mod face_support;
+
 #[cfg(test)]
 mod tests;
 
@@ -2704,8 +2706,14 @@ fn ingroup(r: &mut Reader<'_>, k: u32) -> Res<u32> {
         r.skip(2);
         return chains(r);
     }
-    if st == 5 || st == CURVE_SUPPORT {
+    if st == 5 || st == CURVE_SUPPORT || st == face_support::FACE_SUPPORT {
         r.ptr(None)?;
+        if st == face_support::FACE_SUPPORT && !objat(r, r.p) {
+            super::contact::face_selection_tail(r)?;
+            if let Some(v) = face_support::chain_and_body(r)? {
+                return Ok(v);
+            }
+        }
         if r.eq(r.p, &SUPPORT_SEGMENT_HEAD) {
             // The handle's line segment: the three words and its two end
             // points.

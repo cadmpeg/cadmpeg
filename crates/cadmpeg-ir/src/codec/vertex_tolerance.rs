@@ -944,21 +944,13 @@ fn measure<'ir>(
 ) -> Result<BTreeMap<String, f64>, ResourceLimit> {
     let ir = index.ir();
     // Each vertex read from the source, with its position.
-    let mut vertices: HashMap<&str, Point3, FastBuildHasher> =
-        HashMap::with_capacity_and_hasher(ir.geometry.vertices.len(), FastBuildHasher::default());
-    vertices.extend(
-        ir.geometry
-            .vertices
-            .iter()
-            .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
-            .filter_map(|vertex| {
-                let (position, _) = index.vertex_position(vertex.id.as_str())?;
-                Some((vertex.id.as_str(), *position))
-            }),
-    );
+    let vertices: HashMap<&str, Point3, FastBuildHasher> =
+        build_vertex_positions(ir, index, read, workers);
     let curve_ends = CurveEndComparisons::new(index, widened);
-    let mut largest: BTreeMap<&str, f64> = BTreeMap::new();
-    let mut misses: BTreeMap<&str, Vec<(f64, ComparedCarrier<'_>)>> = BTreeMap::new();
+    let mut largest: HashMap<&str, f64, FastBuildHasher> =
+        HashMap::with_hasher(FastBuildHasher::default());
+    let mut misses: HashMap<&str, Vec<(f64, ComparedCarrier<'_>)>, FastBuildHasher> =
+        HashMap::with_hasher(FastBuildHasher::default());
     let mut collect = |comparison: VertexComparison<'ir>| {
         if !read(comparison.subject) || !comparison.records.iter().all(read) {
             return;
@@ -1013,7 +1005,7 @@ fn measure<'ir>(
     )?;
 
     let mut tolerances = BTreeMap::new();
-    let misses: Vec<_> = misses
+    let mut misses: Vec<_> = misses
         .into_iter()
         .map(|(vertex, missed)| {
             (
@@ -1023,6 +1015,7 @@ fn measure<'ir>(
             )
         })
         .collect();
+    misses.sort_unstable_by(|a, b| a.0.cmp(b.0));
     compared_chunks(
         ctx,
         workers,
@@ -1069,6 +1062,66 @@ fn measure<'ir>(
         },
     )?;
     Ok(tolerances)
+}
+
+fn build_vertex_positions<'ir>(
+    ir: &'ir CadIr,
+    index: &ModelIndex<'ir>,
+    read: &dyn Fn(&str) -> bool,
+    workers: usize,
+) -> HashMap<&'ir str, Point3, FastBuildHasher> {
+    let vertices = &ir.geometry.vertices;
+    if workers > 1 && !cfg!(target_arch = "wasm32") && vertices.len() >= 1024 {
+        let kept: Vec<&'ir str> = vertices
+            .iter()
+            .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
+            .map(|vertex| vertex.id.as_str())
+            .collect();
+        let chunks: Vec<&[&'ir str]> = kept.chunks(kept.len().div_ceil(workers).max(256)).collect();
+        if chunks.len() > 1 {
+            let results: Vec<std::sync::Mutex<Vec<(&'ir str, Point3)>>> = (0..chunks.len())
+                .map(|_| std::sync::Mutex::new(Vec::new()))
+                .collect();
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let run = || loop {
+                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(chunk) = chunks.get(idx) else {
+                    break;
+                };
+                let local: Vec<(&'ir str, Point3)> = chunk
+                    .iter()
+                    .filter_map(|&id| {
+                        let (position, _) = index.vertex_position(id)?;
+                        Some((id, *position))
+                    })
+                    .collect();
+                *results[idx]
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = local;
+            };
+            let helpers = workers.min(chunks.len()) - 1;
+            cadmpeg_core::parallelism::join_pool(helpers, &run, run);
+            let mut map = HashMap::with_capacity_and_hasher(kept.len(), FastBuildHasher::default());
+            for part in results {
+                map.extend(
+                    part.into_inner()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
+            }
+            return map;
+        }
+    }
+    let mut map = HashMap::with_capacity_and_hasher(vertices.len(), FastBuildHasher::default());
+    map.extend(
+        vertices
+            .iter()
+            .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
+            .filter_map(|vertex| {
+                let (position, _) = index.vertex_position(vertex.id.as_str())?;
+                Some((vertex.id.as_str(), *position))
+            }),
+    );
+    map
 }
 
 /// The distance of `point` from `surface`, or `None` where the surface has
@@ -1274,6 +1327,27 @@ mod parallel_tests {
                 .2
                 .iter()
                 .any(|loss| loss.code == expected.note("").code));
+        }
+    }
+
+    #[test]
+    fn build_vertex_positions_parallel_matches_serial() {
+        let mut ir = document();
+        let template_v = ir.geometry.vertices[0].clone();
+        ir.geometry.vertices = (0..1200)
+            .map(|i| {
+                let mut v = template_v.clone();
+                v.id = crate::ids::VertexId::mint(format!("test:model:v#{i:04}")).unwrap();
+                v
+            })
+            .collect();
+        let index = ModelIndex::new_model_only(&ir);
+        let read = |key: &str| !key.ends_with('3');
+        let serial = build_vertex_positions(&ir, &index, &read, 1);
+        let parallel = build_vertex_positions(&ir, &index, &read, 4);
+        assert_eq!(parallel.len(), serial.len());
+        for (k, v) in &serial {
+            assert_eq!(parallel.get(k), Some(v));
         }
     }
 }

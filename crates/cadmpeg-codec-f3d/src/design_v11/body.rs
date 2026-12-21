@@ -1176,10 +1176,61 @@ fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
         .filter(|pick| {
             pick.target == PickTarget::Native { within: None }
                 && pick.witness.is_none()
-                && pick.resolved.is_none()
+                && pick.resolved.as_ref().is_none_or(Vec::is_empty)
         })
         .count();
     (unnamed > 0).then(|| format!("{unnamed} member(s) name no face, Work Plane or Sketch curve"))
+}
+
+/// Withdraw `feature.split-tool-face-unresolved` notes whose Split geometry
+/// tool picks now carry resolved entities or witnesses after state resolution.
+pub(crate) fn restate_split_tool_faces(
+    design: &cadmpeg_ir::document::Design,
+    losses: &mut Vec<LossNote>,
+) {
+    let code = F3dLossCode::FeatureSplitToolFaceUnresolved.kind();
+    if !losses.iter().any(|loss| loss.code == code) {
+        return;
+    }
+    let cleared: BTreeSet<String> = design
+        .features
+        .iter()
+        .filter_map(|feature| {
+            let FeatureOperation::Split(split) = &feature.definition.operation else {
+                return None;
+            };
+            let SplitMode::ByTools {
+                tools: SplitTool::Geometry { tools, .. },
+                method,
+                ..
+            } = &split.mode
+            else {
+                return None;
+            };
+            if matches!(
+                method,
+                Some(SplitMethod::Project(direction))
+                    if matches!(direction.as_ref(), ProjectionDirection::SketchNormal)
+            ) {
+                return None;
+            }
+            let Picks::Named(picks) = &tools.picks else {
+                return None;
+            };
+            unresolved_split_tool(picks.as_slice())
+                .is_none()
+                .then(|| format!("feature {}: tool group ", feature.id))
+        })
+        .collect();
+    if cleared.is_empty() {
+        return;
+    }
+    losses.retain(|loss| {
+        !(loss.code == code
+            && cleared
+                .iter()
+                .any(|prefix| loss.message.starts_with(prefix)))
+    });
 }
 
 /// The projection of a tool group whose members all select Sketch curves (DR-1075).
