@@ -475,7 +475,11 @@ current levels require those matrices and representative fixtures.
   plane uses the stored frame. The simultaneous sign gauge requires the first
   nonzero component of the `u_axis` to be positive. When the solve returns no
   frame and the stored axes are missing or not orthonormal, the plane carrier
-  stays unresolved.
+  stays unresolved. When no governing coordinate run exists, an occurrence
+  pcurve on a class-`0xc8` plane lifts through that stored chart, and the
+  lift does not refit the chart. An occurrence whose bound does not name its
+  pcurve takes the orientation of a vertex already fixed by a named bound. A
+  component with no fixed vertex stays unresolved.
 - Rooted E5 loop traversal uses the complete loop relation and the face-aligned
   root sign at roster position plus one. Every member must yield the same
   nonzero loop-local sign. The admitted root endpoints are `H=+1, S=−1`;

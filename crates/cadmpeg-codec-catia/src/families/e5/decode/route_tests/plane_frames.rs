@@ -389,6 +389,145 @@ fn e5_vertices_derive_from_line_pcurve_bounds_on_a_plane() {
 }
 
 #[test]
+fn e5_vertices_without_a_named_bound_stay_unresolved() {
+    let mut topology = plane_line_topology();
+    topology.bounds.clear();
+    let surface = xy_plane();
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| super::super::derive_e5_vertices(
+            ctx,
+            &topology,
+            std::slice::from_ref(&surface),
+            &mut crate::nurbs::LaneRefusals::new(),
+        ))
+        .expect("derive E5 vertices"),
+        None
+    );
+}
+
+#[test]
+fn e5_unbound_edge_follows_a_vertex_fixed_by_a_named_bound() {
+    use cadmpeg_ir::math::Point3;
+    let mut topology = plane_line_topology();
+    topology.faces[0].loops[0].members = e5_loop_members(&[20, 21], &[10, 11], &[false, false]);
+    topology.edges.insert(
+        11,
+        E5Edge {
+            support: 0,
+            start_vertex: 2,
+            end_vertex: 3,
+            parameter_start: 40,
+            parameter_end: 41,
+        },
+    );
+    topology.pcurves.insert(
+        21,
+        E5Pcurve::Line {
+            surface: 100,
+            origin: finite_pair([2.0, 0.0]),
+            direction: finite_pair([-1.0, 0.0]),
+            range: finite_pair([0.0, 1.0]),
+        },
+    );
+    topology.vertex_refs = vec![1, 2, 3];
+    let surface = xy_plane();
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| super::super::derive_e5_vertices(
+            ctx,
+            &topology,
+            std::slice::from_ref(&surface),
+            &mut crate::nurbs::LaneRefusals::new(),
+        ))
+        .expect("derive E5 vertices"),
+        Some(vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+        ])
+    );
+}
+
+fn xy_plane() -> E5Surface {
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Point3;
+    E5Surface {
+        pos: 0,
+        record_id: 100,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("valid plane fixture"),
+        )),
+        uv_scale: finite_pair([1.0, 1.0]),
+    }
+}
+
+fn plane_line_topology() -> E5Topology {
+    E5Topology {
+        bodies: Vec::new(),
+        faces: vec![E5Face {
+            record_id: 1,
+            surface: 100,
+            trailer_sign: crate::families::e5::graph::Sign::Positive,
+            loops: vec![E5Loop {
+                record_id: 2,
+                surface: 100,
+                members: e5_loop_members(&[20], &[10], &[false]),
+                oriented_members: None,
+                outer: true,
+                absolute_orientation: crate::families::e5::graph::Sign::Positive,
+            }],
+        }],
+        edges: BTreeMap::from([(
+            10,
+            E5Edge {
+                support: 0,
+                start_vertex: 1,
+                end_vertex: 2,
+                parameter_start: 30,
+                parameter_end: 31,
+            },
+        )]),
+        pcurves: BTreeMap::from([(
+            20,
+            E5Pcurve::Line {
+                surface: 100,
+                origin: finite_pair([0.0, 0.0]),
+                direction: finite_pair([1.0, 0.0]),
+                range: finite_pair([0.0, 1.0]),
+            },
+        )]),
+        bounds: BTreeMap::from([
+            (
+                30,
+                E5Bounds {
+                    entries: vec![E5BoundEntry {
+                        representation: 20,
+                        parameter: finite(0.0),
+                        code: 1,
+                    }],
+                },
+            ),
+            (
+                31,
+                E5Bounds {
+                    entries: vec![E5BoundEntry {
+                        representation: 20,
+                        parameter: finite(1.0),
+                        code: 1,
+                    }],
+                },
+            ),
+        ]),
+        curve_supports: BTreeMap::new(),
+        vertex_refs: vec![1, 2],
+    }
+}
+
+#[test]
 fn e5_plane_stored_chart_uses_the_solver_sign_gauge() {
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::units::UnitVector3;
