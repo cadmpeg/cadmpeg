@@ -100,8 +100,8 @@ fn e5_plane_solver_uses_known_normal_and_canonical_sign_for_rank_one_uv() {
                 support: 0,
                 start_vertex,
                 end_vertex,
-                parameter_start: 0,
-                parameter_end: 0,
+                parameter_start: 100 + edge_ref,
+                parameter_end: 200 + edge_ref,
             },
         );
         pcurves.insert(
@@ -133,7 +133,48 @@ fn e5_plane_solver_uses_known_normal_and_canonical_sign_for_rank_one_uv() {
         }],
         edges,
         pcurves,
-        bounds: BTreeMap::new(),
+        bounds: BTreeMap::from([
+            (
+                103,
+                E5Bounds {
+                    entries: vec![E5BoundEntry {
+                        representation: 1,
+                        parameter: finite(0.0),
+                        code: 1,
+                    }],
+                },
+            ),
+            (
+                203,
+                E5Bounds {
+                    entries: vec![E5BoundEntry {
+                        representation: 1,
+                        parameter: finite(1.0),
+                        code: 1,
+                    }],
+                },
+            ),
+            (
+                104,
+                E5Bounds {
+                    entries: vec![E5BoundEntry {
+                        representation: 2,
+                        parameter: finite(0.0),
+                        code: 1,
+                    }],
+                },
+            ),
+            (
+                204,
+                E5Bounds {
+                    entries: vec![E5BoundEntry {
+                        representation: 2,
+                        parameter: finite(1.0),
+                        code: 1,
+                    }],
+                },
+            ),
+        ]),
         curve_supports: BTreeMap::new(),
         vertex_refs: vec![10, 11, 12, 13],
     };
@@ -174,8 +215,8 @@ fn e5_plane_solver_rechecks_the_returned_unit_frame() {
                 support: 0,
                 start_vertex: key,
                 end_vertex: u32::try_from(next).expect("fixture value fits u32"),
-                parameter_start: 0,
-                parameter_end: 0,
+                parameter_start: 100 + key,
+                parameter_end: 200 + key,
             },
         );
         pcurves.insert(
@@ -208,7 +249,32 @@ fn e5_plane_solver_rechecks_the_returned_unit_frame() {
         }],
         edges,
         pcurves,
-        bounds: BTreeMap::new(),
+        bounds: (0u32..4)
+            .flat_map(|key| {
+                [
+                    (
+                        100 + key,
+                        E5Bounds {
+                            entries: vec![E5BoundEntry {
+                                representation: key,
+                                parameter: finite(0.0),
+                                code: 1,
+                            }],
+                        },
+                    ),
+                    (
+                        200 + key,
+                        E5Bounds {
+                            entries: vec![E5BoundEntry {
+                                representation: key,
+                                parameter: finite(1.0),
+                                code: 1,
+                            }],
+                        },
+                    ),
+                ]
+            })
+            .collect(),
         curve_supports: BTreeMap::new(),
         vertex_refs: vec![0, 1, 2, 3],
     };
@@ -267,7 +333,8 @@ fn e5_native_uv_endpoints_hand_back_admitted_pairs() {
     assert_eq!(
         crate::test_support::with_service_context(|ctx| super::super::e5_native_uv_endpoints(
             ctx,
-            &line([3.0, -1.0])
+            &line([3.0, -1.0]),
+            [0.0, 2.0],
         ))
         .expect("compute the E5 native UV endpoints"),
         Some([uv([1.0, 2.0]), uv([7.0, 0.0])])
@@ -275,7 +342,8 @@ fn e5_native_uv_endpoints_hand_back_admitted_pairs() {
     assert_eq!(
         crate::test_support::with_service_context(|ctx| super::super::e5_native_uv_endpoints(
             ctx,
-            &line([f64::MAX, 0.0])
+            &line([f64::MAX, 0.0]),
+            [0.0, 2.0],
         ))
         .expect("compute the E5 native UV endpoints"),
         None
@@ -293,7 +361,9 @@ fn e5_native_uv_endpoints_evaluate_a_linear_nurbs_pcurve() {
     };
     assert!(
         crate::test_support::with_service_context(|ctx| super::super::e5_native_uv_endpoints(
-            ctx, &pcurve
+            ctx,
+            &pcurve,
+            [0.0, 1.0]
         ))
         .expect("compute the E5 native UV endpoints")
         .is_some()
@@ -376,6 +446,114 @@ fn e5_vertices_derive_from_line_pcurve_bounds_on_a_plane() {
         )),
         uv_scale: finite_pair([1.0, 1.0]),
     };
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| super::super::derive_e5_vertices(
+            ctx,
+            &topology,
+            std::slice::from_ref(&surface),
+            &mut crate::nurbs::LaneRefusals::new(),
+        ))
+        .expect("derive E5 vertices"),
+        Some(vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)])
+    );
+}
+
+#[test]
+fn e5_vertices_derive_from_bound_parameters_outside_the_native_range() {
+    use cadmpeg_ir::math::Point3;
+    let mut topology = plane_line_topology();
+    topology.pcurves.insert(
+        20,
+        E5Pcurve::Line {
+            surface: 100,
+            origin: finite_pair([0.0, 0.0]),
+            direction: finite_pair([1.0, 0.0]),
+            range: finite_pair([0.0, 1.0]),
+        },
+    );
+    topology.bounds.insert(
+        30,
+        E5Bounds {
+            entries: vec![E5BoundEntry {
+                representation: 20,
+                parameter: finite(-1.0),
+                code: 1,
+            }],
+        },
+    );
+    topology.bounds.insert(
+        31,
+        E5Bounds {
+            entries: vec![E5BoundEntry {
+                representation: 20,
+                parameter: finite(3.0),
+                code: 1,
+            }],
+        },
+    );
+    let surface = xy_plane();
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| super::super::derive_e5_vertices(
+            ctx,
+            &topology,
+            std::slice::from_ref(&surface),
+            &mut crate::nurbs::LaneRefusals::new(),
+        ))
+        .expect("derive E5 vertices"),
+        Some(vec![
+            Point3::new(-1.0, 0.0, 0.0),
+            Point3::new(3.0, 0.0, 0.0)
+        ])
+    );
+}
+
+#[test]
+fn e5_one_sided_bounds_on_sibling_occurrences_fix_both_vertices() {
+    use cadmpeg_ir::math::Point3;
+    let mut topology = plane_line_topology();
+    topology.faces.push(E5Face {
+        record_id: 3,
+        surface: 100,
+        trailer_sign: crate::families::e5::graph::Sign::Positive,
+        loops: vec![E5Loop {
+            record_id: 4,
+            surface: 100,
+            members: e5_loop_members(&[21], &[10], &[true]),
+            oriented_members: None,
+            outer: true,
+            absolute_orientation: crate::families::e5::graph::Sign::Positive,
+        }],
+    });
+    topology.pcurves.insert(
+        21,
+        E5Pcurve::Line {
+            surface: 100,
+            origin: finite_pair([0.0, 0.0]),
+            direction: finite_pair([1.0, 0.0]),
+            range: finite_pair([0.0, 4.0]),
+        },
+    );
+    topology.bounds.insert(
+        30,
+        E5Bounds {
+            entries: vec![E5BoundEntry {
+                representation: 20,
+                parameter: finite(0.0),
+                code: 1,
+            }],
+        },
+    );
+    topology.bounds.insert(
+        31,
+        E5Bounds {
+            entries: vec![E5BoundEntry {
+                representation: 21,
+                parameter: finite(1.0),
+                code: 1,
+            }],
+        },
+    );
+    let surface = xy_plane();
     assert_eq!(
         crate::test_support::with_service_context(|ctx| super::super::derive_e5_vertices(
             ctx,

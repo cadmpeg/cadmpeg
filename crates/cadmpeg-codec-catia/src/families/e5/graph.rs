@@ -67,6 +67,26 @@ impl E5Topology {
         ))
         .map(|(start, end)| [start, end])
     }
+
+    /// Resolve one edge end for a referenced representation.
+    pub(super) fn edge_representation_parameter(
+        &self,
+        edge_ref: u32,
+        representation: u32,
+        start: bool,
+    ) -> Option<FiniteReal> {
+        let edge = self.edges.get(&edge_ref)?;
+        bound_representation_parameter(
+            &self.bounds,
+            &self.pcurves,
+            if start {
+                edge.parameter_start
+            } else {
+                edge.parameter_end
+            },
+            representation,
+        )
+    }
 }
 
 /// A class-`0x0e` parameter-bound record: a list of representation
@@ -213,6 +233,16 @@ impl E5Pcurve {
             | Self::Circle { surface, .. }
             | Self::Jet { surface, .. }
             | Self::Nurbs { surface, .. } => *surface,
+        }
+    }
+
+    /// Stored native parameter interval of this pcurve.
+    pub(super) fn native_range(&self) -> [f64; 2] {
+        match self {
+            Self::Line { range, .. }
+            | Self::Circle { range, .. }
+            | Self::Jet { range, .. }
+            | Self::Nurbs { range, .. } => range.map(FiniteReal::get),
         }
     }
 

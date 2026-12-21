@@ -545,7 +545,6 @@ struct LiftedEnd {
     start: u32,
     end: u32,
     points: [Point3; 2],
-    reversed: Option<bool>,
 }
 
 fn derive_e5_vertices(
@@ -558,7 +557,8 @@ fn derive_e5_vertices(
     for surface in surfaces {
         surface_for_ref.insert(surface.record_id, surface);
     }
-    let mut lifted = Vec::new();
+    let mut assigned = HashMap::<u32, Point3>::new();
+    let mut pending = Vec::new();
     for face in &topology.faces {
         for loop_ in &face.loops {
             for member in &loop_.members {
@@ -570,41 +570,46 @@ fn derive_e5_vertices(
                 let Some(pcurve) = topology.pcurves.get(&pcurve_ref) else {
                     return Ok(None);
                 };
-                let surface_ref = match pcurve {
-                    crate::families::e5::graph::E5Pcurve::Line { surface, .. }
-                    | crate::families::e5::graph::E5Pcurve::Circle { surface, .. }
-                    | crate::families::e5::graph::E5Pcurve::Jet { surface, .. }
-                    | crate::families::e5::graph::E5Pcurve::Nurbs { surface, .. } => *surface,
-                };
-                let Some(surface) = surface_for_ref.get(&surface_ref) else {
+                let Some(surface) = surface_for_ref.get(&pcurve.surface_record_id()) else {
                     return Ok(None);
                 };
-                let Some((_, range, endpoints)) =
-                    e5_pcurve_on_surface(ctx, pcurve, surface, refusal)?
-                else {
-                    return Ok(None);
-                };
-                lifted.push(LiftedEnd {
-                    start: edge.start_vertex,
-                    end: edge.end_vertex,
-                    points: endpoints,
-                    reversed: e5_stored_pcurve_reversed(topology, edge_ref, pcurve_ref, range),
-                });
+                let start_parameter =
+                    topology.edge_representation_parameter(edge_ref, pcurve_ref, true);
+                let end_parameter =
+                    topology.edge_representation_parameter(edge_ref, pcurve_ref, false);
+                if let Some(parameter) = start_parameter {
+                    let Some(point) =
+                        e5_lift_pcurve_at(ctx, pcurve, surface, parameter.get(), refusal)?
+                    else {
+                        return Ok(None);
+                    };
+                    if !admit_derived_endpoint(&mut assigned, edge.start_vertex, point) {
+                        return Ok(None);
+                    }
+                }
+                if let Some(parameter) = end_parameter {
+                    let Some(point) =
+                        e5_lift_pcurve_at(ctx, pcurve, surface, parameter.get(), refusal)?
+                    else {
+                        return Ok(None);
+                    };
+                    if !admit_derived_endpoint(&mut assigned, edge.end_vertex, point) {
+                        return Ok(None);
+                    }
+                }
+                if start_parameter.is_none() || end_parameter.is_none() {
+                    let Some((_, _, endpoints)) =
+                        e5_pcurve_on_surface(ctx, pcurve, surface, None, None, refusal)?
+                    else {
+                        return Ok(None);
+                    };
+                    pending.push(LiftedEnd {
+                        start: edge.start_vertex,
+                        end: edge.end_vertex,
+                        points: endpoints,
+                    });
+                }
             }
-        }
-    }
-    let mut assigned = HashMap::<u32, Point3>::new();
-    let mut pending = Vec::new();
-    for end in lifted {
-        let Some(reversed) = end.reversed else {
-            pending.push(end);
-            continue;
-        };
-        let points = oriented_lift_endpoints(end.points, reversed);
-        if !admit_derived_endpoint(&mut assigned, end.start, points[0])
-            || !admit_derived_endpoint(&mut assigned, end.end, points[1])
-        {
-            return Ok(None);
         }
     }
     let mut progressed = true;
@@ -612,19 +617,24 @@ fn derive_e5_vertices(
         progressed = false;
         let mut rest = Vec::new();
         for end in pending {
-            let anchored = assigned.contains_key(&end.start) || assigned.contains_key(&end.end);
-            if !anchored {
+            let start_assigned = assigned.get(&end.start).copied();
+            let end_assigned = assigned.get(&end.end).copied();
+            if start_assigned.is_none() && end_assigned.is_none() {
                 rest.push(end);
+                continue;
+            }
+            if start_assigned.is_some() && end_assigned.is_some() {
+                progressed = true;
                 continue;
             }
             let (forward, reverse) = {
                 let fits = |reversed: bool| {
                     let points = oriented_lift_endpoints(end.points, reversed);
-                    let start_fits = match assigned.get(&end.start) {
+                    let start_fits = match start_assigned {
                         Some(point) => point.distance(points[0]) <= E5_ENDPOINT_MATCH_TOLERANCE,
                         None => true,
                     };
-                    let end_fits = match assigned.get(&end.end) {
+                    let end_fits = match end_assigned {
                         Some(point) => point.distance(points[1]) <= E5_ENDPOINT_MATCH_TOLERANCE,
                         None => true,
                     };
@@ -635,7 +645,10 @@ fn derive_e5_vertices(
             let reversed = match (forward, reverse) {
                 (true, false | true) => false,
                 (false, true) => true,
-                (false, false) => return Ok(None),
+                (false, false) => {
+                    rest.push(end);
+                    continue;
+                }
             };
             let points = oriented_lift_endpoints(end.points, reversed);
             if !admit_derived_endpoint(&mut assigned, end.start, points[0])
@@ -647,8 +660,58 @@ fn derive_e5_vertices(
         }
         pending = rest;
     }
-    if !pending.is_empty() {
+    if topology
+        .vertex_refs
+        .iter()
+        .any(|vertex| !assigned.contains_key(vertex))
+    {
         return Ok(None);
+    }
+    for face in &topology.faces {
+        for loop_ in &face.loops {
+            for member in &loop_.members {
+                let Some(edge) = topology.edges.get(&member.edge_use) else {
+                    return Ok(None);
+                };
+                let Some(pcurve) = topology.pcurves.get(&member.pcurve) else {
+                    return Ok(None);
+                };
+                let Some(surface) = surface_for_ref.get(&pcurve.surface_record_id()) else {
+                    return Ok(None);
+                };
+                let (Some(start), Some(end)) = (
+                    assigned.get(&edge.start_vertex).copied(),
+                    assigned.get(&edge.end_vertex).copied(),
+                ) else {
+                    return Ok(None);
+                };
+                let Some(range) = e5_occurrence_range(
+                    ctx,
+                    topology,
+                    E5OccurrenceSite {
+                        edge_ref: member.edge_use,
+                        pcurve_ref: member.pcurve,
+                        ends: [start, end],
+                    },
+                    pcurve,
+                    surface,
+                    refusal,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let Some((_, _, endpoints)) =
+                    e5_pcurve_on_surface(ctx, pcurve, surface, Some(range), None, refusal)?
+                else {
+                    return Ok(None);
+                };
+                let forward = endpoints[0].distance(start).max(endpoints[1].distance(end));
+                let reverse = endpoints[0].distance(end).max(endpoints[1].distance(start));
+                if forward > E5_ENDPOINT_MATCH_TOLERANCE && reverse > E5_ENDPOINT_MATCH_TOLERANCE {
+                    return Ok(None);
+                }
+            }
+        }
     }
     let mut points = Vec::new();
     for vertex in &topology.vertex_refs {
@@ -897,7 +960,10 @@ fn solve_e5_plane_frame(
                 let Some(pcurve) = topology.pcurves.get(&pcurve_ref) else {
                     return Ok(None);
                 };
-                let Some(uv) = e5_native_uv_endpoints(ctx, pcurve)? else {
+                let Some(range) = e5_named_occurrence_range(topology, edge_ref, pcurve_ref) else {
+                    continue;
+                };
+                let Some(uv) = e5_native_uv_endpoints(ctx, pcurve, range)? else {
                     return Ok(None);
                 };
                 let (Some(start), Some(end)) = (
@@ -1094,9 +1160,20 @@ fn solve_e5_plane_frame(
     Ok((canonical.len() == 1).then(|| canonical[0]))
 }
 
+fn e5_named_occurrence_range(
+    topology: &crate::families::e5::graph::E5Topology,
+    edge_ref: u32,
+    pcurve_ref: u32,
+) -> Option<[f64; 2]> {
+    topology
+        .edge_representation_parameters(edge_ref, pcurve_ref)
+        .map(|parameters| parameters.map(FiniteReal::get))
+}
+
 fn e5_native_uv_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &crate::families::e5::graph::E5Pcurve,
+    range: [f64; 2],
 ) -> Result<Option<[FiniteVector<2>; 2]>, cadmpeg_core::CodecError> {
     let finite = |[start, end]: [[f64; 2]; 2]| {
         let (Some(start), Some(end)) = (FiniteVector::new(start), FiniteVector::new(end)) else {
@@ -1106,42 +1183,77 @@ fn e5_native_uv_endpoints(
     };
     match pcurve {
         crate::families::e5::graph::E5Pcurve::Line {
-            origin,
-            direction,
-            range,
-            ..
+            origin, direction, ..
         } => Ok(finite(range.map(|parameter| {
             [
-                origin[0].get() + parameter.get() * direction[0].get(),
-                origin[1].get() + parameter.get() * direction[1].get(),
+                origin[0].get() + parameter * direction[0].get(),
+                origin[1].get() + parameter * direction[1].get(),
             ]
         }))),
-        crate::families::e5::graph::E5Pcurve::Circle {
-            center,
-            radius,
-            range,
-            ..
-        } => Ok(finite(range.map(|parameter| {
-            let radius = radius.get();
-            let angle = parameter.get() / radius;
-            [
-                center[0].get() + radius * angle.cos(),
-                center[1].get() + radius * angle.sin(),
-            ]
-        }))),
-        crate::families::e5::graph::E5Pcurve::Jet { sites, .. } => {
-            Ok(sites.first().zip(sites.last()).map(|(first, last)| {
+        crate::families::e5::graph::E5Pcurve::Circle { center, radius, .. } => {
+            Ok(finite(range.map(|parameter| {
+                let radius = radius.get();
+                let angle = parameter / radius;
                 [
-                    FiniteVector::from(first.point),
-                    FiniteVector::from(last.point),
+                    center[0].get() + radius * angle.cos(),
+                    center[1].get() + radius * angle.sin(),
                 ]
-            }))
+            })))
+        }
+        crate::families::e5::graph::E5Pcurve::Jet { sites, .. } => {
+            let mut knots = Vec::new();
+            let mut points = Vec::new();
+            let mut first_derivatives = Vec::new();
+            let mut second_derivatives = Vec::new();
+            for site in sites {
+                knots.push(site.knot.get());
+                points.push([site.point[0].get(), site.point[1].get()]);
+                first_derivatives.push([
+                    site.first_derivatives[0].get(),
+                    site.first_derivatives[1].get(),
+                ]);
+                second_derivatives.push([
+                    site.second_derivatives[0].get(),
+                    site.second_derivatives[1].get(),
+                ]);
+            }
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            let Some(geometry) = quintic_jet_pcurve(
+                crate::families::e5::graph::E5Pcurve::JET_DEGREE,
+                &knots,
+                &points,
+                (&first_derivatives, &second_derivatives),
+                &mut refusal,
+                "e5 native jet pcurve",
+            ) else {
+                return Ok(None);
+            };
+            let Some(start) =
+                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::pcurve_uv(ctx, &geometry, range[0]),
+                )?)?
+            else {
+                return Ok(None);
+            };
+            let Some(end) =
+                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::pcurve_uv(ctx, &geometry, range[1]),
+                )?)?
+            else {
+                return Ok(None);
+            };
+            let (Some(start), Some(end)) = (
+                FiniteVector::new([start.as_raw().u, start.as_raw().v]),
+                FiniteVector::new([end.as_raw().u, end.as_raw().v]),
+            ) else {
+                return Ok(None);
+            };
+            Ok(Some([start, end]))
         }
         crate::families::e5::graph::E5Pcurve::Nurbs {
             degree,
             knots,
             control_points,
-            range,
             ..
         } => {
             let mut scalar_knots = Vec::new();
@@ -1160,7 +1272,7 @@ fn e5_native_uv_endpoints(
                 &scalar_knots,
                 &scalar_controls,
                 None,
-                range[0].get(),
+                range[0],
             ))?;
             let end = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
                 ctx,
@@ -1168,13 +1280,21 @@ fn e5_native_uv_endpoints(
                 &scalar_knots,
                 &scalar_controls,
                 None,
-                range[1].get(),
+                range[1],
             ))?;
             Ok(start
                 .zip(end)
                 .map(|(start, end)| [start.into(), end.into()]))
         }
     }
+}
+
+fn e5_pcurve_native_uv(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    pcurve: &crate::families::e5::graph::E5Pcurve,
+    parameter: f64,
+) -> Result<Option<FiniteVector<2>>, cadmpeg_core::CodecError> {
+    Ok(e5_native_uv_endpoints(ctx, pcurve, [parameter, parameter])?.map(|endpoints| endpoints[0]))
 }
 
 fn fit_e5_plane_axes(
@@ -1398,6 +1518,8 @@ struct E5OccurrenceIntersectionSide {
 struct E5BoundaryPlan<'a> {
     faces: Vec<E5FacePlan<'a>>,
     pcurves: BTreeMap<u32, (PcurveGeometry, [f64; 2])>,
+    /// Occurrence interval of each loop member, in the emitted pcurve parameter.
+    occurrence_ranges: BTreeMap<(u32, usize), [f64; 2]>,
     /// Whether each native pcurve occurrence runs opposite to its edge's
     /// stored endpoint order.
     pcurve_use_reversed: BTreeMap<(u32, usize), bool>,
@@ -1571,6 +1693,7 @@ fn transfer_e5_topology(
                     &decoded_surface.geometry,
                     loop_,
                     &boundary.pcurves,
+                    &boundary.occurrence_ranges,
                     &boundary.pcurve_use_reversed,
                 )?
                 else {
@@ -1687,11 +1810,66 @@ fn plan_e5_boundary<'a>(
         });
     }
     let mut pcurves = BTreeMap::<u32, (PcurveGeometry, [f64; 2])>::new();
+    let mut occurrence_ranges = BTreeMap::<(u32, usize), [f64; 2]>::new();
     let mut pcurve_use_reversed = BTreeMap::<(u32, usize), bool>::new();
     let mut edge_curves = BTreeMap::<u32, (CurveGeometry, [f64; 2])>::new();
     let mut surface_curves = BTreeMap::<u32, (SurfaceId, PcurveGeometry, [f64; 2])>::new();
     let mut occurrence_intersection_sides =
         BTreeMap::<u32, Vec<E5OccurrenceIntersectionSide>>::new();
+    let mut circle_domains = BTreeMap::<u32, [f64; 2]>::new();
+    for face in &topology.faces {
+        let Some((_, decoded_surface)) = surface_for_ref.get(&face.surface) else {
+            return Ok(None);
+        };
+        for loop_ in &face.loops {
+            for member in &loop_.members {
+                let Some(pcurve) = topology.pcurves.get(&member.pcurve) else {
+                    return Ok(None);
+                };
+                let crate::families::e5::graph::E5Pcurve::Circle { radius, range, .. } = pcurve
+                else {
+                    continue;
+                };
+                let Some(edge) = topology.edges.get(&member.edge_use) else {
+                    return Ok(None);
+                };
+                let (Some(start), Some(end)) = (
+                    point_for_ref.get(&edge.start_vertex),
+                    point_for_ref.get(&edge.end_vertex),
+                ) else {
+                    return Ok(None);
+                };
+                let Some(occurrence) = e5_occurrence_range(
+                    ctx,
+                    topology,
+                    E5OccurrenceSite {
+                        edge_ref: member.edge_use,
+                        pcurve_ref: member.pcurve,
+                        ends: [*start, *end],
+                    },
+                    pcurve,
+                    decoded_surface,
+                    refusal,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let radius = radius.get();
+                let native = range.map(|parameter| parameter.get() / radius);
+                let occurrence = [occurrence[0] / radius, occurrence[1] / radius];
+                let domain = circle_domains
+                    .entry(member.pcurve)
+                    .or_insert_with(|| ordered_range(native));
+                for angle in [native[0], native[1], occurrence[0], occurrence[1]] {
+                    if !angle.is_finite() {
+                        return Ok(None);
+                    }
+                    domain[0] = domain[0].min(angle);
+                    domain[1] = domain[1].max(angle);
+                }
+            }
+        }
+    }
     for face in &topology.faces {
         let Some((_, decoded_surface)) = surface_for_ref.get(&face.surface) else {
             return Ok(None);
@@ -1709,15 +1887,36 @@ fn plan_e5_boundary<'a>(
                 let Some(pcurve) = topology.pcurves.get(&pcurve_ref) else {
                     return Ok(None);
                 };
-                let Some((geometry, range, endpoints)) =
-                    e5_pcurve_on_surface(ctx, pcurve, decoded_surface, refusal)?
-                else {
-                    return Ok(None);
-                };
                 let (Some(start), Some(end)) = (
                     point_for_ref.get(&edge.start_vertex),
                     point_for_ref.get(&edge.end_vertex),
                 ) else {
+                    return Ok(None);
+                };
+                let Some(occurrence) = e5_occurrence_range(
+                    ctx,
+                    topology,
+                    E5OccurrenceSite {
+                        edge_ref,
+                        pcurve_ref,
+                        ends: [*start, *end],
+                    },
+                    pcurve,
+                    decoded_surface,
+                    refusal,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let Some((geometry, range, endpoints)) = e5_pcurve_on_surface(
+                    ctx,
+                    pcurve,
+                    decoded_surface,
+                    Some(occurrence),
+                    circle_domains.get(&pcurve_ref).copied(),
+                    refusal,
+                )?
+                else {
                     return Ok(None);
                 };
                 let forward = endpoints[0]
@@ -1744,19 +1943,19 @@ fn plan_e5_boundary<'a>(
                 if if reversed { reverse_error } else { forward } > E5_ENDPOINT_MATCH_TOLERANCE {
                     return Ok(None);
                 }
-                let oriented_pcurve = if reversed {
-                    let record = format!(
+                let Some(oriented_pcurve) = e5_oriented_occurrence_pcurve(
+                    pcurve,
+                    decoded_surface,
+                    &geometry,
+                    range,
+                    reversed,
+                    refusal,
+                    &format!(
                         "e5 boundary pcurve of loop record {} member {member_index}",
                         loop_.record_id
-                    );
-                    let Some(reversed) =
-                        crate::nurbs::reverse_pcurve_geometry(&geometry, range, refusal, &record)
-                    else {
-                        return Ok(None);
-                    };
-                    reversed
-                } else {
-                    geometry.clone()
+                    ),
+                ) else {
+                    return Ok(None);
                 };
                 let lifted_curve = if let Some((mut curve, mut curve_range)) = e5_boundary_curve(
                     ctx,
@@ -1774,7 +1973,7 @@ fn plan_e5_boundary<'a>(
                         );
                         let Some(reversed_curve) = crate::nurbs::reverse_curve_geometry(
                             &curve,
-                            curve_range,
+                            ordered_range(curve_range),
                             refusal,
                             &record,
                         ) else {
@@ -1821,12 +2020,27 @@ fn plan_e5_boundary<'a>(
                     let surface_id = surface_for_ref[&face.surface].0.clone();
                     surface_curves.insert(edge_ref, (surface_id, oriented_pcurve, range));
                 }
-                if let Some((existing, existing_range)) = pcurves.get(&pcurve_ref) {
-                    if existing != &geometry || existing_range != &range {
+                if occurrence_ranges
+                    .insert((loop_.record_id, member_index), range)
+                    .is_some()
+                {
+                    return Ok(None);
+                }
+                let stored_range = circle_domains
+                    .get(&pcurve_ref)
+                    .copied()
+                    .unwrap_or_else(|| e5_pcurve_native_parameter_range(pcurve));
+                if let Some((existing, existing_range)) = pcurves.get_mut(&pcurve_ref) {
+                    if existing != &geometry {
                         return Ok(None);
                     }
+                    existing_range[0] = existing_range[0].min(range[0]).min(range[1]);
+                    existing_range[1] = existing_range[1].max(range[0]).max(range[1]);
                 } else {
-                    pcurves.insert(pcurve_ref, (geometry, range));
+                    let mut stored_range = stored_range;
+                    stored_range[0] = stored_range[0].min(range[0]).min(range[1]);
+                    stored_range[1] = stored_range[1].max(range[0]).max(range[1]);
+                    pcurves.insert(pcurve_ref, (geometry, stored_range));
                 }
             }
         }
@@ -1858,8 +2072,29 @@ fn plan_e5_boundary<'a>(
             let Some((surface_id, decoded_surface)) = surface_for_ref.get(&surface_ref) else {
                 continue;
             };
-            let Some((geometry, range, endpoints)) =
-                e5_pcurve_on_surface(ctx, pcurve, decoded_surface, refusal)?
+            let Some(occurrence) = e5_occurrence_range(
+                ctx,
+                topology,
+                E5OccurrenceSite {
+                    edge_ref,
+                    pcurve_ref: *pcurve_ref,
+                    ends: [*start, *end],
+                },
+                pcurve,
+                decoded_surface,
+                refusal,
+            )?
+            else {
+                continue;
+            };
+            let Some((geometry, range, endpoints)) = e5_pcurve_on_surface(
+                ctx,
+                pcurve,
+                decoded_surface,
+                Some(occurrence),
+                None,
+                refusal,
+            )?
             else {
                 // A known intersection pcurve that cannot be normalized must
                 // reject the topology route; omitting one side would claim a
@@ -1894,23 +2129,26 @@ fn plan_e5_boundary<'a>(
             };
             if reversed {
                 let record = format!("e5 boundary curve of edge {edge_ref} pcurve {pcurve_ref}");
-                let Some(reversed_curve) =
-                    crate::nurbs::reverse_curve_geometry(&curve, curve_range, refusal, &record)
-                else {
+                let Some(reversed_curve) = crate::nurbs::reverse_curve_geometry(
+                    &curve,
+                    ordered_range(curve_range),
+                    refusal,
+                    &record,
+                ) else {
                     continue;
                 };
                 (curve, curve_range) = reversed_curve;
             }
-            let pcurve = if reversed {
-                let record = format!("e5 boundary pcurve of edge {edge_ref} pcurve {pcurve_ref}");
-                let Some(reversed) =
-                    crate::nurbs::reverse_pcurve_geometry(&geometry, range, refusal, &record)
-                else {
-                    continue;
-                };
-                reversed
-            } else {
-                geometry
+            let Some(pcurve) = e5_oriented_occurrence_pcurve(
+                pcurve,
+                decoded_surface,
+                &geometry,
+                range,
+                reversed,
+                refusal,
+                &format!("e5 boundary pcurve of edge {edge_ref} pcurve {pcurve_ref}"),
+            ) else {
+                continue;
             };
 
             intersection_sides.entry(edge_ref).or_default().insert(
@@ -2040,6 +2278,7 @@ fn plan_e5_boundary<'a>(
     Ok(Some(E5BoundaryPlan {
         faces,
         pcurves,
+        occurrence_ranges,
         pcurve_use_reversed,
         edge_curves,
         surface_curves,
@@ -2147,6 +2386,7 @@ fn e5_chart_boundary_sense(
     surface: &SurfaceGeometry,
     loop_: &E5LoopPlan<'_>,
     pcurves: &BTreeMap<u32, (PcurveGeometry, [f64; 2])>,
+    occurrence_ranges: &BTreeMap<(u32, usize), [f64; 2]>,
     pcurve_use_reversed: &BTreeMap<(u32, usize), bool>,
 ) -> Result<Option<Sense>, cadmpeg_core::CodecError> {
     let Some((periodic_u, periodic_v)) = e5_chart_periodic_axes(surface) else {
@@ -2155,7 +2395,12 @@ fn e5_chart_boundary_sense(
     let period = std::f64::consts::TAU;
     let mut points = Vec::<Point2>::new();
     for member in &loop_.members {
-        let Some((geometry, range)) = pcurves.get(&member.source.pcurve) else {
+        let Some((geometry, _)) = pcurves.get(&member.source.pcurve) else {
+            return Ok(None);
+        };
+        let Some(&range) =
+            occurrence_ranges.get(&(loop_.source.record_id, member.orientation.serialized_index))
+        else {
             return Ok(None);
         };
         let Some(&pcurve_reversed) =
@@ -2166,7 +2411,7 @@ fn e5_chart_boundary_sense(
         let range = if member.orientation.reversed ^ pcurve_reversed {
             [range[1], range[0]]
         } else {
-            *range
+            range
         };
         for step in 0..=8 {
             let parameter = range[0] + (range[1] - range[0]) * f64::from(step) / 8.0;
@@ -2808,11 +3053,15 @@ fn emit_e5_faces_loops_coedges(
                 else {
                     return Ok(false);
                 };
-                let Some((_, range)) = boundary.pcurves.get(&pcurve_ref) else {
+                let Some(&range) = boundary.occurrence_ranges.get(&(loop_.record_id, index)) else {
                     return Ok(false);
                 };
-                let pcurve_parameter_range =
-                    (member.orientation.reversed ^ pcurve_reversed).then_some([range[1], range[0]]);
+                let oriented_range = if member.orientation.reversed ^ pcurve_reversed {
+                    [range[1], range[0]]
+                } else {
+                    range
+                };
+                let pcurve_parameter_range = Some(oriented_range);
                 let id = member.id.clone();
                 annotate(
                     annotations,
@@ -2911,10 +3160,252 @@ fn parameter_ranges_reversed(parameters: [f64; 2], native_range: [f64; 2]) -> Op
     Some((parameters[1] < parameters[0]) != (native_range[1] < native_range[0]))
 }
 
+#[derive(Clone, Copy)]
+struct E5OccurrenceSite {
+    edge_ref: u32,
+    pcurve_ref: u32,
+    ends: [Point3; 2],
+}
+
+fn e5_occurrence_range(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    topology: &crate::families::e5::graph::E5Topology,
+    site: E5OccurrenceSite,
+    pcurve: &crate::families::e5::graph::E5Pcurve,
+    surface: &crate::families::e5::records::E5Surface,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
+    if let Some(range) = e5_named_occurrence_range(topology, site.edge_ref, site.pcurve_ref) {
+        return Ok(Some(range));
+    }
+    let native = pcurve.native_range();
+    let Some((_, _, endpoints)) =
+        e5_pcurve_on_surface(ctx, pcurve, surface, Some(native), None, refusal)?
+    else {
+        return Ok(None);
+    };
+    let [start, end] = site.ends;
+    let forward = endpoints[0].distance(start).max(endpoints[1].distance(end));
+    let reverse = endpoints[0].distance(end).max(endpoints[1].distance(start));
+    if forward <= E5_ENDPOINT_MATCH_TOLERANCE || reverse <= E5_ENDPOINT_MATCH_TOLERANCE {
+        return Ok(Some(native));
+    }
+    let (Some(start_parameter), Some(end_parameter)) = (
+        e5_parameter_of_point(ctx, pcurve, surface, start, refusal)?,
+        e5_parameter_of_point(ctx, pcurve, surface, end, refusal)?,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some([start_parameter, end_parameter]))
+}
+
+fn e5_parameter_of_point(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    pcurve: &crate::families::e5::graph::E5Pcurve,
+    surface: &crate::families::e5::records::E5Surface,
+    point: Point3,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<f64>, cadmpeg_core::CodecError> {
+    let Some(native_uv) = e5_native_uv_of_point(surface, point) else {
+        return e5_sampled_parameter_of_point(ctx, pcurve, surface, point, refusal);
+    };
+    match pcurve {
+        crate::families::e5::graph::E5Pcurve::Line {
+            origin, direction, ..
+        } => {
+            let direction = [direction[0].get(), direction[1].get()];
+            let length_squared = direction[0] * direction[0] + direction[1] * direction[1];
+            if !length_squared.is_finite() || length_squared == 0.0 {
+                return Ok(None);
+            }
+            let offset = [
+                native_uv[0] - origin[0].get(),
+                native_uv[1] - origin[1].get(),
+            ];
+            let parameter = (offset[0] * direction[0] + offset[1] * direction[1]) / length_squared;
+            Ok(
+                e5_parameter_lifts_to_point(ctx, pcurve, surface, parameter, point, refusal)?
+                    .then_some(parameter),
+            )
+        }
+        crate::families::e5::graph::E5Pcurve::Circle { center, radius, .. } => {
+            let radius = radius.get();
+            let angle = (native_uv[1] - center[1].get()).atan2(native_uv[0] - center[0].get());
+            let mut parameter = angle * radius;
+            let native = pcurve.native_range();
+            let period = std::f64::consts::TAU * radius;
+            if period.is_finite() && period > 0.0 {
+                let mid = 0.5 * (native[0] + native[1]);
+                while parameter - mid > 0.5 * period {
+                    parameter -= period;
+                }
+                while mid - parameter > 0.5 * period {
+                    parameter += period;
+                }
+            }
+            Ok(
+                e5_parameter_lifts_to_point(ctx, pcurve, surface, parameter, point, refusal)?
+                    .then_some(parameter),
+            )
+        }
+        crate::families::e5::graph::E5Pcurve::Jet { .. }
+        | crate::families::e5::graph::E5Pcurve::Nurbs { .. } => {
+            e5_sampled_parameter_of_point(ctx, pcurve, surface, point, refusal)
+        }
+    }
+}
+
+fn e5_native_uv_of_point(
+    surface: &crate::families::e5::records::E5Surface,
+    point: Point3,
+) -> Option<[f64; 2]> {
+    let uv = cadmpeg_ir::eval::analytic_surface_parameters(&surface.geometry, point)?;
+    let scale = surface.uv_scale.map(FiniteReal::get);
+    if scale.into_iter().any(|value| value == 0.0) {
+        return None;
+    }
+    Some([uv.as_raw().u / scale[0], uv.as_raw().v / scale[1]])
+}
+
+fn e5_parameter_lifts_to_point(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    pcurve: &crate::families::e5::graph::E5Pcurve,
+    surface: &crate::families::e5::records::E5Surface,
+    parameter: f64,
+    point: Point3,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    Ok(e5_lift_pcurve_at(ctx, pcurve, surface, parameter, refusal)?
+        .is_some_and(|lifted| lifted.distance(point) <= E5_ENDPOINT_MATCH_TOLERANCE))
+}
+
+fn e5_sampled_parameter_of_point(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    pcurve: &crate::families::e5::graph::E5Pcurve,
+    surface: &crate::families::e5::records::E5Surface,
+    point: Point3,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<f64>, cadmpeg_core::CodecError> {
+    let native = pcurve.native_range();
+    let mut best = None;
+    let mut best_distance = f64::INFINITY;
+    for step in 0..=64 {
+        let parameter = native[0] + (native[1] - native[0]) * f64::from(step) / 64.0;
+        let Some(lifted) = e5_lift_pcurve_at(ctx, pcurve, surface, parameter, refusal)? else {
+            return Ok(None);
+        };
+        let distance = lifted.distance(point);
+        if distance < best_distance {
+            best_distance = distance;
+            best = Some(parameter);
+        }
+    }
+    Ok(best.filter(|_| best_distance <= E5_ENDPOINT_MATCH_TOLERANCE))
+}
+
+fn e5_lift_pcurve_at(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    pcurve: &crate::families::e5::graph::E5Pcurve,
+    surface: &crate::families::e5::records::E5Surface,
+    parameter: f64,
+    _refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<Point3>, cadmpeg_core::CodecError> {
+    let Some(native_uv) = e5_pcurve_native_uv(ctx, pcurve, parameter)? else {
+        return Ok(None);
+    };
+    let uv = native_uv.get();
+    let (Some(u), Some(v)) = (FiniteReal::new(uv[0]), FiniteReal::new(uv[1])) else {
+        return Ok(None);
+    };
+    let scaled = e5_surface_uv(surface, [u, v]);
+    let Some(point) =
+        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::surface_point(ctx, &surface.geometry, scaled.u, scaled.v),
+        )?)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(point.get()))
+}
+
+fn e5_pcurve_native_parameter_range(pcurve: &crate::families::e5::graph::E5Pcurve) -> [f64; 2] {
+    match pcurve {
+        crate::families::e5::graph::E5Pcurve::Circle { radius, range, .. } => {
+            ordered_range([range[0].get() / radius.get(), range[1].get() / radius.get()])
+        }
+        _ => pcurve.native_range(),
+    }
+}
+
+fn e5_scaled_circle_pcurve(
+    center: [f64; 2],
+    radius: f64,
+    angular_range: [f64; 2],
+    decoded_surface: &crate::families::e5::records::E5Surface,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Option<PcurveGeometry> {
+    let geometry = rational_pcurve_arc(
+        center,
+        radius,
+        angular_range,
+        refusal,
+        "e5 arc pcurve record",
+    )?;
+    let PcurveGeometry::Nurbs { mut nurbs } = geometry else {
+        return None;
+    };
+    let scale = decoded_surface.uv_scale.map(FiniteReal::get);
+    nurbs
+        .try_map_control_points(|_, point| {
+            let point = point.get();
+            FinitePoint2::new(Point2::new(point.u * scale[0], point.v * scale[1])).ok_or(())
+        })
+        .ok()?;
+    Some(PcurveGeometry::Nurbs { nurbs })
+}
+
+fn e5_oriented_occurrence_pcurve(
+    native: &crate::families::e5::graph::E5Pcurve,
+    decoded_surface: &crate::families::e5::records::E5Surface,
+    geometry: &PcurveGeometry,
+    range: [f64; 2],
+    reversed: bool,
+    refusal: &mut crate::nurbs::LaneRefusals,
+    record: &str,
+) -> Option<PcurveGeometry> {
+    if !reversed {
+        return Some(geometry.clone());
+    }
+    let range = ordered_range(range);
+    let source = if let crate::families::e5::graph::E5Pcurve::Circle { center, radius, .. } = native
+    {
+        e5_scaled_circle_pcurve(
+            center.map(FiniteReal::get),
+            radius.get(),
+            range,
+            decoded_surface,
+            refusal,
+        )?
+    } else if let PcurveGeometry::Nurbs { nurbs } = geometry {
+        let knots = nurbs.knots();
+        let (&first, &last) = knots.first().zip(knots.last())?;
+        let domain = ordered_range([first, last]);
+        if domain != range {
+            return Some(geometry.clone());
+        }
+        geometry.clone()
+    } else {
+        geometry.clone()
+    };
+    crate::nurbs::reverse_pcurve_geometry(&source, range, refusal, record)
+}
+
 fn e5_pcurve_on_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &crate::families::e5::graph::E5Pcurve,
     decoded_surface: &crate::families::e5::records::E5Surface,
+    range_override: Option<[f64; 2]>,
+    circle_domain: Option<[f64; 2]>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> E5PcurveLiftOutput {
     let surface = &decoded_surface.geometry;
@@ -2925,7 +3416,7 @@ fn e5_pcurve_on_surface(
             range,
             ..
         } => {
-            let range = range.map(FiniteReal::get);
+            let range = range_override.unwrap_or_else(|| range.map(FiniteReal::get));
             let origin = e5_surface_uv(decoded_surface, *raw_origin);
             let direction = Point2::new(
                 direction[0].get() * decoded_surface.uv_scale[0].get(),
@@ -2974,35 +3465,25 @@ fn e5_pcurve_on_surface(
             ..
         } => {
             let (center, radius) = (center.map(FiniteReal::get), radius.get());
-            let angular_range = ordered_range([range[0].get() / radius, range[1].get() / radius]);
-            if !angular_range.into_iter().all(f64::is_finite) {
+            let native = range.map(FiniteReal::get);
+            let range = range_override.unwrap_or(native);
+            let native_angular = ordered_range([native[0] / radius, native[1] / radius]);
+            let angular_range = ordered_range([range[0] / radius, range[1] / radius]);
+            let mut domain = circle_domain.unwrap_or(native_angular);
+            domain[0] = domain[0].min(angular_range[0]);
+            domain[1] = domain[1].max(angular_range[1]);
+            if !domain.into_iter().all(f64::is_finite)
+                || !angular_range.into_iter().all(f64::is_finite)
+            {
                 return Ok(None);
             }
-            let Some(geometry) = rational_pcurve_arc(
-                center,
-                radius,
-                angular_range,
-                refusal,
-                "e5 arc pcurve record",
-            ) else {
+            let Some(geometry) =
+                e5_scaled_circle_pcurve(center, radius, domain, decoded_surface, refusal)
+            else {
                 return Ok(None);
             };
             {
-                let PcurveGeometry::Nurbs { mut nurbs } = geometry else {
-                    return Ok(None);
-                };
                 let scale = decoded_surface.uv_scale.map(FiniteReal::get);
-                if nurbs
-                    .try_map_control_points(|_, point| {
-                        let point = point.get();
-                        FinitePoint2::new(Point2::new(point.u * scale[0], point.v * scale[1]))
-                            .ok_or(())
-                    })
-                    .is_err()
-                {
-                    return Ok(None);
-                }
-                let geometry = PcurveGeometry::Nurbs { nurbs };
                 let start_angle = angular_range[0];
                 let end_angle = angular_range[1];
                 let Some(start) =
@@ -3073,28 +3554,44 @@ fn e5_pcurve_on_surface(
             ) else {
                 return Ok(None);
             };
-            let (Some(first), Some(last)) = (points.first(), points.last()) else {
-                return Ok(None);
-            };
-            let Some(start) =
+            let range = range_override.unwrap_or_else(|| range.map(FiniteReal::get));
+            let Some(start_uv) =
                 cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::surface_point(ctx, surface, first[0], first[1]),
+                    cadmpeg_ir::eval::decode::pcurve_uv(ctx, &geometry, range[0]),
                 )?)?
             else {
                 return Ok(None);
             };
-            let Some(end) =
+            let Some(end_uv) =
                 cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::surface_point(ctx, surface, last[0], last[1]),
+                    cadmpeg_ir::eval::decode::pcurve_uv(ctx, &geometry, range[1]),
                 )?)?
             else {
                 return Ok(None);
             };
-            Ok(Some((
-                geometry,
-                range.map(FiniteReal::get),
-                [start.get(), end.get()],
-            )))
+            let Some(start) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
+                    ctx,
+                    surface,
+                    start_uv.as_raw().u,
+                    start_uv.as_raw().v,
+                ))?,
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some(end) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
+                    ctx,
+                    surface,
+                    end_uv.as_raw().u,
+                    end_uv.as_raw().v,
+                ))?,
+            )?
+            else {
+                return Ok(None);
+            };
+            Ok(Some((geometry, range, [start.get(), end.get()])))
         }
         crate::families::e5::graph::E5Pcurve::Nurbs {
             degree,
@@ -3131,7 +3628,7 @@ fn e5_pcurve_on_surface(
             };
             let geometry = PcurveGeometry::Nurbs { nurbs };
             {
-                let range = range.map(FiniteReal::get);
+                let range = range_override.unwrap_or_else(|| range.map(FiniteReal::get));
                 let Some(start_uv) =
                     cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                         cadmpeg_ir::eval::decode::pcurve_uv(ctx, &geometry, range[0]),
@@ -3986,7 +4483,19 @@ mod route_tests {
                 crate::test_support::with_service_context(|_ctx| super::E5LoopPlan::admit(&loop_))
                     .expect("service budget");
             let sense = crate::test_support::with_service_context(|ctx| {
-                super::e5_chart_boundary_sense(ctx, &cylinder, &plan, &pcurves, &reversed)
+                super::e5_chart_boundary_sense(
+                    ctx,
+                    &cylinder,
+                    &plan,
+                    &pcurves,
+                    &BTreeMap::from([
+                        ((1, 0), [0.0, std::f64::consts::FRAC_PI_2]),
+                        ((1, 1), [0.0, 10.0]),
+                        ((1, 2), [0.0, std::f64::consts::FRAC_PI_2]),
+                        ((1, 3), [0.0, 10.0]),
+                    ]),
+                    &reversed,
+                )
             })
             .expect("service budget")
             .expect("chart area evaluation");
@@ -4017,6 +4526,7 @@ mod route_tests {
                 &cylinder,
                 &wrapping_plan,
                 &wrapping_pcurves,
+                &BTreeMap::from([((1, 0), [0.0, std::f64::consts::TAU])]),
                 &wrapping_reversed,
             )
         })
@@ -4030,7 +4540,7 @@ mod route_tests {
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Option<(PcurveGeometry, [f64; 2], [Point3; 2])> {
         crate::test_support::with_service_context(|ctx| {
-            e5_pcurve_on_surface(ctx, pcurve, surface, refusal)
+            e5_pcurve_on_surface(ctx, pcurve, surface, None, None, refusal)
         })
         .expect("compute the E5 pcurve on surface")
     }
@@ -4065,11 +4575,11 @@ mod route_tests {
             direction: finite_pair([f64::MAX, 0.0]),
             range: finite_pair([1.0, 2.0]),
         };
-        assert!(
-            crate::test_support::with_service_context(|ctx| e5_native_uv_endpoints(ctx, &line))
-                .expect("compute the E5 native UV endpoints")
-                .is_none()
-        );
+        assert!(crate::test_support::with_service_context(|ctx| {
+            e5_native_uv_endpoints(ctx, &line, line.native_range())
+        })
+        .expect("compute the E5 native UV endpoints")
+        .is_none());
 
         let circle = E5Pcurve::Circle {
             surface: 0,
@@ -4079,11 +4589,11 @@ mod route_tests {
             range: finite_pair([0.0, 1.0]),
             tail: finite_pair([0.0, 0.0]),
         };
-        assert!(
-            crate::test_support::with_service_context(|ctx| e5_native_uv_endpoints(ctx, &circle))
-                .expect("compute the E5 native UV endpoints")
-                .is_none()
-        );
+        assert!(crate::test_support::with_service_context(|ctx| {
+            e5_native_uv_endpoints(ctx, &circle, circle.native_range())
+        })
+        .expect("compute the E5 native UV endpoints")
+        .is_none());
     }
 
     #[test]
@@ -4095,6 +4605,7 @@ mod route_tests {
         let mut points = Vec::with_capacity(2 * segment_count);
         let mut pcurve_refs = Vec::with_capacity(segment_count);
         let mut edge_refs = Vec::with_capacity(segment_count);
+        let mut bounds = BTreeMap::new();
 
         for index in 0..segment_count {
             let (start_uv, end_uv) = match index {
@@ -4117,14 +4628,16 @@ mod route_tests {
             ]);
             pcurve_refs.push(pcurve_ref);
             edge_refs.push(edge_ref);
+            let parameter_start = 4000 + 2 * u32::try_from(index).expect("fixture value fits u32");
+            let parameter_end = parameter_start + 1;
             edges.insert(
                 edge_ref,
                 E5Edge {
                     support: 0,
                     start_vertex,
                     end_vertex,
-                    parameter_start: 0,
-                    parameter_end: 0,
+                    parameter_start,
+                    parameter_end,
                 },
             );
             pcurves.insert(
@@ -4134,6 +4647,26 @@ mod route_tests {
                     origin: finite_pair(start_uv),
                     direction: finite_pair([end_uv[0] - start_uv[0], end_uv[1] - start_uv[1]]),
                     range: finite_pair([0.0, 1.0]),
+                },
+            );
+            bounds.insert(
+                parameter_start,
+                E5Bounds {
+                    entries: vec![E5BoundEntry {
+                        representation: pcurve_ref,
+                        parameter: finite(0.0),
+                        code: 1,
+                    }],
+                },
+            );
+            bounds.insert(
+                parameter_end,
+                E5Bounds {
+                    entries: vec![E5BoundEntry {
+                        representation: pcurve_ref,
+                        parameter: finite(1.0),
+                        code: 1,
+                    }],
                 },
             );
         }
@@ -4155,7 +4688,7 @@ mod route_tests {
             }],
             edges,
             pcurves,
-            bounds: BTreeMap::new(),
+            bounds,
             curve_supports: BTreeMap::new(),
             vertex_refs,
         };
@@ -4206,8 +4739,8 @@ mod route_tests {
                         support: 0,
                         start_vertex: 1,
                         end_vertex: 2,
-                        parameter_start: 0,
-                        parameter_end: 0,
+                        parameter_start: 30,
+                        parameter_end: 31,
                     },
                 ),
                 (
@@ -4216,8 +4749,8 @@ mod route_tests {
                         support: 0,
                         start_vertex: 1,
                         end_vertex: 3,
-                        parameter_start: 0,
-                        parameter_end: 0,
+                        parameter_start: 40,
+                        parameter_end: 41,
                     },
                 ),
             ]),
@@ -4241,7 +4774,48 @@ mod route_tests {
                     },
                 ),
             ]),
-            bounds: BTreeMap::new(),
+            bounds: BTreeMap::from([
+                (
+                    30,
+                    E5Bounds {
+                        entries: vec![E5BoundEntry {
+                            representation: 20,
+                            parameter: finite(0.0),
+                            code: 1,
+                        }],
+                    },
+                ),
+                (
+                    31,
+                    E5Bounds {
+                        entries: vec![E5BoundEntry {
+                            representation: 20,
+                            parameter: finite(1.0),
+                            code: 1,
+                        }],
+                    },
+                ),
+                (
+                    40,
+                    E5Bounds {
+                        entries: vec![E5BoundEntry {
+                            representation: 21,
+                            parameter: finite(0.0),
+                            code: 1,
+                        }],
+                    },
+                ),
+                (
+                    41,
+                    E5Bounds {
+                        entries: vec![E5BoundEntry {
+                            representation: 21,
+                            parameter: finite(1.0),
+                            code: 1,
+                        }],
+                    },
+                ),
+            ]),
             curve_supports: BTreeMap::new(),
             vertex_refs: vec![1, 2, 3],
         };
@@ -5368,6 +5942,8 @@ mod route_tests {
                 ctx,
                 &pcurve,
                 &surface,
+                None,
+                None,
                 &mut crate::nurbs::LaneRefusals::new(),
             )
         };

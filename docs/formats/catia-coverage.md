@@ -483,9 +483,11 @@ current levels require those matrices and representative fixtures.
   frame and the stored axes are missing or not orthonormal, the plane carrier
   stays unresolved. When no governing coordinate run exists, an occurrence
   pcurve on a class-`0xc8` plane lifts through that stored chart, and the
-  lift does not refit the chart. An occurrence whose bound does not name its
-  pcurve takes the orientation of a vertex already fixed by a named bound. A
-  component with no fixed vertex stays unresolved.
+  lift does not refit the chart. A bound that names an occurrence pcurve
+  supplies the occurrence parameter at that edge end, including a value
+  outside the stored native range. An occurrence whose bound does not name
+  its pcurve takes a vertex already fixed by a named bound. A component
+  with no fixed vertex stays unresolved.
 - Rooted E5 loop traversal uses the complete loop relation and the face-aligned
   root sign at roster position plus one. Every member must yield the same
   nonzero loop-local sign. The admitted root endpoints are `H=+1, S=−1`;
@@ -512,9 +514,11 @@ current levels require those matrices and representative fixtures.
   Unknown arc numbers, missing representations, repeated entries, and
   out-of-span values leave the binding unresolved. A bound that does not
   name the loop occurrence pcurve leaves that occurrence's parameter
-  direction unresolved and does not reject the graph. An entry that names
-  a reached pcurve with an unknown arc, a repeated entry, or an out-of-span
-  value rejects the graph. Paired analytic line/plane-jet supports use
+  direction unresolved and does not reject the graph. A named bound
+  parameter is the occurrence coordinate on that pcurve. One pcurve record
+  can bound several loop occurrences, each with its own interval. An entry
+  that names a reached pcurve with an unknown arc, a repeated entry, or an
+  out-of-span value rejects the graph. Paired analytic line/plane-jet supports use
   the line's full affine UV map and owning carrier chart for the physical
   circle branch; negative slopes and nonzero offsets remain intact.
 - E5 curve-support sides admit direct p-curves and finite acyclic chains of
