@@ -2674,7 +2674,7 @@ reference's inline GUID equals its target's registered type GUID.
 Four zero bytes precede four nonnull alignment-owner references in angle,
 Z-offset, X-offset, Y-offset order. Two zero bytes and a u32 additional-owner
 count `K` follow. A positive count supplies `K` nonnull owner references and
-selects the extended tail below. These owners follow the four alignment
+selects the extended tail below. A zero count does not exclude it. These owners follow the four alignment
 owners in local-ordinal order and occur in the scope reference table.
 The zero-count form occupies six zero bytes. U32 locator count `2`, two
 nonnull locator references, and a nonnull joint reference follow. The joint
@@ -2696,10 +2696,18 @@ scope itself and the second connector's construction record, together with
 header is 109 bytes. The u32 `A` at tail offset 12 tells it from the 109-byte
 tail with `A = 1` and an added reference. The zero byte at tail offset 52 tells
 it from the 109-byte tail with `A = 2`, an added reference and `C = 0`, which
-stores the added reference at that offset. The paired indexed header closes the scope with the
+stores the added reference at that offset. With `A = 2`, `S = 0` and `C = 1`, the
+tail is 108 bytes, and the previous history word is at tail offset 52; what
+selects `S = 0` is open (DR-1042). With `A = 2`, `C = 1` and the added
+reference of the extended tail below, the tail is 119 bytes, and the previous
+history word is at tail offset 63. The 108-, 109- and 119-byte tails store no
+byte `1` before the two boolean bytes. A tail is read only when exactly one of
+these readings ends at the paired header. The paired indexed header closes the scope with the
 same record identity. The span from primary to paired header is
 `190 + (R + 12 + A) * W + 128 * M + 4 * E + S + (W - 1) * C`, where `M` is the
-number of explicit connector matrices. Owner references select alignment lanes
+number of explicit connector matrices. The span formulas of this section count
+a stored feature-family name of eight UTF-16 code units. A name of `n` code
+units adds `2 * (n - 8)` bytes to the span. Owner references select alignment lanes
 independently of owner ordinals and owner count. Locator type GUID
 `2E3AC990-483D-4A55-8662-C064B976A957` and its registered version select the
 locator envelope. Its counted wrapper joins consecutive version-4 occurrence
@@ -2712,7 +2720,8 @@ including child occurrences that insert another document. The scope
 connector belongs to the innermost occurrence in that path.
 
 The extended version-three tail adds a nonnull reference immediately after
-the first tail reference and uses `S = 0`. Its target has type GUID
+the first tail reference and uses `S = 0`. It occurs with a positive `K` and
+with `K = 0`. Its target has type GUID
 `074F9459-89C2-4B7D-8AB4-DCE67AE944FE`, version 1. Its span is
 `190 + (R + K + 13 + A) * W + 128 * M + 4 * E + (W - 1) * C`. The native alignment retains
 this additional reference and its marker offset as `additional_tail_reference`.

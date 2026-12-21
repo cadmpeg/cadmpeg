@@ -4,17 +4,31 @@
 //! closing reference to the scope.
 
 use super::*;
+use crate::records::feature::scope_layout::OptionalTailReference;
+use cadmpeg_core::serde_erase::json;
 
 const SCOPE: u32 = 30;
 /// The construction record of the fixture's second connector.
 const SECOND_CONSTRUCTION: u32 = 20;
+
+/// The record that a reference in the tail's reference slot names.
+const SLOT_TARGET: u32 = 63;
 
 /// The plain version-3 fixture with its tail replaced by the short closing
 /// form whose associated references are `associated`.
 fn short_closing_fixture(
     associated: [u32; 2],
 ) -> (Vec<u8>, DesignParameterScope, StreamTypes<'static>) {
-    let (bytes, mut scope, _, types) = fixture(false, false, false, 8);
+    short_closing_fixture_with_slot(associated, OptionalTailReference::Null)
+}
+
+/// The short closing form with the reference slot form `slot`. A present
+/// slot names [`SLOT_TARGET`], a record of the registered slot type.
+fn short_closing_fixture_with_slot(
+    associated: [u32; 2],
+    slot: OptionalTailReference,
+) -> (Vec<u8>, DesignParameterScope, StreamTypes<'static>) {
+    let (bytes, mut scope, _, mut types) = fixture(false, false, false, 8);
     let ordinal_at = usize::try_from(scope.feature_ordinal_offset()).unwrap();
     let mut out = bytes[..ordinal_at].to_vec();
     out.extend(1_u32.to_le_bytes());
@@ -25,7 +39,14 @@ fn short_closing_fixture(
     }
     out.extend([0; 3]);
     reference(&mut out, 60, false);
-    out.push(0);
+    match slot {
+        OptionalTailReference::Absent => {}
+        OptionalTailReference::Null => out.push(0),
+        OptionalTailReference::Present => {
+            reference(&mut out, SLOT_TARGET, false);
+            types.insert(u64::from(SLOT_TARGET), (ADDITIONAL_TAIL_TYPE_GUID, 1));
+        }
+    }
     out.extend(0_u32.to_le_bytes());
     out.extend(7_u32.to_le_bytes());
     out.extend(0_f64.to_le_bytes());
@@ -36,7 +57,7 @@ fn short_closing_fixture(
     reference(&mut out, SCOPE, false);
     out.push(0);
     let end = out.len();
-    assert_eq!(end - ordinal_at, 109);
+    assert_eq!(end - ordinal_at, 108 + slot.width());
     indexed_header(&mut out, *b"498", SCOPE);
     scope
         .try_edit(|draft| {
@@ -77,4 +98,116 @@ fn the_short_closing_tail_refuses_associated_references_to_other_records() {
         let (bytes, scope, types) = short_closing_fixture(associated);
         assert!(parse(&bytes, &scope, &types).is_none(), "{associated:?}");
     }
+}
+
+/// The tail offset of the reference slot: the ordinal, eight zero bytes, the
+/// associated count, two associated references, three zero bytes and the
+/// first tail reference.
+const SLOT_AT: u64 = 4 + 8 + 4 + 2 * 11 + 3 + 11;
+
+fn parse_scope(bytes: &[u8], scope: &DesignParameterScope) -> Option<DesignParameterScope> {
+    super::super::super::parameter_scope::parse_parameter_scope_with_type_guid(
+        bytes,
+        &IndexedRecordOffsets::build(bytes),
+        SCOPE,
+        &scope.class_tag,
+        0,
+        Some(TYPE_GUID),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_short_closing_tail_reads_each_reference_slot_form() {
+    for (slot, previous_history) in [
+        (OptionalTailReference::Absent, SLOT_AT),
+        (OptionalTailReference::Null, SLOT_AT + 1),
+        (OptionalTailReference::Present, SLOT_AT + 11),
+    ] {
+        let (bytes, scope, types) =
+            short_closing_fixture_with_slot([SCOPE, SECOND_CONSTRUCTION], slot);
+        let grammar = parse(&bytes, &scope, &types).unwrap();
+        assert_eq!(
+            grammar.additional_tail_reference,
+            (slot == OptionalTailReference::Present).then(|| Located {
+                value: SLOT_TARGET,
+                offset: scope.feature_ordinal_offset() + SLOT_AT,
+            }),
+            "{slot:?}"
+        );
+        assert_eq!(grammar.tail_links.unwrap().count.value, 2, "{slot:?}");
+
+        let parsed = parse_scope(&bytes, &scope).expect("the Assemble scope");
+        assert_eq!(parsed.paired_byte_offset(), scope.paired_byte_offset());
+        assert_eq!(
+            parsed.previous_history_state_id_offset(),
+            Some(scope.feature_ordinal_offset() + previous_history),
+            "{slot:?}"
+        );
+        assert!(
+            !super::super::super::parameter_scope::assemble_slot_unchecked(&bytes, &parsed, &types),
+            "{slot:?}"
+        );
+        let wire = json::to_value(&parsed).unwrap();
+        let round_trip: DesignParameterScope = json::from_value(wire.clone()).unwrap();
+        assert_eq!(json::to_value(round_trip).unwrap(), wire, "{slot:?}");
+    }
+}
+
+#[test]
+fn a_slot_reference_needs_a_target_of_the_registered_slot_type() {
+    for (what, row) in [
+        ("other type", Some((JOINT_TYPE_GUID, 1))),
+        ("other version", Some((ADDITIONAL_TAIL_TYPE_GUID, 2))),
+        ("no type row", None),
+    ] {
+        let (bytes, scope, mut types) = short_closing_fixture_with_slot(
+            [SCOPE, SECOND_CONSTRUCTION],
+            OptionalTailReference::Present,
+        );
+        types.remove(&u64::from(SLOT_TARGET));
+        if let Some(row) = row {
+            types.insert(u64::from(SLOT_TARGET), row);
+        }
+        assert!(parse(&bytes, &scope, &types).is_none(), "{what}");
+        let parsed = parse_scope(&bytes, &scope).expect("the scope envelope");
+        assert!(
+            super::super::super::parameter_scope::assemble_slot_unchecked(&bytes, &parsed, &types),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn an_omitted_or_referenced_slot_needs_the_registered_assemble_type() {
+    for slot in [
+        OptionalTailReference::Absent,
+        OptionalTailReference::Present,
+    ] {
+        let (bytes, scope, _) = short_closing_fixture_with_slot([SCOPE, SECOND_CONSTRUCTION], slot);
+        assert!(
+            super::super::super::parameter_scope::parse_parameter_scope_with_type_guid(
+                &bytes,
+                &IndexedRecordOffsets::build(&bytes),
+                SCOPE,
+                &scope.class_tag,
+                0,
+                None,
+            )
+            .unwrap()
+            .is_none(),
+            "{slot:?}"
+        );
+    }
+}
+
+#[test]
+fn a_slot_reference_without_its_marker_is_refused() {
+    let (mut bytes, scope, types) = short_closing_fixture_with_slot(
+        [SCOPE, SECOND_CONSTRUCTION],
+        OptionalTailReference::Present,
+    );
+    bytes[usize::try_from(scope.feature_ordinal_offset() + SLOT_AT).unwrap()] = 2;
+    assert!(parse(&bytes, &scope, &types).is_none());
+    assert!(parse_scope(&bytes, &scope).is_none());
 }

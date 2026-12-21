@@ -209,7 +209,7 @@ pub(crate) fn decode_parameter_scopes_with_mode(
 /// closing form that omits its reference slot or stores a reference in it,
 /// and the version-three grammar, which checks the slot reference's marker,
 /// type and target, does not read it.
-fn assemble_slot_unchecked(
+pub(super) fn assemble_slot_unchecked(
     bytes: &[u8],
     scope: &DesignParameterScope,
     stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
@@ -3541,7 +3541,9 @@ fn plain_scope_tail_after_slot(
                         .as_ref()
                         .is_some_and(|closing| closing.value == scope)
             });
-            if !((associated.is_empty() && closing.is_none() && slot == OptionalTailReference::Null)
+            if !((associated.is_empty()
+                && closing.is_none()
+                && slot == OptionalTailReference::Null)
                 || assemble_closing)
             {
                 return None;

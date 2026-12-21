@@ -1019,11 +1019,13 @@ option `2`, and side extents `[1, 0]`.
 
 ### DR-1042. The 76-byte item tail of a Revolve
 
-**Question.** What selects the 76-byte item tail of a `Revolve` over the 77-byte item tail in a plain-reference stream?
+**Question.** What selects the 76-byte item tail of a `Revolve` over the 77-byte item tail in a plain-reference stream, and what selects the omitted slot of a version-3 `Assemble` tail?
 
 **Known.** `f3d.md` §3.1 "**Revolve item tail.**" gives the forms. The 76-byte tail stores the family ordinal at tail offset 0, the custom-label count at 8, the state bytes at 16, the tracked-results table at 19, the preceding history-state identity at 30, the evaluation epoch at 34, the evaluation duration at 38, the second evaluation epoch at 46, the item-tail companion at 50, the no-result flag at 61, the rolled-back flag at 62, the record-timestamp table at 63, and two zero bytes at 74. A plain-reference stream stores the 76-byte tail for its `Sketch`, `Extrude`, and `Revolve` items when its MetaStream header stores a serializer magic from `134223405` to `134223991`, and the 77-byte or the 87-byte tail when it stores serializer magic `134224396` or a larger value.
 
-**Need.** One design of a `Sketch`, an `Extrude`, and a `Revolve`, saved by builds that write the serializer magic values between `134223991` and `134224396`: the item tail of each scope compared.
+The version-3 `Assemble` scope (`f3d.md` §3.1, version-3 `Assemble` tail) has the same three forms of the slot after its first tail reference: the null slot (`S = 1`, 109-byte short closing tail), the omitted slot (`S = 0`, 108 bytes), and a reference to a record of type `074F9459-89C2-4B7D-8AB4-DCE67AE944FE`, type version `1` (119 bytes). The omitted slot occurs with plain and with typed references.
+
+**Need.** One design of a `Sketch`, an `Extrude`, and a `Revolve`, saved by builds that write the serializer magic values between `134223991` and `134224396`: the item tail of each scope compared. For `Assemble`: one design with a rigid joint between two components, saved by builds on each side of the serializer magic `134224396`, with the slot form of each version-3 `Assemble` scope and the stream's serializer magic compared.
 
 ### DR-1043. Scope frame of a one-sided Revolve with serializer magic 1234
 
