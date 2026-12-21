@@ -206,22 +206,22 @@ pub(crate) fn read(
     Ok(out)
 }
 
-/// The most typed-member notes one decode charges by frame; one further note
+/// The most companion-relation notes one decode charges by frame; one further note
 /// counts the frames past this bound.
-const TYPED_MEMBER_NOTES: usize = 16;
+const COMPANION_RELATION_NOTES: usize = 16;
 
 /// Charge one loss for each typed-reference frame of `kept`, up to
-/// [`TYPED_MEMBER_NOTES`], and one loss that counts the rest.
+/// [`COMPANION_RELATION_NOTES`], and one loss that counts the rest.
 fn charge_kept_relations(kept: &[String], losses: &mut Vec<LossNote>) {
-    for frame in kept.iter().take(TYPED_MEMBER_NOTES) {
-        losses.push(crate::loss::F3dLossCode::DimensionTypedMemberAssumed.note(format!(
-            "Typed-reference dimension frame {frame} stores members other than the relation of its parameter; the relation of the companion reading is kept."
+    for frame in kept.iter().take(COMPANION_RELATION_NOTES) {
+        losses.push(crate::loss::F3dLossCode::DimensionCompanionRelationAssumed.note(format!(
+            "Typed-reference dimension frame {frame} states a relation other than the kept relation of its parameter; the companion relation is kept."
         )));
     }
-    let rest = kept.get(TYPED_MEMBER_NOTES..).map_or(0, <[_]>::len);
+    let rest = kept.get(COMPANION_RELATION_NOTES..).map_or(0, <[_]>::len);
     if rest != 0 {
-        losses.push(crate::loss::F3dLossCode::DimensionTypedMemberAssumed.note(format!(
-            "{rest} further typed-reference dimension frame(s) store members other than the relation of their parameter; the relation of the companion reading is kept."
+        losses.push(crate::loss::F3dLossCode::DimensionCompanionRelationAssumed.note(format!(
+            "{rest} further typed-reference dimension frame(s) state a relation other than the kept relation of their parameter; the companion relation is kept."
         )));
     }
 }

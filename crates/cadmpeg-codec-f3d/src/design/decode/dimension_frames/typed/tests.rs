@@ -188,7 +188,7 @@ fn the_paired_flag_byte_one_is_read_and_charged() {
     };
     assert_eq!(
         flagged.losses(),
-        [crate::loss::F3dLossCode::DimensionPairedFlagUnread.kind()]
+        [crate::loss::F3dLossCode::DimensionPairedFlagAssumed.kind()]
     );
     assert!(Frame::default().losses().is_empty());
 }
@@ -339,6 +339,16 @@ fn an_owner_reference_to_a_record_of_another_type_keeps_the_native_dimension() {
 fn an_owner_reference_to_an_owner_without_a_dimension_parameter_keeps_the_native_dimension() {
     assert!(Frame {
         owner: UNGOVERNED_OWNER,
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn a_frame_in_the_payload_of_a_companion_of_no_dimension_keeps_the_native_dimension() {
+    assert!(!Frame::default().is_refused());
+    assert!(Frame {
+        holding_companion: COMPANION + 1,
         ..Frame::default()
     }
     .is_refused());

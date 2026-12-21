@@ -131,7 +131,7 @@ const PAIRED_FLAG_NOTES: usize = 16;
 
 /// Decode the typed-reference dimension frames in the owned payloads of
 /// dimension parameter companions. A frame whose paired flag byte is `1` is
-/// charged a loss, because the meaning of that byte is not read.
+/// read as with flag byte `0` and charged a loss.
 pub(crate) fn decode_typed_dimension_frames(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
@@ -155,15 +155,38 @@ pub(crate) fn decode_typed_dimension_frames(
     let entities = sketch_entity_indices(entities);
     let types = decode_types(scan)?;
     let no_indices = HashSet::new();
-    let mut streams = HashSet::new();
-    let mut out = Vec::new();
-    for stream in companions
-        .iter()
-        .filter_map(|companion| native_stream(companion.id()))
-    {
-        if !streams.insert(stream) {
+    let mut streams = Vec::new();
+    let mut by_stream = HashMap::<&str, (Vec<_>, Vec<_>)>::new();
+    for companion in companions {
+        let Some(stream) = native_stream(companion.id())
+            .filter(|stream| dimension_companions.contains(&(*stream, companion.record_index())))
+        else {
             continue;
+        };
+        by_stream
+            .entry(stream)
+            .or_insert_with(|| {
+                streams.push(stream);
+                (Vec::new(), Vec::new())
+            })
+            .1
+            .push(companion);
+    }
+    for owner in owners {
+        let Some(stream) = native_stream(owner.id()).filter(|stream| {
+            dimension_companions.contains(&(*stream, owner.companion_record_index()))
+        }) else {
+            continue;
+        };
+        if let Some((stream_owners, _)) = by_stream.get_mut(stream) {
+            stream_owners.push(owner);
         }
+    }
+    let mut out = Vec::new();
+    for stream in streams {
+        let Some((stream_owners, stream_companions)) = by_stream.remove(stream) else {
+            continue;
+        };
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -179,10 +202,7 @@ pub(crate) fn decode_typed_dimension_frames(
             sketch_entities: entities.get(stream).unwrap_or(&no_indices),
             governed_owners: HashMap::new(),
         };
-        for owner in owners.iter().filter(|owner| {
-            native_stream(owner.id()) == Some(stream)
-                && dimension_companions.contains(&(stream, owner.companion_record_index()))
-        }) {
+        for owner in stream_owners {
             let Some(parameter) = parameters.get(&(stream, owner.parameter_record_index())) else {
                 continue;
             };
@@ -193,10 +213,7 @@ pub(crate) fn decode_typed_dimension_frames(
         }
         let bytes = scan.entry_bytes(&entry.name)?;
         let mut decoded = HashSet::new();
-        for companion in companions.iter().filter(|companion| {
-            native_stream(companion.id()) == Some(stream)
-                && dimension_companions.contains(&(stream, companion.record_index()))
-        }) {
+        for companion in stream_companions {
             let Some((start, end)) = bounds.interval(companion, bytes.len()) else {
                 continue;
             };
@@ -255,14 +272,14 @@ pub(crate) fn decode_typed_dimension_frames(
 /// and one loss that counts the rest.
 fn charge_paired_flags(flagged: &[&str], losses: &mut Vec<LossNote>) {
     for id in flagged.iter().take(PAIRED_FLAG_NOTES) {
-        losses.push(F3dLossCode::DimensionPairedFlagUnread.note(format!(
-            "Typed-reference dimension frame {id} stores paired flag byte 1, whose meaning is not read."
+        losses.push(F3dLossCode::DimensionPairedFlagAssumed.note(format!(
+            "Typed-reference dimension frame {id} stores paired flag byte 1; its dimension is read as with flag byte 0."
         )));
     }
     let rest = flagged.get(PAIRED_FLAG_NOTES..).map_or(0, <[_]>::len);
     if rest != 0 {
-        losses.push(F3dLossCode::DimensionPairedFlagUnread.note(format!(
-            "{rest} further typed-reference dimension frame(s) store paired flag byte 1, whose meaning is not read."
+        losses.push(F3dLossCode::DimensionPairedFlagAssumed.note(format!(
+            "{rest} further typed-reference dimension frame(s) store paired flag byte 1; their dimensions are read as with flag byte 0."
         )));
     }
 }

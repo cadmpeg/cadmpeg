@@ -141,20 +141,20 @@ fn a_fixed_line_without_a_planar_entity_keeps_its_unprojected_loss() {
 }
 
 #[test]
-fn typed_member_notes_name_each_frame_up_to_the_bound() {
-    let frames = (0..=super::TYPED_MEMBER_NOTES)
+fn companion_relation_notes_name_each_frame_up_to_the_bound() {
+    let frames = (0..=super::COMPANION_RELATION_NOTES)
         .map(|ordinal| format!("frame#{ordinal}"))
         .collect::<Vec<_>>();
     let mut losses = Vec::new();
-    super::charge_kept_relations(&frames[..super::TYPED_MEMBER_NOTES], &mut losses);
-    assert_eq!(losses.len(), super::TYPED_MEMBER_NOTES);
+    super::charge_kept_relations(&frames[..super::COMPANION_RELATION_NOTES], &mut losses);
+    assert_eq!(losses.len(), super::COMPANION_RELATION_NOTES);
     assert!(losses.iter().zip(&frames).all(|(loss, frame)| loss.code
-        == F3dLossCode::DimensionTypedMemberAssumed.kind()
+        == F3dLossCode::DimensionCompanionRelationAssumed.kind()
         && loss.message.contains(&format!("frame {frame} "))));
     losses.clear();
     super::charge_kept_relations(&frames, &mut losses);
-    assert_eq!(losses.len(), super::TYPED_MEMBER_NOTES + 1);
-    assert!(losses[super::TYPED_MEMBER_NOTES]
+    assert_eq!(losses.len(), super::COMPANION_RELATION_NOTES + 1);
+    assert!(losses[super::COMPANION_RELATION_NOTES]
         .message
         .starts_with("1 further typed-reference dimension frame(s)"));
     losses.clear();

@@ -287,8 +287,11 @@ fn project_read_dimension_constraints(
 
 /// Add to `constraints` the constraint of each typed-reference frame of `typed`
 /// in `read` whose parameters have no constraint in `constraints` other than
-/// native ones, which it replaces. Also returns the typed frames whose
-/// constraint differs from every kept constraint of its parameter.
+/// native ones, which it replaces. Typed constraints that share an identity
+/// and differ are not added. A kept constraint with no driving state takes
+/// the driving state that `read` gives its parameter. Also returns the typed
+/// frames whose constraint differs from every kept constraint of its
+/// parameter.
 fn merge_typed_frame_constraints(
     mut constraints: Vec<crate::design::sketches::SketchConstraint>,
     read: Vec<crate::design::sketches::SketchConstraint>,
@@ -308,6 +311,14 @@ fn merge_typed_frame_constraints(
                 .push(constraint.definition.clone());
         }
     }
+    let driving = read
+        .iter()
+        .filter_map(|constraint| Some((constraint, constraint.driving?)))
+        .flat_map(|(constraint, driving)| {
+            constraint_parameters(&constraint.definition)
+                .map(move |parameter| (parameter.clone(), driving))
+        })
+        .collect::<HashMap<_, _>>();
     let mut added = Vec::new();
     let mut kept = BTreeSet::new();
     for constraint in read {
@@ -334,6 +345,20 @@ fn merge_typed_frame_constraints(
             kept.insert(frame.to_owned());
         }
     }
+    let mut definitions = HashMap::<_, Vec<_>>::new();
+    for constraint in &added {
+        definitions
+            .entry(constraint.id.clone())
+            .or_default()
+            .push(constraint.definition.clone());
+    }
+    let mut seen = HashSet::new();
+    added.retain(|constraint| {
+        definitions.get(&constraint.id).is_some_and(|all| {
+            all.iter()
+                .all(|definition| *definition == constraint.definition)
+        }) && seen.insert(constraint.id.clone())
+    });
     let replaced = added
         .iter()
         .flat_map(|constraint| constraint_parameters(&constraint.definition))
@@ -344,15 +369,14 @@ fn merge_typed_frame_constraints(
             || constraint_parameters(&constraint.definition)
                 .all(|parameter| !replaced.contains(parameter))
     });
-    let ids = constraints
-        .iter()
-        .map(|constraint| constraint.id.clone())
-        .collect::<HashSet<_>>();
-    constraints.extend(
-        added
-            .into_iter()
-            .filter(|constraint| !ids.contains(&constraint.id)),
-    );
+    for constraint in constraints
+        .iter_mut()
+        .filter(|constraint| constraint.driving.is_none())
+    {
+        constraint.driving = constraint_parameters(&constraint.definition)
+            .find_map(|parameter| driving.get(parameter).copied());
+    }
+    constraints.extend(added);
     (constraints, kept.into_iter().collect())
 }
 
@@ -4572,7 +4596,10 @@ pub(crate) fn bind_dimension_loci(
             );
         }
     }
-    for frame in annotation_frames {
+    for frame in annotation_frames
+        .iter()
+        .filter(|frame| frame.typed_paired_flag().is_none())
+    {
         let Some(scope) = native_stream(&frame.id) else {
             continue;
         };

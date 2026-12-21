@@ -262,6 +262,7 @@ mod merge {
     use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition};
 
     const TYPED: &str = "f3d:A:design-dimension-annotation-frame#100";
+    const OTHER_TYPED: &str = "f3d:A:design-dimension-annotation-frame#200";
     const COMPANION: &str = "f3d:A:design-parameter-companion#22";
 
     fn entity(name: &str) -> SketchEntityId {
@@ -280,12 +281,16 @@ mod merge {
     }
 
     fn native(of: &str) -> SketchConstraintDefinition {
+        native_of(Some(parameter(of)))
+    }
+
+    fn native_of(parameter: Option<ParameterId>) -> SketchConstraintDefinition {
         SketchConstraintDefinition::Native {
             native_kind: cadmpeg_core::text::NonBlankString::new("Diameter Dimension").unwrap(),
             native_state: None,
             native_properties: BTreeMap::new(),
             entities: Vec::new(),
-            parameter: Some(parameter(of)),
+            parameter,
             operands: Vec::new(),
         }
     }
@@ -308,7 +313,7 @@ mod merge {
         kept: Vec<SketchConstraint>,
         read: Vec<SketchConstraint>,
     ) -> (Vec<SketchConstraint>, Vec<String>) {
-        merge_typed_frame_constraints(kept, read, &HashSet::from([TYPED]))
+        merge_typed_frame_constraints(kept, read, &HashSet::from([TYPED, OTHER_TYPED]))
     }
 
     #[test]
@@ -362,4 +367,101 @@ mod merge {
         assert!(constraints.is_empty());
         assert!(kept.is_empty());
     }
+
+    #[test]
+    fn a_typed_constraint_without_a_parameter_is_not_added() {
+        let (constraints, kept) = merge(
+            Vec::new(),
+            vec![constraint("typed", TYPED, native_of(None))],
+        );
+        assert!(constraints.is_empty());
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn typed_constraints_that_share_an_identity_and_differ_are_not_added() {
+        let native = constraint("native", COMPANION, native("d2"));
+        let (constraints, kept) = merge(
+            vec![native.clone()],
+            vec![
+                constraint("typed", TYPED, diameter("first", "d2")),
+                constraint("typed", OTHER_TYPED, diameter("second", "d2")),
+            ],
+        );
+        assert_eq!(constraints, [native]);
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn typed_constraints_that_share_an_identity_and_agree_are_added_once() {
+        let typed = constraint("typed", TYPED, diameter("first", "d2"));
+        let (constraints, _) = merge(
+            Vec::new(),
+            vec![
+                typed.clone(),
+                constraint("typed", OTHER_TYPED, diameter("first", "d2")),
+            ],
+        );
+        assert_eq!(constraints, [typed]);
+    }
+
+    #[test]
+    fn a_kept_constraint_takes_the_driving_state_of_its_parameter() {
+        let companion = constraint("companion", COMPANION, diameter("first", "d2"));
+        let other = constraint("other", COMPANION, diameter("third", "d3"));
+        let mut typed = constraint("typed", TYPED, diameter("second", "d2"));
+        typed.driving = Some(false);
+        let (constraints, _) = merge(vec![companion.clone(), other.clone()], vec![typed]);
+        assert_eq!(
+            constraints,
+            [
+                SketchConstraint {
+                    driving: Some(false),
+                    ..companion
+                },
+                other
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_typed_frame_binds_no_sketch_owner() {
+    use crate::design::dimensions::{bind_dimension_loci, DimensionLocusInputs};
+
+    let bind = |frame: DesignDimensionAnnotationFrame| {
+        let mut points = [point()];
+        let mut losses = Vec::new();
+        bind_dimension_loci(
+            DimensionLocusInputs {
+                placements: &[placement()],
+                owners: &[owner()],
+                pairs: &[],
+                groups: &[],
+                annotation_frames: &[frame],
+                null_pairs: &[],
+            },
+            &mut points,
+            &mut [],
+            &mut losses,
+        );
+        let [point] = points;
+        (point.owner_reference, losses)
+    };
+    let other_sketch = |typed| {
+        annotation_frame(&AnnotationFrameSpec {
+            stream: STREAM,
+            typed,
+            container: CONTAINER,
+            governed_companion: COMPANION,
+            governing_owner: OWNER,
+            sketch: SKETCH_ENTITY + 1,
+            member: POINT,
+        })
+    };
+    let (owner, losses) = bind(other_sketch(true));
+    assert_eq!(owner, Some(SKETCH_ENTITY));
+    assert!(losses.is_empty());
+    let (owner, _) = bind(other_sketch(false));
+    assert_eq!(owner, None);
 }

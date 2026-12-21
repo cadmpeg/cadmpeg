@@ -107,6 +107,8 @@ pub(crate) struct Frame {
     pub(crate) owner_type: &'static str,
     /// The type under which the metastream registers `OWNER`.
     pub(crate) owner_registration: &'static str,
+    /// The record index of the companion that holds the frame.
+    pub(crate) holding_companion: u32,
     pub(crate) stored_member_count: Option<u32>,
     pub(crate) returns: Vec<u32>,
     pub(crate) return_type: &'static str,
@@ -141,6 +143,7 @@ impl Default for Frame {
             owner: OWNER,
             owner_type: OWNER_TYPE,
             owner_registration: OWNER_TYPE,
+            holding_companion: COMPANION,
             stored_member_count: None,
             returns: vec![SECOND, FIRST],
             return_type: POINT,
@@ -320,7 +323,7 @@ impl Frame {
         let (bytes, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(owner_offset, dimension.record_index)];
-        let companions = [companion()];
+        let companions = [companion(self.holding_companion)];
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
         let headers = self
@@ -355,7 +358,7 @@ impl Frame {
         let (bytes, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(owner_offset, dimension.record_index)];
-        let companions = [companion()];
+        let companions = [companion(self.holding_companion)];
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
         let headers = [sketch(SKETCH)];
@@ -416,15 +419,15 @@ pub(crate) fn owner(owner_offset: u64, parameter_record_index: u32) -> DesignPar
     .unwrap()
 }
 
-pub(crate) fn companion() -> DesignParameterCompanion {
+pub(crate) fn companion(record_index: u32) -> DesignParameterCompanion {
     DesignParameterCompanion::unbound(
         format!(
-            "{}:parameter-companion#{COMPANION}",
+            "{}:parameter-companion#{record_index}",
             crate::ids::native_scope(STREAM)
         ),
         0,
         DesignClassTag::try_from("408".to_owned()).unwrap(),
-        COMPANION,
+        record_index,
         OWNER,
         std::num::NonZeroU64::MIN,
         0,

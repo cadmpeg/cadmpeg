@@ -34,19 +34,16 @@ cadmpeg_core::named_optional_field!(deserialize_typed_paired_flag, u8, "typed_pa
 /// The length of the kind mask that ends an annotation payload.
 const KIND_MASK_LENGTH: usize = 8;
 /// The length of an eleven-byte `01 + u32 + six zero bytes` reference.
-const PLAIN_REFERENCE_LENGTH: u64 = 11;
-/// The length of a typed local reference: `01`, u64 target, LP-ASCII 36
-/// type GUID, `00 00`.
-const TYPED_REFERENCE_LENGTH: u64 = 51;
+const PLAIN_REFERENCE_LENGTH: usize = 11;
 
 /// The reference length of a dimension frame whose typed paired flag is
 /// `typed_paired_flag`.
 fn annotation_reference_length(typed_paired_flag: Option<u8>) -> u64 {
-    if typed_paired_flag.is_some() {
-        TYPED_REFERENCE_LENGTH
+    cadmpeg_core::decode::u64_from_index(if typed_paired_flag.is_some() {
+        crate::bytes::TYPED_LOCAL_REFERENCE_LEN
     } else {
         PLAIN_REFERENCE_LENGTH
-    }
+    })
 }
 
 /// Indexed record that directly contains one construction recipe owned by a
