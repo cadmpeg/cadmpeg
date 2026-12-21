@@ -1785,7 +1785,7 @@ fn keyed_payload_separates_catalog_selector_from_entity() {
     assert!(matches!(
         payload.fields[3],
         PayloadField::Atom {
-            value: 0x82059897,
+            value: 0x8205_9897,
             ..
         }
     ));

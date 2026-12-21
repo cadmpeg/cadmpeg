@@ -2320,12 +2320,22 @@ fn payload_field_keys(
 ) -> (Vec<entity_table::DefinitionSchemaSelector>, Vec<u32>) {
     (0..fields.len())
         .filter_map(|index| {
-            let (value, offset, target) = match &fields[index..] {
-                [PayloadField::Scalar { tag: 0x32, value, offset }, PayloadField::Reference { value: target, .. }, ..]
-                | [PayloadField::Scalar { tag: 0x32, value, offset }, PayloadField::Atom { value: 2, .. }, PayloadField::Reference { value: target, .. }, ..] => {
-                    (value, offset, target)
-                }
-                _ => return None,
+            let (key, rest) = fields[index..].split_first()?;
+            let PayloadField::Scalar {
+                tag: 0x32,
+                value,
+                offset,
+            } = key
+            else {
+                return None;
+            };
+            let ((PayloadField::Reference { value: target, .. }, _)
+            | (
+                PayloadField::Atom { value: 2, .. },
+                Some(PayloadField::Reference { value: target, .. }),
+            )) = (rest.first()?, rest.get(1))
+            else {
+                return None;
             };
             let selector = entity_table::DefinitionSchemaSelector {
                 value: value.checked_sub(1)?,

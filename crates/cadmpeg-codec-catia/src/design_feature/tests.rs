@@ -772,7 +772,7 @@ fn plane_record_without_declaration_class_is_not_a_principal_plane() {
 #[test]
 fn a_principal_plane_needs_a_plane_record() {
     use crate::test_support::test_container::outer_container_catpart;
-    use crate::test_support::test_feature_tree::{compact, stream_with_catalog};
+    use crate::test_support::test_feature_tree::stream_with_catalog;
     use cadmpeg_ir::codec::Codec;
 
     let catalog = [

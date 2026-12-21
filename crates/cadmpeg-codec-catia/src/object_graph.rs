@@ -1530,20 +1530,19 @@ fn decode_head(bytes: &[u8]) -> Vec<HeadToken> {
     let mut at = 1;
     while at < bytes.len() {
         let byte = bytes[at];
+        let wide_reference = (byte == 0x80
+            && tokens.len() == 3
+            && matches!(tokens.get(1), Some(HeadToken::Separator)))
+        .then(|| View::u32_le_at(bytes, at + 1))
+        .flatten();
         if byte == 0x01 {
             tokens.push(HeadToken::Separator);
             at += 1;
         } else if bytes.get(at..at + 4) == Some(&[0xff; 4]) {
             tokens.push(HeadToken::NullHandle);
             at += 4;
-        } else if tokens.len() == 3
-            && matches!(tokens.get(1), Some(HeadToken::Separator))
-            && byte == 0x80
-            && at + 5 <= bytes.len()
-        {
-            tokens.push(HeadToken::Reference(
-                View::u32_le_at(bytes, at + 1).unwrap(),
-            ));
+        } else if let Some(reference) = wide_reference {
+            tokens.push(HeadToken::Reference(reference));
             at += 5;
         } else if (0xd1..=0xe4).contains(&byte) && at + 1 < bytes.len() {
             tokens.push(HeadToken::Reference(
