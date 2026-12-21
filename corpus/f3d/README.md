@@ -160,6 +160,17 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Fillet sets
+
+Built through the Fusion API in Fusion `2706.1.17`. `Fillet1` rounds vertical or top edges of a `40 × 30 × 10 mm` box with one corner at the origin. Fusion reads back tangent chain on for each, curvature continuity on for the Fillets with a two-offset set, and off for the others.
+
+| File | Sets | Result volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `fillet_two_offsets.f3d` | Offsets `2` and `4 mm` on the edge at `(0, 0)`: `2 mm` on the `x = 0` face, `4 mm` on the `y = 0` face | `11982.8406` | 7 |
+| `fillet_two_offsets_flipped.f3d` | The same offsets, flipped: `4 mm` on the `x = 0` face, `2 mm` on the `y = 0` face | `11982.3293` | 7 |
+| `fillet_variable_one_midpoint.f3d` | Radius `1` to `3 mm` with `4 mm` at position `0.5` on the top edge at `y = 0` | `11904.4475` | 7 |
+| `fillet_four_set_kinds.f3d` | Radius `1 mm` at `(0, 0)`, chord `2 mm` at `(40, 0)`, radius `1` to `2 mm` at `(40, 30)`, offsets `1` and `2 mm` at `(0, 30)` | `11984.2108` | 10 |
+
 ### Coils
 
 Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.
@@ -226,17 +237,6 @@ Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origi
 | --- | --- | ---: | ---: | --- |
 | `symmetric_surface_revolve.f3d` | Closed rectangle at `x = 5..10 mm`, `z = 0..10 mm` | 1 surface body | `706.85835` | 4 (cylinders at radii `5` and `10 mm`, plus two planar annular faces) |
 | `open_profile_surface_revolve.f3d` | Open line from `(10, 0, 0)` to `(10, 0, 10) mm` via `createOpenProfile` | 1 surface body | `314.15927` | 1 cylindrical face |
-
-### Fillet sets
-
-Built through the Fusion API in Fusion `2706.1.17`. `Fillet1` rounds vertical or top edges of a `40 × 30 × 10 mm` box with one corner at the origin. Fusion reads back tangent chain on for each, curvature continuity on for the Fillets with a two-offset set, and off for the others.
-
-| File | Sets | Result volume (mm³) | Faces |
-| --- | --- | ---: | ---: |
-| `fillet_two_offsets.f3d` | Offsets `2` and `4 mm` on the edge at `(0, 0)`: `2 mm` on the `x = 0` face, `4 mm` on the `y = 0` face | `11982.8406` | 7 |
-| `fillet_two_offsets_flipped.f3d` | The same offsets, flipped: `4 mm` on the `x = 0` face, `2 mm` on the `y = 0` face | `11982.3293` | 7 |
-| `fillet_variable_one_midpoint.f3d` | Radius `1` to `3 mm` with `4 mm` at position `0.5` on the top edge at `y = 0` | `11904.4475` | 7 |
-| `fillet_four_set_kinds.f3d` | Radius `1 mm` at `(0, 0)`, chord `2 mm` at `(40, 0)`, radius `1` to `2 mm` at `(40, 30)`, offsets `1` and `2 mm` at `(0, 30)` | `11984.2108` | 10 |
 
 ### Surface loft
 
