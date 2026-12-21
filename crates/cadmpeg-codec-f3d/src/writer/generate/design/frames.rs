@@ -183,14 +183,25 @@ impl DesignRecords {
                 "two Design records share one record index".into(),
             ));
         }
+        let mut paired = std::collections::HashMap::new();
+        for (record, offset) in self.secondaries {
+            let n = starts.partition_point(|&(_, start)| start <= offset);
+            if n != 0 && offset < self.bytes.len() {
+                paired
+                    .entry(starts[n - 1].1)
+                    .or_insert_with(Vec::new)
+                    .push((record, offset));
+            }
+        }
         let mut sorted = DesignRecords::default();
         for (index, start, end) in frames {
             let moved = sorted.bytes.len();
             sorted.primaries.push((index, moved));
             sorted.secondaries.extend(
-                self.secondaries
+                paired
+                    .remove(&start)
+                    .unwrap_or_default()
                     .iter()
-                    .filter(|&&(_, offset)| (start..end).contains(&offset))
                     .map(|&(record, offset)| (record, offset - start + moved)),
             );
             sorted.bytes.extend_from_slice(&self.bytes[start..end]);

@@ -212,9 +212,10 @@ impl<'a> CompositionBound<'a> {
             }
             PcurveSource::Nurbs { nurbs, spans } => {
                 let middle = f64::midpoint(low, high);
+                let index = spans.partition_point(|span| span.domain[1] < middle);
                 let span = spans
-                    .iter()
-                    .find(|span| span.domain[0] <= middle && middle <= span.domain[1])?;
+                    .get(index)
+                    .filter(|span| span.domain[0] <= middle && middle <= span.domain[1])?;
                 nurbs_derivatives(span, usize::try_from(nurbs.degree()).ok()?, [low, high])?
             }
         })
@@ -505,10 +506,13 @@ fn creased(knots: &[f64], degree: usize, [low, high]: [f64; 2]) -> bool {
     let (Some(&start), Some(&end)) = (knots.get(degree), knots.iter().rev().nth(degree)) else {
         return true;
     };
-    knots.chunk_by(|a, b| a == b).any(|run| {
-        let knot = run[0];
-        run.len() >= degree && start < knot && knot < end && low < knot && knot < high
-    })
+    let knots = &knots[knots.partition_point(|&k| k <= low)..];
+    knots[..knots.partition_point(|&k| k < high)]
+        .chunk_by(|a, b| a == b)
+        .any(|run| {
+            let knot = run[0];
+            run.len() >= degree && start < knot && knot < end && low < knot && knot < high
+        })
 }
 
 fn nurbs_partials(
@@ -547,7 +551,19 @@ fn nurbs_partials(
         ..SurfacePartials::default()
     };
     let mut covered = false;
-    for patch in patches {
+    let columns = patches.partition_point(|patch| patch.u_domain.lower() == first.u_domain.lower());
+    let start = patches.partition_point(|patch| patch.u_domain.upper() < u_box[0]);
+    let row = patches.get(..columns)?;
+    let column = row.partition_point(|patch| patch.v_domain.upper() < v_box[0]);
+    for patch in patches[start..]
+        .chunks(columns)
+        .take_while(|row| row[0].u_domain.lower() <= u_box[1])
+        .flat_map(|row| {
+            row[column..]
+                .iter()
+                .take_while(|patch| patch.v_domain.lower() <= v_box[1])
+        })
+    {
         if !budget.charge() {
             return None;
         }

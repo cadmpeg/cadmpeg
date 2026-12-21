@@ -439,7 +439,7 @@ fn step_texts_agree(expected: &str, actual: &str) -> Result<(), String> {
                     "at line {line}\n    golden: {}\n    actual: {}",
                     left.unwrap_or("<end of file>"),
                     right.unwrap_or("<end of file>")
-                ))
+                ));
             }
         }
     }
@@ -775,6 +775,32 @@ fn omit_appearances_of_shapes_left_out(
     geometry: &cadmpeg_ir::CadIr,
     full_outside: &mut serde_json::Value,
 ) {
+    fn strings<'a>(
+        value: &'a serde_json::Value,
+        seen: &mut std::collections::HashSet<&'a str>,
+        skip: &serde_json::Value,
+    ) {
+        if std::ptr::eq(value, skip) {
+            return;
+        }
+        match value {
+            serde_json::Value::String(s) => {
+                seen.insert(s);
+            }
+            serde_json::Value::Array(values) => {
+                for v in values {
+                    strings(v, seen, skip);
+                }
+            }
+            serde_json::Value::Object(values) => {
+                for (k, v) in values {
+                    seen.insert(k);
+                    strings(v, seen, skip);
+                }
+            }
+            _ => {}
+        }
+    }
     let held = geometry
         .model
         .appearances
@@ -785,27 +811,33 @@ fn omit_appearances_of_shapes_left_out(
     else {
         return;
     };
-    let mut others = full_outside.clone();
-    if let Some(serde_json::Value::Array(entries)) = others.pointer_mut("/model/appearances") {
-        entries.clear();
-    }
-    let others = others.to_string();
+    let mut others = std::collections::HashSet::new();
+    strings(
+        full_outside,
+        &mut others,
+        &full_outside["model"]["appearances"],
+    );
+    let body_objects = full
+        .geometry
+        .bodies
+        .iter()
+        .filter_map(|b| {
+            b.id.as_str()
+                .strip_prefix("fcstd:model:body#")?
+                .split_once(':')
+                .map(|(obj, _)| obj)
+        })
+        .collect::<std::collections::HashSet<_>>();
     let left_out = appearances
         .iter()
         .filter_map(|appearance| appearance["id"].as_str())
-        .filter(|id| !held.contains(id) && !others.contains(&format!("\"{id}\"")))
+        .filter(|id| !held.contains(id) && !others.contains(id))
         .filter(|id| {
             let object = id
                 .split_once('#')
                 .and_then(|(_, key)| key.split(':').next())
                 .unwrap_or_default();
-            let body = format!("fcstd:model:body#{object}:");
-            !object.is_empty()
-                && !full
-                    .geometry
-                    .bodies
-                    .iter()
-                    .any(|candidate| candidate.id.as_str().starts_with(&body))
+            !object.is_empty() && !body_objects.contains(object)
         })
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();

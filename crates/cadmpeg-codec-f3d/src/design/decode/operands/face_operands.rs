@@ -528,14 +528,7 @@ pub(crate) fn decode_face_operands(
                 continue;
             }
             if scope.kind() == crate::records::feature::scope::DesignFeatureKind::ReplaceFace
-                && groups.iter().any(|group| {
-                    native_stream(&group.id) == Some(stream)
-                        && group.scope_record_index == scope.record_index
-                        && group
-                            .members()
-                            .iter()
-                            .any(|member| member.value == record_index)
-                })
+                && grouped_members.contains(&(stream, scope.record_index, record_index))
             {
                 continue;
             }

@@ -2796,25 +2796,42 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
     use crate::records::recipes::ConstructionRecipeKind;
 
     let mut losses = Vec::new();
+    let mut bounded = std::collections::HashMap::new();
+    for face in face_operands
+        .iter()
+        .filter(|face| face.recipe_kind == ConstructionRecipeKind::BoundedFace)
+    {
+        let key = (
+            crate::ids::native_stream(&face.id),
+            face.scope_record_index,
+            face.group_record_index(),
+            face.group_member_ordinal(),
+            face.record_index(),
+            face.class_tag.as_str(),
+            u64::from(face.recipe_record_index()),
+        );
+        bounded
+            .entry(key)
+            .and_modify(|value| *value = None)
+            .or_insert(Some(face));
+    }
     for operand in operands {
         operand.resolved_edge_slots.clear();
         if operand.resolved_edge_slot.is_some() {
             continue;
         }
-        let mut matches = face_operands.iter().filter(|face| {
-            crate::ids::native_stream(&face.id) == crate::ids::native_stream(&operand.id)
-                && face.scope_record_index == operand.scope_record_index
-                && face.group_record_index() == Some(operand.group_record_index)
-                && face.group_member_ordinal() == Some(operand.group_member_ordinal)
-                && face.record_index() == operand.record_index()
-                && face.class_tag == operand.class_tag
-                && face.recipe_kind == ConstructionRecipeKind::BoundedFace
-                && u64::from(face.recipe_record_index()) == operand.local_id
-        });
-        let Some(face) = matches.next() else { continue };
-        if matches.next().is_some() {
+        let key = (
+            crate::ids::native_stream(&operand.id),
+            operand.scope_record_index,
+            Some(operand.group_record_index),
+            Some(operand.group_member_ordinal),
+            operand.record_index(),
+            operand.class_tag.as_str(),
+            operand.local_id,
+        );
+        let Some(&Some(face)) = bounded.get(&key) else {
             continue;
-        }
+        };
         let mut transition = HashSet::new();
         for edge in &operand.transition_edge_candidates {
             transition.insert(*edge);

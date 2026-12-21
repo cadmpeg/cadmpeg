@@ -279,15 +279,14 @@ pub fn edges(value: &Value, rows: &[Row]) -> Vec<Vec<usize>> {
 
 /// Retain a set of rows while preserving arena order.
 pub fn retain(value: &mut Value, rows: &[Row], keep: &BTreeSet<usize>) {
-    let arenas: BTreeSet<&str> = rows.iter().map(|row| row.arena.as_str()).collect();
-    for arena in arenas {
-        let retained: BTreeSet<usize> = keep
-            .iter()
-            .filter_map(|index| {
-                let row = &rows[*index];
-                (row.arena == arena).then_some(row.index)
-            })
-            .collect();
+    let mut arenas: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        let retained = arenas.entry(&row.arena).or_default();
+        if keep.contains(&index) {
+            retained.insert(row.index);
+        }
+    }
+    for (arena, retained) in arenas {
         if let Some(values) = value.pointer_mut(arena).and_then(Value::as_array_mut) {
             let mut index = 0;
             values.retain(|_| {

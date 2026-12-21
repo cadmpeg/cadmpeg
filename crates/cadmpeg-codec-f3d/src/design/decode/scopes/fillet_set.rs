@@ -162,9 +162,10 @@ fn references(frame: &[u8], cursor: &mut usize, count: u32) -> Option<Vec<u32>> 
         return None;
     }
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for _ in 0..count {
         let value = marked_record_reference(frame, *cursor)?;
-        if out.contains(&value) {
+        if !seen.insert(value) {
             return None;
         }
         out.push(value);

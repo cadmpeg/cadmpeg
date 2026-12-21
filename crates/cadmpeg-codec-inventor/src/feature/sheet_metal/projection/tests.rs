@@ -340,7 +340,13 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
     for missing in [0, 1] {
         let mut items = complete();
         let mut operations = records(&features);
-        retain_native(&ctx, &mut items[missing], &mut operations, &inventory).expect("native");
+        retain_native(
+            &ctx,
+            &mut items[missing],
+            &mut operations,
+            &source_index(&inventory),
+        )
+        .expect("native");
         let mut refusals = Refusals::default();
         assert_eq!(
             reject_incomplete_pairs(&ctx, &mut items, &mut operations, &inventory, &mut refusals)
@@ -406,7 +412,7 @@ fn the_first_refusal_of_a_plate_is_kept_and_other_operations_have_none() {
     let mut item = item(&plate, 100, true);
     // A projected plate has no note; the same plate retained natively has one.
     assert!(plate_notes(&refusals, &[item.node.clone()], &operations).is_empty());
-    retain_native(&ctx, &mut item, &mut operations, &inventory).expect("native");
+    retain_native(&ctx, &mut item, &mut operations, &source_index(&inventory)).expect("native");
     let notes = plate_notes(&refusals, &[item.node.clone(), node(&other)], &operations);
     assert_eq!(notes.len(), 1);
     let wire = json::to_string(&notes).expect("notes");
@@ -1168,8 +1174,18 @@ fn a_pattern_feature_generates_a_historical_attachment_edge() {
         ("fixture".to_owned(), 61),
         vec![pattern.header.source_index],
     );
+    let producers = |inventory: &FeatureInventory| {
+        historical_producers(
+            &node(&plate),
+            inventory,
+            &source_index(inventory),
+            &property_index(inventory),
+            &generator_index(inventory),
+        )
+        .expect("producers")
+    };
     assert_eq!(
-        historical_producers(&node(&plate), &inventory).expect("producers"),
+        producers(&inventory),
         Some(vec![
             crate::feature::history_feature_id(&pattern.identity).expect("id")
         ])
@@ -1181,10 +1197,7 @@ fn a_pattern_feature_generates_a_historical_attachment_edge() {
         vec![feature.header.source_index],
     );
     inventory.pattern_features = vec![pattern_record(91, Some(feature.header.source_index))];
-    assert_eq!(
-        historical_producers(&node(&plate), &inventory).expect("producers"),
-        None
-    );
+    assert_eq!(producers(&inventory), None);
 }
 
 /// The 17-property plate of a plate-and-bend face record: slot 5 holds the

@@ -147,14 +147,22 @@ pub(super) fn list_withheld_dense(
         named.extend(withheld.iter().map(|(.., own)| own.as_str().to_owned()));
         retained.extend(out.unknowns.iter().map(|record| record.id().as_str()));
     }
+    let mut shell_positions = None;
     for (pos, r, kind, cause, reason, own) in withheld {
         let mut marked = None;
         if let ("face", Some(owner)) = (kind, view.ref_at(pos, r, 5)) {
             let shell_idx = subshell_shells.get(&owner).copied().unwrap_or(owner);
             let shell = id_cache.for_index(&view.lookup, shell_idx);
             let shell_id = ShellId::from(shell.clone());
-            if let Some(record) = out.shells.iter_mut().find(|record| record.id == shell_id) {
-                record.unstated = Some(Unstated::Members);
+            let positions = shell_positions.get_or_insert_with(|| {
+                let mut positions = super::FastMap::default();
+                for (index, record) in out.shells.iter().enumerate() {
+                    positions.entry(record.id.clone()).or_insert(index);
+                }
+                positions
+            });
+            if let Some(&index) = positions.get(&shell_id) {
+                out.shells[index].unstated = Some(Unstated::Members);
                 marked = Some(shell);
             }
         }

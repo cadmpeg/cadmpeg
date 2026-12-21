@@ -84,7 +84,9 @@ use cadmpeg_core::container::ContainerRole;
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::EncodeInput;
+use std::collections::HashMap;
 use std::io::Cursor;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::write::Encoder;
@@ -107,6 +109,21 @@ use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_protein,
 };
 use crate::F3dCodec;
+
+fn corpus_decode(bytes: &'static [u8]) -> Arc<cadmpeg_ir::codec::DecodeResult> {
+    type Entry = Arc<OnceLock<Arc<cadmpeg_ir::codec::DecodeResult>>>;
+    static CACHE: LazyLock<Mutex<HashMap<&'static [u8], Entry>>> = LazyLock::new(Mutex::default);
+    let entry = CACHE.lock().unwrap().entry(bytes).or_default().clone();
+    entry
+        .get_or_init(|| {
+            Arc::new(
+                F3dCodec
+                    .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+                    .expect("decode the corpus file"),
+            )
+        })
+        .clone()
+}
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {

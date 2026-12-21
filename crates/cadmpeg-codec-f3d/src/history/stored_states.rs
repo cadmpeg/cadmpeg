@@ -99,6 +99,17 @@ pub(crate) struct Want {
     pub(crate) consumed: BTreeSet<u64>,
 }
 
+fn wants_at(wanted: &BTreeSet<Want>, state: i64) -> impl Iterator<Item = &Want> {
+    wanted
+        .range(
+            Want {
+                state,
+                consumed: BTreeSet::new(),
+            }..,
+        )
+        .take_while(move |want| want.state == state)
+}
+
 /// The records of one stored state.
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct StateRecords {
@@ -502,7 +513,7 @@ impl StateReader {
                         head = Some(Err(reason));
                     } else {
                         stopped = Some(reason.clone());
-                        for want in wanted.iter().filter(|want| want.state == state_id) {
+                        for want in wants_at(wanted, state_id) {
                             sink.state(want, Err(reason.clone()));
                         }
                     }
@@ -543,10 +554,8 @@ impl StateReader {
                 .iter()
                 .any(|key| found.consumed.contains_key(key));
             let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
-            for want in wanted
-                .iter()
-                .filter(|want| want.state == state_id)
-                .filter(|want| !(plain && want.consumed.is_empty()))
+            for want in
+                wants_at(wanted, state_id).filter(|want| !(plain && want.consumed.is_empty()))
             {
                 if let Some(reason) = &stopped {
                     sink.state(want, Err(reason.clone()));
@@ -755,9 +764,7 @@ impl StateReader {
                         .iter()
                         .any(|key| found.consumed.contains_key(key));
                     let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
-                    for want in wanted
-                        .iter()
-                        .filter(|want| want.state == state_id)
+                    for want in wants_at(wanted, state_id)
                         .filter(|want| !(plain && want.consumed.is_empty()))
                     {
                         if let Some(reason) = &stopped {
@@ -826,7 +833,7 @@ impl StateReader {
                             sink.revisions(state_id, Revisions::from_slot_versions(versions));
                         } else {
                             let reason = "the state revision work bound is reached".to_owned();
-                            for want in wanted.iter().filter(|want| want.state == state_id) {
+                            for want in wants_at(wanted, state_id) {
                                 sink.state(want, Err(reason.clone()));
                             }
                         }
@@ -1076,7 +1083,7 @@ impl StateReader {
                     if planned_work < versions.len() {
                         let reason = "the state revision work bound is reached".to_owned();
                         stopped = Some(reason.clone());
-                        for want in wanted.iter().filter(|want| want.state == state_id) {
+                        for want in wants_at(wanted, state_id) {
                             post_stop.push(PostStop::RevExhausted {
                                 want: want.clone(),
                                 reason: reason.clone(),
@@ -1096,10 +1103,8 @@ impl StateReader {
                     .iter()
                     .any(|key| found.consumed.contains_key(key));
                 let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
-                for want in wanted
-                    .iter()
-                    .filter(|want| want.state == state_id)
-                    .filter(|want| !(plain && want.consumed.is_empty()))
+                for want in
+                    wants_at(wanted, state_id).filter(|want| !(plain && want.consumed.is_empty()))
                 {
                     let mut take_stop_revs =
                         || {
@@ -1306,7 +1311,7 @@ impl StateReader {
                     if !self.work.charge_by(versions.len()) {
                         let reason = "the state revision work bound is reached".to_owned();
                         commit_stopped = Some(reason.clone());
-                        for want in wanted.iter().filter(|want| want.state == state_id) {
+                        for want in wants_at(wanted, state_id) {
                             sink.state(want, Err(reason.clone()));
                         }
                         continue;
@@ -1321,10 +1326,8 @@ impl StateReader {
                     .iter()
                     .any(|key| found.consumed.contains_key(key));
                 let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
-                for want in wanted
-                    .iter()
-                    .filter(|want| want.state == state_id)
-                    .filter(|want| !(plain && want.consumed.is_empty()))
+                for want in
+                    wants_at(wanted, state_id).filter(|want| !(plain && want.consumed.is_empty()))
                 {
                     if let Some(reason) = &commit_stopped {
                         sink.state(want, Err(reason.clone()));

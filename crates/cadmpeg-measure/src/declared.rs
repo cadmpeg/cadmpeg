@@ -205,16 +205,12 @@ pub fn declared_findings(
         None
     } else {
         let selection = Selection {
-            bodies: resolved
-                .scope
+            bodies: ir
+                .geometry
+                .bodies
                 .iter()
-                .filter_map(|id| {
-                    ir.geometry
-                        .bodies
-                        .iter()
-                        .find(|body| body.id.as_str() == *id)
-                        .map(|body| body.id.clone())
-                })
+                .filter(|body| resolved.scope.contains(body.id.as_str()))
+                .map(|body| body.id.clone())
                 .collect(),
             ..Selection::default()
         };

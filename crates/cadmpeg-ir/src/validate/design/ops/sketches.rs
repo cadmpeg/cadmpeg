@@ -747,11 +747,8 @@ fn check_entity<S: Space>(
                         )),
                         Some(block) => {
                             let of_block = index
-                                .ir
-                                .design
                                 .sketch_entities
-                                .iter()
-                                .find(|e| e.id == *of)
+                                .get(of.as_str())
                                 .is_some_and(|e| e.sketch.as_str() == block);
                             if !of_block {
                                 refuse(crate::rule!(

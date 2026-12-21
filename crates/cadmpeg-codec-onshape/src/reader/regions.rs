@@ -3167,56 +3167,59 @@ fn tied_line_faces(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget)
             previous = Some(index);
         }
     }
-    let mut degree = vec![0usize; vertices.len()];
-    let mut component: Vec<usize> = (0..vertices.len()).collect();
+    budget.work(vertices.len() + nets.len() * 2)?;
+    let mut neighbors = vec![Vec::new(); vertices.len()];
     for &(from, to) in &nets {
-        budget.work(vertices.len())?;
-        for vertex in [from, to] {
-            *degree.get_mut(vertex).ok_or(BUDGET_LOSS)? += 1;
-        }
-        let keep = *component.get(from).ok_or(BUDGET_LOSS)?;
-        let drop = *component.get(to).ok_or(BUDGET_LOSS)?;
-        for label in &mut component {
-            if *label == drop {
-                *label = keep;
-            }
-        }
+        neighbors.get_mut(from).ok_or(BUDGET_LOSS)?.push(to);
+        neighbors.get_mut(to).ok_or(BUDGET_LOSS)?.push(from);
     }
-    if degree.iter().any(|count| *count < 2) {
+    if neighbors.iter().any(|links| links.len() < 2) {
         return Err("a tied source loop has a line end that no other line meets".into());
     }
-    let components: BTreeSet<usize> = component.iter().copied().collect();
-    if components.len() != 1 {
-        return Err("tied source loops that form separate nets are not supported yet".into());
+    // Iterative DFS: a child edge is a bridge if its subtree cannot reach
+    // the parent or an earlier ancestor through another edge.
+    let mut order = vec![0usize; vertices.len()];
+    let mut low = vec![0usize; vertices.len()];
+    let mut stack = Vec::new();
+    let mut visited = 0;
+    let mut bridge = false;
+    if !vertices.is_empty() {
+        visited = 1;
+        order[0] = 1;
+        low[0] = 1;
+        stack.push((0usize, None));
     }
-    let links: Vec<(usize, usize)> = nets.iter().copied().collect();
-    for skip in 0..links.len() {
-        budget.work(links.len().checked_mul(vertices.len()).ok_or(BUDGET_LOSS)?)?;
-        let mut reached = vec![false; vertices.len()];
-        let mut stack = vec![0usize];
-        *reached.first_mut().ok_or(BUDGET_LOSS)? = true;
-        while let Some(at) = stack.pop() {
-            for (index, &(from, to)) in links.iter().enumerate() {
-                let next = match (index != skip, from == at, to == at) {
-                    (true, true, _) => to,
-                    (true, _, true) => from,
-                    _ => continue,
-                };
-                let seen = reached.get_mut(next).ok_or(BUDGET_LOSS)?;
-                if !*seen {
-                    *seen = true;
-                    stack.push(next);
-                }
+    while let Some(&(at, parent)) = stack.last() {
+        if let Some(next) = neighbors[at].pop() {
+            if Some(next) == parent {
+                continue;
+            }
+            if order[next] == 0 {
+                visited += 1;
+                order[next] = visited;
+                low[next] = visited;
+                stack.push((next, Some(at)));
+            } else {
+                low[at] = low[at].min(order[next]);
+            }
+        } else {
+            stack.pop();
+            if let Some(parent) = parent {
+                bridge |= low[at] > order[parent];
+                low[parent] = low[parent].min(low[at]);
             }
         }
-        if reached.contains(&false) {
-            return Err(
-                "a tied source loop has a line that bounds no face, so a face can be nested in another"
-                    .into(),
-            );
-        }
     }
-    (nets.len() + components.len())
+    if visited == 0 || visited != vertices.len() {
+        return Err("tied source loops that form separate nets are not supported yet".into());
+    }
+    if bridge {
+        return Err(
+            "a tied source loop has a line that bounds no face, so a face can be nested in another"
+                .into(),
+        );
+    }
+    (nets.len() + 1)
         .checked_sub(vertices.len())
         .ok_or_else(|| "a tied source loop net has no face".into())
 }

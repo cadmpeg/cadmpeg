@@ -18,9 +18,13 @@ fn decoded(bytes: &[u8]) -> Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    validated_wire(result.ir())
+}
+
+fn validated_wire(ir: &cadmpeg_ir::CadIr) -> Value {
+    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    wire(result.ir())
+    wire(ir)
 }
 
 /// The one Extrude of the design and its feature.
@@ -507,7 +511,7 @@ fn an_open_chain_puts_side_one_on_the_side_that_its_chord_closes() {
         let result = F3dCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode the corpus file");
-        let ir = decoded(bytes);
+        let ir = validated_wire(result.ir());
         let (_, extrude) = thin_extrude(&ir);
         let stated = wall(&ir, &extrude["output"]["body"]["thickness"]);
         assert!(

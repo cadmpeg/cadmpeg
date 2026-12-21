@@ -1983,7 +1983,7 @@ struct LegacyFace {
 }
 
 fn legacy_single_parent_face(
-    ir: &CadIr,
+    index: &ModelIndex<'_>,
     source: LegacyPlaneSource<'_>,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
@@ -2023,7 +2023,6 @@ fn legacy_single_parent_face(
         return Ok(None);
     }
 
-    let index = ModelIndex::new_model_only(ir);
     let resolution = rules.resolution;
     let stem =
         crate::ids::Stem::word_directory(crate::ids::Word::LegacySingleParent, entry.sequence);
@@ -2035,18 +2034,18 @@ fn legacy_single_parent_face(
             .get(&plane_sequence)
             .and_then(|plane| existing_pointer(plane, 5, entries))
             .ok_or("legacy single-parent plane has an invalid boundary pointer")?;
-        let mut edge = plane_boundary_edge(&index, plane, boundary_sequence, entries, rules, ctx)
+        let mut edge = plane_boundary_edge(index, plane, boundary_sequence, entries, rules, ctx)
             .map_err(|error| match error.legacy_message() {
-            Ok(message) => LegacyPlaneError::Invalid(message),
-            Err(resource) => LegacyPlaneError::Resource(resource),
-        })?;
+                Ok(message) => LegacyPlaneError::Invalid(message),
+                Err(resource) => LegacyPlaneError::Resource(resource),
+            })?;
         edge.id = crate::ids::edge(&stem.tail_index(boundary_index));
         if let Some(ends) = &mut edge.ends {
             ends.end = ends.start.clone();
         }
         Ok((boundary_index, edge))
     };
-    let parent_plane = plane_carrier(&index, parent_sequence)
+    let parent_plane = plane_carrier(index, parent_sequence)
         .ok_or("legacy single-parent parent plane was not projected")?;
     let mut boundary_edges = vec![boundary_edge(0, parent_sequence, parent_plane)?];
     let mut planes = vec![parent_sequence];
@@ -2093,7 +2092,7 @@ fn legacy_single_parent_face(
                 )
             })
             .and_then(|()| {
-                plane_carrier(&index, child)
+                plane_carrier(index, child)
                     .ok_or("legacy single-parent child plane was not projected")
             })
             .and_then(|plane| {
@@ -2534,6 +2533,7 @@ pub(super) fn project(
     let mut assemblies = BTreeMap::new();
     let mut attribute_shapes = BTreeMap::<u32, Vec<(i64, usize)>>::new();
     let mut legacy_face_candidates = Vec::<(&DirectoryEntry, u32, FaceId, ModelDraft)>::new();
+    let index = ModelIndex::new_model_only(ir);
     let mut legacy_plane_sequences = BTreeSet::new();
     let mut failed_holes = Vec::<(&DirectoryEntry, u32, cadmpeg_ir::report::loss::LossNote)>::new();
     let mut lost_holes = Vec::<(&DirectoryEntry, FaceId, LostHole)>::new();
@@ -3126,7 +3126,7 @@ pub(super) fn project(
                         .map(|child| (child, entry.sequence)),
                 );
                 match legacy_single_parent_face(
-                    ir,
+                    &index,
                     LegacyPlaneSource {
                         entry,
                         record,
@@ -3173,7 +3173,6 @@ pub(super) fn project(
         }
     }
 
-    let index = ModelIndex::new_model_only(ir);
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 108 && matches!(entry.form, -1 | 1))

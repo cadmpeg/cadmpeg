@@ -72,6 +72,7 @@ pub(crate) struct CurveInverter<'curve> {
     points: CurvePoints,
     finite_speed: Option<FiniteSpeed<'curve>>,
     boundary_index: Option<BoundaryIndex>,
+    boundaries: Option<std::sync::Arc<[FiniteReal]>>,
     indexed_cache_size: usize,
     span_power: [Option<CurveSpanPower>; 2],
     span_power_next: usize,
@@ -93,6 +94,7 @@ impl<'curve> CurveInverter<'curve> {
             points: CurvePoints::default(),
             finite_speed: FiniteSpeed::new(curve),
             boundary_index: None,
+            boundaries: None,
             indexed_cache_size: usize::MAX,
             span_power: [None, None],
             span_power_next: 0,
@@ -265,13 +267,19 @@ impl<'curve> CurveInverter<'curve> {
             };
             Some(bound)
         };
-        let mut boundaries = Vec::new();
-        for index in degree..=count {
-            let Some(boundary) = curve.knots().finite_knot(index) else {
-                return Ok(Search::Witness(None));
-            };
-            boundaries.push(boundary);
+        if self.boundaries.is_none() {
+            let mut boundaries = Vec::new();
+            for index in degree..=count {
+                let Some(boundary) = curve.knots().finite_knot(index) else {
+                    return Ok(Search::Witness(None));
+                };
+                boundaries.push(boundary);
+            }
+            self.boundaries = Some(boundaries.into());
         }
+        let Some(boundaries) = self.boundaries.clone() else {
+            return Ok(Search::Witness(None));
+        };
         if self.boundary_index.is_none() && self.indexed_cache_size != self.points.values.len() {
             self.indexed_cache_size = self.points.values.len();
             self.boundary_index = BoundaryIndex::new(&boundaries, |parameter| {
@@ -642,15 +650,13 @@ fn parameter_interval_containing(
     boundaries: &[FiniteReal],
     parameter: FiniteReal,
 ) -> Option<ParameterInterval> {
-    for pair in boundaries.windows(2) {
-        if let Some(interval) = IncreasingParameterInterval::between(pair[0], pair[1])
-            .filter(|_| parameter >= pair[0] && parameter <= pair[1])
-            .map(ParameterInterval::from)
-        {
-            return Some(interval);
-        }
+    let mut end = boundaries.partition_point(|&v| v < parameter);
+    if end == 0 {
+        end = boundaries.partition_point(|&v| v <= parameter);
     }
-    None
+    let low = *boundaries.get(end.checked_sub(1)?)?;
+    let high = *boundaries.get(end)?;
+    IncreasingParameterInterval::between(low, high).map(ParameterInterval::from)
 }
 
 #[cfg(test)]

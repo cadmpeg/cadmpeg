@@ -860,7 +860,7 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
                 (true, true) => {
                     return Err(Fault::unread(format!(
                         "face {face} bounds two solid regions"
-                    )))
+                    )));
                 }
                 (false, true) => *first_same,
                 (true, false) => *second_same,
@@ -998,13 +998,14 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
             }
             for shell in shells_of[region].clone() {
                 let mut faces: Vec<usize> = Vec::new();
+                let mut seen = std::collections::HashSet::new();
                 for faceuse in faceuses[shell].clone() {
                     let face = as_index(packed.faceuse_face[faceuse]);
                     let sheet = sides[&face]
                         .iter()
                         .all(|(region, _)| !packed.region_solid[*region]);
                     let written = face_map[&face];
-                    if sheet && !faces.contains(&written) {
+                    if sheet && seen.insert(written) {
                         faces.push(written);
                     }
                 }

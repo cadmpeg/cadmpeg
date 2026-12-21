@@ -679,7 +679,7 @@ pub(crate) fn compose<'l>(
             continue;
         };
         for prim in &loaded.layer.prims {
-            if !root_names.contains(&prim.name.as_str()) {
+            if !root_sites.contains_key(prim.name.as_str()) {
                 root_names.push(&prim.name);
             }
             root_sites
@@ -891,7 +891,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 order = site.body.child_orders.last().map(Vec::as_slice);
             }
             for child in &site.body.children {
-                if !names.contains(&child.name) {
+                if !seeds.contains_key(&child.name) {
                     names.push(child.name.clone());
                 }
                 let spec_path = format!("{}/{}", site.spec_path, child.name);

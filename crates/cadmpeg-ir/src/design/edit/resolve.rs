@@ -283,6 +283,7 @@ impl CadIr {
     ) -> Result<Option<&ParameterValue>, EditError> {
         let mut level: Option<Option<ConfigurationId>> = None;
         let mut reached = None;
+        let mut spans = std::collections::HashMap::new();
         for step in &path.0 {
             let StepRef::Occurrence(occurrence) = &step.occurrence else {
                 return Ok(None);
@@ -291,7 +292,9 @@ impl CadIr {
                 .and_then(|owner| {
                     self.design.design_scope(&owner.id).or_else(|| {
                         self.design.scopes.iter().find(|scope| {
-                            self.spanned_definitions(&scope.definition)
+                            spans
+                                .entry(&scope.definition)
+                                .or_insert_with(|| self.spanned_definitions(&scope.definition))
                                 .contains(owner.id.as_str())
                         })
                     })

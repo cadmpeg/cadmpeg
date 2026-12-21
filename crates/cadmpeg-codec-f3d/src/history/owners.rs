@@ -412,6 +412,15 @@ fn follow_consumed_inputs(
     mut moved: Vec<(usize, ProductDefinitionId)>,
     listed: &BTreeMap<SketchId, ProductDefinitionId>,
 ) {
+    if moved.is_empty() {
+        return;
+    }
+    let mut consumers = vec![Vec::new(); features.len()];
+    for (index, inputs) in consumed.iter().enumerate() {
+        for &input in inputs {
+            consumers[input].push(index);
+        }
+    }
     while let Some((feature, owner)) = moved.pop() {
         for &input in &consumed[feature] {
             let row = &features[input];
@@ -425,9 +434,9 @@ fn follow_consumed_inputs(
             }
             let elsewhere =
                 |sketch: &SketchId| listed.get(sketch).is_some_and(|holder| *holder != owner);
-            let all_consumers_moved = consumed.iter().zip(&*features).all(|(inputs, consumer)| {
-                !inputs.contains(&input) || consumer.owner.as_ref() == Some(&owner)
-            });
+            let all_consumers_moved = consumers[input]
+                .iter()
+                .all(|&index| features[index].owner.as_ref() == Some(&owner));
             if all_consumers_moved && !row.sketch.as_ref().is_some_and(elsewhere) {
                 features[input].owner = Some(owner.clone());
                 moved.push((input, owner.clone()));

@@ -80,11 +80,17 @@ pub(crate) fn inspect<'a>(
                     ContainerRole::Auxiliary
                 }
             });
+            let positions: std::collections::HashMap<_, _> = members
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, m)| (m.name.clone(), i))
+                .collect();
             assets.retain(|asset, arcs| {
                 let Some(member) = crate::usdz::member_name(&package.root_name, asset) else {
                     return true;
                 };
-                let Some(entry) = members.iter_mut().find(|entry| entry.name == member) else {
+                let Some(entry) = positions.get(&member).and_then(|i| members.get_mut(*i)) else {
                     return true;
                 };
                 entry.attributes.insert(

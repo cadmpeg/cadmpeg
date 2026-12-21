@@ -916,6 +916,8 @@ pub(crate) fn emit_topology(
     let mut prepared_edges = Vec::new();
     let mut range_jobs = Vec::new();
     // Resolve lifts against the source carriers before adding synthetic edge curves.
+    let mut ring_vertices = None;
+    let mut first_fins = None;
     let source_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let mut edge_inputs = Vec::new();
     for node in graph
@@ -938,11 +940,21 @@ pub(crate) fn emit_topology(
                 .fin
                 .is_none_or(|target| u32::from(target) <= 1)
                 .then(|| {
-                    graph.of_kind(NodeKind::Fin).find(|fin| {
-                        graph
-                            .fin_fields_of(fin.xmt())
-                            .is_some_and(|fin| fin.edge.map(u32::from) == Some(node.xmt()))
-                    })
+                    first_fins
+                        .get_or_insert_with(|| {
+                            let mut first = BTreeMap::new();
+                            for fin in graph.of_kind(NodeKind::Fin) {
+                                if let Some(edge) = graph
+                                    .fin_fields_of(fin.xmt())
+                                    .and_then(|fields| fields.edge)
+                                {
+                                    first.entry(u32::from(edge)).or_insert(fin);
+                                }
+                            }
+                            first
+                        })
+                        .get(&node.xmt())
+                        .copied()
                 })
                 .flatten()
         });
@@ -1018,11 +1030,8 @@ pub(crate) fn emit_topology(
                 )))
             })()?;
             let pole = lifted.as_ref().and_then(|(surface, pcurve, _, _)| {
-                let surface = ir
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .find(|candidate| &candidate.id == surface)?;
+                let surface =
+                    source_index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
                 let pole = sphere_pole_of_pcurve(&surface.geometry, pcurve)?;
                 let vertex = fin_fields
                     .vertex
@@ -1046,7 +1055,6 @@ pub(crate) fn emit_topology(
             if pole.and_then(FinitePoint3::new).is_none() && closed_edge {
                 if let Some((surface, pcurve, range, _)) = &lifted {
                     lifted_start = surface_curve_point(
-                        ir,
                         &source_index,
                         surface,
                         pcurve,
@@ -1224,7 +1232,7 @@ pub(crate) fn emit_topology(
             .cloned()
             .or_else(|| {
                 (host.dummy_fin_end == super::topology::DummyFinEnd::VertexFinRing && !closed_edge)
-                    .then(|| dummy_fin_ring_end(graph, fin.xmt(), &fin_fields))
+                    .then(|| dummy_fin_ring_end(graph, &mut ring_vertices, fin.xmt(), &fin_fields))
                     .flatten()
                     .and_then(|vertex| vertices.get(&vertex))
                     .cloned()
@@ -3067,6 +3075,7 @@ const MAX_CLOSED_EDGE_VERTEX_WORK: usize = 1 << 24;
 /// in its loop; another VERTEX, or no unique one, leaves the end unread.
 fn dummy_fin_ring_end(
     graph: &crate::xt::topology::Graph,
+    ring_vertices: &mut Option<BTreeMap<u32, Option<u32>>>,
     fin_xmt: u32,
     fin: &crate::xt::topology::FinFields,
 ) -> Option<u32> {
@@ -3086,7 +3095,11 @@ fn dummy_fin_ring_end(
     }
     let before = graph.fin_fields_of(stated(partner.backward)?)?;
     let partner_start = stated(before.vertex)?;
-    (graph.fin_ring_vertex(fin_xmt)? == partner_start).then_some(partner_start)
+    (ring_vertices
+        .get_or_insert_with(|| graph.fin_ring_vertices())
+        .get(&fin_xmt)
+        == Some(&Some(partner_start)))
+    .then_some(partner_start)
 }
 
 /// Whether a vertexless ring edge requires a partner FIN that names its FIN
@@ -3232,19 +3245,13 @@ fn closed_edge_curve_point(
 /// The point of a surface-parameter curve: its pcurve at `parameter` mapped
 /// through the support surface.
 fn surface_curve_point(
-    ir: &CadIr,
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
     parameter: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<FinitePoint3>, CodecError> {
-    let Some(surface) = ir
-        .geometry
-        .surfaces
-        .iter()
-        .find(|candidate| &candidate.id == surface)
-    else {
+    let Some(surface) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
         return Ok(None);
     };
     let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx);

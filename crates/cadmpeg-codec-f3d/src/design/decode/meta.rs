@@ -1611,7 +1611,7 @@ pub(crate) fn decode_feature_timelines(
     for entry in scan.entries.iter().filter(|entry| {
         super::sheet_metal_settings::is_settings_stream(scan, entry, ContainerRole::Metastream)
     }) {
-        let meta = crate::metastream::parse(scan.entry_bytes(&entry.name)?, &entry.name)?;
+        let meta = scan.parsed_metastream(&entry.name)?;
         if !scan.is_design_stream(entry, ContainerRole::Metastream)
             && !super::sheet_metal_settings::has_supported_settings(&meta)
         {

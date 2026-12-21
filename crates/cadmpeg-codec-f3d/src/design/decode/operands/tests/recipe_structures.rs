@@ -38,6 +38,7 @@ fn face_recipe_nodes_split_at_each_node_marker() {
         &program,
         0,
         FaceRecipeProgramKind::Counted { header_value: 4 },
+        &mut 0,
     )
     .unwrap()
     .unwrap();

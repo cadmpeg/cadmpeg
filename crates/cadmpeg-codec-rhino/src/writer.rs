@@ -650,6 +650,13 @@ fn range_open_edges<'ir>(
         .iter()
         .map(|curve| (&curve.id, curve))
         .collect::<HashMap<_, _>>();
+    let trimmed = ir
+        .geometry
+        .coedges
+        .iter()
+        .filter(|c| c.use_curve.is_some() || !c.pcurves.is_empty())
+        .map(|c| &c.edge)
+        .collect::<std::collections::HashSet<_>>();
     let Some(plan) = open_edge_ranges(
         ctx,
         ir,
@@ -660,11 +667,7 @@ fn range_open_edges<'ir>(
                 .cache_fit_tolerance()
                 .map(FitTolerance::get)
         },
-        |edge| {
-            ir.geometry.coedges.iter().any(|coedge| {
-                coedge.edge == edge.id && (coedge.use_curve.is_some() || !coedge.pcurves.is_empty())
-            })
-        },
+        |edge| trimmed.contains(&edge.id),
     )?
     else {
         return Ok((Cow::Borrowed(source), EdgeRangePlan::default()));
@@ -877,20 +880,19 @@ fn range_losses(
         .flat_map(|piece| &piece.ir.geometry.edges)
         .map(|edge| edge.id.as_str())
         .collect::<BTreeSet<_>>();
-    let is_edge = |id: &str, edge: &str| {
-        id.strip_prefix(edge)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(".on-"))
-    };
-    let edge_written = |edge: &str| {
-        written_edges.iter().any(|id| is_edge(id, edge))
-            || split.iter().any(|split| {
-                is_edge(&split.edge, edge)
-                    && split
-                        .pieces
-                        .iter()
-                        .any(|piece| written_edges.contains(piece.as_str()))
-            })
-    };
+    let mut sources = std::collections::HashSet::new();
+    for id in written_edges.iter().copied().chain(
+        split
+            .iter()
+            .filter(|s| s.pieces.iter().any(|p| written_edges.contains(p.as_str())))
+            .map(|s| s.edge.as_str()),
+    ) {
+        sources.insert(id);
+        for (i, _) in id.match_indices(".on-") {
+            sources.insert(&id[..i]);
+        }
+    }
+    let edge_written = |edge: &str| sources.contains(edge);
     for (vertex, tolerance) in &ranges.widened {
         if written_vertices.contains(vertex.as_str()) {
             losses.push(RhinoLossCode::VertexToleranceWidened.note(format!(
@@ -1789,6 +1791,14 @@ fn prepare_write(
         }
     }
     let mut tolerant_vertices = Vec::new();
+    let points_by_id = ir
+        .geometry
+        .points
+        .iter()
+        .rev()
+        .take(if general.is_empty() { 0 } else { usize::MAX })
+        .map(|p| (&p.id, p))
+        .collect::<std::collections::HashMap<_, _>>();
     for (body, scope) in &general {
         let mut style = materials.object_style(
             &materials::TargetKey::Body(body.id.as_str().to_owned()),
@@ -1797,7 +1807,7 @@ fn prepare_write(
             body.visible,
         );
         style.idef_member = product_plan.is_idef_body(body.id.as_str());
-        let built = point_group(ir, body, scope).and_then(|group| {
+        let built = point_group(&points_by_id, body, scope).and_then(|group| {
             let name = written_name(body.name.as_deref());
             let bbox = product::BBox::from_points(group.points.iter().copied());
             let record = if let [point] = group.points.as_slice() {
@@ -3959,18 +3969,11 @@ struct PointGroup {
 }
 
 fn point_group(
-    ir: &CadIr,
+    by_id: &std::collections::HashMap<&cadmpeg_ir::ids::PointId, &cadmpeg_ir::topology::Point>,
     body: &cadmpeg_ir::topology::Body,
     scope: &GeneralScope<'_>,
 ) -> Result<PointGroup, CodecError> {
-    let geometry = &ir.geometry;
     let mut points = Vec::new();
-    let by_id = geometry
-        .points
-        .iter()
-        .rev()
-        .map(|point| (&point.id, point))
-        .collect::<BTreeMap<_, _>>();
     for vertex in &scope.vertices {
         let point = by_id
             .get(&vertex.point)

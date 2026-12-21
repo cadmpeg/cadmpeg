@@ -90,17 +90,22 @@ pub(super) fn fit(
     if breaks.len() > MAX_PATCHES {
         return None;
     }
+    let nets = if let SolvedCurveGeometry::Nurbs(curve) = source_geometry {
+        if !evaluation
+            .work
+            .charge_by(curve.pole_count().checked_mul(16)?)
+        {
+            return None;
+        }
+        Some(source_bounds::prepare(curve)?)
+    } else {
+        None
+    };
     let mut pending = Vec::new();
     for piece in breaks.windows(2).rev() {
         let range = [piece[0], piece[1]];
-        let bounds = if let SolvedCurveGeometry::Nurbs(curve) = source_geometry {
-            if !evaluation
-                .work
-                .charge_by(curve.pole_count().checked_mul(16)?)
-            {
-                return None;
-            }
-            let [speed, acceleration, jerk] = source_bounds::on_span(curve, range)?;
+        let bounds = if let Some(nets) = &nets {
+            let [speed, acceleration, jerk] = nets.on_span(range)?;
             (speed, acceleration, jerk, 0.0)
         } else {
             analytic_bounds

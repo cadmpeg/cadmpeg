@@ -393,27 +393,21 @@ fn close_over_links<'a>(
     markers_by_id: &HashMap<&'a str, &'a SketchInputEntity>,
     referenced: &mut HashSet<&'a str>,
 ) {
-    loop {
-        let mut linked = Vec::new();
-        for marker in markers_by_id.values() {
-            let marker_referenced = referenced.contains(marker.id());
-            for link in marker.links() {
-                let adjacent = if marker_referenced {
-                    Some(link.entity_ref.as_str())
-                } else if referenced.contains(link.entity_ref.as_str()) {
-                    Some(marker.id())
-                } else {
-                    None
-                };
-                if let Some(id) = adjacent.filter(|id| !referenced.contains(id)) {
-                    linked.push(id);
-                }
+    let mut neighbors = HashMap::<&str, Vec<&str>>::new();
+    for marker in markers_by_id.values() {
+        for link in marker.links() {
+            let target = link.entity_ref.as_str();
+            neighbors.entry(marker.id()).or_default().push(target);
+            neighbors.entry(target).or_default().push(marker.id());
+        }
+    }
+    let mut pending = referenced.iter().copied().collect::<Vec<_>>();
+    while let Some(id) = pending.pop() {
+        for &other in neighbors.get(id).into_iter().flatten() {
+            if referenced.insert(other) {
+                pending.push(other);
             }
         }
-        if linked.is_empty() {
-            break;
-        }
-        referenced.extend(linked);
     }
 }
 

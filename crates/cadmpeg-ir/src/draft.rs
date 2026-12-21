@@ -1210,19 +1210,12 @@ fn stage_committed_identities(
                 }
 
                 let arena_hash = identity_hash(arena.as_str());
-                let mut start = 0;
-                for (existing_format, existing_namespace) in &base.native.0 {
-                    if existing_format != format {
-                        continue;
-                    }
-                    for (existing_arena, existing_records) in existing_namespace.arenas() {
-                        if existing_arena == arena {
-                            start = existing_records.len();
-                            break;
-                        }
-                    }
-                    break;
-                }
+                let start = base
+                    .native
+                    .0
+                    .get(format)
+                    .and_then(|namespace| namespace.arenas().get(arena))
+                    .map_or(0, Vec::len);
                 for (offset, record) in records.iter().enumerate() {
                     let record_position = start + offset;
                     staged.push((

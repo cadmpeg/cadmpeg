@@ -541,15 +541,21 @@ fn encode_type_186_uses_ordered_region_shell_roles() {
     assert_eq!(exterior, &source_void);
     assert_eq!(voids, std::slice::from_ref(&source_outer));
 
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let index = crate::writer::records::TopologyIndex::new(&ir);
+    let ignored = crate::writer::ignored_carrier_geometry(&ctx, &index).unwrap();
+    let topology = crate::writer::validate_brep_topology(
+        &ctx,
+        &index,
+        &ignored,
+        crate::IgesVersion::V5_3,
+        &mut Vec::new(),
+    )
+    .unwrap();
     let entities = crate::writer::brep_entities(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        crate::writer::validate_brep_topology(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &crate::writer::records::TopologyIndex::new(&ir),
-            crate::IgesVersion::V5_3,
-            &mut Vec::new(),
-        )
-        .unwrap(),
+        &ctx,
+        topology,
+        &ignored,
         &mut std::collections::BTreeMap::new(),
         &mut Vec::new(),
     )

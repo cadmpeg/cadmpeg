@@ -1823,7 +1823,7 @@ const SHAPE_ASPECT_SUBTYPE_NAMES: &[&str] = &[
 fn is_shape_aspect_name(name: &str) -> bool {
     name == "SHAPE_ASPECT"
         || name.ends_with("_SHAPE_ASPECT")
-        || SHAPE_ASPECT_SUBTYPE_NAMES.contains(&name)
+        || SHAPE_ASPECT_SUBTYPE_NAMES.binary_search(&name).is_ok()
 }
 
 fn shape_aspect_parameter(record: &RawRecord, index: usize) -> Option<&Value> {

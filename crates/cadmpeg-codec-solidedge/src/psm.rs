@@ -248,6 +248,12 @@ impl TypeTable {
         self.finite_relations
     }
 
+    pub(crate) fn has_class(&self, name: &str) -> bool {
+        (0..self.links.len().max(self.names.len()))
+            .map_while(|i| u16::try_from(i).ok())
+            .any(|form| self.class_name(form, 0) == Some(name))
+    }
+
     /// The class name of an object of form `form` whose space-map item has
     /// flags `flags` (§3.3).
     pub(crate) fn class_name(&self, form: u16, flags: u16) -> Option<&str> {

@@ -125,23 +125,6 @@ pub(crate) fn refusal<'a>(
     }
 }
 
-/// The reason that `source` stays native, read from the properties of `inventory`.
-fn inventory_refusal(inventory: &FeatureInventory, source: &PmDcFeature) -> NativeReason {
-    let token = source.identity.segment_token.as_str();
-    let properties = inventory
-        .properties
-        .iter()
-        .filter(|property| property.identity.segment_token.as_str() == token)
-        .map(|property| (property.identity.record_ordinal, property))
-        .collect::<std::collections::HashMap<_, _>>();
-    let types = inventory.record_types.get(&source.identity.segment_token);
-    refusal(
-        source,
-        |reference| properties.get(&reference.record_ordinal()?).copied(),
-        |ordinal| types?.get(&ordinal)?.as_deref(),
-    )
-}
-
 /// One loss for each `DeleteFace` record that the projected history retains
 /// as a native feature. A record that no model feature places has no loss.
 pub(crate) fn native_losses(
@@ -163,6 +146,17 @@ pub(crate) fn native_losses(
             ))
         })
         .collect::<HashSet<_>>();
+    if owners.is_empty() || placed.is_empty() {
+        return Vec::new();
+    }
+    let properties = inventory
+        .properties
+        .iter()
+        .map(|property| {
+            let id = &property.identity;
+            ((id.segment_token.as_str(), id.record_ordinal), property)
+        })
+        .collect::<std::collections::HashMap<_, _>>();
     inventory
         .features
         .iter()
@@ -173,7 +167,20 @@ pub(crate) fn native_losses(
             ))
         })
         .filter(|source| placed.contains(source.id().as_str()))
-        .map(|source| inventory_refusal(inventory, source).note())
+        .map(|source| {
+            let token = source.identity.segment_token.as_str();
+            let types = inventory.record_types.get(&source.identity.segment_token);
+            refusal(
+                source,
+                |reference| {
+                    properties
+                        .get(&(token, reference.record_ordinal()?))
+                        .copied()
+                },
+                |ordinal| types?.get(&ordinal)?.as_deref(),
+            )
+            .note()
+        })
         .collect()
 }
 

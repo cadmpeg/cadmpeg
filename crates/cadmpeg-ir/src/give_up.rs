@@ -28,7 +28,7 @@ use crate::design::edit::listed::ListedBodies;
 use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
-use crate::document::{ArenaHome, ArenaName, CadIr};
+use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
 use crate::products::RepresentationContent;
@@ -562,28 +562,34 @@ impl References {
     /// is kept, and so is each candidate that a kept one names.
     fn unnamed(&self, candidates: Vec<Seed>, dropped: &[Seed]) -> Vec<Seed> {
         let dropped: BTreeSet<&str> = dropped.iter().map(|seed| seed.id.as_str()).collect();
-        let mut left: BTreeSet<String> = candidates.iter().map(|seed| seed.id.clone()).collect();
-        loop {
-            let named: Vec<String> = left
-                .iter()
-                .filter(|id| {
-                    self.named_by(id).iter().any(|slot| {
-                        let holder = self.holders[*slot].1.as_str();
-                        !dropped.contains(holder) && !left.contains(holder)
-                    })
-                })
-                .cloned()
-                .collect();
-            if named.is_empty() {
-                break;
+        let left: BTreeSet<String> = candidates.iter().map(|seed| seed.id.clone()).collect();
+        let mut dependents = BTreeMap::<&str, Vec<&str>>::new();
+        let mut named = Vec::new();
+        for id in &left {
+            for &slot in self.named_by(id) {
+                let holder = self.holders[slot].1.as_str();
+                if dropped.contains(holder) {
+                    continue;
+                }
+                if left.contains(holder) {
+                    dependents.entry(holder).or_default().push(id);
+                } else {
+                    named.push(id.as_str());
+                    break;
+                }
             }
-            for id in named {
-                left.remove(&id);
+        }
+        let mut reachable = BTreeSet::new();
+        while let Some(id) = named.pop() {
+            if reachable.insert(id) {
+                if let Some(next) = dependents.remove(id) {
+                    named.extend(next);
+                }
             }
         }
         candidates
             .into_iter()
-            .filter(|seed| left.contains(&seed.id))
+            .filter(|seed| !reachable.contains(seed.id.as_str()))
             .collect()
     }
 
@@ -1877,6 +1883,33 @@ struct Withdrawn {
     owners: Vec<BodyId>,
 }
 
+/// Resolve replacements by reference and clone only the final records for
+/// the reach walk. As in upsert, only the last duplicate base slot changes.
+fn withdrawal_arena<'a, T: ArenaRecord + Clone>(
+    base: &'a [T],
+    updates: impl Iterator<Item = &'a T>,
+) -> Vec<T> {
+    let mut updates = updates.peekable();
+    if updates.peek().is_none() {
+        return base.to_vec();
+    }
+    let mut slots: Vec<_> = base.iter().collect();
+    let mut at: BTreeMap<_, _> = base
+        .iter()
+        .enumerate()
+        .map(|(i, record)| (record.record_identity(), i))
+        .collect();
+    for record in updates {
+        let index = *at.entry(record.record_identity()).or_insert(slots.len());
+        if index == slots.len() {
+            slots.push(record);
+        } else {
+            slots[index] = record;
+        }
+    }
+    slots.into_iter().cloned().collect()
+}
+
 /// The plan of what `delta`, of the stored state `holder`, withdraws. A
 /// body whose owner entry names an id of `gone` is withdrawn with the
 /// records it reaches that no other body reaches (§5.6), in the document
@@ -1889,7 +1922,7 @@ fn withdrawn(
     delta: &StateDelta,
     gone: &BTreeSet<String>,
 ) -> Result<Withdrawn, CodecError> {
-    use crate::design::edit::states::{ids, reached, record_refs, select, upsert};
+    use crate::design::edit::states::{ids, reached, record_refs, select};
 
     let named = |owner: Option<&ProductDefinitionId>| {
         owner.is_some_and(|owner| gone.contains(owner.as_str()))
@@ -1914,12 +1947,38 @@ fn withdrawn(
         .filter(|(state, _)| *state != holder)
         .map(|(_, delta)| delta)
         .collect();
-    let mut every = ir.geometry.clone();
+    let mut outside = ids(&ir.geometry);
     for other in &others {
-        upsert(&mut every, other.records.clone());
+        outside.extend(ids(&other.records));
     }
-    let outside = ids(&every);
-    upsert(&mut every, delta.records.clone());
+    macro_rules! overlay {
+        ($($field:ident),*) => {
+            Topology {
+                $($field: withdrawal_arena(
+                    &ir.geometry.$field,
+                    others.iter().copied().chain(std::iter::once(delta))
+                        .flat_map(|state| &state.records.$field),
+                ),)*
+            }
+        };
+    }
+    let every = overlay!(
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        subds,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves
+    );
     let (leaving, staying): (Vec<BodyId>, Vec<BodyId>) = every
         .bodies
         .iter()

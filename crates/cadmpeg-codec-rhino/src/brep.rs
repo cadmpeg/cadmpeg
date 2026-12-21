@@ -629,6 +629,22 @@ impl ValidatedRawBrep {
                 tolerance,
             });
         }
+        let mut listed_trims = vec![false; raw.trims.len()];
+        for (i, parent) in raw.loops.iter().enumerate() {
+            for &child in &parent.trims {
+                if let Some(t) = position(Some(child)).filter(|&t| t < raw.trims.len()) {
+                    listed_trims[t] |= position(Some(raw.trims[t].loop_index)) == Some(i);
+                }
+            }
+        }
+        let mut listed_loops = vec![false; raw.loops.len()];
+        for (i, parent) in raw.faces.iter().enumerate() {
+            for &child in &parent.loops {
+                if let Some(l) = position(Some(child)).filter(|&l| l < raw.loops.len()) {
+                    listed_loops[l] |= position(Some(raw.loops[l].face)) == Some(i);
+                }
+            }
+        }
         for (trim_index, trim) in raw.trims.iter().enumerate() {
             let curve = if trim.trim_type == RawTrimKind::PointOnSurface {
                 if trim.curve.is_some() {
@@ -652,11 +668,7 @@ impl ValidatedRawBrep {
             };
             let vertices = slot_pair(trim.vertices, raw.vertices.len(), "trim vertex")?;
             let loop_index = slot(trim.loop_index, raw.loops.len(), "trim loop")?;
-            if !raw.loops[loop_index]
-                .trims
-                .iter()
-                .any(|value| position(Some(*value)) == Some(trim_index))
-            {
+            if !listed_trims[trim_index] {
                 return Err(error(
                     trim.source_range.start,
                     "trim/loop reciprocity mismatch",
@@ -714,11 +726,7 @@ impl ValidatedRawBrep {
             let trims = slots(&loop_record.trims, raw.trims.len(), "loop trim")?;
             unique(&loop_record.trims, "loop trim")?;
             let face = slot(loop_record.face, raw.faces.len(), "loop face")?;
-            if !raw.faces[face]
-                .loops
-                .iter()
-                .any(|value| position(Some(*value)) == Some(index))
-            {
+            if !listed_loops[index] {
                 return Err(error(
                     loop_record.source_range.start,
                     "loop/face reciprocity mismatch",
@@ -824,15 +832,11 @@ fn body_kind(
     resolved: &ResolvedBrep,
     writer_version: Option<i64>,
 ) -> (BrepBodyKind, Option<cadmpeg_ir::report::loss::LossNote>) {
-    let closed = !raw.faces.is_empty()
-        && (0..resolved.edges.len()).all(|edge| {
-            resolved
-                .trims
-                .iter()
-                .filter(|trim| trim.edge == Some(edge))
-                .count()
-                == 2
-        });
+    let mut counts = vec![0usize; resolved.edges.len()];
+    for edge in resolved.trims.iter().filter_map(|t| t.edge) {
+        counts[edge] += 1;
+    }
+    let closed = !raw.faces.is_empty() && counts.into_iter().all(|n| n == 2);
     let kind = serialized_body_kind(raw.is_solid, writer_version, closed);
     let loss = if body_kind_rests_on_missing_stamp(raw.is_solid, writer_version, closed) {
         let code = crate::loss::RhinoLossCode::TopologyBodyKindGaugeSubstituted;
@@ -1446,6 +1450,12 @@ fn parse_legacy_major2(
         endpoint_vertices.push(index);
     }
     let mut edges = Vec::new();
+    let mut vertex_index = std::collections::HashMap::new();
+    for (i, v) in vertices.iter().enumerate() {
+        vertex_index
+            .entry(vertex_key(v.vertex.point.get()))
+            .or_insert(i);
+    }
     for (edge_index, curve) in c3_meta.iter().enumerate() {
         let endpoints = if let Some(trim_index) = edge_trim_indexes[edge_index].first() {
             let trim = &trims[*trim_index];
@@ -1454,8 +1464,18 @@ fn parse_legacy_major2(
                 endpoint_vertices[legacy_trim_endpoint_for_edge(trim, *trim_index, 1)],
             ]
         } else {
-            let start = legacy_vertex(&mut vertices, curve.endpoints[0], curve.range.start)?;
-            let end = legacy_vertex(&mut vertices, curve.endpoints[1], curve.range.start)?;
+            let start = legacy_vertex(
+                &mut vertices,
+                &mut vertex_index,
+                curve.endpoints[0],
+                curve.range.start,
+            )?;
+            let end = legacy_vertex(
+                &mut vertices,
+                &mut vertex_index,
+                curve.endpoints[1],
+                curve.range.start,
+            )?;
             [start, end]
         };
         for (vertex, point) in endpoints
@@ -1524,15 +1544,17 @@ fn parse_legacy_major2(
         }
     }
     for edge in &edges {
+        let mut loop_counts = std::collections::HashMap::new();
+        if edge.trims.len() > 1 {
+            for &t in &edge.trims {
+                let i = slot(t, trims.len(), "legacy Brep edge trim")?;
+                *loop_counts.entry(trims[i].loop_index).or_insert(0usize) += 1;
+            }
+        }
         for trim_index in &edge.trims {
             let trim_index = slot(*trim_index, trims.len(), "legacy Brep edge trim")?;
             let loop_index = trims[trim_index].loop_index;
-            let same_loop = edge
-                .trims
-                .iter()
-                .filter_map(|other| position(Some(*other)))
-                .filter(|other| trims[*other].loop_index == loop_index)
-                .count();
+            let same_loop = loop_counts.get(&loop_index).copied().unwrap_or_default();
             trims[trim_index].trim_type = if edge.trims.len() == 1 {
                 RawTrimKind::Boundary
             } else if same_loop > 1 {
@@ -1753,6 +1775,10 @@ fn legacy_union(parent: &mut [usize], left: usize, right: usize) {
 /// The index of the legacy Brep vertex at `point`, adding it when the archive
 /// states no vertex there yet.
 ///
+fn vertex_key(point: [f64; 3]) -> [u64; 3] {
+    point.map(|x| if x == 0.0 { 0 } else { x.to_bits() })
+}
+
 /// The vertex index lane of a legacy Brep archive is an `i32`, so the rule
 /// [`cadmpeg_core::decode::id_from_index`] states applies at that width: a
 /// position the lane cannot state is a refusal, and the refusal names the
@@ -1761,15 +1787,16 @@ fn legacy_union(parent: &mut [usize], left: usize, right: usize) {
 /// because the vertex list alone does not carry it.
 fn legacy_vertex(
     vertices: &mut Vec<LegacyVertex>,
+    by_point: &mut std::collections::HashMap<[u64; 3], usize>,
     point: [f64; 3],
     position: usize,
 ) -> Result<usize, GeometryError> {
-    if let Some((index, _)) = vertices
-        .iter()
-        .enumerate()
-        .find(|(_, value)| value.vertex.point.get() == point)
-    {
-        return Ok(index);
+    if !point.iter().any(|x| x.is_nan()) {
+        let key = vertex_key(point);
+        if let Some(&index) = by_point.get(&key) {
+            return Ok(index);
+        }
+        by_point.insert(key, vertices.len());
     }
     let index = vertices.len();
     let stored_index =
@@ -2813,6 +2840,12 @@ fn positions_drifted<T>(values: &[T], index: impl Fn(&T) -> i32) -> bool {
 }
 
 fn validate_edge_incidences(raw: &RawBrep, resolved: &ResolvedBrep) -> Result<(), GeometryError> {
+    let mut incidences = std::collections::HashMap::new();
+    for (i, v) in resolved.vertices.iter().enumerate() {
+        for &e in &v.edges {
+            *incidences.entry((i, e)).or_insert(0usize) += 1;
+        }
+    }
     for (edge_index, edge) in resolved.edges.iter().enumerate() {
         for trim_index in &edge.trims {
             let trim = &resolved.trims[*trim_index];
@@ -2833,11 +2866,10 @@ fn validate_edge_incidences(raw: &RawBrep, resolved: &ResolvedBrep) -> Result<()
             } else {
                 1
             };
-            let count = resolved.vertices[*vertex]
-                .edges
-                .iter()
-                .filter(|value| **value == edge_index)
-                .count();
+            let count = incidences
+                .get(&(*vertex, edge_index))
+                .copied()
+                .unwrap_or_default();
             if count != expected {
                 return Err(GeometryError::malformed(
                     raw.edges[edge_index].source_range.start,
@@ -3013,7 +3045,13 @@ mod tests {
     fn numerical_followup_legacy_vertex_mean_stays_finite() {
         for endpoints in [[1e308, 1e308], [-1e308, 1e308]] {
             let mut vertices = Vec::new();
-            super::legacy_vertex(&mut vertices, [endpoints[0], 0., 0.], 0).unwrap();
+            super::legacy_vertex(
+                &mut vertices,
+                &mut std::collections::HashMap::new(),
+                [endpoints[0], 0., 0.],
+                0,
+            )
+            .unwrap();
             for x in endpoints {
                 vertices[0].add_point([x, 0., 0.]);
             }

@@ -88,24 +88,15 @@ pub(super) fn strip(
         *source = cadmpeg_core::json!({"identity": {"kind": "unclassified", "format": codec}, "attributes": {}});
     }
     let empty = BTreeSet::new();
-    for row in rows(&value)
-        .into_iter()
-        .filter(|row| row.arena.starts_with("/native/"))
-    {
-        let original = record(&value, &row)["id"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let fields = native_enum_fields.get(&original).unwrap_or(&empty);
-        if let Some(records) = value.pointer_mut(&row.arena).and_then(Value::as_array_mut) {
-            sanitize_native(
-                &mut records[row.index],
-                "",
-                "",
-                false,
-                fields,
-                &mut replacements,
-            );
+    if let Some(native) = value.get_mut("native").and_then(Value::as_object_mut) {
+        for namespace in native.values_mut().filter_map(Value::as_object_mut) {
+            for records in namespace.values_mut().filter_map(Value::as_array_mut) {
+                for record in records {
+                    let original = record["id"].as_str().unwrap_or_default();
+                    let fields = native_enum_fields.get(original).unwrap_or(&empty);
+                    sanitize_native(record, "", "", false, fields, &mut replacements);
+                }
+            }
         }
     }
     let native = value

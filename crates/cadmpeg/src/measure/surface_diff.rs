@@ -264,13 +264,39 @@ fn directed(a: &Mesh, b: &Mesh) -> f64 {
         })
         .collect();
     boxes.sort_unstable_by(|(a, _), (b, _)| a[0].0.total_cmp(&b[0].0));
+    let mut max_x = f64::NEG_INFINITY;
+    let prefix: Vec<_> = boxes
+        .iter()
+        .map(|(bounds, _)| {
+            max_x = max_x.max(bounds[0].1);
+            max_x
+        })
+        .collect();
     let mut farthest = 0.0_f64;
     for &point in &a.points {
         let mut nearest = f64::INFINITY;
-        for &(bounds, &triangle) in &boxes {
-            if bounds[0].0 - point.x >= nearest {
+        let mut left = boxes.partition_point(|(bounds, _)| bounds[0].0 < point.x);
+        let mut right = left;
+        loop {
+            let west = if left > 0 {
+                point.x - prefix[left - 1]
+            } else {
+                f64::INFINITY
+            };
+            let east = boxes
+                .get(right)
+                .map_or(f64::INFINITY, |(bounds, _)| bounds[0].0 - point.x);
+            if west.min(east) >= nearest {
                 break;
             }
+            let index = if west < east {
+                left -= 1;
+                left
+            } else {
+                right += 1;
+                right - 1
+            };
+            let (bounds, &triangle) = boxes[index];
             let delta = |i: usize, x: f64| (bounds[i].0 - x).max(0.0).max(x - bounds[i].1);
             let dx = delta(0, point.x);
             if dx < nearest && dx.hypot(delta(1, point.y)).hypot(delta(2, point.z)) < nearest {

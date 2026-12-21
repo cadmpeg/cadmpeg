@@ -569,23 +569,19 @@ pub(crate) fn edge_curve_sense(record: &Record) -> Option<(i64, Sense)> {
 /// Whether the decoder reversed the cache of curve record `curve` an odd
 /// number of times: once for its record sense, and once more when every edge
 /// that uses it runs against it.
-pub(crate) fn carrier_cache_reversed(records: &[Record], curve: &Record) -> bool {
-    let Ok(index) = i64::try_from(curve.index) else {
-        return record_reversed(curve);
-    };
-    let (mut forward, mut reversed) = (false, false);
-    for (_, sense) in records
-        .iter()
-        .map(AsRef::as_ref)
-        .filter_map(edge_curve_sense)
-        .filter(|(edge_curve, _)| *edge_curve == index)
-    {
-        match sense {
-            Sense::Forward => forward = true,
-            Sense::Reversed => reversed = true,
-        }
+pub(crate) fn curve_senses(records: &[Record]) -> super::FastMap<i64, u8> {
+    let mut senses = super::FastMap::default();
+    for (index, sense) in records.iter().filter_map(edge_curve_sense) {
+        *senses.entry(index).or_insert(0u8) |= match sense {
+            Sense::Forward => 1,
+            Sense::Reversed => 2,
+        };
     }
-    record_reversed(curve) != (reversed && !forward)
+    senses
+}
+pub(crate) fn carrier_cache_reversed(senses: &super::FastMap<i64, u8>, curve: &Record) -> bool {
+    record_reversed(curve)
+        != (i64::try_from(curve.index).ok().and_then(|i| senses.get(&i)) == Some(&2))
 }
 
 pub(super) fn sense_at(rec: &Record, i: usize) -> Sense {

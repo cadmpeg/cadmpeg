@@ -176,13 +176,13 @@ fn role_number(text: &[u8]) -> Option<u32> {
     number.parse().ok()
 }
 
-/// The value nodes in the `fields` lists of the attributes of the role
-/// definition that `body` owns, in stored order.
-fn role_values<'a>(nodes: &Nodes<'a>, body: u32) -> Vec<Node<'a>> {
-    nodes
+/// Role fields grouped by owner, preserving stored order.
+fn role_values<'a>(nodes: &Nodes<'a>) -> BTreeMap<u32, Vec<Node<'a>>> {
+    let mut roles = BTreeMap::<u32, Vec<Node<'a>>>::new();
+    for attribute in nodes
         .values()
         .copied()
-        .filter(|node| node.kind() == kind::ATTRIBUTE && ptr(*node, "owner") == Some(body))
+        .filter(|node| node.kind() == kind::ATTRIBUTE)
         .filter(|attribute| {
             let definition = ptr(*attribute, "definition").and_then(|index| nodes.get(&index));
             let key = definition
@@ -193,21 +193,32 @@ fn role_values<'a>(nodes: &Nodes<'a>, body: u32) -> Vec<Node<'a>> {
                     && key.kind() == kind::ATT_DEF_ID
                     && key.chars("string").as_deref() == Some(ROLE_DEFINITION))
         })
-        .flat_map(|attribute| attribute.pointer_list("fields").unwrap_or_default())
-        .filter(|index| *index > 1)
-        .filter_map(|index| nodes.get(&index).copied())
-        .collect()
+    {
+        let Some(owner) = ptr(attribute, "owner") else {
+            continue;
+        };
+        roles.entry(owner).or_default().extend(
+            attribute
+                .pointer_list("fields")
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|index| *index > 1)
+                .filter_map(|index| nodes.get(&index).copied()),
+        );
+    }
+    roles
 }
 
 /// Body role identifiers mapped to their partition-scoped IR identities.
 pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u32, BodyId> {
     let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    let roles = role_values(&nodes);
     nodes
         .values()
         .filter(|node| node.kind() == kind::BODY)
         .filter_map(|node| {
             Some((
-                body_identifier(&nodes, node.index())?,
+                body_identifier(&roles, node.index())?,
                 body_id(stream, node.index()),
             ))
         })
@@ -215,18 +226,20 @@ pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u
 }
 
 /// The role number that an attribute of the role definition on `body` states.
-fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
-    role_values(nodes, body)
-        .into_iter()
+fn body_role(roles: &BTreeMap<u32, Vec<Node<'_>>>, body: u32) -> Option<u32> {
+    roles
+        .get(&body)?
+        .iter()
         .filter(|values| values.kind() == kind::CHAR_VALUES)
         .find_map(|values| role_number(&values.chars("values")?))
 }
 
 /// The body identifier: the first value of the `REAL_VALUES` node of the role
 /// attribute on `body` (`docs/formats/solidedge.md` §12.1).
-fn body_identifier(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
-    role_values(nodes, body)
-        .into_iter()
+fn body_identifier(roles: &BTreeMap<u32, Vec<Node<'_>>>, body: u32) -> Option<u32> {
+    roles
+        .get(&body)?
+        .iter()
         .filter(|values| values.kind() == kind::REAL_VALUES)
         .find_map(|values| {
             let first = *values.reals("values")?.first()?;
@@ -626,6 +639,7 @@ pub(crate) fn project(
     let mut ir = CadIr::empty();
     let mut selected_shells = BTreeMap::new();
     let mut stored_resolutions = BTreeMap::new();
+    let roles = role_values(&nodes);
     for body in nodes
         .values()
         .copied()
@@ -656,7 +670,7 @@ pub(crate) fn project(
         }
         // CADIR states no construction role for a body. The role stays in the
         // loss so that a consumer does not read the body as design geometry.
-        let role = body_role(&nodes, body.index());
+        let role = body_role(&roles, body.index());
         if let Some(number) =
             role.filter(|number| *number != ROLE_DESIGN && *number != ROLE_CONSTRUCTION)
         {
@@ -672,7 +686,7 @@ pub(crate) fn project(
             )));
         }
         let entry =
-            body_identifier(&nodes, body.index()).and_then(|identifier| displays.get(&identifier));
+            body_identifier(&roles, body.index()).and_then(|identifier| displays.get(&identifier));
         let name = entry
             .and_then(|entry| entry.name.clone())
             .filter(|name| !name.is_empty());
