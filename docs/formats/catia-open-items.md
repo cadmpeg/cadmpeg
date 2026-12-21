@@ -272,9 +272,9 @@ terminal meaning remain unresolved. Exact framing does not supply those roles.
 
 **Question.** Which signed unit direction do controls `48` and `88` imply, and what are the fields of the separate control-`80` descriptor grammar?
 
-**Known.** `catia.md` §6.4 defines the finite scalar counts, constant-axis tuples, zero elision, explicit unit direction, and owner-chart midpoint and half-span relations. The implicit controls identify the varying axis. A control-`80` descriptor can precede class `25` and carries a different four-scalar lane.
+**Known.** `catia.md` §6.4 defines the finite scalar counts, constant-axis tuples, zero elision, explicit unit direction, and owner-chart midpoint and half-span relations. The implicit controls identify the varying axis. A control-`80` descriptor can precede class `25` and carries a different four-scalar lane. An unbounded bitmask plane of §6.4 stores header `08 <mask> <frame>`. Both signed implicit-axis intervals can lie on that infinite chart.
 
-**Need.** Bind implicit-axis parameters to directed endpoints or derivatives to determine the sign. Bind the control-`80` descriptor to its following definition before assigning the four scalar roles.
+**Need.** Bind implicit-axis parameters to directed endpoints or derivatives to determine the sign. Bind the control-`80` descriptor to its following definition before assigning the four scalar roles. Save a sheet whose rings use implicit-axis lines on an unbounded plane. Compare the signed line direction with the stored face vertices.
 
 ### SN-06. Reversed class-`0x23` parameter slots
 
@@ -392,7 +392,7 @@ Treating consecutive operand values as one parameter representation can join two
 
 **Need.** Resolve result selection when the visible-body list does not map to one allocation window, and in other container forms. Verify chart parity for additional carrier forms. Establish a selector oracle for control `8`.
 
-**Conflict.** A source-local roster and the current shell can have different cardinalities, for example 53 members and 700 faces. Descending numeric reference order agrees with independent face-orientation sequences, but numeric order alone does not supply an allocation-to-standard identity relation.
+**Conflict.** A source-local roster and the current shell can have different cardinalities, for example 53 members and 700 faces. Descending numeric reference order agrees with independent face-orientation sequences, but numeric order alone does not supply an allocation-to-standard identity relation. A counted class-`61` roster can store `80+n`, `n` allocation references, packed control bytes, and terminal `03` with no zero byte between the last reference and the packed word. `catia.md` §6.4 "**Counted `b2/b3/b4 03 61` roster:**" admits that optional zero. The sheet-roster sentence in the same section stores `00` before the packed bytes. Member references of the no-zero form resolve to flag-`03` class-`5f` faces on some rosters and leave other rosters unresolved.
 
 ### SN-25. Local boundary-domain location and final identity
 
@@ -448,6 +448,14 @@ Treating consecutive operand values as one parameter representation can join two
 The two groups match a tessellation chord tolerance that differs between documents. The trim mesh stores handles without coordinates, so a mesh-vertex box has no direct check.
 
 **Need.** A stored or derived per-file tolerance replaces the smaller-excess rule with a containment test, and removes the loss that rule records.
+
+### SN-49. Owned-patch extrusion directrix range forms
+
+**Question.** Which range lead and pcurve support does a class-`24`/`25` owned-patch extrusion directrix store?
+
+**Known.** `catia.md` §6.5 "**`b2 03 24/25`**" admits the 16-byte lo/hi range, the `0x84` lo/hi range, and the `0x85` hi range. A class-`24` wrapper can store range lead `0x86` and one binary64 upper bound. A class-`20` jet on an owned-patch extrusion chain can name a class-`2e` alias of an `a8 03 34` tensor. A class-`21` pcurve on such a chain can store compact kind `ad`. §6.4 lists class-`21` prefixes `1a`, `1e`, `16`, `3a`, `3e`, and `7e`.
+
+**Need.** Save a sheet whose extrusion directrix uses the `0x84`, `0x85`, or `0x86` range. Compare the lifted extrusion chart with the stored face vertices.
 
 ## 4. Object stream
 
@@ -511,6 +519,14 @@ different, independently constrained orientation route.
 **Known.** `catia.md` §7.3 "An object graph is preceded by" defines the entity-table run, its `DE` separator, and the unique strictly increasing identity path. Inside an inline body, only `32` five-byte atoms and `FE F6` fixed frames hide `EA` bytes from the path. A complete record run can precede `DE`, a `7C08` graph with the same record count, a `7C0B` value block, and its `7C02` catalog in the declared `CATPrtCont` content stream, while its final inline record has two `EA` candidates above the previous identity: the identity at body offset 7 and an `EA` that is the eighth byte of a nine-byte `E6` field. The path is then not unique, so the graph is not detected and the part has no modeling scope. When every inline `E6` begins a nine-byte field, other complete graph runs lose identities, because some inline bodies have an `E6` byte that is not a binary64 tag before their identity.
 
 **Need.** We must know the inline-body production that starts a binary64 field. Without it, the identity path stays ambiguous and the graph remains outside the modeling scope.
+
+### OS-17. Object-stream loop closure and remaining surface classes
+
+**Question.** Which stored sense assignment closes a `b5 03 62` loop whose stored endpoint order and stored occurrence senses leave the directed chain open? Which chart does a class-`0x3d` surface record store? Which charts do `b5 03 2c` controls `05 0d` and `05 09` select?
+
+**Known.** `catia.md` §6.7 "`b5 03 62`" requires the complete sense-oriented edge sequence to close cyclically. The first control of each occurrence triple is the edge-occurrence sense. A loop can be undirected-closed under the stored start and end vertex references and still leave that directed chain open under the stored senses. An edge shared by a closed loop and an open loop keeps one stored endpoint order. A class-`0x3d` payload can start with lead `81`, one allocation reference to class `0x28` or `0x2d`, four finite bounds, controls `05 05 05 05`, and twelve finite binary64 values. The twelve values form a frame. The referenced cylinder bounds can equal the stored bound quadruple. The stored origin and frame can differ from the source cylinder. A `b5 03 2c` payload can store controls `05 0d` or `05 09`. §6.7 lists controls `05 05`, `05 11`, `05 15`, `05 19`, `01 09`, `01 15`, and `control1` `29`. A `b5 03 2d` record can store an angular half-turn equal to half the stored angular span. §6.7 requires `angular_half_turn` equal to `π` times the stored angular scale. An owned-patch class-`2d` revolution can name a class-`24` wrapper whose curve is class `0x1b`. §6.7 names the `0e` line and the `0f` arc as revolution profiles.
+
+**Need.** Save a solid whose object-stream loops close under one stored sense assignment, and a solid whose faces name class `0x3d` or extrusion controls `05 0d`. Compare the stored senses, vertex references, and lifted endpoints with the stored `05 08 01` vertices of the same file.
 
 ## 6. E5 `0D 03`
 
@@ -702,7 +718,7 @@ stored endpoint relation.
 
 **Question.** Which records state the triangle vertices and indices of a see-body compact face mesh and of a surfacic-rep face mesh?
 
-**Known.** A standard face run states its display triangles in the trim chain of §5.3. Coordinates come from the indexed visualization-point table of §5.4.2.
+**Known.** A standard face run states its display triangles in the trim chain of §5.3. Coordinates come from the indexed visualization-point table of §5.4.2. An inner-body-without-directory store catalogues `SceneGraph`, `CATSeeBodyCont`, and `CATCGRCont`. A float-packed inner-no-FBB store catalogues `MainDataStream`, `SurfacicReps`, `SceneGraph`, `CATSeeBodyCont`, and `CATCGRCont`. FBB face runs of §5.1 belong to the standard nested spine.
 
 **Need.** Save a part whose faces exist only as a see-body compact mesh and a part whose faces exist only as a surfacic-rep mesh. Compare the node that precedes the coordinates, the coordinate block, and the following face records with the displayed triangles.
 
