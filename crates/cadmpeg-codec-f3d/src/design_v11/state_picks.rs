@@ -1858,6 +1858,8 @@ struct ScopeStates<'a> {
     entering: FastMap<FeatureId, PosKey>,
     /// Rollback position of each ordered container in this scope.
     rollbacks: FastMap<ContainerId, PosKey>,
+    /// Ordering of features across the scope's containers.
+    order: super::read::FeatureOrder,
     /// Configurations of this scope (`vec![None]` if unconfigured).
     configurations: Vec<Option<ConfigurationId>>,
     active_configuration: Option<ConfigurationId>,
@@ -1875,6 +1877,7 @@ struct ScopeMeta {
     owned_features: FastSet<FeatureId>,
     entering: FastMap<FeatureId, PosKey>,
     rollbacks: FastMap<ContainerId, PosKey>,
+    order: super::read::FeatureOrder,
     configurations: Vec<Option<ConfigurationId>>,
     active_configuration: Option<ConfigurationId>,
     stateless: FastMap<(FeatureId, usize), bool>,
@@ -1975,6 +1978,7 @@ impl ScopeMeta {
             owned_features,
             entering,
             rollbacks,
+            order: super::read::FeatureOrder::new(&ir.design.containers),
             configurations: scope_configs,
             active_configuration,
             stateless,
@@ -2142,6 +2146,7 @@ impl<'a> ScopeStates<'a> {
             owned_features: meta.owned_features,
             entering: meta.entering,
             rollbacks: meta.rollbacks,
+            order: meta.order,
             configurations: meta.configurations,
             active_configuration: meta.active_configuration,
             stateless: meta.stateless,
@@ -2153,6 +2158,10 @@ impl<'a> ScopeStates<'a> {
 
     fn owns_feature(&self, feature: &FeatureId) -> bool {
         self.owned_features.contains(feature)
+    }
+
+    fn precedes(&self, target: &FeatureId, holder: &FeatureId) -> bool {
+        self.order.precedes(target, holder)
     }
 
     fn rollback_position(&self, mut pos: PosKey) -> PosKey {
@@ -3303,12 +3312,16 @@ impl FeatureWalker<'_, '_> {
         Some((resolved, exactness))
     }
 
-    /// The body of `tail` in the state that holds it.
+    /// The body of `tail` in the state that holds it. When `stored` is
+    /// non-empty and the tail binds through a creating feature's post-state,
+    /// the same body entity must also be uniquely held at `tail.slot` in every
+    /// stored state of the selection's anchor.
     fn resolve_tail(
         &self,
         stored: &[&LiveState],
         tail: &TailSlot,
     ) -> Option<(Vec<EntityRef>, Exactness)> {
+        let source = crate::history::face_resolution::historical_brep_source(&tail.history);
         let after = tail.after.as_ref().map(|feature| {
             self.states.anchored_states(
                 self.feature,
@@ -3318,10 +3331,20 @@ impl FeatureWalker<'_, '_> {
         let body = self.states.match_slot(
             after.as_deref().unwrap_or(stored),
             self.prefix,
-            crate::history::face_resolution::historical_brep_source(&tail.history),
+            source,
             EntityKind::Body,
             tail.slot,
         )?;
+        if !stored.is_empty()
+            && after.is_some()
+            && self
+                .states
+                .match_slot(stored, self.prefix, source, EntityKind::Body, tail.slot)
+                .as_ref()
+                != Some(&body)
+        {
+            return None;
+        }
         let exactness = if tail.assumed {
             Exactness::Inferred
         } else {
@@ -3747,6 +3770,9 @@ impl FeatureWalker<'_, '_> {
                 u32::try_from(value).ok()?,
             ))?;
             let after = tail.after.as_ref()?;
+            if !self.states.precedes(after, self.feature) {
+                return None;
+            }
             if creator.is_some_and(|creator| creator != after) {
                 return None;
             }
