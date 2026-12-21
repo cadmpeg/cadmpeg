@@ -19,6 +19,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::Bend,
     ),
     (
+        "ACE707B5-1490-4837-A69A-724A92CEB69F",
+        DesignFeatureKind::ConvertToSheetMetal,
+    ),
+    (
         "359F7902-43B0-445C-8F4B-FED1D15B2680",
         DesignFeatureKind::Align,
     ),

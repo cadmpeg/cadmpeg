@@ -1133,6 +1133,7 @@ design_feature_kinds! {
         RemoveBody => "RemoveBody",
         Face => "Face",
         Bend => "Bend",
+        ConvertToSheetMetal => "ConvertToSheetMetal",
     }
 }
 
@@ -2973,6 +2974,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             DesignFeatureKind::RemoveBody => DesignScopePayload::RemoveBody,
             DesignFeatureKind::Face => DesignScopePayload::Face,
             DesignFeatureKind::Bend => DesignScopePayload::Bend,
+            DesignFeatureKind::ConvertToSheetMetal => DesignScopePayload::ConvertToSheetMetal,
             DesignFeatureKind::ContourFlange => {
                 DesignScopePayload::ContourFlange(wire.contour_flange_operation.take())
             }
@@ -3622,6 +3624,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             | DesignScopePayload::RemoveBody
             | DesignScopePayload::Face
             | DesignScopePayload::Bend
+            | DesignScopePayload::ConvertToSheetMetal
             | DesignScopePayload::Native(_) => {}
         }
         if base_flange_scope_is_absent(wire.base_flange.as_ref()) {
