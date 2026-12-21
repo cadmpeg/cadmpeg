@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::decode_dimension_annotation_frames;
-use super::super::typed::tests::Frame;
+use crate::design::test_support::typed_dimension_frame::Frame;
 
 #[test]
 fn the_plain_reader_reads_no_typed_reference_frame() {

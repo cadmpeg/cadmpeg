@@ -385,4 +385,4 @@ fn parse_typed_dimension_frame(
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+mod tests;

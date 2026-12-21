@@ -469,3 +469,5 @@ pub(crate) fn annotation_frame(
         DesignDimensionAnnotationFrame::try_new(draft).unwrap()
     }
 }
+
+pub(crate) mod typed_dimension_frame;
