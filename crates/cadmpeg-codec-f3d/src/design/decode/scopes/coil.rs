@@ -17,8 +17,8 @@ use crate::layout::coil_compact_placement_owner_identity_frame as coil_owner_ide
 use crate::layout::coil_compact_scope_discriminators as coil_compact;
 use crate::layout::coil_legacy_placement_identity_frame as coil_legacy_identity;
 use crate::layout::coil_long_scope_fixed_prologue as coil_long;
+use crate::layout::coil_matrix_578_section;
 use crate::layout::coil_matrix_boolean_section as coil_boolean_section;
-use crate::layout::coil_matrix_new_body_section as coil_new_body_section;
 use crate::layout::coil_modern_placement_matrix_frame as coil_modern_matrix;
 use crate::layout::coil_prefixed_long_scope_prologue as coil_prefixed_long;
 use crate::layout::coil_short_ten_reference_compact_scope as coil_short;
@@ -795,11 +795,9 @@ fn exact_long_coil_discriminators(
         (450, 1) => DesignExtrudeOperation::Join,
         (450, 2) => DesignExtrudeOperation::Cut,
         (450, 3) => DesignExtrudeOperation::Intersect,
-        (572 | 573, 1) if matrix_form => DesignExtrudeOperation::Join,
-        (572 | 573, 2) if matrix_form => DesignExtrudeOperation::Cut,
-        (572 | 573, 3) if matrix_form => DesignExtrudeOperation::Intersect,
-        (578 | 582, 1) if matrix_form => DesignExtrudeOperation::Join,
-        (578 | 582, 2) if matrix_form => DesignExtrudeOperation::NewBody,
+        (572 | 573 | 578 | 582, 1) if matrix_form => DesignExtrudeOperation::Join,
+        (572 | 573 | 578 | 582, 2) if matrix_form => DesignExtrudeOperation::Cut,
+        (572 | 573 | 578 | 582, 3) if matrix_form => DesignExtrudeOperation::Intersect,
         (560, 4) if matrix_form => DesignExtrudeOperation::NewBody,
         _ => return None,
     };
@@ -811,8 +809,8 @@ fn exact_long_coil_discriminators(
             )
         } else {
             (
-                coil_new_body_section::SECTION_PLACEMENT,
-                coil_new_body_section::SECTION_SHAPE,
+                coil_matrix_578_section::SECTION_PLACEMENT,
+                coil_matrix_578_section::SECTION_SHAPE,
             )
         };
         let placement_at = start.checked_add(placement_at)?.checked_add(shift)?;
