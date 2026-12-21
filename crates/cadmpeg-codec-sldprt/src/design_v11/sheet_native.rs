@@ -13,6 +13,10 @@ use crate::records::{self, FeatureHistory};
 const BODY_CLASS: &str = "moSheetMetal_c";
 /// The class of a flat pattern's flattened bend.
 const FLATTEN_CLASS: &str = "moUiBend_c";
+/// The class of a base flange.
+const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
+/// The type token of a base flange that the source adds to an existing sheet.
+const TAB_TOKEN: &str = "Tab";
 
 /// The source kind name of a sheet-metal class whose operands no stored file settles.
 fn class_kind(class: &str) -> Option<&'static str> {
@@ -45,8 +49,9 @@ fn flatten_prefix(kind: &str) -> Option<&str> {
 
 /// The source kind name of `record`, a sheet-metal record of `history`. A record whose class is
 /// unbound takes the kind of a classed record of the same history: a body record shares the type
-/// token of a `moSheetMetal_c` record, and a flattened bend the token prefix of a `moUiBend_c`
-/// record.
+/// token of a `moSheetMetal_c` record, a flattened bend the token prefix of a `moUiBend_c`
+/// record, and a record of the type token `Tab` in a history with a `moSMBaseFlange_c` record is
+/// a base flange added to an existing sheet.
 fn kind_of(record: &records::Feature, history: &FeatureHistory) -> Option<&'static str> {
     if let Some(class) = record.input_class.as_deref() {
         return class_kind(class);
@@ -59,6 +64,9 @@ fn kind_of(record: &records::Feature, history: &FeatureHistory) -> Option<&'stat
     };
     if classed(BODY_CLASS).any(|other| other.kind == record.kind) {
         return Some("sheet_metal");
+    }
+    if record.kind == TAB_TOKEN && classed(BASE_FLANGE_CLASS).next().is_some() {
+        return Some("base_flange");
     }
     let prefix = flatten_prefix(&record.kind)?;
     classed(FLATTEN_CLASS)
@@ -174,6 +182,7 @@ mod tests {
             record(5, "Other", None),
             record(6, "Base-Flange", Some("moSMBaseFlange_c")),
             record(7, "Boss", Some("moExtrusion_c")),
+            record(8, "Tab", None),
         ]);
         let kinds = history
             .features
@@ -190,8 +199,14 @@ mod tests {
                 None,
                 Some("base_flange"),
                 None,
+                Some("base_flange"),
             ]
         );
+        let alone = super::FeatureHistory {
+            features: vec![record(1, "Tab", None)],
+            ..history
+        };
+        assert_eq!(kind_of(&alone.features[0], &alone), None);
     }
 
     #[test]

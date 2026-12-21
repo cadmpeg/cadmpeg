@@ -2776,7 +2776,9 @@ are `sldprt:sheet_metal` (`moSheetMetal_c`, `moTemplateSheetMetal_c`),
 not bound takes the kind of a classed record of its history: a record with the
 type token of a `moSheetMetal_c` record is a body record, and a record whose
 type token, up to its `<`, is that of a `moUiBend_c` record is a flattened
-bend. The decoder charges `design.sheet-kind-native` for these features.
+bend. A record of the type token `Tab` in a history that holds a
+`moSMBaseFlange_c` record is a base flange added to an existing sheet
+(`sldprt:base_flange`). The decoder charges `design.sheet-kind-native` for these features.
 
 A base flange consumes the `moProfileFeature_c` object that is the nearest
 object before it in the object stream. Objects are ordered by the offset of the
