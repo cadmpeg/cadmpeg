@@ -3,8 +3,9 @@
 //!
 //! A feature's parameters are the `LENGTH`, `ANGLE`, and `Real` evaluations
 //! its object record reaches. The second prefix field names each one. A
-//! `Chamfer` `Angle` is degrees. Any other angle in this collection is read
-//! as degrees, and the part reports `history.feature-angle-unit-assumed`.
+//! `Chamfer` `Angle` and a `Shaft` or `Groove` `FirstAngle` are degrees. Any
+//! other angle in this collection is read as degrees, and the part reports
+//! `history.feature-angle-unit-assumed`.
 //! One positive `Radius` of an `EdgeFillet` is that fillet's rolling-ball
 //! radius. One positive `Diameter` of a `Hole` is that hole's bore diameter.
 
@@ -583,9 +584,11 @@ fn radius_binding(class: &str, found: &[Found]) -> Option<ParameterId> {
     radii.next().is_none().then(|| one.id.clone())
 }
 
-/// A `Chamfer` `Angle` is degrees. The catalog role is `Angle`, not a uniqued name.
+/// Settled feature-suffix angles are degrees. The catalog role is the
+/// stored name, not a uniqued copy.
 fn angle_unit_settled(class: &str, role: &str) -> bool {
-    class == "Chamfer" && role == "Angle"
+    (class == "Chamfer" && role == "Angle")
+        || (matches!(class, "Shaft" | "Groove") && role == "FirstAngle")
 }
 
 /// Feature-suffix angles whose unit is still an assumption.
@@ -866,13 +869,25 @@ mod tests {
             scalar("FirstAngle", Kind::Angle, 360.0, "first"),
             scalar("SecondAngle", Kind::Angle, 0.0, "second"),
         ];
-        assert_eq!(unsettled_angle_count("Shaft", &shaft), 2);
+        assert_eq!(unsettled_angle_count("Shaft", &shaft), 1);
+        let groove = [
+            scalar("FirstAngle", Kind::Angle, 360.0, "first"),
+            scalar("SecondAngle", Kind::Angle, 0.0, "second"),
+        ];
+        assert_eq!(unsettled_angle_count("Groove", &groove), 1);
         assert_eq!(
             unsettled_angle_count("Hole", &[scalar("Angle", Kind::Angle, 120.0, "tip")]),
             1
         );
         assert_eq!(
             unsettled_angle_count("Chamfer", &[scalar("Angle#1", Kind::Angle, 45.0, "copy")]),
+            1
+        );
+        assert_eq!(
+            unsettled_angle_count(
+                "Shaft",
+                &[scalar("FirstAngle#1", Kind::Angle, 360.0, "copy")]
+            ),
             1
         );
     }

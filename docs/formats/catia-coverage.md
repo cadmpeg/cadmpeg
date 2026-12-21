@@ -382,9 +382,10 @@ current levels require those matrices and representative fixtures.
   in `properties["source_name"]`. A feature's direct parameter collection
   (`catia.md` §7.3) owns the suffix evaluations of the `LENGTH`, `ANGLE`, and
   `Real` members that collection selects. `LENGTH` is millimetres. A `Chamfer`
-  `Angle` member is degrees and transfers in radians. Any other `ANGLE` member
-  is read as degrees and transferred in radians, and the part reports
-  `history.feature-angle-unit-assumed`. An `EdgeFillet` with one positive
+  `Angle` member is degrees and transfers in radians. A `Shaft` `FirstAngle`
+  member and a `Groove` `FirstAngle` member are degrees and transfer in
+  radians. Any other `ANGLE` member is read as degrees and transferred in
+  radians, and the part reports `history.feature-angle-unit-assumed`. An `EdgeFillet` with one positive
   `Radius` assigns that member as the rolling-ball radius of its edge set.
   A repeated reference to that same `Radius` is still one radius. The
   assignment stays when a later feature removes the blend face.
