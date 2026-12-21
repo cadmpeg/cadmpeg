@@ -2094,6 +2094,10 @@ The root's other fields, such as `PartAlgoConfigs`, have the same segment form. 
 
 A Boolean feature's `_FtrList` starts with the result record. The list can end after the result or carry a second member. When that member is a body, it is the Boolean's tool. `ToolList` lists the tool body independently of the result list. In the two-member form it can repeat the second member. The tool body stands outside the set member lists. A `Remove` can also store a record of class `Boolean` as the second member. A Boolean feature listed by a body targets that body.
 
+A body can store `ResultOUT`. A `field-of` value selects the `ResultOUT` field of the member that produced the body's current solid. A token value selects a `Solid` record. Where the body stores no `ResultOUT`, the current solid is the result of the last member at the rollback that produces a solid: a solid feature, a pattern, a loft, a sheet-metal feature, or a `Solid` record. A member that neither adds material nor changes the body's material is not that result.
+
+The transferred solid of a part with one solid is the current solid of the main body. A transferred solid whose name equals the name of one listed `Solid` member is the current solid of the body that lists that member. The decoder states one current state per joined body, at the body's rollback, holding that solid (CADIR v11 §5.5). A transferred body that this rule does not join stays unproduced.
+
 The compact class of a member names its feature kind. Each class below has the operation family of CADIR v11 §6:
 
 | Family | Classes |

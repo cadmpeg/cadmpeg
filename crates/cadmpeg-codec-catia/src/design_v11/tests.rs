@@ -327,6 +327,8 @@ fn a_part_root_states_its_group_and_its_bodies_in_list_order() {
     );
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
+    assert!(ir.geometry.bodies.is_empty());
+    assert!(ir.design.scopes[0].current.is_empty());
 }
 
 /// A catalog that opens with `catalogManager` stores the part name as the
@@ -1799,4 +1801,46 @@ fn a_geometry_decode_states_no_design_record() {
     assert!(ir.design.scopes.is_empty());
     assert!(ir.design.parameters.is_empty());
     assert_root_owns_every_body(ir);
+}
+
+/// The unique transferred solid is the current solid of the main body. The
+/// current state holds that solid at the body's rollback. Sheet bodies that
+/// the rule does not join stay unproduced (§5.5, §7.3.2).
+#[test]
+fn the_unique_solid_is_the_current_solid_of_the_main_body() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/nist-pmi/catia/nist_ftc_07_asme1_rd_ct5290_ra.CATPart"
+    );
+    let bytes = std::fs::read(path).expect("committed part");
+    let result = decode(bytes, &DecodeOptions::default());
+    let ir = result.ir();
+    let solids = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
+        .collect::<Vec<_>>();
+    let [solid] = solids.as_slice() else {
+        panic!("one transferred solid");
+    };
+    let [scope] = ir.design.scopes.as_slice() else {
+        panic!("one design scope");
+    };
+    let [state] = scope.current.as_slice() else {
+        panic!("one current state");
+    };
+    assert_eq!(state.bodies, vec![solid.id.clone()]);
+    assert!(scope.unproduced.iter().all(|body| body != &solid.id));
+    assert_eq!(
+        scope.unproduced.len(),
+        ir.geometry.bodies.len() - 1,
+        "each sheet the rule does not join stays unproduced"
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == CatiaLossCode::HistoryFeaturesUnread.note("").code));
+    assert_eq!(design_findings(&result), Vec::<String>::new());
 }
