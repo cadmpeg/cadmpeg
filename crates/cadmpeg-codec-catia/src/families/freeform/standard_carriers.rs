@@ -4229,8 +4229,9 @@ fn validate_oriented_5f_carrier<'a>(
     if !matches!(payload.get(at), Some(0x03 | 0x05)) {
         return None;
     }
-    let sense = i16::from_le_bytes(payload.get(at + 1..at + 3)?.try_into().ok()?);
-    if !matches!(sense, 1 | -1) || at + 3 != payload.len() {
+    let mut view = View::over_retained(payload.get(at + 1..)?);
+    let sense = view.i16_le()?;
+    if !matches!(sense, 1 | -1) || !view.is_empty() {
         return None;
     }
     let carrier = resolve_ref(journal, face_index, carrier_ref)?;
