@@ -271,8 +271,18 @@ def main() -> int:
     env: dict[str, str] | None = None
     lock_dir: str | None = None
     tests = arguments[:1] == ['run-tests']
+    # ci_scope.py's `test_shards`: `codec` runs the one selected codec's unit
+    # tests, `CLI` runs every other test, `workspace` runs all of them.
+    shard = os.environ.get('CI_TEST_SHARD', 'workspace') if tests else 'workspace'
+    if shard != 'workspace':
+        [codec] = codecs
     if tests:
-        arguments = ['test', '--no-run', '--bins', '--tests', *arguments[1:]]
+        targets = ['--bins', '--tests']
+        if shard == 'codec':
+            # `cadmpeg` has no library, so it adds no test binary here. It
+            # keeps the shared dependencies on the features the CLI enables.
+            packages, targets = ['cadmpeg', f'cadmpeg-codec-{codec}'], ['--lib']
+        arguments = ['test', '--no-run', *targets, *arguments[1:]]
     argv = command(arguments, packages, full=full, codecs=codecs)
     if arguments[:2] == ['test', '--no-run'] and ram_gib is not None:
         env = os.environ.copy()
@@ -286,6 +296,8 @@ def main() -> int:
             env['CI_RUSTC_LOCK_FILE'] = str(Path(lock_dir) / 'budget')
             env['CI_RUSTC_MEMORY_GIB'] = str(ram_gib - RESERVED_RAM_GIB)
             env['CI_RUSTC_LOG'] = str(Path(lock_dir) / 'units.tsv')
+            if shard == 'CLI':
+                env['CI_RUSTC_EMPTY_HARNESS'] = f'cadmpeg_codec_{codec}'
     try:
         if tests:
             return run_tests(argv, env)
