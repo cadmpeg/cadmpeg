@@ -1890,22 +1890,80 @@ fn first_side_pair_edge_group_assignment(
     unique_bipartite_assignment(&candidate_sets, ctx)
 }
 
+fn is_absent_reference_context(
+    context: &crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext,
+) -> bool {
+    context.result_faces.is_empty()
+        && context.result_face_boundary_ids.is_empty()
+        && context.result_shared_edge_slots.is_empty()
+        && context.preceding_faces.is_empty()
+        && context.preceding_face_boundary_ids.is_empty()
+        && context.preceding_support_face_slots.is_empty()
+        && context.preceding_support_face_boundary_ids.is_empty()
+        && context.shared_edge_slots.is_empty()
+        && context.changed_shared_edge_slots.is_empty()
+        && context.changed_reference_edge_slots.is_empty()
+}
+
 fn first_side_pair_edge_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
     let ordinals = primary_side_reference_ordinals(operand)?;
-    let [first, second, third] = ordinals.as_slice() else {
+    if ordinals.len() < 3 {
         return None;
-    };
-    let mut contexts = Vec::with_capacity(3);
-    for &ordinal in [first, second, third] {
+    }
+    let mut contexts = Vec::with_capacity(ordinals.len());
+    for ordinal in ordinals {
         let context = operand.recipe_reference_contexts.get(ordinal)?;
         if usize::try_from(context.reference_ordinal).ok()? != ordinal {
             return None;
         }
         contexts.push(context);
     }
+    let live_contexts = if contexts.len() == 3 {
+        let non_absent = contexts
+            .iter()
+            .copied()
+            .filter(|context| !is_absent_reference_context(context))
+            .collect::<Vec<_>>();
+        if non_absent.len() == 2 {
+            non_absent
+        } else {
+            contexts
+        }
+    } else {
+        let non_absent = contexts
+            .into_iter()
+            .filter(|context| !is_absent_reference_context(context))
+            .collect::<Vec<_>>();
+        if non_absent.len() != 3 {
+            return None;
+        }
+        non_absent
+    };
+    if let [a, b] = live_contexts.as_slice() {
+        if !a.shared_edge_slots.is_empty() && !b.shared_edge_slots.is_empty() {
+            let mut candidates = a
+                .shared_edge_slots
+                .iter()
+                .copied()
+                .filter(|edge| {
+                    b.shared_edge_slots.contains(edge)
+                        && operand.transition_deleted_edge_slots.contains(edge)
+                })
+                .collect::<Vec<_>>();
+            candidates.sort_unstable_by(Ord::cmp);
+            candidates.dedup();
+            if !candidates.is_empty() {
+                return Some(candidates);
+            }
+        }
+        return first_side_pair_changed_candidates(
+            &live_contexts,
+            &operand.transition_deleted_edge_slots,
+        );
+    }
     let mut lanes = Vec::with_capacity(3);
     let mut all_present = true;
-    for context in &contexts {
+    for context in &live_contexts {
         let lane = if context.shared_edge_slots.is_empty() {
             context.changed_reference_edge_slots.as_slice()
         } else {
@@ -1938,7 +1996,7 @@ fn first_side_pair_edge_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i6
             }
         }
     }
-    first_side_pair_changed_candidates(&contexts, &operand.transition_deleted_edge_slots)
+    first_side_pair_changed_candidates(&live_contexts, &operand.transition_deleted_edge_slots)
 }
 
 /// Fallback for three-reference first sides whose shared lanes have no pairwise

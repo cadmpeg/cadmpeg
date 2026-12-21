@@ -552,6 +552,7 @@ fn bind_one_extrude_profile_selection_indexed(
         // A same-sketch profile group whose bind-time loss was deferred stays
         // unresolved unless its regions compose below.
         let mut unresolved_profile_group = false;
+        let mut planar_source = None;
         let edit_result = (|| -> Result<(), CodecError> {
             'feature_edit: {
                 unresolved_profile_group = scope
@@ -948,6 +949,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     *profile = ProfileRef::Planar(PlanarProfileRef::Native(id.to_owned()));
                     break 'feature_edit;
                 };
+                planar_source = Some(sketch);
                 if let Some((selected, note)) = text_picks::text_glyph_selection(
                     feature_id.as_str(),
                     sketch,
@@ -1332,6 +1334,128 @@ fn bind_one_extrude_profile_selection_indexed(
             Ok(())
         })();
         edit_result?;
+        let final_sketch = match &*profile {
+            ProfileRef::Planar(
+                PlanarProfileRef::Sketch(sketch)
+                | PlanarProfileRef::SketchProfiles { sketch, .. }
+                | PlanarProfileRef::SketchRegions { sketch, .. }
+                | PlanarProfileRef::SketchEntities { sketch, .. }
+                | PlanarProfileRef::SketchSelection { sketch, .. },
+            ) => Some(sketch),
+            _ => None,
+        };
+        planar_source = planar_source.or_else(|| {
+            final_sketch.and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
+        });
+        if planar_source.is_none() {
+            if let Some((operand, stream)) = scope.extrude_profile().zip(native_stream(&scope.id)) {
+                let mut placements = curve_resolution.placements.iter().filter(|placement| {
+                    native_stream(&placement.id) == Some(stream)
+                        && placement.entity_id == operand.entity_id
+                });
+                if let (Some(placement), None) = (placements.next(), placements.next()) {
+                    let id = crate::record_ids::neutral_sketch_id(placement);
+                    planar_source = sketches.iter().find(|sketch| sketch.id == id);
+                }
+            }
+        }
+
+        let needs_cap = match (&*profile, planar_source) {
+            (ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }), Some(sketch)) => {
+                regions.iter().any(|region| match region {
+                    crate::design::profiles::SketchProfileRegion::Trimmed {
+                        outer_boundary,
+                        hole_boundaries,
+                    } => {
+                        let holes = hole_boundaries
+                            .iter()
+                            .map(|hole| hole.to_vec())
+                            .collect::<Vec<_>>();
+                        crate::design::geometry::trimmed_sketch_region(
+                            sketch,
+                            resolution.entities,
+                            outer_boundary,
+                            &holes,
+                            resolution.linear_tolerance,
+                        )
+                        .is_none()
+                    }
+                    crate::design::profiles::SketchProfileRegion::Loops { .. } => false,
+                })
+            }
+            (ProfileRef::Planar(PlanarProfileRef::Native(_)), _) => true,
+            _ => false,
+        };
+        if needs_cap {
+            if let (Some(sketch), Some(state), Some(offsets)) = (
+                planar_source,
+                scope.history_state_id(),
+                cap_regions::after_state_cap_offsets(travel),
+            ) {
+                let histories = histories_for_scope(
+                    &scope.id,
+                    resolution.scope_histories,
+                    resolution.histories,
+                );
+                let required = scope
+                    .extrude_profile()
+                    .and_then(|operand| {
+                        let stream = native_stream(&scope.id)?;
+                        let suffix = u32::try_from(operand.entity_id.suffix()).ok()?;
+                        let regions = operand.planar_region_selection()?.resolution_regions()?;
+                        Some(
+                            regions
+                                .iter()
+                                .flat_map(|region| &region.members)
+                                .filter_map(|member| {
+                                    sketch_profile_member_entity_indexed(
+                                        stream,
+                                        suffix,
+                                        member,
+                                        sketch,
+                                        curve_resolution.curve_identities,
+                                        curve_resolution.sketch_entities,
+                                        fast,
+                                    )
+                                    .cloned()
+                                })
+                                .collect::<HashSet<_>>(),
+                        )
+                    })
+                    .unwrap_or_default();
+                let mut proven = cap_regions::after_state_selection(
+                    sketch,
+                    resolution.scoped(histories),
+                    state,
+                    &offsets,
+                    &required,
+                )?;
+                if proven.is_none() && !offsets.is_empty() {
+                    proven = cap_regions::after_state_selection(
+                        sketch,
+                        resolution.scoped(histories),
+                        state,
+                        &[],
+                        &required,
+                    )?;
+                }
+                if let Some(ResolvedProfileSelection::Regions(regions)) = proven {
+                    if let Ok(selected) =
+                        PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
+                    {
+                        *profile = ProfileRef::Planar(selected);
+                        *inferred = true;
+                        losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
+                            format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
+                        ));
+                        losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
+                            format!("Feature {feature_id} selects the unique arrangement region set whose boundary equals its after-state travel cap.")
+                        ));
+                    }
+                }
+            }
+        }
+
         if divide_loop_regions(profile, sketches, &resolution, fast)? {
             losses.push(
                 crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(

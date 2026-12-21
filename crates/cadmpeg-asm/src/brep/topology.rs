@@ -276,6 +276,7 @@ pub(super) fn keep_faces_and_carriers_dense(
             reach.insert(surf_pos, R_UNDECODED_CARRIER);
             if surf_kind == RecordKind::MeshSurface && surf_rec.chunks().next().is_none() {
                 if !reach.neutral
+                    && out.order.is_none()
                     && !out.mesh_surface_sentinels.iter().any(|sentinel| {
                         usize::try_from(sentinel.record_index).ok() == Some(surf_rec.index)
                     })
@@ -980,7 +981,7 @@ pub(super) fn collect_wire_topology_dense(
                         }
                     }
                 }
-                if let Some(side) = side.filter(|_| !reach.neutral) {
+                if let Some(side) = side.filter(|_| !reach.neutral && out.order.is_none()) {
                     out.wire_topologies.push(WireTopology {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),

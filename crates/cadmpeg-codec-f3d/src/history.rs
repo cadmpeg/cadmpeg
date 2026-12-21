@@ -405,6 +405,7 @@ fn decode_unbound(
     bytes: &[u8],
     stream: &str,
     width: RefWidth,
+    history_boundary: usize,
 ) -> Result<
     Option<(
         Vec<DeltaStateView<'static>>,
@@ -412,7 +413,7 @@ fn decode_unbound(
     )>,
     CodecError,
 > {
-    let framing = HistoryFraming::scan(bytes, stream);
+    let framing = HistoryFraming::scan_from(bytes, stream, history_boundary);
     let mut read = compact::read_states_compact(
         ctx,
         bytes,

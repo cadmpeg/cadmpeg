@@ -4,9 +4,9 @@
 use super::{
     DesignEdgeTreatmentVertexOperand, DesignVertexRecipe, DesignVertexResolution,
     DesignWorkPlaneConstruction, DesignWorkPointConstruction, DesignWorkPointInput,
-    DesignWorkPointInputCarrier, DesignWorkPointPlaneSelection, DesignWorkPointRule,
-    DesignWorkPointRuleForm, DesignWorkPointSketchPointIdentityForm,
-    DesignWorkPointSketchPointSelection,
+    DesignWorkPointInputCarrier, DesignWorkPointOriginPlaneSelection,
+    DesignWorkPointPlaneSelection, DesignWorkPointRule, DesignWorkPointRuleForm,
+    DesignWorkPointSketchPointIdentityForm, DesignWorkPointSketchPointSelection,
 };
 
 rewrite_native_record!(DesignEdgeTreatmentVertexOperand, []; {id, scope_record_index, scope_reference_ordinal, group_record_index, group_member_ordinal, recipe});
@@ -19,8 +19,10 @@ rewrite_native_enum!(DesignWorkPointInputCarrier, []; {
     EdgeRecipe {operand_id},
     VertexRecipe {recipe},
     WorkPlane {selection},
+    OriginPlane {selection},
     SketchPoint {selection},
 }; native work_point_carrier_fields);
+rewrite_native_record!(DesignWorkPointOriginPlaneSelection, []; {class_tag, asset_id, asset_id_offset, context_id, context_id_offset, identity_record_offset, primary_identity, plane});
 rewrite_native_record!(DesignWorkPointPlaneSelection, []; {class_tag, asset_id, asset_id_offset, context_id, context_id_offset, identity_record_offset, primary_identity, work_plane_scope_record_index});
 rewrite_native_record!(DesignWorkPointRule, []; {form}; native <DesignWorkPointRuleForm as cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>::rewrite_native_value);
 rewrite_native_enum!(DesignWorkPointRuleForm, []; {

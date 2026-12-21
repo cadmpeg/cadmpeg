@@ -2613,7 +2613,7 @@ Types `1` and `2` write two more bytes, or in their place the display object of 
 
 In some parts of `swVersion` 10000 the face form holds two i32 `-12345` in place of three, and eight zero bytes in place of twelve before the four f64 (open item EV-55): the two-sentinel face form writes eight zero bytes, a little-endian u32, twelve bytes (zero bytes, or four zero bytes, i32 `-1` and four zero bytes), the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes. In a file of `swVersion` below 10000 the two-sentinel face form writes four zero bytes in place of the eight before its u32, and its version word can be a multiple of 100 from 4400. In place of those five bytes, a target that is a body writes (after an optional u16 `0`) a little-endian u32 identifier, a little-endian u32, a byte `1`, a little-endian u16 count and that many bodies (each a `moCompSolidBody_c` with its face reference), a handle block up to its i32 `-1`, a box of four f64 and u32 `0`; the extrusion's 76-byte block then holds a little-endian u32 identifier, a little-endian u32 and an f64 (the offset) in its first sixteen bytes; after a target written with u16 `0` before it, the block also opens with u16 `0`.
 
-A target body in an in-context part can instead be followed by values and the support sequence of a sketch's face group (u16 `0`, u16 `1`, a context component and the face geometry). In an up-to-surface end, a plane reference, which holds its own geometry, is followed by the next object with no support block. A swept surface (`moSweepRefSurface_c`) is a framed feature. A wrap (`moEmboss_c`) and a deform (`moDeform_c`) are framed features. An intersect (`moSculpt_c`) is a framed feature.
+A target body in an in-context part can instead be followed by values and the support sequence of a sketch's face group (u16 `0`, u16 `1`, a context component and the face geometry). In an up-to-surface end, a plane reference, which holds its own geometry, is followed by the next object with no support block. A swept surface (`moSweepRefSurface_c`) is a framed feature. A wrap (`moEmboss_c`) and a deform (`moDeform_c`) are framed features. An intersect (`moSculpt_c`) is a framed feature. Its block holds its tools (`moSolidRef_w` and `moPlaneRef_w` references), the regions they form (per-body choosers with bounding boxes) and the identities of the faces it makes. The decoder types it as a boundary fill; its tools, kept cells, merge and consumed surfaces are unread.
 
 Before the first object of the block of a wrap, an intersect, an extended surface (`moExtendRefSurface_c`), a trimmed surface (`moTrimRefSurface_c`), a split (`moSplit_c`), a face deletion (`moDelFace_c`) or a knit surface (`moSewRefSurface_c`), within 256 bytes of its start, a little-endian u16 count and that many identity objects (`*IdRep_c`, the first as a declaration or a class tag) can stand (their owner can be a long back-reference, `ff 7f` and a u32); further counted lists of the same form can follow at once; the mark record follows them. When no object stands among a framed block's values, the block ends at the next named feature (an object followed at once by its `moNodeName_c`) within 4096 bytes.
 
@@ -2750,14 +2750,33 @@ template: the nearest such template before it in the history, or the only such
 template where none lies before it. Its design operation is `ApplyRule` with the
 template's rule, and it charges `design.sheet-template-fields-unread` for its
 body selection and remaining settings. A `moSheetMetal_c` with a thickness, a
-`D7` or another dimension, no dimension, an unread value, or a differing value, stays native. Repeated template
+`D7` or another dimension, no dimension, an unread value, or a differing value, keeps its source kind (below). Repeated template
 readings must agree on the complete allowance form. The template establishes
 sheet-metal defaults at its history position. Its design operation is
 `ApplyRule`, with a reference to the template rule and the record's parameters
 and properties as native options. Body selection, bend radius side, relief and
 remaining settings stay in the native record with
 `design.sheet-template-fields-unread`. A template with no readable thickness
-or bend radius stays native.
+or bend radius keeps its source kind.
+
+A sheet-metal record that no rule above types is a `SheetMetal` operation of
+kind `SheetMetalKind::Native` with its source kind name (`cadir-v11.md` §6.6),
+and its parameters and properties are native options. The source kind names
+are `sldprt:sheet_metal` (`moSheetMetal_c`, `moTemplateSheetMetal_c`),
+`sldprt:base_flange` (`moSMBaseFlange_c`), `sldprt:edge_flange`
+(`moEdgeFlange_c`), `sldprt:miter_flange` (`moSMMiteredFlange_c`),
+`sldprt:flat_pattern` (`moTemplateFlatPattern_c`), `sldprt:flatten_bend`
+(`moUiBend_c`), `sldprt:bend` (`moOneBend_c`), `sldprt:sketched_bend`
+(`moSketchBend_c`), `sldprt:sketched_bend_3d` (`moSM3dBend_c`),
+`sldprt:unfold` (`moUnFold_c`), `sldprt:fold` (`moFold_c`), `sldprt:hem`
+(`moHem_c`), `sldprt:break_corner` (`moBreakCornerFeat_c`), `sldprt:corner`
+(`moCornerFeat_c`), `sldprt:corner_relief` (`moCornerRelief_c`),
+`sldprt:welded_corner` (`moWeldCornerFeat_c`) and `sldprt:convert`
+(`moSolidToSheetMetal_c`, `moCompSheetmetalFeat_c`). A record whose class is
+not bound takes the kind of a classed record of its history: a record with the
+type token of a `moSheetMetal_c` record is a body record, and a record whose
+type token, up to its `<`, is that of a `moUiBend_c` record is a flattened
+bend. The decoder charges `design.sheet-kind-native` for these features.
 
 A base flange consumes the `moProfileFeature_c` object that is the nearest
 object before it in the object stream. Objects are ordered by the offset of the
@@ -2772,7 +2791,7 @@ sheet has the thickness of the `D7` scalar in metres, which can differ from the
 thickness of the template's cells. Where its Keywords record lists no `D7`, the
 `D7` scalar is not the sheet's thickness. The stream does not tie a
 `moSheetMetal_c` to the base flange that starts its body (open item DR-1261),
-so the decoder keeps every base flange of the template native with
+so the decoder keeps every base flange of the template of its source kind with
 `design.sheet-wall-unread` where one `moSheetMetal_c` that is not suppressed
 lists `D7` with a scalar other than the template's thickness. A template or a
 body whose value is not read marks nothing.
@@ -2936,7 +2955,7 @@ A `moSheetMetal_c` has the layout of `moTemplateSheetMetal_c`, except that in fi
 
 The block of a `moFlatPattern_c` of a part with sheet-metal bends holds one `moUiBend_c` child for each bend, after the bend-lines sketch features and before the `moFoldUpDownSketchFolder_c`, and the block's child count includes them. A `moUiBend_c` writes the feature, whose block has no children, and a 130-byte bend trailer: 34 zero bytes, u32 `1`, 16 zero bytes, u32 `1`, six zero bytes, a u32 word that is zero in most files (open item DR-1175), 54 zero bytes, the u32 identifier of an earlier feature, and u32 `0`. A `moBendSketchLineData_c` object follows the trailer, or four zero bytes when the bend has no line data; the next child of the block follows either. A `moBendSketchLineData_c` writes a u32 value, i32 `-1`, in files of `swVersion` 18000 and above u32 `1`, a u16 count, and that many `moBendSketchLineData_c` objects of the nested form. A nested object writes a u32 value, i32 `-1` and, in files of `swVersion` 18000 and above, u32 `1`, and no count.
 
-A `moFlatPattern_c` derives a flat state. Its CADIR operation is `SheetMetal::FlatPattern` in a second root Timeline of the product definition. The folded Timeline holds the current body state. The template class `moTemplateFlatPattern_c` remains a separate native operation. An unresolved fixed-face selection has an absent `fixed` field and a `design.flat-pattern-fixed-unread` loss. A display folder that spans both timelines has a `design.flat-pattern-folder-split` loss; its grouping is absent.
+A `moFlatPattern_c` derives a flat state. Its CADIR operation is `SheetMetal::FlatPattern` in a second root Timeline of the product definition. The folded Timeline holds the current body state. The template class `moTemplateFlatPattern_c` remains a separate operation of the folded Timeline, of source kind `sldprt:flat_pattern`. An unresolved fixed-face selection has an absent `fixed` field and a `design.flat-pattern-fixed-unread` loss. A display folder that spans both timelines has a `design.flat-pattern-folder-split` loss; its grouping is absent.
 
 A flat pattern is created with a bend-lines sketch and a bounding-box sketch, two profile features that SolidWorks regenerates with the flat state and the user can rename. Their `Keywords` records carry the two source identifiers just before the flat pattern's own, and the flat pattern's block holds them. A decoder binds the profile features (by native class, or by `Keywords` kind `Sketch` where the stream names no class) at those two identifiers to the flat pattern (by native class `moFlatPattern_c` or `moTemplateFlatPattern_c`, or by `Keywords` kind `Flat-Pattern`) whose identifier follows, stopping at the first record that is no profile feature; an identifier that two records share binds nothing. The name of the sketch plays no part. The decoder states the flat pattern's feature on the sketch, the spatial sketch, or the `Unresolved` sketch operation that the CADIR holds for it, in the source setting `sldprt:flat_pattern`. The setting has no design meaning (Rule N case (b)): the flat state regenerates these sketches, so a consumer that replays design intent leaves out a sketch that states it. The stream writes the feature objects of a flat pattern again with each later state of the pattern, so the name of such a sketch can stand more than once with one source identifier and one text. A decoder takes the last of these names as the sketch's object, which is the latest state, and ends the preceding object at it; the name of any other feature that repeats stays unresolved.
 
@@ -3546,6 +3565,8 @@ The deltas transmit also stores the states before the current mark. The deltas o
 - An imported body (`moBaseBody_c`) has no state of its own: its bodies merge into the delta of the next feature.
 
 The decoder states a base-body feature of kind `Imported` as an imported stored feature with no body binding. A lone import does so only when it owns the current bodies (its `LocalBodies` streams); a part with several imports states each of them, as their bodies can merge into the deltas of the features after them.
+
+The decoder states a mirrored part (`moMirrorStock_c`) as a stored copy that keeps its link to the source part, with no body binding. The link's source part, configuration, mirror plane and placement are unread (`feature.mirrored-part-link-unread`).
 
 The decoder states a structural member (`moWeldMemberFeat_c`) as a sweep whose profile (a weldment library profile), path segments, profile placement, trims and merged segments are unread.
 

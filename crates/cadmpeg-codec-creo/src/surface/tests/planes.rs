@@ -1456,6 +1456,53 @@ fn named_prototype_radius_decodes_positive_dict_form() {
 }
 
 #[test]
+fn named_prototype_radius_decodes_unit_literal() {
+    let mut payload = b"srf_prim_ptr(cylinder)\0\xe0\x01radius\0".to_vec();
+    payload.push(0x0f);
+
+    let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
+
+    assert_eq!(
+        records[0].field("radius").map(|field| &field.value),
+        Some(&SurfaceNamedValue::ScalarSequence(vec![1.0]))
+    );
+}
+
+#[test]
+fn named_prototype_radius_decodes_lattice_form() {
+    // Lattice prefix `23` is form 0 for leading byte `3e`; its seven payload
+    // bytes complete the double `1e-5`, as in the inline radius suffix lane.
+    let lattice = [0x23, 0xe4, 0xf8, 0xb5, 0x88, 0xe3, 0x68, 0xf1];
+    let cache = scalar::ScalarCache::default();
+    assert_eq!(
+        scalar::decode_named_surface_radius(&lattice, 0, &cache)
+            .map(|(value, end)| (value.to_bits(), end)),
+        Some((1.0e-5_f64.to_bits(), lattice.len()))
+    );
+}
+
+#[test]
+fn named_prototype_radius_decodes_lattice_form_through_internal_close_byte() {
+    let lattice = [0x23, 0xe4, 0xf8, 0xb5, 0x88, 0xe3, 0x68, 0xf1];
+    let mut payload = b"srf_prim_ptr(cylinder)\0\xe0\x01radius\0".to_vec();
+    payload.extend_from_slice(&lattice);
+    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+
+    let records = named_prototype_records(&payload, &mut refusals);
+
+    assert_eq!(
+        records[0]
+            .field("radius")
+            .map(|field| (&field.value, field.body.as_slice())),
+        Some((
+            &SurfaceNamedValue::ScalarSequence(vec![1.0e-5]),
+            &lattice[..]
+        ))
+    );
+    assert!(refusals.take_records().is_empty());
+}
+
+#[test]
 fn fillet_parameter_bounds_use_the_named_positive_dict_lane() {
     let upper = 4.5_f64;
     let raw = upper.to_be_bytes();

@@ -236,6 +236,22 @@ pub(super) fn parse_edge_operand(
         ),
     )
     .or_else(|| {
+        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::WorkPlane {
+            return None;
+        }
+        parse_recipe_operand(
+            bytes,
+            records,
+            stream,
+            header,
+            recipes,
+            (
+                ConstructionRecipeKind::Edge,
+                RecipeOperandTerminator::RecordDelta(5),
+            ),
+        )
+    })
+    .or_else(|| {
         let limit = terminal_group_limit?;
         parse_recipe_operand(
             bytes,
