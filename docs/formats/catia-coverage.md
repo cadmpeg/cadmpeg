@@ -46,7 +46,10 @@ current levels require those matrices and representative fixtures.
   `h`. Triangle groups keep trim-record order.
   Edge-table handle sequences are feature edges. The run keys its faces to one
   transferred body when exactly one standard face-ordinal group has the run's
-  face count. Entry, secondary, and scalar counts use `count()`, and a mode-0
+  face count. A planar point-run solid emits the same tessellation from its
+  width-1 trim chain. That run keys each trim face to the unique transferred
+  point-run face whose plane holds every triangle vertex within one binary32
+  ulp. Entry, secondary, and scalar counts use `count()`, and a mode-0
   attribute prefix is the same header. A face with a handle outside the
   admitted rows is omitted and reported as `geometry.display-mesh-face-unmapped`.
   A recognized header that admits no coordinate table is

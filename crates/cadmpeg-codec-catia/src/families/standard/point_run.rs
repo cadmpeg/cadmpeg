@@ -80,6 +80,21 @@ struct Solid {
     rings: Vec<Vec<(usize, bool)>>,
 }
 
+/// Face-run start and face count of a parsed point-run spine.
+pub(crate) struct DisplaySpine {
+    pub(crate) face_start: usize,
+    pub(crate) face_count: usize,
+}
+
+/// Face run of a parsed point-run spine, or `None` when `main` is not that spine.
+pub(crate) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
+    let spine = parse_spine(main)?;
+    Some(DisplaySpine {
+        face_start: spine.face_start,
+        face_count: spine.face_count,
+    })
+}
+
 /// Whether `main` followed by `surfaces` is a closed planar point-run solid.
 pub(crate) fn admits(main: &[u8], surfaces: &[u8]) -> bool {
     matches!(decode_ir(main, surfaces), Ok(Some(_)))
