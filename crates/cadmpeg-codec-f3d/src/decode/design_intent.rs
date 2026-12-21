@@ -980,6 +980,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scan,
         placements.given_up,
     )?);
+    design.sketch_derivations = sketch_derivations;
     let RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
@@ -1016,7 +1017,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.sketch_curve_identities = sketch_curve_identities;
     design.sketch_surfaces = sketch_surfaces;
     design.sketch_geometry_groups = sketch_geometry_groups;
-    design.sketch_derivations = sketch_derivations;
     losses.extend(sketch_losses);
     crate::design::decode::placement_construction::coils::bind(
         scan,
@@ -2818,6 +2818,19 @@ fn extend_related_design_records(
     design.asm_face_boundaries = face_boundaries;
     design.design_edge_treatment_vertex_operands = treatment_vertex_res?;
     let (face_operands, face_operand_losses, face_history_losses) = face_res?;
+    crate::history::sketch_derivations::resolve_sketch_derivation_sources(
+        ctx,
+        scan,
+        &mut design.sketch_derivations,
+        &crate::history::sketch_derivations::SourceResolutionInputs {
+            scopes: &design.design_parameter_scopes,
+            timelines,
+            headers: &design.design_record_headers,
+            recipes: &prereqs.construction_recipes,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+        },
+    )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);

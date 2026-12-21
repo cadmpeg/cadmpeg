@@ -428,7 +428,12 @@ fn display_jt_index_requires_every_declared_header() {
         );
         assert_eq!(documents[0].toc_entries[0].attributes, [0, 0, 0, 1]);
         let segments = with_jt_context(&container, |ctx| {
-            super::display_jt_segments(ctx, &container, &documents)
+            super::display_jt_segments(
+                &mut super::DisplayJtInflations::new(),
+                ctx,
+                &container,
+                &documents,
+            )
         })
         .unwrap();
         assert_eq!(segments.len(), 1);
@@ -468,6 +473,7 @@ fn display_jt_index_requires_every_declared_header() {
         });
         assert!(
             with_jt_context(&cross_entry, |ctx| super::display_jt_segments(
+                &mut super::DisplayJtInflations::new(),
                 ctx,
                 &cross_entry,
                 &documents
@@ -477,7 +483,12 @@ fn display_jt_index_requires_every_declared_header() {
         );
 
         let (compressed_elements, sequences) = with_jt_context(&container, |ctx| {
-            super::display_jt_compressed_element_sequences(ctx, &container, &segments)
+            super::display_jt_compressed_element_sequences(
+                &mut super::DisplayJtInflations::new(),
+                ctx,
+                &container,
+                &segments,
+            )
         })
         .unwrap();
         assert_eq!(compressed_elements.len(), 1);
@@ -496,6 +507,7 @@ fn display_jt_index_requires_every_declared_header() {
         );
         assert!(
             with_jt_context(&malformed_compression, |ctx| super::display_jt_segments(
+                &mut super::DisplayJtInflations::new(),
                 ctx,
                 &malformed_compression,
                 &documents
@@ -687,7 +699,12 @@ fn display_jt_shape_lod_binding_resolves_property_table_segment_reference() {
         source_offset: 0,
     };
     let bindings = with_jt_context(&container, |ctx| {
-        super::display_jt_shape_lod_bindings(ctx, &container, &[scene, shape])
+        super::display_jt_shape_lod_bindings(
+            &mut super::DisplayJtInflations::new(),
+            ctx,
+            &container,
+            &[scene, shape],
+        )
     })
     .unwrap();
     assert_eq!(bindings.len(), 1);

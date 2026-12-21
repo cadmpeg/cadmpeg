@@ -430,6 +430,9 @@ fn follow_consumed_inputs(
     mut moved: Vec<(usize, ProductDefinitionId)>,
     listed: &BTreeMap<SketchId, ProductDefinitionId>,
 ) {
+    if moved.is_empty() {
+        return;
+    }
     let mut consumers: Vec<Vec<usize>> = vec![Vec::new(); features.len()];
     for (consumer_idx, inputs) in consumed.iter().enumerate() {
         for &input in inputs {

@@ -28,6 +28,7 @@ mod eligible_index;
 mod face_references;
 mod loop_ring;
 mod pcurve_emission;
+mod semicircle;
 mod shell_references;
 mod split_shells;
 

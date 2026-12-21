@@ -38,7 +38,10 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
+
+type LaneRecords = OnceCell<Vec<(usize, usize, bool)>>;
 
 const EPS_DIMENSIONS_PROJECT_RELATION_POINT_DIMENSIONED_CIRCLES_E8: f64 = 1.0e-8;
 
@@ -85,19 +88,36 @@ impl DimensionedRelationCarrier<'_> {
     }
 }
 
-/// Resolve the construction state carried by a native radial-circle record
-/// for one dimension center.  The radial record's role is authoritative; a
-/// center/radius match alone is not enough because an ordinary circle and a
-/// construction circle can share the same solved center and radius.
+#[cfg(test)]
 fn native_dimensioned_circle_construction_state(
     lanes: &[FeatureInputLane],
     feature: &str,
     center: &SketchInputEntity,
     radius: f64,
 ) -> Option<bool> {
+    indexed_construction_state(
+        lanes,
+        &vec![LaneRecords::new(); lanes.len()],
+        feature,
+        center,
+        radius,
+    )
+}
+
+/// Resolve the construction state carried by a native radial-circle record
+/// for one dimension center.  The radial record's role is authoritative; a
+/// center/radius match alone is not enough because an ordinary circle and a
+/// construction circle can share the same solved center and radius.
+fn indexed_construction_state(
+    lanes: &[FeatureInputLane],
+    records: &[LaneRecords],
+    feature: &str,
+    center: &SketchInputEntity,
+    radius: f64,
+) -> Option<bool> {
     let center_coordinates = radial_construction_center(feature, center, radius)?;
     let mut state = None;
-    for lane in lanes {
+    for (lane, records) in lanes.iter().zip(records) {
         if !lane.sketch_entities.iter().any(|marker| {
             marker.id() == center.id() && marker.feature_ref.as_deref() == Some(feature)
         }) {
@@ -110,7 +130,7 @@ fn native_dimensioned_circle_construction_state(
             lane.sketch_entities
                 .iter()
                 .filter(|marker| marker.feature_ref.as_deref() == Some(feature)),
-            &radial_circle_records(&lane.native_payload),
+            records.get_or_init(|| radial_circle_records(&lane.native_payload)),
         )?;
     }
     state
@@ -441,8 +461,27 @@ fn unique_declared_entity_handle_circular_carrier<'a>(
     unique
 }
 
+#[cfg(test)]
 fn dimensioned_relation_carrier<'a>(
     lanes: &'a [FeatureInputLane],
+    markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
+    feature: &str,
+    operand: &FeatureInputOperand,
+    radius: f64,
+) -> Option<DimensionedRelationCarrier<'a>> {
+    indexed_relation_carrier(
+        lanes,
+        &vec![LaneRecords::new(); lanes.len()],
+        markers_by_id,
+        feature,
+        operand,
+        radius,
+    )
+}
+
+fn indexed_relation_carrier<'a>(
+    lanes: &'a [FeatureInputLane],
+    records: &[LaneRecords],
     markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
     feature: &str,
     operand: &FeatureInputOperand,
@@ -611,8 +650,7 @@ fn dimensioned_relation_carrier<'a>(
     if encoded_radius.is_some_and(|encoded| !same_dimension_length(encoded, radius)) {
         return None;
     }
-    let mut construction =
-        native_dimensioned_circle_construction_state(lanes, feature, marker, radius);
+    let mut construction = indexed_construction_state(lanes, records, feature, marker, radius);
     if construction.is_none() {
         construction =
             direct_point_dimension_center(lanes, feature, operand, radius).map(|_| false);
@@ -734,6 +772,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         sketches_by_feature.insert(native, sketch);
     }
     let ownership = owned_relation_parameters(nodes, parameters, lanes);
+    let records = vec![LaneRecords::new(); lanes.len()];
     let mut parameters_by_id = HashMap::<&cadmpeg_ir::design::ids::ParameterId, _>::new();
     let mut parameter_key_bytes = 0usize;
     for parameter in parameters {
@@ -783,8 +822,9 @@ pub(crate) fn project_dimensioned_sketch_geometry(
             if !(radius.is_finite() && radius > 0.0) {
                 continue;
             }
-            let Some(carrier) = dimensioned_relation_carrier(
+            let Some(carrier) = indexed_relation_carrier(
                 lanes,
+                &records,
                 &markers_by_id,
                 relation.feature_ref.as_str(),
                 operand,
@@ -857,8 +897,9 @@ pub(crate) fn project_dimensioned_sketch_geometry(
             if !(radius.is_finite() && radius > 0.0) {
                 continue;
             }
-            let carrier = dimensioned_relation_carrier(
+            let carrier = indexed_relation_carrier(
                 lanes,
+                &records,
                 &markers_by_id,
                 relation.feature_ref.as_str(),
                 operand,
@@ -992,6 +1033,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
         sketches_by_feature.insert(native_ref, sketch);
     }
     let ownership = owned_relation_parameters(nodes, parameters, lanes);
+    let records = vec![LaneRecords::new(); lanes.len()];
     let mut parameters_by_id = HashMap::<&cadmpeg_ir::design::ids::ParameterId, _>::new();
     for parameter in parameters {
         parameters_by_id.contains_key(&parameter.id);
@@ -1067,8 +1109,9 @@ pub(crate) fn project_relation_point_dimensioned_circles(
             else {
                 continue;
             };
-            let mut construction = native_dimensioned_circle_construction_state(
+            let mut construction = indexed_construction_state(
                 lanes,
+                &records,
                 relation.feature_ref.as_str(),
                 marker,
                 radius,

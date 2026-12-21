@@ -145,19 +145,40 @@ pub fn homogeneous_spans<const DIMENSION: usize>(
             insert_knot(degree, &mut working, endpoint)?;
         }
     }
-    let mut internal = Vec::new();
-    for knot in &working.knots {
-        if domain[0] < *knot && *knot < domain[1] {
-            internal.push(*knot);
+    // Feed the endpoint-refined spline in knot order. Inserting at span s
+    // reads at most knot s + degree and shifts only controls already fed.
+    // Keep the same insertion order (and rounding) as full-spline refinement.
+    let source = working;
+    let mut working = BezierWorkingSpline {
+        knots: Vec::new(),
+        controls: Vec::new(),
+    };
+    let mut fed = 0;
+    for run in source.knots.chunk_by(|a, b| a == b) {
+        let knot = run[0];
+        if knot <= domain[0] || knot >= domain[1] || run.len() >= degree {
+            continue;
+        }
+        let end = source.knots.partition_point(|&k| k <= knot);
+        working
+            .controls
+            .extend_from_slice(&source.controls[fed..end]);
+        let start = if fed == 0 { 0 } else { fed + degree };
+        working
+            .knots
+            .extend_from_slice(&source.knots[start..end + degree]);
+        fed = end;
+        for _ in run.len()..degree {
+            insert_knot(degree, &mut working, knot)?;
         }
     }
-    if !internal.is_empty() {
-        internal.dedup();
-    }
-    for knot in &internal {
-        while knot_multiplicity(&working.knots, *knot) < degree {
-            insert_knot(degree, &mut working, *knot)?;
-        }
+    if fed == 0 {
+        working = source;
+    } else {
+        working.controls.extend_from_slice(&source.controls[fed..]);
+        working
+            .knots
+            .extend_from_slice(&source.knots[fed + degree..]);
     }
     let mut spans = Vec::new();
     for span in degree..working.controls.len() {

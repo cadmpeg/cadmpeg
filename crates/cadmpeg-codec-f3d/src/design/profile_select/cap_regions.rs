@@ -1969,6 +1969,107 @@ impl<'a> HistoricalTopologyIndex<'a> {
         self.sorted_mask & flag != 0
     }
 
+    fn face_surface(&self, face: i64) -> Result<Option<i64>, Several> {
+        sole_by_key(
+            &self.topology.face_surfaces,
+            self.is_sorted(SORTED_FACE_SURFACES),
+            face,
+            |row| row.entity,
+        )
+        .map(|row| row.map(|binding| binding.carrier))
+    }
+
+    fn surface_plane(
+        &self,
+        surface: i64,
+    ) -> Result<Option<&'a crate::history_records::AsmHistoricalPlane>, Several> {
+        sole_by_key(
+            &self.topology.surface_planes,
+            self.is_sorted(SORTED_SURFACE_PLANES),
+            surface,
+            |row| row.surface,
+        )
+    }
+
+    fn surface_cylinders(
+        &self,
+        surface: i64,
+    ) -> Option<Vec<&'a crate::history_records::AsmHistoricalCylinder>> {
+        let rows = rows_by_key(
+            &self.topology.surface_cylinders,
+            self.is_sorted(SORTED_SURFACE_CYLINDERS),
+            surface,
+            |row| row.surface,
+        );
+        (!rows.is_empty()).then_some(rows)
+    }
+
+    fn face_loops(&self, face: i64) -> Result<Option<&'a [i64]>, Several> {
+        sole_by_key(
+            &self.topology.face_loops,
+            self.is_sorted(SORTED_FACE_LOOPS),
+            face,
+            |row| row.owner_ref,
+        )
+        .map(|row| row.map(|rel| rel.member_refs.as_slice()))
+    }
+
+    fn loop_coedges(&self, loop_id: i64) -> Result<Option<&'a [i64]>, Several> {
+        sole_by_key(
+            &self.topology.loop_coedges,
+            self.is_sorted(SORTED_LOOP_COEDGES),
+            loop_id,
+            |row| row.owner_ref,
+        )
+        .map(|row| row.map(|rel| rel.member_refs.as_slice()))
+    }
+
+    fn coedge_by_id(&self, coedge: i64) -> Result<Option<&'a AsmHistoricalCoedge>, Several> {
+        sole_by_key(
+            &self.topology.coedge_topology,
+            self.is_sorted(SORTED_COEDGE_BY_ID),
+            coedge,
+            |row| row.coedge,
+        )
+    }
+
+    fn edge_curve(
+        &self,
+        edge: i64,
+    ) -> Result<Option<&'a crate::history_records::AsmHistoricalOptionalCarrierBinding>, Several>
+    {
+        sole_by_key(
+            &self.topology.edge_curves,
+            self.is_sorted(SORTED_EDGE_CURVES),
+            edge,
+            |row| row.entity,
+        )
+    }
+
+    fn edge_vertices(
+        &self,
+        edge: i64,
+    ) -> Result<Option<&'a crate::history_records::AsmHistoricalEdge>, Several> {
+        sole_by_key(
+            &self.topology.edge_vertices,
+            self.is_sorted(SORTED_EDGE_VERTICES),
+            edge,
+            |row| row.edge,
+        )
+    }
+
+    fn curve_axis(
+        &self,
+        curve: i64,
+    ) -> Result<Option<&'a crate::history_records::AsmHistoricalCurveAxis>, Several> {
+        sole_by_key(
+            &self.topology.curve_axes,
+            self.is_sorted(SORTED_CURVE_AXES),
+            curve,
+            |row| row.curve,
+        )
+    }
+
     fn planes_only(topology: &'a AsmHistoricalTopology) -> Self {
         Self::new(topology)
     }

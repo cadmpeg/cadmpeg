@@ -673,6 +673,48 @@ fn inline_type24_frame_is_admitted_in_a_round_feature() {
 }
 
 #[test]
+fn bounded_positional_frame_is_admitted_in_a_round_feature() {
+    let mut scan = inline_type24_scan();
+    scan.surfaces.parameters[0].body = Vec::new();
+    let slots = cadmpeg_ir::units::FiniteVector::new([
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ])
+    .expect("finite frame");
+    let frame = crate::surface::cylinder_frame_readers::bounded_rotation_cylinder_frame(
+        [0.0, 0.0, std::f64::consts::FRAC_PI_2, 10.0],
+        [-1.0, -1.0, 0.0, 1.0, 1.0, 10.0],
+        slots,
+        1.0,
+    )
+    .expect("bounded cylinder frame");
+    scan.surfaces.parameters[0].carrier = crate::surface::SurfaceParameterCarrier::Resolved(
+        crate::surface::InlineSurfaceCarrier::Cylinder {
+            frame,
+            split_bounds: None,
+        },
+    );
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+
+    assert_eq!(
+        crate::decode::with_service_context(|ctx| super::transfer_positional_cylinders(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        ))
+        .expect("valid source object identity")
+        .transferred,
+        1
+    );
+    assert!(ir
+        .geometry
+        .surfaces
+        .iter()
+        .any(|surface| surface.id.as_str() == "creo:visibgeom:surface#7"));
+}
+
+#[test]
 fn positional_frame_reconciles_an_existing_model_cylinder() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.rows.push(crate::feature::rows::FeatureRow {

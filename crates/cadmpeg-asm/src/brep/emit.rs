@@ -5724,6 +5724,7 @@ pub(super) fn emit_attributes_dense(
         return Ok(());
     }
 
+    let mut chains = super::AttributeChains::default();
     for &pos in &view.attribs {
         let canon = view.canon_pos(pos);
         if reach.has(canon, R_EMITTED_ATTR) {
@@ -5731,27 +5732,20 @@ pub(super) fn emit_attributes_dense(
         }
         let record = records[pos].as_ref();
         out.mark(super::units::Pass::InheritedAttributes, record.index);
-        let Some(mut owner) = attribute_owner(record) else {
+        let Some(owner) = attribute_owner(record) else {
             continue;
         };
-        let mut target = None;
-        for _ in 0..=records.len() {
-            let Some(o_pos) = view.pos_of(owner) else {
-                break;
-            };
-            if let Some(host_kind) = host_kinds[o_pos] {
-                target =
-                    build_attr_target(host_kind, o_pos, owner, region_body_pos, view, id_cache);
-                break;
+        let target = chains.resolve(owner, |owner| {
+            let pos = view.pos_of(owner).ok_or(None)?;
+            if let Some(kind) = host_kinds[pos] {
+                return build_attr_target(kind, pos, owner, region_body_pos, view, id_cache)
+                    .ok_or(None);
             }
-            if (view.flags[o_pos] & FLAG_ENDS_WITH_ATTRIB) == 0 {
-                break;
+            if view.flags[pos] & FLAG_ENDS_WITH_ATTRIB == 0 {
+                return Err(None);
             }
-            let Some(next) = attribute_owner(records[o_pos].as_ref()) else {
-                break;
-            };
-            owner = next;
-        }
+            Err(attribute_owner(records[pos].as_ref()))
+        });
         if let Some(target) = target {
             reach.insert(canon, R_EMITTED_ATTR);
             out.attributes.push(source_attribute_inner(
@@ -5858,6 +5852,7 @@ pub fn emit_attributes(
         }
     }
 
+    let mut chains = super::AttributeChains::default();
     for record in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::InheritedAttributes, record.index);
         let index = i64::try_from(record.index).map_err(|_| {
@@ -5866,9 +5861,9 @@ pub fn emit_attributes(
         if !record.name.ends_with("-attrib") || emitted_attributes.contains(&index) {
             continue;
         }
-        if let Some(target) = attribute_owner(record)
-            .and_then(|owner| inherited_attribute_target(owner, by_index, &attribute_targets))
-        {
+        if let Some(target) = attribute_owner(record).and_then(|owner| {
+            inherited_attribute_target(owner, by_index, &attribute_targets, &mut chains)
+        }) {
             emitted_attributes.insert(index);
             out.attributes
                 .push(source_attribute_inner(record, target, None, format)?);

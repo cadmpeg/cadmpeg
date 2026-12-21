@@ -110,7 +110,9 @@ fn span(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<usize> {
     if t <= knots[degree] {
         return Some(degree);
     }
-    (degree..=last).find(|&index| t >= knots[index] && t < knots[index + 1])
+    let offset = knots[degree..=last].partition_point(|&knot| knot <= t);
+    let index = degree + offset.checked_sub(1)?;
+    (t < knots[index + 1]).then_some(index)
 }
 
 /// The nonzero basis functions of `degree`, at most [`MAX_DEGREE`], at `t`

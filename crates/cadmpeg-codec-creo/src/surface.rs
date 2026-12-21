@@ -3527,18 +3527,20 @@ impl RowReadings {
             .all(|boundary_types| {
                 let packed = self.kept(&self.packed, boundary_types);
                 let compact = self.kept(&self.compact, boundary_types);
-                self.frames
-                    .iter()
-                    .map(|frame| Some(frame.start))
-                    .chain(std::iter::once(None))
-                    .all(|region| {
-                        let count = |rows: &[SurfaceRow]| {
-                            rows.iter()
-                                .filter(|row| self.frame_of(row) == region)
-                                .count()
-                        };
-                        count(&packed) >= count(&compact)
-                    })
+                let mut available = BTreeMap::new();
+                for row in &packed {
+                    *available.entry(self.frame_of(row)).or_insert(0usize) += 1;
+                }
+                compact.iter().all(|row| {
+                    let Some(count) = available.get_mut(&self.frame_of(row)) else {
+                        return false;
+                    };
+                    if *count == 0 {
+                        return false;
+                    }
+                    *count -= 1;
+                    true
+                })
             })
     }
 }
@@ -7088,10 +7090,37 @@ pub(crate) fn prototype_cone_frame(record: &SurfacePrototypeRecord) -> Option<Po
     let [half_angle] = angles.as_slice() else {
         return None;
     };
-    decode_support_apex_cone_frame(
+    let half_angle = ApexConeHalfAngle::new(*half_angle)?;
+    if let Some(frame) = decode_support_apex_cone_frame(
         &local_system.body[3..],
-        ApexConeHalfAngle::new(*half_angle)?,
+        half_angle,
         &scalar::ScalarCache::default(),
+    ) {
+        return Some(frame);
+    }
+    let SurfaceNamedValue::ScalarArray(array) = &local_system.value else {
+        return None;
+    };
+    (array.dimensions() == 4 && array.count() == 3).then_some(())?;
+    let values: &[Option<f64>; 12] = array.values().try_into().ok()?;
+    let mut slots = [0.0; 12];
+    for (slot, value) in slots.iter_mut().zip(values) {
+        *slot = (*value)?;
+    }
+    let reference = crate::vecmath::normalize([slots[0], slots[3], slots[6]])?;
+    let transverse = crate::vecmath::normalize([slots[1], slots[4], slots[7]])?;
+    let axis = crate::vecmath::normalize([slots[2], slots[5], slots[8]])?;
+    let dot = crate::vecmath::dot;
+    (dot(reference, transverse).abs() <= EPS_SURFACE_AGREEMENT
+        && dot(reference, axis).abs() <= EPS_SURFACE_AGREEMENT
+        && dot(transverse, axis).abs() <= EPS_SURFACE_AGREEMENT
+        && dot(crate::vecmath::cross(reference, transverse), axis) >= 1.0 - EPS_SURFACE_AGREEMENT)
+        .then_some(())?;
+    PositionalConeFrame::new(
+        [slots[9], slots[10], slots[11]],
+        axis,
+        reference,
+        half_angle,
     )
 }
 

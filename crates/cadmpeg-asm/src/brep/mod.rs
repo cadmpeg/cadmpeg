@@ -1094,22 +1094,53 @@ fn decode_graph(
     Ok(out)
 }
 
+#[derive(Default)]
+struct AttributeChains {
+    resolved: FastMap<i64, Option<AttributeTarget>>,
+    path: Vec<i64>,
+}
+
+impl AttributeChains {
+    fn resolve(
+        &mut self,
+        mut owner: i64,
+        mut step: impl FnMut(i64) -> Result<AttributeTarget, Option<i64>>,
+    ) -> Option<AttributeTarget> {
+        let target = loop {
+            if let Some(cached) = self.resolved.get(&owner) {
+                break cached.clone();
+            }
+            // An unfinished visit resolves to no target if the chain cycles.
+            self.resolved.insert(owner, None);
+            self.path.push(owner);
+            match step(owner) {
+                Ok(target) => break Some(target),
+                Err(Some(next)) => owner = next,
+                Err(None) => break None,
+            }
+        };
+        for index in self.path.drain(..) {
+            self.resolved.insert(index, target.clone());
+        }
+        target
+    }
+}
+
 fn inherited_attribute_target<S: std::hash::BuildHasher>(
-    mut owner: i64,
+    owner: i64,
     by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
     targets: &HashMap<i64, AttributeTarget, S>,
+    chains: &mut AttributeChains,
 ) -> Option<AttributeTarget> {
-    for _ in 0..=by_index.len() {
-        if let Some(target) = targets.get(&owner) {
-            return Some(target.clone());
-        }
-        let attribute = by_index.get(&owner)?;
-        if !attribute.name.ends_with("-attrib") {
-            return None;
-        }
-        owner = attribute_owner(attribute)?;
-    }
-    None
+    chains.resolve(owner, |index| {
+        targets.get(&index).cloned().ok_or_else(|| {
+            let attribute = by_index.get(&index)?;
+            if !attribute.name.ends_with("-attrib") {
+                return None;
+            }
+            attribute_owner(attribute)
+        })
+    })
 }
 
 #[cfg(test)]

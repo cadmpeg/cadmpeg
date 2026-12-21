@@ -4657,9 +4657,7 @@ fn arrangement_departure(
         angle: chord.1.atan2(chord.0),
         curvature: DepartureCurvature::Unknown,
     };
-    let entity = entities
-        .iter()
-        .find(|entity| entity.id() == &edge.boundary.entity)?;
+    let entity = entities.get(edge.entity)?;
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(Departure {
             angle: chord_departure.angle,
@@ -4875,9 +4873,7 @@ fn arrangement_edge_box(
     entities: &[crate::design::sketches::SketchEntity],
     certified: [Point2; 2],
 ) -> Option<[Point2; 2]> {
-    let entity = entities
-        .iter()
-        .find(|entity| entity.id() == &edge.boundary.entity)?;
+    let entity = entities.get(edge.entity)?;
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Line { .. }) => {
             polyline_bounds(&[*edge.polyline.first()?, *edge.polyline.last()?])
@@ -6004,16 +6000,10 @@ fn arrangement_edges_coincident(
     {
         return Ok(true);
     }
-    let Some(left_entity) = entities
-        .iter()
-        .find(|entity| entity.id() == &left.boundary.entity)
-    else {
+    let Some(left_entity) = entities.get(left.entity) else {
         return Ok(false);
     };
-    let Some(right_entity) = entities
-        .iter()
-        .find(|entity| entity.id() == &right.boundary.entity)
-    else {
+    let Some(right_entity) = entities.get(right.entity) else {
         return Ok(false);
     };
     Ok(match (&left_entity.geometry, &right_entity.geometry) {
@@ -6118,16 +6108,14 @@ fn arrangement_edge_pieces(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<CertifiedPiece>>, CodecError> {
-    if let Some(segment) = arrangement_analytic_segment(edge, entities) {
+    let entity = geometric!(entities.get(edge.entity));
+    if let Some(segment) = analytic_segment_for_entity(edge, entity) {
         let piece = CertifiedPiece::Exact(segment);
         if edge.boundary.reversed && piece.is_arc() {
             return Ok(Some(vec![piece.reversed()]));
         }
         return Ok(Some(vec![piece]));
     }
-    let entity = geometric!(entities
-        .iter()
-        .find(|entity| entity.id() == &edge.boundary.entity));
     let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
         return Ok(None);
     };
@@ -6161,16 +6149,6 @@ fn arrangement_edge_pieces(
         return Ok(Some(pieces.rev().map(|piece| piece.reversed()).collect()));
     }
     Ok(Some(pieces.collect()))
-}
-
-fn arrangement_analytic_segment(
-    edge: &SketchArrangementEdge,
-    entities: &[crate::design::sketches::SketchEntity],
-) -> Option<ProfileBoundarySegment> {
-    let entity = entities
-        .iter()
-        .find(|entity| entity.id() == &edge.boundary.entity)?;
-    analytic_segment_for_entity(edge, entity)
 }
 
 fn arrangement_analytic_segment_mapped(

@@ -343,14 +343,16 @@ impl<'ir> FaceFrame<'_, 'ir> {
         let mut max_gap: f64 = 0.0;
         let mut off_surface: f64 = 0.0;
         let mut deviations: Vec<(&'ir str, f64)> = Vec::new();
+        let mut positions: FastMap<&str, usize> = crate::fast_map();
         let mut deviate = |edge: Option<&'ir Coedge>, amount: f64| {
             let Some(edge) = edge.map(|coedge| coedge.edge.as_str()) else {
                 return;
             };
-            match deviations.iter_mut().find(|(id, _)| *id == edge) {
-                Some((_, largest)) => *largest = largest.max(amount),
-                None => deviations.push((edge, amount)),
-            }
+            let index = *positions.entry(edge).or_insert_with(|| {
+                deviations.push((edge, amount));
+                deviations.len() - 1
+            });
+            deviations[index].1 = deviations[index].1.max(amount);
         };
         let mut directed = true;
         let mut pcurve_order = Vec::new();

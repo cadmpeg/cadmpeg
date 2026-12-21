@@ -112,6 +112,11 @@ pub(super) fn keep_faces_and_carriers_dense(
     reach: &mut ReachableBits,
     id_cache: &mut IdCache,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let mut sentinels: super::FastSet<_> = out
+        .mesh_surface_sentinels
+        .iter()
+        .filter_map(|s| usize::try_from(s.record_index).ok())
+        .collect();
     let TopologyContext {
         ctx,
         token_table,
@@ -275,12 +280,7 @@ pub(super) fn keep_faces_and_carriers_dense(
             reach.mark_unknown_surface(surf_pos);
             reach.insert(surf_pos, R_UNDECODED_CARRIER);
             if surf_kind == RecordKind::MeshSurface && surf_rec.chunks().next().is_none() {
-                if !reach.neutral
-                    && out.order.is_none()
-                    && !out.mesh_surface_sentinels.iter().any(|sentinel| {
-                        usize::try_from(sentinel.record_index).ok() == Some(surf_rec.index)
-                    })
-                {
+                if !reach.neutral && out.order.is_none() && sentinels.insert(surf_rec.index) {
                     out.mesh_surface_sentinels.push(MeshSurfaceSentinel {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),

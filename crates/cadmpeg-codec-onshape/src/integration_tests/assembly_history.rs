@@ -114,11 +114,10 @@ fn decode_with_validation(bytes: &[u8]) -> DecodeResult {
         "{:#?}",
         report.findings
     );
-    crate::test_support::review::validate(
-        crate::test_support::codec()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap(),
-    );
+    let validation =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
+            .unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
     result
 }
 

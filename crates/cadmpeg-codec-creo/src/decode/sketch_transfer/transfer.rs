@@ -17,7 +17,7 @@ use super::super::sketch::intersect::{
     resolved_trim_vertex_coordinates, trimmed_section_segment_geometry_with_missing_line,
 };
 use super::super::sketch::radii::{
-    resolved_section_radii, section_axis_reference_line_geometry, trim_segment_id,
+    section_axis_reference_line_geometry, section_radii_with_coordinates, trim_segment_id,
 };
 use super::super::sketch::skamp::section_segment_rows;
 use super::super::sketch_ids::{
@@ -184,7 +184,7 @@ pub(in super::super) fn transfer_sketches(
                 points.insert(*point, [*u, *v]);
             }
         }
-        let radii = resolved_section_radii(ctx, definition)?;
+        let radii = section_radii_with_coordinates(definition, &variable_points);
         let missing_line_geometry = saved_section_missing_line_geometry(definition);
         let solved = collect_numeric_set(
             definition

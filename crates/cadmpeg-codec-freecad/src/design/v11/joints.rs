@@ -86,6 +86,13 @@ pub(super) fn project(
         .map(|object| (object.id().as_str(), object))
         .collect::<HashMap<_, _>>();
     let mut grouped = BTreeMap::<&str, BTreeSet<Member>>::new();
+    let mut by_owner = std::collections::HashMap::<_, Vec<_>>::new();
+    for property in properties {
+        by_owner
+            .entry(property.owner.as_str())
+            .or_default()
+            .push(property);
+    }
     for record in assembly.joints {
         let definition = products.definition(record.object()).unwrap_or(root);
         match &record.body {
@@ -116,10 +123,7 @@ pub(super) fn project(
                 }
             }
             JointBody::Pair { kind, connectors } => {
-                let held = properties
-                    .iter()
-                    .filter(|property| property.owner == record.object())
-                    .collect::<Vec<_>>();
+                let held = by_owner.get(record.object()).map_or(&[][..], Vec::as_slice);
                 let owned =
                     |name: &str| held.iter().copied().find(|property| property.name == name);
                 let [first, second] = connectors.as_ref();
@@ -190,10 +194,10 @@ pub(super) fn project(
                     )));
                     continue;
                 };
-                let driven = driven(&held);
+                let driven = driven(held);
                 let minted = by_id
                     .get(record.object())
-                    .map(|object| mint(object, &id, &held, record.parameters()))
+                    .map(|object| mint(object, &id, held, record.parameters()))
                     .unwrap_or_default();
                 let bindings = minted
                     .iter()
@@ -700,8 +704,12 @@ impl Read<'_> {
 
 /// What the joint projection reads from the product structure.
 struct Products<'a> {
-    definitions: &'a [ProductDefinition],
-    occurrences: &'a [Occurrence],
+    definitions: HashMap<&'a ProductDefinitionId, &'a ProductDefinition>,
+    native: HashMap<&'a str, &'a ProductDefinitionId>,
+    parents: HashMap<&'a OccurrenceId, &'a ProductDefinition>,
+    placements: HashMap<&'a ProductDefinitionId, Vec<&'a Occurrence>>,
+    primary: HashMap<&'a str, Vec<&'a Occurrence>>,
+    children: HashMap<(&'a ProductDefinitionId, &'a str), Vec<&'a Occurrence>>,
     /// The name of each object, by id.
     names: HashMap<&'a str, &'a str>,
     /// The id of each object, by name.
@@ -739,9 +747,43 @@ impl<'a> Products<'a> {
                 owners.entry(object).or_insert(property.owner.as_str());
             }
         }
+        let mut definitions = HashMap::new();
+        let mut native = HashMap::new();
+        let mut parents = HashMap::new();
+        let mut placements = HashMap::<_, Vec<_>>::new();
+        let mut primary = HashMap::<_, Vec<_>>::new();
+        let mut children = HashMap::<_, Vec<_>>::new();
+        let mut occurrences = HashMap::new();
+        for o in &ir.model.occurrences {
+            occurrences.entry(&o.id).or_insert(o);
+            if !crate::product::is_listing_copy(o.id.as_str()) {
+                placements.entry(&o.prototype).or_default().push(o);
+                if let Some(id) = &o.native_ref {
+                    primary.entry(id.as_str()).or_default().push(o);
+                }
+            }
+        }
+        for d in &ir.model.product_definitions {
+            definitions.entry(&d.id).or_insert(d);
+            if let Some(id) = &d.native_ref {
+                native.entry(id.as_str()).or_insert(&d.id);
+            }
+            for id in &d.occurrences {
+                parents.entry(id).or_insert(d);
+                if let Some(&o) = occurrences.get(id) {
+                    if let Some(key) = &o.native_ref {
+                        children.entry((&d.id, key.as_str())).or_default().push(o);
+                    }
+                }
+            }
+        }
         Self {
-            definitions: &ir.model.product_definitions,
-            occurrences: &ir.model.occurrences,
+            definitions,
+            native,
+            parents,
+            placements,
+            primary,
+            children,
             names: objects
                 .iter()
                 .map(|object| (object.id().as_str(), object.name().as_str()))
@@ -775,22 +817,7 @@ impl<'a> Products<'a> {
             Some(group) => self.owners.get(group)?,
             None => owner,
         };
-        self.definitions
-            .iter()
-            .find(|definition| {
-                definition
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some(*assembly)
-            })
-            .map(|definition| &definition.id)
-    }
-
-    fn primary_occurrences(&self) -> impl Iterator<Item = &'a Occurrence> + '_ {
-        self.occurrences
-            .iter()
-            .filter(|occurrence| !crate::product::is_listing_copy(occurrence.id.as_str()))
+        self.native.get(*assembly).copied()
     }
 
     /// The one occurrence of object `object` among `candidates`: an
@@ -826,16 +853,14 @@ impl<'a> Products<'a> {
         occurrence: &'a Occurrence,
     ) -> Option<Vec<&'a Occurrence>> {
         let mut route = vec![occurrence];
-        for _ in 0..=self.occurrences.len() {
+        for _ in 0..=self.parents.len() {
             let last = route.last()?;
-            let owner = cadmpeg_ir::products::owner(self.definitions, &last.id)?;
+            let owner = self.parents.get(&last.id)?;
             if &owner.id == root {
                 route.reverse();
                 return Some(route);
             }
-            let mut placements = self
-                .primary_occurrences()
-                .filter(|occurrence| occurrence.prototype == owner.id);
+            let mut placements = self.placements.get(&owner.id)?.iter().copied();
             let placement = placements.next()?;
             if placements.next().is_some() {
                 return None;
@@ -856,19 +881,19 @@ impl<'a> Products<'a> {
         object: &str,
         sub: &str,
     ) -> (Vec<OccurrenceId>, String) {
-        let own = self.definitions.iter().any(|definition| {
-            &definition.id == root
-                && definition
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some(object)
-        });
+        let own = self
+            .definitions
+            .get(root)
+            .and_then(|d| d.native_ref.as_ref())
+            .is_some_and(|id| id.as_str() == object);
         let path = if own {
             Some(Vec::new())
         } else {
-            Self::sole(object, self.primary_occurrences())
-                .and_then(|occurrence| self.path_to(root, occurrence))
+            Self::sole(
+                object,
+                self.primary.get(object).into_iter().flatten().copied(),
+            )
+            .and_then(|occurrence| self.path_to(root, occurrence))
         };
         let Some(mut path) = path else {
             let name = self.names.get(object).copied().unwrap_or(object);
@@ -883,17 +908,7 @@ impl<'a> Products<'a> {
         while let Some((segment, tail)) = rest.split_once('.') {
             let prototype = path.last().map_or(root, |last| &last.prototype);
             let Some(next) = self.ids.get(segment).and_then(|segment| {
-                let children = self
-                    .definitions
-                    .iter()
-                    .find(|definition| &definition.id == prototype)?
-                    .occurrences
-                    .iter()
-                    .filter_map(|id| {
-                        self.occurrences
-                            .iter()
-                            .find(|occurrence| &occurrence.id == id)
-                    });
+                let children = self.children.get(&(prototype, *segment))?.iter().copied();
                 Self::sole(segment, children)
             }) else {
                 break;

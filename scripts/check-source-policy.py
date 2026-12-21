@@ -1567,7 +1567,14 @@ def member_has_doc(
     return False
 
 
-def mirror_members(lines: list[str], masked: list[str], kind: str, index: int):
+def line_offsets(masked):
+    offsets = [0]
+    for line in masked:
+        offsets.append(offsets[-1] + len(line) + 1)
+    return offsets
+
+
+def mirror_members(lines, masked, kind, index, text, offsets):
     """Yield each documented-or-not member of one mirror declaration.
 
     A field of the declaration, a variant of an enum, and a field of a
@@ -1581,8 +1588,7 @@ def mirror_members(lines: list[str], masked: list[str], kind: str, index: int):
         body += 1
     if body >= len(masked):
         return
-    text = "\n".join(masked)
-    body_offset = sum(len(line) + 1 for line in masked[:body]) + masked[body].index("{")
+    body_offset = offsets[body] + masked[body].index("{")
     depth = 1
     parentheses = 0
     brackets = 0
@@ -1670,7 +1676,7 @@ def member_type_text(masked: list[str], index: int, end: int) -> str:
     return "".join(pieces)
 
 
-def flattened_member_types(lines: list[str], masked: list[str], kind: str, index: int) -> set[str]:
+def flattened_member_types(lines: list[str], masked: list[str], members, index: int) -> set[str]:
     """Type names the declaration at ``index`` publishes through `serde(flatten)`.
 
     A flattened member states no property of its own, so the names here are the
@@ -1685,7 +1691,7 @@ def flattened_member_types(lines: list[str], masked: list[str], kind: str, index
         return set()
     end = find_matching_brace_end(masked, body)
     names: set[str] = set()
-    for _, line, _ in mirror_members(lines, masked, kind, index):
+    for _, line, _ in members:
         flattened = any(
             SERDE_ATTRIBUTE.search(block) is not None and SERDE_FLATTEN.search(block) is not None
             for block in member_attribute_blocks(lines, masked, line, index)
@@ -1851,11 +1857,18 @@ def scan_wire_mirror_docs(sources: dict[Path, str]) -> list[Finding]:
     # is a mirror as well. The walk repeats until it finds nothing new, which
     # carries the rule through a mirror that flattens a type that flattens
     # another.
+    mirror_sources = {}
+    members = {}
     pending = list(mirrors)
     while pending:
         path, index = pending.pop()
         lines, masked = parsed[path]
-        for target in flattened_member_types(lines, masked, kinds[(path, index)], index):
+        if path not in mirror_sources:
+            mirror_sources[path] = ("\n".join(masked), line_offsets(masked))
+        members[path, index] = list(mirror_members(
+            lines, masked, kinds[path, index], index, *mirror_sources[path]
+        ))
+        for target in flattened_member_types(lines, masked, members[path, index], index):
             for found in resolve(path, declaration_modules[(path, index)], target):
                 if found not in mirrors:
                     mirrors.add(found)
@@ -1870,7 +1883,7 @@ def scan_wire_mirror_docs(sources: dict[Path, str]) -> list[Finding]:
             for kind, index in entries:
                 if (path, index) not in mirrors:
                     continue
-                for member, line, start_line in mirror_members(lines, masked, kind, index):
+                for member, line, start_line in members[path, index]:
                     if member_has_doc(lines, masked, line, start_line, index):
                         continue
                     findings.append(Finding(
@@ -3067,6 +3080,7 @@ def scan_native_byte_fields(
         code, _ = production_source(source)
         lines = source.splitlines()
         masked = code.splitlines()
+        offsets = line_offsets(masked)
         serialize_impls = impl_targets(code, "Serialize")
         deserialize_impls = impl_targets(code, r"Deserialize(?:\s*<[^>]*>)?")
         for kind, name, index, attrs in type_declarations(lines, masked):
@@ -3084,7 +3098,7 @@ def scan_native_byte_fields(
                            and not re.search(r"\b(?:from|try_from)\s*=", conversions)) or name in deserialize_impls
             if not (serialize or deserialize):
                 continue
-            offset = sum(len(line) + 1 for line in masked[:index])
+            offset = offsets[index]
             declaration = TYPE_DECL.match(masked[index])
             start = offset + declaration.end()
             # Generics can contain array types. The body starts after them.

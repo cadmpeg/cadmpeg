@@ -290,7 +290,7 @@ impl ExpansionBudget {
 struct ExpansionUndo {
     links: Vec<(usize, String)>,
     outcomes: Vec<usize>,
-    capped: Vec<usize>,
+    capped: std::collections::BTreeSet<usize>,
 }
 
 impl ExpansionUndo {
@@ -1919,20 +1919,21 @@ impl<'a> DecodeContext<'a> {
 
             derived_ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&curve.id));
         }
-        let procedural_owners: Vec<(cadmpeg_ir::ids::SurfaceId, String)> = ir.geometry.surfaces
-            [before.arena_len::<Surface>()..]
-            .iter()
-            .filter_map(|surface| {
-                Some((
-                    surface.id.clone(),
-                    surface
-                        .geometry
-                        .procedural_construction()?
-                        .as_str()
-                        .to_owned(),
-                ))
-            })
-            .collect();
+        let procedural_owners: std::collections::HashMap<String, cadmpeg_ir::ids::SurfaceId> =
+            ir.geometry.surfaces[before.arena_len::<Surface>()..]
+                .iter()
+                .rev()
+                .filter_map(|surface| {
+                    Some((
+                        surface
+                            .geometry
+                            .procedural_construction()?
+                            .as_str()
+                            .to_owned(),
+                        surface.id.clone(),
+                    ))
+                })
+                .collect();
         for surface in before
             .added_mut::<Surface>(ir)
             .ok_or_else(|| "instance decode removed existing surfaces".to_string())?
@@ -2038,10 +2039,7 @@ impl<'a> DecodeContext<'a> {
             let kept = if transform.is_proper_rigid() {
                 let mut kept = Vec::new();
                 for procedure in &ir.geometry.procedural_surfaces[procedural_surface_start..] {
-                    let Some((owner, _)) = procedural_owners
-                        .iter()
-                        .find(|(_, id)| id == procedure.id.as_str())
-                    else {
+                    let Some(owner) = procedural_owners.get(procedure.id.as_str()) else {
                         continue;
                     };
                     if let Some(moved) = place_procedural_surface(procedure, transform) {
@@ -2058,8 +2056,12 @@ impl<'a> DecodeContext<'a> {
                 annotations.remove_entity(procedure.id.as_str());
                 omitted.insert(procedure.id.as_str().to_owned());
             }
+            let kept_ids = kept
+                .iter()
+                .map(|(_, m)| &m.id)
+                .collect::<std::collections::HashSet<_>>();
             for procedure in &ir.geometry.procedural_surfaces[procedural_surface_start..] {
-                if !kept.iter().any(|(_, moved)| moved.id == procedure.id) {
+                if !kept_ids.contains(&procedure.id) {
                     annotations.remove_entity(procedure.id.as_str());
                     omitted.insert(procedure.id.as_str().to_owned());
                 }
@@ -2793,7 +2795,7 @@ impl<'a> DecodeContext<'a> {
     /// rejected expansion does not give it up.
     fn note_entity_cap(&mut self) {
         if let (Some(undo), Some(selected)) = (&mut self.expansion_undo, &self.instance_selection) {
-            undo.capped.push(selected.source_order);
+            undo.capped.insert(selected.source_order);
         }
     }
 
@@ -2931,6 +2933,7 @@ impl<'a> DecodeContext<'a> {
 
                 let mut vertices = Vec::new();
 
+                let point_start = self.session.document().geometry.points.len();
                 for (index, position) in points.into_iter().enumerate() {
                     let point_key = key.clone().then(cadmpeg_ir::identity_key!(".")).then(index);
                     let point_id = cadmpeg_ir::ids::PointId::compose(
@@ -2977,17 +2980,10 @@ impl<'a> DecodeContext<'a> {
                     .append_geometry_mut()?
                     .bodies
                     .push(body(body_id.clone(), &display));
-                let point_prefix = format!("rhino:object:point#{key}.");
-                for point in self
-                    .session
-                    .document()
-                    .geometry
-                    .points
-                    .iter()
-                    .filter(|point| point.id.as_str().starts_with(&point_prefix))
-                {
-                    set_exactness(
-                        &mut self.annotations,
+                let mut annotations =
+                    AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
+                for point in &self.session.document().geometry.points[point_start..] {
+                    annotations.exactness(
                         &point.id,
                         if scaled {
                             Exactness::Derived
@@ -2996,6 +2992,7 @@ impl<'a> DecodeContext<'a> {
                         },
                     );
                 }
+                self.annotations = annotations.build();
                 self.append_link(source_order, body_id.as_str())?;
             }
             crate::curves::DecodedGeometry::Curve { curve } => {

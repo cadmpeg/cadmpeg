@@ -3503,23 +3503,7 @@ fn build_ir(
     ir.geometry.pcurves = brep.pcurves;
     ir.model.tessellations.append(&mut brep.tessellations);
     *admitted_entities = brep_entities;
-    if let Some(lane_cache) = &lane_cache {
-        crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
-            ctx,
-            &mut read.sketch_constraints,
-            &read.sketches,
-            &read.nodes,
-            &read.sketch_entities,
-            &read.parameters,
-            crate::resolved_features::lane_cache::CachedLanes {
-                lanes: &all_lanes,
-                context: crate::resolved_features::lane_cache::CachedLaneContext {
-                    cache: Some(lane_cache),
-                    plane_frames: None,
-                    exact: Some(&exact_profiles),
-                },
-            },
-        )?;
+    if modeling {
         read.sweep_paths = crate::resolved_features::sweeps::sweeps(
             &read.nodes,
             &histories,

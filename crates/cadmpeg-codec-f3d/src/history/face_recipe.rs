@@ -307,7 +307,7 @@ impl FaceRecipeIndex {
         })
     }
 
-    fn node_matches(
+    fn node_incident_matches(
         &self,
         node: &DesignFaceRecipeStructure,
         edge: i64,
@@ -319,13 +319,6 @@ impl FaceRecipeIndex {
         let [left, right] = faces.as_slice() else {
             return false;
         };
-        let Some(Some(vertices)) = self.endpoints.get(&edge) else {
-            return false;
-        };
-        let closed = vertices[0] == vertices[1];
-        if closed != (node.sides.len() == 1) || node.sides.is_empty() {
-            return false;
-        }
         let Some(root) = usize::try_from(node.root).ok().and_then(|i| lanes.get(i)) else {
             return false;
         };
@@ -335,9 +328,25 @@ impl FaceRecipeIndex {
         else {
             return false;
         };
-        if !(root.contains(left) && other.contains(right)
-            || root.contains(right) && other.contains(left))
-        {
+        root.contains(left) && other.contains(right) || root.contains(right) && other.contains(left)
+    }
+
+    fn node_matches(
+        &self,
+        node: &DesignFaceRecipeStructure,
+        edge: i64,
+        lanes: &[BTreeSet<i64>],
+    ) -> bool {
+        if !self.node_incident_matches(node, edge, lanes) {
+            return false;
+        }
+        let faces = &self.edge_faces[&edge];
+        let left = faces[0];
+        let Some(Some(vertices)) = self.endpoints.get(&edge) else {
+            return false;
+        };
+        let closed = vertices[0] == vertices[1];
+        if closed != (node.sides.len() == 1) || node.sides.is_empty() {
             return false;
         }
         let ordinals = |side: usize| {
@@ -352,15 +361,15 @@ impl FaceRecipeIndex {
                 .is_some_and(|fan| fan_matches(&ordinals(0), &fan, lanes));
         }
         let fans = [
-            self.fan(edge, vertices[0], *left),
-            self.fan(edge, vertices[1], *left),
+            self.fan(edge, vertices[0], left),
+            self.fan(edge, vertices[1], left),
         ];
         let matches = |side: usize, endpoint: usize| {
             let ordinals = ordinals(side);
             match fans[endpoint].as_deref() {
                 Some(fan) => fan_matches(&ordinals, fan, lanes),
                 None => {
-                    self.branching_fan_matches(edge, vertices[endpoint], *left, &ordinals, lanes)
+                    self.branching_fan_matches(edge, vertices[endpoint], left, &ordinals, lanes)
                 }
             }
         };
@@ -573,7 +582,7 @@ impl FaceRecipeIndex {
         mixed_nodes::resolve_mixed_boundary_program(self, operand, work)
     }
 
-    fn resolve_loop_program(
+    pub(super) fn resolve_loop_program(
         &self,
         operand: &DesignFaceOperand,
         work: &WorkBudget,
@@ -635,6 +644,12 @@ impl FaceRecipeIndex {
         for node in nodes {
             let mut edges = Vec::new();
             for &edge in boundary {
+                if !work.charge() {
+                    return Err(BudgetExhausted);
+                }
+                if !self.node_incident_matches(node, edge, lanes) {
+                    continue;
+                }
                 let cost = self.match_work(edge).ok_or(BudgetExhausted)?;
                 if !work.charge_by(cost) {
                     return Err(BudgetExhausted);

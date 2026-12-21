@@ -13,7 +13,6 @@ use super::{
     MAX_SKETCH_RECORDS,
 };
 use crate::layout::fillet_edge_item;
-use crate::native::EntryRecord;
 
 /// One fillet of one radius.
 #[derive(Debug, Clone, PartialEq)]
@@ -128,7 +127,7 @@ pub(super) fn read_fillet(
     ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
-    entries: &[EntryRecord],
+    entries: &std::collections::HashMap<&str, &[u8]>,
     links: &Links<'_>,
 ) -> Result<Option<ReadFillet>, CodecError> {
     if kind != "Part::Fillet" {
@@ -156,7 +155,7 @@ pub(super) fn read_chamfer(
     ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
-    entries: &[EntryRecord],
+    entries: &std::collections::HashMap<&str, &[u8]>,
     program_version: Option<&str>,
     links: &Links<'_>,
 ) -> Result<Option<ReadChamfer>, CodecError> {
@@ -256,7 +255,7 @@ fn design_edges(
 fn part_edges(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
-    entries: &[EntryRecord],
+    entries: &std::collections::HashMap<&str, &[u8]>,
     links: &Links<'_>,
 ) -> Result<Option<(ReadEdges, Vec<PartFilletEdge>)>, CodecError> {
     let base = links.selection(required!(property(properties, "Base")));
@@ -398,16 +397,12 @@ struct PartFilletEdge {
 fn part_fillet_edge_values(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
-    entries: &[EntryRecord],
+    entries: &std::collections::HashMap<&str, &[u8]>,
 ) -> Result<Option<Vec<PartFilletEdge>>, CodecError> {
     let Some(entry_name) = property.side_entries().first() else {
         return Ok(None);
     };
-    let Some(data) = entries
-        .iter()
-        .find(|entry| entry.name() == *entry_name)
-        .map(EntryRecord::data)
-    else {
+    let Some(data) = entries.get(entry_name.as_str()).copied() else {
         return Ok(None);
     };
     let mut view = View::over_retained(data);

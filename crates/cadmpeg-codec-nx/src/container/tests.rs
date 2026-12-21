@@ -175,7 +175,7 @@ fn container_caches_owned_section_layouts() {
     assert!(container.om_section_cache.get().is_some_and(|cache| {
         matches!(
             cache,
-            container::FramedSectionCache::Owned { layouts } if layouts.len() == 1
+            container::FramedSectionCache::Owned { layouts, .. } if layouts.len() == 1
         )
     }));
 }

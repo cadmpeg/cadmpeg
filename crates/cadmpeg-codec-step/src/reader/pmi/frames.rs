@@ -241,6 +241,13 @@ pub(in crate::reader) fn place_on_drawings(
         .filter_map(|drawing| Some((step_instance_id(drawing.id.as_str())?, drawing.id.clone())))
         .collect::<BTreeMap<_, _>>();
     let frames = frames(exchange, corners, &drawings, &turns(ir));
+    let annotations = ir
+        .model
+        .pmi
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<BTreeMap<_, _>>();
     for presentation in flat {
         let mut listed = presentation
             .items
@@ -282,11 +289,9 @@ pub(in crate::reader) fn place_on_drawings(
                 );
                 Angle::new(sin.portable_atan2(cos))
             });
-        let annotation = ir
-            .model
-            .pmi
-            .iter_mut()
-            .find(|annotation| annotation.id == presentation.annotation);
+        let annotation = annotations
+            .get(&presentation.annotation)
+            .and_then(|&i| ir.model.pmi.get_mut(i));
         if let Some(PmiDefinition::Presentation(definition)) =
             annotation.map(|annotation| &mut annotation.definition)
         {

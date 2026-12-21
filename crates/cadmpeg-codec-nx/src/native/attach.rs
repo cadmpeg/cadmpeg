@@ -1448,7 +1448,10 @@ fn attach_feature_operations(
             label.value == "BLOCK" && block_dimensions_by_operation.contains_key(label.id.as_str())
         });
     losses.extend(recognition_floor_loss(&ir.tolerances, recognisers_run));
-    if let Some(projection) = hole_body_projection(ir, &simple_hole_operations, &hole_outputs) {
+    let hole_geometry = feature_projection::HoleGeometry::new(ir);
+    if let Some(projection) =
+        hole_body_projection(&hole_geometry, &simple_hole_operations, &hole_outputs)
+    {
         hole_outputs.extend(projection.outputs);
         simple_hole_diameters.extend(projection.diameters);
     }
@@ -1456,7 +1459,7 @@ fn attach_feature_operations(
         counterbore_operations(simple_hole_templates, &operation_positions).unwrap_or_default();
     let mut counterbore_dimensions = BTreeMap::new();
     if let Some(projection) =
-        counterbore_body_projection(ctx, ir, &counterbore_operations, &hole_outputs)?
+        counterbore_body_projection(ctx, &hole_geometry, &counterbore_operations, &hole_outputs)?
     {
         hole_outputs.extend(projection.outputs);
         simple_hole_diameters.extend(projection.diameters);
@@ -1465,25 +1468,30 @@ fn attach_feature_operations(
     let blind_hole_operations =
         blind_hole_operations(simple_hole_templates, &operation_positions).unwrap_or_default();
     let mut blind_hole_depths = BTreeMap::new();
-    if let Some(projection) = blind_hole_body_projection(ir, &blind_hole_operations, &hole_outputs)
+    if let Some(projection) =
+        blind_hole_body_projection(&hole_geometry, &blind_hole_operations, &hole_outputs)
     {
         hole_outputs.extend(projection.outputs);
         simple_hole_diameters.extend(projection.diameters);
         blind_hole_depths = projection.blind_depths;
     }
     let simple_hole_placements =
-        hole_axis_placements_for_operations(ir, &simple_hole_operations, &hole_outputs);
+        hole_axis_placements_for_operations(&hole_geometry, &simple_hole_operations, &hole_outputs);
     let counterbore_hole_placements = counterbore_axis_placements_for_operations(
         ctx,
-        ir,
+        &hole_geometry,
         &counterbore_operations,
         &hole_outputs,
     )?;
-    let blind_hole_placements =
-        blind_hole_axis_placements_for_operations(ir, &blind_hole_operations, &hole_outputs);
-    let simple_hole_chamfers = simple_hole_chamfers(ctx, ir, simple_hole_templates, &hole_outputs)?;
+    let blind_hole_placements = blind_hole_axis_placements_for_operations(
+        &hole_geometry,
+        &blind_hole_operations,
+        &hole_outputs,
+    );
+    let simple_hole_chamfers =
+        simple_hole_chamfers(ctx, &hole_geometry, simple_hole_templates, &hole_outputs)?;
     let hole_packages = hole_package_projection(
-        ir,
+        &hole_geometry,
         simple_hole_templates,
         simple_hole_construction_groups,
         hole_package_construction_group_uses,
@@ -1493,6 +1501,7 @@ fn attach_feature_operations(
             chamfers: &simple_hole_chamfers,
         },
     );
+    drop(hole_geometry);
     let mut feature_ids_by_operation = BTreeMap::new();
     for label in labels {
         const PREFIX: &str = "nx:feature-history:feature#";

@@ -7,6 +7,24 @@ use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 use std::io::{Cursor, Read, Write};
 
+#[test]
+fn occurrence_counts_ignore_long_tokens_and_span_writes() {
+    let text = br#"["id:1","id:10","longer id:1","id:1"]"#;
+    for width in 1..=text.len() {
+        let key = b"id:1".as_slice();
+        let mut counter = super::OccurrenceCounts {
+            counts: [(key, 0)].into(),
+            longest: key.len(),
+            token: Vec::new(),
+            skipped: false,
+        };
+        for chunk in text.chunks(width) {
+            counter.write_all(chunk).unwrap();
+        }
+        assert_eq!(counter.counts[key], 2);
+    }
+}
+
 /// The revolve fixture's bundle with `states` as its bodydetails, each a list of
 /// (part id, part name).
 fn with_parts(states: &[(usize, &[(&str, &str)])]) -> Vec<u8> {

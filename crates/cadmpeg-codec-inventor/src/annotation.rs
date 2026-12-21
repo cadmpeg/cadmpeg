@@ -826,6 +826,12 @@ fn feature_faces(
         return Vec::new();
     };
     let mut faces = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut novel = |target: &PmiTarget| match target {
+        PmiTarget::Face { face } => seen.insert((true, face.as_str().to_owned())),
+        PmiTarget::Edge { edge } => seen.insert((false, edge.as_str().to_owned())),
+        _ => true,
+    };
     if let Some(collection) = parsed.face_collection {
         match scope.selections.collections.get(&collection) {
             Some(items) => {
@@ -833,7 +839,7 @@ fn feature_faces(
                     match face_item_faces(scope, *item) {
                         Some(item_faces) => {
                             for face in item_faces {
-                                if !faces.contains(&face) {
+                                if novel(&face) {
                                     faces.push(face);
                                 }
                             }
@@ -848,7 +854,7 @@ fn feature_faces(
     if parent.is_none() {
         for member in &parsed.members {
             for face in feature_faces(scope, *member, Some(feature), outcome) {
-                if !faces.contains(&face) {
+                if novel(&face) {
                     faces.push(face);
                 }
             }

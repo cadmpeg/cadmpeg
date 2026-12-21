@@ -79,16 +79,52 @@ pub(super) fn instance_rows(
             matched = false;
             continue;
         }
-        let mut free: Vec<Transform> = second.clone();
+        // Rank by translation for pruning, but break ties by the current
+        // swap_remove slot, not by rank or original input order.
+        let x = |i: usize| second[i].affine_rows()[0][3];
+        let mut order: Vec<_> = (0..second.len()).collect();
+        order.sort_unstable_by(|&a, &b| x(a).total_cmp(&x(b)));
+        let mut active: std::collections::BTreeSet<_> = (0..order.len()).collect();
+        let mut free: Vec<_> = (0..second.len()).collect();
+        let mut slot = free.clone();
         for placement in first {
-            let nearest = free
-                .iter()
-                .enumerate()
-                .map(|(at, other)| (at, deviation(*placement, *other, scale)))
-                .min_by(|left, right| left.1.total_cmp(&right.1));
-            if let Some((at, distance)) = nearest {
-                largest = largest.max(distance);
+            let tx = placement.affine_rows()[0][3];
+            let mid = order.partition_point(|&i| x(i) < tx);
+            let mut best = f64::INFINITY;
+            let mut chosen = None;
+            let mut consider = |rank: usize| {
+                let i = order[rank];
+                let dx = tx - x(i);
+                // Match deviation's rounding, including underflow.
+                if (dx * dx).sqrt() > best {
+                    return false;
+                }
+                let distance = deviation(*placement, second[i], scale);
+                if chosen
+                    .is_none_or(|(_, at)| distance.total_cmp(&best).then(slot[i].cmp(&at)).is_lt())
+                {
+                    best = distance;
+                    chosen = Some((rank, slot[i]));
+                }
+                true
+            };
+            for &rank in active.range(mid..) {
+                if !consider(rank) {
+                    break;
+                }
+            }
+            for &rank in active.range(..mid).rev() {
+                if !consider(rank) {
+                    break;
+                }
+            }
+            if let Some((rank, at)) = chosen {
+                largest = largest.max(best);
+                active.remove(&rank);
                 free.swap_remove(at);
+                if let Some(&moved) = free.get(at) {
+                    slot[moved] = at;
+                }
             }
         }
     }

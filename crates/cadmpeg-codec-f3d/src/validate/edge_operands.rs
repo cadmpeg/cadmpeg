@@ -367,7 +367,8 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
 
 /// Report Fillet/Chamfer edge groups with incomplete selection operands. The
 /// groups are design-intent records, so a document without them has nothing
-/// to check.
+/// to check. An unclosed group stands for the selection group; each closed
+/// group must still be backed.
 pub(super) fn validate_edge_treatment_groups<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -395,7 +396,8 @@ pub(super) fn validate_edge_treatment_groups<'a>(
                     && group.scope_record_index == scope.record_index
             })
             .peekable();
-        let complete = groups.peek().is_some()
+        let complete = (groups.peek().is_some()
+            || !scope.unclosed_construction_operand_groups.is_empty())
             && groups.all(|group| {
                 let recipe_backed =
                     group

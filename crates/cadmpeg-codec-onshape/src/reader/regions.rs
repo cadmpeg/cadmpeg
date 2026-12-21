@@ -3167,58 +3167,100 @@ fn tied_line_faces(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget)
             previous = Some(index);
         }
     }
-    let mut degree = vec![0usize; vertices.len()];
-    let mut component: Vec<usize> = (0..vertices.len()).collect();
-    for &(from, to) in &nets {
-        budget.work(vertices.len())?;
-        for vertex in [from, to] {
-            *degree.get_mut(vertex).ok_or(BUDGET_LOSS)? += 1;
-        }
-        let keep = *component.get(from).ok_or(BUDGET_LOSS)?;
-        let drop = *component.get(to).ok_or(BUDGET_LOSS)?;
-        for label in &mut component {
-            if *label == drop {
-                *label = keep;
-            }
-        }
+    net_faces(&vertices, &nets, budget)
+}
+
+fn net_faces(
+    vertices: &[[f64; 2]],
+    nets: &BTreeSet<(usize, usize)>,
+    budget: &mut Budget,
+) -> Mapping<usize> {
+    let vertex_count = vertices.len();
+    let mut neighbors = vec![Vec::new(); vertices.len()];
+    for (rank, &(from, to)) in nets.iter().enumerate() {
+        budget.work(vertex_count)?;
+        neighbors.get_mut(from).ok_or(BUDGET_LOSS)?.push((to, rank));
+        neighbors.get_mut(to).ok_or(BUDGET_LOSS)?.push((from, rank));
     }
-    if degree.iter().any(|count| *count < 2) {
+    if neighbors.iter().any(|links| links.len() < 2) {
         return Err("a tied source loop has a line end that no other line meets".into());
     }
-    let components: BTreeSet<usize> = component.iter().copied().collect();
-    if components.len() != 1 {
-        return Err("tied source loops that form separate nets are not supported yet".into());
+    // Iterative DFS: a child edge is a bridge if its subtree cannot reach
+    // the parent or an earlier ancestor through another edge.
+    let mut order = vec![0usize; vertices.len()];
+    let mut low = vec![0usize; vertices.len()];
+    let mut stack = Vec::new();
+    let mut visited = 0;
+    let mut first_bridge = nets.len();
+    if vertex_count != 0 {
+        visited = 1;
+        order[0] = 1;
+        low[0] = 1;
+        stack.push((0usize, None));
     }
-    let links: Vec<(usize, usize)> = nets.iter().copied().collect();
-    for skip in 0..links.len() {
-        budget.work(links.len().checked_mul(vertices.len()).ok_or(BUDGET_LOSS)?)?;
-        let mut reached = vec![false; vertices.len()];
-        let mut stack = vec![0usize];
-        *reached.first_mut().ok_or(BUDGET_LOSS)? = true;
-        while let Some(at) = stack.pop() {
-            for (index, &(from, to)) in links.iter().enumerate() {
-                let next = match (index != skip, from == at, to == at) {
-                    (true, true, _) => to,
-                    (true, _, true) => from,
-                    _ => continue,
-                };
-                let seen = reached.get_mut(next).ok_or(BUDGET_LOSS)?;
-                if !*seen {
-                    *seen = true;
-                    stack.push(next);
+    while let Some(&(at, parent)) = stack.last() {
+        if let Some((next, rank)) = neighbors[at].pop() {
+            if Some((next, rank)) == parent {
+                continue;
+            }
+            if order[next] == 0 {
+                visited += 1;
+                order[next] = visited;
+                low[next] = visited;
+                stack.push((next, Some((at, rank))));
+            } else {
+                low[at] = low[at].min(order[next]);
+            }
+        } else {
+            stack.pop();
+            if let Some((parent, rank)) = parent {
+                if low[at] > order[parent] {
+                    first_bridge = first_bridge.min(rank);
                 }
+                low[parent] = low[parent].min(low[at]);
             }
         }
-        if reached.contains(&false) {
-            return Err(
-                "a tied source loop has a line that bounds no face, so a face can be nested in another"
-                    .into(),
-            );
+    }
+    if visited == 0 || visited != vertex_count {
+        return Err("tied source loops that form separate nets are not supported yet".into());
+    }
+    // The original skip-one-link search paid through the first bridge in net order.
+    let per_link = nets.len().checked_mul(vertex_count).ok_or(BUDGET_LOSS)?;
+    for rank in 0..nets.len() {
+        budget.work(per_link)?;
+        if rank == first_bridge {
+            break;
         }
     }
-    (nets.len() + components.len())
-        .checked_sub(vertices.len())
+    if first_bridge < nets.len() {
+        return Err(
+            "a tied source loop has a line that bounds no face, so a face can be nested in another"
+                .into(),
+        );
+    }
+    (nets.len() + 1)
+        .checked_sub(vertex_count)
         .ok_or_else(|| "a tied source loop net has no face".into())
+}
+
+#[test]
+fn tied_net_budget_follows_link_order_even_with_a_single_dfs() {
+    let mut budget = Budget {
+        work: WORK_LIMIT,
+        output: OUTPUT_LIMIT,
+        bytes: OUTPUT_BYTES,
+        exhausted: false,
+    };
+    let bridged = BTreeSet::from([(0, 1), (0, 2), (1, 2), (2, 3), (3, 4), (3, 5), (4, 5)]);
+    assert!(net_faces(&[[0.0; 2]; 6], &bridged, &mut budget).is_err());
+    assert_eq!(budget.work, WORK_LIMIT - 7 * 6 - 4 * 7 * 6);
+    let ring = (0..127).map(|i| (i, i + 1)).chain([(0, 127)]).collect();
+    budget.work = WORK_LIMIT;
+    assert_eq!(
+        net_faces(&[[0.0; 2]; 128], &ring, &mut budget).unwrap_err(),
+        BUDGET_LOSS
+    );
+    assert!(budget.exhausted);
 }
 
 fn exterior_region(

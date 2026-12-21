@@ -646,7 +646,13 @@ fn rollback(
     members: &[Member],
     losses: &mut Vec<LossNote>,
 ) -> Option<Rollback> {
-    match objects.iter().position(|object| *object == last) {
+    let positions = objects
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, &id)| (id, i))
+        .collect::<BTreeMap<_, _>>();
+    match positions.get(&last).copied() {
         Some(at) => match at.checked_add(1).and_then(|next| members.get(next)) {
             Some(next) => Some(Rollback::Before(next.clone())),
             None => Some(Rollback::End),
@@ -662,7 +668,7 @@ fn rollback(
                 return Some(
                     listed[at + 1..]
                         .iter()
-                        .find_map(|entry| objects.iter().position(|object| *object == entry.object))
+                        .find_map(|entry| positions.get(&entry.object).copied())
                         .map_or(Rollback::End, |next| {
                             Rollback::Before(members[next].clone())
                         }),
@@ -740,11 +746,12 @@ fn assembly_copies(
     if features.is_empty() {
         return;
     }
+    let objects = listed
+        .iter()
+        .map(|entry| (feature_id(entry.object), entry.object))
+        .collect::<BTreeMap<_, _>>();
     for feature in &mut features {
-        let Some(object) = cluster
-            .objects()
-            .find(|object| feature_id(object.id) == feature.id)
-        else {
+        let Some(object) = objects.get(&feature.id).and_then(|&id| cluster.object(id)) else {
             continue;
         };
         let Some((name, reference, plane)) = copy_header(object.bytes) else {

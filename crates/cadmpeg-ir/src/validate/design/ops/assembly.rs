@@ -37,18 +37,7 @@ use super::super::records::{members, DesignRecords, MemberKey};
 
 /// The definition whose `occurrences` lists an occurrence (§8.1).
 fn owner<'a>(index: &DesignRecords<'a>, occurrence: &str) -> Option<&'a str> {
-    index
-        .ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| {
-            definition
-                .occurrences
-                .iter()
-                .any(|o| o.as_str() == occurrence)
-        })
-        .map(|definition| definition.id.as_str())
+    index.occurrence_owner(occurrence)
 }
 
 /// An occurrence a feature names exists and is owned by a definition the

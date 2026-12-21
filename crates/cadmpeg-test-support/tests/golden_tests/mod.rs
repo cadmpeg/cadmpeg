@@ -39,7 +39,7 @@ mod schema_sweep;
 
 #[test]
 fn every_golden_shape_refuses_an_unknown_key() {
-    let goldens = golden_files();
+    let goldens = parsed_goldens();
     assert!(!goldens.is_empty(), "the sweep found no goldens to walk");
     let mut accepting = BTreeSet::new();
     let mut shapes_swept = 0_usize;
@@ -47,12 +47,10 @@ fn every_golden_shape_refuses_an_unknown_key() {
     let mut document_roots = 0_usize;
     let mut swept_documents = 0_usize;
     let mut elided_documents = 0_usize;
-    for path in goldens {
-        let text = std::fs::read_to_string(&path).expect("read golden");
-        let golden: Value = serde_json::from_str(&text).expect("parse golden");
+    for (path, golden) in goldens {
         let mut roots = Vec::new();
         let mut stray = Vec::new();
-        collect_documents(&golden, &mut String::new(), &mut roots, &mut stray);
+        collect_documents(golden, &mut String::new(), &mut roots, &mut stray);
         assert!(
             stray.is_empty(),
             "{} states a document that carries no {DOCUMENT_VERSION_KEY}:\n{}",
@@ -130,11 +128,9 @@ fn every_golden_shape_refuses_an_unknown_key() {
 #[test]
 fn every_golden_document_has_one_spelling() {
     let mut documents = Vec::new();
-    for path in golden_files() {
-        let text = std::fs::read_to_string(&path).expect("read golden");
-        let golden: Value = serde_json::from_str(&text).expect("parse golden");
+    for (path, golden) in parsed_goldens() {
         let mut roots = Vec::new();
-        collect_documents(&golden, &mut String::new(), &mut roots, &mut Vec::new());
+        collect_documents(golden, &mut String::new(), &mut roots, &mut Vec::new());
         documents.extend(
             roots
                 .into_iter()
@@ -313,6 +309,20 @@ fn collect_documents<'a>(
         }
         _ => {}
     }
+}
+
+fn parsed_goldens() -> &'static [(PathBuf, Value)] {
+    static GOLDENS: std::sync::LazyLock<Vec<(PathBuf, Value)>> = std::sync::LazyLock::new(|| {
+        golden_files()
+            .into_iter()
+            .map(|path| {
+                let text = std::fs::read_to_string(&path).expect("read golden");
+                let golden = serde_json::from_str(&text).expect("parse golden");
+                (path, golden)
+            })
+            .collect()
+    });
+    &GOLDENS
 }
 
 /// Every committed golden in the workspace.

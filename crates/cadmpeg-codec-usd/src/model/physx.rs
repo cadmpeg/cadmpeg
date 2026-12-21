@@ -130,9 +130,12 @@ impl super::Builder<'_, '_, '_, '_> {
 
     /// The record that a relationship target names: for a joint, its design
     /// joint feature.
-    fn physx_target(&self, path: &str) -> Option<SolverTarget> {
+    fn physx_target(
+        &self,
+        path: &str,
+        occurrences: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+    ) -> Option<SolverTarget> {
         let prim = self.stage.find(path)?;
-        let model = &self.ir.model;
         if prim
             .type_name()
             .and_then(crate::schema::physics::JointType::of)
@@ -146,15 +149,20 @@ impl super::Builder<'_, '_, '_, '_> {
                 });
         }
         let occurrence = crate::ids::occurrence(path);
-        model
-            .occurrences
-            .iter()
-            .any(|record| record.id == occurrence)
+        occurrences
+            .contains(&occurrence)
             .then_some(SolverTarget::Occurrence { occurrence })
     }
 
     /// Adds the settings read during the traversal.
     pub(super) fn finish_physx(&mut self) -> Result<(), cadmpeg_core::CodecError> {
+        let occurrences = self
+            .ir
+            .model
+            .occurrences
+            .iter()
+            .map(|o| o.id.clone())
+            .collect();
         for pending in std::mem::take(&mut self.pending_physx) {
             let Some(target) = pending.target else {
                 // A schema applied with no authored property is lost as the
@@ -202,7 +210,7 @@ impl super::Builder<'_, '_, '_, '_> {
                     }
                     Read::Targets(paths) => paths
                         .iter()
-                        .map(|path| self.physx_target(path))
+                        .map(|path| self.physx_target(path, &occurrences))
                         .collect::<Option<Vec<_>>>()
                         .map(|targets| SolverValue::Targets {
                             targets: targets.into_iter().map(Into::into).collect(),

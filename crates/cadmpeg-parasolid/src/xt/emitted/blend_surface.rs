@@ -766,14 +766,30 @@ impl Solver<'_, '_> {
     /// plane normal to the spine, to the point at the radius from both
     /// supports (Newton steps on the two support distances).
     fn solve_section(&self, parameter: f64) -> Result<Option<Section>, CodecError> {
-        let seeds = self
-            .sections
-            .iter()
-            .min_by(|left, right| {
-                let distance = |key: u64| (f64::from_bits(key) - parameter).abs();
-                distance(*left.0).total_cmp(&distance(*right.0))
-            })
-            .map_or([None, None], |(_, section)| section.seeds);
+        // Bits are monotone within each sign; include the opposite sign nearest zero.
+        let key = parameter.to_bits();
+        let sign = 1_u64 << 63;
+        let opposite = if key < sign {
+            self.sections.range(sign..).next()
+        } else {
+            self.sections
+                .first_key_value()
+                .filter(|(bits, _)| **bits < sign)
+        };
+        let seeds = [
+            self.sections.range(..key).next_back(),
+            self.sections.range(key..).next(),
+            opposite,
+        ]
+        .into_iter()
+        .flatten()
+        .min_by(|left, right| {
+            let distance = |key: u64| (f64::from_bits(key) - parameter).abs();
+            distance(*left.0)
+                .total_cmp(&distance(*right.0))
+                .then_with(|| left.0.cmp(right.0))
+        })
+        .map_or([None, None], |(_, section)| section.seeds);
         self.solve_section_from(parameter, seeds)
     }
 

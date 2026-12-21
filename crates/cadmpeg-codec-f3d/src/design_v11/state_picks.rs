@@ -373,7 +373,165 @@ fn resolve_inner(
             cleared.insert(feature_id);
         }
     }
+    resolve_sketch_derivation_picks(
+        &mut ir.design,
+        &states,
+        &slots,
+        &prefix,
+        &scopes_by_id,
+        marks,
+    );
     Ok(cleared)
+}
+
+fn resolve_sketch_derivation_picks(
+    design: &mut cadmpeg_ir::document::Design,
+    states: &ScopeStates<'_>,
+    slots: &OperandSlots<'_>,
+    prefix: &str,
+    scopes_by_id: &FastMap<&str, (&str, u32)>,
+    marks: &mut Vec<Mark>,
+) {
+    if slots.sketch_derivations.is_empty() {
+        return;
+    }
+    let mut planar_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
+    let mut spatial_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
+    for feature in &design.features {
+        if !states.owns_feature(&feature.id) {
+            continue;
+        }
+        let Some(native_ref) = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
+            continue;
+        };
+        let Some(&(stream, scope_record_index)) = scopes_by_id.get(native_ref) else {
+            continue;
+        };
+        match &feature.definition.operation {
+            FeatureOperation::Sketch(id) => {
+                planar_owners.insert(
+                    id.as_str().to_owned(),
+                    (feature.id.clone(), stream, scope_record_index),
+                );
+            }
+            FeatureOperation::SpatialSketch(id) => {
+                spatial_owners.insert(
+                    id.as_str().to_owned(),
+                    (feature.id.clone(), stream, scope_record_index),
+                );
+            }
+            _ => {}
+        }
+    }
+    let resolve_source = |feature_id: &FeatureId,
+                          stream: &str,
+                          scope_record_index: u32,
+                          entity_id: &str,
+                          source: &mut cadmpeg_ir::design::selection::OrderedSelection,
+                          marks: &mut Vec<Mark>| {
+        let Picks::Named(members) = &mut source.picks else {
+            return;
+        };
+        let stored = states.anchored_states(feature_id, &source.at);
+        if stored.is_empty() {
+            return;
+        }
+        let mut picks = members.as_slice().to_vec();
+        let mut changed = false;
+        for (index, pick) in picks.iter_mut().enumerate() {
+            if pick.resolved.is_some()
+                || pick.context.is_some()
+                || pick.target != (PickTarget::Native { within: None })
+            {
+                continue;
+            }
+            let Some(NativeNameValue::Integers(values)) =
+                pick.native.as_ref().map(|native| &native.value)
+            else {
+                continue;
+            };
+            let &[value] = values.as_slice() else {
+                continue;
+            };
+            let Ok(record) = u32::try_from(value) else {
+                continue;
+            };
+            let Some(&(brep_source, entity_kind, slot)) =
+                slots
+                    .sketch_derivations
+                    .get(&(stream, scope_record_index, record))
+            else {
+                continue;
+            };
+            if states.slot_entities(&stored, prefix, brep_source, entity_kind, slot) != 1 {
+                continue;
+            }
+            let Some(entity) = states.match_slot(&stored, prefix, brep_source, entity_kind, slot)
+            else {
+                continue;
+            };
+            pick.resolved = Some(vec![entity]);
+            changed = true;
+            marks.push(Mark {
+                feature: feature_id.clone(),
+                field: format!("sketch_entity.{entity_id}.source.picks.{index}.resolved"),
+                exactness: Exactness::Derived,
+            });
+        }
+        if changed {
+            if let Ok(rebuilt) = Members::new(picks) {
+                *members = rebuilt;
+            }
+        }
+    };
+    for entity in &mut design.sketch_entities {
+        let Some((feature_id, stream, scope_record_index)) =
+            planar_owners.get(entity.sketch.as_str())
+        else {
+            continue;
+        };
+        if let cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. } =
+            &mut entity.definition
+        {
+            if let cadmpeg_ir::design::ops::sketch::EntityForm::Derived(derivation) = form.as_mut()
+            {
+                resolve_source(
+                    feature_id,
+                    stream,
+                    *scope_record_index,
+                    entity.id.as_str(),
+                    &mut derivation.source,
+                    marks,
+                );
+            }
+        }
+    }
+    for entity in &mut design.spatial_sketch_entities {
+        let Some((feature_id, stream, scope_record_index)) =
+            spatial_owners.get(entity.sketch.as_str())
+        else {
+            continue;
+        };
+        if let cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. } =
+            &mut entity.definition
+        {
+            if let cadmpeg_ir::design::ops::sketch::EntityForm::Derived(derivation) = form.as_mut()
+            {
+                resolve_source(
+                    feature_id,
+                    stream,
+                    *scope_record_index,
+                    entity.id.as_str(),
+                    &mut derivation.source,
+                    marks,
+                );
+            }
+        }
+    }
 }
 
 fn groups_by_scope(
@@ -529,6 +687,8 @@ struct OperandSlots<'a> {
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
     /// Every vertex-recipe operand record.
     vertex_operands: HashSet<OperandKey<'a>>,
+    /// Resolved sketch derivation recipe sources keyed by `(stream, sketch_ref, member_record)`.
+    sketch_derivations: HashMap<OperandKey<'a>, (Option<&'a str>, EntityKind, i64)>,
 }
 
 impl<'a> OperandSlots<'a> {
@@ -742,6 +902,17 @@ impl<'a> OperandSlots<'a> {
                 .entry(key)
                 .or_insert(slots.map(|slots| (slots, false)));
         }
+        let mut assumptions = std::collections::HashMap::new();
+        for operand in &records.design_edge_operands {
+            if let Some(stream) = native_stream(&operand.id)
+                .filter(|_| crate::design::edge_resolve::side_neighbor_assumed(operand))
+            {
+                assumptions
+                    .entry((stream, operand.scope_record_index, operand.record_index()))
+                    .or_insert_with(Vec::new)
+                    .push(operand);
+            }
+        }
         for (key, slot) in unique(records.design_edge_operands.iter().filter_map(|operand| {
             let stream = native_stream(&operand.id)?;
             let key = (stream, operand.scope_record_index, operand.record_index());
@@ -760,16 +931,8 @@ impl<'a> OperandSlots<'a> {
             ))
         })) {
             if let Some((_, true)) = slot {
-                for operand in &records.design_edge_operands {
-                    if (
-                        native_stream(&operand.id),
-                        operand.scope_record_index,
-                        operand.record_index(),
-                    ) == (Some(key.0), key.1, key.2)
-                        && crate::design::edge_resolve::side_neighbor_assumed(operand)
-                    {
-                        crate::design::edge_resolve::note_side_neighbor_assumption(operand, losses);
-                    }
+                for operand in assumptions.get(&key).into_iter().flatten() {
+                    crate::design::edge_resolve::note_side_neighbor_assumption(operand, losses);
                 }
             }
             edges
@@ -910,6 +1073,33 @@ impl<'a> OperandSlots<'a> {
             member_unresolved,
             face_operands,
             vertex_operands,
+            sketch_derivations: records
+                .sketch_derivations
+                .iter()
+                .filter_map(|derivation| {
+                    let resolved = derivation.resolved_source.as_ref()?;
+                    let stream = native_stream(&derivation.id)?;
+                    let kind = match resolved.entity_kind {
+                        crate::records::sketch_geometry::SketchDerivationEntityKind::Face => {
+                            EntityKind::Face
+                        }
+                        crate::records::sketch_geometry::SketchDerivationEntityKind::Edge => {
+                            EntityKind::Edge
+                        }
+                        crate::records::sketch_geometry::SketchDerivationEntityKind::Vertex => {
+                            EntityKind::Vertex
+                        }
+                    };
+                    Some((
+                        (
+                            stream,
+                            derivation.sketch_reference,
+                            resolved.member_record_index,
+                        ),
+                        (resolved.brep_source.as_deref(), kind, resolved.slot),
+                    ))
+                })
+                .collect(),
         }
     }
 

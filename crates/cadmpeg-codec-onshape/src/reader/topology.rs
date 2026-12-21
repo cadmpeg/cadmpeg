@@ -948,20 +948,12 @@ fn load_response(
             return Err("bodydetails exceeds the topology limit".into());
         }
     }
-    let mut adjacency: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (face_id, face) in &faces {
+    for face in faces.values() {
         for lp in rows(face, "loops")? {
             for coedge in rows(lp, "coedges")? {
                 let edge = text(coedge, "edgeId")?;
                 if !edges.contains_key(edge) {
                     return Err("a face loop refers to a missing input edge".into());
-                }
-                let uses = adjacency.entry(edge.to_owned()).or_default();
-                if !uses.iter().any(|f| f == face_id) {
-                    uses.push(face_id.clone());
-                }
-                if uses.len() > super::ROWS {
-                    return Err("bodydetails exceeds the adjacency limit".into());
                 }
             }
         }
