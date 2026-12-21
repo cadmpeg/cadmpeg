@@ -60,13 +60,13 @@ fn staged_unknown_cache_moves_source_facts_and_extends_only_new_slots() {
     let first_id = format!("test:source:unknown#{}", "a".repeat(16384));
     let second_id = format!("test:source:unknown#{}", "b".repeat(16384));
     let image = vec![7; 65536];
-    let image_pointer = image.as_ptr();
     let first = crate::unknown::UnknownRecord::retained(
         first_id.as_str().try_into().unwrap(),
         17,
         image,
         Vec::new(),
     );
+    let image_pointer = first.data().unwrap().as_ptr();
     let second = crate::unknown::UnknownRecord::unavailable(
         second_id.as_str().try_into().unwrap(),
         29,

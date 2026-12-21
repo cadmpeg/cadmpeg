@@ -52,9 +52,10 @@ fn edge_reference_losses(conversion_losses: &[cadmpeg_ir::report::loss::LossNote
 fn lost_edge_run_shorter_than_its_operands_exports_with_unbound_edge_loss() {
     let bytes = f3d_with_smbh_and_remove_body_lost_edge_run(&synthetic_geometry_smbh(), 1);
     let conversion = convert_to_step(&bytes);
+    let full = crate::test_support::native_fixture::decode_full(&bytes);
     assert!(!conversion.step.is_empty());
-    assert_eq!(lost_edge_record_count(&conversion.ir), BASE_LOST_EDGES + 1);
-    assert!(group_lost_edge_references(&conversion.ir).is_empty());
+    assert_eq!(lost_edge_record_count(full.ir()), BASE_LOST_EDGES + 1);
+    assert!(group_lost_edge_references(full.ir()).is_empty());
     assert_eq!(edge_reference_losses(&conversion.decode.losses), 1);
 }
 
@@ -62,15 +63,13 @@ fn lost_edge_run_shorter_than_its_operands_exports_with_unbound_edge_loss() {
 fn lost_edge_run_matching_its_operands_binds_to_the_group() {
     let run = u32::try_from(OPERAND_COUNT).unwrap();
     let bytes = f3d_with_smbh_and_remove_body_lost_edge_run(&synthetic_geometry_smbh(), run);
-    let conversion = convert_to_step(&bytes);
+    let _conversion = convert_to_step(&bytes);
+    let full = crate::test_support::native_fixture::decode_full(&bytes);
     assert_eq!(
-        lost_edge_record_count(&conversion.ir),
+        lost_edge_record_count(full.ir()),
         BASE_LOST_EDGES + OPERAND_COUNT
     );
-    assert_eq!(
-        group_lost_edge_references(&conversion.ir).len(),
-        OPERAND_COUNT
-    );
+    assert_eq!(group_lost_edge_references(full.ir()).len(), OPERAND_COUNT);
 }
 
 /// The procedural surface's owner is in the second of two model blobs, so

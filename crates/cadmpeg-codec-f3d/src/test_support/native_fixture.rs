@@ -75,6 +75,38 @@ pub(crate) fn f3d_native(ir: &cadmpeg_ir::document::CadIr) -> crate::native::F3d
     .unwrap()
 }
 
+/// Decode `bytes` retaining every source-backed native arena (matching the
+/// writer baseline reader rather than compacted decode output).
+pub(crate) fn decode_full(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    decode_full_with_options(bytes, &cadmpeg_ir::codec::DecodeOptions::default())
+        .expect("admit full F3D decode")
+}
+
+/// Decode `bytes` with `options`, retaining every source-backed native arena.
+pub(crate) fn decode_full_with_options(
+    bytes: &[u8],
+    options: &cadmpeg_ir::codec::DecodeOptions,
+) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes_at(
+        bytes,
+        &arena,
+        &options.policy,
+        options.demand,
+    )
+    .map_err(cadmpeg_ir::codec::DecodeFailure::Codec)?;
+    let scan = crate::container::scan_for_write(&ctx, root)
+        .map_err(cadmpeg_ir::codec::DecodeFailure::Codec)?;
+    let decoded =
+        crate::f3z::decode_scanned(&ctx, &scan).map_err(cadmpeg_ir::codec::DecodeFailure::Codec)?;
+    cadmpeg_ir::codec::DecodeResult::from_decoded(
+        &ctx,
+        decoded,
+        <F3dCodec as cadmpeg_ir::codec::CodecBackend>::FORMAT,
+        &options.strictness,
+    )
+}
+
 pub(crate) struct F3dNativeMut<'a> {
     ir: &'a mut cadmpeg_ir::document::CadIr,
     native: crate::native::F3dNative,

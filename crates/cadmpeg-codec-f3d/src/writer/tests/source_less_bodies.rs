@@ -36,9 +36,7 @@ fn generated_source_less_unit_cube_writes_body_transform() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less transformed cube encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less transformed cube round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(round_trip.ir().geometry.bodies[0].transform, Some(expected));
     let hints = &f3d_native(round_trip.ir()).transform_hints[0];
     assert!(hints.rotation);
@@ -61,9 +59,7 @@ fn generated_source_less_unit_cube_writes_body_and_face_colors() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less colored cube encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less colored cube round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(round_trip.ir().geometry.bodies[0].color, Some(body_color));
     assert_eq!(round_trip.ir().geometry.faces[2].color, Some(face_color));
     assert!(round_trip
@@ -103,9 +99,7 @@ fn generated_source_less_writes_an_empty_display_name_as_no_name() {
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("an empty display name writes");
     assert!(report.losses.is_empty(), "{:#?}", report.losses);
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let decoded = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.bodies[0].name, None);
 }
@@ -209,9 +203,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less provenance attribute encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less provenance attribute round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     {
         use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 
@@ -524,9 +516,7 @@ fn generated_source_less_writes_two_independent_cube_bodies() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less two-body encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less two-body round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(round_trip.ir().geometry.bodies.len(), 2);
     assert_eq!(round_trip.ir().geometry.regions.len(), 2);
     assert_eq!(round_trip.ir().geometry.shells.len(), 2);
@@ -549,9 +539,7 @@ fn generated_source_less_writes_two_independent_cube_bodies() {
 /// source image holds its bulletin boards and history records.
 fn source_less_with_history() -> (Vec<u8>, cadmpeg_ir::document::CadIr) {
     let source = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated history decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut source_less, _, _) = decoded.into_parts();
     source_less.source = None;
     source_less
@@ -586,9 +574,7 @@ fn generated_source_less_drops_an_asm_history_without_its_records() {
 #[test]
 fn generated_write_restores_asm_history_records_from_the_source_image() {
     let source = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated history decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let restored = crate::test_support::with_decode_context(|ctx| {
         crate::writer::target::with_history_children(
             ctx,
@@ -650,9 +636,7 @@ fn generated_source_less_writes_typed_asm_history_graph() {
         "export/native.records-omitted",
         "head state_id == stream_size and nonnegative history_entry_count",
     );
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(&encoded), &DecodeOptions::default())
-        .expect("source-less history round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let [actual] = crate::test_support::history::with_state_children(&encoded, round_trip.ir())
         .try_into()
         .unwrap();

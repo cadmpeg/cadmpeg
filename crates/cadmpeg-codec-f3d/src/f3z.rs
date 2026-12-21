@@ -65,7 +65,7 @@ pub(crate) fn decode_scanned(
         scan.kind,
         crate::container::F3dContainerKind::MultiDocument { .. }
     ) {
-        return decode(ctx, scan);
+        return decode_full(ctx, scan);
     }
     crate::decode::decode_scanned_single(ctx, scan)
 }
@@ -110,7 +110,23 @@ pub(crate) fn decode<'a>(
     ctx: &DecodeContext<'a>,
     scan: &ContainerScan<'a>,
 ) -> Result<Decoded, CodecError> {
-    let session = F3zSession::open_scanned(ctx, scan.fork())?;
+    decode_with_compact(ctx, scan, false)
+}
+
+pub(crate) fn decode_full<'a>(
+    ctx: &DecodeContext<'a>,
+    scan: &ContainerScan<'a>,
+) -> Result<Decoded, CodecError> {
+    decode_with_compact(ctx, scan, true)
+}
+
+fn decode_with_compact<'a>(
+    ctx: &DecodeContext<'a>,
+    scan: &ContainerScan<'a>,
+    full_native: bool,
+) -> Result<Decoded, CodecError> {
+    let mut session = F3zSession::open_scanned(ctx, scan.fork())?;
+    session.full_native = full_native;
     let mut members = if ctx.container_only() {
         std::collections::BTreeMap::new()
     } else {
@@ -210,6 +226,7 @@ fn compose_with_workers(
                 followed: &derives::Followed::default(),
                 root: None,
                 workers,
+                compact: !session.full_native,
             },
         );
     }
@@ -253,6 +270,7 @@ fn compose_with_workers(
             followed: &followed,
             root: Some((session, &walk)),
             workers,
+            compact: !session.full_native,
         },
     )
 }
@@ -292,7 +310,7 @@ fn inline_given_up_parts(
         let retained = cadmpeg_ir::source_fidelity::RetainedSourceRecord::from_bytes(
             stream.to_owned(),
             record.offset(),
-            cadmpeg_ir::source_fidelity::RetainedBytes::Inline { data },
+            cadmpeg_ir::source_fidelity::RetainedBytes::Inline { data: data.into() },
         )?
         .with_untyped(record.untyped().iter().copied());
         inlined.push((id.clone(), retained));
@@ -312,6 +330,7 @@ struct FinalizeReads<'a, 's> {
     followed: &'a derives::Followed,
     root: Option<(&'a F3zSession<'s>, &'a session::RootWalk)>,
     workers: usize,
+    compact: bool,
 }
 
 fn finalize_result(
@@ -327,6 +346,7 @@ fn finalize_result(
         followed,
         root,
         workers,
+        compact,
     } = reads;
     let merge::Stated {
         instance_scopes,
@@ -663,6 +683,9 @@ fn finalize_result(
     crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     derives::apply(ctx, &mut ir, followed, &mut body.losses, &mut body.notes)?;
     crate::decode::release_projection_inputs(ctx, &mut ir);
+    if compact {
+        crate::decode::compact_source_backed_native(&mut ir, &mut source_fidelity);
+    }
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

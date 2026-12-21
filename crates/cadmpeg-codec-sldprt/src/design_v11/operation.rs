@@ -8,7 +8,7 @@ use crate::classification::PrincipalPlane;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
 };
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, TimelineMarker};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
@@ -150,9 +150,14 @@ fn native(feature: &Feature) -> FeatureOperation {
     };
     let kind = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), native_kind)
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("sldprt:feature"));
+    let marker = match feature.input_class.as_deref() {
+        Some("moWeldmentFeature_c") => Some(TimelineMarker::Weldment),
+        Some("moCreateAssemFeat_c") => Some(TimelineMarker::BodyExport),
+        _ => None,
+    };
     FeatureOperation::Native {
         kind,
-        marker: None,
+        marker,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }
@@ -212,4 +217,47 @@ fn family(feature: &Feature, class: FeatureClass) -> Option<OperationFamily> {
         FeatureClass::Flex => OperationFamily::Flex,
         FeatureClass::Pattern => OperationFamily::Pattern,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::native;
+    use crate::records::Feature;
+    use cadmpeg_ir::design::feature::{FeatureOperation, TimelineMarker};
+
+    fn record(class: &str) -> Feature {
+        Feature {
+            id: "sldprt:history:feature#7".into(),
+            parent: "history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: None,
+            ordinal: 7,
+            name: "Node".into(),
+            kind: "Localized".into(),
+            input_class: Some(class.into()),
+            suppressed: false,
+            parameters: BTreeMap::new(),
+            dimension_properties: BTreeMap::new(),
+            properties: BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn weldment_and_save_bodies_records_state_their_timeline_markers() {
+        for (class, expected) in [
+            ("moWeldmentFeature_c", Some(TimelineMarker::Weldment)),
+            ("moCreateAssemFeat_c", Some(TimelineMarker::BodyExport)),
+            ("moMacroFeature_c", None),
+        ] {
+            let FeatureOperation::Native { marker, .. } = native(&record(class)) else {
+                panic!("{class}: native")
+            };
+            assert_eq!(marker, expected, "{class}");
+        }
+    }
 }

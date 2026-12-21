@@ -620,6 +620,7 @@ fn walks(
                     fidelity: stopping.fidelity,
                     native: &native,
                     carried: std::collections::HashMap::new(),
+                    digests: super::DigestCache::default(),
                 }));
             }
             stepper.head(fixture.head_records.clone(), 0);

@@ -799,6 +799,8 @@ pub(crate) enum SldprtLossCode {
     /// A Convert to Sheet Metal stays native, or holds operands the decoder
     /// does not read.
     DesignSheetConvertUnread,
+    /// A sheet-metal feature states its source kind, as no stored file settles its operands.
+    DesignSheetKindNative,
     /// A display folder spans the folded and flat histories.
     DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
@@ -1450,6 +1452,7 @@ impl SldprtLossCode {
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
+            Self::DesignSheetKindNative => "design.sheet-kind-native",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -1909,6 +1912,7 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
+            | Self::DesignSheetKindNative
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -2037,6 +2041,7 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
+            | Self::DesignSheetKindNative
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignConfigurationBodyUnplaced
@@ -2747,6 +2752,7 @@ mod tests {
                 "design.sheet-flange-relief-unread",
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
+                "design.sheet-kind-native",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",
