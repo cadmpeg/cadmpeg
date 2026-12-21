@@ -73,62 +73,90 @@ pub(crate) fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRec
         .map(|(revision, record)| (record.index, revision))
         .collect::<Vec<_>>();
     rows.sort_unstable_by_key(|&(slot, _)| slot);
-    let mut out = FastMap::with_capacity_and_hasher(rows.len(), FastBuildHasher::default());
-    let mut buckets: FastMap<u64, Vec<i64>> = FastMap::default();
-    for group in rows.chunk_by(|a, b| a.0 == b.0) {
-        if group.len() == 1 {
-            let revision = group[0].1;
-            let Some(record) = archive.get(revision) else {
+    let compact_chunk = |slice: &[(usize, i64)]| -> Vec<(i64, TailRecord)> {
+        let mut local = Vec::new();
+        let mut buckets: FastMap<u64, Vec<i64>> = FastMap::default();
+        for group in slice.chunk_by(|a, b| a.0 == b.0) {
+            if group.len() == 1 {
+                let revision = group[0].1;
+                let Some(record) = archive.get(revision) else {
+                    continue;
+                };
+                let content = if tail_has_nan(tail_fields(record)) {
+                    Content::Unordered
+                } else {
+                    Content::Class(revision)
+                };
+                local.push((
+                    revision,
+                    TailRecord {
+                        tokens: record.tokens.len(),
+                        attribute: record.name.ends_with("-attrib"),
+                        shape: shape(record).map(Box::new),
+                        content,
+                    },
+                ));
                 continue;
-            };
-            let content = if tail_has_nan(tail_fields(record)) {
-                Content::Unordered
-            } else {
-                Content::Class(revision)
-            };
-            out.insert(
-                revision,
-                TailRecord {
-                    tokens: record.tokens.len(),
-                    attribute: record.name.ends_with("-attrib"),
-                    shape: shape(record).map(Box::new),
-                    content,
-                },
-            );
-            continue;
-        }
-        buckets.clear();
-        for &(_, revision) in group {
-            let Some(record) = archive.get(revision) else {
-                continue;
-            };
-            let content = match tail_content_hash(record) {
-                None => Content::Unordered,
-                Some(hash) => {
-                    let bucket = buckets.entry(hash).or_default();
-                    let equal = bucket.iter().find(|&&id| {
-                        archive
-                            .get(id)
-                            .is_some_and(|other| same_tail_content(record, other))
-                    });
-                    if let Some(&rep) = equal {
-                        Content::Class(rep)
-                    } else {
-                        bucket.push(revision);
-                        Content::Class(revision)
+            }
+            buckets.clear();
+            for &(_, revision) in group {
+                let Some(record) = archive.get(revision) else {
+                    continue;
+                };
+                let content = match tail_content_hash(record) {
+                    None => Content::Unordered,
+                    Some(hash) => {
+                        let bucket = buckets.entry(hash).or_default();
+                        let equal = bucket.iter().find(|&&id| {
+                            archive
+                                .get(id)
+                                .is_some_and(|other| same_tail_content(record, other))
+                        });
+                        if let Some(&rep) = equal {
+                            Content::Class(rep)
+                        } else {
+                            bucket.push(revision);
+                            Content::Class(revision)
+                        }
                     }
-                }
-            };
-            out.insert(
-                revision,
-                TailRecord {
-                    tokens: record.tokens.len(),
-                    attribute: record.name.ends_with("-attrib"),
-                    shape: shape(record).map(Box::new),
-                    content,
-                },
-            );
+                };
+                local.push((
+                    revision,
+                    TailRecord {
+                        tokens: record.tokens.len(),
+                        attribute: record.name.ends_with("-attrib"),
+                        shape: shape(record).map(Box::new),
+                        content,
+                    },
+                ));
+            }
         }
+        local
+    };
+    let workers = cadmpeg_core::parallelism();
+    let mut out = FastMap::with_capacity_and_hasher(rows.len(), FastBuildHasher::default());
+    if workers > 1 && rows.len() >= 16_384 {
+        let target = rows.len().div_ceil(workers * 2).max(2048);
+        let mut ranges = Vec::new();
+        let mut start = 0_usize;
+        while start < rows.len() {
+            let mut end = (start + target).min(rows.len());
+            while end < rows.len() && rows[end].0 == rows[end - 1].0 {
+                end += 1;
+            }
+            ranges.push(&rows[start..end]);
+            start = end;
+        }
+        let parts = crate::scoped::ordered(ranges.len(), |i| compact_chunk(ranges[i]));
+        for part in parts {
+            for (rev, rec) in part {
+                out.insert(rev, rec);
+            }
+        }
+        return out;
+    }
+    for (rev, rec) in compact_chunk(&rows) {
+        out.insert(rev, rec);
     }
     out
 }

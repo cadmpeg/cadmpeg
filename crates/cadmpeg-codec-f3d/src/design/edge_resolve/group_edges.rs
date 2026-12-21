@@ -552,7 +552,18 @@ pub(crate) fn bind(
             }) => {
                 let members = members(group, operands, identities);
                 let whole = unresolved.is_empty();
-                let peeled = if whole && members.iter().any(Option::is_none) {
+                let has_member_conflict = group.members().iter().any(|member| {
+                    matches!(
+                        (
+                            find_group_operand(group, member.value, operands)
+                                .and_then(super::resolved_edge_operand),
+                            find_group_identity(group, member.value, identities)
+                                .and_then(|identity| identity.resolved_edge_slot),
+                        ),
+                        (Some(recipe), Some(identity)) if recipe != identity
+                    )
+                });
+                let peeled = if !has_member_conflict && members.iter().any(Option::is_none) {
                     let group_operands = group
                         .members()
                         .iter()

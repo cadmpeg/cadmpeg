@@ -3,8 +3,6 @@
 //! the table of the last decoded state by the slots that the boards of the
 //! states walked since then change.
 
-use std::collections::BTreeSet;
-
 use cadmpeg_asm::brep::units::TableDelta;
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 
@@ -79,18 +77,18 @@ pub(super) struct RecordTable<'a> {
     /// of that slot, in slot order.
     records: Vec<&'a Record>,
     /// The slots of the table whose revision the archive does not hold, or
-    /// holds as a record of another slot.
-    unread: BTreeSet<i64>,
+    /// holds as a record of another slot (sorted, deduplicated).
+    unread: Vec<i64>,
     /// The references of `records` to each slot.
     referrers: FastMap<i64, usize>,
     /// The references of `records` to slots the table does not hold.
     dangling: usize,
     /// The slots that the boards of the states walked since the table was
     /// last patched change, or `None` before the first table.
-    changed: Option<BTreeSet<i64>>,
+    changed: Option<Vec<i64>>,
     /// The slots changed since the last complete table returned by
     /// `records_and_changes`, or `None` before the first complete table.
-    unreported: Option<BTreeSet<i64>>,
+    unreported: Option<Vec<i64>>,
     /// Reusable sorted buffer of changed slots for [`TableDelta::Changed`].
     delta_buf: Vec<i64>,
     /// Reusable record buffer for patching `records` in place.
@@ -132,16 +130,17 @@ impl<'a> RecordTable<'a> {
         versions: &V,
         archive: &'a HistoricalRecordArchive,
     ) -> Option<(&[&'a Record], TableDelta<'_>)> {
-        match self.changed.replace(BTreeSet::new()) {
+        match self.changed.replace(Vec::new()) {
             None => {
                 self.referrers.reserve(versions.len());
                 let slots = versions.sorted_slots();
                 self.patch(&slots, versions, archive);
             }
-            Some(changed) => {
-                let slots = changed.into_iter().collect::<Vec<_>>();
+            Some(mut slots) => {
+                slots.sort_unstable();
+                slots.dedup();
                 if let Some(unreported) = &mut self.unreported {
-                    unreported.extend(slots.iter().copied());
+                    unreported.extend_from_slice(&slots);
                 }
                 self.patch(&slots, versions, archive);
             }
@@ -151,13 +150,14 @@ impl<'a> RecordTable<'a> {
         }
         let delta = match &mut self.unreported {
             None => {
-                self.unreported = Some(BTreeSet::new());
+                self.unreported = Some(Vec::new());
                 TableDelta::Full
             }
             Some(unreported) => {
                 self.delta_buf.clear();
-                self.delta_buf.extend(unreported.iter().copied());
-                unreported.clear();
+                self.delta_buf.append(unreported);
+                self.delta_buf.sort_unstable();
+                self.delta_buf.dedup();
                 TableDelta::Changed {
                     slots: &self.delta_buf,
                 }
@@ -186,7 +186,7 @@ impl<'a> RecordTable<'a> {
         let was_live = slots
             .iter()
             .zip(&held)
-            .map(|(slot, held)| held.is_ok() || self.unread.contains(slot))
+            .map(|(slot, held)| held.is_ok() || self.unread.binary_search(slot).is_ok())
             .collect::<Vec<_>>();
         // A slot outside `slots` holds the same revision before and after.
         let live_before = |target: i64| match slots.binary_search(&target) {
@@ -212,7 +212,9 @@ impl<'a> RecordTable<'a> {
         let mut removed = Vec::new();
         let mut placed = Vec::new();
         for (slot, held) in slots.iter().zip(held) {
-            self.unread.remove(slot);
+            if let Ok(pos) = self.unread.binary_search(slot) {
+                self.unread.remove(pos);
+            }
             let record = versions.get_revision(*slot).map(|revision| {
                 archive
                     .get(revision)
@@ -231,12 +233,16 @@ impl<'a> RecordTable<'a> {
                 (Ok(position), other) => {
                     removed.push(position);
                     if matches!(other, Some(None)) {
-                        self.unread.insert(*slot);
+                        if let Err(pos) = self.unread.binary_search(slot) {
+                            self.unread.insert(pos, *slot);
+                        }
                     }
                 }
                 (Err(_), Some(Some(record))) => placed.push(record),
                 (Err(_), Some(None)) => {
-                    self.unread.insert(*slot);
+                    if let Err(pos) = self.unread.binary_search(slot) {
+                        self.unread.insert(pos, *slot);
+                    }
                 }
                 (Err(_), None) => {}
             }

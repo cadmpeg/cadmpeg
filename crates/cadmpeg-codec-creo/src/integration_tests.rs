@@ -928,14 +928,38 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
             let tiny = if section == "ActDatums" { 0x32 } else { 0x19 };
             let mut matrix = vec![tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x0f, 0x18, 0xe5, 0x10, 0x10];
             matrix.extend_from_slice(&[tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x18]);
-            if refusal == 5 {
-                matrix = vec![tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x0f];
-                matrix.extend_from_slice(&[tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x18, 0x18, 0x10, 0x10]);
-                matrix.extend_from_slice(&[tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x18]);
-            }
-            if refusal == 6 {
-                // An off-axis component of the rotation axis refuses the carrier.
-                matrix.splice(9..10, [tiny, 0x90, 0, 0, 0, 0, 0, 0x01]);
+            if refusal == 5 || refusal == 6 {
+                // A rotation whose axis tilts by 0.5 rad refuses the carrier:
+                // neither the coordinate-axis production (the axis is no
+                // coordinate axis) nor the complete-rotation production (the
+                // tilted carrier disagrees with the stored corners) admits
+                // it. Columns u=(cos,sin,0), v=(0,0,1), n=(sin,-cos,0) in
+                // row-major slots, tilted in opposite directions.
+                let (sin, cos) = if refusal == 5 {
+                    (-0.5_f64).sin_cos()
+                } else {
+                    0.5_f64.sin_cos()
+                };
+                let token = |value: f64| -> Vec<u8> {
+                    match value {
+                        0.0 => vec![0x18],
+                        1.0 => vec![0x0f],
+                        x if x > 0.0 => {
+                            let mut bytes = vec![0x28];
+                            bytes.extend_from_slice(&x.to_be_bytes()[1..]);
+                            bytes
+                        }
+                        x => {
+                            let mut bytes = vec![0x45];
+                            bytes.extend_from_slice(&x.to_be_bytes()[1..7]);
+                            bytes
+                        }
+                    }
+                };
+                matrix = [cos, 0.0, sin, sin, 0.0, -cos, 0.0, 1.0, 0.0]
+                    .into_iter()
+                    .flat_map(token)
+                    .collect();
             }
             matrix.extend_from_slice(&[0x2f, 0x20, 0, 0x2f, 0x1c, 0, 0x48, 0x18, 0]);
             let radius = [0x2f, if refusal == 3 { 0x08 } else { 0x10 }, 0];
@@ -974,7 +998,11 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
                     }
                     None
                 });
-                assert_eq!(cylinder.is_some(), refusal == 0);
+                assert_eq!(
+                    cylinder.is_some(),
+                    refusal == 0,
+                    "section={section} refusal={refusal} id={id}"
+                );
                 if let Some(cylinder) = cylinder {
                     assert_eq!(cylinder.origin().get(), [8.0, 7.0, -6.0].into());
                     assert_eq!(*cylinder.frame().axis().as_raw(), [0.0, -1.0, 0.0].into());

@@ -213,6 +213,8 @@ pub(crate) enum StepLossCode {
     TessellationInvalidCardinality,
     /// A tessellation body has no writable AP242 tessellation link.
     TessellationBodyLinkUnwritable,
+    /// A PMI mesh could not be written as an annotation.
+    TessellationPmiUnwritable,
     /// A display mesh was omitted.
     TessellationDisplayOmitted,
     /// A mesh of unresolved role was written.
@@ -610,6 +612,7 @@ impl StepLossCode {
             Self::TessellationTextureAssignments => "tessellation.texture-assignments",
             Self::TessellationInvalidCardinality => "tessellation.invalid-cardinality",
             Self::TessellationBodyLinkUnwritable => "tessellation.body-link-unwritable",
+            Self::TessellationPmiUnwritable => "tessellation.pmi-unwritable",
             Self::TessellationDisplayOmitted => "tessellation.display-omitted",
             Self::TessellationRoleUnresolved => "tessellation.role-unresolved",
             Self::TessellationMetadataReduced => "tessellation.metadata-reduced",
@@ -982,6 +985,7 @@ impl StepLossCode {
             }
             Self::TessellationRequiresAp242
             | Self::TessellationInvalidCardinality
+            | Self::TessellationPmiUnwritable
             | Self::TessellationDisplayOmitted => LossTaxonomy::TessellationOmitted,
             Self::TessellationRoleUnresolved => LossTaxonomy::ReferenceGraphNotClosed,
             Self::AnalyticSurfaceNormalized => LossTaxonomy::AnalyticSurfaceNormalized,
@@ -1170,6 +1174,7 @@ mod tests {
                 "tessellation.texture-assignments",
                 "tessellation.invalid-cardinality",
                 "tessellation.body-link-unwritable",
+                "tessellation.pmi-unwritable",
                 "tessellation.display-omitted",
                 "tessellation.role-unresolved",
                 "tessellation.metadata-reduced",
