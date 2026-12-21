@@ -523,3 +523,80 @@ fn dense_graph_checks_match_expected_findings_above_parallel_threshold() {
     check_solid_edge_uses(&index, &mut solid_uses);
     assert_eq!(recip.len(), pair_count * 2);
 }
+
+#[test]
+fn duplicate_ids_match_last_wins_and_reciprocity_by_id() {
+    use crate::ids::{BodyId, CoedgeId, EdgeId};
+    use crate::topology::BodyKind;
+
+    // 1. check_child_list_reciprocity: duplicate Shell/Loop/Coedge records with
+    // the same id and same owner must not emit spurious `topology.not-listed`.
+    let mut dup_recip = crate::examples::unit_cube().unwrap();
+    let dup_shell = dup_recip.geometry.shells[0].clone();
+    let dup_loop = dup_recip.geometry.loops[0].clone();
+    let dup_coedge = dup_recip.geometry.coedges[0].clone();
+    dup_recip.geometry.shells.push(dup_shell);
+    dup_recip.geometry.loops.push(dup_loop);
+    dup_recip.geometry.coedges.push(dup_coedge);
+    let mut recip_findings = Vec::new();
+    super::check_child_list_reciprocity(&dup_recip, &mut recip_findings);
+    assert!(
+        recip_findings.is_empty(),
+        "expected no spurious not-listed findings on duplicate ids, got {recip_findings:?}"
+    );
+
+    // 2. check_coedge_pairing: duplicate coedge id resolves last-wins (`C2`).
+    let mut dup_coedges = crate::examples::unit_cube().unwrap();
+    let mut c1 = dup_coedges.geometry.coedges[0].clone();
+    let mut d = dup_coedges.geometry.coedges[1].clone();
+    let id_c = CoedgeId::mint("test:model:coedge#dup-c").unwrap();
+    let id_d = CoedgeId::mint("test:model:coedge#dup-d").unwrap();
+    let edge_e1 = EdgeId::mint("test:model:edge#e1").unwrap();
+    let edge_e2 = EdgeId::mint("test:model:edge#e2").unwrap();
+    c1.id = id_c.clone();
+    c1.edge = edge_e1.clone();
+    c1.radial_next = id_d.clone();
+    d.id = id_d;
+    d.edge = edge_e1;
+    d.radial_next = id_c;
+    let mut c2 = c1.clone();
+    c2.edge = edge_e2;
+    dup_coedges.geometry.coedges = vec![c1, d, c2];
+    let mut pairing_findings = Vec::new();
+    super::check_coedge_pairing(&dup_coedges, &mut pairing_findings).unwrap();
+    assert_eq!(pairing_findings.len(), 6);
+    assert_eq!(
+        pairing_findings
+            .iter()
+            .filter(|f| f.message == "radial ring crosses edges")
+            .count(),
+        3
+    );
+
+    // 3. check_wire_topology: duplicate region id resolves last-wins (`B2`).
+    let mut dup_wire = crate::examples::unit_cube().unwrap();
+    let wire_body_id = BodyId::mint("test:model:body#wire").unwrap();
+    let solid_region = dup_wire.geometry.regions[0].clone();
+    let mut wire_body = dup_wire.geometry.bodies[0].clone();
+    wire_body.id = wire_body_id.clone();
+    wire_body.kind = BodyKind::Wire;
+    dup_wire.geometry.bodies.push(wire_body);
+    let mut wire_region = solid_region.clone();
+    wire_region.body = wire_body_id.clone();
+    // First region points to Solid, second (last-wins) points to Wire -> warning emitted.
+    dup_wire.geometry.regions = vec![solid_region.clone(), wire_region.clone()];
+    let mut wire_findings = Vec::new();
+    super::check_wire_topology(&dup_wire, &mut wire_findings);
+    assert!(wire_findings.iter().any(|f| {
+        f.message == "wire body contains faces"
+            && f.entity.as_deref() == Some(wire_body_id.as_str())
+    }));
+
+    // Reverse order: Wire first, Solid last -> no wire-body-contains-faces warning.
+    dup_wire.geometry.regions = vec![wire_region, solid_region];
+    wire_findings.clear();
+    super::check_wire_topology(&dup_wire, &mut wire_findings);
+    assert!(!wire_findings
+        .iter()
+        .any(|f| f.message == "wire body contains faces"));
+}

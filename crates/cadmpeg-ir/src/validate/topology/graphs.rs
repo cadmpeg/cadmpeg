@@ -80,7 +80,7 @@ pub(in crate::validate) fn check_coedge_pairing(
     for (idx, coedge) in coedges.iter().enumerate() {
         let idx_u32 = u32::try_from(idx)
             .map_err(|_| CodecError::malformed("coedge count exceeds dense index capacity"))?;
-        by_id.entry(coedge.id.as_str()).or_insert(idx_u32);
+        by_id.insert(coedge.id.as_str(), idx_u32);
     }
     let partial_shells: FastSet<&str> = ir
         .geometry
@@ -449,15 +449,13 @@ pub(in crate::validate) fn check_wire_topology(ir: &CadIr, findings: &mut Vec<Fi
     let mut region_bodies: FastMap<&str, &str> =
         HashMap::with_capacity_and_hasher(ir.geometry.regions.len(), FastBuildHasher::default());
     for region in &ir.geometry.regions {
-        region_bodies
-            .entry(region.id.as_str())
-            .or_insert(region.body.as_str());
+        region_bodies.insert(region.id.as_str(), region.body.as_str());
     }
     let mut shell_bodies: FastMap<&str, &str> =
         HashMap::with_capacity_and_hasher(ir.geometry.shells.len(), FastBuildHasher::default());
     for shell in &ir.geometry.shells {
         if let Some(&body) = region_bodies.get(shell.region.as_str()) {
-            shell_bodies.entry(shell.id.as_str()).or_insert(body);
+            shell_bodies.insert(shell.id.as_str(), body);
         }
     }
     let mut bodies_with_faces: FastSet<&str> =
@@ -625,9 +623,12 @@ pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &m
         let shells = &ir.geometry.shells;
         let mut shell_idx: FastMap<&str, u32> =
             HashMap::with_capacity_and_hasher(shells.len(), FastBuildHasher::default());
+        let mut has_dup = false;
         for (i, shell) in shells.iter().enumerate() {
             if let Ok(i_u32) = u32::try_from(i) {
-                shell_idx.entry(shell.id.as_str()).or_insert(i_u32);
+                if shell_idx.insert(shell.id.as_str(), i_u32).is_some() {
+                    has_dup = true;
+                }
             }
         }
         let mut listed: Vec<Option<&str>> = vec![None; shells.len()];
@@ -672,7 +673,15 @@ pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &m
             }
         }
         for (i, shell) in shells.iter().enumerate() {
-            if listed[i] != Some(shell.region.as_str()) {
+            let slot = if has_dup {
+                shell_idx
+                    .get(shell.id.as_str())
+                    .copied()
+                    .map_or(i, index_from_u32)
+            } else {
+                i
+            };
+            if listed[slot] != Some(shell.region.as_str()) {
                 unlisted_error(
                     &mut child_out,
                     shell.id.as_str(),
@@ -717,9 +726,12 @@ pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &m
         let loops = &ir.geometry.loops;
         let mut loop_idx: FastMap<&str, u32> =
             HashMap::with_capacity_and_hasher(loops.len(), FastBuildHasher::default());
+        let mut has_dup = false;
         for (i, loop_) in loops.iter().enumerate() {
             if let Ok(i_u32) = u32::try_from(i) {
-                loop_idx.entry(loop_.id.as_str()).or_insert(i_u32);
+                if loop_idx.insert(loop_.id.as_str(), i_u32).is_some() {
+                    has_dup = true;
+                }
             }
         }
         let mut listed: Vec<Option<&str>> = vec![None; loops.len()];
@@ -757,7 +769,15 @@ pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &m
             }
         }
         for (i, loop_) in loops.iter().enumerate() {
-            if listed[i] != Some(loop_.face.as_str()) {
+            let slot = if has_dup {
+                loop_idx
+                    .get(loop_.id.as_str())
+                    .copied()
+                    .map_or(i, index_from_u32)
+            } else {
+                i
+            };
+            if listed[slot] != Some(loop_.face.as_str()) {
                 unlisted_error(
                     &mut child_out,
                     loop_.id.as_str(),
@@ -775,9 +795,12 @@ pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &m
         let coedges = &ir.geometry.coedges;
         let mut coedge_idx: FastMap<&str, u32> =
             HashMap::with_capacity_and_hasher(coedges.len(), FastBuildHasher::default());
+        let mut has_dup = false;
         for (i, coedge) in coedges.iter().enumerate() {
             if let Ok(i_u32) = u32::try_from(i) {
-                coedge_idx.entry(coedge.id.as_str()).or_insert(i_u32);
+                if coedge_idx.insert(coedge.id.as_str(), i_u32).is_some() {
+                    has_dup = true;
+                }
             }
         }
         let mut listed: Vec<Option<&str>> = vec![None; coedges.len()];
@@ -794,7 +817,15 @@ pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &m
             }
         }
         for (i, coedge) in coedges.iter().enumerate() {
-            if listed[i] != Some(coedge.owner_loop.as_str()) {
+            let slot = if has_dup {
+                coedge_idx
+                    .get(coedge.id.as_str())
+                    .copied()
+                    .map_or(i, index_from_u32)
+            } else {
+                i
+            };
+            if listed[slot] != Some(coedge.owner_loop.as_str()) {
                 unlisted_error(
                     &mut child_out,
                     coedge.id.as_str(),
@@ -970,7 +1001,7 @@ pub(in crate::validate) fn check_shell_connectivity(
         HashMap::with_capacity_and_hasher(face_count, FastBuildHasher::default());
     for (i, face) in faces.iter().enumerate() {
         if let Ok(i_u32) = u32::try_from(i) {
-            face_idx_by_id.entry(face.id.as_str()).or_insert(i_u32);
+            face_idx_by_id.insert(face.id.as_str(), i_u32);
         }
     }
     let mut edge_ids: FastMap<&str, u32> =
