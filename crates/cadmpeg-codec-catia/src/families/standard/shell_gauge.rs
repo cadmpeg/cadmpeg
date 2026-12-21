@@ -14,6 +14,8 @@ const MIN_CLOSED_SHELL_VOLUME_MM3: f64 = 1.0e-3;
 const DETERMINABLE_DOT: f64 = 0.9;
 const EDGE_SAMPLES: usize = 8;
 const EDGE_SAMPLE_LAST: u32 = 7;
+const RAY_PARALLEL_DET: f64 = 1.0e-12;
+const RAY_HIT_EPSILON: f64 = 1.0e-9;
 
 /// Choose the remaining global reversal of every closed standard shell from
 /// signed volume, after the planar and revolution winding repairs.
@@ -36,7 +38,7 @@ pub(super) fn orient_closed_shell_gauges<'ctx, 'arena: 'ctx>(
         if faces.is_empty() || !shell_closed(ir, &index, &faces) {
             continue;
         }
-        let Some(rings) = shell_rings(admission, ir, &index, &faces) else {
+        let Some(rings) = shell_rings(admission, ir, &index, &faces)? else {
             continue;
         };
         let Some(volume) = signed_volume(&rings) else {
@@ -63,7 +65,7 @@ pub(super) fn orient_closed_shell_gauges<'ctx, 'arena: 'ctx>(
         if (shell.volume > 0.0) == want_positive {
             continue;
         }
-        if !every_determinable_face_disagrees(admission, ir, &index, &shell.faces) {
+        if !every_determinable_face_disagrees(admission, ir, &index, &shell.faces)? {
             continue;
         }
         reverse.push(shell.id.clone());
@@ -179,15 +181,20 @@ fn shell_rings<'ctx, 'arena: 'ctx>(
     ir: &CadIr,
     index: &IrIndex,
     faces: &[usize],
-) -> Option<Vec<Vec<[f64; 3]>>> {
+) -> Result<Option<Vec<Vec<[f64; 3]>>>, CodecError> {
     let mut rings = Vec::new();
     for &face_index in faces {
-        let face = ir.geometry.faces.get(face_index)?;
+        let Some(face) = ir.geometry.faces.get(face_index) else {
+            return Ok(None);
+        };
         for loop_id in face.loops.stated() {
-            rings.push(loop_ring(admission, ir, index, loop_id)?);
+            let Some(ring) = loop_ring(admission, ir, index, loop_id)? else {
+                return Ok(None);
+            };
+            rings.push(ring);
         }
     }
-    (!rings.is_empty()).then_some(rings)
+    Ok((!rings.is_empty()).then_some(rings))
 }
 
 fn loop_ring<'ctx, 'arena: 'ctx>(
@@ -195,14 +202,18 @@ fn loop_ring<'ctx, 'arena: 'ctx>(
     ir: &CadIr,
     index: &IrIndex,
     loop_id: &LoopId,
-) -> Option<Vec<[f64; 3]>> {
-    let loop_index = *index.loops.get(loop_id)?;
+) -> Result<Option<Vec<[f64; 3]>>, CodecError> {
+    let Some(&loop_index) = index.loops.get(loop_id) else {
+        return Ok(None);
+    };
     let LoopBoundary::Ring(ring) = &ir.geometry.loops[loop_index].boundary else {
-        return None;
+        return Ok(None);
     };
     let mut points = Vec::new();
     for coedge_id in ring.coedges() {
-        let mut samples = sample_coedge(admission, ir, index, coedge_id)?;
+        let Some(mut samples) = sample_coedge(admission, ir, index, coedge_id)? else {
+            return Ok(None);
+        };
         if !points.is_empty() {
             samples.remove(0);
         }
@@ -211,7 +222,7 @@ fn loop_ring<'ctx, 'arena: 'ctx>(
     if points.len() >= 2 && points.first() == points.last() {
         points.pop();
     }
-    (points.len() >= 3).then_some(points)
+    Ok((points.len() >= 3).then_some(points))
 }
 
 fn sample_coedge<'ctx, 'arena: 'ctx>(
@@ -219,9 +230,19 @@ fn sample_coedge<'ctx, 'arena: 'ctx>(
     ir: &CadIr,
     index: &IrIndex,
     coedge_id: &CoedgeId,
-) -> Option<Vec<[f64; 3]>> {
-    let coedge = ir.geometry.coedges.get(*index.coedges.get(coedge_id)?)?;
-    let edge = ir.geometry.edges.get(*index.edges.get(&coedge.edge)?)?;
+) -> Result<Option<Vec<[f64; 3]>>, CodecError> {
+    let Some(&coedge_index) = index.coedges.get(coedge_id) else {
+        return Ok(None);
+    };
+    let Some(coedge) = ir.geometry.coedges.get(coedge_index) else {
+        return Ok(None);
+    };
+    let Some(&edge_index) = index.edges.get(&coedge.edge) else {
+        return Ok(None);
+    };
+    let Some(edge) = ir.geometry.edges.get(edge_index) else {
+        return Ok(None);
+    };
     let reversed = matches!(coedge.sense, Sense::Reversed);
     if let (Some(curve_id), Some(range)) = (edge.curve(), edge.param_range()) {
         if let Some(curve) = index.curves.get(curve_id).map(|&i| &ir.geometry.curves[i]) {
@@ -235,35 +256,41 @@ fn sample_coedge<'ctx, 'arena: 'ctx>(
                 };
                 let fraction = f64::from(step) / f64::from(EDGE_SAMPLE_LAST);
                 let parameter = start + (end - start) * fraction;
-                match cadmpeg_ir::eval::decode::curve_point(admission, &curve.geometry, parameter) {
-                    Ok(point) => {
+                match cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::curve_point(admission, &curve.geometry, parameter),
+                )?) {
+                    Ok(Some(point)) => {
                         let point = point.get();
                         samples.push([point.x, point.y, point.z]);
                     }
-                    Err(_) => {
+                    Ok(None) => {
                         sampled = false;
                         break;
                     }
+                    Err(limit) => return Err(limit.into()),
                 }
             }
             if sampled {
                 if reversed {
                     samples.reverse();
                 }
-                return Some(samples);
+                return Ok(Some(samples));
             }
         }
     }
-    let ends = edge.ends.as_ref()?;
+    let Some(ends) = edge.ends.as_ref() else {
+        return Ok(None);
+    };
     let (start, end) = if reversed {
         (&ends.end, &ends.start)
     } else {
         (&ends.start, &ends.end)
     };
-    Some(vec![
-        vertex_point(ir, index, start)?,
-        vertex_point(ir, index, end)?,
-    ])
+    let (Some(start), Some(end)) = (vertex_point(ir, index, start), vertex_point(ir, index, end))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(vec![start, end]))
 }
 
 fn vertex_point(ir: &CadIr, index: &IrIndex, vertex_id: &VertexId) -> Option<[f64; 3]> {
@@ -374,7 +401,7 @@ fn ray_hits_triangle(
     let edge_second = sub(third, first);
     let pvec = cross(direction, edge_second);
     let det = dot(edge_first, pvec);
-    if det.abs() <= 1.0e-12 {
+    if det.abs() <= RAY_PARALLEL_DET {
         return TriangleHit::Miss;
     }
     let inv = 1.0 / det;
@@ -389,10 +416,13 @@ fn ray_hits_triangle(
         return TriangleHit::Miss;
     }
     let distance = dot(edge_second, qvec) * inv;
-    if distance <= 1.0e-9 {
+    if distance <= RAY_HIT_EPSILON {
         return TriangleHit::Miss;
     }
-    if bary_first <= 1.0e-9 || bary_second <= 1.0e-9 || (bary_first + bary_second) >= 1.0 - 1.0e-9 {
+    if bary_first <= RAY_HIT_EPSILON
+        || bary_second <= RAY_HIT_EPSILON
+        || (bary_first + bary_second) >= 1.0 - RAY_HIT_EPSILON
+    {
         return TriangleHit::Unstable;
     }
     TriangleHit::Hit
@@ -403,7 +433,7 @@ fn every_determinable_face_disagrees<'ctx, 'arena: 'ctx>(
     ir: &CadIr,
     index: &IrIndex,
     faces: &[usize],
-) -> bool {
+) -> Result<bool, CodecError> {
     let mut saw = false;
     for &face_index in faces {
         let Some(face) = ir.geometry.faces.get(face_index) else {
@@ -412,7 +442,7 @@ fn every_determinable_face_disagrees<'ctx, 'arena: 'ctx>(
         let Some(loop_id) = face.loops.stated().next() else {
             continue;
         };
-        let Some(ring) = loop_ring(admission, ir, index, loop_id) else {
+        let Some(ring) = loop_ring(admission, ir, index, loop_id)? else {
             continue;
         };
         let Some(loop_normal) = unit(newell(&ring)) else {
@@ -427,10 +457,10 @@ fn every_determinable_face_disagrees<'ctx, 'arena: 'ctx>(
         }
         saw = true;
         if alignment > 0.0 {
-            return false;
+            return Ok(false);
         }
     }
-    saw
+    Ok(saw)
 }
 
 fn face_oriented_normal(
@@ -657,6 +687,7 @@ mod tests {
         let index = IrIndex::new(ir);
         let faces: Vec<usize> = (0..ir.geometry.faces.len()).collect();
         let rings = super::shell_rings(EvaluationAdmission::Standard, ir, &index, &faces)
+            .expect("cube rings")
             .expect("cube rings");
         signed_volume(&rings).expect("cube volume")
     }
