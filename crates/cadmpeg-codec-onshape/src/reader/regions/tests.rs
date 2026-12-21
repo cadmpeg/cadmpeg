@@ -1092,3 +1092,36 @@ fn an_interior_line_cycle_stays_unresolved() {
     let (result, _) = walk_case(&sketch);
     assert!(!result.unwrap());
 }
+
+#[test]
+fn a_circle_through_split_vertices_partitions_the_walked_face() {
+    let mut sketch = walk_sketch();
+    sketch.extend([
+        (
+            "circle",
+            json!({"kind":"circle","center":{"u":2.0,"v":2.5},"radius":2.5}),
+        ),
+        ("west", line([-1.0, 1.0], [0.0, 1.0])),
+        ("east", line([5.0, 1.0], [4.0, 1.0])),
+        ("south", line([2.0, -1.0], [2.0, 0.0])),
+    ]);
+    let (result, edges) = walk_case(&sketch);
+    assert!(!result.unwrap());
+    assert_eq!(edges.len(), 1);
+}
+
+#[test]
+fn an_arc_between_two_points_of_the_listed_edge_decides_by_its_side() {
+    use std::f64::consts::{PI, TAU};
+    for (from, to, closes) in [(PI, TAU, false), (0.0, PI, true)] {
+        let mut sketch = walk_sketch();
+        sketch.push((
+            "arc",
+            json!({"kind":"arc","center":{"u":2.0,"v":2.0},"radius":1.0,
+                "start_angle":from,"end_angle":to}),
+        ));
+        let (result, edges) = walk_case(&sketch);
+        assert_eq!(result.unwrap(), closes);
+        assert_eq!(edges.len(), if closes { 4 } else { 1 });
+    }
+}

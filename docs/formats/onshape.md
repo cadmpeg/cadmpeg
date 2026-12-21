@@ -1437,7 +1437,10 @@ An unused listed continuation that does not win the turn does not refuse it.
 Interior line pieces do not partition the face when each connected component
 is a tree with at most one attachment to the boundary. The sketch keeps those
 lines; the boundary does not use them. An interior cycle or a component with
-two boundary attachments refuses. The reader records
+two boundary attachments refuses. An arc, a circle, or an ellipse that runs
+through the inside of the walked face also refuses, where its contacts with the
+boundary are boundary vertices too. A curve that only touches the boundary from
+outside does not refuse. The reader records
 `sketch.region-arrangement-assumed` for this reading of a walked face and
 `sketch.region-boundary-inferred` for the added boundary. A boundary that the
 walk cannot close keeps its precise refusal.

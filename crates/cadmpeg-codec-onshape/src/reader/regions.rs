@@ -1340,11 +1340,66 @@ fn walk_boundary(
         };
         curves.push(curve);
     }
+    let outline: Vec<&Edge> = edges.iter().chain(&closing).collect();
+    budget.work(curves.len().checked_mul(outline.len()).ok_or(BUDGET_LOSS)?)?;
+    for curve in &curves {
+        if conic_enters(curve, &outline, &on_boundary, &inside, roundoff)? {
+            return Ok(false);
+        }
+    }
     if !interior_line_trees(&curves, on_boundary, inside, roundoff, budget)? {
         return Ok(false);
     }
     edges.extend(closing);
     Ok(true)
+}
+
+/// Whether a conic runs through the face that `outline` bounds. The outline contacts split the
+/// conic, also where they are outline vertices; the middle of a piece decides for the piece.
+fn conic_enters(
+    curve: &Edge,
+    outline: &[&Edge],
+    on_boundary: impl Fn([f64; 2]) -> bool,
+    inside: impl Fn([f64; 2]) -> bool,
+    roundoff: f64,
+) -> Mapping<bool> {
+    let Some(conic) = curve.conic()? else {
+        return Ok(false);
+    };
+    let [from, to] = curve.range;
+    let span = if curve.closed {
+        std::f64::consts::TAU
+    } else {
+        to - from
+    };
+    let mut cuts = vec![0.0, span];
+    for edge in outline {
+        let Ok(contacts) = intersections(edge, curve) else {
+            return Ok(true);
+        };
+        for [x, y] in contacts {
+            let [u, v] = conic.normalize([x - conic.center[0], y - conic.center[1]]);
+            let offset = (v.atan2(u) - from).rem_euclid(std::f64::consts::TAU);
+            // A contact at an end of the conic can fall just outside its range.
+            if offset < span {
+                cuts.push(offset);
+            }
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    let (cosine, sine) = conic.vectors();
+    let reach = conic.radii[0].max(conic.radii[1]);
+    Ok(cuts.windows(2).any(|pair| {
+        if (pair[1] - pair[0]) * reach <= roundoff {
+            return false;
+        }
+        let (s, c) = (from + f64::midpoint(pair[0], pair[1])).sin_cos();
+        let middle = [
+            conic.center[0] + c * cosine[0] + s * sine[0],
+            conic.center[1] + c * cosine[1] + s * sine[1],
+        ];
+        !on_boundary(middle) && inside(middle)
+    }))
 }
 
 fn interior_line_trees(
