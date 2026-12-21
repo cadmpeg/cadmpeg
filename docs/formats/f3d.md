@@ -502,7 +502,7 @@ The Design body-map carriers classify binary BREP entries by complete basename. 
 3. The Design asset stores no BREP entry and at least one mesh container is untransferred. No geometry is transferred and the loss code is `design.mesh-only-untransferred`. No later rule applies.
 4. A BREP stream is selected by the model-body maps, a text BREP stream exists, or the document declares a body. The B-rep classification stands.
 5. A Design metastream entry exists and its design intent decodes, the XREF table parses, the selected modern model-body maps are explicitly empty, no mesh container is untransferred, and the document stores no sketch entity, no reference-image timeline object, and no record that states geometry. Geometry is transferred and the loss code is `design.empty`, in place of the geometry and topology transfer losses.
-6. The document stores a sketch entity or a reference-image timeline object. Geometry is transferred and the loss code is `design.bodyless-carrier`, in place of the geometry and topology transfer losses.
+6. The document stores a sketch entity or a reference-image timeline object. Geometry is transferred and the loss code is `design.bodyless-carrier`, in place of the geometry and topology transfer losses. The note of the loss counts the timeline items that store the rolled-back flag.
 7. Otherwise the geometry and topology transfer losses stand and no geometry is transferred.
 
 After rules 4 to 7, a document that transferred no geometry and stores a record that states geometry reports the loss code `design.records-untransferred` with the count of those records.
