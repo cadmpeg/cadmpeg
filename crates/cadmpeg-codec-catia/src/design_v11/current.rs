@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Current states of a part's bodies (§5.5): each transferred solid that the
+//! stored result of a body names.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
+use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::ids::{BodyId, Identity};
+use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::CadIr;
+
+use super::classes;
+use super::history::member_feature_id;
+use crate::ids::neutral_history_id;
+use crate::native::feature_tree::{
+    CatiaFeatureContainer, CatiaFeatureMember, CatiaFeatureReference, CatiaSegmentValue,
+};
+
+const BODY_CLASSES: [&str; 2] = ["MechanicalTool", "HybridBody"];
+const PATTERN_CLASSES: [&str; 3] = ["RectPattern", "CircPattern", "UserPattern"];
+const SHEET_METAL: [&str; 10] = [
+    "ShePart",
+    "PredefinedFlange",
+    "CATSmd_Stamp",
+    "CATSmCorner",
+    "CATSmCutOut",
+    "CATSmd_Extrusion",
+    "CATSmd_Wall",
+    "CATSmd_NewWallOnEdge",
+    "CATSm_ExtrudedHolePunch",
+    "CATSmd_BendExtremity",
+];
+
+/// State one current state per joined body. A body the rule does not join
+/// stays for [`super::state_unproduced`].
+pub(super) fn assign(ir: &mut CadIr) {
+    if ir.design.scopes.is_empty() {
+        return;
+    }
+    let Some(namespace) = ir.native.namespace("catia") else {
+        return;
+    };
+    let Ok(containers) = namespace.arena_as::<CatiaFeatureContainer>("feature_containers") else {
+        return;
+    };
+    let Some(root) = part_root(&containers) else {
+        return;
+    };
+    let Some(graph_offset) = graph_offset(&root.id) else {
+        return;
+    };
+    let Some(main_entity) = token_entity(root, "MainTool") else {
+        return;
+    };
+    let in_graph = containers
+        .iter()
+        .filter(|container| container.object_graph == root.object_graph)
+        .collect::<Vec<_>>();
+    let by_entity = in_graph
+        .iter()
+        .map(|container| (container.entity_id, *container))
+        .collect::<BTreeMap<_, _>>();
+    let bodies = in_graph
+        .iter()
+        .copied()
+        .filter(|container| is_body(container, main_entity))
+        .collect::<Vec<_>>();
+    if bodies.is_empty() {
+        return;
+    }
+    let produced = bodies
+        .iter()
+        .filter_map(|body| {
+            result_member(body, &by_entity, ir, graph_offset).map(|feature| (*body, feature))
+        })
+        .collect::<Vec<_>>();
+    if produced.is_empty() {
+        return;
+    }
+    let joins = join_solids(ir, &produced, main_entity, graph_offset);
+    if joins.is_empty() {
+        return;
+    }
+    let mut current = Vec::new();
+    for (body, members) in joins {
+        let Some(container) = ir
+            .design
+            .containers
+            .iter()
+            .find(|container| container.id() == &body)
+        else {
+            continue;
+        };
+        let Some(at) = current_position(container) else {
+            continue;
+        };
+        let native_ref = body_native_ref(graph_offset, entity_of(body.as_str()));
+        current.push(CurrentState {
+            at,
+            bodies: members,
+            poses: BTreeMap::new(),
+            status: EvaluationStatus::Current,
+            native_ref,
+        });
+    }
+    if current.is_empty() {
+        return;
+    }
+    ir.design.scopes[0].current = current;
+}
+
+fn part_root(containers: &[CatiaFeatureContainer]) -> Option<&CatiaFeatureContainer> {
+    let named = containers
+        .iter()
+        .filter(|container| container.class.name == "MechanicalPart")
+        .collect::<Vec<_>>();
+    if let [root] = named.as_slice() {
+        return Some(*root);
+    }
+    if !named.is_empty() {
+        return None;
+    }
+    let shaped = containers
+        .iter()
+        .filter(|container| part_root_fields(container))
+        .collect::<Vec<_>>();
+    let [root] = shaped.as_slice() else {
+        return None;
+    };
+    Some(*root)
+}
+
+fn part_root_fields(container: &CatiaFeatureContainer) -> bool {
+    if container.unsegmented_payload_offset.is_some() {
+        return false;
+    }
+    let mut lists = 0usize;
+    let mut tools = 0usize;
+    let mut planes = 0usize;
+    for segment in &container.segments {
+        match (segment.name.as_str(), &segment.value) {
+            ("_FtrList", CatiaSegmentValue::List(_)) => lists += 1,
+            ("MainTool", CatiaSegmentValue::Token(_)) => tools += 1,
+            ("_ReferencePlanes", CatiaSegmentValue::List(_)) => planes += 1,
+            _ => {}
+        }
+    }
+    lists == 1 && tools == 1 && planes == 1
+}
+
+fn is_body(container: &CatiaFeatureContainer, main_entity: u32) -> bool {
+    if !BODY_CLASSES.contains(&container.class.name.as_str()) {
+        return false;
+    }
+    if container.class.name == "MechanicalTool" || container.entity_id == main_entity {
+        return true;
+    }
+    members(container).is_some_and(|listed| {
+        listed.iter().any(|member| {
+            member
+                .target
+                .as_ref()
+                .and_then(|target| target.class.as_ref())
+                .is_some_and(|class| produces_body(&class.name))
+        })
+    })
+}
+
+fn result_member(
+    body: &CatiaFeatureContainer,
+    by_entity: &BTreeMap<u32, &CatiaFeatureContainer>,
+    ir: &CadIr,
+    graph_offset: u64,
+) -> Option<FeatureId> {
+    let listed = members(body)?;
+    let container_id = container_id(&body.id)?;
+    let container = ir
+        .design
+        .containers
+        .iter()
+        .find(|container| container.id() == &container_id)?;
+    let at = rollback_limit(container, listed, graph_offset)?;
+    if let Some(entity) = result_out_feature(body, listed, at, by_entity) {
+        return feature_id(ir, graph_offset, entity);
+    }
+    listed[..at].iter().rev().find_map(|member| {
+        let class = member_class(member, by_entity)?;
+        produces_body(class)
+            .then(|| feature_id(ir, graph_offset, member.entity_id))
+            .flatten()
+    })
+}
+
+fn result_out_feature(
+    body: &CatiaFeatureContainer,
+    listed: &[CatiaFeatureMember],
+    at: usize,
+    by_entity: &BTreeMap<u32, &CatiaFeatureContainer>,
+) -> Option<u32> {
+    let mut hits = body
+        .segments
+        .iter()
+        .filter(|segment| segment.name == "ResultOUT");
+    let segment = hits.next()?;
+    if hits.next().is_some() {
+        return None;
+    }
+    let entity = match &segment.value {
+        CatiaSegmentValue::FieldOf { record, name, .. } if name == "ResultOUT" => record.entity_id,
+        CatiaSegmentValue::Token(reference) => reference.entity_id,
+        _ => return None,
+    };
+    listed[..at]
+        .iter()
+        .any(|member| member.entity_id == entity)
+        .then_some(())?;
+    let class = listed[..at]
+        .iter()
+        .find(|member| member.entity_id == entity)
+        .and_then(|member| member_class(member, by_entity))?;
+    produces_body(class).then_some(entity)
+}
+
+fn join_solids(
+    ir: &CadIr,
+    produced: &[(&CatiaFeatureContainer, FeatureId)],
+    main_entity: u32,
+    graph_offset: u64,
+) -> Vec<(ContainerId, Vec<BodyId>)> {
+    let solids = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Solid)
+        .collect::<Vec<_>>();
+    let mut assigned = BTreeSet::new();
+    let mut joins: BTreeMap<ContainerId, Vec<BodyId>> = BTreeMap::new();
+    if let [solid] = solids.as_slice() {
+        if let Some((body, _)) = produced
+            .iter()
+            .find(|(body, _)| body.entity_id == main_entity)
+        {
+            if let Some(id) = container_id(&body.id) {
+                assigned.insert(solid.id.clone());
+                joins.entry(id).or_default().push(solid.id.clone());
+            }
+        }
+    }
+    let names = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| Some((feature.id.clone(), feature.name.clone()?)))
+        .collect::<BTreeMap<_, _>>();
+    for solid in solids {
+        if assigned.contains(&solid.id) {
+            continue;
+        }
+        let Some(name) = solid.name.as_deref() else {
+            continue;
+        };
+        let hits = produced
+            .iter()
+            .filter(|(body, _)| {
+                members(body).is_some_and(|listed| {
+                    listed.iter().any(|member| {
+                        member_class_is_solid(member)
+                            && feature_id(ir, graph_offset, member.entity_id)
+                                .and_then(|id| names.get(&id).map(String::as_str))
+                                == Some(name)
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        let [(body, _)] = hits.as_slice() else {
+            continue;
+        };
+        let Some(id) = container_id(&body.id) else {
+            continue;
+        };
+        assigned.insert(solid.id.clone());
+        joins.entry(id).or_default().push(solid.id.clone());
+    }
+    joins.into_iter().collect()
+}
+
+fn current_position(container: &Container) -> Option<Position> {
+    let Container::Ordered {
+        id,
+        members,
+        rollback,
+        kind,
+        ..
+    } = container
+    else {
+        return None;
+    };
+    if *kind != OrderedKind::Body {
+        return None;
+    }
+    match rollback {
+        None => Some(Position::After(Member::Container(id.clone()))),
+        Some(Rollback::End) => Some(last_feature_or_start(id, members, members.len())),
+        Some(Rollback::Before(member)) => {
+            let at = members.iter().position(|listed| listed == member)?;
+            Some(last_feature_or_start(id, members, at))
+        }
+    }
+}
+
+fn last_feature_or_start(id: &ContainerId, members: &[Member], at: usize) -> Position {
+    members[..at]
+        .iter()
+        .rev()
+        .find(|member| matches!(member, Member::Feature(_)))
+        .map_or_else(
+            || Position::Start(id.clone()),
+            |feature| Position::After(feature.clone()),
+        )
+}
+
+fn rollback_limit(
+    container: &Container,
+    listed: &[CatiaFeatureMember],
+    graph_offset: u64,
+) -> Option<usize> {
+    let Container::Ordered { rollback, .. } = container else {
+        return None;
+    };
+    match rollback {
+        None | Some(Rollback::End) => Some(listed.len()),
+        Some(Rollback::Before(Member::Feature(feature))) => listed.iter().position(|member| {
+            member_feature_id(graph_offset, member.entity_id)
+                .ok()
+                .as_ref()
+                == Some(feature)
+        }),
+        Some(Rollback::Before(Member::Container(_))) => None,
+    }
+}
+
+fn produces_body(class: &str) -> bool {
+    classes::BODY_FEATURES.contains(&class)
+        || classes::boolean(class).is_some()
+        || PATTERN_CLASSES.contains(&class)
+        || SHEET_METAL.contains(&class)
+        || matches!(
+            class,
+            "Solid" | "GSMLoft" | "MultiPad" | "CATSHM_RectPattern"
+        )
+}
+
+fn members(container: &CatiaFeatureContainer) -> Option<&[CatiaFeatureMember]> {
+    let mut hits = container
+        .segments
+        .iter()
+        .filter(|segment| segment.name == "_FtrList");
+    match (hits.next(), hits.next()) {
+        (Some(segment), None) => match &segment.value {
+            CatiaSegmentValue::List(members) => Some(members),
+            _ => None,
+        },
+        (None, _) if container.unsegmented_payload_offset.is_none() => Some(&[]),
+        _ => None,
+    }
+}
+
+fn token_entity(container: &CatiaFeatureContainer, name: &str) -> Option<u32> {
+    let mut hits = container
+        .segments
+        .iter()
+        .filter(|segment| segment.name == name);
+    match (hits.next(), hits.next()) {
+        (Some(segment), None) => match &segment.value {
+            CatiaSegmentValue::Token(CatiaFeatureReference { entity_id, .. }) => Some(*entity_id),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn member_class<'a>(
+    member: &'a CatiaFeatureMember,
+    by_entity: &BTreeMap<u32, &'a CatiaFeatureContainer>,
+) -> Option<&'a str> {
+    member
+        .target
+        .as_ref()
+        .and_then(|target| target.class.as_ref())
+        .map(|class| class.name.as_str())
+        .or_else(|| {
+            by_entity
+                .get(&member.entity_id)
+                .map(|container| container.class.name.as_str())
+        })
+}
+
+fn member_class_is_solid(member: &CatiaFeatureMember) -> bool {
+    member
+        .target
+        .as_ref()
+        .and_then(|target| target.class.as_ref())
+        .is_some_and(|class| class.name == "Solid")
+}
+
+fn feature_id(ir: &CadIr, graph_offset: u64, entity_id: u32) -> Option<FeatureId> {
+    let id = member_feature_id(graph_offset, entity_id).ok()?;
+    ir.design
+        .features
+        .iter()
+        .any(|feature| feature.id == id)
+        .then_some(id)
+}
+
+fn container_id(native_id: &str) -> Option<ContainerId> {
+    neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
+        .ok()
+        .map(ContainerId::from)
+}
+
+fn graph_offset(native_id: &str) -> Option<u64> {
+    native_id
+        .rsplit_once('#')?
+        .1
+        .split_once('-')?
+        .0
+        .parse()
+        .ok()
+}
+
+fn entity_of(id: &str) -> Option<u32> {
+    id.rsplit_once('-')?.1.parse().ok()
+}
+
+fn body_native_ref(graph_offset: u64, entity_id: Option<u32>) -> Option<Identity> {
+    Identity::new(crate::native::design_object_id(graph_offset, entity_id?)).ok()
+}

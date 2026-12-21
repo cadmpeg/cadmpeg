@@ -22,6 +22,7 @@ use crate::operation::Record as OperationRecord;
 use crate::sketch::record::ConstraintRecord;
 
 pub(crate) mod classes;
+mod current;
 mod datums;
 mod dimensions;
 mod history;
@@ -146,10 +147,12 @@ pub(crate) fn mark_inferred_booleans(
     Ok(())
 }
 
-/// List as unproduced each body of a definition the scope spans that no
-/// current state holds (§5.5): the decoder reads no feature result. Returns
-/// the loss that names the unread results where it lists any.
+/// State the current state of each body whose stored result the decoder
+/// reads, then list as unproduced each body of a definition the scope spans
+/// that no current state holds (§5.5). Returns the loss that names the
+/// unread results where it lists any.
 pub(crate) fn state_unproduced(ir: &mut CadIr) -> Option<LossNote> {
+    current::assign(ir);
     let scope = ir.design.scopes.first()?;
     let spanned = ir.spanned_definitions(&scope.definition);
     let current = scope
