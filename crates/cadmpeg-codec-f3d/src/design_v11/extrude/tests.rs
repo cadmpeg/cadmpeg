@@ -675,6 +675,77 @@ fn a_work_plane_target_and_start_are_planes() {
     }
 }
 
+/// An extrusion of the sketch on the xy plane by 2 mm past the work plane at
+/// (5, 0, 0) whose z axis is `normal` and whose y axis is +Y.
+fn past_work_plane(normal: [f64; 3]) -> Stated {
+    let [x, _, z] = normal;
+    let mut plane = work_plane(40);
+    plane.with_work_plane_transform(
+        [
+            [z, 0.0, x, 0.5],
+            [0.0, 1.0, 0.0, 0.0],
+            [-x, 0.0, z, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        .try_into()
+        .unwrap(),
+    );
+    let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false)
+        .groups([end(1, 130, 131)])
+        .entities([entity(131, 39, None)]);
+    document.records.design_parameter_scopes.push(plane);
+    length(document, "Side1Offset", 2.0).stated()
+}
+
+fn target_plane(stated: &Stated) -> &Construction<kinds::Plane> {
+    let Limit::ToPlane(plane) = limits(stated).1 else {
+        panic!("expected a target plane")
+    };
+    plane
+}
+
+/// The stored offset runs along the normal of the work plane, whichever way
+/// the normal points.
+#[test]
+fn the_offset_of_a_work_plane_target_runs_along_its_normal() {
+    for z in [1.0, -1.0] {
+        let stated = past_work_plane([0.0, 0.0, z]);
+        assert!(!stated.lost("the side of a target offset"));
+        let plane = target_plane(&stated);
+        assert_eq!(
+            plane.inputs[0].role.as_ref().unwrap().relation,
+            Relation::Offset
+        );
+        assert_eq!(
+            plane.inputs[0].value,
+            Some(ScalarDimension::Length(parameter(0)))
+        );
+        assert_eq!(
+            plane.resolved.as_ref().unwrap().origin.get(),
+            Point3::new(5.0, 0.0, 2.0 * z)
+        );
+    }
+}
+
+#[test]
+fn an_offset_from_an_inclined_work_plane_is_an_option() {
+    let stated = past_work_plane([0.8, 0.0, 0.6]);
+    assert!(stated.lost("the side of a target offset"));
+    let plane = target_plane(&stated);
+    assert_eq!(
+        plane.inputs[0].role.as_ref().unwrap().relation,
+        Relation::Coincident
+    );
+    assert_eq!(
+        plane.resolved.as_ref().unwrap().origin.get(),
+        Point3::new(5.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:Side1Offset")],
+        NativeOption::Length(parameter(0))
+    );
+}
+
 /// The stored offset runs along the outward normal of the target face, and the
 /// offset of a limit runs the way that the limit is measured.
 #[test]

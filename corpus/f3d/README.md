@@ -86,6 +86,15 @@ Built through the Fusion API in Fusion `2706.1.17`. `Extrude1` creates a `20 × 
 | `extrude_sign_bottom_pos_reversed.f3d` | Root `XY`, `z = 0` | `-( 6 mm )` | `−6 mm` | Nothing |
 | `extrude_sign_user_parameter.f3d` | Top face, `z = 10` | `neg`, user parameter `neg = -6 mm` | `−6 mm` | `z = 4..10 mm` |
 
+### Extents to construction planes
+
+Built through the Fusion API in Fusion `2706.1.17`. Each construction plane is an offset plane of `XY` with normal `+Z`.
+
+| File | Setup | Result |
+| --- | --- | --- |
+| `extrude_two_sides_to_offset_planes.f3d` | Radius-`4 mm` circle on `XY`, new body, two sides: to the plane at `z = 12 mm` with offset `2 mm`, and to the plane at `z = −7 mm` with offset `−1 mm` | Body over `z = −8..14 mm`, `1105.8406 mm³` |
+| `hole_to_construction_plane.f3d` | `40 × 30 × 10 mm` box from `z = 0`, simple `4 mm` hole with a flat bottom at `(20, 15) mm` in the top face, to the plane at `z = 3 mm` | Hole over `z = 3..10 mm`, `11912.0354 mm³` |
+
 ### Thin Extrudes
 
 Built through the Fusion API in Fusion `2706.1.17`, with bodies read at the end of the timeline.
