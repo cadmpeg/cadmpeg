@@ -1713,7 +1713,7 @@ fn grouped_alias_storage_yields_one_surface_alias() {
 #[test]
 fn separator_owner_uses_entity_identity_and_keeps_kind_code() {
     use super::{decode_head, head_roles, HeadToken};
-    let definition_suffix = [0x03, 0xa1];
+    let definition_suffix = [0x03_u8, 0xa1];
     let head = decode_head(&[0x14, 0x01, 0xa1, 0xd7, 0xc2]);
     assert_eq!(
         head[2],
