@@ -61999,10 +61999,25 @@ anchor = "The version-16 placement carrier stores 37 zero bytes"
 [[record.field]]
 name = "reference_suffix"
 offset = 60
-type = "bytes[9]"
+type = "bytes[7]"
 source = "spec"
 anchor = "The version-16 placement carrier stores 37 zero bytes"
-value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+value = [0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "z_flip"
+offset = 67
+type = "u8"
+source = "spec"
+anchor = "The version-16 placement carrier stores 37 zero bytes"
+
+[[record.field]]
+name = "identity_marker"
+offset = 68
+type = "u8"
+source = "spec"
+anchor = "The version-16 placement carrier stores 37 zero bytes"
+value = 0
 
 [[record.field]]
 name = "matrix"
@@ -62073,10 +62088,25 @@ anchor = "A `CoordinateSystem` scope stores its solved frame in a version-16 pla
 [[record.field]]
 name = "reference_suffix"
 offset = 60
-type = "bytes[9]"
+type = "bytes[7]"
 source = "spec"
 anchor = "A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier"
-value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+value = [0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "z_flip"
+offset = 67
+type = "u8"
+source = "spec"
+anchor = "A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier"
+
+[[record.field]]
+name = "identity_marker"
+offset = 68
+type = "u8"
+source = "spec"
+anchor = "A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier"
+value = 0
 
 [[record.field]]
 name = "matrix"

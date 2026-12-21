@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! CC0 Fusion saves whose timeline holds a User Coordinate System.
+//! CC0 Fusion saves whose timeline holds a User Coordinate System or a
+//! Joint Origin.
 
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -71,4 +72,23 @@ fn angles_turn_the_axes_about_x_then_y_then_z() {
     );
     let z = frame.z_axis.as_raw();
     close([z.x, z.y, z.z], [sin_y, -sin_x * cos_y, cos_x * cos_y]);
+}
+
+/// The face frame at (20, 15, 10) mm turns by 30 degrees about z, then by 180
+/// degrees about its x axis. The offsets 1, 2 and 3 mm run along the turned
+/// axes.
+#[test]
+fn a_flipped_joint_origin_keeps_its_solved_frame() {
+    let frame = coordinate_system(include_bytes!(
+        "../../../../corpus/f3d/joint_origin_flipped.f3d"
+    ));
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let origin = frame.origin.get();
+    close(
+        [origin.x, origin.y, origin.z],
+        [20.0 + cos + 2.0 * sin, 15.0 + sin - 2.0 * cos, 10.0 - 3.0],
+    );
+    let (x, z) = (frame.x_axis.as_raw(), frame.z_axis.as_raw());
+    close([x.x, x.y, x.z], [cos, sin, 0.0]);
+    close([z.x, z.y, z.z], [0.0, 0.0, -1.0]);
 }

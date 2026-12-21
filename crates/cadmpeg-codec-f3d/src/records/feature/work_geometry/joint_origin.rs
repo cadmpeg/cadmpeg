@@ -46,6 +46,9 @@ pub(crate) struct DirectJointOriginCarrier {
     pub(crate) scope_backlink: usize,
     pub(crate) construction_reference: usize,
     pub(crate) reference_suffix: &'static [u8],
+    /// Whether the flip byte and a zero byte follow the suffix. The matrix
+    /// holds the flipped frame.
+    stores_flip: bool,
     prefix_marker: Option<usize>,
     /// The input count that `admits_inputs` checks; `None` for a form whose
     /// input run is unchecked.
@@ -103,6 +106,7 @@ impl DirectJointOriginCarrier {
             scope_backlink: short::SCOPE_BACKLINK,
             construction_reference: short::CONSTRUCTION_REFERENCE,
             reference_suffix: &short::ZERO_AFTER_REFERENCE_VALUE,
+            stores_flip: false,
             prefix_marker: None,
             inputs: None,
             input_count: counted::INPUT_COUNT,
@@ -123,6 +127,7 @@ impl DirectJointOriginCarrier {
             scope_backlink: extended::SCOPE_BACKLINK,
             construction_reference: extended::CONSTRUCTION_REFERENCE,
             reference_suffix: &extended::REFERENCE_SUFFIX_VALUE,
+            stores_flip: false,
             prefix_marker: None,
             inputs: None,
             input_count: counted::INPUT_COUNT,
@@ -152,6 +157,7 @@ impl DirectJointOriginCarrier {
             scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
             construction_reference: counted::CONSTRUCTION_REFERENCE,
             reference_suffix: &counted::REFERENCE_SUFFIX_VALUE,
+            stores_flip: true,
             prefix_marker: Some(counted::PREFIX_MARKER),
             inputs: (!LENGTH_SELECTED_COUNTS.contains(&inputs)).then_some(inputs),
             input_count: counted::INPUT_COUNT,
@@ -209,6 +215,17 @@ impl DirectJointOriginCarrier {
             && matches(self.record_index, PLACEMENT_TYPE_GUID, self.version)
     }
 
+    /// Whether `suffix`, the bytes between the construction reference and the
+    /// matrix, is the stored suffix, followed by the flip byte and a zero byte
+    /// in a form that stores them.
+    fn admits_suffix(&self, suffix: &[u8]) -> bool {
+        if self.stores_flip {
+            matches!(suffix.strip_prefix(self.reference_suffix), Some([0 | 1, 0]))
+        } else {
+            suffix == self.reference_suffix
+        }
+    }
+
     pub(crate) fn construction_index(
         &self,
         prefix: &[u8],
@@ -223,7 +240,7 @@ impl DirectJointOriginCarrier {
             .iter()
             .enumerate()
             .any(|(at, byte)| *byte != u8::from(marker == Some(at)))
-            || prefix.get(suffix_offset..)? != self.reference_suffix
+            || !self.admits_suffix(prefix.get(suffix_offset..)?)
             || local_reference_target(scope_backlink, 0, false) != Some(scope_record_index)
         {
             return None;
