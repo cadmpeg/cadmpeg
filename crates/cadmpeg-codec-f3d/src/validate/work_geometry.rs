@@ -79,6 +79,29 @@ pub(super) fn valid_work_point_construction(
                         })
                 }
                 Some(
+                    records::feature::work_geometry::DesignWorkPointInputCarrier::OriginPlane {
+                        selection,
+                    },
+                ) => {
+                    let origin = crate::design::decode::meta::sole_origin(
+                        &native.design_types,
+                        native_stream,
+                    );
+                    let expected_plane =
+                        origin
+                            .get(&selection.primary_identity)
+                            .and_then(|entity| match entity {
+                                crate::design::decode::meta::OriginEntity::Plane(plane) => {
+                                    u8::try_from(*plane).ok()
+                                }
+                                crate::design::decode::meta::OriginEntity::Axis(_) => None,
+                            });
+                    header.is_some_and(|header| {
+                        header.class_tag == selection.class_tag
+                            && selection.asset_id_offset() > header.byte_offset
+                    }) && expected_plane == Some(selection.plane)
+                }
+                Some(
                     records::feature::work_geometry::DesignWorkPointInputCarrier::SketchPoint {
                         selection,
                     },

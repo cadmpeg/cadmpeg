@@ -1196,7 +1196,7 @@ pub(super) fn point(
         .map(|reference| ConstructionInput {
             value: distance.clone(),
             ..body::input(
-                point_reference(reference, source),
+                point_reference(reference, position, source),
                 relation.clone().map(|relation| (Subject::Whole, relation)),
             )
         })
@@ -1212,13 +1212,32 @@ pub(super) fn point(
     ))
 }
 
-fn point_reference(reference: &DesignWorkPointInput, source: &mut Source<'_>) -> OrderedSelection {
+fn point_reference(
+    reference: &DesignWorkPointInput,
+    position: cadmpeg_ir::units::FinitePoint3,
+    source: &mut Source<'_>,
+) -> OrderedSelection {
     let record = reference.record_index();
     let pick = match reference.carrier() {
         Some(DesignWorkPointInputCarrier::WorkPlane { selection }) => source
             .read
             .scope(source.scope, selection.work_plane_scope_record_index)
             .and_then(|plane| source.read.datum(plane)),
+        Some(DesignWorkPointInputCarrier::OriginPlane { selection }) => source
+            .read
+            .origin_entity(source.scope, selection.primary_identity)
+            .and_then(|entity| match entity {
+                crate::design::decode::meta::OriginEntity::Plane(plane)
+                    if u8::try_from(plane).ok() == Some(selection.plane) =>
+                {
+                    let normal_axis = 2_usize.checked_sub(plane)?;
+                    let point = position.get();
+                    let coords = [point.x, point.y, point.z];
+                    (coords[normal_axis].abs() <= source.read.tolerances.linear.get())
+                        .then(|| source.read.origin_pick(source.scope, record, entity))
+                }
+                _ => None,
+            }),
         Some(DesignWorkPointInputCarrier::SketchPoint { selection }) => source
             .read
             .sketch_entity(&selection.point_native_id)

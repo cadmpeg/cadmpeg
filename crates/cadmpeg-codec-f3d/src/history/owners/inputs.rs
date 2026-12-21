@@ -125,7 +125,8 @@ impl<'a> Index<'a> {
                 self.scope(stream, selection.work_plane_scope_record_index)
             }
             DesignWorkPointInputCarrier::EdgeRecipe { .. }
-            | DesignWorkPointInputCarrier::VertexRecipe { .. } => None,
+            | DesignWorkPointInputCarrier::VertexRecipe { .. }
+            | DesignWorkPointInputCarrier::OriginPlane { .. } => None,
         }
     }
 }

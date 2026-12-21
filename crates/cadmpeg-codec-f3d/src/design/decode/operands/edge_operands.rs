@@ -369,6 +369,16 @@ pub(crate) fn edge_recipe_terminal_delta(
     }
 }
 
+/// Whether `delta` is an admitted indexed-record distance from an edge-recipe
+/// primary record to its terminal record for `kind`.
+pub(crate) fn edge_recipe_terminal_delta_admitted(
+    kind: &crate::records::feature::scope::DesignFeatureKind,
+    delta: u32,
+) -> bool {
+    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    delta == edge_recipe_terminal_delta(kind) || (matches!(kind, Kind::WorkPlane) && delta == 5)
+}
+
 /// Decode persistent selection identities named by Fillet and Chamfer groups.
 pub(crate) fn decode_edge_identity_operands(
     scan: &ContainerScan,

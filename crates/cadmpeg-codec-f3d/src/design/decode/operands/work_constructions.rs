@@ -18,8 +18,9 @@ use crate::records::feature::scope::{
     DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,
 };
 use crate::records::feature::work_geometry::{
-    DesignWorkPlaneConstruction, DesignWorkPointInputCarrier, DesignWorkPointPlaneSelection,
-    DesignWorkPointRule, DesignWorkPointSketchPointSelection,
+    DesignWorkPlaneConstruction, DesignWorkPointInputCarrier, DesignWorkPointOriginPlaneSelection,
+    DesignWorkPointOriginPlaneSelectionDraft, DesignWorkPointPlaneSelection, DesignWorkPointRule,
+    DesignWorkPointSketchPointSelection,
 };
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::records::placement_construction::{DesignPlacementConstruction, PlacementReference};
@@ -32,16 +33,30 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
 use std::collections::HashMap;
 
-/// Bind each `WorkPoint` input to its exact edge, vertex, or `WorkPlane` carrier.
+/// Read-only decoded tables consulted while binding `WorkPoint` input carriers.
+#[derive(Clone, Copy)]
+pub(crate) struct WorkPointCarrierInputs<'a> {
+    pub(crate) headers: &'a [DesignRecordHeader],
+    pub(crate) recipes: &'a [ConstructionRecipe],
+    pub(crate) edge_operands: &'a [DesignEdgeOperand],
+    pub(crate) sketch_points: &'a [SketchPoint],
+    pub(crate) types: &'a [crate::records::entity_header::SegmentType],
+}
+
+/// Bind each `WorkPoint` input to its exact edge, vertex, `WorkPlane`, or origin-plane carrier.
 pub(crate) fn bind_work_point_input_carriers(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    headers: &[DesignRecordHeader],
-    recipes: &[ConstructionRecipe],
-    edge_operands: &[DesignEdgeOperand],
-    sketch_points: &[SketchPoint],
+    inputs: WorkPointCarrierInputs<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let WorkPointCarrierInputs {
+        headers,
+        recipes,
+        edge_operands,
+        sketch_points,
+        types,
+    } = inputs;
     let mut header_index = HashMap::new();
     for header in headers {
         let Some(stream) = native_stream(&header.id) else {
@@ -145,48 +160,81 @@ pub(crate) fn bind_work_point_input_carriers(
                 ) else {
                     return Ok(());
                 };
-                let Ok(primary_identity) = u32::try_from(selection.primary_identity) else {
-                    return Ok(());
-                };
-                let Some(work_plane_scope_record_index) = work_planes
-                    .get(stream.as_str())
-                    .and_then(|indices| indices.get(&primary_identity))
-                    .copied()
-                else {
-                    return Ok(());
-                };
                 if selection.secondary.is_some() {
                     return Ok(());
                 }
+                let origin_plane = crate::design::decode::meta::sole_origin(types, &stream)
+                    .get(&selection.primary_identity)
+                    .copied()
+                    .and_then(|entity| match entity {
+                        crate::design::decode::meta::OriginEntity::Plane(plane) => {
+                            u8::try_from(plane).ok()
+                        }
+                        crate::design::decode::meta::OriginEntity::Axis(_) => None,
+                    });
+                let work_plane_scope_record_index = u32::try_from(selection.primary_identity)
+                    .ok()
+                    .and_then(|primary_identity| {
+                        work_planes
+                            .get(stream.as_str())
+                            .and_then(|indices| indices.get(&primary_identity))
+                            .copied()
+                    });
                 let (Ok(asset_id), Ok(context_id)) = (
                     crate::records::mesh::DesignRelaxedGuidText::try_from(selection.asset_id),
                     crate::records::mesh::DesignRelaxedGuidText::try_from(selection.context_id),
                 ) else {
                     return Ok(());
                 };
-                input
-                    .try_set_carrier(Some(Box::new(DesignWorkPointInputCarrier::WorkPlane {
-                        selection: DesignWorkPointPlaneSelection::try_new(
-                            input_index,
-                            crate::records::feature::work_geometry::DesignWorkPointPlaneSelectionDraft {
-                                class_tag: header.class_tag.clone(),
-                                asset_id,
-                                asset_id_offset: selection.asset_id_offset,
-                                context_id,
-                                context_id_offset: selection.context_id_offset,
-                                serialization_form: selection.serialization_form,
-                                identity_record_index: selection.identity_record_index,
-                                identity_record_offset: selection.identity_record_offset,
-                                primary_identity: selection.primary_identity,
-                                primary_identity_offset: selection.primary_identity_offset,
-                                work_plane_scope_record_index,
-                                next_record_index: selection.next_record_index,
-                                next_byte_offset: selection.next_byte_offset,
-                            },
-                        )
-                        .map_err(CodecError::Malformed)?,
-                    })))
-                    .map_err(CodecError::Malformed)?;
+                if let Some(work_plane_scope_record_index) = work_plane_scope_record_index {
+                    input
+                        .try_set_carrier(Some(Box::new(DesignWorkPointInputCarrier::WorkPlane {
+                            selection: DesignWorkPointPlaneSelection::try_new(
+                                input_index,
+                                crate::records::feature::work_geometry::DesignWorkPointPlaneSelectionDraft {
+                                    class_tag: header.class_tag.clone(),
+                                    asset_id,
+                                    asset_id_offset: selection.asset_id_offset,
+                                    context_id,
+                                    context_id_offset: selection.context_id_offset,
+                                    serialization_form: selection.serialization_form,
+                                    identity_record_index: selection.identity_record_index,
+                                    identity_record_offset: selection.identity_record_offset,
+                                    primary_identity: selection.primary_identity,
+                                    primary_identity_offset: selection.primary_identity_offset,
+                                    work_plane_scope_record_index,
+                                    next_record_index: selection.next_record_index,
+                                    next_byte_offset: selection.next_byte_offset,
+                                },
+                            )
+                            .map_err(CodecError::Malformed)?,
+                        })))
+                        .map_err(CodecError::Malformed)?;
+                } else if let Some(plane) = origin_plane {
+                    input
+                        .try_set_carrier(Some(Box::new(DesignWorkPointInputCarrier::OriginPlane {
+                            selection: DesignWorkPointOriginPlaneSelection::try_new(
+                                input_index,
+                                DesignWorkPointOriginPlaneSelectionDraft {
+                                    class_tag: header.class_tag.clone(),
+                                    asset_id,
+                                    asset_id_offset: selection.asset_id_offset,
+                                    context_id,
+                                    context_id_offset: selection.context_id_offset,
+                                    serialization_form: selection.serialization_form,
+                                    identity_record_index: selection.identity_record_index,
+                                    identity_record_offset: selection.identity_record_offset,
+                                    primary_identity: selection.primary_identity,
+                                    primary_identity_offset: selection.primary_identity_offset,
+                                    plane,
+                                    next_record_index: selection.next_record_index,
+                                    next_byte_offset: selection.next_byte_offset,
+                                },
+                            )
+                            .map_err(CodecError::Malformed)?,
+                        })))
+                        .map_err(CodecError::Malformed)?;
+                }
                 Ok(())
             })();
             recover(
