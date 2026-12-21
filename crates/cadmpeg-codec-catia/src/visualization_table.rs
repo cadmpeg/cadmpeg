@@ -10,30 +10,27 @@ pub(crate) const TOKEN: [u8; 5] = [0xff, 0xff, 0x02, 0x00, 0x01];
 
 const ATTRIBUTE_PREFIX: [u8; 3] = [0x01, 0x00, 0x01];
 
-/// One `count()` table at `token`, or a recognized header whose walk does not close.
+/// One closed `count()` table at `token`.
 pub(crate) enum CountedTable {
     /// Reconstructed coordinates as binary32 bit patterns, and the first byte after the table.
     Rows {
         coordinates: Vec<[u32; 3]>,
         end: usize,
     },
-    /// The header is present and does not yield a coordinate table.
-    Unreadable,
 }
 
 /// Decode one table, dropping a header that does not close.
 pub(crate) fn decode_counted_point_table(source: &[u8], token: usize) -> Option<Vec<[u32; 3]>> {
-    match counted_table(source, token)? {
-        CountedTable::Rows { coordinates, .. } => Some(coordinates),
-        CountedTable::Unreadable => None,
-    }
+    let CountedTable::Rows { coordinates, .. } = counted_table(source, token)?;
+    Some(coordinates)
 }
 
 /// Decode the `count()` table at `token`.
 ///
 /// After the two counts, either `00 00 00 mode` or the mode-0 attribute
 /// prefix `01 00 01 k` (`k` is 1 or 2), `entry_count * k` finite binary32
-/// words, and `00`. Those words are not coordinates.
+/// words, and `00`. Those words are not coordinates. A token whose walk
+/// does not close is ordinary data.
 pub(crate) fn counted_table(source: &[u8], token: usize) -> Option<CountedTable> {
     let mut position = token.checked_add(TOKEN.len())?;
     let count = read_counted(source, &mut position)?;
@@ -51,24 +48,16 @@ pub(crate) fn counted_table(source: &[u8], token: usize) -> Option<CountedTable>
         let words = count.checked_mul(usize::from(width))?;
         let values = position.checked_add(4)?;
         let term = values.checked_add(words.checked_mul(4)?)?;
-        if source.get(term).is_none() {
-            return Some(CountedTable::Unreadable);
-        }
         if *source.get(term)? != 0 {
-            return Some(CountedTable::Unreadable);
+            return None;
         }
         let mut at = values;
         for _ in 0..words {
-            let Some(word) = View::f32_le_at(source, at) else {
-                return Some(CountedTable::Unreadable);
-            };
+            let word = View::f32_le_at(source, at)?;
             if !word.is_finite() {
-                return Some(CountedTable::Unreadable);
+                return None;
             }
-            let Some(next) = at.checked_add(4) else {
-                return Some(CountedTable::Unreadable);
-            };
-            at = next;
+            at = at.checked_add(4)?;
         }
         position = term.checked_add(1)?;
         0
@@ -81,16 +70,13 @@ pub(crate) fn counted_table(source: &[u8], token: usize) -> Option<CountedTable>
     };
     let decoded = match mode {
         0 => decode_compressed_coordinates(source, &mut position, count),
-        1 if count - secondary <= 1 => decode_raw_coordinates(source, &mut position, count),
-        _ => return Some(CountedTable::Unreadable),
+        1 => decode_raw_coordinates(source, &mut position, count),
+        _ => None,
     };
-    match decoded {
-        Some(coordinates) => Some(CountedTable::Rows {
-            coordinates,
-            end: position,
-        }),
-        None => Some(CountedTable::Unreadable),
-    }
+    decoded.map(|coordinates| CountedTable::Rows {
+        coordinates,
+        end: position,
+    })
 }
 
 fn read_counted(bytes: &[u8], position: &mut usize) -> Option<usize> {

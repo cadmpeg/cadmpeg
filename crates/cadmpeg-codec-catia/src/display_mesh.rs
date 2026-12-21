@@ -30,6 +30,7 @@ const MARKER: [u8; 6] = [0xff, 0xff, 0x02, 0x00, 0x01, 0xff];
 struct ParsedRun {
     trims: Vec<TrimRecord>,
     edges: Vec<EdgeRow>,
+    vertices: Vec<[f64; 3]>,
 }
 
 struct EmittedFace {
@@ -53,25 +54,63 @@ struct Coordinates<'a> {
 /// `file` is the container image that holds the indexed visualization-point
 /// table. `main` is the stream that holds the face runs.
 pub(crate) fn attach(file: &[u8], main: &[u8], ir: &mut CadIr, report: &mut DecodeBody) {
-    let (table, unreadable) = admitted_table(file);
-    let Some(table) = table else {
-        if unreadable {
-            report
-                .losses
-                .push(CatiaLossCode::GeometryDisplayMeshTableUnreadable.note(
-                    "indexed visualization-point header does not admit one coordinate table",
-                ));
+    match admitted_table(file) {
+        AdmittedTable::Absent => {}
+        AdmittedTable::One(table) => emit_runs(main, ir, report, |_| Some(table.as_slice())),
+        AdmittedTable::Several(tables) => {
+            let runs = parse_runs(main);
+            if runs.is_empty() {
+                charge_unreadable(report);
+                return;
+            }
+            let unpaired = runs
+                .iter()
+                .any(|run| select_table(file, run, &tables).is_none());
+            emit_parsed_runs(ir, report, &runs, |run| {
+                let index = select_table(file, run, &tables)?;
+                Some(tables[index].rows.as_slice())
+            });
+            if unpaired {
+                charge_unreadable(report);
+            }
         }
-        return;
-    };
+    }
+}
+
+fn charge_unreadable(report: &mut DecodeBody) {
+    report
+        .losses
+        .push(CatiaLossCode::GeometryDisplayMeshTableUnreadable.note(
+            "several indexed visualization-point tables store different points and the face runs select no table",
+        ));
+}
+
+fn emit_runs<'a>(
+    main: &[u8],
+    ir: &mut CadIr,
+    report: &mut DecodeBody,
+    table_for: impl Fn(&ParsedRun) -> Option<&'a [[f32; 3]]>,
+) {
     let runs = parse_runs(main);
     if runs.is_empty() {
         return;
     }
+    emit_parsed_runs(ir, report, &runs, table_for);
+}
+
+fn emit_parsed_runs<'a>(
+    ir: &mut CadIr,
+    report: &mut DecodeBody,
+    runs: &[ParsedRun],
+    table_for: impl Fn(&ParsedRun) -> Option<&'a [[f32; 3]]>,
+) {
     let owners = face_owners(ir);
     let mut skipped = 0u64;
-    let coordinates = Coordinates { table: &table };
     for (run_index, run) in runs.iter().enumerate() {
+        let Some(table) = table_for(run) else {
+            continue;
+        };
+        let coordinates = Coordinates { table };
         let mut faces = addressed_faces(run, &coordinates, &mut skipped);
         if faces.is_empty() {
             continue;
@@ -123,16 +162,20 @@ fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
         let Some((edges, header, width)) = edge_walk(bytes, range.end) else {
             continue;
         };
-        if parse_vertex_table(bytes, header).is_none() {
+        let Some(points) = parse_vertex_table(bytes, header) else {
             continue;
-        }
+        };
         let Some(trims) = parse_trim_chain(bytes, range.start, face_count, width) else {
             continue;
         };
         if trims.len() != face_count {
             continue;
         }
-        runs.push(ParsedRun { trims, edges });
+        runs.push(ParsedRun {
+            trims,
+            edges,
+            vertices: points,
+        });
     }
     runs
 }
@@ -472,20 +515,97 @@ fn feature_edges(edges: &[EdgeRow], index_of: &BTreeMap<u32, u32>) -> Vec<[u32; 
 
 #[cfg(test)]
 fn indexed_table(bytes: &[u8]) -> Option<Vec<[f32; 3]>> {
-    admitted_table(bytes).0
+    match admitted_table(bytes) {
+        AdmittedTable::One(table) => Some(table),
+        AdmittedTable::Absent | AdmittedTable::Several(_) => None,
+    }
 }
 
-/// Admitted coordinate rows, and whether a recognized header admitted none.
-fn admitted_table(bytes: &[u8]) -> (Option<Vec<[f32; 3]>>, bool) {
+enum AdmittedTable {
+    One(Vec<[f32; 3]>),
+    Several(Vec<CountedCandidate>),
+    Absent,
+}
+
+/// Admitted coordinate rows, several complete tables, or no table.
+fn admitted_table(bytes: &[u8]) -> AdmittedTable {
     if let Some(table) = wide_table(bytes) {
-        return (Some(table), false);
+        return AdmittedTable::One(table);
     }
-    let (tables, unreadable) = counted_candidates(bytes);
-    let same = tables.len() > 1 && tables.windows(2).all(|pair| pair[0] == pair[1]);
+    let tables = counted_candidates(bytes);
+    let same = tables.len() > 1 && tables.windows(2).all(|pair| pair[0].rows == pair[1].rows);
     if tables.len() == 1 || same {
-        return (tables.into_iter().next(), false);
+        return tables
+            .into_iter()
+            .next()
+            .map_or(AdmittedTable::Absent, |candidate| {
+                AdmittedTable::One(candidate.rows)
+            });
     }
-    (None, unreadable || tables.len() > 1)
+    if tables.len() > 1 {
+        AdmittedTable::Several(tables)
+    } else {
+        AdmittedTable::Absent
+    }
+}
+
+fn select_table(file: &[u8], run: &ParsedRun, tables: &[CountedCandidate]) -> Option<usize> {
+    let want: BTreeSet<[u64; 3]> = run
+        .vertices
+        .iter()
+        .map(|point| point.map(f64::to_bits))
+        .collect();
+    if want.is_empty() {
+        return None;
+    }
+    let containing: Vec<usize> = tables
+        .iter()
+        .enumerate()
+        .filter(|(_, table)| {
+            let rows: BTreeSet<[u64; 3]> = table
+                .rows
+                .iter()
+                .map(|point| {
+                    [
+                        f64::from(point[0]).to_bits(),
+                        f64::from(point[1]).to_bits(),
+                        f64::from(point[2]).to_bits(),
+                    ]
+                })
+                .collect();
+            want.is_subset(&rows)
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if containing.len() == 1 {
+        return containing.first().copied();
+    }
+    if containing.is_empty() {
+        return None;
+    }
+    let position = locate_vertex_table(file, &run.vertices)?;
+    containing
+        .into_iter()
+        .filter(|&index| tables[index].start < position)
+        .max_by_key(|&index| tables[index].start)
+}
+
+fn locate_vertex_table(bytes: &[u8], vertices: &[[f64; 3]]) -> Option<usize> {
+    let mut start = 0usize;
+    while start.checked_add(2)? <= bytes.len() {
+        let relative = bytes[start..]
+            .windows(2)
+            .position(|window| window == [0x01, 0x06])?;
+        let at = start.checked_add(relative)?;
+        start = at.checked_add(1)?;
+        let Some(points) = parse_vertex_table(bytes, at) else {
+            continue;
+        };
+        if points == vertices {
+            return Some(at);
+        }
+    }
+    None
 }
 
 struct CountedCandidate {
@@ -494,9 +614,8 @@ struct CountedCandidate {
     end: usize,
 }
 
-fn counted_candidates(bytes: &[u8]) -> (Vec<Vec<[f32; 3]>>, bool) {
+fn counted_candidates(bytes: &[u8]) -> Vec<CountedCandidate> {
     let mut found = Vec::new();
-    let mut unreadable = false;
     let mut start = 0usize;
     while start < bytes.len() {
         let Some(relative) = bytes[start..]
@@ -510,17 +629,15 @@ fn counted_candidates(bytes: &[u8]) -> (Vec<Vec<[f32; 3]>>, bool) {
             break;
         };
         start = next;
-        match counted_table(bytes, token) {
-            Some(CountedTable::Rows { coordinates, end }) => found.push(CountedCandidate {
+        if let Some(CountedTable::Rows { coordinates, end }) = counted_table(bytes, token) {
+            found.push(CountedCandidate {
                 rows: coordinates
                     .iter()
                     .map(|point| point.map(f32::from_bits))
                     .collect(),
                 start: token,
                 end,
-            }),
-            Some(CountedTable::Unreadable) => unreadable = true,
-            None => {}
+            });
         }
     }
     found.sort_by(|left, right| {
@@ -539,10 +656,7 @@ fn counted_candidates(bytes: &[u8]) -> (Vec<Vec<[f32; 3]>>, bool) {
             chosen.push(candidate);
         }
     }
-    (
-        chosen.into_iter().map(|candidate| candidate.rows).collect(),
-        unreadable,
-    )
+    chosen
 }
 
 fn wide_table(bytes: &[u8]) -> Option<Vec<[f32; 3]>> {
@@ -680,12 +794,16 @@ mod tests {
     }
 
     fn mode1(points: &[[f32; 3]]) -> Vec<u8> {
+        mode1_counts(points, points.len())
+    }
+
+    fn mode1_counts(points: &[[f32; 3]], secondary: usize) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 0xff]);
         let count = u32::try_from(points.len()).expect("count");
         bytes.extend_from_slice(&count.to_le_bytes());
         bytes.push(0xff);
-        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes.extend_from_slice(&u32::try_from(secondary).expect("secondary").to_le_bytes());
         bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
         for point in points {
             bytes.extend_from_slice(&f32s(point));
@@ -813,12 +931,48 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_header_charges_a_loss_and_emits_no_mesh() {
+    fn a_token_whose_walk_does_not_close_is_ordinary_data() {
         let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         let mut bytes = spine(&[triangle([0, 1, 2])], None, &points);
         bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 2, 2, 0x00, 0x00, 0x00, 0x00]);
         bytes.push(0x00);
         bytes.push(3);
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach(&bytes, &bytes, &mut ir, &mut report);
+        assert!(ir.model.tessellations.is_empty());
+        assert!(report.losses.is_empty());
+    }
+
+    #[test]
+    fn a_mode1_table_admits_a_secondary_count_below_the_entry_count() {
+        let points = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        assert_eq!(
+            indexed_table(&mode1_counts(&points, 1)).as_deref(),
+            Some(points.as_slice())
+        );
+    }
+
+    #[test]
+    fn disagreeing_tables_pair_to_the_run_vertex_table() {
+        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let mut bytes = spine(&[triangle([0, 1, 2])], None, &points);
+        bytes.extend_from_slice(&mode1(&points));
+        bytes.extend_from_slice(&mode1(&[[4.0, 5.0, 6.0], [7.0, 8.0, 9.0], [1.0, 1.0, 1.0]]));
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach(&bytes, &bytes, &mut ir, &mut report);
+        assert!(report.losses.is_empty());
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
+    }
+
+    #[test]
+    fn disagreeing_tables_without_a_matching_vertex_table_charge_a_loss() {
+        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let mut bytes = spine(&[triangle([0, 1, 2])], None, &points);
+        bytes.extend_from_slice(&mode1(&[[4.0, 5.0, 6.0], [7.0, 8.0, 9.0], [1.0, 1.0, 1.0]]));
+        bytes.extend_from_slice(&mode1(&[[2.0, 2.0, 2.0], [3.0, 3.0, 3.0], [4.0, 4.0, 4.0]]));
         let mut ir = CadIr::empty();
         let mut report = report();
         attach(&bytes, &bytes, &mut ir, &mut report);
@@ -831,20 +985,32 @@ mod tests {
     }
 
     #[test]
-    fn disagreeing_tables_charge_a_loss_and_emit_no_mesh() {
-        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        let mut bytes = spine(&[triangle([0, 1, 2])], None, &points);
-        bytes.extend_from_slice(&mode1(&points));
-        bytes.extend_from_slice(&mode1(&[[4.0, 5.0, 6.0], [7.0, 8.0, 9.0], [1.0, 1.0, 1.0]]));
+    fn two_containing_tables_select_the_nearest_preceding_table() {
+        let vertices = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let first = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [9.0, 9.0, 9.0],
+        ];
+        let second = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [8.0, 8.0, 8.0],
+        ];
+        let mut bytes = mode1(&first);
+        bytes.extend_from_slice(&spine(&[triangle([0, 1, 2])], Some(&[0, 3, 1]), &vertices));
+        bytes.extend_from_slice(&mode1(&second));
         let mut ir = CadIr::empty();
         let mut report = report();
         attach(&bytes, &bytes, &mut ir, &mut report);
-        assert!(ir.model.tessellations.is_empty());
-        assert_eq!(report.losses.len(), 1);
-        assert_eq!(
-            report.losses[0].code,
-            CatiaLossCode::GeometryDisplayMeshTableUnreadable.kind()
-        );
+        assert!(report.losses.is_empty());
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert!(ir.model.tessellations[0]
+            .vertices()
+            .iter()
+            .any(|point| point.x == 9.0 && point.y == 9.0 && point.z == 9.0));
     }
 
     #[test]
