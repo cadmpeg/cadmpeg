@@ -271,3 +271,39 @@ fn a_spare_byte_after_the_tail_or_an_odd_gap_closes_neither_typed_form() {
         assert!(!compact_reading(&odd_gap) && !legacy_reading(&odd_gap));
     }
 }
+
+#[test]
+fn a_typed_legacy_frame_bounds_its_expression_kind_and_name() {
+    let long = "x".repeat(257);
+    let widest = "x".repeat(256);
+    for (field, fields, reads) in [
+        ("empty expression", Fields { expression: "", ..RADIUS }, false),
+        ("widest expression", Fields { expression: &widest, ..RADIUS }, true),
+        ("long expression", Fields { expression: &long, ..RADIUS }, false),
+        ("empty source kind", Fields { source_kind: "", ..RADIUS }, false),
+        ("widest source kind", Fields { source_kind: &widest, ..RADIUS }, true),
+        ("long source kind", Fields { source_kind: &long, ..RADIUS }, false),
+        ("empty name", Fields { name: "", ..RADIUS }, true),
+        ("widest name", Fields { name: &widest, ..RADIUS }, true),
+        ("long name", Fields { name: &long, ..RADIUS }, false),
+    ] {
+        assert_eq!(
+            legacy_reading(&typed_frame(Form::Legacy, &fields)),
+            reads,
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn the_plain_owner_and_document_compact_forms_close_no_typed_legacy_reading() {
+    let document = typed_parameter_record(242, None, "User Parameter");
+    assert!(compact_reading(&document) && !legacy_reading(&document));
+    let owned = typed_parameter_record(537, Some(536), "AlongDistance");
+    let mut plain = owned[..30].to_vec();
+    plain.push(1);
+    plain.extend_from_slice(&536u64.to_le_bytes());
+    plain.extend_from_slice(&[0, 0]);
+    plain.extend_from_slice(&owned[81..]);
+    assert!(compact_reading(&plain) && !legacy_reading(&plain));
+}
