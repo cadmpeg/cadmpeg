@@ -1271,6 +1271,7 @@ impl<const S: usize> Partials<S> {
     /// The point less the reference and the partials of `sums`. Each partial
     /// subtracts the weight derivatives times the lower orders, in the order
     /// [`super::rational::Homogeneous::project`] subtracts them.
+    #[inline]
     fn of<const RATIONAL: bool, const ORDER: usize>(sums: &[Lanes; S]) -> Self {
         let weight = sums[POINT].sum[3];
         let weights = sums.map(|lanes| lanes.sum[3]);
@@ -1294,35 +1295,40 @@ impl<const S: usize> Partials<S> {
             if ORDER == 0 {
                 continue;
             }
-            let mut first = [point; S];
-            for sum in [DU, DV] {
-                first[sum] = quotient(
-                    sum,
-                    axis,
-                    lanes[sum] - weights[sum] * point.0,
-                    magnitudes[sum] + weight_scales[sum] * point.1,
-                );
-            }
+            let first_du = quotient(
+                DU,
+                axis,
+                lanes[DU] - weights[DU] * point.0,
+                magnitudes[DU] + weights[DU].abs() * point.1 + weight_scales[DU] * point.0.abs(),
+            );
+            let first_dv = quotient(
+                DV,
+                axis,
+                lanes[DV] - weights[DV] * point.0,
+                magnitudes[DV] + weights[DV].abs() * point.1 + weight_scales[DV] * point.0.abs(),
+            );
             if ORDER == 1 {
                 continue;
             }
-            for (sum, corrections) in [
-                (DUU, [[DU, DU], [DU, DU]]),
-                (DUV, [[DU, DV], [DV, DU]]),
-                (DVV, [[DV, DV], [DV, DV]]),
+            for (sum, left_weight, left, right_weight, right) in [
+                (DUU, DU, first_du, DU, first_du),
+                (DUV, DU, first_dv, DV, first_du),
+                (DVV, DV, first_dv, DV, first_dv),
             ] {
-                let [[left_weight, left], [right_weight, right]] = corrections;
                 quotient(
                     sum,
                     axis,
                     lanes[sum]
                         - weights[sum] * point.0
-                        - weights[left_weight] * first[left].0
-                        - weights[right_weight] * first[right].0,
+                        - weights[left_weight] * left.0
+                        - weights[right_weight] * right.0,
                     magnitudes[sum]
-                        + weight_scales[sum] * point.1
-                        + weight_scales[left_weight] * first[left].1
-                        + weight_scales[right_weight] * first[right].1,
+                        + weights[sum].abs() * point.1
+                        + weight_scales[sum] * point.0.abs()
+                        + weights[left_weight].abs() * left.1
+                        + weight_scales[left_weight] * left.0.abs()
+                        + weights[right_weight].abs() * right.1
+                        + weight_scales[right_weight] * right.0.abs(),
                 );
             }
         }
@@ -1345,6 +1351,35 @@ impl<const S: usize> Partials<S> {
         }
         Some(vectors)
     }
+}
+
+fn bilinear_twist_is_zero<P: GridPole>(rows: &[Vec<P>], first_pole: [usize; 2]) -> bool {
+    let (Some(r0), Some(r1)) = (rows.get(first_pole[0]), rows.get(first_pole[0] + 1)) else {
+        return false;
+    };
+    let (Some(&p00), Some(&p01), Some(&p10), Some(&p11)) = (
+        r0.get(first_pole[1]),
+        r0.get(first_pole[1] + 1),
+        r1.get(first_pole[1]),
+        r1.get(first_pole[1] + 1),
+    ) else {
+        return false;
+    };
+    let two_sum = |a: f64, b: f64| {
+        let s = a + b;
+        let v = s - a;
+        let e = (a - (s - v)) + (b - v);
+        (s, e)
+    };
+    let axis_zero = |a: f64, b: f64, c: f64, d: f64| {
+        let (s0, e0) = two_sum(a, d);
+        let (s1, e1) = two_sum(b, c);
+        s0.is_finite() && s1.is_finite() && s0 == s1 && e0 == e1
+    };
+    let (p00, p01, p10, p11) = (p00.point(), p01.point(), p10.point(), p11.point());
+    axis_zero(p00.x, p01.x, p10.x, p11.x)
+        && axis_zero(p00.y, p01.y, p10.y, p11.y)
+        && axis_zero(p00.z, p01.z, p10.z, p11.z)
 }
 
 /// Whether the rounding bounds of `vectors`, `scales` before the acceptance
@@ -1427,6 +1462,15 @@ fn grid_lanes<
         if zero_v_slopes {
             partials.values[DVV] = [0.0; 3];
             partials.scales[DVV] = [0.0; 3];
+        }
+        if u_basis.degree == 1
+            && v_basis.degree == 1
+            && zero_u_slopes
+            && zero_v_slopes
+            && bilinear_twist_is_zero(rows, first_pole)
+        {
+            partials.values[DUV] = [0.0; 3];
+            partials.scales[DUV] = [0.0; 3];
         }
     }
     let point = accepted_point(reference, &partials, acceptance)?;
