@@ -357,13 +357,13 @@ current levels require those matrices and representative fixtures.
   object, or the paired object record when the graph holds none. The paired
   object record's resolved references, first occurrence of each
   entity in payload order, are the roster. A type-`0x07e0` layout-10 chart
-  in a roster `SketchSupport` value does not place the sketch. A `2DPoint`
-  layout-3 packet and a `2DLine` layout-8 packet of that shape stay native. A
-  circle, any other `2D` class except an axis, or a point or line that is not
-  that packet stays native. Construction, profile membership, and the point
-  and line values stay unread, and the sketch reports
-  `design.sketch-entities-unread`. A feature reference to `SolveManager` or
-  `PRTSketch` does not select it.
+  in a roster `SketchSupport` value does not place the sketch. A unique
+  `2DPoint` layout-3 packet, `2DLine` layout-8 packet, or `2DCircle` layout-8
+  packet transfers one sketch entity in sketch coordinates. Any other `2D`
+  class except an axis, or a point, line, or circle that is not that packet,
+  stays native. Construction and profile membership stay unread, and the
+  sketch reports `design.sketch-entities-unread`. A feature reference to
+  `SolveManager` or `PRTSketch` does not select it.
 - An exact ordered owner-record reference from a transferred `Sketch` can
   retain one native sketch entity when its selected child owner group resolves
   to one child design object containing exactly one complete `2DPoint` field

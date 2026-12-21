@@ -1378,10 +1378,10 @@ fn a_tree_sketch_with_no_decoded_sketch_is_an_unresolved_sketch() {
 
 /// A compact entity that selects `PRTSketch` and then `Sketch` is a sketch.
 /// Its object-record references are the roster. A support chart on that
-/// roster does not place the sketch. Point and line packets stay native, and
-/// the sketch reports the entity loss (§7.3).
+/// roster does not place the sketch. Point and line packets transfer in
+/// sketch coordinates, and the sketch reports the entity loss (§7.3).
 #[test]
-fn a_compact_sketch_leaves_its_support_chart_and_curves_native() {
+fn a_compact_sketch_transfers_point_and_line_curves_in_sketch_coordinates() {
     use crate::test_support::test_feature_tree::{
         stream_with_catalog_values, ValuedEntity, CATALOG,
     };
@@ -1418,7 +1418,8 @@ fn a_compact_sketch_leaves_its_support_chart_and_curves_native() {
         payload: vec![0xfe],
         value: field_packet(line_packet()),
     });
-    // A second sketch names the same point record. The point stays native.
+    // A second sketch names the same point record. Each sketch keeps the
+    // shared curve under its own entity identity.
     records.push(ValuedEntity {
         entity_id: 11,
         prefix: vec![0x00, 0x08, SKETCH, SKETCH + 1],
@@ -1445,12 +1446,46 @@ fn a_compact_sketch_leaves_its_support_chart_and_curves_native() {
     let plane = sketch_plane(sketch);
     assert!(plane.resolved.is_none());
     assert_eq!(plane.inputs.len(), 1);
-    assert!(ir.design.sketch_entities.is_empty());
-    assert!(ir
+    let curves = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch.id)
+        .map(|entity| match &entity.definition {
+            cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(curve) => curve.clone(),
+            cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { .. } => {
+                panic!("free curve")
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(curves.len(), 2);
+    assert!(
+        curves.contains(&cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(
+            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 2.0)).unwrap()
+        ))
+    );
+    assert!(
+        curves.contains(&cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
+            start: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
+                .unwrap(),
+            end: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 0.0))
+                .unwrap(),
+        })
+    );
+    let other = ir
         .design
         .sketches
         .iter()
-        .any(|other| entity(other.id.as_str()) == 11));
+        .find(|other| entity(other.id.as_str()) == 11)
+        .expect("the second compact sketch");
+    assert_eq!(
+        ir.design
+            .sketch_entities
+            .iter()
+            .filter(|entity| entity.sketch == other.id)
+            .count(),
+        1
+    );
     assert!(has_loss(
         &result,
         CatiaLossCode::DesignSketchEntitiesUnread,
@@ -1588,6 +1623,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
                 normal: Vector3::new(1.0, 0.0, 0.0),
                 u_axis: Vector3::new(0.0, 1.0, 0.0),
             }),
+            curves: Vec::new(),
         })),
         parents: Vec::new(),
     }];
