@@ -599,9 +599,11 @@ The four-byte form is not binary32. Every decoded entry is finite and `w` is pos
 dot products differ from the identity matrix by less than `1e-4`, and the
 rotation determinant differs from positive one by less than `1e-4`.
 
-The matrix is followed by the trailer `lead:u8, part_reference, u8, u8`, a
-label frame, and an identity frame. `part_reference` uses the canonical
-payload object index `f0, value:u8` or `f1, value:u16 BE`. Each text frame
+The matrix is followed by the trailer
+`lead:compact_index, part_reference, compact_index, u8`, a label frame,
+and an identity frame. Each trailer compact index is one byte in `00..7f`,
+the null byte `ff`, or two bytes `80..fe, low:u8`. `part_reference` uses the
+canonical payload object index `f0, value:u8` or `f1, value:u16 BE`. Each text frame
 is `03, length:u8, ASCII[length-2], 00`, with `length >= 2`. Text payloads
 contain no zero bytes. The identity frame text is nonempty. It is a
 canonical lowercase UUID or a persistent NX identifier such as
