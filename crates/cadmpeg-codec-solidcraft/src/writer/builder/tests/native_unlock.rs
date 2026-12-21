@@ -571,3 +571,42 @@ fn post_cut_canvas_keeps_feature_outcomes_counts_exact() {
         body.notes
     );
 }
+
+#[test]
+fn weldment_and_body_export_markers_are_omitted_with_a_loss() {
+    use cadmpeg_ir::design::feature::TimelineMarker;
+
+    for (marker, kind) in [
+        (
+            TimelineMarker::Weldment,
+            cadmpeg_ir::codec_name!("sldprt:Weldment"),
+        ),
+        (
+            TimelineMarker::BodyExport,
+            cadmpeg_ir::codec_name!("sldprt:Save Bodies"),
+        ),
+    ] {
+        let mut ir = rectangle(10.0);
+        design::push_feature(
+            &mut ir,
+            "Marker",
+            FeatureOperation::Native {
+                kind: kind.clone(),
+                marker: Some(marker),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            },
+        );
+        let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(!imported, "{marker:?}");
+        assert_native(&output, 2);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::SolidcraftLossCode::WriterProductMarkerOmitted.kind()
+                    && loss.severity == Severity::Info
+                    && loss.message.contains(kind.as_str())
+            }),
+            "{marker:?}"
+        );
+    }
+}

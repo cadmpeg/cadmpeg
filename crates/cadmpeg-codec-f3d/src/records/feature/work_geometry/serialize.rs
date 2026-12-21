@@ -5,8 +5,9 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{
     DesignRecipeReference, DesignVertexRecipe, DesignWorkPlaneConstruction, DesignWorkPointInput,
-    DesignWorkPointInputCarrier, DesignWorkPointPlaneSelection,
-    DesignWorkPointSketchPointIdentityForm, DesignWorkPointSketchPointSelection,
+    DesignWorkPointInputCarrier, DesignWorkPointOriginPlaneSelection,
+    DesignWorkPointPlaneSelection, DesignWorkPointSketchPointIdentityForm,
+    DesignWorkPointSketchPointSelection,
 };
 use serde::{Serialize, Serializer};
 
@@ -80,9 +81,47 @@ enum WorkPointCarrierRef<'a> {
     WorkPlane {
         selection: PlaneSelectionRef<'a>,
     },
+    OriginPlane {
+        selection: OriginPlaneSelectionRef<'a>,
+    },
     SketchPoint {
         selection: SketchPointSelectionRef<'a>,
     },
+}
+
+#[derive(Serialize)]
+struct OriginPlaneSelectionRef<'a> {
+    class_tag: &'a str,
+    asset_id: &'a super::DesignRelaxedGuidText,
+    asset_id_offset: u64,
+    context_id: &'a super::DesignRelaxedGuidText,
+    context_id_offset: u64,
+    identity_record_index: u32,
+    identity_record_offset: u64,
+    primary_identity: u64,
+    primary_identity_offset: u64,
+    plane: u8,
+    next_record_index: u32,
+    next_byte_offset: u64,
+}
+
+impl<'a> OriginPlaneSelectionRef<'a> {
+    fn new(selection: &'a DesignWorkPointOriginPlaneSelection, record_index: u32) -> Self {
+        Self {
+            class_tag: selection.class_tag.as_str(),
+            asset_id: selection.asset_id(),
+            asset_id_offset: selection.asset_id_offset(),
+            context_id: selection.context_id(),
+            context_id_offset: selection.context_id_offset(),
+            identity_record_index: record_index + 3,
+            identity_record_offset: selection.identity_record_offset(),
+            primary_identity: selection.primary_identity,
+            primary_identity_offset: selection.primary_identity_offset(),
+            plane: selection.plane,
+            next_record_index: record_index + 4,
+            next_byte_offset: selection.next_byte_offset(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -174,6 +213,11 @@ impl Serialize for DesignWorkPointInput {
             DesignWorkPointInputCarrier::WorkPlane { selection } => {
                 WorkPointCarrierRef::WorkPlane {
                     selection: PlaneSelectionRef::new(selection, self.record_index),
+                }
+            }
+            DesignWorkPointInputCarrier::OriginPlane { selection } => {
+                WorkPointCarrierRef::OriginPlane {
+                    selection: OriginPlaneSelectionRef::new(selection, self.record_index),
                 }
             }
             DesignWorkPointInputCarrier::SketchPoint { selection } => {

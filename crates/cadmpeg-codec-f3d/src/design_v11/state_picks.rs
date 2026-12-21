@@ -806,23 +806,55 @@ impl<'a> OperandSlots<'a> {
             })
             .collect();
 
-        let vertices = unique(
-            records
-                .design_edge_treatment_vertex_operands
-                .iter()
-                .filter_map(|operand| {
-                    let stream = native_stream(&operand.id)?;
-                    let resolution = operand.recipe.resolution?;
-                    Some((
-                        (
-                            stream,
-                            operand.scope_record_index,
-                            operand.recipe.record_index(),
-                        ),
-                        (vec![resolution.vertex_slot()], false),
-                    ))
-                }),
-        );
+        let mut vertex_entries: Vec<(OperandKey<'a>, (Vec<i64>, bool))> = records
+            .design_edge_treatment_vertex_operands
+            .iter()
+            .filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                let resolution = operand.recipe.resolution?;
+                Some((
+                    (
+                        stream,
+                        operand.scope_record_index,
+                        operand.recipe.record_index(),
+                    ),
+                    (vec![resolution.vertex_slot()], false),
+                ))
+            })
+            .collect();
+        for scope in &records.design_parameter_scopes {
+            let Some(stream) = native_stream(&scope.id) else {
+                continue;
+            };
+            if let Some(construction) = scope.work_plane_construction() {
+                for recipe in construction.inputs() {
+                    if let Some(resolution) = recipe.resolution {
+                        vertex_entries.push((
+                            (stream, scope.record_index, recipe.record_index()),
+                            (vec![resolution.vertex_slot()], false),
+                        ));
+                    }
+                }
+            }
+            if let Some(construction) = scope.work_point_construction() {
+                for input in construction.rule.inputs() {
+                    if let Some(
+                        crate::records::feature::work_geometry::DesignWorkPointInputCarrier::VertexRecipe {
+                            recipe,
+                        },
+                    ) = input.carrier()
+                    {
+                        if let Some(resolution) = recipe.resolution {
+                            vertex_entries.push((
+                                (stream, scope.record_index, recipe.record_index()),
+                                (vec![resolution.vertex_slot()], false),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let vertices = unique(vertex_entries.into_iter());
         let vertex_operands = records
             .design_edge_treatment_vertex_operands
             .iter()
@@ -3790,14 +3822,15 @@ impl FeatureWalker<'_, '_> {
     ) {
         for (index, input) in construction.inputs.iter_mut().enumerate() {
             if let Some(InputReference::Picks(picks)) = &mut input.reference {
-                self.datum_element = at == "element.value";
+                let is_datum = at == "element.value" || at.starts_with("element.value.");
+                self.datum_element = is_datum;
                 self.selection(
                     &format!("{at}.inputs.{index}.reference.value"),
                     picks,
                     expected,
                 );
                 self.datum_element = false;
-                if at == "element.value" {
+                if is_datum {
                     self.unresolved_picks(
                         F3dLossCode::FeatureDatumElementUnresolved,
                         &format!("{at}.inputs.{index}"),

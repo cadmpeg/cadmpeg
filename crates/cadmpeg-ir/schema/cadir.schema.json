@@ -65145,6 +65145,16 @@
           "description": "Records a snapshot of occurrence positions.",
           "type": "string",
           "const": "position_capture"
+        },
+        {
+          "description": "Marks the part as a weldment, whose bodies the source groups into\ncut-list items.",
+          "type": "string",
+          "const": "weldment"
+        },
+        {
+          "description": "Writes bodies to files of their own and changes none of them.",
+          "type": "string",
+          "const": "body_export"
         }
       ]
     },

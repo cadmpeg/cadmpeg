@@ -143,3 +143,30 @@ fn work_point_sketch_point_carrier_offsets_follow_its_identity_form() {
         .remove("identity_form");
     assert!(json::from_value::<DesignWorkPointInput>(marked).is_err());
 }
+
+#[test]
+fn work_point_origin_plane_carrier_is_bound_to_its_input_frame() {
+    use crate::records::feature::work_geometry::DesignWorkPointInput;
+    let wire = cadmpeg_core::json!({
+        "record_index": 7, "reference_offset": 0,
+        "carrier": { "kind": "origin_plane", "selection": {
+            "class_tag": "296",
+            "asset_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "asset_id_offset": 32,
+            "context_id": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "context_id_offset": 108,
+            "identity_record_index": 10, "identity_record_offset": 150,
+            "primary_identity": 43, "primary_identity_offset": 171,
+            "plane": 1, "next_record_index": 11, "next_byte_offset": 179
+        }}
+    });
+    let admitted: DesignWorkPointInput = json::from_value(wire.clone()).unwrap();
+    assert_eq!(json::to_value(admitted).unwrap(), wire);
+    for (field, value) in [
+        ("plane", 3),
+        ("identity_record_index", 12),
+        ("next_record_index", 12),
+    ] {
+        let mut invalid = wire.clone();
+        invalid["carrier"]["selection"][field] = value.into();
+        assert!(json::from_value::<DesignWorkPointInput>(invalid).is_err());
+    }
+}
