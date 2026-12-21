@@ -220,6 +220,7 @@ pub(crate) fn prepare_projection_with_workers(
         pairs: walk.history_owners,
         bindings: &records.design_body_bindings,
         body_states: &records.body_states,
+        digests: DigestCache::default(),
         losses: &mut found,
     };
     let read = reader.read(walk.histories, &mut evaluations, &mut carried);
@@ -1656,6 +1657,7 @@ fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
 /// Source bytes for one model blob with a history partition.
 enum BlobSource<'s> {
     Bytes(&'s [u8]),
+    Owned(std::sync::Arc<[u8]>),
     Deferred(&'s crate::container::BrepSource<'s>),
 }
 
@@ -1670,8 +1672,9 @@ struct HistoryBlob<'s> {
 
 impl HistoryBlob<'_> {
     fn len(&self) -> usize {
-        match self.source {
+        match &self.source {
             BlobSource::Bytes(bytes) => bytes.len(),
+            BlobSource::Owned(bytes) => bytes.len(),
             BlobSource::Deferred(source) => source.len(),
         }
     }
@@ -1680,8 +1683,15 @@ impl HistoryBlob<'_> {
         &self,
         f: impl FnOnce(&Blob<'_>) -> Result<R, CodecError>,
     ) -> Result<R, CodecError> {
-        match self.source {
+        match &self.source {
             BlobSource::Bytes(bytes) => f(&Blob {
+                bytes,
+                stream: self.stream,
+                width: self.width,
+                namespace: self.namespace,
+                history_boundary: self.history_boundary,
+            }),
+            BlobSource::Owned(bytes) => f(&Blob {
                 bytes,
                 stream: self.stream,
                 width: self.width,
@@ -1763,6 +1773,7 @@ struct Reader<'r, 'c> {
     bindings: &'r [DesignBodyBinding],
     /// The native ids of the states that hold a body.
     body_states: &'r BTreeSet<String>,
+    digests: DigestCache,
     losses: &'r mut Vec<LossNote>,
 }
 
@@ -2131,6 +2142,7 @@ impl<'r> Reader<'r, '_> {
         let native = std::sync::OnceLock::new();
         let ir = self.ir;
         let fidelity = self.fidelity;
+        let digests = &self.digests;
         let prefix = history_prefix(self.scope.definition.as_str());
         let read = |ctx: &DecodeContext<'_>,
                     reader: &stored_states::StateReader,
@@ -2181,7 +2193,7 @@ impl<'r> Reader<'r, '_> {
                 fidelity,
                 native: &native,
                 carried: HashMap::new(),
-                digests: DigestCache::default(),
+                digests: digests.clone(),
             }));
             let read = history.blob.with_blob(|blob| {
                 reader.read_with_workers(ctx, blob, &bodies, &wanted, &mut stepper, inner_workers)
@@ -2428,7 +2440,7 @@ impl<'r> Reader<'r, '_> {
             .map(|(body, owner)| (body.clone(), owner.clone()))
             .collect::<BTreeMap<_, _>>();
         let mut named = current.names().keys().cloned().collect::<BTreeSet<_>>();
-        let mut carrying = Carrying::new(self.ir, carried);
+        let mut carrying = Carrying::new(self.ir, carried, self.digests.clone());
         let limit = self.ctx.policy().limits.max_state_chain_depth;
         let mut depth = 0_u64;
         let mut base = StateBase::Current(scope.at.clone());
@@ -2869,7 +2881,7 @@ struct Carrying<'r, 'c> {
 }
 
 impl<'r, 'c> Carrying<'r, 'c> {
-    fn new(ir: &'r CadIr, carried: &'c mut Vec<UnknownRecord>) -> Self {
+    fn new(ir: &'r CadIr, carried: &'c mut Vec<UnknownRecord>, digests: DigestCache) -> Self {
         let mut positions = HashMap::new();
         for (at, unknown) in carried.iter().enumerate() {
             positions
@@ -2882,7 +2894,7 @@ impl<'r, 'c> Carrying<'r, 'c> {
             positions,
             native: None,
             document: None,
-            digests: DigestCache::default(),
+            digests,
         }
     }
 }
@@ -2900,22 +2912,36 @@ fn native_ids(ir: &CadIr) -> HashSet<&str> {
 
 const DIGEST_CACHE_MAX_BYTES: usize = 64 * 1024;
 
-#[derive(Default)]
+const RETAIN_SMBH_HISTORIES_LIMIT: usize = 4;
+const RETAIN_SMBH_BYTES_LIMIT: usize = 48 << 20;
+
+type DigestMap = FastMap<String, (Vec<u8>, String)>;
+
+#[derive(Clone, Default)]
 struct DigestCache {
-    by_id: FastMap<String, (Vec<u8>, String)>,
+    by_id: Arc<std::sync::Mutex<DigestMap>>,
 }
 
 impl DigestCache {
     fn sha256_hex(&mut self, id: &str, bytes: &[u8]) -> String {
         if bytes.len() <= DIGEST_CACHE_MAX_BYTES {
-            if let Some((cached_bytes, digest)) = self.by_id.get(id) {
-                if cached_bytes.as_slice() == bytes {
-                    return digest.clone();
+            {
+                let guard = self
+                    .by_id
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some((cached_bytes, digest)) = guard.get(id) {
+                    if cached_bytes.as_slice() == bytes {
+                        return digest.clone();
+                    }
                 }
             }
             let digest = cadmpeg_ir::hash::sha256_hex(bytes);
-            self.by_id
-                .insert(id.to_owned(), (bytes.to_vec(), digest.clone()));
+            let mut guard = self
+                .by_id
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.insert(id.to_owned(), (bytes.to_vec(), digest.clone()));
             return digest;
         }
         cadmpeg_ir::hash::sha256_hex(bytes)
@@ -3497,7 +3523,7 @@ fn selected_blobs<'a>(scan: &'a ContainerScan<'_>) -> Result<(bool, Vec<Blob<'a>
 /// error says why one of them is not read.
 fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, String>, CodecError> {
     let mut known = None;
-    let (qualified, blobs) = match source {
+    let (qualified, mut blobs) = match source {
         HistorySource::Member(scan) => {
             let (qualified, blobs) = selected_blobs(scan)?;
             (
@@ -3539,6 +3565,22 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
             )
         }
     };
+    let total_blob_bytes: Option<usize> = blobs
+        .iter()
+        .try_fold(0_usize, |acc, blob| acc.checked_add(blob.len()));
+    if blobs.len() <= RETAIN_SMBH_HISTORIES_LIMIT
+        && total_blob_bytes.is_some_and(|total| total <= RETAIN_SMBH_BYTES_LIMIT)
+    {
+        for blob in &mut blobs {
+            if let BlobSource::Deferred(deferred) = blob.source {
+                if let Ok(owned) =
+                    deferred.with_bytes(|bytes| Ok(std::sync::Arc::<[u8]>::from(bytes)))
+                {
+                    blob.source = BlobSource::Owned(owned);
+                }
+            }
+        }
+    }
     let ids = crate::history::map_headers(&blobs, |blob| {
         if let Some(states) = known.and_then(|ids| ids.get(blob.stream)) {
             return Some(states.clone());

@@ -91,6 +91,14 @@ pub(crate) struct SharedBaseGeometry {
 
 impl SharedBaseGeometry {
     pub(crate) fn new(geometry: &Topology) -> Self {
+        if cadmpeg_core::parallelism() > 1 && geometry.faces.len() + geometry.edges.len() >= 1024 {
+            let (base, reach) = crate::scoped::join(
+                true,
+                || OwnedBaseTopo::from_topology(geometry),
+                || OwnedReach::from_topology(geometry),
+            );
+            return Self { base, reach };
+        }
         Self {
             base: OwnedBaseTopo::from_topology(geometry),
             reach: OwnedReach::from_topology(geometry),
