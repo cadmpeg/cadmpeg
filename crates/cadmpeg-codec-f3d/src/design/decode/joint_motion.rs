@@ -420,6 +420,12 @@ fn decode_stream(
         } else {
             lanes.into_iter().map(|lane| lane.limits).collect()
         };
+        // Only a freedom has limits.
+        let limits = if freedoms.is_empty() {
+            None
+        } else {
+            joint_limits(bytes, joint_start, record_end(joint_start), joint_index)
+        };
         out.push(DesignJointMotion {
             id: crate::ids::native_scoped_id(entry_name, "design-joint-motion", motion_start),
             activation,
@@ -431,7 +437,7 @@ fn decode_stream(
             entry_words: if usual { Vec::new() } else { words },
             lanes,
             lanes_malformed,
-            limits: joint_limits(bytes, joint_start, record_end(joint_start), joint_index),
+            limits,
         });
     }
     merge_instances(&mut out);
@@ -551,8 +557,8 @@ fn merge_instances(motions: &mut Vec<DesignJointMotion>) {
     });
 }
 
-/// The registered motion records of a stream, in record order. A record that does not follow the grammar is left to
-/// the search for its entries.
+/// The registered motion records of a stream, in record order. A record that
+/// does not follow the grammar is left to the search for its entries.
 fn registered_records(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
