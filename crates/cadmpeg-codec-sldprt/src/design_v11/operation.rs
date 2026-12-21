@@ -151,6 +151,7 @@ fn native(feature: &Feature) -> FeatureOperation {
     let kind = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), native_kind)
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("sldprt:feature"));
     let marker = match feature.input_class.as_deref() {
+        Some("moSketchBitmap_c") => Some(TimelineMarker::ReferenceImage),
         Some("moWeldmentFeature_c") => Some(TimelineMarker::Weldment),
         Some("moCreateAssemFeat_c") => Some(TimelineMarker::BodyExport),
         _ => None,
@@ -198,7 +199,7 @@ fn family(feature: &Feature, class: FeatureClass) -> Option<OperationFamily> {
         FeatureClass::Draft => OperationFamily::Draft,
         FeatureClass::Dome => OperationFamily::Dome,
         FeatureClass::Hole => OperationFamily::Hole,
-        FeatureClass::CosmeticThread => OperationFamily::Thread,
+        FeatureClass::CosmeticThread | FeatureClass::Thread => OperationFamily::Thread,
         FeatureClass::OffsetSurface => OperationFamily::Offset,
         FeatureClass::KnitSurface => OperationFamily::Knit,
         FeatureClass::FilledSurface => OperationFamily::Patch,
@@ -252,6 +253,7 @@ mod tests {
         for (class, expected) in [
             ("moWeldmentFeature_c", Some(TimelineMarker::Weldment)),
             ("moCreateAssemFeat_c", Some(TimelineMarker::BodyExport)),
+            ("moSketchBitmap_c", Some(TimelineMarker::ReferenceImage)),
             ("moMacroFeature_c", None),
         ] {
             let FeatureOperation::Native { marker, .. } = native(&record(class)) else {

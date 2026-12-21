@@ -320,7 +320,8 @@ mod tests {
                     entity: 2,
                     carrier: 200,
                 },
-            ],
+            ]
+            .into(),
             ..Default::default()
         });
         let mut s1 = crate::test_support::history::linked_state(2, Some(1));
@@ -339,7 +340,8 @@ mod tests {
                     entity: 4,
                     carrier: 400,
                 },
-            ],
+            ]
+            .into(),
             ..Default::default()
         });
         let mut s2 = crate::test_support::history::linked_state(1, None);
@@ -358,7 +360,8 @@ mod tests {
                     entity: 4,
                     carrier: 401,
                 },
-            ],
+            ]
+            .into(),
             ..Default::default()
         });
         let history = crate::test_support::history::history(
@@ -399,8 +402,8 @@ mod tests {
             radius: 5.0,
         }];
         let mut sorted_topo = AsmHistoricalTopology {
-            surface_planes: planes.clone(),
-            surface_cylinders: cylinders.clone(),
+            surface_planes: planes.clone().into(),
+            surface_cylinders: cylinders.clone().into(),
             ..Default::default()
         };
         let unsorted_topo = sorted_topo.clone();

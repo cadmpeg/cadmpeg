@@ -228,7 +228,8 @@ fn nested_entity_identity_resolves_through_input_coedge_incidence() {
             next: 42,
             previous: 42,
             radial_next: 42,
-        }],
+        }]
+        .into(),
         edge_vertices: vec![
             AsmHistoricalEdge {
                 edge: 17,
@@ -240,7 +241,8 @@ fn nested_entity_identity_resolves_through_input_coedge_incidence() {
                 start_vertex: 50,
                 end_vertex: 52,
             },
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let history = crate::test_support::history::history(

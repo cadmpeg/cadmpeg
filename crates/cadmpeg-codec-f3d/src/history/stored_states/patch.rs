@@ -173,6 +173,16 @@ impl SmallAdj {
     }
 
     #[inline]
+    fn contains(&self, val: u32) -> bool {
+        let len = index_from_u32(self.len);
+        let inline_len = len.min(3);
+        if self.inline[..inline_len].contains(&val) {
+            return true;
+        }
+        self.overflow.as_deref().is_some_and(|v| v.0.contains(&val))
+    }
+
+    #[inline]
     fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         let inline_len = index_from_u32(self.len).min(3);
         self.inline[..inline_len]
@@ -182,6 +192,18 @@ impl SmallAdj {
     }
 }
 
+/// Result of [`Graph::reach`]; incremental node lists live in
+/// `Graph::gained_scratch` and `Graph::lost_scratch`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum ReachDelta {
+    Unchanged,
+    Incremental,
+    Full,
+}
+
+const UNLINKED_TARGET_LIMIT: usize = 2048;
+const SUSPECT_NODE_LIMIT: usize = 16_384;
+
 /// The ids of the graphs of a walk, and, of the last decoded graph, the ids
 /// each one depends on, as [`Brep::retain_bodies`] links them.
 #[derive(Default)]
@@ -190,14 +212,20 @@ struct Graph {
     nodes: FastMap<Box<str>, u32>,
     /// The nodes each node depends on, once for each row that links them.
     out: Vec<SmallAdj>,
+    /// Multiset transpose of `out`, maintained alongside `link`/`unlink`.
+    in_edges: Vec<SmallAdj>,
     /// Epoch-stamped reachability marks (`visit_marks[node] == visit_epoch`).
     visit_marks: Vec<u32>,
     visit_epoch: u32,
     last_seeds: Vec<usize>,
     has_last_reach: bool,
-    unlinked_from_visited: bool,
-    linked_from_visited: Vec<u32>,
+    force_full_reach: bool,
+    unlinked_targets: Vec<u32>,
+    linked_from_visited: Vec<Link>,
     pending_scratch: Vec<usize>,
+    suspect_scratch: Vec<u32>,
+    gained_scratch: Vec<u32>,
+    lost_scratch: Vec<u32>,
     /// Per-node entity arena index (`0..12`), `UNUSED_ARENA`, or `MULTI_ARENA`.
     key_arena: Vec<u8>,
     /// Per-node key multiplicity in `key_arena[node]`.
@@ -218,6 +246,7 @@ impl Graph {
             .ok_or_else(|| CodecError::malformed("an F3D retention graph holds too many ids"))?;
         self.nodes.insert(id.into(), at);
         self.out.push(SmallAdj::default());
+        self.in_edges.push(SmallAdj::default());
         self.visit_marks.push(0);
         self.key_arena.push(UNUSED_ARENA);
         self.key_counts.push(0);
@@ -233,12 +262,13 @@ impl Graph {
             let src = index_from_u32(source);
             let dst = index_from_u32(target);
             self.out[src].push(target);
+            self.in_edges[dst].push(source);
             if self.has_last_reach
-                && !self.unlinked_from_visited
+                && !self.force_full_reach
                 && self.visit_marks[src] == self.visit_epoch
                 && self.visit_marks[dst] != self.visit_epoch
             {
-                self.linked_from_visited.push(target);
+                self.linked_from_visited.push((source, target));
             }
         }
     }
@@ -246,13 +276,19 @@ impl Graph {
     fn unlink(&mut self, edges: &[Link]) {
         for &(source, target) in edges {
             let src = index_from_u32(source);
+            let dst = index_from_u32(target);
             if self.has_last_reach
-                && !self.unlinked_from_visited
+                && !self.force_full_reach
                 && self.visit_marks[src] == self.visit_epoch
             {
-                self.unlinked_from_visited = true;
+                if self.unlinked_targets.len() >= UNLINKED_TARGET_LIMIT {
+                    self.force_full_reach = true;
+                } else {
+                    self.unlinked_targets.push(target);
+                }
             }
             self.out[src].swap_remove_value(target);
+            self.in_edges[dst].swap_remove_value(source);
         }
     }
 
@@ -322,38 +358,237 @@ impl Graph {
         self.has_last_reach && self.visit_marks.get(node).copied() == Some(self.visit_epoch)
     }
 
-    /// Computes reachability from `seeds`, returning `true` when the visited
-    /// set is guaranteed unchanged from the previous `reach` call.
-    fn reach(&mut self, seeds: &[usize]) -> bool {
-        if self.has_last_reach && !self.unlinked_from_visited && self.last_seeds.as_slice() == seeds
-        {
-            if self.linked_from_visited.is_empty() {
-                return true;
-            }
-            let epoch = self.visit_epoch;
-            let mut pending = std::mem::take(&mut self.pending_scratch);
-            pending.clear();
-            for target in self.linked_from_visited.drain(..) {
-                let node = index_from_u32(target);
-                if self.visit_marks[node] != epoch {
-                    self.visit_marks[node] = epoch;
-                    pending.push(node);
+    /// Computes reachability from `seeds`, returning an incremental delta when
+    /// valid and bounded or [`ReachDelta::Full`] after a full-graph BFS.
+    fn reach(&mut self, seeds: &[usize]) -> ReachDelta {
+        if self.has_last_reach && !self.force_full_reach {
+            let seeds_same = self.last_seeds.as_slice() == seeds;
+            let mut added_seeds = Vec::new();
+            if !seeds_same {
+                let use_sets = seeds.len() > 16 || self.last_seeds.len() > 16;
+                let old_set =
+                    use_sets.then(|| self.last_seeds.iter().copied().collect::<FastSet<_>>());
+                let new_set = use_sets.then(|| seeds.iter().copied().collect::<FastSet<_>>());
+                for &old_seed in &self.last_seeds {
+                    let still_seed = match &new_set {
+                        Some(set) => set.contains(&old_seed),
+                        None => seeds.contains(&old_seed),
+                    };
+                    if !still_seed && self.visit_marks[old_seed] == self.visit_epoch {
+                        if self.unlinked_targets.len() >= UNLINKED_TARGET_LIMIT {
+                            self.force_full_reach = true;
+                            break;
+                        }
+                        if let Some(target) = id_from_index(old_seed) {
+                            self.unlinked_targets.push(target);
+                        } else {
+                            self.force_full_reach = true;
+                            break;
+                        }
+                    }
                 }
-            }
-            if pending.is_empty() {
-                self.pending_scratch = pending;
-                return true;
-            }
-            while let Some(node) = pending.pop() {
-                for adjacent in self.out[node].iter().map(index_from_u32) {
-                    if self.visit_marks[adjacent] != epoch {
-                        self.visit_marks[adjacent] = epoch;
-                        pending.push(adjacent);
+                if !self.force_full_reach {
+                    for &seed in seeds {
+                        let was_seed = match &old_set {
+                            Some(set) => set.contains(&seed),
+                            None => self.last_seeds.contains(&seed),
+                        };
+                        if !was_seed {
+                            added_seeds.push(seed);
+                        }
                     }
                 }
             }
-            self.pending_scratch = pending;
-            return false;
+            if !self.force_full_reach {
+                if self.unlinked_targets.is_empty()
+                    && self.linked_from_visited.is_empty()
+                    && added_seeds.is_empty()
+                {
+                    if !seeds_same {
+                        self.last_seeds.clear();
+                        self.last_seeds.extend_from_slice(seeds);
+                    }
+                    return ReachDelta::Unchanged;
+                }
+                if self.unlinked_targets.is_empty() {
+                    let epoch = self.visit_epoch;
+                    let mut pending = std::mem::take(&mut self.pending_scratch);
+                    let mut gained = std::mem::take(&mut self.gained_scratch);
+                    pending.clear();
+                    gained.clear();
+                    for seed in added_seeds {
+                        if self.visit_marks[seed] != epoch {
+                            self.visit_marks[seed] = epoch;
+                            pending.push(seed);
+                            if let Some(u) = id_from_index(seed) {
+                                gained.push(u);
+                            }
+                        }
+                    }
+                    for (source, target) in self.linked_from_visited.drain(..) {
+                        let src = index_from_u32(source);
+                        let dst = index_from_u32(target);
+                        if self.visit_marks[src] == epoch
+                            && self.out[src].contains(target)
+                            && self.visit_marks[dst] != epoch
+                        {
+                            self.visit_marks[dst] = epoch;
+                            pending.push(dst);
+                            gained.push(target);
+                        }
+                    }
+                    if !seeds_same {
+                        self.last_seeds.clear();
+                        self.last_seeds.extend_from_slice(seeds);
+                    }
+                    if pending.is_empty() {
+                        self.pending_scratch = pending;
+                        self.gained_scratch = gained;
+                        return ReachDelta::Unchanged;
+                    }
+                    while let Some(node) = pending.pop() {
+                        for adj_u32 in self.out[node].iter() {
+                            let adjacent = index_from_u32(adj_u32);
+                            if self.visit_marks[adjacent] != epoch {
+                                self.visit_marks[adjacent] = epoch;
+                                pending.push(adjacent);
+                                gained.push(adj_u32);
+                            }
+                        }
+                    }
+                    self.pending_scratch = pending;
+                    self.gained_scratch = gained;
+                    self.lost_scratch.clear();
+                    return ReachDelta::Incremental;
+                }
+
+                if let Some(suspect_epoch) = self.visit_epoch.checked_add(1) {
+                    let epoch = self.visit_epoch;
+                    let seed_set =
+                        (seeds.len() > 16).then(|| seeds.iter().copied().collect::<FastSet<_>>());
+                    let is_seed = |node: usize| match &seed_set {
+                        Some(set) => set.contains(&node),
+                        None => seeds.contains(&node),
+                    };
+                    let mut pending = std::mem::take(&mut self.pending_scratch);
+                    let mut suspects = std::mem::take(&mut self.suspect_scratch);
+                    pending.clear();
+                    suspects.clear();
+                    let mut overflowed = false;
+                    for target in self.unlinked_targets.iter().copied() {
+                        let node = index_from_u32(target);
+                        if self.visit_marks[node] == epoch && !is_seed(node) {
+                            self.visit_marks[node] = suspect_epoch;
+                            suspects.push(target);
+                            pending.push(node);
+                            if suspects.len() > SUSPECT_NODE_LIMIT {
+                                overflowed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !overflowed {
+                        'collect: while let Some(node) = pending.pop() {
+                            for adj_u32 in self.out[node].iter() {
+                                let adjacent = index_from_u32(adj_u32);
+                                if self.visit_marks[adjacent] == epoch && !is_seed(adjacent) {
+                                    self.visit_marks[adjacent] = suspect_epoch;
+                                    suspects.push(adj_u32);
+                                    pending.push(adjacent);
+                                    if suspects.len() > SUSPECT_NODE_LIMIT {
+                                        overflowed = true;
+                                        break 'collect;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !overflowed {
+                        self.unlinked_targets.clear();
+                        let mut gained = std::mem::take(&mut self.gained_scratch);
+                        let mut lost = std::mem::take(&mut self.lost_scratch);
+                        gained.clear();
+                        lost.clear();
+                        pending.clear();
+                        for seed in added_seeds {
+                            let mark = self.visit_marks[seed];
+                            if mark == suspect_epoch {
+                                self.visit_marks[seed] = epoch;
+                                pending.push(seed);
+                            } else if mark != epoch {
+                                self.visit_marks[seed] = epoch;
+                                pending.push(seed);
+                                if let Some(u) = id_from_index(seed) {
+                                    gained.push(u);
+                                }
+                            }
+                        }
+                        for &u_u32 in &suspects {
+                            let u = index_from_u32(u_u32);
+                            if self.in_edges[u]
+                                .iter()
+                                .any(|p| self.visit_marks[index_from_u32(p)] == epoch)
+                            {
+                                self.visit_marks[u] = epoch;
+                                pending.push(u);
+                            }
+                        }
+                        for (source, target) in self.linked_from_visited.drain(..) {
+                            let src = index_from_u32(source);
+                            let dst = index_from_u32(target);
+                            if self.visit_marks[src] == epoch && self.out[src].contains(target) {
+                                let mark = self.visit_marks[dst];
+                                if mark == suspect_epoch {
+                                    self.visit_marks[dst] = epoch;
+                                    pending.push(dst);
+                                } else if mark != epoch {
+                                    self.visit_marks[dst] = epoch;
+                                    pending.push(dst);
+                                    gained.push(target);
+                                }
+                            }
+                        }
+                        while let Some(node) = pending.pop() {
+                            for adj_u32 in self.out[node].iter() {
+                                let adjacent = index_from_u32(adj_u32);
+                                let mark = self.visit_marks[adjacent];
+                                if mark == suspect_epoch {
+                                    self.visit_marks[adjacent] = epoch;
+                                    pending.push(adjacent);
+                                } else if mark != epoch {
+                                    self.visit_marks[adjacent] = epoch;
+                                    pending.push(adjacent);
+                                    gained.push(adj_u32);
+                                }
+                            }
+                        }
+                        for &u_u32 in &suspects {
+                            let u = index_from_u32(u_u32);
+                            if self.visit_marks[u] == suspect_epoch {
+                                self.visit_marks[u] = 0;
+                                lost.push(u_u32);
+                            }
+                        }
+                        if !seeds_same {
+                            self.last_seeds.clear();
+                            self.last_seeds.extend_from_slice(seeds);
+                        }
+                        self.pending_scratch = pending;
+                        self.suspect_scratch = suspects;
+                        self.gained_scratch = gained;
+                        self.lost_scratch = lost;
+                        if self.gained_scratch.is_empty() && self.lost_scratch.is_empty() {
+                            return ReachDelta::Unchanged;
+                        }
+                        return ReachDelta::Incremental;
+                    }
+                    for &u in &suspects {
+                        self.visit_marks[index_from_u32(u)] = 0;
+                    }
+                    self.pending_scratch = pending;
+                    self.suspect_scratch = suspects;
+                }
+            }
         }
 
         let epoch = match self.visit_epoch.checked_add(1) {
@@ -366,7 +601,8 @@ impl Graph {
         self.visit_epoch = epoch;
         self.last_seeds.clear();
         self.last_seeds.extend_from_slice(seeds);
-        self.unlinked_from_visited = false;
+        self.force_full_reach = false;
+        self.unlinked_targets.clear();
         self.linked_from_visited.clear();
         self.has_last_reach = true;
 
@@ -388,7 +624,7 @@ impl Graph {
             }
         }
         self.pending_scratch = pending;
-        false
+        ReachDelta::Full
     }
 }
 
@@ -530,12 +766,57 @@ impl Row for UnknownRecord {
     }
 }
 
+#[cfg_attr(test, derive(Clone))]
+enum RowSet {
+    One(usize),
+    Many(Vec<usize>),
+}
+
+impl RowSet {
+    #[inline]
+    fn push(&mut self, row: usize) {
+        match self {
+            Self::One(existing) => {
+                let first = *existing;
+                *self = Self::Many(vec![first, row]);
+            }
+            Self::Many(rows) => rows.push(row),
+        }
+    }
+
+    #[inline]
+    fn remove(&mut self, row: usize) -> bool {
+        match self {
+            Self::One(existing) => *existing == row,
+            Self::Many(rows) => {
+                if let Some(pos) = rows.iter().position(|&r| r == row) {
+                    rows.swap_remove(pos);
+                }
+                if rows.len() == 1 {
+                    *self = Self::One(rows[0]);
+                }
+                false
+            }
+        }
+    }
+
+    #[inline]
+    fn min_below(&self, limit: usize) -> Option<usize> {
+        match self {
+            Self::One(row) => (*row < limit).then_some(*row),
+            Self::Many(rows) => rows.iter().copied().filter(|&r| r < limit).min(),
+        }
+    }
+}
+
 /// One arena of the last decoded graph.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 struct Arena {
     /// The node of the key of each row; [`NONE`] where the row has no key.
     keys: Vec<usize>,
+    /// Reverse map from graph node id to arena row index(es) in `self.keys`.
+    rows_by_key: FastMap<usize, RowSet>,
     /// The edges of the retention graph that the rows add, row by row.
     edges: Vec<Link>,
     /// The end in `edges` of the edges of each row.
@@ -549,6 +830,31 @@ struct Arena {
     kept_nodes: Vec<usize>,
     /// Whether each row is a subset curve.
     subsets: Vec<bool>,
+}
+
+fn insert_row_key(map: &mut FastMap<usize, RowSet>, key: usize, row: usize) {
+    if key == NONE {
+        return;
+    }
+    match map.entry(key) {
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            entry.insert(RowSet::One(row));
+        }
+        std::collections::hash_map::Entry::Occupied(mut entry) => {
+            entry.get_mut().push(row);
+        }
+    }
+}
+
+fn remove_row_key(map: &mut FastMap<usize, RowSet>, key: usize, row: usize) {
+    if key == NONE {
+        return;
+    }
+    if let std::collections::hash_map::Entry::Occupied(mut entry) = map.entry(key) {
+        if entry.get_mut().remove(row) {
+            entry.remove();
+        }
+    }
 }
 
 /// How the rows of an arena match those of the last state, plus displaced old
@@ -848,6 +1154,9 @@ impl Arena {
                     .checked_sub(1)
                     .map_or(0, |before| index_from_u32(self.ends[before]));
                 let old_tail_keys = self.keys.split_off(prefix_len);
+                for (rel, &old_key) in old_tail_keys.iter().enumerate() {
+                    remove_row_key(&mut self.rows_by_key, old_key, prefix_len + rel);
+                }
                 let old_tail_ends = self.ends.split_off(prefix_len);
                 let old_tail_edges = self.edges.split_off(prefix_edges);
                 let old_tail_subsets = self.subsets.split_off(prefix_len);
@@ -934,6 +1243,9 @@ impl Arena {
                     }
                 }
 
+                for (rel, &key) in self.keys[prefix_len..].iter().enumerate() {
+                    insert_row_key(&mut self.rows_by_key, key, prefix_len + rel);
+                }
                 Ok(MatchOrigins::Prefix {
                     prefix_len,
                     segments: matched_segments,
@@ -1002,6 +1314,10 @@ impl Arena {
                         }
                     }
                 }
+                self.rows_by_key.clear();
+                for (row, &key) in self.keys.iter().enumerate() {
+                    insert_row_key(&mut self.rows_by_key, key, row);
+                }
                 Ok(MatchOrigins::Full {
                     origins: origins_vec.clone(),
                     old_keys,
@@ -1048,6 +1364,10 @@ impl Arena {
                 }
                 let mut origins_vec = Vec::new();
                 origins_vec.resize(rows.len(), NEW);
+                self.rows_by_key.clear();
+                for (row, &key) in self.keys.iter().enumerate() {
+                    insert_row_key(&mut self.rows_by_key, key, row);
+                }
                 Ok(MatchOrigins::Full {
                     origins: origins_vec,
                     old_keys,
@@ -1058,10 +1378,30 @@ impl Arena {
     }
 
     /// The rows that `graph` reachability keeps.
-    fn kept(&self, matches: &MatchOrigins, graph: &Graph, visited_unchanged: bool) -> Kept {
-        if visited_unchanged {
+    fn kept(&self, matches: &MatchOrigins, graph: &Graph, reach: ReachDelta) -> Kept {
+        let prefix_len_opt = match matches {
+            MatchOrigins::Identity => Some(self.keys.len()),
+            MatchOrigins::Prefix { prefix_len, .. } => Some(*prefix_len),
+            MatchOrigins::Full { .. } => None,
+        };
+        let dirty_start = match (reach, prefix_len_opt) {
+            (ReachDelta::Unchanged, Some(prefix_len)) => Some(prefix_len),
+            (ReachDelta::Incremental, Some(prefix_len)) => {
+                let mut earliest = prefix_len;
+                for &node_u32 in graph.gained_scratch.iter().chain(graph.lost_scratch.iter()) {
+                    if let Some(set) = self.rows_by_key.get(&index_from_u32(node_u32)) {
+                        if let Some(row) = set.min_below(earliest) {
+                            earliest = row;
+                        }
+                    }
+                }
+                Some(earliest)
+            }
+            _ => None,
+        };
+        if let Some(start) = dirty_start {
             match matches {
-                MatchOrigins::Identity => {
+                MatchOrigins::Identity if start == self.keys.len() => {
                     return Kept {
                         prefix_len: self.keys.len(),
                         identity_prefix: self.kept_rows.len(),
@@ -1072,7 +1412,7 @@ impl Arena {
                         unchanged: true,
                     };
                 }
-                MatchOrigins::Prefix { prefix_len, .. } => {
+                MatchOrigins::Prefix { prefix_len, .. } if start == *prefix_len => {
                     let prefix_len = *prefix_len;
                     let identity_prefix = self.kept_rows.partition_point(|&r| r < prefix_len);
                     let mut tail_at = Vec::with_capacity(self.keys.len() - prefix_len);
@@ -1092,6 +1432,103 @@ impl Arena {
                     let count = identity_prefix + tail_rows.len();
                     return Kept {
                         prefix_len,
+                        identity_prefix,
+                        tail_at,
+                        tail_rows,
+                        tail_reused,
+                        count,
+                        unchanged: false,
+                    };
+                }
+                MatchOrigins::Identity => {
+                    let identity_prefix = self.kept_rows.partition_point(|&r| r < start);
+                    let mut tail_at = Vec::with_capacity(self.keys.len() - start);
+                    let mut tail_rows = Vec::new();
+                    let mut tail_reused = Vec::new();
+                    for row in start..self.keys.len() {
+                        let key = self.keys[row];
+                        if key != NONE && !graph.is_visited(key) {
+                            tail_at.push(NONE);
+                            continue;
+                        }
+                        tail_at.push(identity_prefix + tail_rows.len());
+                        tail_rows.push(row);
+                        tail_reused.push(self.kept[row]);
+                    }
+                    let count = identity_prefix + tail_rows.len();
+                    return Kept {
+                        prefix_len: start,
+                        identity_prefix,
+                        tail_at,
+                        tail_rows,
+                        tail_reused,
+                        count,
+                        unchanged: false,
+                    };
+                }
+                MatchOrigins::Prefix {
+                    prefix_len,
+                    segments,
+                    ..
+                } => {
+                    let identity_prefix = self.kept_rows.partition_point(|&r| r < start);
+                    let mut tail_at = Vec::with_capacity(self.keys.len() - start);
+                    let mut tail_rows = Vec::new();
+                    let mut tail_reused = Vec::new();
+                    for (rel, &key) in self.keys[start..*prefix_len].iter().enumerate() {
+                        if key != NONE && !graph.is_visited(key) {
+                            tail_at.push(NONE);
+                            continue;
+                        }
+                        let row = start + rel;
+                        tail_at.push(identity_prefix + tail_rows.len());
+                        tail_rows.push(row);
+                        tail_reused.push(self.kept[row]);
+                    }
+                    for seg in segments {
+                        match seg {
+                            PrefixSpan::Copy {
+                                new_start,
+                                old_start,
+                                len,
+                            } => {
+                                for (rel, &key) in
+                                    self.keys[*new_start..*new_start + *len].iter().enumerate()
+                                {
+                                    if key != NONE && !graph.is_visited(key) {
+                                        tail_at.push(NONE);
+                                        continue;
+                                    }
+                                    tail_at.push(identity_prefix + tail_rows.len());
+                                    tail_rows.push(*new_start + rel);
+                                    tail_reused.push(self.kept[*old_start + rel]);
+                                }
+                            }
+                            PrefixSpan::Rows { new_start, origins } => {
+                                for (rel, (&key, &origin)) in self.keys
+                                    [*new_start..*new_start + origins.len()]
+                                    .iter()
+                                    .zip(origins)
+                                    .enumerate()
+                                {
+                                    if key != NONE && !graph.is_visited(key) {
+                                        tail_at.push(NONE);
+                                        continue;
+                                    }
+                                    tail_at.push(identity_prefix + tail_rows.len());
+                                    tail_rows.push(*new_start + rel);
+                                    tail_reused.push(if origin == NEW {
+                                        NONE
+                                    } else {
+                                        self.kept[index_from_u32(origin)]
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    let count = identity_prefix + tail_rows.len();
+                    return Kept {
+                        prefix_len: start,
                         identity_prefix,
                         tail_at,
                         tail_rows,
@@ -1479,12 +1916,12 @@ macro_rules! patch {
                 })
             }
 
-            fn kept(&self, matches: &AllMatches, graph: &Graph, visited_unchanged: bool) -> AllKept {
+            fn kept(&self, matches: &AllMatches, graph: &Graph, reach: ReachDelta) -> AllKept {
                 AllKept {
-                    $($entity: self.$entity.kept(&matches.$entity, graph, visited_unchanged),)*
-                    $($procedural: self.$procedural.kept(&matches.$procedural, graph, visited_unchanged),)*
-                    $($native: self.$native.kept(&matches.$native, graph, visited_unchanged),)*
-                    unknowns: self.unknowns.kept(&matches.unknowns, graph, visited_unchanged),
+                    $($entity: self.$entity.kept(&matches.$entity, graph, reach),)*
+                    $($procedural: self.$procedural.kept(&matches.$procedural, graph, reach),)*
+                    $($native: self.$native.kept(&matches.$native, graph, reach),)*
+                    unknowns: self.unknowns.kept(&matches.unknowns, graph, reach),
                 }
             }
 
@@ -1641,13 +2078,13 @@ impl Patch {
         ) {
             seeds.push(self.graph.node(body)?);
         }
-        let visited_unchanged = self.graph.reach(&seeds);
+        let reach = self.graph.reach(&seeds);
         let keeps = |id: &str| {
             self.graph
                 .find(id)
                 .is_some_and(|node| self.graph.is_visited(node))
         };
-        let kept = self.arenas.kept(&matches, &self.graph, visited_unchanged);
+        let kept = self.arenas.kept(&matches, &self.graph, reach);
 
         let attributes = 0;
         within(ctx, &ASM_ROW, || {
@@ -2164,4 +2601,204 @@ pub(super) fn verify(
         procedural_surfaces,
         procedural_curves
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn full_bfs_marks(graph: &Graph, seeds: &[usize]) -> Vec<bool> {
+        let mut seen = vec![false; graph.out.len()];
+        let mut stack = Vec::new();
+        for &seed in seeds {
+            if !seen[seed] {
+                seen[seed] = true;
+                stack.push(seed);
+            }
+        }
+        while let Some(node) = stack.pop() {
+            for adj in graph.out[node].iter().map(index_from_u32) {
+                if !seen[adj] {
+                    seen[adj] = true;
+                    stack.push(adj);
+                }
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn incremental_reach_matches_full_bfs_across_mutations_and_cycles() {
+        let mut graph = Graph::default();
+        let n = 48usize;
+        for i in 0..n {
+            graph.node(&format!("n{i}")).unwrap();
+        }
+        let mut seed_rng: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next_u64 = || {
+            seed_rng ^= seed_rng << 13;
+            seed_rng ^= seed_rng >> 7;
+            seed_rng ^= seed_rng << 17;
+            seed_rng
+        };
+
+        let mut live_edges: Vec<Link> = Vec::new();
+        let mut seeds = vec![0usize, 5usize];
+        for step in 0..250usize {
+            let links = usize::try_from(next_u64() % 6).unwrap();
+            let mut add_batch = Vec::new();
+            for _ in 0..links {
+                let s = u32::try_from(usize::try_from(next_u64()).unwrap() % n).unwrap();
+                let d = u32::try_from(usize::try_from(next_u64()).unwrap() % n).unwrap();
+                add_batch.push((s, d));
+                live_edges.push((s, d));
+            }
+            graph.link(&add_batch);
+
+            let unlinks = usize::try_from(next_u64() % 5).unwrap();
+            let mut del_batch = Vec::new();
+            for _ in 0..unlinks {
+                if live_edges.is_empty() {
+                    break;
+                }
+                let idx = usize::try_from(next_u64()).unwrap() % live_edges.len();
+                del_batch.push(live_edges.swap_remove(idx));
+            }
+            if step % 17 == 0 && !add_batch.is_empty() {
+                let e = add_batch[0];
+                if let Some(pos) = live_edges.iter().position(|&x| x == e) {
+                    live_edges.swap_remove(pos);
+                    del_batch.push(e);
+                }
+            }
+            graph.unlink(&del_batch);
+
+            if step % 23 == 0 {
+                let a = usize::try_from(next_u64()).unwrap() % n;
+                let b = usize::try_from(next_u64()).unwrap() % n;
+                seeds = vec![a, b];
+            }
+
+            let delta = graph.reach(&seeds);
+            let _ = matches!(delta, ReachDelta::Unchanged);
+            let expected = full_bfs_marks(&graph, &seeds);
+            let actual: Vec<bool> = (0..n).map(|i| graph.is_visited(i)).collect();
+            assert_eq!(actual, expected, "mismatch at step {step}");
+        }
+    }
+
+    #[test]
+    fn incremental_arena_kept_matches_full_scan() {
+        let mut graph = Graph::default();
+        let n = 12usize;
+        for i in 0..n {
+            graph.node(&format!("k{i}")).unwrap();
+        }
+        // Build two disconnected chains from seed 0: 0->1->2->3 and 0->4->5.
+        graph.link(&[(0, 1), (1, 2), (2, 3), (0, 4), (4, 5)]);
+        let mut arena = Arena::default();
+        let keys = [0, 1, 2, 3, NONE, 4, 5, 6];
+        for (row, &k) in keys.iter().enumerate() {
+            arena.keys.push(k);
+            insert_row_key(&mut arena.rows_by_key, k, row);
+            arena.subsets.push(false);
+        }
+        let reach = graph.reach(&[0]);
+        let kept = arena.kept(
+            &MatchOrigins::Full {
+                origins: vec![NEW; keys.len()],
+                old_keys: Vec::new(),
+                old_subsets: Vec::new(),
+            },
+            &graph,
+            reach,
+        );
+        arena.commit(kept);
+        let expected_initial: Vec<usize> = (0..keys.len())
+            .filter(|&r| keys[r] == NONE || graph.is_visited(keys[r]))
+            .collect();
+        assert_eq!(arena.kept_rows, expected_initial);
+
+        // Unlink 1->2 so 2 and 3 become unreachable while 0, 1, 4, 5 stay kept.
+        graph.unlink(&[(1, 2)]);
+        let reach = graph.reach(&[0]);
+        assert_eq!(reach, ReachDelta::Incremental);
+        let kept = arena.kept(&MatchOrigins::Identity, &graph, reach);
+        arena.commit(kept);
+        let expected_after: Vec<usize> = (0..keys.len())
+            .filter(|&r| keys[r] == NONE || graph.is_visited(keys[r]))
+            .collect();
+        assert_eq!(arena.kept_rows, expected_after);
+
+        // Re-link 4->2 so 2 and 3 return.
+        graph.link(&[(4, 2)]);
+        let reach = graph.reach(&[0]);
+        assert_eq!(reach, ReachDelta::Incremental);
+        let kept = arena.kept(&MatchOrigins::Identity, &graph, reach);
+        arena.commit(kept);
+        let expected_relinked: Vec<usize> = (0..keys.len())
+            .filter(|&r| keys[r] == NONE || graph.is_visited(keys[r]))
+            .collect();
+        assert_eq!(arena.kept_rows, expected_relinked);
+    }
+
+    #[test]
+    fn overflow_fallback_clears_suspect_epoch_before_full_bfs() {
+        let mut graph = Graph::default();
+        // Seed 0 -> hub 1 -> chain of SUSPECT_NODE_LIMIT + 16 nodes.
+        let count = SUSPECT_NODE_LIMIT + 18;
+        for i in 0..count {
+            graph.node(&format!("s{i}")).unwrap();
+        }
+        let mut edges = Vec::with_capacity(count - 1);
+        for i in 0..count - 1 {
+            let a = u32::try_from(i).unwrap();
+            let b = u32::try_from(i + 1).unwrap();
+            edges.push((a, b));
+        }
+        graph.link(&edges);
+        assert_eq!(graph.reach(&[0]), ReachDelta::Full);
+        assert!(graph.is_visited(count - 1));
+
+        // Sever 0->1 so collecting suspects overflows SUSPECT_NODE_LIMIT.
+        graph.unlink(&[(0, 1)]);
+        assert_eq!(graph.reach(&[0]), ReachDelta::Full);
+        assert!(graph.is_visited(0));
+        assert!(!graph.is_visited(1));
+        assert!(!graph.is_visited(count - 1));
+    }
+
+    #[test]
+    fn incremental_reach_handles_added_and_removed_seeds() {
+        let mut graph = Graph::default();
+        for i in 0..8 {
+            graph.node(&format!("n{i}")).unwrap();
+        }
+        // Component A: 0 -> 1 -> 2, Component B: 3 -> 4 -> 5, shared node 6 reached by 2 and 4.
+        graph.link(&[(0, 1), (1, 2), (3, 4), (4, 5), (2, 6), (4, 6), (6, 7)]);
+        assert_eq!(graph.reach(&[0]), ReachDelta::Full);
+        assert!(graph.is_visited(6) && graph.is_visited(7) && !graph.is_visited(3));
+
+        // Add seed 3 without unlinks.
+        assert_eq!(graph.reach(&[0, 3]), ReachDelta::Incremental);
+        assert!(graph.is_visited(3) && graph.is_visited(4) && graph.is_visited(5));
+
+        // Remove seed 0; nodes 0,1,2 drop, shared 6,7 survive via seed 3.
+        assert_eq!(graph.reach(&[3]), ReachDelta::Incremental);
+        assert!(!graph.is_visited(0) && !graph.is_visited(1) && !graph.is_visited(2));
+        assert!(graph.is_visited(6) && graph.is_visited(7));
+
+        // Re-add seed 0 and remove seed 3 simultaneously; 0,1,2,6,7 stay/return, 3,4,5 drop.
+        assert_eq!(graph.reach(&[0]), ReachDelta::Incremental);
+        assert!(
+            graph.is_visited(0)
+                && graph.is_visited(2)
+                && graph.is_visited(6)
+                && graph.is_visited(7)
+        );
+        assert!(!graph.is_visited(3) && !graph.is_visited(4) && !graph.is_visited(5));
+
+        // Same seed set as before with no edits -> Unchanged.
+        assert_eq!(graph.reach(&[0]), ReachDelta::Unchanged);
+    }
 }
