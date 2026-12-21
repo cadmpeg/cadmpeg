@@ -702,6 +702,7 @@ pub(crate) fn project_with_states(
             },
         );
         read.tolerances = ir.tolerances;
+        read.order = Some(read::FeatureOrder::new(&projected.containers));
         read.unordered_sketches.extend(
             scope_sketches
                 .records
