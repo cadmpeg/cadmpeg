@@ -162,9 +162,9 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which state does the rolled-back flag `s1 = 1` record on an item that built items follow in its timeline?
 
-**Known.** `f3d.md` §3.1 "In every form, the state bytes" places the marker after the last item with `s1 = 0`. Two `Sketch` items of one timeline store `s0 = 1`, `s1 = 1`, state bytes `00 00 00` and null history-state identities, and nine built items follow them. The last of those items is a `Split` whose current identity is the last item state of its history, so the marker stands after it. An occurrence step and a `Body->Comp` item directly precede the two sketches, and the record indices of the sketches are lower than those of both.
+**Known.** `f3d.md` §3.1 "In every form, the state bytes" places the marker after the last item with `s1 = 0`. A `Sketch` item can store `s0 = 1`, `s1 = 1`, state bytes `00 00 00` and null history-state identities while built items follow it. The current identity of the last built item is then the last item state of its history, so the marker stands after that item.
 
-**Need.** Roll a timeline back before two sketches, reorder items, insert a component that brings its own timeline items, and roll forward by each command that moves the marker. Save after each step and compare `s1` of the sketches with the marker that Fusion reports.
+**Need.** Roll a timeline back before a sketch, reorder items, insert a component that brings its own timeline items, and roll forward by each command that moves the marker. Save after each step and compare `s1` of the sketch with the marker that Fusion reports.
 
 **Note.** The decoder states the marker after the last built item and charges `history.rollback-unread`.
 
