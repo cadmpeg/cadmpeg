@@ -1139,13 +1139,10 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
     assert_eq!(boolean.coil_clockwise(), Some(true));
     assert_eq!(boolean.coil_clockwise_offset(), Some(21));
 
-    let new_body = scope(578, 2, 1, 1);
-    assert_eq!(
-        new_body.coil_operation(),
-        Some(DesignExtrudeOperation::NewBody)
-    );
-    assert_eq!(new_body.coil_operation_offset(), Some(22));
-    let transform = new_body.coil_transform().expect("long Coil placement");
+    let cut = scope(578, 2, 1, 1);
+    assert_eq!(cut.coil_operation(), Some(DesignExtrudeOperation::Cut));
+    assert_eq!(cut.coil_operation_offset(), Some(22));
+    let transform = cut.coil_transform().expect("long Coil placement");
     assert_eq!(transform.transform_offset, 77);
     assert_eq!(
         transform.transform,
@@ -1164,7 +1161,7 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
         (2, DesignExtrudeOperation::Cut),
         (3, DesignExtrudeOperation::Intersect),
     ] {
-        for length in [572, 573] {
+        for length in [572, 573, 578] {
             let boolean = scope(length, operation, 1, 1);
             assert_eq!(boolean.coil_operation(), Some(expected));
             let transform = boolean.coil_transform().expect("Boolean Coil placement");
@@ -1183,15 +1180,11 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
         }
     }
     // The 573-byte Boolean form places its section controls at the offsets
-    // of the 578-byte form and has no new-body operation.
+    // of the 578-byte form.
     let boolean = scope(573, 1, 2, 3);
     assert_eq!(boolean.coil_section_placement_offset(), Some(216));
     assert_eq!(boolean.coil_section_offset(), Some(231));
-    assert_eq!(
-        scope(578, 1, 1, 1).coil_operation(),
-        Some(DesignExtrudeOperation::Join)
-    );
-    assert_eq!(scope(578, 3, 1, 1).coil_operation(), None);
+    assert_eq!(scope(578, 4, 1, 1).coil_operation(), None);
     for (length, operation, position_at) in [(572, 1, 220), (573, 3, 216), (578, 2, 216)] {
         for (position, shape, expected_position, expected_shape) in [
             (
@@ -1303,10 +1296,10 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
 }
 
 #[test]
-fn prefixed_long_coil_scope_reads_the_new_body_fields_four_bytes_later() {
+fn prefixed_long_coil_scope_reads_the_long_form_fields_four_bytes_later() {
     // The 582-byte form holds a body-target group after the other eight
     // references; the 560-byte form holds none.
-    for (frame_length, reference_members, operation, left_hand) in [
+    for (frame_length, reference_members, operation, left_hand, expected) in [
         (
             582,
             &[
@@ -1314,24 +1307,28 @@ fn prefixed_long_coil_scope_reads_the_new_body_fields_four_bytes_later() {
             ][..],
             2u32,
             0u8,
+            DesignExtrudeOperation::Cut,
         ),
         (
             582,
             &[1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010][..],
             2,
             1,
+            DesignExtrudeOperation::Cut,
         ),
         (
             560,
             &[1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008][..],
             4,
             0,
+            DesignExtrudeOperation::NewBody,
         ),
         (
             560,
             &[1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008][..],
             4,
             1,
+            DesignExtrudeOperation::NewBody,
         ),
     ] {
         let kind = "CoilPrimitive";
@@ -1391,10 +1388,7 @@ fn prefixed_long_coil_scope_reads_the_new_body_fields_four_bytes_later() {
         )
         .unwrap()
         .expect("prefixed long Coil scope");
-        assert_eq!(
-            scope.coil_operation(),
-            Some(DesignExtrudeOperation::NewBody)
-        );
+        assert_eq!(scope.coil_operation(), Some(expected));
         assert_eq!(scope.coil_operation_offset(), Some(26));
         assert_eq!(scope.coil_clockwise(), Some(left_hand == 0));
         assert_eq!(scope.coil_clockwise_offset(), Some(25));

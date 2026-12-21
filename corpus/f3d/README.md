@@ -182,6 +182,8 @@ Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`
 | `coil_face_rot_default.f3d` | top face of the block, axis through `(19.943, 15.016, 10)` | diameter `10`, `2` revolutions, height `8`, join, default rotation (right-handed) | |
 | `coil_face_rot_toggled.f3d` | as `coil_face_rot_default.f3d` | `Rotation` toggled (left-handed) | |
 | `coil_plane_offset.f3d` | root `XY` plane, axis through `(14.772, 9.861, 0)` | diameter `20`, `3` revolutions, height `15`, new body, default rotation | `592.1763` |
+| `coil_face_cut.f3d` | top face of the block, axis through `(19.943, 15.016, 10)` | diameter `10`, `2` revolutions, height `8`, cut, default rotation (right-handed); one body | `11994.7745` |
+| `coil_face_newbody.f3d` | as `coil_face_cut.f3d` | new body, default rotation (right-handed); the block keeps `12000` | `197.3921` |
 
 ### Sketch origins
 

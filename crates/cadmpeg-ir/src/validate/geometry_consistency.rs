@@ -1160,7 +1160,7 @@ pub(super) fn check_edge_endpoint_consistency(
         ctx,
         index,
         findings,
-        workers.unwrap_or_else(|| cadmpeg_core::parallelism().min(4)),
+        workers.unwrap_or_else(cadmpeg_core::parallelism),
     )
 }
 
@@ -1327,7 +1327,7 @@ pub(super) fn check_pcurve_surface_consistency(
         index,
         evaluations,
         &BTreeMap::new(),
-        workers.unwrap_or_else(|| cadmpeg_core::parallelism().min(4)),
+        workers.unwrap_or_else(cadmpeg_core::parallelism),
         |comparison| {
             if !comparison.agrees {
                 let mismatch = comparison.mismatch;
