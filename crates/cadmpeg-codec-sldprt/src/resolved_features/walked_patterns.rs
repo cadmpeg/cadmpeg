@@ -138,6 +138,7 @@ pub(crate) fn enrich_circular_patterns(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut lanes = walked.keys().collect::<Vec<_>>();
     lanes.sort_unstable();
+    let mut discovered = feature_lanes.iter().map(|_| None).collect::<Vec<_>>();
     for history in histories.iter_mut() {
         let mut updates = Vec::new();
         for (index, feature) in history.features.iter().enumerate() {
@@ -147,8 +148,8 @@ pub(crate) fn enrich_circular_patterns(
                 continue;
             }
             let mut other_sources = false;
-            for lane in feature_lanes {
-                other_sources |= interval_states_other_sources(lane, history, feature)?;
+            for (lane, cache) in feature_lanes.iter().zip(&mut discovered) {
+                other_sources |= interval_states_other_sources(lane, history, feature, cache)?;
             }
             if other_sources {
                 continue;
@@ -195,6 +196,7 @@ fn interval_states_other_sources(
     lane: &FeatureInputLane,
     history: &FeatureHistory,
     pattern: &Feature,
+    cache: &mut Option<Vec<crate::records::FeatureInputGeneratedSurfaceIdentity>>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let names = FeatureObjectNames::new(&lane.names);
     let Some(start) = names
@@ -221,10 +223,11 @@ fn interval_states_other_sources(
     let Some(source) = pattern.source_value() else {
         return Ok(false);
     };
-    let discovered;
     let identities = if lane.generated_surface_identities.is_empty() {
-        discovered = generated_surface_identities(lane)?;
-        &discovered
+        match cache {
+            Some(identities) => &*identities,
+            None => &*cache.insert(generated_surface_identities(lane)?),
+        }
     } else {
         &lane.generated_surface_identities
     };

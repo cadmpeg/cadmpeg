@@ -58,12 +58,21 @@ pub(in crate::decode) fn refresh_feature_outputs(
     output_index: &FeatureOutputIndex<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let outputs = output_index.outputs_of_each(ctx, source_carriers.features())?;
-    for (feature, outputs) in source_carriers.features_mut().iter_mut().zip(outputs) {
-        if let Some(outputs) = outputs {
-            feature.outputs = outputs;
-        }
-    }
+    let mut positions = BTreeMap::new();
+    FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), 0);
+    refresh_outputs_from(ctx, output_index, source_carriers, &positions, 0)
+}
+
+fn refresh_outputs_from(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    output_index: &FeatureOutputIndex<'_, '_>,
+    source_carriers: &mut SourceUnitCarriers,
+    positions: &BTreeMap<String, Option<usize>>,
+    start: usize,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let outputs =
+        output_index.outputs_of_each_from(ctx, source_carriers.features(), positions, start)?;
+    source_carriers.apply_feature_outputs(start, outputs);
     Ok(())
 }
 
@@ -150,6 +159,7 @@ pub(super) fn emit_model_features(
         source_carriers.admit_feature(FeatureRecord::new(id, datum_operation(scan, datum)))?;
     }
     let mut geometry_generator_feature_count = 0;
+    let mut pending_outputs = false;
     for generator in geometry_generator_features(scan) {
         let feature_id = generator.feature_id;
         let id = compose_feature_id(feature_id)?;
@@ -171,6 +181,10 @@ pub(super) fn emit_model_features(
             .iter()
             .any(|round| round.feature_id == feature_id)
         {
+            // Only round inference reads earlier outputs during generator admission.
+            if pending_outputs {
+                refresh_feature_outputs(ctx, &output_index, source_carriers)?;
+            }
             schema_operation(
                 ctx,
                 scan,
@@ -184,10 +198,19 @@ pub(super) fn emit_model_features(
             Operation::StoredGeometry
         };
         source_carriers.admit_feature(FeatureRecord::new(id, operation))?;
-        refresh_feature_outputs(ctx, &output_index, source_carriers)?;
+        pending_outputs = true;
         geometry_generator_feature_count += 1;
     }
-    for listing in listings {
+    let mut refreshed = 0;
+    let mut positions = BTreeMap::new();
+    FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), 0);
+    if pending_outputs {
+        refresh_outputs_from(ctx, &output_index, source_carriers, &positions, 0)?;
+        refreshed = source_carriers.features().len();
+    }
+    let listing_count = listings.len();
+    for (position, listing) in listings.into_iter().enumerate() {
+        let before = source_carriers.features().len();
         match listing {
             Listing::Operation(operation) => emit_operation_feature(
                 ctx,
@@ -209,7 +232,15 @@ pub(super) fn emit_model_features(
             )?,
             Listing::Row(_) => {}
         }
-        refresh_feature_outputs(ctx, &output_index, source_carriers)?;
+        // Duplicate IDs can invalidate earlier producer links, so rebuild then,
+        // and always resolve the complete history for downstream consumers.
+        if FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), before)
+            || position + 1 == listing_count
+        {
+            refreshed = 0;
+        }
+        refresh_outputs_from(ctx, &output_index, source_carriers, &positions, refreshed)?;
+        refreshed = source_carriers.features().len();
     }
     Ok(geometry_generator_feature_count)
 }

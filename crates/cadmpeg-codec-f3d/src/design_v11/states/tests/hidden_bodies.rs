@@ -506,11 +506,12 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
     .history_smbh();
     let histories = (0..19)
         .map(|_| History {
-            blob: Blob {
-                bytes: &bytes,
+            blob: HistoryBlob {
                 stream: "BREP.x",
                 width: RefWidth::Eight,
                 namespace: None,
+                history_boundary: 0,
+                source: BlobSource::Bytes(&bytes),
             },
             name: "BREP.x",
             space: "f3d:brep:".to_owned(),
@@ -575,11 +576,12 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
     .history_smbh();
     let histories = (0..12)
         .map(|_| History {
-            blob: Blob {
-                bytes: &bytes,
+            blob: HistoryBlob {
                 stream: "BREP.x",
                 width: RefWidth::Eight,
                 namespace: None,
+                history_boundary: 0,
+                source: BlobSource::Bytes(&bytes),
             },
             name: "BREP.x",
             space: "f3d:brep:".to_owned(),
@@ -667,11 +669,12 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
     let count = 6_usize;
     let histories = (0..count)
         .map(|i| History {
-            blob: Blob {
-                bytes: &bytes,
+            blob: HistoryBlob {
                 stream: Box::leak(format!("BREP.{i}").into_boxed_str()),
                 width: RefWidth::Eight,
                 namespace: None,
+                history_boundary: 0,
+                source: BlobSource::Bytes(&bytes),
             },
             name: "BREP.x",
             space: "f3d:brep:".to_owned(),

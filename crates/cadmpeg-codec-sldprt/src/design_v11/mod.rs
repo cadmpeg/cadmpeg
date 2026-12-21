@@ -22,6 +22,7 @@ mod driven;
 mod edge_flange;
 mod equations;
 mod imported;
+mod mirrored;
 mod names;
 mod native_values;
 mod operation;
@@ -452,12 +453,16 @@ pub(crate) fn project(
             })
             .collect()
     });
+    let mut datums_by_id = HashMap::new();
+    for (id, own) in configuration_datums {
+        datums_by_id.entry(id).or_insert(own);
+    }
     let mut configured = Vec::new();
     for (configuration, lane) in
         configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes)
     {
         let id = &read.configurations[configuration].id;
-        let Some((_, own)) = configuration_datums.iter().find(|(stated, _)| stated == id) else {
+        let Some(&own) = datums_by_id.get(id) else {
             continue;
         };
         let lane = &lanes[lane..=lane];
@@ -1026,6 +1031,7 @@ pub(crate) fn project(
     if let Some(scan) = scan {
         imported::project(&mut features, histories, scan, &bodies, losses);
     }
+    mirrored::project(&mut features, histories, losses);
     native_values::project(
         &mut features,
         &parameters,

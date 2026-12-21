@@ -10,9 +10,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
@@ -41,8 +42,8 @@ use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
 use crate::design::decode::meta::{
-    classify_origin_entity, is_construction_plane_entity, sole_origin, OriginClassification,
-    OriginEntity,
+    classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
+    OriginClassification, OriginEntity,
 };
 use crate::design::unique;
 use crate::ids::native_stream;
@@ -109,6 +110,7 @@ pub(super) struct Index<'a> {
     curves: HashMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
+    component_origins: HashMap<&'a str, HashMap<String, HashMap<u64, OriginEntity>>>,
     trim_cells: HashMap<(&'a str, u32), Option<&'a DesignSurfaceTrimOperation>>,
     settings: HashMap<(&'a str, u64), Option<&'a DesignSheetMetalSettings>>,
     threads: HashMap<(&'a str, u32), Vec<(&'a DesignParameterScope, &'a DesignThreadConstruction)>>,
@@ -128,10 +130,142 @@ pub(super) struct Index<'a> {
     scope_histories: HashMap<String, String>,
 }
 
+/// Ordering of features across a scope's containers, matching the entering-state
+/// order rule used to validate feature-scoped pick targets.
+pub(super) struct FeatureOrder {
+    /// `(container_index, member_index)` for each feature placed in a container.
+    features: HashMap<FeatureId, (usize, usize)>,
+    /// `(parent_container_index, member_index)` for each child container.
+    containers: HashMap<usize, (usize, usize)>,
+    /// Ordering kind and rollback cutoff for each container index.
+    kinds: Vec<ContainerOrder>,
+}
+
+enum ContainerOrder {
+    Ordered { before_rollback: usize },
+    Unordered,
+    Unstated,
+}
+
+impl FeatureOrder {
+    pub(super) fn new(containers: &[Container]) -> Self {
+        let id_to_index: HashMap<&ContainerId, usize> = containers
+            .iter()
+            .enumerate()
+            .map(|(index, container)| (container.id(), index))
+            .collect();
+        let mut features = HashMap::new();
+        let mut container_places = HashMap::new();
+        let mut kinds = Vec::with_capacity(containers.len());
+        for (index, container) in containers.iter().enumerate() {
+            let mut register = |member_index: usize, member: &Member| match member {
+                Member::Feature(feature) => {
+                    features
+                        .entry(feature.clone())
+                        .or_insert((index, member_index));
+                }
+                Member::Container(child) => {
+                    if let Some(&child_index) = id_to_index.get(child) {
+                        container_places
+                            .entry(child_index)
+                            .or_insert((index, member_index));
+                    }
+                }
+            };
+            let kind = match container {
+                Container::Ordered {
+                    members, rollback, ..
+                } => {
+                    let before_rollback = match rollback {
+                        None | Some(Rollback::End) => members.len(),
+                        Some(Rollback::Before(at)) => members
+                            .iter()
+                            .position(|member| member == at)
+                            .unwrap_or(members.len()),
+                    };
+                    for (member_index, member) in members.iter().enumerate() {
+                        register(member_index, member);
+                    }
+                    ContainerOrder::Ordered { before_rollback }
+                }
+                Container::Unordered { members, .. } => {
+                    for (member_index, member) in members.iter().enumerate() {
+                        register(member_index, member);
+                    }
+                    ContainerOrder::Unordered
+                }
+                Container::Unstated { members, .. } => {
+                    for (member_index, member) in members.iter().enumerate() {
+                        register(member_index, member);
+                    }
+                    ContainerOrder::Unstated
+                }
+            };
+            kinds.push(kind);
+        }
+        Self {
+            features,
+            containers: container_places,
+            kinds,
+        }
+    }
+
+    /// Whether `target` depend-orders before `holder`'s entering state, or
+    /// whether `holder` is unplaced or sits under an unstated container order.
+    pub(super) fn precedes(&self, target: &FeatureId, holder: &FeatureId) -> bool {
+        let Some(&(mut h_container, mut h_index)) = self.features.get(holder) else {
+            return true;
+        };
+        let mut holder_chain = Vec::new();
+        for _ in 0..=self.kinds.len() {
+            if matches!(self.kinds[h_container], ContainerOrder::Unstated) {
+                return true;
+            }
+            holder_chain.push((h_container, h_index));
+            let Some(&(parent, parent_index)) = self.containers.get(&h_container) else {
+                break;
+            };
+            h_container = parent;
+            h_index = parent_index;
+        }
+        let Some(&(mut t_container, mut t_index)) = self.features.get(target) else {
+            return false;
+        };
+        for _ in 0..=self.kinds.len() {
+            if let Some(&(_, holder_index)) = holder_chain
+                .iter()
+                .find(|&&(container, _)| container == t_container)
+            {
+                return match self.kinds[t_container] {
+                    ContainerOrder::Ordered { .. } => t_index < holder_index,
+                    ContainerOrder::Unordered => false,
+                    ContainerOrder::Unstated => true,
+                };
+            }
+            match self.kinds[t_container] {
+                ContainerOrder::Ordered { before_rollback } => {
+                    if t_index >= before_rollback {
+                        return false;
+                    }
+                }
+                ContainerOrder::Unordered => {}
+                ContainerOrder::Unstated => return true,
+            }
+            let Some(&(parent, parent_index)) = self.containers.get(&t_container) else {
+                return false;
+            };
+            t_container = parent;
+            t_index = parent_index;
+        }
+        false
+    }
+}
+
 /// The operands of one design scope.
 pub(super) struct Read<'a> {
     pub(super) index: &'a Index<'a>,
     pub(super) features: &'a BTreeSet<FeatureId>,
+    pub(super) order: Option<FeatureOrder>,
     scope: Scope<'a>,
     pub(super) unordered_sketches: BTreeSet<SketchId>,
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
@@ -435,13 +569,33 @@ impl<'a> Index<'a> {
                     point,
                 ))
             })),
-            origins: records
+            origins: {
+                let streams = records
+                    .design_parameter_scopes
+                    .iter()
+                    .filter_map(|scope| native_stream(&scope.id))
+                    .collect::<BTreeSet<_>>();
+                streams
+                    .into_iter()
+                    .map(|stream| (stream, sole_origin(&records.design_types, stream)))
+                    .collect()
+            },
+            component_origins: records
                 .design_parameter_scopes
                 .iter()
                 .filter_map(|scope| native_stream(&scope.id))
                 .collect::<BTreeSet<_>>()
                 .into_iter()
-                .map(|stream| (stream, sole_origin(&records.design_types, stream)))
+                .map(|stream| {
+                    (
+                        stream,
+                        component_origins(
+                            &records.design_types,
+                            stream,
+                            &records.design_component_naming_spaces,
+                        ),
+                    )
+                })
                 .collect(),
             trim_cells: unique(
                 records
@@ -567,6 +721,7 @@ impl<'a> Read<'a> {
                 .map(|entity| &entity.id)
                 .collect(),
             tolerances: cadmpeg_ir::units::Tolerances::default(),
+            order: None,
         }
     }
 
@@ -1025,9 +1180,16 @@ impl<'a> Read<'a> {
                                     .get(&(stream, node.creating_scope_record_index))
                             })
                             .and_then(|creator| *creator);
+                        let holder = crate::record_ids::neutral_feature_id(scope);
                         let within = creator
                             .map(crate::record_ids::neutral_feature_id)
-                            .filter(|feature| self.features.contains(feature))
+                            .filter(|feature| {
+                                self.features.contains(feature)
+                                    && self
+                                        .order
+                                        .as_ref()
+                                        .is_none_or(|order| order.precedes(feature, &holder))
+                            })
                             .map(NativeOwner::Feature);
                         named(PickTarget::Native { within }, node.record_index)
                     })
@@ -1434,16 +1596,22 @@ impl<'a> Read<'a> {
     }
 
     /// The work plane whose entity `selection` names alone.
+    pub(super) fn work_plane_for_identity(
+        &self,
+        scope: &'a DesignParameterScope,
+        primary_identity: u64,
+    ) -> Option<&'a DesignParameterScope> {
+        let record = u32::try_from(primary_identity).ok()?.checked_add(1)?;
+        self.scope(scope, record)
+            .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)
+    }
+
     fn work_plane(
         &self,
         scope: &'a DesignParameterScope,
         selection: &DesignEntitySelectionOperand,
     ) -> Option<&'a DesignParameterScope> {
-        let record = u32::try_from(selection.primary_identity)
-            .ok()?
-            .checked_add(1)?;
-        self.scope(scope, record)
-            .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)
+        self.work_plane_for_identity(scope, selection.primary_identity)
     }
 
     fn work_point(
@@ -1522,15 +1690,29 @@ impl<'a> Read<'a> {
     }
 
     /// The origin entity whose entity identity is `identity` in the stream of
-    /// `scope`.
+    /// `scope`, either from the sole origin of a single-component stream or
+    /// from the origin uniquely paired with `scope`'s own component in a
+    /// multi-component stream.
     pub(super) fn origin_entity(
         &self,
         scope: &DesignParameterScope,
         identity: u64,
     ) -> Option<OriginEntity> {
-        self.index
+        let stream = native_stream(&scope.id)?;
+        if let Some(entity) = self
+            .index
             .origins
-            .get(native_stream(&scope.id)?)?
+            .get(stream)
+            .and_then(|origins| origins.get(&identity))
+            .copied()
+        {
+            return Some(entity);
+        }
+        let component = scope_component_uuid(scope)?;
+        self.index
+            .component_origins
+            .get(stream)?
+            .get(&component)?
             .get(&identity)
             .copied()
     }
@@ -1538,13 +1720,8 @@ impl<'a> Read<'a> {
     /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
     /// axis whose entity identity is `identity` in the stream of `scope`.
     pub(super) fn origin_axis(&self, scope: &DesignParameterScope, identity: u64) -> Option<usize> {
-        match self
-            .index
-            .origins
-            .get(native_stream(&scope.id)?)?
-            .get(&identity)?
-        {
-            OriginEntity::Axis(axis) => Some(*axis),
+        match self.origin_entity(scope, identity)? {
+            OriginEntity::Axis(axis) => Some(axis),
             OriginEntity::Plane(_) => None,
         }
     }
@@ -2058,6 +2235,22 @@ fn unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReas
     }
 }
 
+/// The lowercased component UUID of `scope`'s owning component, if it names one.
+fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {
+    let crate::records::feature::owner::DesignScopeOwner::Component(id) =
+        scope.product_owner.as_ref()?
+    else {
+        return None;
+    };
+    let trimmed = id
+        .as_str()
+        .strip_suffix("/stored-frame")
+        .unwrap_or(id.as_str());
+    let (prefix, uuid) = trimmed.rsplit_once("model:component#")?;
+    let valid_prefix = prefix.is_empty() || prefix.ends_with([':', '@', '/']);
+    (valid_prefix && !uuid.is_empty() && !uuid.contains('/')).then(|| uuid.to_ascii_lowercase())
+}
+
 /// The principal entity of the origin `entity`.
 fn principal(entity: OriginEntity) -> PickTarget {
     PickTarget::Principal {
@@ -2285,5 +2478,154 @@ mod tests {
         };
         assert!(members.as_slice()[0].resolved.is_none());
         assert_eq!(selection.at, Anchor::Input);
+    }
+
+    #[test]
+    fn a_remove_body_tail_pick_omits_within_when_creator_does_not_precede_it() {
+        use crate::design::decode::body_reference_tails::TailBodyNodes;
+        use crate::design_v11::body::tests::{group, scope_at, Document, STREAM};
+        use crate::records::feature::combine::DesignCombineBodyNode;
+        use crate::records::feature::scope::DesignFeatureKind;
+        use crate::records::topology::extrude_selection::DesignOperandRole;
+        use cadmpeg_ir::design::ids::ContainerId;
+
+        let consumer = scope_at(DesignFeatureKind::RemoveBody, 1);
+        let creator = scope_at(DesignFeatureKind::Extrude, 2);
+        let consumer_id = crate::record_ids::neutral_feature_id(&consumer);
+        let creator_id = crate::record_ids::neutral_feature_id(&creator);
+        let group = group(0, 100, &[21], DesignOperandRole::BODIES_A);
+        let mut document =
+            Document::new([consumer.clone(), creator.clone()]).groups([group.clone()]);
+        document.body_tails = vec![TailBodyNodes {
+            tail_id: format!("{STREAM}:design-body-reference-tail#21"),
+            tail_record_index: 21,
+            nodes: vec![DesignCombineBodyNode {
+                record_index: 31,
+                body_entity_suffix: 7,
+                creating_scope_record_index: 2,
+            }],
+        }];
+        let root = crate::tree::file_root_id();
+        let definitions = BTreeMap::from([(String::new(), root.clone())]);
+        let spanned = BTreeSet::from([root.clone()]);
+        let places = crate::design_v11::joint::Places::new(
+            &[],
+            &[],
+            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+        );
+        let mut index = Index::new(
+            &document.records,
+            &document.ir.model.assets,
+            None,
+            (
+                &document.ir.geometry.bodies,
+                &document.ir.geometry.subds,
+                &document.ir.geometry.procedural_surfaces,
+            ),
+            &document.ir.design.features,
+        );
+        index.body_tails = document.body_tails.clone();
+        let features = BTreeSet::from([consumer_id.clone(), creator_id.clone()]);
+        let timeline = |members: Vec<Member>| {
+            vec![Container::Ordered {
+                id: ContainerId::mint("f3d:design:timeline#root").unwrap(),
+                kind: cadmpeg_ir::design::container::OrderedKind::Timeline,
+                members,
+                folders: Vec::new(),
+                rollback: Some(Rollback::End),
+                name: None,
+                placement: None,
+            }]
+        };
+        let pick_within = |members: Vec<Member>| {
+            let mut read = Read::new(
+                &index,
+                &document.sketches,
+                &features,
+                Scope {
+                    definition: &root,
+                    spanned: &spanned,
+                    definitions: &definitions,
+                    places: &places,
+                    inserted: None,
+                },
+            );
+            read.order = Some(FeatureOrder::new(&timeline(members)));
+            let scope = &document.records.design_parameter_scopes[0];
+            read.members(scope, &group)[0].target.clone()
+        };
+        // Consumer before creator: omit `within`.
+        assert_eq!(
+            pick_within(vec![
+                Member::Feature(consumer_id.clone()),
+                Member::Feature(creator_id.clone()),
+            ]),
+            PickTarget::Native { within: None }
+        );
+        // Creator before consumer: keep `within`.
+        assert_eq!(
+            pick_within(vec![
+                Member::Feature(creator_id.clone()),
+                Member::Feature(consumer_id.clone()),
+            ]),
+            PickTarget::Native {
+                within: Some(NativeOwner::Feature(creator_id)),
+            }
+        );
+    }
+
+    #[test]
+    fn feature_order_respects_nesting_unordered_and_rollback() {
+        use cadmpeg_ir::design::ids::ContainerId;
+
+        let fid = |name: &str| FeatureId::mint(format!("f3d:model:feature#{name}")).unwrap();
+        let cid = |name: &str| ContainerId::mint(format!("f3d:design:container#{name}")).unwrap();
+        let (a, b, c, d, u1, u2) = (fid("a"), fid("b"), fid("c"), fid("d"), fid("u1"), fid("u2"));
+        let containers = vec![
+            Container::Ordered {
+                id: cid("root"),
+                kind: cadmpeg_ir::design::container::OrderedKind::Timeline,
+                members: vec![
+                    Member::Container(cid("child")),
+                    Member::Container(cid("unordered")),
+                    Member::Feature(d.clone()),
+                ],
+                folders: Vec::new(),
+                rollback: Some(Rollback::End),
+                name: None,
+                placement: None,
+            },
+            Container::Ordered {
+                id: cid("child"),
+                kind: cadmpeg_ir::design::container::OrderedKind::Timeline,
+                members: vec![
+                    Member::Feature(a.clone()),
+                    Member::Feature(b.clone()),
+                    Member::Feature(c.clone()),
+                ],
+                folders: Vec::new(),
+                rollback: Some(Rollback::Before(Member::Feature(c.clone()))),
+                name: None,
+                placement: None,
+            },
+            Container::Unordered {
+                id: cid("unordered"),
+                kind: cadmpeg_ir::design::container::UnorderedKind::Group,
+                members: BTreeSet::from([Member::Feature(u1.clone()), Member::Feature(u2.clone())]),
+                name: None,
+            },
+        ];
+        let order = FeatureOrder::new(&containers);
+        assert!(order.precedes(&a, &b));
+        assert!(!order.precedes(&b, &a));
+        assert!(!order.precedes(&a, &a));
+        assert!(order.precedes(&a, &d));
+        // `c` sits at or after `child`'s rollback position.
+        assert!(!order.precedes(&c, &d));
+        // Siblings inside an unordered container do not precede each other.
+        assert!(!order.precedes(&u1, &u2));
+        // Features in an earlier ordered container precede members of a later unordered one.
+        assert!(order.precedes(&a, &u1));
+        assert!(order.precedes(&u1, &d));
     }
 }

@@ -1972,34 +1972,23 @@ impl BrepEligibleFaceIndexes {
         eligible_faces: &BTreeMap<u32, Vec<&crate::topology::Loop>>,
         topology_rows: &[crate::curve::CurveTopologyRow],
     ) -> Self {
-        let mut eligible_loops = Vec::new();
-        for lp in eligible_faces.values().flatten() {
-            eligible_loops.push(*lp);
-        }
         let mut emitted_half_edges = BTreeSet::new();
-        for half_edge in eligible_loops
-            .iter()
-            .flat_map(|lp| lp.half_edges().iter().copied())
-        {
-            emitted_half_edges.insert(half_edge);
-        }
         let mut face_curves = BTreeSet::new();
-        for half_edge in &emitted_half_edges {
-            face_curves.insert(half_edge.curve_id);
-        }
-        let mut closed_single_edge_curves = BTreeSet::new();
-        for curve_id in &face_curves {
-            let mut uses = eligible_loops.iter().filter(|lp| {
-                lp.half_edges()
-                    .iter()
-                    .any(|half_edge| half_edge.curve_id == *curve_id)
-            });
-            if uses.next().is_some_and(|lp| lp.half_edges().len() == 1)
-                && uses.all(|lp| lp.half_edges().len() == 1)
-            {
-                closed_single_edge_curves.insert(*curve_id);
+        let mut multi_edge_curves = BTreeSet::new();
+        for lp in eligible_faces.values().flatten() {
+            let edges = lp.half_edges();
+            for &edge in edges {
+                emitted_half_edges.insert(edge);
+                face_curves.insert(edge.curve_id);
+                if edges.len() > 1 {
+                    multi_edge_curves.insert(edge.curve_id);
+                }
             }
         }
+        let closed_single_edge_curves = face_curves
+            .difference(&multi_edge_curves)
+            .copied()
+            .collect();
         let mut row_offsets = BTreeMap::new();
         for row in topology_rows {
             row_offsets.insert(row.id, row.offset);
@@ -2765,6 +2754,14 @@ pub(in super::super) fn transfer_native_brep(
                         witness,
                         Exactness::Derived,
                     )?;
+                    if witness == "paired_cylinder_intersection" {
+                        let prefix = format!("Curve {} chart on face ", row.id);
+                        losses.retain(|loss| {
+                            loss.code
+                                != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
+                                || !loss.message.starts_with(&prefix)
+                        });
+                    }
                     model_curve_counts.insert(row.id, 1);
                     proved_cylinder_intersections.insert(row.id);
                     continue;

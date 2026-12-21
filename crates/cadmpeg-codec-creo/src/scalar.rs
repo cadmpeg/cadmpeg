@@ -2876,6 +2876,9 @@ fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> 
 /// A tiny-magnitude literal of the stateful plane lane: a surface-row
 /// near-zero form or the eight-byte `3c` form.
 fn plane_tiny_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
+    if body.get(cursor) == Some(&0x04) {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), cursor + 1));
+    }
     if body.get(cursor) == Some(&0x3c) {
         return ieee8(body, cursor, 0xbe);
     }
@@ -2890,6 +2893,14 @@ pub(crate) fn decode_stateful_scalar_run(
     kind: StatefulScalarKind,
 ) -> Option<(f64, usize, usize)> {
     let token = *body.get(cursor)?;
+    if matches!(
+        kind,
+        StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+    ) && token == 0xed
+    {
+        let (value, end) = decode_section_full_width_scalar(body, cursor)?;
+        return value.is_finite().then_some((value, 1, end));
+    }
     if matches!(kind, StatefulScalarKind::CylinderRotation) && matches!(token, 0x19 | 0x32) {
         let (value, end) = ieee8(body, cursor, if token == 0x19 { 0x3c } else { 0xbc })?;
         return value.is_finite().then_some((value, 1, end));
@@ -2958,9 +2969,22 @@ pub(crate) fn decode_stateful_scalar_run(
         0x0f => (1.0, 1, cursor + 1),
         0x10 => (-1.0, 1, cursor + 1),
         _ => {
-            let (value, next) = decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
-                .or_else(|| grouped_lattice_literal(body, cursor))?;
-            (value, 1, next)
+            let dict = matches!(
+                kind,
+                StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+            )
+            .then(|| {
+                let head = dict_head(*body.get(cursor)?)?;
+                ieee7_dict(body, cursor, head)
+            })
+            .flatten();
+            if let Some((value, next)) = dict {
+                (value, 1, next)
+            } else {
+                let (value, next) = decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
+                    .or_else(|| grouped_lattice_literal(body, cursor))?;
+                (value, 1, next)
+            }
         }
     };
     (run.0.is_finite() && run.2 > cursor && run.2 <= body.len()).then_some(run)

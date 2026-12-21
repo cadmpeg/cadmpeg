@@ -184,7 +184,10 @@ impl DecodeSidecar {
         let map_entries = annotations.provenance.len()
             + annotations.exactness().len()
             + fidelity.retained_records.len();
-        if workers > 1 && map_entries >= 512 {
+        let has_large_inline = fidelity.retained_records.values().any(|record| {
+            record.bytes.data().is_some() && record.bytes.byte_len() > STREAM_RETAINED_THRESHOLD
+        });
+        if (workers > 1 && map_entries >= 512) || has_large_inline {
             return write_bound_parallel(writer, ir_sha256, report, fidelity, annotations, workers);
         }
         Self::write_bound_serial(writer, ir_sha256, report, fidelity, annotations)
@@ -858,19 +861,211 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
     })?;
 
     let retained_entries: Vec<(&UnknownId, &RetainedSourceRecord)> = retained.kept().collect();
-    write_map_parallel(
-        writer,
-        2,
-        "retained_records",
-        &retained_entries,
-        128,
-        workers,
-        false,
-    )?;
+    write_retained_records_streaming(writer, 2, &retained_entries, 128, workers, false)?;
 
     writer.write_all(b"  }\n}").map_err(|e| {
         CanonicalJsonError::from(cadmpeg_core::finite_json::FiniteJsonError::Write(e))
     })?;
+    Ok(())
+}
+
+/// Retained inline records larger than this stream base64 directly to the
+/// writer instead of buffering the encoded payload in memory.
+const STREAM_RETAINED_THRESHOLD: u64 = 4 << 20;
+
+fn write_retained_records_streaming(
+    writer: &mut dyn std::io::Write,
+    level: usize,
+    entries: &[(&UnknownId, &RetainedSourceRecord)],
+    chunk_size: usize,
+    workers: usize,
+    trailing_comma: bool,
+) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
+    use crate::hash::finite_json::CanonicalJsonError;
+    use cadmpeg_core::finite_json::{render_pretty_at, JsonFloats};
+    use cadmpeg_core::parallelism::{stream, Window};
+
+    let write_err = |e: std::io::Error| {
+        CanonicalJsonError::from(cadmpeg_core::finite_json::FiniteJsonError::Write(e))
+    };
+    let mut prefix = Vec::with_capacity(2 * level + 24);
+    prefix.resize(2 * level, b' ');
+    prefix.extend_from_slice(b"\"retained_records\": ");
+    if entries.is_empty() {
+        prefix.extend_from_slice(if trailing_comma { b"{},\n" } else { b"{}\n" });
+        return writer.write_all(&prefix).map_err(write_err);
+    }
+    prefix.extend_from_slice(b"{\n");
+    writer.write_all(&prefix).map_err(write_err)?;
+
+    let is_streamed = |record: &RetainedSourceRecord| -> bool {
+        record.bytes.data().is_some() && record.bytes.byte_len() > STREAM_RETAINED_THRESHOLD
+    };
+    let entry_level = level + 1;
+    let render_chunk_into = |slice: &[(&UnknownId, &RetainedSourceRecord)],
+                             is_last: bool,
+                             out: &mut Vec<u8>|
+     -> Result<(), CanonicalJsonError> {
+        for (idx, (key, value)) in slice.iter().enumerate() {
+            out.resize(out.len() + 2 * entry_level, b' ');
+            render_pretty_at(0, JsonFloats::Canonical, out, &|s| key.serialize(s))
+                .map_err(CanonicalJsonError::from)?;
+            out.extend_from_slice(b": ");
+            render_pretty_at(entry_level, JsonFloats::Canonical, out, &|s| {
+                value.serialize(s)
+            })
+            .map_err(CanonicalJsonError::from)?;
+            if !(is_last && idx + 1 == slice.len()) {
+                out.push(b',');
+            }
+            out.push(b'\n');
+        }
+        Ok(())
+    };
+    let render_chunk = |slice: &[(&UnknownId, &RetainedSourceRecord)],
+                        is_last: bool|
+     -> Result<Vec<u8>, CanonicalJsonError> {
+        let mut out = Vec::with_capacity(slice.len() * 96);
+        render_chunk_into(slice, is_last, &mut out)?;
+        Ok(out)
+    };
+
+    let mut run_start = 0usize;
+    let total = entries.len();
+    let flush_buffered = |writer: &mut dyn std::io::Write,
+                          slice: &[(&UnknownId, &RetainedSourceRecord)],
+                          is_last: bool|
+     -> Result<(), CanonicalJsonError> {
+        if slice.is_empty() {
+            return Ok(());
+        }
+        let chunks: Vec<&[(&UnknownId, &RetainedSourceRecord)]> =
+            slice.chunks(chunk_size).collect();
+        let total_chunks = chunks.len();
+        if total_chunks < 2 || workers <= 1 {
+            let mut out = Vec::with_capacity(chunk_size * 96);
+            for (ci, chunk) in chunks.iter().enumerate() {
+                out.clear();
+                render_chunk_into(chunk, is_last && ci + 1 == total_chunks, &mut out)?;
+                writer.write_all(&out).map_err(write_err)?;
+            }
+            return Ok(());
+        }
+        let mut outcome: Result<(), CanonicalJsonError> = Ok(());
+        stream(
+            total_chunks,
+            workers.min(total_chunks),
+            Window {
+                items: 2 * workers,
+                weight: 16 << 20,
+            },
+            |at| render_chunk(chunks[at], is_last && at + 1 == total_chunks),
+            |res| res.as_ref().map_or(0, Vec::len),
+            |_at, res| match res {
+                Ok(bytes) => {
+                    if let Err(err) = writer.write_all(&bytes) {
+                        outcome = Err(write_err(err));
+                        false
+                    } else {
+                        true
+                    }
+                }
+                Err(err) => {
+                    outcome = Err(err);
+                    false
+                }
+            },
+        );
+        outcome
+    };
+
+    for idx in 0..total {
+        if !is_streamed(entries[idx].1) {
+            continue;
+        }
+        flush_buffered(writer, &entries[run_start..idx], false)?;
+        let (key, record) = entries[idx];
+        let is_last = idx + 1 == total;
+        write_retained_record_streaming(writer, entry_level, key, record, !is_last, workers)?;
+        run_start = idx + 1;
+    }
+    flush_buffered(writer, &entries[run_start..total], true)?;
+
+    let mut suffix = Vec::with_capacity(2 * level + 4);
+    suffix.resize(2 * level, b' ');
+    suffix.extend_from_slice(if trailing_comma { b"},\n" } else { b"}\n" });
+    writer.write_all(&suffix).map_err(write_err)?;
+    Ok(())
+}
+
+fn write_retained_record_streaming(
+    writer: &mut dyn std::io::Write,
+    entry_level: usize,
+    key: &UnknownId,
+    record: &RetainedSourceRecord,
+    trailing_comma: bool,
+    workers: usize,
+) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
+    use crate::hash::finite_json::CanonicalJsonError;
+    use cadmpeg_core::finite_json::{render_pretty_at, JsonFloats};
+
+    let write_err = |e: std::io::Error| {
+        CanonicalJsonError::from(cadmpeg_core::finite_json::FiniteJsonError::Write(e))
+    };
+    let field_level = entry_level + 1;
+    let inner_level = field_level + 1;
+    let Some(data) = record.bytes.data() else {
+        return Err(write_err(std::io::Error::other(
+            "expected inline retained bytes for streaming write",
+        )));
+    };
+    let mut head = Vec::with_capacity(256);
+    head.resize(2 * entry_level, b' ');
+    render_pretty_at(0, JsonFloats::Canonical, &mut head, &|s| key.serialize(s))
+        .map_err(CanonicalJsonError::from)?;
+    head.extend_from_slice(b": {\n");
+    head.resize(head.len() + 2 * field_level, b' ');
+    head.extend_from_slice(b"\"stream\": ");
+    render_pretty_at(field_level, JsonFloats::Canonical, &mut head, &|s| {
+        record.stream.serialize(s)
+    })
+    .map_err(CanonicalJsonError::from)?;
+    head.extend_from_slice(b",\n");
+    head.resize(head.len() + 2 * field_level, b' ');
+    head.extend_from_slice(b"\"offset\": ");
+    render_pretty_at(field_level, JsonFloats::Canonical, &mut head, &|s| {
+        record.offset.serialize(s)
+    })
+    .map_err(CanonicalJsonError::from)?;
+    head.extend_from_slice(b",\n");
+    head.resize(head.len() + 2 * field_level, b' ');
+    head.extend_from_slice(b"\"bytes\": {\n");
+    head.resize(head.len() + 2 * inner_level, b' ');
+    head.extend_from_slice(b"\"kind\": \"inline\",\n");
+    head.resize(head.len() + 2 * inner_level, b' ');
+    head.extend_from_slice(b"\"data\": \"");
+    writer.write_all(&head).map_err(write_err)?;
+
+    crate::bytes::write_base64_streaming(data, writer, workers).map_err(write_err)?;
+
+    let mut tail = Vec::with_capacity(128);
+    tail.extend_from_slice(b"\"\n");
+    tail.resize(tail.len() + 2 * field_level, b' ');
+    tail.extend_from_slice(b"},\n");
+    tail.resize(tail.len() + 2 * field_level, b' ');
+    tail.extend_from_slice(b"\"untyped\": ");
+    render_pretty_at(field_level, JsonFloats::Canonical, &mut tail, &|s| {
+        cadmpeg_core::distinct_keys::set::serialize(&record.untyped, s)
+    })
+    .map_err(CanonicalJsonError::from)?;
+    tail.push(b'\n');
+    tail.resize(tail.len() + 2 * entry_level, b' ');
+    tail.push(b'}');
+    if trailing_comma {
+        tail.push(b',');
+    }
+    tail.push(b'\n');
+    writer.write_all(&tail).map_err(write_err)?;
     Ok(())
 }
 
@@ -925,8 +1120,26 @@ fn write_map_parallel<K: Serialize + Sync, V: Serialize + Sync>(
     let chunks: Vec<&[(&K, &V)]> = entries.chunks(chunk_size).collect();
     let total_chunks = chunks.len();
     if total_chunks < 2 || workers <= 1 {
-        let bytes = render_chunk(entries, true)?;
-        writer.write_all(&bytes).map_err(write_err)?;
+        let mut buf = Vec::with_capacity(chunk_size * 96);
+        for (ci, chunk) in chunks.iter().enumerate() {
+            buf.clear();
+            let is_last = ci + 1 == total_chunks;
+            for (idx, (key, value)) in chunk.iter().enumerate() {
+                buf.resize(buf.len() + 2 * entry_level, b' ');
+                render_pretty_at(0, JsonFloats::Canonical, &mut buf, &|s| key.serialize(s))
+                    .map_err(CanonicalJsonError::from)?;
+                buf.extend_from_slice(b": ");
+                render_pretty_at(entry_level, JsonFloats::Canonical, &mut buf, &|s| {
+                    value.serialize(s)
+                })
+                .map_err(CanonicalJsonError::from)?;
+                if !(is_last && idx + 1 == chunk.len()) {
+                    buf.push(b',');
+                }
+                buf.push(b'\n');
+            }
+            writer.write_all(&buf).map_err(write_err)?;
+        }
     } else {
         let mut outcome: Result<(), CanonicalJsonError> = Ok(());
         stream(
@@ -1708,5 +1921,66 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn streaming_retained_inline_matches_serial_sidecar() {
+        use super::RetainedBytes;
+        use std::collections::BTreeMap;
+
+        let mut retained = BTreeMap::new();
+        let small_before = UnknownId::mint("synthetic:test:stream#0").unwrap();
+        let large_id = UnknownId::mint("synthetic:test:stream#1").unwrap();
+        let small_after = UnknownId::mint("synthetic:test:stream#2").unwrap();
+        let large_data: Vec<u8> = (0..(4 * 1024 * 1024 + 17))
+            .map(|i| u8::try_from((i * 37 + 11) % 251).unwrap())
+            .collect();
+        retained.insert(
+            small_before,
+            RetainedSourceRecord::from_bytes(
+                "stream-a",
+                0,
+                RetainedBytes::Inline {
+                    data: vec![1, 2, 3],
+                },
+            )
+            .unwrap(),
+        );
+        retained.insert(
+            large_id,
+            RetainedSourceRecord::from_bytes(
+                "stream-b",
+                42,
+                RetainedBytes::Inline { data: large_data },
+            )
+            .unwrap(),
+        );
+        retained.insert(
+            small_after,
+            RetainedSourceRecord::from_bytes(
+                "stream-c",
+                99,
+                RetainedBytes::Inline {
+                    data: vec![9, 8, 7, 6],
+                },
+            )
+            .unwrap(),
+        );
+        let fid = SourceFidelity {
+            retained_records: retained,
+            ..fidelity()
+        };
+        let digest = crate::hash::digest::Sha256Digest::digest(b"cad-ir");
+        let rep = report();
+        let mut serial = Vec::new();
+        DecodeSidecar::write_bound_serial(&mut serial, &digest, &rep, &fid, &fid.annotations)
+            .unwrap();
+        let mut streamed_1t = Vec::new();
+        super::write_bound_parallel(&mut streamed_1t, &digest, &rep, &fid, &fid.annotations, 1)
+            .unwrap();
+        let mut streamed_4t = Vec::new();
+        super::write_bound_parallel(&mut streamed_4t, &digest, &rep, &fid, &fid.annotations, 4)
+            .unwrap();
+        assert_eq!(streamed_1t, serial, "1T streaming must match serial");
+        assert_eq!(streamed_4t, serial, "4T streaming must match serial");
     }
 }

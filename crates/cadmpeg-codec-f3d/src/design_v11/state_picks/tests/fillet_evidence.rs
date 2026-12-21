@@ -2,6 +2,160 @@
 
 use super::*;
 
+fn make_fillet_candidate_ir(
+    seed_records: &[u32],
+    chain: Option<bool>,
+    selected: DesignGroupSelection,
+    topology: Topology,
+    extra_eval: Option<(&FeatureId, Topology)>,
+    operand: Option<crate::records::topology::edge_identity::DesignEdgeOperand>,
+) -> CadIr {
+    let extrude_id = FeatureId::mint("f3d:model:feature#extrude-1").unwrap();
+    let extrude = feature(
+        extrude_id.as_str(),
+        None,
+        FeatureOperation::unresolved(OperationFamily::Extrude),
+    );
+    let other_id = FeatureId::mint("f3d:model:feature#extrude-2").unwrap();
+    let other = feature(
+        other_id.as_str(),
+        None,
+        FeatureOperation::unresolved(OperationFamily::Extrude),
+    );
+    let mut fillet_scope = scope_at(DesignFeatureKind::Fillet, SCOPE);
+    fillet_scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(1);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let picks_json: Vec<_> = seed_records
+        .iter()
+        .map(|rec| {
+            cadmpeg_core::json!({
+                "target": {"kind": "native", "value": {}},
+                "native": {"codec": "f3d", "value": {"kind": "integers", "value": [rec]}}
+            })
+        })
+        .collect();
+    let edges_selection = if chain == Some(true)
+        && !selected.slots.is_empty()
+        && selected.slots.len() > selected.member_slots.len()
+    {
+        let together: Vec<_> = selected
+                .slots
+                .iter()
+                .enumerate()
+                .map(|(i, _)| {
+                    cadmpeg_core::json!({
+                        "target": {"kind": "native", "value": {}},
+                        "witness": {"point": {"x": f64::from(u32::try_from(i).unwrap()), "y": 0.0, "z": 0.0}, "curves": []}
+                    })
+                })
+                .collect();
+        cadmpeg_core::json!({
+            "at": {"kind": "input"},
+            "picks": {
+                "kind": "rule",
+                "value": {
+                    "terms": [{
+                        "rule": {"kind": "explicit"},
+                        "seeds": picks_json,
+                        "propagation": {"kind": "connected", "value": {"continuity": {"kind": "g1"}}}
+                    }],
+                    "excluded": [],
+                    "resolved": together
+                }
+            }
+        })
+    } else {
+        cadmpeg_core::json!({
+            "at": {"kind": "input"},
+            "picks": {"kind": "named", "value": picks_json}
+        })
+    };
+    let fillet = feature(
+        "f3d:model:feature#fillet-1",
+        Some(&fillet_scope.id),
+        json::from_value(cadmpeg_core::json!({
+            "kind": "fillet",
+            "value": {
+                "sets": [{
+                    "kind": "edges",
+                    "edges": edges_selection,
+                    "section": {},
+                    "hold": [null, null]
+                }],
+                "controls": {"corners": [], "limits": [], "transitions": []},
+                "native_options": {},
+                "source_settings": {}
+            }
+        }))
+        .unwrap(),
+    );
+    let (mut ir, scope_def) = base_ir(
+        if extra_eval.is_some() {
+            vec![other, extrude, fillet]
+        } else {
+            vec![extrude, fillet]
+        },
+        Some((&extrude_id, topology)),
+    );
+    if let Some((eval_feat, extra_topo)) = extra_eval {
+        ir.design.evaluations.push(Evaluation {
+            id: EvaluationId::mint("f3d:design:evaluation#other").unwrap(),
+            scope: scope_def.clone(),
+            configuration: None,
+            of: Evaluated::State(Position::After(Member::Feature(eval_feat.clone()))),
+            status: EvaluationStatus::Current,
+            content: Some(StateContent {
+                base: StateBase::Empty {},
+                delta: StateDelta {
+                    records: extra_topo,
+                    ..StateDelta::default()
+                },
+            }),
+            native_ref: None,
+        });
+    }
+    let mut grp = group(0, 200, seed_records, DesignOperandRole::BODIES_B);
+    grp.selected = Some(selected);
+    let mut records = Records::default();
+    records.design_edge_operands.extend(operand);
+    records.design_parameter_scopes.push(fillet_scope);
+    records.design_construction_operand_groups.push(grp);
+
+    let mut marks = Vec::new();
+    let mut losses = Vec::new();
+    resolve(
+        &mut ir,
+        &records,
+        &scope_def,
+        &Inputs {
+            scope_histories: &HashMap::new(),
+            body_tails: &[],
+            bound_move_faces: &BTreeSet::new(),
+        },
+        &mut marks,
+        &mut losses,
+    )
+    .unwrap();
+    for feat in &mut ir.design.features {
+        feat.native_ref = None;
+    }
+    cadmpeg_ir::examples::add_document_root(&mut ir);
+    let written = json::to_string(&ir).unwrap();
+    let round_tripped: CadIr = cadmpeg_core::serde_erase::from_json_str(&written).unwrap();
+    let report = validate_neutral(&round_tripped).unwrap();
+    let errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.severity == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "expected clean IR, got: {errors:#?}");
+    round_tripped
+}
+
 #[test]
 fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_round_trip() {
     use crate::records::topology::construction::{
@@ -27,154 +181,8 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
         topo
     };
 
-    let make_fillet_ir = |seed_records: &[u32],
-                          chain: Option<bool>,
-                          selected: DesignGroupSelection,
-                          topology: Topology,
-                          extra_eval: Option<(&FeatureId, Topology)>| {
-        let extrude_id = FeatureId::mint("f3d:model:feature#extrude-1").unwrap();
-        let extrude = feature(
-            extrude_id.as_str(),
-            None,
-            FeatureOperation::unresolved(OperationFamily::Extrude),
-        );
-        let other_id = FeatureId::mint("f3d:model:feature#extrude-2").unwrap();
-        let other = feature(
-            other_id.as_str(),
-            None,
-            FeatureOperation::unresolved(OperationFamily::Extrude),
-        );
-        let mut fillet_scope = scope_at(DesignFeatureKind::Fillet, SCOPE);
-        fillet_scope
-            .try_edit(|draft| {
-                draft.previous_history_state_id = Some(1);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        let picks_json: Vec<_> = seed_records
-            .iter()
-            .map(|rec| {
-                cadmpeg_core::json!({
-                    "target": {"kind": "native", "value": {}},
-                    "native": {"codec": "f3d", "value": {"kind": "integers", "value": [rec]}}
-                })
-            })
-            .collect();
-        let edges_selection = if chain == Some(true)
-            && !selected.slots.is_empty()
-            && selected.slots.len() > selected.member_slots.len()
-        {
-            let together: Vec<_> = selected
-                .slots
-                .iter()
-                .enumerate()
-                .map(|(i, _)| {
-                    cadmpeg_core::json!({
-                        "target": {"kind": "native", "value": {}},
-                        "witness": {"point": {"x": f64::from(u32::try_from(i).unwrap()), "y": 0.0, "z": 0.0}, "curves": []}
-                    })
-                })
-                .collect();
-            cadmpeg_core::json!({
-                "at": {"kind": "input"},
-                "picks": {
-                    "kind": "rule",
-                    "value": {
-                        "terms": [{
-                            "rule": {"kind": "explicit"},
-                            "seeds": picks_json,
-                            "propagation": {"kind": "connected", "value": {"continuity": {"kind": "g1"}}}
-                        }],
-                        "excluded": [],
-                        "resolved": together
-                    }
-                }
-            })
-        } else {
-            cadmpeg_core::json!({
-                "at": {"kind": "input"},
-                "picks": {"kind": "named", "value": picks_json}
-            })
-        };
-        let fillet = feature(
-            "f3d:model:feature#fillet-1",
-            Some(&fillet_scope.id),
-            json::from_value(cadmpeg_core::json!({
-                "kind": "fillet",
-                "value": {
-                    "sets": [{
-                        "kind": "edges",
-                        "edges": edges_selection,
-                        "section": {},
-                        "hold": [null, null]
-                    }],
-                    "controls": {"corners": [], "limits": [], "transitions": []},
-                    "native_options": {},
-                    "source_settings": {}
-                }
-            }))
-            .unwrap(),
-        );
-        let (mut ir, scope_def) = base_ir(
-            if extra_eval.is_some() {
-                vec![other, extrude, fillet]
-            } else {
-                vec![extrude, fillet]
-            },
-            Some((&extrude_id, topology)),
-        );
-        if let Some((eval_feat, extra_topo)) = extra_eval {
-            ir.design.evaluations.push(Evaluation {
-                id: EvaluationId::mint("f3d:design:evaluation#other").unwrap(),
-                scope: scope_def.clone(),
-                configuration: None,
-                of: Evaluated::State(Position::After(Member::Feature(eval_feat.clone()))),
-                status: EvaluationStatus::Current,
-                content: Some(StateContent {
-                    base: StateBase::Empty {},
-                    delta: StateDelta {
-                        records: extra_topo,
-                        ..StateDelta::default()
-                    },
-                }),
-                native_ref: None,
-            });
-        }
-        let mut grp = group(0, 200, seed_records, DesignOperandRole::BODIES_B);
-        grp.selected = Some(selected);
-        let mut records = Records::default();
-        records.design_parameter_scopes.push(fillet_scope);
-        records.design_construction_operand_groups.push(grp);
-
-        let mut marks = Vec::new();
-        let mut losses = Vec::new();
-        resolve(
-            &mut ir,
-            &records,
-            &scope_def,
-            &Inputs {
-                scope_histories: &HashMap::new(),
-                body_tails: &[],
-                bound_move_faces: &BTreeSet::new(),
-            },
-            &mut marks,
-            &mut losses,
-        )
-        .unwrap();
-        for feat in &mut ir.design.features {
-            feat.native_ref = None;
-        }
-        cadmpeg_ir::examples::add_document_root(&mut ir);
-        let written = json::to_string(&ir).unwrap();
-        let round_tripped: CadIr = cadmpeg_core::serde_erase::from_json_str(&written).unwrap();
-        let report = validate_neutral(&round_tripped).unwrap();
-        let errors: Vec<_> = report
-            .findings
-            .iter()
-            .filter(|finding| finding.severity == Severity::Error)
-            .collect();
-        assert!(errors.is_empty(), "expected clean IR, got: {errors:#?}");
-        round_tripped
+    let make_fillet_ir = |seed_records: &[u32], chain, selected, topology, extra_eval| {
+        make_fillet_candidate_ir(seed_records, chain, selected, topology, extra_eval, None)
     };
 
     // 1. Alias case: two operands selecting edge 20 -> single unique edge with PickResolution::Alias on member 1.
@@ -371,4 +379,388 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
         .as_slice()
         .iter()
         .all(|pick| pick.resolved.is_none()));
+}
+
+#[test]
+fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
+    use crate::records::topology::edge_identity::DesignEdgeOperand;
+    use crate::records::topology::edge_recipe::{
+        DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
+    };
+
+    let make_edge = |record: u32| -> DesignEdgeOperand {
+        let mut operand: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
+            "id": format!("{STREAM}:design-edge-operand#{}", record * 10),
+            "scope_record_index": SCOPE,
+            "scope_reference_ordinal": 0,
+            "record_index": record,
+            "byte_offset": 0,
+            "class_tag": "272",
+            "paired_byte_offset": 16,
+            "paired_class_tag": "259",
+            "recipe_record_index": record + 3,
+            "recipe_record_byte_offset": 32,
+            "recipe_id": "f3d:test:recipe",
+            "recipe_prefix_offset": 43,
+            "recipe_prefix_bytes": "",
+            "recipe_references": [],
+            "recipe_program_offset": 0,
+            "recipe_program": [],
+            "changed_boundary_edge_slots": [],
+            "deleted_boundary_edge_slots": [],
+            "next_record_index": record + 4,
+            "next_byte_offset": 160,
+            "transition_deleted_edge_slots": [42],
+            "recipe_reference_contexts": [
+                {
+                    "reference_ordinal": 0,
+                    "result_faces": [],
+                    "result_shared_edge_slots": [],
+                    "preceding_faces": ["f3d:brep:entity#10"],
+                    "shared_edge_slots": [],
+                    "changed_shared_edge_slots": [],
+                    "changed_reference_edge_slots": [42, 99]
+                },
+                {
+                    "reference_ordinal": 1,
+                    "result_faces": [],
+                    "result_shared_edge_slots": [],
+                    "preceding_faces": ["f3d:brep:entity#11"],
+                    "shared_edge_slots": [],
+                    "changed_shared_edge_slots": [],
+                    "changed_reference_edge_slots": [42, 100]
+                }
+            ]
+        }))
+        .unwrap();
+        operand.recipe_structure = Some(DesignEdgeRecipeStructure {
+            root: 2,
+            sides: vec![
+                DesignTopologyRecipeSide {
+                    header_value: 1,
+                    scalars: vec![0, 2],
+                    payload_prefix: vec![0],
+                    entries: Vec::new(),
+                },
+                DesignTopologyRecipeSide {
+                    header_value: 1,
+                    scalars: vec![0, 2],
+                    payload_prefix: vec![0],
+                    entries: Vec::new(),
+                },
+            ],
+        });
+        operand
+    };
+
+    let mut records = Records::default();
+    records.design_edge_operands.push(make_edge(501));
+    records.design_edge_operands.push(make_edge(502));
+    let mut conflict = group(0, 500, &[502], DesignOperandRole::ROLE_0X5);
+    conflict.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 1,
+        slots: Vec::new(),
+        member_slots: vec![None],
+        inferred: false,
+        member_evidence: vec![Some(
+            crate::records::topology::construction::DesignMemberEvidence::Unresolved(
+                crate::records::topology::construction::DesignUnresolvedMember {
+                    reason: crate::records::topology::construction::DesignUnresolvedMemberReason::ConflictingIdentities,
+                    candidate_slots: vec![42, 43],
+                },
+            ),
+        )],
+    });
+    records.design_construction_operand_groups.push(conflict);
+    let slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
+    let resolved = slots.resolve((STREAM, SCOPE, 501), super::super::ExpectedKind::Edge);
+    assert!(matches!(
+        resolved,
+        Some((super::super::EntityKind::Edge, ref s, false)) if s == &[42]
+    ));
+    assert!(slots
+        .resolve((STREAM, SCOPE, 502), super::super::ExpectedKind::Edge)
+        .is_none());
+}
+
+#[test]
+fn operand_slots_marks_side_neighbor_inferred_and_charges_once() {
+    use crate::records::topology::edge_identity::DesignEdgeOperand;
+    use crate::records::topology::edge_recipe::{
+        DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
+    };
+
+    let make_edge = |record: u32| -> DesignEdgeOperand {
+        let mut operand: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
+            "id": format!("{STREAM}:design-edge-operand#{}", record * 10),
+            "scope_record_index": SCOPE,
+            "scope_reference_ordinal": 0,
+            "record_index": record,
+            "byte_offset": 0,
+            "class_tag": "272",
+            "paired_byte_offset": 16,
+            "paired_class_tag": "259",
+            "recipe_record_index": record + 3,
+            "recipe_record_byte_offset": 32,
+            "recipe_id": "f3d:test:recipe",
+            "recipe_prefix_offset": 43,
+            "recipe_prefix_bytes": "",
+            "recipe_references": [],
+            "recipe_program_offset": 0,
+            "recipe_program": [],
+            "changed_boundary_edge_slots": [],
+            "deleted_boundary_edge_slots": [],
+            "next_record_index": record + 4,
+            "next_byte_offset": 160,
+            "transition_deleted_edge_slots": [42],
+            "recipe_reference_contexts": [
+                {
+                    "reference_ordinal": 0,
+                    "result_faces": [],
+                    "result_shared_edge_slots": [],
+                    "preceding_faces": ["f3d:brep:entity#10"],
+                    "shared_edge_slots": [],
+                    "changed_shared_edge_slots": [],
+                    "changed_reference_edge_slots": [42, 99]
+                },
+                {
+                    "reference_ordinal": 1,
+                    "result_faces": [],
+                    "result_shared_edge_slots": [],
+                    "preceding_faces": ["f3d:brep:entity#11"],
+                    "shared_edge_slots": [],
+                    "changed_shared_edge_slots": [],
+                    "changed_reference_edge_slots": [42, 100]
+                }
+            ]
+        }))
+        .unwrap();
+        operand.recipe_structure = Some(DesignEdgeRecipeStructure {
+            root: 2,
+            sides: vec![
+                DesignTopologyRecipeSide {
+                    header_value: 1,
+                    scalars: vec![0, 2],
+                    payload_prefix: vec![0],
+                    entries: Vec::new(),
+                },
+                DesignTopologyRecipeSide {
+                    header_value: 1,
+                    scalars: vec![0, 2],
+                    payload_prefix: vec![0],
+                    entries: Vec::new(),
+                },
+            ],
+        });
+        operand
+    };
+
+    let mut operand = make_edge(501);
+    operand.transition_deleted_edge_slots = vec![10, 11, 20];
+    operand.recipe_reference_contexts = [&[10, 11, 20][..], &[10, 11][..], &[20][..]]
+        .iter()
+        .enumerate()
+        .map(|(ordinal, edges)| {
+            json::from_value(cadmpeg_core::json!({
+                "reference_ordinal": ordinal,
+                "result_faces": [], "result_shared_edge_slots": [],
+                "preceding_faces": [format!("f3d:brep:entity#{}", 100 + ordinal)],
+                "shared_edge_slots": edges, "changed_shared_edge_slots": edges,
+                "changed_reference_edge_slots": edges
+            }))
+            .unwrap()
+        })
+        .collect();
+    let mut structure = cadmpeg_core::json!({
+        "root": 2,
+        "sides": [
+            {"field_count": 3, "header_value": 1, "scalars": [2, 0], "payload_prefix": [0], "payload_entry_count": 0, "entries": []},
+            {"field_count": 3, "header_value": 1, "scalars": [0, 3], "payload_prefix": [0], "payload_entry_count": 0, "entries": []}
+        ]
+    });
+    structure["sides"][0]["payload_entry_count"] = cadmpeg_core::json!(1);
+    structure["sides"][0]["entries"] = cadmpeg_core::json!([{
+        "selector": 1, "boundary_edge_count": 4,
+        "topology_triplets": [
+            {"outer": 1, "middle": 0, "vertex_ordinal": 0},
+            {"outer": 1, "middle": 0, "vertex_ordinal": 0}
+        ]
+    }]);
+    operand.recipe_structure = Some(json::from_value(structure).unwrap());
+    operand.changed_boundary_edge_contexts = json::from_value(cadmpeg_core::json!([
+        {"edge_slot": 10, "incident_loops": [{
+            "face_slot": 100, "loop_slot": 200, "coedge_slot": 300,
+            "coedge_ordinal": 0, "boundary_edge_count": 4,
+            "next_edge_slot": 20, "previous_edge_slot": 30
+        }]},
+        {"edge_slot": 11, "incident_loops": [{
+            "face_slot": 100, "loop_slot": 200, "coedge_slot": 301,
+            "coedge_ordinal": 2, "boundary_edge_count": 4,
+            "next_edge_slot": 40, "previous_edge_slot": 30
+        }]}
+    ]))
+    .unwrap();
+
+    let mut records = Records::default();
+    records.design_edge_operands.push(operand);
+    let mut losses = Vec::new();
+    for _ in 0..2 {
+        let slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut losses);
+        assert!(
+            matches!(slots.resolve((STREAM, SCOPE, 501), super::super::ExpectedKind::Edge),
+            Some((super::super::EntityKind::Edge, s, true)) if s == [10])
+        );
+    }
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0], crate::loss::F3dLossCode::HistoricalEdgeSelectionSideNeighborAssumed.note(
+        format!("Operand {} selects the primary-side edge adjacent to the sole secondary-side shared edge on their common support face.", records.design_edge_operands[0].id)));
+}
+
+fn changed_reference_pick(
+    changed: &[i64],
+    deleted: &[i64],
+    resolved: Option<i64>,
+) -> cadmpeg_ir::design::selection::Picked {
+    changed_reference_pick_by_reference(&[changed, changed], deleted, resolved)
+}
+
+fn changed_reference_pick_by_reference(
+    changed: &[&[i64]],
+    deleted: &[i64],
+    resolved: Option<i64>,
+) -> cadmpeg_ir::design::selection::Picked {
+    let scalars = (2..=i64::try_from(changed.len()).unwrap()).collect::<Vec<_>>();
+    let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
+        "id": format!("{STREAM}:edge-operand#201"),
+        "scope_record_index": SCOPE, "scope_reference_ordinal": 0,
+        "record_index": 201, "byte_offset": 0, "class_tag": "297",
+        "paired_byte_offset": 16, "paired_class_tag": "259",
+        "recipe_record_index": 204, "recipe_record_byte_offset": 32,
+        "recipe_id": format!("{STREAM}:recipe#204"),
+        "recipe_prefix_offset": 43, "recipe_prefix_bytes": "",
+        "recipe_references": [], "recipe_program_offset": 0, "recipe_program": [],
+        "recipe_structure": {"root": 2, "sides": [
+            {"field_count": changed.len(), "header_value": 1, "scalars": scalars, "payload_prefix": [], "payload_entry_count": 0, "entries": []},
+            {"field_count": 1, "header_value": 0, "scalars": [], "payload_prefix": [], "payload_entry_count": 0, "entries": []}
+        ]},
+        "recipe_reference_contexts": changed.iter().enumerate().map(|(ordinal, slots)| cadmpeg_core::json!({
+            "reference_ordinal": ordinal, "result_faces": [], "preceding_faces": [],
+            "result_shared_edge_slots": [], "shared_edge_slots": [],
+            "changed_shared_edge_slots": [], "changed_reference_edge_slots": slots
+        })).collect::<Vec<_>>(),
+        "transition_deleted_edge_slots": deleted,
+        "next_record_index": 205, "next_byte_offset": 160
+    }))
+    .unwrap();
+    operand.resolved_edge_slot = resolved;
+    let mut topology = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    for (index, slot) in [20, 21].iter().enumerate() {
+        let old = topology.edges[index].id.clone();
+        let new = EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
+        topology.edges[index].id = new.clone();
+        for coedge in &mut topology.coedges {
+            if coedge.edge == old {
+                coedge.edge = new.clone();
+            }
+        }
+    }
+    let ir = make_fillet_candidate_ir(
+        &[201],
+        None,
+        DesignGroupSelection {
+            entity: DesignGroupEntity::Edge,
+            state_id: 1,
+            member_slots: vec![resolved],
+            slots: resolved.into_iter().collect(),
+            inferred: false,
+            member_evidence: vec![resolved.is_none().then_some(
+                crate::records::topology::construction::DesignMemberEvidence::Unresolved(
+                    crate::records::topology::construction::DesignUnresolvedMember {
+                        reason: crate::records::topology::construction::DesignUnresolvedMemberReason::NotFound,
+                        candidate_slots: Vec::new(),
+                    }
+                )
+            )],
+        },
+        topology,
+        None,
+        Some(operand),
+    );
+    let FeatureOperation::Fillet(fillet) = &ir.design.features[1].definition.operation else {
+        panic!("fillet")
+    };
+    let FilletSet::Edges { edges, .. } = &fillet.sets[0] else {
+        panic!("edges")
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("named")
+    };
+    picks.as_slice()[0].clone()
+}
+
+#[test]
+fn changed_reference_pick_reports_two_input_edges() {
+    use cadmpeg_ir::design::selection::{PickResolution, UnresolvedPick, UnresolvedPickReason};
+    let pick = changed_reference_pick(&[21, 99, 20, 21, 22], &[20, 21, 99], None);
+    assert!(pick.resolved.is_none());
+    assert_eq!(
+        pick.resolution,
+        Some(PickResolution::Unresolved(UnresolvedPick {
+            reason: UnresolvedPickReason::MultipleCandidates,
+            candidates: Some(
+                [20, 21]
+                    .map(|slot| EntityRef::Edge(
+                        EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap()
+                    ))
+                    .to_vec()
+            ),
+        }))
+    );
+}
+
+#[test]
+fn changed_reference_pick_reports_edges_shared_by_any_two_of_three_references() {
+    use cadmpeg_ir::design::selection::{PickResolution, UnresolvedPick, UnresolvedPickReason};
+    let pick = changed_reference_pick_by_reference(&[&[20, 21], &[20], &[21]], &[20, 21], None);
+    assert!(pick.resolved.is_none());
+    assert_eq!(
+        pick.resolution,
+        Some(PickResolution::Unresolved(UnresolvedPick {
+            reason: UnresolvedPickReason::MultipleCandidates,
+            candidates: Some(
+                [20, 21]
+                    .map(|slot| EntityRef::Edge(
+                        EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap()
+                    ))
+                    .to_vec()
+            ),
+        }))
+    );
+}
+
+#[test]
+fn changed_reference_pick_without_candidates_stays_not_found() {
+    use cadmpeg_ir::design::selection::{PickResolution, UnresolvedPick, UnresolvedPickReason};
+    let pick = changed_reference_pick(&[], &[20, 21], None);
+    assert!(pick.resolved.is_none());
+    assert_eq!(
+        pick.resolution,
+        Some(PickResolution::Unresolved(UnresolvedPick {
+            reason: UnresolvedPickReason::NotFound,
+            candidates: None,
+        }))
+    );
+}
+
+#[test]
+fn changed_reference_pick_keeps_resolved_edge() {
+    let pick = changed_reference_pick(&[20, 21], &[20, 21], Some(20));
+    assert_eq!(
+        pick.resolved,
+        Some(vec![EntityRef::Edge(
+            EdgeId::mint("f3d:brep:entity#20").unwrap()
+        )])
+    );
+    assert!(pick.resolution.is_none());
 }

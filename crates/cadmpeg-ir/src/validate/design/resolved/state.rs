@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
 
-use super::{records, Arena, Located, Records};
+use super::{records, Arena, Located};
 use crate::design::evaluation::StateDelta;
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
@@ -22,6 +22,9 @@ use crate::report::check::Finding;
 use crate::transform::Transform;
 
 mod compared;
+#[cfg(test)]
+pub(super) mod graph;
+#[cfg(not(test))]
 mod graph;
 
 pub(super) use graph::RefGraph;
@@ -118,13 +121,14 @@ impl<'a> State<'a> {
         Self::empty(self.graph)
     }
 
-    /// The state of `records`, their name entries `names`, and `poses`.
-    /// With `checks`, the state keeps what the checks of resolved states
-    /// read: each record's outside reference ([`State::open`]).
-    pub(super) fn bottom(
+    /// The state of `slots` (dense `RefGraph` slots), their name entries
+    /// `names`, and `poses`. With `checks`, the state keeps what the checks of
+    /// resolved states read: each record's outside reference
+    /// ([`State::open`]).
+    pub(super) fn bottom_slots(
         checks: bool,
         graph: &'a RefGraph<'a>,
-        records: &Records<'a>,
+        slots: &[u32],
         names: BTreeMap<&'a EntityRef, &'a NameEntry>,
         poses: BTreeMap<&'a OccurrencePath, &'a Transform>,
     ) -> Self {
@@ -132,16 +136,15 @@ impl<'a> State<'a> {
             poses,
             ..Self::empty(graph)
         };
-        for located in records.values() {
+        for &slot in slots {
+            let located = graph.located(slot);
             state.vertices += usize::from(located.arena == Arena::Vertex);
-            state.put(graph.own(located.slot), Some(located.slot));
+            state.put(graph.own(slot), Some(slot));
         }
         if checks {
-            for located in records.values() {
-                if let Some(target) = state.outside(located.slot) {
-                    state
-                        .open
-                        .insert(graph.name(graph.own(located.slot)), target);
+            for &slot in slots {
+                if let Some(target) = state.outside(slot) {
+                    state.open.insert(graph.name(graph.own(slot)), target);
                 }
             }
         }

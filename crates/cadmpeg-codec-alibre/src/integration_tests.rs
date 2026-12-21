@@ -22,6 +22,7 @@ use crate::AlibreCodec;
 
 mod dimension_annotations;
 mod history;
+mod kernel_dialect;
 mod robustness;
 mod selections;
 mod step_twins;
@@ -264,7 +265,7 @@ fn every_specimen_decodes_to_a_checked_solid() {
         assert!(errors.is_empty(), "{name}: {errors:?}");
         assert_eq!(result.ir().geometry.bodies.len(), 1, "{name}");
         let kinds = loss_kinds(&result);
-        assert!(kinds.contains(&AlibreLossCode::SourceDialectUnverified.kind()));
+        assert!(!kinds.contains(&AlibreLossCode::SourceDialectUnverified.kind()));
         assert!(kinds.contains(&AlibreLossCode::SourceStreamsUndecoded.kind()));
         // Every specimen is at save format 33.0, which stores the extended
         // entity base with the constants -1 and 0 (`alibre.md` §2.4): the
@@ -436,6 +437,8 @@ fn a_loft_keeps_its_spline_faces_as_cached_ruled_surfaces() {
     let result = decode(LOFT);
     assert_eq!(result.ir().geometry.faces.len(), 6);
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 4);
+    assert!(!loss_kinds(&result)
+        .contains(&AlibreLossCode::GeometryProceduralSurfaceFieldsUnprojected.kind()));
     assert!(!loss_kinds(&result).contains(&AlibreLossCode::GeometryProceduralSurfaceUntyped.kind()));
     assert!(!result.ir().geometry.pcurves.is_empty());
     assert_eq!(
@@ -545,7 +548,7 @@ fn distance_to_segment(
         .hypot(offset[2] - fraction * step[2])
 }
 
-/// The variable fillet face of the revolved part has no typed carrier, but its
+/// The variable fillet face of the revolved part is its one spline face, and its
 /// four coedges keep their pcurves. Mapped through the fillet face of the STEP
 /// twin, each pcurve lies on its edge.
 #[test]
@@ -562,6 +565,8 @@ fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
     let result = decode(include_bytes!(
         "../../../corpus/alibre/varfillet_revolve.AD_PRT"
     ));
+    assert!(loss_kinds(&result)
+        .contains(&AlibreLossCode::GeometryProceduralSurfaceFieldsUnprojected.kind()));
     assert!(!loss_kinds(&result).contains(&AlibreLossCode::GeometryPcurveUndecoded.kind()));
     let twin = cadmpeg_codec_step::StepCodec::default()
         .decode(
@@ -601,7 +606,7 @@ fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
             .unwrap();
         if !matches!(
             surface.geometry.solved(),
-            Some(SolvedSurfaceGeometry::Unknown { .. })
+            Some(SolvedSurfaceGeometry::Nurbs(_))
         ) {
             continue;
         }

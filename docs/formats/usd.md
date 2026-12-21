@@ -1019,7 +1019,7 @@ This codec reads the region inside the trim loops by the odd winding rule as the
 
 ### 15.1 Material binding
 
-A prim binds a material with the relationship `material:binding`, which targets a `Material` prim. A binding on a prim applies to the prim and its descendants, unless a descendant has its own binding. A binding of a GeomSubset of the `materialBind` family applies to the subset's faces. A binding with the purpose suffix (`material:binding:full`, `material:binding:preview`) applies to that purpose only.
+A prim binds a material with the relationship `material:binding`, which targets a `Material` prim. A binding on a prim applies to the prim and its descendants, unless a descendant has its own binding. A binding of a GeomSubset of the `materialBind` family applies to the subset's faces. On a `Mesh` prim exported from a tessellation whose triangle group names a B-rep face and has no binding of its own, the triangles of that group join the `materialBind` subset of the material bound to that face; no `GeomSubset` property states the face identity. A binding with the purpose suffix (`material:binding:full`, `material:binding:preview`) applies to that purpose only.
 
 The binding relationship's `bindMaterialAs` metadata is `weakerThanDescendants` (the default) or `strongerThanDescendants`.
 
@@ -1173,6 +1173,8 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 | `boundingCube` | the bounding box |
 | `boundingSphere` | the bounding sphere |
 | `meshSimplification` | a mesh with fewer faces |
+
+A `Capsule`, `Sphere`, or `Cube` prim with `PhysicsCollisionAPI` and `uniform token purpose = "guide"` is a primitive collider: contact geometry with nothing to render. The prim has no children and no external arcs, and it states only its shape, its transform, its collision schemas, and its physics material binding; another such prim is geometry. A primitive collider is not a fallback of a `BrepArray` in its group. Its shape is in the coordinates of the definition of its parent prim: a capsule is the segment of length `height` along `axis` through the prim origin, swept by `radius`; a sphere has `radius`; a cube has edge length `size` along each axis. The prim transform is a rotation, a translation, and a scale. The scale of a capsule or a sphere is uniform; a cube can have a different scale on each axis. A prim whose transform does not meet these rules is read as geometry. The writer writes each primitive collider of an occurrence or a definition as a child prim of the occurrence's or the definition's prim, with a `matrix4d xformOp:transform` and, for a box, `double size = 1` and a `double3 xformOp:scale` of its edge lengths. `physics:collisionEnabled` and the physics material binding are as on other colliders. A primitive collider of a body, or of an occurrence of a shared definition, has no prim to hold it and is reported.
 
 ### 16.4 Joints
 

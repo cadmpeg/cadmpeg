@@ -426,19 +426,18 @@ fn strips(
     // Across a periodic parameter, a falling ring with nothing below it
     // bounds the strip that runs up through the seam to the next rising
     // ring: it moves up one period.
-    if let Some(cross) = frame.periods[1 - axis] {
+    if let Some(cross) = frame.periods[1 - axis].filter(|_| entries.iter().any(|entry| entry.1)) {
         let mut moved = 0;
-        while moved < entries.len()
-            && entries.first().is_some_and(|entry| !entry.1)
-            && entries.iter().any(|entry| entry.1)
-        {
-            let mut entry = entries.remove(0);
+        while moved < entries.len() && entries.first().is_some_and(|entry| !entry.1) {
+            let entry = &mut entries[0];
             entry.0 += cross;
             for node in &mut entry.2 {
                 node.uv[1] += cross;
             }
-            entries.push(entry);
-            entries.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // Insert after ties, as in a stable sort after appending the moved ring.
+            let mean = entry.0;
+            let end = 1 + entries[1..].partition_point(|other| !other.0.total_cmp(&mean).is_gt());
+            entries[..end].rotate_left(1);
             moved += 1;
         }
     }

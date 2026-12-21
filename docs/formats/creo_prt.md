@@ -2334,7 +2334,9 @@ when the stateful production cannot consume its ten slots. A leading `e4`
 therefore admits a literal positive unit. A four-unit stateful domain prefix
 also admits the literal production; this includes four initial `0f` bytes.
 When the stateful envelope conflicts with an available local frame, a literal
-envelope that agrees with that frame supplies the coordinates. For an
+envelope that agrees with that frame supplies the coordinates. A bare `04`
+literal in either production is `3f ef ff ff ff ff ff ff`, the largest double
+below one. For an
 axis-aligned frame, both corner coordinates on its normal axis equal the
 frame origin coordinate. For an inclined frame, the four mapped UV corners
 have the stored XYZ bounding-box extrema. An envelope without a complete
@@ -2751,6 +2753,24 @@ monotonically through less than half a turn, and the first and last samples
 match the solved edge endpoints in one order. A rational quadratic represents
 the selected arc; its cylindrical pcurves are polar projections.
 
+Any other pair of placed cylinders with nonparallel axes can meet on a sampled
+carrier selected from a complete two-chart path. The axes must satisfy
+`1 - (axis1 . axis2)^2 > 1e-12`. Both charts must map every sample to the same
+point, and the samples must have strictly monotone angles about the
+smaller-radius cylinder's axis with positive step greater than `1e-10` in one
+consistent direction. Evaluating the cylinder equation of the other cylinder
+at each angle gives two axial roots; exactly one root branch must match every
+sample within `4e-9` scaled by the largest model coordinate, and the sample
+order must match the solved edge endpoints in one order. The carrier is a
+clamped cubic B-spline interpolating that root branch at 129, 257, or 513
+uniform angle stations, with endpoint tangents scaled by the angle span. The
+first station count is accepted when every stored sample agrees with the
+spline within the scaled model tolerance and every interval midpoint lies on
+both cylinders within `1e-10` scaled by the midpoint coordinates. Both
+cylindrical polar pcurves must project successfully; a pole on the negative
+radial seam is kept when the arc's poles stay on one sign side. A refused pair
+or sample path leaves the edge carrier unresolved.
+
 The two cylinder parameter envelopes also select an elliptic arc when each
 angular interval spans less than half a turn, both solved edge endpoints lie
 on both bounded cylinders, and exactly one arc shorter than half a turn stays
@@ -3100,7 +3120,10 @@ Each chart sample at one index describes the same spatial point. All sample
 indices belong to the stored curve.
 
 The pcurve and cylinder-rotation scalar streams define `11` as positive pi
-and `13` as positive two pi. The three-byte form `00 K B`, with
+and `13` as positive two pi. The pcurve and two-chart scalar streams also read
+the nine-byte section full-width scalar `ed <tail8>` as a big-endian binary64
+value; the opener is not part of the IEEE word and a non-finite value is
+refused. The three-byte form `00 K B`, with
 `K` in `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754 byte
 of the corresponding constant with `B`. Those constants are positive one
 half, positive one, negative one, positive pi, positive pi/2, and positive
@@ -3125,7 +3148,8 @@ ends before that trailer and the trailer supplies no scalar slot.
 The other explicit coordinates use the signed first-coordinate lane, except
 that in the legacy two-chart production a second-coordinate
 `4f <tail6>`, `50 <tail6>`, or `57 <tail6>` reconstructs `3f c1 <tail6>`,
-`3f c2 <tail6>`, or `3f ca <tail6>`. In a legacy two-chart production,
+`3f c2 <tail6>`, or `3f ca <tail6>`. Seven-byte DICT prefixes `4b..df` except
+`a4` use the DICT table of §2.3 in these scalar streams; a legacy two-chart production's
 `53 <tail6>` in the first chart's first coordinate reconstructs
 `3f c5 <tail6>`. In these bodies and in the legacy and
 angular two-chart productions, `41 <tail7>` gives `bf <tail7>`, and
@@ -3208,7 +3232,12 @@ orbit.
 Every available face chart is evaluated at every sample. When both face
 surfaces are available, corresponding model-space points must agree. In the legacy production, a missing face surface leaves a complete path
 in the available face chart; that path supplies one-sided, non-authoritative
-endpoint evidence. Two agreeing
+endpoint evidence. An angular-selected frame whose legacy production decodes
+identical scalar slots retains that one-sided endpoint evidence when angular
+chart admission fails; its model constraints remain withheld. An
+angular-selected frame whose other stored face reference is zero likewise
+retains the complete path in its one available face chart as one-sided,
+non-authoritative endpoint evidence, with its model constraints withheld. Two agreeing
 complete paths supply authoritative endpoint evidence. A nonperiodic spline
 sample marginally outside its stored parameter interval is evaluated with the
 polynomial of the adjacent boundary knot span. It is not clamped or rejected.
@@ -4101,6 +4130,12 @@ dimension produces a diameter constraint whose parameter is twice its stored
 radius. An incomplete selector, incomplete dimension or relation table, or
 ambiguous arc identity remains a native relation.
 
+The `radius` field of an arc is a radius key. When the `var_arr` radius with
+that key, or a type-14 relation on it, states a different radius than the
+selected dimension stores, the radial constraint keeps the selected dimension
+parameter and reports `section.dimension-binding-contradiction`. The field that
+names the dimension of a type-five or type-six relation is open (SP-11).
+
 A type-14 relation with `a=[radius_id,0,0,0]`, `b=[0,0,0,0]`,
 `c=[15,0,0,0]`, and sign `1` binds the selected dimension value to the
 type-three `var_arr` radius with that key. An arc's `radius` field selects the
@@ -4159,6 +4194,20 @@ encodes one and `e5` and `e6` expand to two and three zero slots respectively.
 The first replay row follows `f1 f7 <entity-ref> e2`; later replay rows use
 `f3 f7 <entity-ref> e2` separators. The nested table returns to its enclosing
 dimension row at `f3 f7 <dimtab-entity-ref> e2`.
+A distance dimension with exactly one non-null `item_id` reference and sense
+`4` names the saved-section entity whose `entity_id` equals `item_id`.
+The complete `order_table` joins this internal identifier to the `segtab`
+external identifier through `int_id` and `ext_id`. Both identifiers and the
+saved entity must be unique. The dimension value selects the endpoint length
+or absolute section-axis difference. The saved endpoints and solved segment
+endpoints must agree with that value. The reference applies only to a
+millimeter dimension with a resolved value, and only when the operand reading
+has no binding or a contradicted one; an accepted operand equation retains its
+existing binding. A dimension of another unit, an unresolved value, a missing
+or ambiguous join, or a disagreement leaves the relation as the operand reading
+states it: an unbound relation stays native with its parameter, and a
+contradicted one stays native without the parameter with
+`section.dimension-binding-contradiction`.
 `value` and `aux_value` are independently bounded scalar bodies. The encoding
 and decoded numeric value of either field do not constrain the other field.
 Every row is a neutral parameter. An undecoded value leaves its expression and
@@ -6184,7 +6233,7 @@ defines the section origin and axes. Coincident centers, nonparallel or
 oppositely directed cylinder axes, distance disagreement, or more than one
 rigid map leaves the frame unresolved.
 
-`order_table` entries are `ext_id`, `int_id`, and orientation-flag tuples. `ext_id` references a section entity and `int_id` is the section's internal ordering index. The declared count includes one structural prototype followed by exactly `count - 1` stored rows. Named tables encode the prototype as named `ext_id`, `int_id`, and `bitmask` fields; positional tables encode the same three fields positionally. An incomplete table retains its complete row prefix but establishes no semantic joins. A semantic join requires exactly one row for the selected `ext_id` and exactly one row for the selected `int_id`; duplicate keys do not select a first row. A class-200 feature-generated-table entry stores the same `ext_id` as its source identifier and stores the generated surface identifier as its leading entity identifier. This explicit equality joins line, arc, and spline section entities to their generated carriers; table position and family order do not define the join.
+`order_table` entries are `ext_id`, `int_id`, and orientation-flag tuples. `ext_id` references a section entity and `int_id` is the section's internal ordering index. The declared count includes one structural prototype followed by exactly `count - 1` stored rows. Named tables encode the prototype as named `ext_id`, `int_id`, and `bitmask` fields; positional tables encode the same three fields positionally. One `ext_id` and `int_id` pair can occur on two stored rows that differ in `bitmask`; both rows count toward the declared count. A table that pairs one identifier with two partners, or states one row twice, is incomplete at that row. An incomplete table retains its complete row prefix but establishes no semantic joins. A semantic join requires that every row for the selected `ext_id` names one `int_id` and that every row for that `int_id` names the selected `ext_id`; conflicting keys do not select a first row. A class-200 feature-generated-table entry stores the same `ext_id` as its source identifier and stores the generated surface identifier as its leading entity identifier. This explicit equality joins line, arc, and spline section entities to their generated carriers; table position and family order do not define the join.
 
 A saved entity with a unique internal identifier takes the corresponding unique
 `order_table.ext_id` as its section-entity identity even when no `segtab` row
@@ -6259,7 +6308,8 @@ The positional `order_table` opener is `f8 <count> f7 <table_class> fb e2 f7
 <entry_class>`. The first tuple is the entry prototype and closes with `f1 f7
 <table_class> e2`; the following `count - 1` tuples are stored entries.
 Stored tuples are separated by `e2`. The final tuple may end directly at the
-following named field without an `e2` separator.
+following named field or `f2 f7` table separator without an `e2` separator; the
+separator is not part of the tuple.
 
 An extended order-table prototype stores the additional field
 `e0 01 rg_ref_id\0 f6` immediately after `bitmask`. Its positional prototype
@@ -6422,7 +6472,7 @@ the row may carry six-byte `82..8f` state tokens and standalone `0f`, `18`, or
 stored XYZ endpoints. In this lane, `18 e0` stores a standalone zero followed
 by a named-record opener and is not dictionary index `e0`.
 
-A saved entity identifier is an `order_table.int_id`; joining through that row's `ext_id` binds its evaluated geometry to the corresponding `segtab` entity. A join requires a complete order table and a row whose internal and external identifiers each occur exactly once. The internal identifier must occur on exactly one saved entity before this join applies. Saved rows sharing an internal identifier remain independent construction entities identified by their row offsets. A saved line with two complete section-space XY endpoints supplies that entity's line geometry when its `var_arr` endpoints are relation-backed. The saved-entity and solved-`segtab` sets are one-to-one by entity family. After explicit `order_table` joins, exactly one unmatched saved entity and one unmatched solved entity of the same family bind as the unique remaining pair; multiple unmatched pairs remain unresolved.
+A saved entity identifier is an `order_table.int_id`; joining through that row's `ext_id` binds its evaluated geometry to the corresponding `segtab` entity. A join requires a complete order table whose rows pair the internal and external identifiers one to one. The internal identifier must occur on exactly one saved entity before this join applies. Saved rows sharing an internal identifier remain independent construction entities identified by their row offsets. A saved line with two complete section-space XY endpoints supplies that entity's line geometry when its `var_arr` endpoints are relation-backed. The saved-entity and solved-`segtab` sets are one-to-one by entity family. After explicit `order_table` joins, exactly one unmatched saved entity and one unmatched solved entity of the same family bind as the unique remaining pair; multiple unmatched pairs remain unresolved.
 
 When both `segtab` and `order_table` declare an elided prototype, the saved
 record at the saved-result table origin is that prototype if a later saved row

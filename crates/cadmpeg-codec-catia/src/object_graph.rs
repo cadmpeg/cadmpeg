@@ -7,7 +7,6 @@ use cadmpeg_core::decode::View;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use crate::checked::extents_overlap;
 use crate::layout::outer_alias_row as alias_row;
 use crate::{catalog, entity_table, value_block};
 
@@ -737,40 +736,26 @@ pub(crate) fn surface_alias_tag_map(
     let paired_object_graph_roots = entity_table::paired_object_graph_roots(data);
     let mut object_graphs = parse_all_with_paired_roots(data, &paired_object_graph_roots);
     let mut value_blocks = value_block::parse(data);
-    value_blocks.retain(|block| {
-        !object_graphs
-            .iter()
-            .any(|graph| extent_contains(graph.pos, graph.total_len, block.pos, block.total_len()))
-    });
-    object_graphs.retain(|graph| {
-        !value_blocks
-            .iter()
-            .any(|block| extent_contains(block.pos, block.total_len(), graph.pos, graph.total_len))
-    });
+    let graphs = ExtentIndex::new(object_graphs.iter().map(|g| (g.pos, g.total_len)));
+    value_blocks.retain(|b| !graphs.contains(b.pos, b.total_len()));
+    let blocks = ExtentIndex::new(value_blocks.iter().map(|b| (b.pos, b.total_len())));
+    object_graphs.retain(|g| !blocks.contains(g.pos, g.total_len));
+    let graphs = ExtentIndex::new(object_graphs.iter().map(|g| (g.pos, g.total_len)));
     let catalogs = catalog::parse(data)
         .catalogs
         .into_iter()
-        .filter(|catalog| {
-            !object_graphs.iter().any(|graph| {
-                extent_contains(graph.pos, graph.total_len, catalog.pos, catalog.total_len)
-            }) && !value_blocks.iter().any(|block| {
-                extent_contains(block.pos, block.total_len(), catalog.pos, catalog.total_len)
-            })
-        })
+        .filter(|c| !graphs.contains(c.pos, c.total_len) && !blocks.contains(c.pos, c.total_len))
         .collect::<Vec<_>>();
-
+    let schemas = ExtentIndex::new(catalogs.iter().map(|c| (c.pos, c.total_len)));
     let mut rows = surface_aliases(data, segments);
     rows.retain(|row| {
-        let row_start = row.row_pos;
-        !object_graphs
-            .iter()
-            .any(|graph| extents_overlap(row_start, 24, graph.pos, graph.total_len))
-            && !value_blocks
-                .iter()
-                .any(|block| extents_overlap(row_start, 24, block.pos, block.total_len()))
-            && !catalogs
-                .iter()
-                .any(|catalog| extents_overlap(row_start, 24, catalog.pos, catalog.total_len))
+        !row.row_pos.checked_add(24).is_some_and(|end| {
+            [&graphs, &blocks, &schemas].iter().any(|index| {
+                index
+                    .end_before(end)
+                    .is_some_and(|owner_end| owner_end > row.row_pos)
+            })
+        })
     });
 
     let mut stored_by_group = HashMap::<(u32, u32), Option<u32>>::new();
@@ -808,6 +793,33 @@ pub(crate) fn surface_alias_tag_map(
     tags
 }
 
+// Prefix maxima keep longer, earlier owners visible across nested extents.
+struct ExtentIndex(Vec<(usize, usize)>);
+impl ExtentIndex {
+    fn new(extents: impl Iterator<Item = (usize, usize)>) -> Self {
+        let mut ends: Vec<_> = extents
+            .filter_map(|(start, len)| Some((start, start.checked_add(len)?)))
+            .collect();
+        ends.sort_unstable();
+        let mut max_end = 0;
+        for (_, end) in &mut ends {
+            max_end = max_end.max(*end);
+            *end = max_end;
+        }
+        Self(ends)
+    }
+    fn end_before(&self, limit: usize) -> Option<usize> {
+        let n = self.0.partition_point(|&(start, _)| start < limit);
+        self.0[..n].last().map(|&(_, end)| end)
+    }
+    fn contains(&self, start: usize, len: usize) -> bool {
+        self.end_before(start)
+            .zip(start.checked_add(len))
+            .is_some_and(|(owner, end)| owner >= end)
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn extent_contains(
     owner_start: usize,
     owner_len: usize,
@@ -889,6 +901,14 @@ pub(crate) fn parse_all_with_paired_roots(
 ) -> Vec<ObjectGraph> {
     let catalogs = catalog::parse(data).catalogs;
     let value_blocks = value_block::parse(data);
+    parse_with_inventory(data, paired_roots, &catalogs, &value_blocks)
+}
+pub(crate) fn parse_with_inventory(
+    data: &[u8],
+    paired_roots: &HashMap<usize, usize>,
+    catalogs: &[catalog::Catalog],
+    value_blocks: &[value_block::ValueBlock],
+) -> Vec<ObjectGraph> {
     let mut roots = Vec::<ObjectGraph>::new();
     let mut enclosing_end = 0usize;
     for pos in memchr::memchr_iter(0x7c, data) {
@@ -922,7 +942,7 @@ pub(crate) fn parse_all_with_paired_roots(
         roots.push(graph);
     }
     for graph in &mut roots {
-        bind_catalog(graph, &catalogs, &value_blocks);
+        bind_catalog(graph, catalogs, value_blocks);
     }
     roots
 }

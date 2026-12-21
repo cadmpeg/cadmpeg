@@ -690,11 +690,8 @@ fn check_open_edge(
     };
     let sketch_of = |entity: &str| {
         index
-            .ir
-            .design
             .sketch_entities
-            .iter()
-            .find(|record| record.id.as_str() == entity)
+            .get(entity)
             .map(|record| record.sketch.as_str())
     };
     let mut sketches = BTreeSet::new();

@@ -10,7 +10,8 @@ The application graph may contain core App, Part, PartDesign, Sketcher,
 Spreadsheet, Assembly, TechDraw, and GUI persistence records. Exact shapes may use text or binary
 B-rep side entries. GUI state, thumbnails, persistent element maps, and string-hasher tables are
 independently optional. Each archive entry is one part. A Geometry property needs the side entry
-that holds its payload.
+that holds its payload. An exact shape whose direct `Part` carrier names an entry the archive lacks
+keeps its property XML, decodes no shape, and is one loss naming the entry; the other shapes decode.
 
 Outside the XLink properties, a non-empty `file` or `File` value attribute names one side entry,
 and an empty one names none.

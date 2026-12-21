@@ -3,8 +3,8 @@
 //! and the binding of `Fillet` and `Chamfer` edges from their transitions.
 
 use super::blend_spine::{
-    blend_spines, cylinder_axes, edge_ends, edge_geometry, edge_points, plane_rows, same_surface,
-    BlendSpine, CylinderAxis, EdgeGeometry,
+    blend_spines, cylinder_axes, edge_ends, edge_geometry, edge_points, plane_rows, BlendSpine,
+    CylinderAxis, EdgeGeometry, SurfaceIndex,
 };
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
@@ -339,6 +339,7 @@ pub(super) fn treatment_faces(
     let input_faces = input.faces.iter().copied().collect::<HashSet<_>>();
     let listed = inserted.iter().copied().collect::<HashSet<_>>();
     let preceding_carriers = super::treatment_candidates::unique_face_carriers(input);
+    let mut surfaces = None;
     for face in &output.faces {
         let carrier = carriers.get(face).copied().flatten()?;
         if !input_surfaces.contains(&carrier)
@@ -351,7 +352,12 @@ pub(super) fn treatment_faces(
                     .get(face)
                     .copied()
                     .flatten()
-                    .is_some_and(|before| same_surface((input, before), (output, carrier)));
+                    .is_some_and(|before| {
+                        let (old, new) = surfaces.get_or_insert_with(|| {
+                            (SurfaceIndex::new(input), SurfaceIndex::new(output))
+                        });
+                        old.matches(before, new, carrier)
+                    });
             if rerecorded {
                 continue;
             }

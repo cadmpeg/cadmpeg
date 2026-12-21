@@ -584,9 +584,14 @@ fn validate_model_with_index<'ir>(
             check_pmi(ir, findings);
         }),
         Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
+            let defaults = cadmpeg_core::parallelism::Schedule::default();
             let nested_schedule = cadmpeg_core::parallelism::Schedule {
-                workers: cadmpeg_core::parallelism().min(2),
-                ..cadmpeg_core::parallelism::Schedule::default()
+                workers: cadmpeg_core::parallelism(),
+                serial_span: if record_count(ir) >= EAGER_RECORDS {
+                    std::time::Duration::ZERO
+                } else {
+                    defaults.serial_span
+                },
             };
             check_topology_rules(
                 ctx,
@@ -716,25 +721,29 @@ fn check_topology_rules(
         .first(),
         Pass::plain(&["topology"], move |findings| {
             check_child_list_reciprocity(ir, findings);
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_closed_edges(ir, findings);
         }),
         Pass::plain(&["topology"], move |findings| {
             check_shell_connectivity(index, findings);
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_loopless_faces(index, findings);
         }),
         Pass::plain(&["topology"], move |findings| {
             check_solid_edge_uses(index, findings);
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_partial_topology(ir, findings);
         }),
         Pass::plain(&["topology"], move |findings| {
             check_wire_topology(ir, findings);
-        }),
+        })
+        .first(),
         Pass::new(
             &["carriers_parameterization", "validate"],
             move |ctx, findings| {

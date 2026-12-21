@@ -1,0 +1,1 @@
+A FreeCAD document whose `Document.xml` names a `.brp` shape file that the ZIP lacks keeps the shapes that are present. The missing member is one `fcstd/metadata.persistence-side-entry-unresolved` loss that names it.

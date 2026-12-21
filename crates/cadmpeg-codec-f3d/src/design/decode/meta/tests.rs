@@ -1446,6 +1446,83 @@ fn a_plane_beside_every_listed_origin_is_not_an_origin() {
 }
 
 #[test]
+fn component_origins_pairs_strictly_interleaved_complete_runs() {
+    use super::{component_origins, OriginEntity};
+    use crate::records::mesh::DesignRelaxedGuidText;
+    use crate::records::recipes::DesignComponentNamingSpace;
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+
+    let meta = "f3d:Design/MetaStream.dat";
+    let bulk = "f3d:Design/BulkStream.dat";
+    let space = |record: u64, uuid: &str| DesignComponentNamingSpace {
+        id: format!("{bulk}:design-component-naming-space#{record}"),
+        byte_offset: 0,
+        component_record_index: record,
+        context_uuid: DesignRelaxedGuidText::try_from(uuid.to_owned()).unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+    };
+
+    let mut types = origin_design_types(meta, 40);
+    types.extend(origin_design_types(meta, 1921));
+    types.push(component_row(meta, [4, 1887]));
+
+    let spaces = vec![
+        space(1887, "AAAAAAAA-BBBB-4CCC-8DDD-111111111111"),
+        space(4, "aaaaaaaa-bbbb-4ccc-8ddd-000000000000"),
+    ];
+    let origins = component_origins(&types, bulk, &spaces);
+    assert_eq!(origins.len(), 2);
+    assert_eq!(
+        origins["aaaaaaaa-bbbb-4ccc-8ddd-000000000000"].get(&43),
+        Some(&OriginEntity::Plane(0))
+    );
+    assert_eq!(
+        origins["aaaaaaaa-bbbb-4ccc-8ddd-111111111111"].get(&1926),
+        Some(&OriginEntity::Plane(2))
+    );
+    assert_eq!(
+        origins["aaaaaaaa-bbbb-4ccc-8ddd-111111111111"].get(&43),
+        None
+    );
+
+    // Single-component stream is handled by sole_origin, not component_origins.
+    let mut single_types = origin_design_types(meta, 40);
+    single_types.push(component_row(meta, [4]));
+    assert!(component_origins(&single_types, bulk, &spaces[1..]).is_empty());
+
+    // Missing or extra naming space rejects.
+    assert!(component_origins(&types, bulk, &spaces[..1]).is_empty());
+
+    // Duplicate component record index rejects.
+    let dup_index = vec![
+        space(4, "aaaaaaaa-bbbb-4ccc-8ddd-000000000000"),
+        space(4, "aaaaaaaa-bbbb-4ccc-8ddd-111111111111"),
+    ];
+    assert!(component_origins(&types, bulk, &dup_index).is_empty());
+
+    // Duplicate context UUID (case-insensitive) rejects.
+    let dup_uuid = vec![
+        space(4, "AAAAAAAA-BBBB-4CCC-8DDD-000000000000"),
+        space(1887, "aaaaaaaa-bbbb-4ccc-8ddd-000000000000"),
+    ];
+    assert!(component_origins(&types, bulk, &dup_uuid).is_empty());
+
+    // Non-interleaved run (first component origin after second component) rejects.
+    let non_interleaved = vec![
+        space(4, "aaaaaaaa-bbbb-4ccc-8ddd-000000000000"),
+        space(42, "aaaaaaaa-bbbb-4ccc-8ddd-111111111111"),
+    ];
+    assert!(component_origins(&types, bulk, &non_interleaved).is_empty());
+
+    // Missing complete run rejects.
+    let mut missing_run = origin_design_types(meta, 40);
+    missing_run.push(component_row(meta, [4, 1887]));
+    assert!(component_origins(&missing_run, bulk, &spaces).is_empty());
+}
+
+#[test]
 fn a_plane_stays_unknown_while_a_component_origin_is_unlisted() {
     use super::{classify_origin_entity, OriginClassification as Class};
     use crate::test_support::origin_types::{component_row, origin_design_types, plane_row};

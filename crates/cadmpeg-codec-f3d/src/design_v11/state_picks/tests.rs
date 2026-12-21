@@ -722,8 +722,8 @@ mod tail_bodies {
     use crate::records::feature::scope::DesignParameterScope;
     use crate::records::topology::extrude_selection::DesignOperandRole;
 
-    const HISTORY: &str = "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1";
-    const CREATOR: u32 = 3;
+    pub(super) const HISTORY: &str = "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1";
+    pub(super) const CREATOR: u32 = 3;
 
     fn topology(bodies: &[i64]) -> AsmHistoricalTopology {
         AsmHistoricalTopology {
@@ -741,7 +741,7 @@ mod tail_bodies {
 
     /// The history whose states 0 and 1 hold `before` and `created`, and whose
     /// state 2 holds `created`.
-    fn history(before: &[i64], created: &[i64]) -> AsmHistory {
+    pub(super) fn history(before: &[i64], created: &[i64]) -> AsmHistory {
         let state = |state_id, previous, bodies: &[i64]| {
             let mut state = crate::test_support::history::linked_state(state_id, previous);
             state.1 = Some(topology(bodies));
@@ -767,7 +767,7 @@ mod tail_bodies {
         )
     }
 
-    fn with_states(
+    pub(super) fn with_states(
         mut scope: DesignParameterScope,
         state: i64,
         previous: i64,
@@ -782,7 +782,7 @@ mod tail_bodies {
         scope
     }
 
-    fn pair(
+    pub(super) fn pair(
         ordinal: u64,
         suffix: u64,
         body: Option<&str>,
@@ -1302,6 +1302,7 @@ mod tail_bodies {
 }
 
 mod loft_sections;
+mod remove_body_tail;
 mod unstored;
 
 fn reverse_normal_body_pick(
@@ -1882,7 +1883,7 @@ mod extrude_extents {
         let live_faces: BTreeSet<&str> = live_list[0]
             .faces
             .iter()
-            .map(|id| states.pool.faces[*id].as_str())
+            .map(|id| states.pool.faces[id].as_str())
             .collect();
         assert_eq!(
             live_faces,
@@ -1976,3 +1977,4 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
 }
 
 mod datum_elements;
+mod paged_bits;

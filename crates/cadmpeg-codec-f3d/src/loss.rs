@@ -43,9 +43,10 @@ pub(crate) enum F3dLossCode {
     CamToolUnitUnread,
     /// A counted display override candidate fails its local grammar.
     SceneOverrideRefused,
-    /// The `AssetSettings` direction pair is neither the Y-up nor the Z-up
-    /// form, or its two copies differ; the document states no up axis.
+    /// Neither `AssetSettings` direction pair is a recognised up-axis form.
     SettingsUpAxisUnrecognized,
+    /// A recognised direction pair supplies the axis when the pairs differ.
+    SettingsUpAxisCopyAssumed,
     /// Record 0 is present in a design stream but closes no `AssetSettings`
     /// form and holds no agreeing stored pairs at the offsets of the 494-byte
     /// form, or holds another key; the document states no up axis.
@@ -292,6 +293,9 @@ pub(crate) enum F3dLossCode {
     /// Projected Design assembly joints assumed active because no suppression
     /// byte of their motion record was read.
     AssemblyJointActivationAssumed,
+    /// Rigid-group members whose stored pose disagrees with the frame that the
+    /// other members share, placed in the shared frame.
+    AssemblyRigidGroupMajorityAssumed,
     /// Projected Design assembly joints whose motion record stores a
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
@@ -722,6 +726,7 @@ pub(crate) enum F3dLossCode {
     /// the one distinct assignment of edges that two of each member's faces
     /// share.
     HistoricalEdgeSelectionFirstSidePairAssumed,
+    HistoricalEdgeSelectionSideNeighborAssumed,
     /// A Chamfer face member keeps a loop edge of its face whose continuity
     /// with the adjacent face is undetermined, with the assumption that the
     /// edge is sharp.
@@ -819,7 +824,6 @@ pub(crate) enum F3dLossCode {
     /// An Extrude profile names a Sketch entity that the Design stream does not register.
     FeatureExtrudeProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
-    FeatureExtrudeSymmetricDistanceAssumed,
     /// A symmetric Extrude lacks both a native measurement word and a stored-state cap-plane proof.
     FeatureExtrudeSymmetricMeasureUnstated,
     FeatureExtrudeAuxiliarySelectionNative,
@@ -871,6 +875,10 @@ pub(crate) enum F3dLossCode {
     FeatureProfileDensificationCapped,
     /// Extrude profile selections skipped a self-crossing loop split at a local cap.
     FeatureProfileCrossingLoopCapped,
+    /// Extrude profile selections took bounded faces of the curve arrangement as the region.
+    FeatureProfileArrangementRegionAssumed,
+    /// Extrude profile selections took the region set whose boundary equals an after-state cap.
+    FeatureProfileAfterStateCapAssumed,
     /// Extrude profile selections split a self-crossing loop by curve-use counts alone.
     FeatureProfileCrossingLoopAssumed,
     FeatureProfileCoincidentDirectionAssumed,
@@ -1446,6 +1454,7 @@ impl F3dLossCode {
             Self::CamToolUnitAssumed => "cam.tool-unit-assumed",
             Self::CamToolUnitUnread => "cam.tool-unit-unread",
             Self::SceneOverrideRefused => "scene.override-refused",
+            Self::SettingsUpAxisCopyAssumed => "settings.up-axis-copy-assumed",
             Self::SettingsUpAxisUnrecognized => "settings.up-axis-unrecognized",
             Self::SettingsUpAxisRecordUnreadable => "settings.up-axis-record-unreadable",
             Self::SceneVisibilityNative => "scene.visibility-native",
@@ -1606,6 +1615,7 @@ impl F3dLossCode {
             Self::AssemblyJointMotionUndecoded => "assembly.joint-motion-undecoded",
             Self::AssemblyJointRestUnprojected => "assembly.joint-rest-unprojected",
             Self::AssemblyDesignJointUnprojected => "assembly.design-joint-unprojected",
+            Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
@@ -1883,6 +1893,9 @@ impl F3dLossCode {
             Self::HistoricalEdgeSelectionLeftoverAssumed => {
                 "history.edge-selection-leftover-assumed"
             }
+            Self::HistoricalEdgeSelectionSideNeighborAssumed => {
+                "history.edge-selection-side-neighbor-assumed"
+            }
             Self::HistoricalEdgeSelectionFirstSidePairAssumed => {
                 "history.edge-selection-first-side-pair-assumed"
             }
@@ -1939,9 +1952,6 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeProfileSketchAbsent => "feature.extrude-profile-sketch-absent",
             Self::FeatureExtrudeSurfaceProfileAssumed => "feature.extrude-surface-profile-assumed",
-            Self::FeatureExtrudeSymmetricDistanceAssumed => {
-                "feature.extrude-symmetric-distance-assumed"
-            }
             Self::FeatureExtrudeSymmetricMeasureUnstated => {
                 "feature.extrude-symmetric-measure-unstated"
             }
@@ -1985,6 +1995,10 @@ impl F3dLossCode {
             Self::FeatureProfileCrossingRunsCapped => "feature.profile-crossing-runs-capped",
             Self::FeatureProfileDensificationCapped => "feature.profile-densification-capped",
             Self::FeatureProfileCrossingLoopCapped => "feature.profile-crossing-loop-capped",
+            Self::FeatureProfileArrangementRegionAssumed => {
+                "feature.profile-arrangement-region-assumed"
+            }
+            Self::FeatureProfileAfterStateCapAssumed => "feature.profile-after-state-cap-assumed",
             Self::FeatureProfileCrossingLoopAssumed => "feature.profile-crossing-loop-assumed",
             Self::FeatureProfileLoopFlagsAssumed => "feature.profile-loop-flags-assumed",
             Self::FeatureProfileCoincidentDirectionAssumed => {
@@ -2410,6 +2424,7 @@ impl F3dLossCode {
             Self::CamParameterUnitUnread => Severity::Warning,
             Self::CamToolUnitAssumed => Severity::Warning,
             Self::CamToolUnitUnread => Severity::Warning,
+            Self::SettingsUpAxisCopyAssumed => Severity::Warning,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => Severity::Warning,
@@ -2606,6 +2621,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
+            | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -2772,6 +2788,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
+            | Self::HistoricalEdgeSelectionSideNeighborAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -2810,7 +2827,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
-            | Self::FeatureExtrudeSymmetricDistanceAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
@@ -2841,6 +2857,8 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingRunsCapped
             | Self::FeatureProfileDensificationCapped
             | Self::FeatureProfileCrossingLoopCapped
+            | Self::FeatureProfileArrangementRegionAssumed
+            | Self::FeatureProfileAfterStateCapAssumed
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
@@ -3100,6 +3118,7 @@ impl F3dLossCode {
             Self::CamParameterUnitUnread => LossTaxonomy::ObjectRecordsUntransferred,
             Self::CamToolUnitAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CamToolUnitUnread => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::SettingsUpAxisCopyAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => LossTaxonomy::RecordNotTyped,
@@ -3412,6 +3431,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
+            | Self::HistoricalEdgeSelectionSideNeighborAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -3445,7 +3465,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
-            | Self::FeatureExtrudeSymmetricDistanceAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
@@ -3476,6 +3495,8 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingRunsCapped
             | Self::FeatureProfileDensificationCapped
             | Self::FeatureProfileCrossingLoopCapped
+            | Self::FeatureProfileArrangementRegionAssumed
+            | Self::FeatureProfileAfterStateCapAssumed
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
@@ -3637,6 +3658,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
+            | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -3880,6 +3902,7 @@ mod tests {
                 "cam.tool-unit-unread",
                 "scene.override-refused",
                 "settings.up-axis-unrecognized",
+                "settings.up-axis-copy-assumed",
                 "settings.up-axis-record-unreadable",
                 "scene.visibility-native",
                 "settings.up-axis-record-zero-assumed",
@@ -4004,6 +4027,7 @@ mod tests {
                 "assembly.joint-rest-unprojected",
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
+                "assembly.rigid-group-majority-assumed",
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
@@ -4202,6 +4226,7 @@ mod tests {
                 "history.edge-selection-deleted-set-assumed",
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
+                "history.edge-selection-side-neighbor-assumed",
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-face-member-changed-face-assumed",
                 "history.edge-history-inferred",
@@ -4242,7 +4267,6 @@ mod tests {
                 "feature.extrude-profile-group-union-assumed",
                 "feature.extrude-profile-sketch-absent",
                 "feature.extrude-surface-profile-assumed",
-                "feature.extrude-symmetric-distance-assumed",
                 "feature.extrude-symmetric-measure-unstated",
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",
@@ -4273,6 +4297,8 @@ mod tests {
                 "feature.profile-crossing-runs-capped",
                 "feature.profile-densification-capped",
                 "feature.profile-crossing-loop-capped",
+                "feature.profile-arrangement-region-assumed",
+                "feature.profile-after-state-cap-assumed",
                 "feature.profile-crossing-loop-assumed",
                 "feature.profile-coincident-direction-assumed",
                 "feature.profile-coincident-boundary-assumed",

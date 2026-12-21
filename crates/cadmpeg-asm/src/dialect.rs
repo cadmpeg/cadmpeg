@@ -31,7 +31,8 @@ use crate::kernel_header::{BinaryHeader, KernelHeader};
 pub mod registry_ids;
 use self::registry_ids::{
     ACIS_ASM_BINARYFILE_4, ACIS_ASM_BINARYFILE_8, ACIS_SAVE_FORMAT_217, ACIS_SAVE_FORMAT_218,
-    ACIS_SAVE_FORMAT_BINARY_OTHER, ACIS_TEXT_ACIS, ACIS_TEXT_ASM, ACIS_UNKNOWN, FORMAT,
+    ACIS_SAVE_FORMAT_33, ACIS_SAVE_FORMAT_BINARY_OTHER, ACIS_TEXT_ACIS, ACIS_TEXT_ASM,
+    ACIS_UNKNOWN, FORMAT,
 };
 
 /// Key of the kernel save-format major component in
@@ -113,6 +114,25 @@ fn match_header(header: KernelHeaderRef<'_>) -> DialectMatch {
             }
         }
         KernelHeaderRef::Unknown => DialectMatch::refused(ACIS_UNKNOWN),
+    }
+}
+
+/// The save-format major that Alibre Design writes, and that the committed
+/// Alibre parts witness.
+pub const ALIBRE_ACIS_MAJOR: u32 = 33;
+
+/// Classify the binary ACIS header of an Alibre Design part.
+///
+/// Save format [`ALIBRE_ACIS_MAJOR`] is admitted here and nowhere else: its
+/// evidence is the Alibre corpus. Every other save format classifies as
+/// [`classify`] does.
+#[must_use]
+pub fn classify_alibre(header: &BinaryHeader) -> DialectMatch {
+    let matched = classify(KernelHeaderRef::Acis(header));
+    if header.metadata.save_format_major() == Some(ALIBRE_ACIS_MAJOR) {
+        DialectMatch::admitted(ACIS_SAVE_FORMAT_33).with_declared(matched.declared().clone())
+    } else {
+        matched
     }
 }
 
@@ -243,11 +263,11 @@ pub fn asm_binary_row(width: RefWidth) -> DialectId {
 #[cfg(test)]
 mod tests {
     use super::registry_ids::{
-        ACIS_ASM_BINARYFILE_8, ACIS_SAVE_FORMAT_217, ACIS_SAVE_FORMAT_218,
+        ACIS_ASM_BINARYFILE_8, ACIS_SAVE_FORMAT_217, ACIS_SAVE_FORMAT_218, ACIS_SAVE_FORMAT_33,
         ACIS_SAVE_FORMAT_BINARY_OTHER, ACIS_TEXT_ACIS, ACIS_TEXT_ASM, ACIS_UNKNOWN, FORMAT,
     };
     use super::{
-        acis_band_verified, acis_binary_row, acis_match, classify, classify_layer,
+        acis_band_verified, acis_binary_row, acis_match, classify, classify_alibre, classify_layer,
         nearest_verified_acis, unverified_message, KernelHeaderRef, DECLARED_CARRIER,
     };
     use crate::kernel_header::RefWidth;
@@ -419,6 +439,31 @@ mod tests {
     }
 
     #[test]
+    fn alibre_admits_only_its_witnessed_save_format() {
+        let alibre = header(RefWidth::Four, Some(3300));
+        let matched = classify_alibre(&alibre);
+        assert_eq!(matched.dialect(), &ACIS_SAVE_FORMAT_33);
+        assert_eq!(matched.admission(), &Admission::Admitted);
+        assert_eq!(
+            matched.declared(),
+            classify(KernelHeaderRef::Acis(&alibre)).declared()
+        );
+        assert!(unverified_message("the stream", &matched).is_none());
+        assert_eq!(
+            classify(KernelHeaderRef::Acis(&alibre)).dialect(),
+            &ACIS_SAVE_FORMAT_BINARY_OTHER
+        );
+        for version in [None, Some(3200), Some(3400), Some(21_700)] {
+            let other = header(RefWidth::Four, version);
+            assert_eq!(
+                classify_alibre(&other),
+                classify(KernelHeaderRef::Acis(&other)),
+                "{version:?}"
+            );
+        }
+    }
+
+    #[test]
     fn every_acis_registry_row_is_produced() {
         let acis = header(RefWidth::Four, Some(21_700));
         let asm4 = header(RefWidth::Four, Some(70_000));
@@ -427,6 +472,7 @@ mod tests {
             classify(KernelHeaderRef::Acis(&acis)),
             classify(KernelHeaderRef::Acis(&header(RefWidth::Four, Some(21_800)))),
             classify(KernelHeaderRef::Acis(&header(RefWidth::Four, Some(23_200)))),
+            classify_alibre(&header(RefWidth::Four, Some(3300))),
             classify(KernelHeaderRef::Asm(&asm4)),
             classify(KernelHeaderRef::Asm(&asm8)),
             classify(KernelHeaderRef::TextAsm(&asm8.metadata)),

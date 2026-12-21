@@ -209,11 +209,15 @@ impl WorkerPool {
     /// run of `task` that started has returned. Copies of `task` that no
     /// worker took before `caller` returned do not run. A panic in a run of
     /// `task` resumes on the calling thread after that.
+    ///
+    /// `task` is type-erased at this boundary so `rayon_core::Scope::spawn`
+    /// monomorphizes once in `cadmpeg-core` instead of walking every caller's
+    /// nested closure capture tree for `HeapJob: Job` / `Send` checks.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn join<F: Fn() + Sync, R>(
+    pub(crate) fn join<R>(
         &self,
         helpers: usize,
-        task: &F,
+        task: &(dyn Fn() + Sync),
         caller: impl FnOnce() -> R,
     ) -> R {
         let helpers = helpers.min(self.threads);
@@ -240,19 +244,14 @@ impl WorkerPool {
         let done_ref = &done;
         let helper_panic_ref = &helper_panic;
         let result = pool.rayon.in_place_scope(|scope| {
-            for _ in 0..granted {
-                let permit = permits.take_one();
-                scope.spawn(move |_| {
-                    let _permit = permit;
-                    if done_ref.load(Ordering::Acquire) {
-                        return;
-                    }
-                    let outcome = std::panic::catch_unwind(AssertUnwindSafe(task));
-                    if let Err(panic) = outcome {
-                        lock(helper_panic_ref).get_or_insert(panic);
-                    }
-                });
-            }
+            spawn_helpers(
+                scope,
+                &mut permits,
+                granted,
+                done_ref,
+                task,
+                helper_panic_ref,
+            );
             let _mark_done = MarkDone(&done);
             caller()
         });
@@ -269,14 +268,38 @@ impl WorkerPool {
 
     /// Runs `caller` inline on `wasm32`, where no worker threads exist.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn join<F: Fn() + Sync, R>(
+    pub(crate) fn join<R>(
         &self,
         _helpers: usize,
-        _task: &F,
+        _task: &(dyn Fn() + Sync),
         caller: impl FnOnce() -> R,
     ) -> R {
         let _threads = self.threads;
         caller()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_helpers<'scope, 'p: 'scope>(
+    scope: &rayon_core::Scope<'scope>,
+    permits: &mut ReleasePermits<'p>,
+    granted: usize,
+    done_ref: &'scope AtomicBool,
+    task: &'scope (dyn Fn() + Sync),
+    helper_panic_ref: &'scope Mutex<Option<Panic>>,
+) {
+    for _ in 0..granted {
+        let permit = permits.take_one();
+        scope.spawn(move |_| {
+            let _permit = permit;
+            if done_ref.load(Ordering::Acquire) {
+                return;
+            }
+            let outcome = std::panic::catch_unwind(AssertUnwindSafe(task));
+            if let Err(panic) = outcome {
+                lock(helper_panic_ref).get_or_insert(panic);
+            }
+        });
     }
 }
 

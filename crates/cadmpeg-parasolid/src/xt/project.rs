@@ -915,6 +915,9 @@ pub(crate) fn emit_topology(
     let mut edges_against_source: BTreeSet<u32> = BTreeSet::new();
     let mut prepared_edges = Vec::new();
     let mut range_jobs = Vec::new();
+    // Resolve lifts against the source carriers before adding synthetic edge curves.
+    let source_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let mut edge_inputs = Vec::new();
     for node in graph
         .of_kind(NodeKind::Edge)
         .filter(|node| valid_edge_xmts.contains(&node.xmt()))
@@ -973,14 +976,14 @@ pub(crate) fn emit_topology(
                     curves.contains_key(&xmt) || pcurves.contains_key(&xmt)
                 })
             });
-        let mut curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
-        let mut param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
+        let curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
+        let param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
         let closed_edge = graph.closed_null_fin_edge(fin.xmt());
         let mut lifted_start = None;
         let trim_unbound = curve.is_some()
             && param_range.is_none()
             && curve_xmt.is_some_and(|xmt| graph.get(NodeKind::TrimmedCurve, xmt).is_some());
-        if curve.is_none() {
+        let (pole, lifted) = if curve.is_none() {
             let lifted = (|| -> Result<Option<_>, CodecError> {
                 let Some(xmt) = curve_xmt else {
                     return Ok(None);
@@ -1040,6 +1043,54 @@ pub(crate) fn emit_topology(
                     None => Some(pole),
                 }
             });
+            if pole.and_then(FinitePoint3::new).is_none() && closed_edge {
+                if let Some((surface, pcurve, range, _)) = &lifted {
+                    lifted_start = surface_curve_point(
+                        ir,
+                        &source_index,
+                        surface,
+                        pcurve,
+                        range[0],
+                        adaptive_geometry_budget,
+                    )?;
+                }
+            }
+            (pole, lifted)
+        } else {
+            (None, None)
+        };
+        edge_inputs.push((
+            node,
+            fields,
+            edge_id,
+            fin,
+            fin_fields,
+            curve,
+            param_range,
+            closed_edge,
+            lifted_start,
+            trim_unbound,
+            pole,
+            lifted,
+        ));
+    }
+    drop(source_index);
+    for (
+        node,
+        fields,
+        edge_id,
+        fin,
+        fin_fields,
+        mut curve,
+        mut param_range,
+        closed_edge,
+        lifted_start,
+        trim_unbound,
+        pole,
+        lifted,
+    ) in edge_inputs
+    {
+        if curve.is_none() {
             if let Some(point) = pole.and_then(FinitePoint3::new) {
                 let carrier: CurveId = scope.id_from_display_kind(
                     host.profiles
@@ -1075,15 +1126,6 @@ pub(crate) fn emit_topology(
                 curve = Some(carrier);
                 param_range = None;
             } else if let Some((surface, pcurve, parameter_range, _fit_tolerance)) = lifted {
-                if closed_edge {
-                    lifted_start = surface_curve_point(
-                        ir,
-                        &surface,
-                        &pcurve,
-                        parameter_range[0],
-                        adaptive_geometry_budget,
-                    )?;
-                }
                 let carrier: CurveId = scope.id_from_display_kind(
                     host.profiles
                         .identity
@@ -3191,6 +3233,7 @@ fn closed_edge_curve_point(
 /// through the support surface.
 fn surface_curve_point(
     ir: &CadIr,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
     parameter: f64,
@@ -3218,9 +3261,8 @@ fn surface_curve_point(
         }))
         .map_err(CodecError::from);
     }
-    let index = cadmpeg_ir::index::ModelIndex::build(ir);
     finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
-        cadmpeg_ir::eval::model_surface_point_by_id(admission, &index, &surface.id, uv.u, uv.v)
+        cadmpeg_ir::eval::model_surface_point_by_id(admission, index, &surface.id, uv.u, uv.v)
     }))
     .map_err(CodecError::from)
 }

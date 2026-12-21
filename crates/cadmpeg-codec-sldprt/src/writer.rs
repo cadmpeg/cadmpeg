@@ -408,11 +408,11 @@ pub(crate) fn write_semantic_with_records(
     if !assigned.is_empty() {
         content_losses.push(
             crate::loss::SldprtLossCode::WriterConfigurationIdentityAssigned.note(format!(
-            "{} configuration name(s) or partition index(es) SLDPRT cannot store as stated are \
+                "{} configuration name(s) or partition index(es) SLDPRT cannot store as stated are \
              written as the writer assigned them: {}",
-            assigned.len(),
-            assigned.join("; ")
-        )),
+                assigned.len(),
+                assigned.join("; ")
+            )),
         );
     }
     let source_scan = source_image.map(|image| &image.scan);
@@ -628,11 +628,13 @@ pub(crate) fn write_semantic_with_records(
         }
     }
     if let Some(units) = units {
-        losses.push(crate::loss::SldprtLossCode::WriterUnitsMemberGenerated.note(
-            "the document's linear unit code is written as SW_UnitsLinear in a generated Units \
+        losses.push(
+            crate::loss::SldprtLossCode::WriterUnitsMemberGenerated.note(
+                "the document's linear unit code is written as SW_UnitsLinear in a generated Units \
              member, a member no SolidWorks file is known to hold; SolidWorks files state it as \
              SW_UnitsLinear of the default saved-property carrier",
-        ));
+            ),
+        );
         members.push(&mut sections, &mut unwritten, "Units".into(), units);
     }
     for mesh in &ir.model.tessellations {
@@ -1564,6 +1566,12 @@ pub(crate) fn configuration_partitions(
     let mut configurations = configurations.iter().collect::<Vec<_>>();
     configurations.sort_by_key(|configuration| configuration.ordinal);
     let mut generated = Generated::default();
+    let body_ids = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .collect::<HashSet<_>>();
     for configuration in configurations {
         let stored = match configuration.bodies.as_deref() {
             Some(_) => None,
@@ -1579,7 +1587,7 @@ pub(crate) fn configuration_partitions(
             ))
         })?;
         let mut bodies = configuration.bodies.as_deref().unwrap_or_default().to_vec();
-        bodies.retain(|body| ir.geometry.bodies.iter().any(|row| row.id == *body));
+        bodies.retain(|body| body_ids.contains(body));
         match stored {
             Some(state) => {
                 stored_partition(
@@ -1741,10 +1749,13 @@ fn bodiless_partition(
 
 fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr, CodecError> {
     let selected = selected.iter().cloned().collect::<HashSet<_>>();
-    if let Some(id) = selected
+    let body_ids = ir
+        .geometry
+        .bodies
         .iter()
-        .find(|id| !ir.geometry.bodies.iter().any(|body| &body.id == *id))
-    {
+        .map(|body| &body.id)
+        .collect::<HashSet<_>>();
+    if let Some(id) = selected.iter().find(|id| !body_ids.contains(*id)) {
         return Err(CodecError::malformed(format_args!(
             "configuration references missing body {}",
             id.as_str()
@@ -2143,12 +2154,13 @@ fn patch_retained_swobjects_metadata(
     attributes.sort_by(|left, right| (&left.0, Reverse(left.1)).cmp(&(&right.0, Reverse(right.1))));
 
     let mut written = BTreeMap::<String, Vec<String>>::new();
+    let mut payloads = HashMap::new();
+    for (name, payload) in sections.iter_mut() {
+        payloads.entry(name.as_str()).or_insert(payload);
+    }
     for (stream, offset, attribute) in attributes {
         let id = attribute.id.as_str();
-        let Some(payload) = sections
-            .iter_mut()
-            .find_map(|(candidate, payload)| (*candidate == stream).then_some(payload))
-        else {
+        let Some(payload) = payloads.get_mut(stream.as_str()) else {
             unwritten.record(id, Unwritten::OwnerUnavailable, Held::Nothing);
             continue;
         };
@@ -3341,12 +3353,12 @@ pub(crate) fn validate_feature_graph(
                         Some(None) => {
                             return Err(CodecError::Malformed(
                                 "feature parent source id names more than one feature".into(),
-                            ))
+                            ));
                         }
                         None => {
                             return Err(CodecError::Malformed(
                                 "feature references missing parent".into(),
-                            ))
+                            ));
                         }
                     }
                 }

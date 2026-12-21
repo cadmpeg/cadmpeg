@@ -512,18 +512,16 @@ pub(super) fn validate_twin_circle_coincident(
             if !named {
                 continue;
             }
-            if let Some((f_span, m_span)) =
-                super::super::counted_incidence::coincident_interval_overlap(
-                    frag_entity,
-                    [f_lo, f_hi],
-                    piece_entity,
-                    *piece_span,
-                    tolerance,
-                    ctx,
-                )?
-            {
-                frag_covered[frag_index].push(f_span);
-                piece_covered[piece_index].push(m_span);
+            for overlap in super::super::counted_incidence::coincident_interval_overlap(
+                frag_entity,
+                [f_lo, f_hi],
+                piece_entity,
+                *piece_span,
+                tolerance,
+                ctx,
+            )? {
+                frag_covered[frag_index].push(overlap.0);
+                piece_covered[piece_index].push(overlap.1);
             }
         }
     }
@@ -581,8 +579,17 @@ fn arrangement_nodes(
     }
     for (index, left) in segments.iter().enumerate() {
         for right in segments.iter().skip(index + 1) {
+            let mut found = false;
             if let Some(points) = analytic_segment_intersections(left, right) {
                 for point in points.into_iter().flatten() {
+                    arrangement_node(&mut nodes, point, tolerance);
+                    found = true;
+                }
+            }
+            if !found {
+                if let Some(point) =
+                    super::super::segment_roundoff_touch_point(left, right, tolerance)
+                {
                     arrangement_node(&mut nodes, point, tolerance);
                 }
             }
@@ -681,8 +688,17 @@ fn member_pieces(
     }
     for (index, left) in segments.iter().enumerate() {
         for right in segments.iter().skip(index + 1) {
+            let mut found = false;
             if let Some(points) = analytic_segment_intersections(left, right) {
                 for point in points.into_iter().flatten() {
+                    arrangement_node(&mut nodes, point, tolerance);
+                    found = true;
+                }
+            }
+            if !found {
+                if let Some(point) =
+                    super::super::segment_roundoff_touch_point(left, right, tolerance)
+                {
                     arrangement_node(&mut nodes, point, tolerance);
                 }
             }

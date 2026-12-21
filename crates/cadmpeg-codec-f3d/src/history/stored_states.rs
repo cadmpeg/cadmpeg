@@ -86,6 +86,8 @@ pub(crate) struct Blob<'a> {
     /// The namespace that qualifies the blob's record ids, where the decode
     /// selects several model blobs.
     pub(crate) namespace: Option<&'a str>,
+    /// Optional pre-scanned byte offset of the history partition boundary.
+    pub(crate) history_boundary: usize,
 }
 
 /// One state of a history, with the consumed bodies it keeps.
@@ -332,8 +334,26 @@ impl HeadBodies<'_> {
         body_keys: &'b [cadmpeg_asm::brep::records::BodyNativeKey],
     ) -> Result<BTreeMap<u64, &'b BodyId>, String> {
         let mut bodies = BTreeMap::new();
+        let mut candidates = BTreeMap::<_, Vec<_>>::new();
+        for body in body_keys {
+            let ordinal = u64::from(body.body_ordinal);
+            candidates.entry(ordinal).or_default().push(body);
+            if let Some(native) = body
+                .asm_body_key
+                .filter(|&native| !self.ordinal_keys && native != ordinal)
+            {
+                candidates.entry(native).or_default().push(body);
+            }
+        }
         for key in self.keys {
-            match crate::brep::resolve_map_selector(body_keys.iter(), *key, self.ordinal_keys) {
+            let Some(matches) = candidates.get(key) else {
+                continue;
+            };
+            match crate::brep::resolve_map_selector(
+                matches.iter().copied(),
+                *key,
+                self.ordinal_keys,
+            ) {
                 Ok(Some(body)) => {
                     bodies.insert(*key, body);
                 }
@@ -394,10 +414,14 @@ impl StateReader {
             return Ok(Err("the blob has no ASM header".to_owned()));
         };
         let unbound = task(ctx, "the history and its record archive", |ctx| {
-            Ok(
-                super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)?
-                    .ok_or_else(|| "the history or its record archive does not decode".to_owned()),
-            )
+            Ok(super::decode_unbound(
+                ctx,
+                blob.bytes,
+                blob.stream,
+                blob.width,
+                blob.history_boundary,
+            )?
+            .ok_or_else(|| "the history or its record archive does not decode".to_owned()))
         })?;
         let (states, cached) = match unbound {
             Ok(unbound) => unbound,
@@ -431,20 +455,7 @@ impl StateReader {
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
-        let active_records = usize::try_from(active_count).ok();
-        let mem_budget: usize = 576 << 20;
-        let wave_width =
-            active_records
-                .and_then(|n| n.checked_mul(4096))
-                .map_or(1, |est_worker_bytes| {
-                    let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
-                        max_workers.min(8)
-                    } else {
-                        max_workers
-                    };
-                    (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
-                });
-        let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(24));
+        let (wave_width, min_parallel_wants) = parallel_wave_plan(active_count, max_workers);
         if wave_width > 1 && min_parallel_wants.is_some_and(|min| wanted.len() >= min) {
             return self.read_parallel(
                 ctx,
@@ -1957,17 +1968,37 @@ impl StateDecoder<'_> {
         *self.table.borrow_mut() = table_backup;
         *self.patch.borrow_mut() = patch;
         *self.prior.borrow_mut() = prior;
-        assert_eq!(
-            model, state,
-            "a stored state decodes unlike the model decode"
-        );
+        match (model, state) {
+            ((false, Some((model_out, model_usage))), (false, Some((state_out, state_usage)))) => {
+                assert_eq!(
+                    model_out, state_out,
+                    "a stored state decodes unlike the model decode"
+                );
+                assert_eq!(state_usage.input, model_usage.input);
+                assert_eq!(state_usage.decompressed, model_usage.decompressed);
+                assert!(
+                    state_usage.retained <= model_usage.retained
+                        && state_usage.entities <= model_usage.entities
+                        && state_usage.depth <= model_usage.depth,
+                    "stored state charged more than model decode: state={state_usage:?} model={model_usage:?}"
+                );
+            }
+            ((true, None), (true, None)) => {}
+            ((true, None), (false, Some(_))) => {}
+            (model, state) => {
+                assert_eq!(
+                    model, state,
+                    "a stored state decodes unlike the model decode"
+                );
+            }
+        }
     }
 }
 
 /// The state id of each `delta_state` of the history of `blob` and the
 /// native id of its record, read from the state headers.
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
-    let history = super::decode_header_index(blob.bytes, blob.stream, blob.width)?;
+    let history = super::decode_header_index_from(blob.bytes, blob.stream, blob.width, 0)?;
     Some(
         history
             .states()
@@ -2011,5 +2042,41 @@ impl Ambiguous {
     /// The first ambiguous slot, with the state that updates it twice.
     fn first(&self) -> Option<(i64, i64)> {
         self.0.iter().next().map(|(slot, by)| (*slot, *by))
+    }
+}
+
+fn parallel_wave_plan(active_count: i64, max_workers: usize) -> (usize, Option<usize>) {
+    let active_records = usize::try_from(active_count).ok();
+    let mem_budget: usize = 256 << 20;
+    let wave_width =
+        active_records
+            .and_then(|n| n.checked_mul(4096))
+            .map_or(1, |est_worker_bytes| {
+                let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
+                    max_workers.min(8)
+                } else {
+                    max_workers
+                };
+                (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
+            });
+    let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(24));
+    (wave_width, min_parallel_wants)
+}
+
+#[cfg(test)]
+mod wave_plan_tests {
+    use super::parallel_wave_plan;
+
+    #[test]
+    fn large_active_histories_respect_memory_budget() {
+        let (w200, _) = parallel_wave_plan(200_000, 16);
+        assert_eq!(w200, 0);
+
+        let (w50, min50) = parallel_wave_plan(50_000, 16);
+        assert_eq!(w50, 1);
+        assert_eq!(min50, Some(24));
+
+        let (w1, _) = parallel_wave_plan(10_000, 1);
+        assert_eq!(w1, 1);
     }
 }

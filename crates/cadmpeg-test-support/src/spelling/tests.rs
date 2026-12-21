@@ -1,4 +1,4 @@
-use super::{states_another_value, write_repeating, SpellingSweep, Step};
+use super::{canonical_text, from_json_value, write_repeating, SpellingSweep, Step};
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -71,8 +71,11 @@ fn an_optional_record_that_states_no_field_is_no_empty_map() {
     };
     let chamfered = document(cadmpeg_core::json!({"kind": "bore", "near_chamfer": {}}));
     let plain = document(cadmpeg_core::json!({"kind": "bore"}));
-    assert!(states_another_value(&chamfered, &plain));
-    assert!(!states_another_value(&chamfered, &chamfered));
+    let canonical = |value| {
+        canonical_text(&from_json_value::<cadmpeg_ir::CadIr>(value).expect("hole reads"))
+            .expect("hole writes")
+    };
+    assert_ne!(canonical(&chamfered), canonical(&plain));
     let found = SpellingSweep::default()
         .sweep(&chamfered)
         .expect("the hole reads back");

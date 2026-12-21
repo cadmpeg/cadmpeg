@@ -87,6 +87,10 @@ struct Isoline<'a> {
     controls: Controls,
     /// The poles contracted with the fixed parameter's basis derivatives.
     across: Controls,
+    /// Starting global pole index stored in `controls[0]` / `across[0]`.
+    pole_offset: usize,
+    /// Total number of global poles along the isoline.
+    pole_count: usize,
     /// Whether the isoline runs along `u`.
     along_u: bool,
     kind: ControlKind,
@@ -141,6 +145,18 @@ impl<'a, 'ir> Column<'a, 'ir> {
         u: f64,
         span_bases: Option<&'a [Option<SpanBasis>]>,
     ) -> Measure<Self> {
+        Self::new_with_bases_in_range(eval, chart, u, span_bases, None)
+    }
+
+    /// The column of `chart` at `u`, restricting pole contraction to `range`
+    /// when provided and reading precomputed span bases when available.
+    pub(crate) fn new_with_bases_in_range(
+        eval: &Eval<'_, '_>,
+        chart: &'a Chart<'ir>,
+        u: f64,
+        span_bases: Option<&'a [Option<SpanBasis>]>,
+        range: Option<[f64; 2]>,
+    ) -> Measure<Self> {
         let isoline = match chart {
             Chart::Nurbs(nurbs) if nurbs.evaluation.is_none() || nurbs.column_offset.is_some() => {
                 Isoline::new(
@@ -150,7 +166,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
                     nurbs.domain,
                     nurbs.placement,
                     nurbs.column_offset,
-                    span_bases,
+                    IsolineSlice { span_bases, range },
                 )?
             }
             _ => None,
@@ -182,6 +198,18 @@ impl<'a, 'ir> Column<'a, 'ir> {
         v: f64,
         span_bases: Option<&'a [Option<SpanBasis>]>,
     ) -> Measure<Self> {
+        Self::across_with_bases_in_range(eval, chart, v, span_bases, None)
+    }
+
+    /// The `u`-isoline of a NURBS `chart` at `v`, restricting pole contraction
+    /// to `range` when provided and reading precomputed span bases when available.
+    pub(crate) fn across_with_bases_in_range(
+        eval: &Eval<'_, '_>,
+        chart: &'a Chart<'ir>,
+        v: f64,
+        span_bases: Option<&'a [Option<SpanBasis>]>,
+        range: Option<[f64; 2]>,
+    ) -> Measure<Self> {
         let isoline = match chart {
             Chart::Nurbs(nurbs) if nurbs.evaluation.is_none() && nurbs.column_offset.is_none() => {
                 Isoline::across(
@@ -191,6 +219,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
                     nurbs.domain,
                     nurbs.placement,
                     span_bases,
+                    range,
                 )?
             }
             _ => None,
@@ -201,6 +230,13 @@ impl<'a, 'ir> Column<'a, 'ir> {
             along_u: true,
             isoline,
             canal: None,
+        })
+    }
+
+    /// Whether this column represents a rational NURBS isoline without an offset.
+    pub(crate) fn is_rational_nurbs(&self) -> bool {
+        self.isoline.as_ref().is_some_and(|iso| {
+            iso.kind == ControlKind::Rational && iso.twice_across.is_none() && iso.degree <= 3
         })
     }
 
@@ -295,63 +331,83 @@ impl<'a, 'ir> Column<'a, 'ir> {
             return Ok(false);
         };
         let rational = isoline.kind == ControlKind::Rational;
+        let along_u = isoline.along_u;
         let len = xs.len();
-        if len == 15 {
-            let Ok(batch_xs): Result<[f64; 15], _> = xs.try_into() else {
-                return Ok(false);
-            };
-            let Some((points, alongs, acrosses)) = power.sample_batch(&batch_xs, rational, true)
-            else {
-                return Ok(false);
-            };
-            for i in 0..15 {
-                let (du, dv) = if isoline.along_u {
-                    (alongs[i], acrosses[i])
-                } else {
-                    (acrosses[i], alongs[i])
-                };
-                out[i] = Partials {
-                    point: points[i],
-                    du,
-                    dv,
-                };
+        let batched = match len {
+            2 => fill_span_partials_batch::<2>(power, xs, out, rational, along_u),
+            3 => fill_span_partials_batch::<3>(power, xs, out, rational, along_u),
+            4 => fill_span_partials_batch::<4>(power, xs, out, rational, along_u),
+            5 => fill_span_partials_batch::<5>(power, xs, out, rational, along_u),
+            6 => fill_span_partials_batch::<6>(power, xs, out, rational, along_u),
+            7 => fill_span_partials_batch::<7>(power, xs, out, rational, along_u),
+            8 => fill_span_partials_batch::<8>(power, xs, out, rational, along_u),
+            15 => fill_span_partials_batch::<15>(power, xs, out, rational, along_u),
+            _ => {
+                let mut ok = true;
+                for (slot, &s) in out[..len].iter_mut().zip(xs) {
+                    let Some((point, along, across)) = power.sample(s, rational, true) else {
+                        ok = false;
+                        break;
+                    };
+                    let (du, dv) = if along_u {
+                        (along, across)
+                    } else {
+                        (across, along)
+                    };
+                    *slot = Partials { point, du, dv };
+                }
+                ok
             }
-        } else if len == 7 {
-            let Ok(batch_xs): Result<[f64; 7], _> = xs.try_into() else {
-                return Ok(false);
-            };
-            let Some((points, alongs, acrosses)) = power.sample_batch(&batch_xs, rational, true)
-            else {
-                return Ok(false);
-            };
-            for i in 0..7 {
-                let (du, dv) = if isoline.along_u {
-                    (alongs[i], acrosses[i])
-                } else {
-                    (acrosses[i], alongs[i])
-                };
-                out[i] = Partials {
-                    point: points[i],
-                    du,
-                    dv,
-                };
-            }
-        } else {
-            for (slot, &s) in out[..len].iter_mut().zip(xs) {
-                let Some((point, along, across)) = power.sample(s, rational, true) else {
-                    return Ok(false);
-                };
-                let (du, dv) = if isoline.along_u {
-                    (along, across)
-                } else {
-                    (across, along)
-                };
-                *slot = Partials { point, du, dv };
-            }
+        };
+        if !batched {
+            return Ok(false);
         }
         drop(power_guard);
         eval.charge(batch_work)?;
         Ok(true)
+    }
+
+    /// Evaluate `[d·(du×dv)/3, (du×dv).x, (du×dv).y, (du×dv).z]` across `K`
+    /// ordered nodes inside one knot span with a single `SpanPower` borrow and
+    /// a single `WorkBudget` charge.
+    pub(crate) fn sample_span_orientation_flux<const K: usize>(
+        &self,
+        eval: &Eval<'_, '_>,
+        xs: &[f64; K],
+        origin: Point3,
+    ) -> Measure<Option<[[f64; 4]; K]>> {
+        let Some(isoline) = &self.isoline else {
+            return Ok(None);
+        };
+        if isoline.twice_across.is_some() || isoline.degree > 3 || K == 0 {
+            return Ok(None);
+        }
+        let [v0, v1] = isoline.domain;
+        if xs[0] < v0 || xs[K - 1] > v1 {
+            return Ok(None);
+        }
+        let Some(span) = isoline.span_for_interval(xs[0], xs[K - 1]) else {
+            return Ok(None);
+        };
+        let batch_work = K * (isoline.degree + 1) * (isoline.degree + 2);
+        if eval.work.remaining() < batch_work {
+            return Ok(None);
+        }
+        let mut power_guard = isoline.span_power.borrow_mut();
+        if power_guard.as_ref().is_none_or(|p| p.span != span) {
+            *power_guard = Some(SpanPower::new(isoline, span));
+        }
+        let Some(power) = power_guard.as_ref().filter(|p| p.usable) else {
+            return Ok(None);
+        };
+        let rational = isoline.kind == ControlKind::Rational;
+        let Some(out) = power.sample_orientation_flux_batch(xs, rational, isoline.along_u, origin)
+        else {
+            return Ok(None);
+        };
+        drop(power_guard);
+        eval.charge(batch_work)?;
+        Ok(Some(out))
     }
 
     // With POINT false, only the returned derivatives are meaningful.
@@ -382,7 +438,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
         {
             return None;
         }
-        let knots = iso.knots.get(iso.degree..=iso.controls.len())?;
+        let knots = iso.knots.get(iso.degree..=iso.pole_count)?;
         if *knots.first()? > from.min(to) || *knots.last()? < from.max(to) {
             return None;
         }
@@ -402,7 +458,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
             return Ok(None);
         }
         // Account for the span scan even when a later span requires quadrature.
-        eval.charge(isoline.controls.len())?;
+        eval.charge(isoline.pole_count)?;
         Ok(Some(AffineColumn { isoline }))
     }
 }
@@ -422,7 +478,86 @@ fn in_domain(value: f64, [low, high]: [f64; 2]) -> Option<f64> {
     }
 }
 
+fn fill_span_partials_batch<const K: usize>(
+    power: &SpanPower,
+    xs: &[f64],
+    out: &mut [Partials],
+    rational: bool,
+    along_u: bool,
+) -> bool {
+    let Ok(batch_xs): Result<[f64; K], _> = xs.try_into() else {
+        return false;
+    };
+    let Some((points, alongs, acrosses)) = power.sample_batch(&batch_xs, rational, true) else {
+        return false;
+    };
+    for i in 0..K {
+        let (du, dv) = if along_u {
+            (alongs[i], acrosses[i])
+        } else {
+            (acrosses[i], alongs[i])
+        };
+        out[i] = Partials {
+            point: points[i],
+            du,
+            dv,
+        };
+    }
+    true
+}
+
+/// Inclusive contracted pole range `[lo, hi]` covering `interval`, falling
+/// back to `[0, count - 1]` when absent, periodic, or outside `domain`.
+fn contracted_pole_range(
+    knots: &[f64],
+    degree: usize,
+    count: usize,
+    domain: [f64; 2],
+    periodic: bool,
+    interval: Option<[f64; 2]>,
+) -> (usize, usize) {
+    let full = (0, if count > 0 { count - 1 } else { 0 });
+    let Some([a, b]) = interval else {
+        return full;
+    };
+    if periodic || count == 0 || !a.is_finite() || !b.is_finite() {
+        return full;
+    }
+    let [d0, d1] = domain;
+    let (low, high) = if a <= b { (a, b) } else { (b, a) };
+    if low < d0 || high > d1 {
+        return full;
+    }
+    let (Some(s_lo), Some(s_hi)) = (
+        span(knots, degree, count, low),
+        span(knots, degree, count, high),
+    ) else {
+        return full;
+    };
+    let Some(j_lo) = s_lo.checked_sub(degree) else {
+        return full;
+    };
+    let j_hi = s_hi.min(count - 1);
+    if j_lo <= j_hi && j_hi < count {
+        (j_lo, j_hi)
+    } else {
+        full
+    }
+}
+
+#[derive(Clone, Copy)]
+struct IsolineSlice<'a> {
+    span_bases: Option<&'a [Option<SpanBasis>]>,
+    range: Option<[f64; 2]>,
+}
+
 impl<'a> Isoline<'a> {
+    fn control_index(&self, global: usize) -> Option<usize> {
+        global
+            .checked_sub(self.pole_offset)
+            .filter(|&i| i < self.controls.len())
+    }
+
     fn new(
         eval: &Eval<'_, '_>,
         surface: &'a NurbsSurface,
@@ -430,8 +565,9 @@ impl<'a> Isoline<'a> {
         [[u0, u1], v]: [[f64; 2]; 2],
         placement: Placement,
         offset_distance: Option<f64>,
-        span_bases: Option<&'a [Option<SpanBasis>]>,
+        slice: IsolineSlice<'a>,
     ) -> Measure<Option<Self>> {
+        let IsolineSlice { span_bases, range } = slice;
         let u = if surface.u_periodic() && !(u0..=u1).contains(&u) {
             u0 + (u - u0).rem_euclid(u1 - u0)
         } else {
@@ -469,9 +605,18 @@ impl<'a> Isoline<'a> {
             .and_then(|n| n.checked_mul(if offset_distance.is_some() { 3 } else { 1 }))
             .ok_or_else(|| eval.work.exhaustion())?;
         eval.charge(work)?;
-        let mut controls = Controls::new(v_count);
-        let mut across = Controls::new(v_count);
-        let mut twice_across = offset_distance.map(|_| Vec::with_capacity(v_count));
+        let (j_lo, j_hi) = contracted_pole_range(
+            surface.v_knots().as_slice(),
+            v_degree,
+            v_count,
+            v,
+            surface.v_periodic(),
+            range,
+        );
+        let span_len = j_hi - j_lo + 1;
+        let mut controls = Controls::new(span_len);
+        let mut across = Controls::new(span_len);
+        let mut twice_across = offset_distance.map(|_| Vec::with_capacity(span_len));
         let u_start = span - u_degree;
         let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
         match surface.pole_grid() {
@@ -483,7 +628,7 @@ impl<'a> Isoline<'a> {
                     return Ok(None);
                 }
                 if let Some(twice_across) = &mut twice_across {
-                    for j in 0..v_count {
+                    for j in j_lo..=j_hi {
                         let mut control = [0.0; 4];
                         let mut partial = [0.0; 4];
                         let mut second = [0.0; 4];
@@ -504,7 +649,7 @@ impl<'a> Isoline<'a> {
                         twice_across.push(second);
                     }
                 } else {
-                    for j in 0..v_count {
+                    for j in j_lo..=j_hi {
                         let mut control = [0.0, 0.0, 0.0, 1.0];
                         let mut partial = [0.0; 4];
                         for (r, row) in active_rows.iter().enumerate() {
@@ -531,7 +676,7 @@ impl<'a> Isoline<'a> {
                     return Ok(None);
                 }
                 if let Some(twice_across) = &mut twice_across {
-                    for j in 0..v_count {
+                    for j in j_lo..=j_hi {
                         let mut control = [0.0; 4];
                         let mut partial = [0.0; 4];
                         let mut second = [0.0; 4];
@@ -554,7 +699,7 @@ impl<'a> Isoline<'a> {
                         twice_across.push(second);
                     }
                 } else {
-                    for j in 0..v_count {
+                    for j in j_lo..=j_hi {
                         let mut control = [0.0; 4];
                         let mut partial = [0.0; 4];
                         for (r, row) in active_rows.iter().enumerate() {
@@ -582,6 +727,8 @@ impl<'a> Isoline<'a> {
             domain: v,
             controls,
             across,
+            pole_offset: j_lo,
+            pole_count: v_count,
             along_u: false,
             kind,
             twice_across,
@@ -602,6 +749,7 @@ impl<'a> Isoline<'a> {
         [u, [v0, v1]]: [[f64; 2]; 2],
         placement: Placement,
         span_bases: Option<&'a [Option<SpanBasis>]>,
+        range: Option<[f64; 2]>,
     ) -> Measure<Option<Self>> {
         let v = if surface.v_periodic() && !(v0..=v1).contains(&v) {
             v0 + (v - v0).rem_euclid(v1 - v0)
@@ -635,11 +783,20 @@ impl<'a> Isoline<'a> {
             .and_then(|n| n.checked_mul(v_degree + 1))
             .ok_or_else(|| eval.work.exhaustion())?;
         eval.charge(work)?;
-        let mut controls = Controls::new(u_count);
-        let mut across = Controls::new(u_count);
+        let (i_lo, i_hi) = contracted_pole_range(
+            surface.u_knots().as_slice(),
+            u_degree,
+            u_count,
+            u,
+            surface.u_periodic(),
+            range,
+        );
+        let span_len = i_hi - i_lo + 1;
+        let mut controls = Controls::new(span_len);
+        let mut across = Controls::new(span_len);
         let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
         if rational {
-            for i in 0..u_count {
+            for i in i_lo..=i_hi {
                 let mut control = [0.0; 4];
                 let mut partial = [0.0; 4];
                 for r in 0..=v_degree {
@@ -659,7 +816,7 @@ impl<'a> Isoline<'a> {
                 across.push(partial);
             }
         } else {
-            for i in 0..u_count {
+            for i in i_lo..=i_hi {
                 let mut control = [0.0, 0.0, 0.0, 1.0];
                 let mut partial = [0.0; 4];
                 for r in 0..=v_degree {
@@ -688,6 +845,8 @@ impl<'a> Isoline<'a> {
             domain: u,
             controls,
             across,
+            pole_offset: i_lo,
+            pole_count: u_count,
             along_u: true,
             kind,
             twice_across: None,
@@ -710,14 +869,14 @@ impl<'a> Isoline<'a> {
         let found = if let Some(found) = cached {
             found
         } else {
-            let found = span(self.knots, self.degree, self.controls.len(), first)?;
+            let found = span(self.knots, self.degree, self.pole_count, first)?;
             self.last_span.set(Some(found));
             found
         };
         let high = *self.knots.get(found + 1)?;
         (last < high
             || (last == first
-                && span(self.knots, self.degree, self.controls.len(), last) == Some(found)))
+                && span(self.knots, self.degree, self.pole_count, last) == Some(found)))
         .then_some(found)
     }
 
@@ -778,12 +937,18 @@ impl<'a> Isoline<'a> {
         let span = if let Some(span) = cached {
             span
         } else {
-            let Some(span) = span(self.knots, self.degree, self.controls.len(), s) else {
+            let Some(span) = span(self.knots, self.degree, self.pole_count, s) else {
                 return Ok(None);
             };
             self.last_span.set(Some(span));
             span
         };
+        let Some(base) = self.control_index(span - self.degree) else {
+            return Ok(None);
+        };
+        if base + self.degree >= self.controls.len() {
+            return Ok(None);
+        }
         if self.twice_across.is_none() && self.degree <= 3 {
             if let Some(partials) = self.span_partials::<POINT>(eval, span, s)? {
                 return Ok(Some(partials));
@@ -803,7 +968,6 @@ impl<'a> Isoline<'a> {
                 let mut point = [0.0; 3];
                 let mut along = [0.0; 3];
                 let mut across = [0.0; 3];
-                let base = span - self.degree;
                 for r in 0..=self.degree {
                     let control = self.controls[base + r];
                     let partial = self.across[base + r];
@@ -841,7 +1005,6 @@ impl<'a> Isoline<'a> {
             let mut point = [0.0; 4];
             let mut along = [0.0; 4];
             let mut across = [0.0; 4];
-            let base = span - self.degree;
             for r in 0..=self.degree {
                 let control = self.controls[base + r];
                 let partial = self.across[base + r];
@@ -901,7 +1064,7 @@ impl<'a> Isoline<'a> {
                 return Ok(None);
             }
             for r in 0..=self.degree {
-                let index = span + r - self.degree;
+                let index = base + r;
                 let (control, partial) = (self.controls[index], self.across[index]);
                 let second = twice_across[index];
                 let val = values[r];
@@ -918,7 +1081,7 @@ impl<'a> Isoline<'a> {
             }
         } else {
             for r in 0..=self.degree {
-                let index = span + r - self.degree;
+                let index = base + r;
                 let (control, partial) = (self.controls[index], self.across[index]);
                 let val = values[r];
                 let slp = slopes[r];
@@ -1213,7 +1376,7 @@ impl SpanPower {
             None => span_basis(knots, degree, span)?,
         };
         let scale = 1.0 / (high - low);
-        let base = span.checked_sub(degree)?;
+        let base = span.checked_sub(degree)?.checked_sub(isoline.pole_offset)?;
         let start = *controls.get(base)?;
         let reference = if rational {
             let weight = start[3];
@@ -1489,6 +1652,125 @@ impl SpanPower {
         Some((points, alongs, acrosses))
     }
 
+    /// Evaluate orientation flux `[d·(du×dv)/3, (du×dv).x, (du×dv).y, (du×dv).z]`
+    /// across `K` nodes in this span using `SoA` Horner loops (strict IEEE-754
+    /// binary64 arithmetic, no FMA, bit-identical to `sample_batch` followed
+    /// by `orientation_density`).
+    #[inline]
+    fn sample_orientation_flux_batch<const K: usize>(
+        &self,
+        xs: &[f64; K],
+        rational: bool,
+        along_u: bool,
+        origin: Point3,
+    ) -> Option<[[f64; 4]; K]> {
+        let mut tau = [0.0; K];
+        for i in 0..K {
+            tau[i] = (xs[i] - self.low) * self.scale;
+        }
+        let horner_lane = |coefficients: &[[f64; 4]; 4], lane: usize| -> [f64; K] {
+            let c0 = coefficients[0][lane];
+            let c1 = coefficients[1][lane];
+            let c2 = coefficients[2][lane];
+            let c3 = coefficients[3][lane];
+            let mut out = [0.0; K];
+            for i in 0..K {
+                let t = tau[i];
+                out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+            }
+            out
+        };
+        let slope_lane = |lane: usize| -> [f64; K] {
+            let c0 = self.along[0][lane];
+            let c1 = self.along[1][lane];
+            let c2 = self.along[2][lane];
+            let mut out = [0.0; K];
+            for i in 0..K {
+                let t = tau[i];
+                out[i] = (c2 * t + c1) * t + c0;
+            }
+            out
+        };
+        let [rx, ry, rz] = self.reference;
+        let mut out = [[0.0; 4]; K];
+        if !rational {
+            let px = horner_lane(&self.point, 0);
+            let py = horner_lane(&self.point, 1);
+            let pz = horner_lane(&self.point, 2);
+            let ax = slope_lane(0);
+            let ay = slope_lane(1);
+            let az = slope_lane(2);
+            let cx = horner_lane(&self.across, 0);
+            let cy = horner_lane(&self.across, 1);
+            let cz = horner_lane(&self.across, 2);
+            for i in 0..K {
+                let point = Point3::new(rx + px[i], ry + py[i], rz + pz[i]);
+                let along = Vector3::new(ax[i], ay[i], az[i]);
+                let across = Vector3::new(cx[i], cy[i], cz[i]);
+                if !(point.is_finite() && along.is_finite() && across.is_finite()) {
+                    return None;
+                }
+                let (du, dv) = if along_u {
+                    (along, across)
+                } else {
+                    (across, along)
+                };
+                let normal = du.cross(dv);
+                let d = point.vector_from(origin);
+                out[i] = [d.dot(normal) / 3.0, normal.x, normal.y, normal.z];
+            }
+            return Some(out);
+        }
+        let pw = horner_lane(&self.point, 3);
+        let mut inv_w = [0.0; K];
+        for i in 0..K {
+            if !(pw[i].is_finite() && pw[i] != 0.0) {
+                return None;
+            }
+            inv_w[i] = 1.0 / pw[i];
+        }
+        let px = horner_lane(&self.point, 0);
+        let py = horner_lane(&self.point, 1);
+        let pz = horner_lane(&self.point, 2);
+        let ax = slope_lane(0);
+        let ay = slope_lane(1);
+        let az = slope_lane(2);
+        let aw = slope_lane(3);
+        let cx = horner_lane(&self.across, 0);
+        let cy = horner_lane(&self.across, 1);
+        let cz = horner_lane(&self.across, 2);
+        let cw = horner_lane(&self.across, 3);
+        for i in 0..K {
+            let inverse = inv_w[i];
+            let ox = px[i] * inverse;
+            let oy = py[i] * inverse;
+            let oz = pz[i] * inverse;
+            let point = Point3::new(rx + ox, ry + oy, rz + oz);
+            let along = Vector3::new(
+                (ax[i] - ox * aw[i]) * inverse,
+                (ay[i] - oy * aw[i]) * inverse,
+                (az[i] - oz * aw[i]) * inverse,
+            );
+            let across = Vector3::new(
+                (cx[i] - ox * cw[i]) * inverse,
+                (cy[i] - oy * cw[i]) * inverse,
+                (cz[i] - oz * cw[i]) * inverse,
+            );
+            if !(point.is_finite() && along.is_finite() && across.is_finite()) {
+                return None;
+            }
+            let (du, dv) = if along_u {
+                (along, across)
+            } else {
+                (across, along)
+            };
+            let normal = du.cross(dv);
+            let d = point.vector_from(origin);
+            out[i] = [d.dot(normal) / 3.0, normal.x, normal.y, normal.z];
+        }
+        Some(out)
+    }
+
     /// Evaluate `|du × dv|` across `xs` in this span. When `!rational`, skips
     /// evaluating `point` completely. Uses structure-of-arrays Horner loops and
     /// a guarded binary64 cross-product norm (relative error <= 7.9e-13 < 1e-12,
@@ -1642,7 +1924,7 @@ impl AffineColumn<'_, '_> {
         };
         let mut value = [0.0_f64; K];
         let mut error = [0.0; K];
-        for i in 1..iso.controls.len() {
+        for i in 1..iso.pole_count {
             if at == end {
                 break;
             }
@@ -1653,10 +1935,12 @@ impl AffineColumn<'_, '_> {
             if low > at {
                 return None;
             }
+            let left = iso.control_index(i - 1)?;
+            let right = iso.control_index(i)?;
             let span = AffineSpan::of(
                 iso,
-                &[iso.controls[i - 1], iso.controls[i]],
-                &[iso.across[i - 1], iso.across[i]],
+                &[iso.controls[left], iso.controls[right]],
+                &[iso.across[left], iso.across[right]],
                 [low, high],
             )?;
             let next = high.min(end);
@@ -2957,7 +3241,7 @@ pub(crate) struct PcurveSpanPower {
 }
 
 impl PcurveSpanPower {
-    fn unusable(span: usize, low: f64, high: f64, last_span: bool) -> Self {
+    pub(crate) fn unusable(span: usize, low: f64, high: f64, last_span: bool) -> Self {
         Self {
             span,
             usable: false,
@@ -3334,7 +3618,7 @@ pub(crate) struct CurveSpanPower {
 }
 
 impl CurveSpanPower {
-    fn unusable(span: usize, low: f64, high: f64, last_span: bool) -> Self {
+    pub(crate) fn unusable(span: usize, low: f64, high: f64, last_span: bool) -> Self {
         Self {
             span,
             usable: false,
@@ -3539,6 +3823,199 @@ impl CurveSpanPower {
     }
 
     #[inline]
+    pub(crate) fn span_index(&self) -> usize {
+        self.span
+    }
+
+    #[inline]
+    pub(crate) fn is_usable(&self) -> bool {
+        self.usable
+    }
+
+    #[inline]
+    pub(crate) fn sample_point_local(&self, t: f64) -> Option<(Point3, f64)> {
+        if !self.usable {
+            return None;
+        }
+        let tau = (t - self.low) * self.scale;
+        let horner = |lane: usize| {
+            ((self.point[3][lane] * tau + self.point[2][lane]) * tau + self.point[1][lane]) * tau
+                + self.point[0][lane]
+        };
+        let [rx, ry, rz] = self.reference;
+        if !self.rational {
+            let x = rx + horner(0);
+            let y = ry + horner(1);
+            let z = rz + horner(2);
+            if !(x.is_finite() && y.is_finite() && z.is_finite()) {
+                return None;
+            }
+            let mut err_l1 = 0.0;
+            for (axis, (val, r)) in [(x, rx), (y, ry), (z, rz)].into_iter().enumerate() {
+                let err = 8.0 * f64::EPSILON * r.abs() + self.point_bound[axis];
+                if self.point_bound[axis] != 0.0 && err > POWER_MAX_REL_ERR * val.abs() {
+                    return None;
+                }
+                err_l1 += err;
+            }
+            return err_l1.is_finite().then_some((Point3::new(x, y, z), err_l1));
+        }
+        let weight = horner(3);
+        if !(weight.is_normal() && weight >= 0.5 * self.min_weight) {
+            return None;
+        }
+        let inv_w = 1.0 / weight;
+        if !inv_w.is_normal() {
+            return None;
+        }
+        let ox = horner(0) * inv_w;
+        let oy = horner(1) * inv_w;
+        let oz = horner(2) * inv_w;
+        let px = rx + ox;
+        let py = ry + oy;
+        let pz = rz + oz;
+        if !(px.is_finite() && py.is_finite() && pz.is_finite()) {
+            return None;
+        }
+        let mut err_l1 = 0.0;
+        for (axis, ((val, off), ref_val)) in [((px, ox), rx), ((py, oy), ry), ((pz, oz), rz)]
+            .into_iter()
+            .enumerate()
+        {
+            let err = 8.0 * f64::EPSILON * ref_val.abs()
+                + (self.point_bound[axis] + off.abs() * self.point_bound[3]) * inv_w;
+            if self.point_bound[axis] != 0.0 && err > POWER_MAX_REL_ERR * val.abs() {
+                return None;
+            }
+            err_l1 += err;
+        }
+        err_l1
+            .is_finite()
+            .then_some((Point3::new(px, py, pz), err_l1))
+    }
+
+    #[inline]
+    pub(crate) fn sample_speeds_batch<const K: usize>(
+        &self,
+        xs: &[f64; K],
+        placement: Placement,
+    ) -> Option<[f64; K]> {
+        if !self.usable {
+            return None;
+        }
+        let mut tau = [0.0; K];
+        for i in 0..K {
+            tau[i] = (xs[i] - self.low) * self.scale;
+        }
+        let horner_lane = |lane: usize| -> [f64; K] {
+            let c0 = self.point[0][lane];
+            let c1 = self.point[1][lane];
+            let c2 = self.point[2][lane];
+            let c3 = self.point[3][lane];
+            let mut out = [0.0; K];
+            for i in 0..K {
+                let t = tau[i];
+                out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+            }
+            out
+        };
+        let slope_lane = |lane: usize| -> [f64; K] {
+            let c0 = self.along[0][lane];
+            let c1 = self.along[1][lane];
+            let c2 = self.along[2][lane];
+            let mut out = [0.0; K];
+            for i in 0..K {
+                let t = tau[i];
+                out[i] = (c2 * t + c1) * t + c0;
+            }
+            out
+        };
+        let mut speeds = [0.0; K];
+        if !self.rational {
+            let ax = slope_lane(0);
+            let ay = slope_lane(1);
+            let az = slope_lane(2);
+            for i in 0..K {
+                let (dx, dy, dz) = (ax[i], ay[i], az[i]);
+                if !(dx.is_finite() && dy.is_finite() && dz.is_finite()) {
+                    return None;
+                }
+                for (axis, dval) in [dx, dy, dz].into_iter().enumerate() {
+                    if self.along_bound[axis] != 0.0
+                        && self.along_bound[axis] > POWER_MAX_REL_ERR * dval.abs()
+                    {
+                        return None;
+                    }
+                }
+                let speed = placement.vector(Vector3::new(dx, dy, dz)).norm();
+                if !speed.is_finite() {
+                    return None;
+                }
+                speeds[i] = speed;
+            }
+            return Some(speeds);
+        }
+        let pw = horner_lane(3);
+        let mut inv_w = [0.0; K];
+        for i in 0..K {
+            if !(pw[i].is_normal() && pw[i] >= 0.5 * self.min_weight) {
+                return None;
+            }
+            let iw = 1.0 / pw[i];
+            if !iw.is_normal() {
+                return None;
+            }
+            inv_w[i] = iw;
+        }
+        let px = horner_lane(0);
+        let py = horner_lane(1);
+        let pz = horner_lane(2);
+        let ax = slope_lane(0);
+        let ay = slope_lane(1);
+        let az = slope_lane(2);
+        let aw = slope_lane(3);
+        for i in 0..K {
+            let iw = inv_w[i];
+            let ox = px[i] * iw;
+            let oy = py[i] * iw;
+            let oz = pz[i] * iw;
+            let wd = aw[i];
+            let dx = (ax[i] - ox * wd) * iw;
+            let dy = (ay[i] - oy * wd) * iw;
+            let dz = (az[i] - oz * wd) * iw;
+            if !(dx.is_finite() && dy.is_finite() && dz.is_finite()) {
+                return None;
+            }
+            for (axis, (dval, off)) in [(dx, ox), (dy, oy), (dz, oz)].into_iter().enumerate() {
+                if self.along_bound[axis] != 0.0 || self.along_bound[3] != 0.0 {
+                    let err = (self.along_bound[axis]
+                        + off.abs() * self.along_bound[3]
+                        + (self.point_bound[axis] * iw) * wd.abs())
+                        * iw
+                        + dval.abs() * (self.point_bound[3] * iw);
+                    if err > POWER_MAX_REL_ERR * dval.abs() {
+                        return None;
+                    }
+                }
+            }
+            let speed = placement.vector(Vector3::new(dx, dy, dz)).norm();
+            if !speed.is_finite() {
+                return None;
+            }
+            speeds[i] = speed;
+        }
+        Some(speeds)
+    }
+
+    /// Evaluate local position and first derivative in pure IEEE-754 binary64
+    /// Horner form (no FMA), guarded by the `5e-13` reference-scale L1 error
+    /// bound for both position and derivative.
+    #[inline]
+    pub(crate) fn point_and_tangent(&self, t: f64) -> Option<(Point3, Vector3)> {
+        self.sample_local(t)
+    }
+
+    #[inline]
     pub(crate) fn sample_local(&self, t: f64) -> Option<(Point3, Vector3)> {
         if !self.usable {
             return None;
@@ -3700,6 +4177,76 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
         }
     }
     nurbs_curve_point_and_tangent_fast(eval, curve, t, placement)
+}
+
+/// Evaluate curve speeds `|C'(t)|` across `K` ordered nodes inside one knot
+/// span with a single cache lock, `SoA` Horner loop, and `WorkBudget` charge.
+pub(crate) fn nurbs_curve_speeds_batch_cached<const K: usize>(
+    eval: &Eval<'_, '_>,
+    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    xs: &[f64; K],
+    placement: Placement,
+    cache: Option<&std::sync::Mutex<Option<CurveSpanPower>>>,
+) -> Measure<Option<[f64; K]>> {
+    let Some(cache) = cache else {
+        return Ok(None);
+    };
+    if K == 0 {
+        return Ok(None);
+    }
+    let Ok(degree) = usize::try_from(curve.degree()) else {
+        return Ok(None);
+    };
+    if !(1..=3).contains(&degree) {
+        return Ok(None);
+    }
+    let knots = curve.knots();
+    let count = curve.pole_count();
+    let (Some(low), Some(high)) = (knots.get(degree).copied(), knots.get(count).copied()) else {
+        return Ok(None);
+    };
+    if xs[0] < low || xs[K - 1] > high {
+        return Ok(None);
+    }
+    let Some(span_idx) = span(knots, degree, count, xs[0]) else {
+        return Ok(None);
+    };
+    let Some(span_high) = knots.get(span_idx + 1).copied() else {
+        return Ok(None);
+    };
+    if !(xs[K - 1] < span_high
+        || (xs[0] == xs[K - 1] && span(knots, degree, count, xs[K - 1]) == Some(span_idx)))
+    {
+        return Ok(None);
+    }
+    let batch_work = K * (degree + 1) * (degree + 2);
+    if eval.work.remaining() < batch_work {
+        return Ok(None);
+    }
+    let mut guard = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.as_ref().is_none_or(|p| p.span != span_idx) {
+        let built = CurveSpanPower::of(curve, span_idx).unwrap_or_else(|| {
+            let s_low = knots.get(span_idx).copied().unwrap_or(0.0);
+            CurveSpanPower::unusable(span_idx, s_low, span_high, span_idx + 1 == count)
+        });
+        *guard = Some(built);
+    }
+    let Some(power) = guard.as_ref().filter(|p| p.usable) else {
+        return Ok(None);
+    };
+    let Some(speeds) = power.sample_speeds_batch(xs, placement) else {
+        return Ok(None);
+    };
+    drop(guard);
+    eval.charge(batch_work)?;
+    Ok(Some(speeds))
+}
+
+/// Find the knot span index of `t` inside a curve's knot vector.
+pub(crate) fn curve_knot_span(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<usize> {
+    span(knots, degree, count, t)
 }
 
 /// The nonzero basis values of `degree` at `t` in `span` and their first
@@ -4153,6 +4700,8 @@ mod tests {
                 degree,
                 domain: [0.0, at],
                 kind: super::ControlKind::new(rational, degree, &controls),
+                pole_offset: 0,
+                pole_count: controls.len(),
                 controls,
                 across,
                 along_u: true,
@@ -4394,6 +4943,8 @@ mod tests {
             knots: &[0.0, 0.0, 0.5, 0.5, 1.0, 1.0],
             degree: 1,
             domain: [0.25, 1.0],
+            pole_offset: 0,
+            pole_count: controls.len(),
             controls,
             across,
             along_u: true,
@@ -5175,7 +5726,10 @@ mod tests {
                                 [u_dom, v_dom],
                                 placement,
                                 offset_distance,
-                                None,
+                                super::IsolineSlice {
+                                    span_bases: None,
+                                    range: None,
+                                },
                             )
                             .unwrap()
                             .unwrap();
@@ -5753,6 +6307,65 @@ mod tests {
         .expect("fast some");
         assert_eq!(tcp.x.to_bits(), tfp.x.to_bits());
         assert_eq!(tct.x.to_bits(), tft.x.to_bits());
+        assert!(
+            translated_power
+                .sample_speeds_batch(&[0.1, 0.25, 0.5, 0.75], Placement::identity())
+                .is_none(),
+            "translated rational curve must fall back under reference-scale guard"
+        );
+        let (tp, terr) = translated_power
+            .sample_point_local(0.25)
+            .expect("translated point accurate relative to |reference|");
+        assert!(rel_err(tp.x, tfp.x) <= 1.0e-12);
+        assert!(
+            (tp.x - tfp.x).abs() <= terr,
+            "error bound {terr} must cover |{} - {}|",
+            tp.x,
+            tfp.x
+        );
+
+        // Verify CurveSpanPower::sample_speeds_batch is bit-identical to scalar tangent norm.
+        for curve in [&poly_curve, &rat_curve] {
+            for placement in [Placement::identity(), placed] {
+                let power = CurveSpanPower::of(curve, 3).expect("span 3 power");
+                let xs8 = [0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.16];
+                let all_local_ok = xs8.iter().all(|&t| power.sample_local(t).is_some());
+                match power.sample_speeds_batch(&xs8, placement) {
+                    Some(speeds) => {
+                        for (i, &speed) in speeds.iter().enumerate() {
+                            let (_, tangent) = power.sample_local(xs8[i]).expect("local");
+                            let want = placement.vector(tangent).norm();
+                            assert_eq!(speed.to_bits(), want.to_bits());
+                        }
+                    }
+                    None => assert!(!all_local_ok, "expected batch to match sample_local"),
+                }
+            }
+        }
+        // Strictly monotone cubic curve must hit the batched speed path.
+        let mono_curve = NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            NurbsPoles3::Polynomial {
+                points: vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(1.0, 2.0, 1.5),
+                    Point3::new(3.0, 5.0, 4.0),
+                    Point3::new(6.0, 9.0, 8.0),
+                ],
+            },
+            false,
+        )
+        .expect("mono curve");
+        let mono_power = CurveSpanPower::of(&mono_curve, 3).expect("mono power");
+        let xs8 = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+        let speeds = mono_power
+            .sample_speeds_batch(&xs8, placed)
+            .expect("mono speeds batch");
+        for (i, &speed) in speeds.iter().enumerate() {
+            let (_, tangent) = mono_power.sample_local(xs8[i]).expect("mono local");
+            assert_eq!(speed.to_bits(), placed.vector(tangent).norm().to_bits());
+        }
 
         // Verify SpanPower::sample_batch::<15> and <7> are bit-identical to scalar sample.
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
@@ -5778,6 +6391,115 @@ mod tests {
             assert_eq!(acrosses[i].x.to_bits(), sc.x.to_bits());
             assert_eq!(acrosses[i].y.to_bits(), sc.y.to_bits());
             assert_eq!(acrosses[i].z.to_bits(), sc.z.to_bits());
+        }
+
+        // Verify K ∈ {2, 3, 4, 5, 6, 8} dispatch in sample_span_partials_into
+        // and fused sample_span_orientation_flux match scalar evaluation bit-for-bit.
+        let origin = Point3::new(-3.0, 2.0, -5.0);
+        let all_xs = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40];
+        let mut buf = [super::Partials {
+            point: Point3::new(0.0, 0.0, 0.0),
+            du: Vector3::new(0.0, 0.0, 0.0),
+            dv: Vector3::new(0.0, 0.0, 0.0),
+        }; 8];
+        for len in [2_usize, 3, 4, 5, 6, 8] {
+            assert!(column
+                .sample_span_partials_into(&eval, &all_xs[..len], &mut buf[..len])
+                .expect("batch partials ok"));
+            for i in 0..len {
+                let (sp, sa, sc) = power.sample(all_xs[i], true, true).expect("scalar");
+                assert_eq!(buf[i].point.x.to_bits(), sp.x.to_bits());
+                assert_eq!(buf[i].point.y.to_bits(), sp.y.to_bits());
+                assert_eq!(buf[i].point.z.to_bits(), sp.z.to_bits());
+                assert_eq!(buf[i].du.x.to_bits(), sc.x.to_bits());
+                assert_eq!(buf[i].du.y.to_bits(), sc.y.to_bits());
+                assert_eq!(buf[i].du.z.to_bits(), sc.z.to_bits());
+                assert_eq!(buf[i].dv.x.to_bits(), sa.x.to_bits());
+                assert_eq!(buf[i].dv.y.to_bits(), sa.y.to_bits());
+                assert_eq!(buf[i].dv.z.to_bits(), sa.z.to_bits());
+            }
+        }
+        let flux8 = column
+            .sample_span_orientation_flux(&eval, &all_xs, origin)
+            .expect("flux ok")
+            .expect("flux some");
+        for i in 0..8 {
+            let normal = buf[i].du.cross(buf[i].dv);
+            let d = buf[i].point.vector_from(origin);
+            let want = [d.dot(normal) / 3.0, normal.x, normal.y, normal.z];
+            for k in 0..4 {
+                assert_eq!(flux8[i][k].to_bits(), want[k].to_bits());
+            }
+        }
+
+        // Verify range-restricted Isoline contracts fewer poles, keeps identical
+        // work charge, and evaluates bit-identically inside the restricted range.
+        let mut multi_builder = Builder::new();
+        let multi_rows: Vec<Vec<([f64; 3], f64)>> = (0..7)
+            .map(|i| {
+                (0..7)
+                    .map(|j| {
+                        let x = f64::from(i) * 1.1;
+                        let y = f64::from(j) * 0.9;
+                        let z = (x * 0.4).sin() + (y * 0.3).cos();
+                        ([x, y, z], 1.0 + 0.2 * f64::from((i + j) % 3))
+                    })
+                    .collect()
+            })
+            .collect();
+        let multi_knots = vec![0.0, 0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0];
+        let multi_id = multi_builder.nurbs((3, multi_knots.clone()), (3, multi_knots), &multi_rows);
+        multi_builder.face(&multi_id, Sense::Forward, &[], false);
+        let multi_ir = multi_builder.finish(BodyKind::Sheet);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(multi_surf)) =
+            &multi_ir.geometry.surfaces[0].geometry
+        else {
+            panic!("nurbs");
+        };
+        let multi_chart = Chart::Nurbs(NurbsChart::new(multi_surf, placed).expect("chart"));
+        for along_u in [false, true] {
+            let before_full = eval.work.slice().consumed();
+            let full = if along_u {
+                Column::across_with_bases_in_range(&eval, &multi_chart, 0.6, None, None).unwrap()
+            } else {
+                Column::new_with_bases_in_range(&eval, &multi_chart, 0.6, None, None).unwrap()
+            };
+            let charge_full = eval.work.slice().consumed() - before_full;
+            let before_sub = eval.work.slice().consumed();
+            let sub = if along_u {
+                Column::across_with_bases_in_range(
+                    &eval,
+                    &multi_chart,
+                    0.6,
+                    None,
+                    Some([0.52, 0.72]),
+                )
+                .unwrap()
+            } else {
+                Column::new_with_bases_in_range(&eval, &multi_chart, 0.6, None, Some([0.52, 0.72]))
+                    .unwrap()
+            };
+            let charge_sub = eval.work.slice().consumed() - before_sub;
+            assert_eq!(
+                charge_full, charge_sub,
+                "range restriction must keep exact charge"
+            );
+            let sub_iso = sub.isoline.as_ref().unwrap();
+            assert!(sub_iso.pole_offset > 0);
+            assert!(sub_iso.controls.len() < sub_iso.pole_count);
+            for &s in &[0.52, 0.57, 0.62, 0.68, 0.72] {
+                let want = full.partials(&eval, s).unwrap();
+                let got = sub.partials(&eval, s).unwrap();
+                assert_eq!(got.point.x.to_bits(), want.point.x.to_bits());
+                assert_eq!(got.point.y.to_bits(), want.point.y.to_bits());
+                assert_eq!(got.point.z.to_bits(), want.point.z.to_bits());
+                assert_eq!(got.du.x.to_bits(), want.du.x.to_bits());
+                assert_eq!(got.dv.z.to_bits(), want.dv.z.to_bits());
+            }
+            // Outside the restricted range falls back cleanly via chart.partials.
+            let outside = sub.partials(&eval, 0.1).unwrap();
+            let expected_outside = full.partials(&eval, 0.1).unwrap();
+            assert!(rel_err(outside.point.x, expected_outside.point.x) <= 1.0e-12);
         }
     }
 }

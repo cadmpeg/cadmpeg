@@ -190,8 +190,9 @@ pub struct RigidBody {
     pub starts_asleep: bool,
 }
 
-/// The shape a collider gives its target's geometry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+/// The shape a collider gives its target's geometry, or a primitive shape
+/// stated in the target's coordinates in place of its geometry.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ColliderShape {
@@ -218,6 +219,45 @@ pub enum ColliderShape {
         /// Application-defined approximation name.
         name: String,
     },
+    /// The points within `radius` of the segment from `start` to `end`.
+    /// The two points are distinct.
+    Capsule {
+        /// One end of the axis segment, in millimetres.
+        start: FinitePoint3,
+        /// The other end of the axis segment, in millimetres.
+        end: FinitePoint3,
+        /// Radius in millimetres.
+        radius: PositiveReal,
+    },
+    /// The points within `radius` of `center`.
+    Sphere {
+        /// Center in millimetres.
+        center: FinitePoint3,
+        /// Radius in millimetres.
+        radius: PositiveReal,
+    },
+    /// A box with its center at the origin of `placement` and its edges
+    /// along the axes of `placement`.
+    Cuboid {
+        /// Rigid placement of the box frame in the target's coordinates,
+        /// with its translation in millimetres.
+        placement: Transform,
+        /// Edge lengths along the x, y, and z axes of the box frame, in
+        /// millimetres.
+        size: [PositiveReal; 3],
+    },
+}
+
+impl ColliderShape {
+    /// Whether the shape is a primitive stated in the target's coordinates,
+    /// not a shape of the target's geometry.
+    #[must_use]
+    pub const fn is_primitive(&self) -> bool {
+        matches!(
+            self,
+            Self::Capsule { .. } | Self::Sphere { .. } | Self::Cuboid { .. }
+        )
+    }
 }
 
 /// Geometry that a simulation uses for contact.
@@ -228,6 +268,8 @@ pub struct Collider {
     /// Globally unique record identity.
     pub id: ColliderId,
     /// The geometry: a body, or the bodies of an occurrence or a definition.
+    /// For a primitive shape, the entity whose coordinates state the shape
+    /// and that the shape moves with.
     pub target: InstanceTarget<PhysicsTarget>,
     /// The contact shape.
     pub shape: ColliderShape,

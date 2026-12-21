@@ -778,10 +778,8 @@ impl AssemblyPlacementRecordWire {
 }
 
 impl AssemblyPlacementRecord {
-    pub(crate) fn matches_component_key(&self, key: u32) -> bool {
-        self.suffix_len.get() == 4
-            && self.suffix_sha256
-                == cadmpeg_ir::hash::digest::Sha256Digest::digest(&key.to_le_bytes())
+    pub(crate) fn component_digest(&self) -> Option<&cadmpeg_ir::hash::digest::Sha256Digest> {
+        (self.suffix_len.get() == 4).then_some(&self.suffix_sha256)
     }
 }
 

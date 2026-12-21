@@ -100,45 +100,36 @@ pub(in super::super) fn feature_entity_dependencies(
     tables: &[crate::feature::entity::FeatureEntityTable],
     feature_id: u32,
 ) -> Vec<u32> {
-    let mut dependencies = Vec::new();
+    let consumers = tables
+        .iter()
+        .filter(|table| table.feature_id == feature_id && table.table_class_id == 100)
+        .flat_map(|table| &table.entries)
+        .map(|entry| entry.entity_id);
+    let mut producers = BTreeMap::new();
+    for id in consumers.clone() {
+        producers.insert(id, None);
+    }
+    if producers.is_empty() {
+        return Vec::new();
+    }
     for table in tables {
-        if table.feature_id != feature_id || table.table_class_id != 100 {
-            continue;
-        }
         for entry in &table.entries {
-            let Some(producer) = unique_feature_entity_producer(tables, entry.entity_id) else {
-                continue;
-            };
-            if producer == feature_id {
+            if entry.class_id() != 200 {
                 continue;
             }
-            if !dependencies.contains(&producer) {
-                dependencies.push(producer);
+            if let Some(owner) = producers.get_mut(&entry.entity_id) {
+                if *owner.get_or_insert(table.feature_id) != table.feature_id {
+                    // Conflicting owners permanently disqualify this entity.
+                    producers.remove(&entry.entity_id);
+                }
             }
         }
     }
-    dependencies
-}
-
-fn unique_feature_entity_producer(
-    tables: &[crate::feature::entity::FeatureEntityTable],
-    entity_id: u32,
-) -> Option<u32> {
-    let mut producer = None;
-    for table in tables {
-        if table
-            .entries
-            .iter()
-            .any(|entry| entry.class_id() == 200 && entry.entity_id == entity_id)
-        {
-            match producer {
-                Some(owner) if owner != table.feature_id => return None,
-                None => producer = Some(table.feature_id),
-                _ => {}
-            }
-        }
-    }
-    producer
+    let mut seen = BTreeSet::new();
+    consumers
+        .filter_map(|id| producers.remove(&id).flatten())
+        .filter(|&owner| owner != feature_id && seen.insert(owner))
+        .collect()
 }
 
 fn unique_preceding_feature_entity_producer(
@@ -149,9 +140,9 @@ fn unique_preceding_feature_entity_producer(
     let mut producer = None;
     for table in tables {
         for entry in &table.entries {
-            if entry.class_id() == 200
-                && entry.entity_id == entity_id
+            if entry.entity_id == entity_id
                 && entry.offset < consumer_offset
+                && entry.class_id() == 200
             {
                 if producer.is_some() {
                     return None;

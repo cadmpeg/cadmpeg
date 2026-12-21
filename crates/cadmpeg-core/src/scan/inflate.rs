@@ -58,7 +58,8 @@ impl ScanBudget<'_> {
             self.release_expansion(u64_from_index(capacity - produced));
             input.req_take(consumed)?;
             output
-                .try_reserve_exact(produced)
+                .try_reserve(produced)
+                .or_else(|_| output.try_reserve_exact(produced))
                 .map_err(|_| StopReason::RetainedBytes)?;
             output.extend_from_slice(&chunk[..produced]);
             if status == Status::StreamEnd {

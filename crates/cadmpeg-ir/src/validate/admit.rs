@@ -116,6 +116,7 @@ macro_rules! draft_core_rules {
             crate::rule_name!("geometry_consistency.surface-offset-solved-curve-misses-base"),
             crate::rule_name!("identity_order.entity-id-does-not-match-format"),
             crate::rule_name!("identity_order.entity-id-not-globally-unique"),
+            crate::rule_name!("physics.collider-primitive-invalid"),
             crate::rule_name!("physics.references-missing"),
             crate::rule_name!("point_clouds.held-external-product-definition"),
             crate::rule_name!("point_clouds.references-missing-product-definition"),

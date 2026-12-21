@@ -4,6 +4,7 @@
 pub(crate) mod construction;
 
 use crate::container::ContainerScan;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::ids::{self, native_stream};
 use crate::layout::compact_selection_envelope_prefix as selection_prefix;
 use crate::layout::{
@@ -16,7 +17,6 @@ use crate::records::feature::form_evidence as native;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use std::collections::{HashMap, HashSet};
 
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::ids::{NativeId, SubdId};
@@ -138,8 +138,8 @@ impl ReferenceSlot {
 
 #[derive(Default)]
 struct ReferenceGroups {
-    origins: HashMap<ReferenceLane, HashMap<PhysicalGroup, FormReferenceGroup>>,
-    active: HashSet<GroupKey>,
+    origins: FastMap<ReferenceLane, FastMap<PhysicalGroup, FormReferenceGroup>>,
+    active: FastSet<GroupKey>,
 }
 
 fn group_allocation_error<T>(ctx: &DecodeContext<'_>, count: usize) -> CodecError {
@@ -256,7 +256,7 @@ impl ReferenceGroups {
         } else {
             self.origins
                 .try_reserve(1)
-                .map_err(|_| group_allocation_error::<(ReferenceLane, HashMap<PhysicalGroup, FormReferenceGroup>)>(ctx, 1))?;
+                .map_err(|_| group_allocation_error::<(ReferenceLane, FastMap<PhysicalGroup, FormReferenceGroup>)>(ctx, 1))?;
             let stored_lane = ReferenceLane {
                 source: NativeId::mint(group_string(ctx, lane.source.as_str())?)
                     .map_err(CodecError::malformed)?,
@@ -699,8 +699,8 @@ fn membership_evidence_conflicts(inputs: &FormInputs) -> bool {
     if membership_count_conflicts(inputs) {
         return true;
     }
-    let mut positions = HashMap::new();
-    let mut positions_by_member = HashMap::new();
+    let mut positions = crate::history_records::fast_map::FastMap::default();
+    let mut positions_by_member = crate::history_records::fast_map::FastMap::default();
     for evidence in &inputs.position_evidence {
         if positions
             .insert(evidence.ordinal, evidence.observation)
@@ -712,7 +712,7 @@ fn membership_evidence_conflicts(inputs: &FormInputs) -> bool {
             return true;
         }
     }
-    let mut seen = HashSet::new();
+    let mut seen = crate::history_records::fast_map::FastSet::default();
     let members = inputs
         .order_evidence
         .iter()
@@ -782,7 +782,7 @@ fn remap_membership(
 }
 
 fn membership_has_duplicate_members(membership: &FormMembership) -> bool {
-    let mut seen = HashSet::new();
+    let mut seen = crate::history_records::fast_map::FastSet::default();
     match membership {
         FormMembership::Complete { members, .. } => {
             members.iter().any(|index| !seen.insert(*index))
@@ -892,7 +892,7 @@ fn merge_memberships(left: FormMembership, right: FormMembership) -> FormMembers
         (Some(a), _) | (_, Some(a)) => Some(a),
         _ => None,
     };
-    let mut conflicting = HashSet::new();
+    let mut conflicting = FastSet::default();
     let mut members: Vec<FormMember> = Vec::new();
     for member in first.into_iter().chain(more) {
         if let Some(existing) = members
@@ -1293,7 +1293,7 @@ impl FormFacts {
                         .iter()
                         .filter(|e| e.observation == member.observation)
                         .map(|e| e.ordinal)
-                        .collect::<HashSet<_>>();
+                        .collect::<FastSet<_>>();
                     if positions.len() > 1
                         || positions.iter().any(|ordinal| {
                             self.inputs.position_evidence.iter().any(|e| {
@@ -1546,8 +1546,8 @@ impl FormFacts {
         for entry in ambiguous {
             self.detach_resource_entry(&entry);
         }
-        let mut groups: HashMap<cadmpeg_core::text::NonBlankString, Vec<(SubdId, FormResource)>> =
-            HashMap::new();
+        let mut groups: FastMap<cadmpeg_core::text::NonBlankString, Vec<(SubdId, FormResource)>> =
+            FastMap::default();
         for observation in &self.observations {
             if let FormCageBinding::Decoded {
                 cage,
@@ -1572,7 +1572,7 @@ impl FormFacts {
                 associations
                     .iter()
                     .map(|(cage, _)| cage)
-                    .collect::<HashSet<_>>()
+                    .collect::<FastSet<_>>()
                     .len()
                     > 1
             })
@@ -2251,7 +2251,7 @@ impl FormFacts {
         closed: bool,
     ) -> Result<FormMembership, CodecError> {
         let mut members = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = FastSet::default();
         let mut complete = closed && (cardinality == Some(0) || !slots.is_empty());
         for (ordinal, alternatives) in slots.into_iter().enumerate() {
             let mut alternatives = alternatives.into_iter();
@@ -2784,7 +2784,7 @@ fn body_membership(
         ..
     } = source;
     let mut slots = Vec::new();
-    let mut foreign_surfaces = HashSet::new();
+    let mut foreign_surfaces = FastSet::default();
     let mut foreign_proven = true;
     let mut closed = !types.unsupported_bodies;
     if types.unsupported_bodies {
@@ -3141,7 +3141,7 @@ fn no_cage_object_names_scope(
     form_scopes: &[&DesignParameterScope],
 ) -> Result<bool, CodecError> {
     let scope = u64::from(source.scope.record_index);
-    let mut objects = HashSet::new();
+    let mut objects = FastSet::default();
     for other in form_scopes {
         if let Some(limit) = ctx.resource_refusal() {
             return Err(CodecError::ResourceLimit(limit));
@@ -3215,7 +3215,7 @@ fn cage_entries_of_other_owners<'a>(
     scan: &'a ContainerScan,
     types: &FormRecordTypes,
     serializers: &FormCageSerializers,
-    foreign_surfaces: &HashSet<u64>,
+    foreign_surfaces: &FastSet<u64>,
 ) -> Option<Vec<&'a str>> {
     let folder = scan.design_asset_folder()?;
     if !serializers
@@ -3225,7 +3225,7 @@ fn cage_entries_of_other_owners<'a>(
     {
         return None;
     }
-    let mut claims = HashMap::<String, Vec<(u64, &FormSerializer)>>::new();
+    let mut claims = FastMap::<String, Vec<(u64, &FormSerializer)>>::default();
     for (&surface, entries) in &serializers.entries {
         for serializer in entries {
             claims
@@ -3238,7 +3238,7 @@ fn cage_entries_of_other_owners<'a>(
                 .push((surface, serializer));
         }
     }
-    let mut cage_surfaces = HashSet::new();
+    let mut cage_surfaces = FastSet::default();
     scan.entries
         .iter()
         .filter(|entry| crate::tsm::is_cage_entry(folder, &entry.name))
@@ -3385,13 +3385,13 @@ struct FormRecordTypes {
     unsupported_bodies: bool,
     serializers: Vec<u32>,
     unsupported_serializers: bool,
-    result_owners: HashSet<u64>,
-    other_result_owners: HashSet<u64>,
-    surfaces: HashSet<u64>,
-    selection_groups: HashMap<u32, u32>,
-    body_containers: HashSet<u64>,
-    scene_nodes: HashSet<u64>,
-    registered: HashMap<u64, Option<usize>>,
+    result_owners: FastSet<u64>,
+    other_result_owners: FastSet<u64>,
+    surfaces: FastSet<u64>,
+    selection_groups: FastMap<u32, u32>,
+    body_containers: FastSet<u64>,
+    scene_nodes: FastSet<u64>,
+    registered: FastMap<u64, Option<usize>>,
     type_guids: Vec<String>,
 }
 
@@ -4116,7 +4116,7 @@ fn form_cage_lists(
     scope_record_index: u32,
 ) -> Result<Vec<FormCageList>, CodecError> {
     let mut lists = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen = FastSet::default();
     for record in references {
         if !seen.insert(record) {
             continue;
@@ -4332,9 +4332,9 @@ fn bind_body_runs(
 }
 struct FormCageSerializers {
     ordered: Vec<u64>,
-    entries: HashMap<u64, Vec<FormSerializer>>,
+    entries: FastMap<u64, Vec<FormSerializer>>,
     unbound: Vec<FormSerializer>,
-    primary_offsets: HashMap<u32, HashSet<usize>>,
+    primary_offsets: FastMap<u32, FastSet<usize>>,
 }
 
 impl FormCageSerializers {
@@ -4345,7 +4345,7 @@ impl FormCageSerializers {
             .flatten()
             .chain(self.unbound.iter())
             .map(|entry| entry.offset)
-            .collect::<HashSet<_>>();
+            .collect::<FastSet<_>>();
         for (record, primary) in other.primary_offsets {
             self.primary_offsets
                 .entry(record)
@@ -4437,7 +4437,7 @@ fn form_cage_serializers(
         };
         frames.push((offset, frame));
     }
-    let mut primary_offsets = HashMap::<u32, HashSet<usize>>::new();
+    let mut primary_offsets = FastMap::<u32, FastSet<usize>>::default();
     for (offset, _) in &frames {
         if let Some(record) = View::u32_le_at(bytes, offset + 7) {
             primary_offsets.entry(record).or_default().insert(*offset);
@@ -4467,7 +4467,7 @@ fn form_typed_serializers(
         .flat_map(|serializer| records.offsets(*serializer).iter().copied())
         .collect::<Vec<_>>();
     offsets.sort_unstable();
-    let mut primary_offsets = HashMap::<u32, HashSet<usize>>::new();
+    let mut primary_offsets = FastMap::<u32, FastSet<usize>>::default();
     for &offset in &offsets {
         let primary_type = bytes
             .get(offset + 4..offset + 7)
@@ -4528,7 +4528,7 @@ fn collect_form_cage_serializers(
     frames: impl IntoIterator<Item = (usize, FormSerializerFrame)>,
 ) -> Result<FormCageSerializers, CodecError> {
     let mut ordered = Vec::new();
-    let mut entries: HashMap<u64, Vec<FormSerializer>> = HashMap::new();
+    let mut entries: FastMap<u64, Vec<FormSerializer>> = FastMap::default();
     let mut unbound = Vec::new();
     for (offset, frame) in frames {
         let Some((reference, entry_name, frame_valid)) =
@@ -4566,7 +4566,7 @@ fn collect_form_cage_serializers(
             group: None,
         });
     }
-    let mut primary_offsets = HashMap::<u32, HashSet<usize>>::new();
+    let mut primary_offsets = FastMap::<u32, FastSet<usize>>::default();
     for entry in entries.values().flatten().chain(unbound.iter()) {
         primary_offsets
             .entry(entry.record)
@@ -4685,12 +4685,12 @@ fn ordered_observations(
     let mut pending = members
         .iter()
         .map(|member| member.observation)
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let mut predecessors = pending
         .iter()
         .copied()
-        .map(|index| (index, HashSet::new()))
-        .collect::<HashMap<_, _>>();
+        .map(|index| (index, FastSet::default()))
+        .collect::<FastMap<_, _>>();
     for (_, members) in evidence
         .iter()
         .map(|claim| (claim.order, claim.members.as_slice()))

@@ -1926,12 +1926,20 @@ fn cover_cycle_by_rows(
 ) -> Result<Option<BoundaryDraft>, CodecError> {
     let length = cycle.len();
     let mut matches = Vec::new();
+    let mut starts = HashMap::<u32, Vec<usize>>::new();
+    for (start, &handle) in cycle.iter().enumerate() {
+        starts.entry(handle).or_default().push(start);
+    }
     for (edge_row, row) in rows.iter().enumerate() {
         let Some(pattern) = row.boundary_pattern() else {
             continue;
         };
         let mut row_match = None;
-        for start in 0..length {
+        let first = pattern[0];
+        let last = pattern[pattern.len() - 1];
+        let forward_starts = starts.get(&first);
+        let reverse_starts = (last != first).then(|| starts.get(&last)).flatten();
+        for &start in forward_starts.into_iter().chain(reverse_starts).flatten() {
             let forward = pattern
                 .iter()
                 .enumerate()

@@ -2,18 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_measure::value::Reading;
+use cadmpeg_measure::value::{BoxKind, Reading};
 
 use super::*;
 
 // STEP exports round coordinates and approximate spline carriers independently.
 const VOLUME_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 const BOX_ABSOLUTE_TOLERANCE_MM: f64 = 1.0e-5;
-/// Parts with a face whose spline surface is not decoded. Only their counts are
-/// compared, and the decode must report the surface. Remove a part here when
-/// its surface is read.
-const UNREAD_SURFACE_PARTS: [&str; 1] = ["varfillet_revolve.AD_PRT"];
-
 /// The surface histogram with each procedural carrier counted as the fitted
 /// spline that it caches. A loft face keeps its skinning construction in the
 /// Alibre decode, and STEP states only the spline.
@@ -58,6 +53,18 @@ fn stated_volume(body: &BodyMeasures) -> (f64, f64) {
     (sense, sense_error)
 }
 
+/// The corners of the tight box a box value states. An enclosing box rests on
+/// the control hull of a spline carrier, which differs between the Alibre
+/// carrier and the STEP spline, so the tight boundary box states the extent.
+fn tight_box(value: &cadmpeg_measure::value::BoxValue) -> ([f64; 3], [f64; 3]) {
+    let (min, max) = match (value.kind, &value.boundary) {
+        (BoxKind::Tight, _) => (value.min.get(), value.max.get()),
+        (BoxKind::Conservative, Some(boundary)) => (boundary.min.get(), boundary.max.get()),
+        (BoxKind::Conservative, None) => panic!("an enclosing box needs its boundary box"),
+    };
+    ([min.x, min.y, min.z], [max.x, max.y, max.z])
+}
+
 #[test]
 fn every_corpus_part_matches_its_step_twin() {
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/alibre");
@@ -98,20 +105,10 @@ fn every_corpus_part_matches_its_step_twin() {
             }
             assert_eq!(part.faces(), twin.faces(), "face count");
             assert_eq!(part.edges(), twin.edges(), "edge count");
-            let unread = part.surface_kinds().contains_key(&SurfaceKind::Unknown);
-            assert_eq!(
-                unread,
-                UNREAD_SURFACE_PARTS.contains(&name),
+            assert!(
+                !part.surface_kinds().contains_key(&SurfaceKind::Unknown),
                 "unread surface"
             );
-            if unread {
-                assert!(
-                    loss_kinds(&decoded)
-                        .contains(&AlibreLossCode::GeometryProceduralSurfaceUntyped.kind()),
-                    "an unread surface must be reported"
-                );
-                return;
-            }
             assert_eq!(
                 solved_surface_kinds(&part),
                 solved_surface_kinds(&twin),
@@ -127,11 +124,9 @@ fn every_corpus_part_matches_its_step_twin() {
             );
             let actual = part.bbox().measured().expect("Alibre box must be measured");
             let expected = twin.bbox().measured().expect("STEP box must be measured");
-            for (a, b) in [
-                (&actual.value().min, &expected.value().min),
-                (&actual.value().max, &expected.value().max),
-            ] {
-                for (a, b) in [a.x, a.y, a.z].into_iter().zip([b.x, b.y, b.z]) {
+            let (actual, expected) = (tight_box(actual.value()), tight_box(expected.value()));
+            for (a, b) in [(actual.0, expected.0), (actual.1, expected.1)] {
+                for (a, b) in a.into_iter().zip(b) {
                     assert!(
                         (a - b).abs() <= BOX_ABSOLUTE_TOLERANCE_MM,
                         "box coordinate {a} versus {b}"

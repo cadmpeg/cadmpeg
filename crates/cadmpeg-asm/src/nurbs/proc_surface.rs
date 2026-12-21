@@ -60,6 +60,7 @@ pub enum EmbeddedOffsetLayout {
 pub struct DecodedProceduralSurface {
     definition: DecodedProceduralSurfaceDefinition,
     cache: ProceduralSurfaceCache,
+    unprojected_native_fields: bool,
 }
 
 #[derive(Clone)]
@@ -76,6 +77,7 @@ impl DecodedProceduralSurface {
         Self {
             definition,
             cache: ProceduralSurfaceCache::Legacy(cache_fit_tolerance),
+            unprojected_native_fields: false,
         }
     }
 
@@ -83,7 +85,17 @@ impl DecodedProceduralSurface {
         Self {
             definition,
             cache: ProceduralSurfaceCache::Revision,
+            unprojected_native_fields: false,
         }
+    }
+
+    pub(super) fn with_unprojected_native_fields(mut self) -> Self {
+        self.unprojected_native_fields = true;
+        self
+    }
+
+    pub(crate) fn has_unprojected_native_fields(&self) -> bool {
+        self.unprojected_native_fields
     }
 
     /// Borrow the native construction definition.

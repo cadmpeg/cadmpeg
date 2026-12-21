@@ -82,7 +82,7 @@ fn in_wedge(at: Uv, next: Uv, previous: Uv, point: Uv) -> bool {
 fn bridge(
     points: &[Uv],
     mut outer: Vec<usize>,
-    mut holes: Vec<Vec<usize>>,
+    holes: Vec<Vec<usize>>,
 ) -> Result<Vec<usize>, Refusal> {
     // Holes farthest to the right join first, so later bridges see them.
     let rightmost = |ring: &[usize]| -> usize {
@@ -95,13 +95,20 @@ fn bridge(
             })
             .map_or(0, |(position, _)| position)
     };
-    holes.sort_by(|a, b| {
-        let x = |ring: &Vec<usize>| points[ring[rightmost(ring)]][0];
-        x(b).total_cmp(&x(a)).then(a[0].cmp(&b[0]))
+    let mut holes: Vec<_> = holes
+        .into_iter()
+        .map(|ring| {
+            let at = rightmost(&ring);
+            (ring, at)
+        })
+        .collect();
+    holes.sort_by(|&(ref a, i), &(ref b, j)| {
+        points[b[j]][0]
+            .total_cmp(&points[a[i]][0])
+            .then(a[0].cmp(&b[0]))
     });
     for at in 0..holes.len() {
-        let hole = holes[at].clone();
-        let from_position = rightmost(&hole);
+        let (ref hole, from_position) = holes[at];
         let from = hole[from_position];
         let mut candidates: Vec<usize> = (0..outer.len()).collect();
         candidates.sort_by(|a, b| {
@@ -112,9 +119,9 @@ fn bridge(
             };
             gap(a).total_cmp(&gap(b)).then(a.cmp(b))
         });
-        let others: Vec<&[usize]> = holes[at + 1..].iter().map(Vec::as_slice).collect();
-        let mut rings: Vec<&[usize]> = vec![outer.as_slice(), hole.as_slice()];
-        rings.extend(others);
+        let mut rings = Vec::with_capacity(1 + holes.len() - at);
+        rings.push(outer.as_slice());
+        rings.extend(holes[at..].iter().map(|(ring, _)| ring.as_slice()));
         let target = candidates
             .into_iter()
             .find(|position| visible(points, from, outer[*position], &rings))

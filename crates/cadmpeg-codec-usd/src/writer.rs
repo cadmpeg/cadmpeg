@@ -1327,7 +1327,13 @@ impl<'ir> Writer<'ir> {
                 placement.properties.push(relationship);
             }
         }
-        if root.is_none() && children.is_empty() && !shared {
+        if root.is_none()
+            && children.is_empty()
+            && !shared
+            && !self
+                .physics
+                .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
+        {
             match (bodies.as_slice(), meshes.as_slice()) {
                 ([body], []) => {
                     if !has_binding
@@ -1396,6 +1402,12 @@ impl<'ir> Writer<'ir> {
         }
         self.bodies(&bodies, &mut child_names, &Placement::default(), None);
         self.definition_mesh_prims(&meshes, &mut child_names);
+        if !shared {
+            let primitives = self
+                .physics
+                .primitives(Some(&occurrence.id), Some(&occurrence.prototype));
+            self.primitive_prims(&primitives, &mut child_names);
+        }
         for child in children {
             self.occurrence(child, &mut child_names, None, &path);
         }
@@ -1413,6 +1425,9 @@ impl<'ir> Writer<'ir> {
     fn is_leaf(&self, occurrence: &Occurrence) -> bool {
         self.children(occurrence).is_empty()
             && !self.shared.contains_key(&occurrence.prototype)
+            && !self
+                .physics
+                .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
             && self
                 .definitions
                 .get(&occurrence.prototype)
@@ -1544,6 +1559,31 @@ impl<'ir> Writer<'ir> {
             self.out.line(&format!("    {item}"));
         }
         self.out.line(")");
+    }
+
+    /// Writes the prims of primitive colliders, with the guide purpose.
+    fn primitive_prims(&mut self, primitives: &[physics::Primitive], names: &mut Names) {
+        for primitive in primitives {
+            let name = names.unique("Collider");
+            let placement = Placement {
+                transform: Some(&primitive.prim.transform),
+                scale: primitive.prim.scale,
+                properties: primitive.physics.1.clone(),
+                ..Placement::default()
+            };
+            self.prim_head(
+                &format!("def {}", primitive.prim.type_name),
+                &name,
+                &primitive.physics.0,
+            );
+            self.out.open();
+            for line in &primitive.prim.properties {
+                self.out.line(line);
+            }
+            self.out.line("uniform token purpose = \"guide\"");
+            self.placement(&placement);
+            self.out.close();
+        }
     }
 
     /// Writes the visibility and transform ops of a placement.
@@ -2121,7 +2161,7 @@ impl<'ir> Writer<'ir> {
             let Some(face) = group.face.as_ref().filter(|_| own.is_none()) else {
                 continue;
             };
-            if let Some(path) = self.binding_path(&face.to_string()) {
+            if let Some(path) = self.face_binding_path(face) {
                 face_materials.entry(path).or_default().extend(
                     group
                         .triangles
@@ -2467,9 +2507,9 @@ impl<'ir> Writer<'ir> {
 
     /// The abstract `Prototypes` prim with the shared definitions.
     fn prototypes_with_workers(&mut self, workers: usize) {
-        const PROTOTYPE_WAVE: usize = 16;
-        const PREFORMAT_MESH_LIMIT: usize = 25_000;
-        const PREFORMAT_WAVE_WEIGHT: usize = 64_000;
+        const PROTOTYPE_WAVE: usize = 64;
+        const PREFORMAT_MESH_LIMIT: usize = 50_000;
+        const PREFORMAT_WAVE_WEIGHT: usize = 256_000;
         self.out.blank();
         self.out.name_next(PROTOTYPES);
         self.out.line(&format!("class {}", quoted(PROTOTYPES)));
@@ -2504,14 +2544,17 @@ impl<'ir> Writer<'ir> {
                     let bodies = self.definition_bodies(definition);
                     let occurrences = self.owned_occurrences(definition);
                     let meshes = self.definition_meshes(&definition.id);
-                    let single_mesh = matches!(meshes.as_slice(), [m] if bodies.is_empty() && occurrences.is_empty() && mesh_named_as(m, name));
+                    let primitives = self.physics.has_primitives(None, Some(id));
+                    let single_mesh = !primitives
+                        && matches!(meshes.as_slice(), [m] if bodies.is_empty() && occurrences.is_empty() && mesh_named_as(m, name));
                     if single_mesh {
                         if let Some(&mesh) = meshes.first() {
                             push_job(base_depth, mesh);
                         }
                         continue;
                     }
-                    let single_body_depth = if matches!(bodies.as_slice(), [b] if occurrences.is_empty() && meshes.is_empty() && named_as(b, name))
+                    let single_body_depth = if !primitives
+                        && matches!(bodies.as_slice(), [b] if occurrences.is_empty() && meshes.is_empty() && named_as(b, name))
                     {
                         base_depth
                     } else {
@@ -2585,9 +2628,11 @@ impl<'ir> Writer<'ir> {
                 let occurrences = self.owned_occurrences(definition);
                 let meshes = self.definition_meshes(&definition.id);
                 let mut names = Names::default();
+                let primitives = self.physics.has_primitives(None, Some(id));
                 // A body named other than its prototype keeps its name on its
                 // own prim inside the prototype prim.
                 match (bodies.as_slice(), occurrences.as_slice(), meshes.as_slice()) {
+                    _ if primitives => {}
                     ([body], [], []) if named_as(body, name) => {
                         self.bodies(&bodies, &mut names, &Placement::default(), Some(name));
                         continue;
@@ -2604,6 +2649,8 @@ impl<'ir> Writer<'ir> {
                 self.stack.extend([PROTOTYPES.to_owned(), name.clone()]);
                 self.bodies(&bodies, &mut names, &Placement::default(), None);
                 self.definition_mesh_prims(&meshes, &mut names);
+                let primitives = self.physics.primitives(None, Some(id));
+                self.primitive_prims(&primitives, &mut names);
                 for occurrence in occurrences {
                     self.occurrence(occurrence, &mut names, None, &[]);
                 }
@@ -2660,6 +2707,19 @@ impl<'ir> Writer<'ir> {
                  were not written: {}",
                 self.unwritten.body_physics.len(),
                 self.unwritten.body_physics.join(", ")
+            )));
+        }
+        let primitives = self.physics.unwritten_primitives();
+        if !primitives.is_empty() {
+            losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
+                "{} primitive colliders have no target prim that can hold them and were not \
+                 written: {}",
+                primitives.len(),
+                primitives
+                    .iter()
+                    .map(|id| id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )));
         }
         for mesh in &self.ir.model.tessellations {

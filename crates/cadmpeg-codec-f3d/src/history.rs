@@ -248,6 +248,7 @@ pub(crate) struct BindingBudget<'a> {
 /// A [`HistoryFailure`] when a `delta_state` record does not read, so no
 /// state of the history is kept: it names where the history partition
 /// starts.
+#[cfg(test)]
 pub(crate) fn decode_with_budget(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -255,9 +256,24 @@ pub(crate) fn decode_with_budget(
     width: RefWidth,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<AsmHistory>, HistoryFailure> {
-    decode_framed(ctx, bytes, stream, width, budget).map_err(|error| HistoryFailure {
-        start: partition_start(bytes).unwrap_or(0),
-        error,
+    decode_with_budget_from(ctx, bytes, stream, width, 0, budget)
+}
+
+pub(crate) fn decode_with_budget_from(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    stream: &str,
+    width: RefWidth,
+    history_boundary: usize,
+    budget: &mut BindingBudget<'_>,
+) -> Result<Option<AsmHistory>, HistoryFailure> {
+    decode_framed(ctx, bytes, stream, width, history_boundary, budget).map_err(|error| {
+        HistoryFailure {
+            start: HistoryFraming::scan_from(bytes, "", history_boundary)
+                .partition_start()
+                .unwrap_or(0),
+            error,
+        }
     })
 }
 
@@ -282,9 +298,10 @@ fn decode_framed(
     bytes: &[u8],
     stream: &str,
     width: RefWidth,
+    history_boundary: usize,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<AsmHistory>, cadmpeg_core::CodecError> {
-    let framing = HistoryFraming::scan(bytes, stream);
+    let framing = HistoryFraming::scan_from(bytes, stream, history_boundary);
     let mut read =
         compact::read_states_compact(ctx, bytes, stream, width, &framing, budget.workers, true)?;
     if read.headers.is_empty() {
@@ -388,6 +405,7 @@ fn decode_unbound(
     bytes: &[u8],
     stream: &str,
     width: RefWidth,
+    history_boundary: usize,
 ) -> Result<
     Option<(
         Vec<DeltaStateView<'static>>,
@@ -395,7 +413,7 @@ fn decode_unbound(
     )>,
     CodecError,
 > {
-    let framing = HistoryFraming::scan(bytes, stream);
+    let framing = HistoryFraming::scan_from(bytes, stream, history_boundary);
     let mut read = compact::read_states_compact(
         ctx,
         bytes,
@@ -461,16 +479,19 @@ pub(crate) fn restore_state_children(
         let Some(stream) = history_stream(&history.id) else {
             continue;
         };
-        let Some(bytes) = scan
-            .entry_view(stream)
-            .map(cadmpeg_core::decode::View::window)
+        let Some(children) =
+            scan.try_with_entry_bytes(stream, |bytes| {
+                match decode_state_children(ctx, bytes, stream) {
+                    Ok(children) => Ok(children),
+                    Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => Err(error),
+                    Err(_) => Ok(None),
+                }
+            })?
         else {
             continue;
         };
-        let children = match decode_state_children(ctx, bytes, stream) {
-            Ok(Some(children)) => children,
-            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
-            Ok(None) | Err(_) => continue,
+        let Some(children) = children else {
+            continue;
         };
         if children.len() != history.states().len()
             || children
@@ -495,12 +516,57 @@ pub(crate) fn restore_state_children(
 /// bound transition. The index rejects a stream on the same header, framing
 /// and bulletin-board conditions as [`decode_with_budget`]; it frames the boards without
 /// retaining them.
+#[cfg(test)]
 pub(crate) fn decode_header_index(
     bytes: &[u8],
     stream: &str,
     width: RefWidth,
 ) -> Option<AsmHistory> {
-    let framing = HistoryFraming::scan(bytes, stream);
+    decode_header_index_from(bytes, stream, width, 0)
+}
+
+pub(crate) fn history_from_cached_header(
+    cached: &crate::container::CachedHistoryHeaderIndex,
+    stream: &str,
+) -> AsmHistory {
+    let history_offset = cached.preamble_offset.unwrap_or(0);
+    let history_id =
+        crate::ids::native_scoped_id(stream, "asm-history", format_args!("{history_offset:010}"));
+    let states = cached
+        .states
+        .iter()
+        .map(|header| {
+            delta_state_from_header(
+                *header,
+                delta_state_record_id(header, stream),
+                &history_id,
+                Vec::new(),
+                Vec::new(),
+            )
+        })
+        .collect();
+    let preamble = cached
+        .preamble
+        .map(|(stream_size, history_entry_count)| AsmPreamble {
+            stream_size,
+            history_entry_count,
+        });
+    AsmHistory::new(
+        history_id,
+        u64_from_index(history_offset),
+        preamble,
+        false,
+        states,
+    )
+}
+
+pub(crate) fn decode_header_index_from(
+    bytes: &[u8],
+    stream: &str,
+    width: RefWidth,
+    history_boundary: usize,
+) -> Option<AsmHistory> {
+    let framing = HistoryFraming::scan_from(bytes, stream, history_boundary);
     let mut states = Vec::new();
     for &offset in &framing.delta_offsets {
         let header = match state_header(bytes, offset, width) {
@@ -554,14 +620,29 @@ struct HistoryFraming {
 
 impl HistoryFraming {
     fn scan(bytes: &[u8], stream: &str) -> Self {
-        let preamble_offset = cadmpeg_core::bytes::find(bytes, PREAMBLE);
+        Self::scan_from(bytes, stream, 0)
+    }
+
+    fn scan_from(bytes: &[u8], stream: &str, history_boundary: usize) -> Self {
+        let start = if history_boundary > 0 {
+            history_boundary - 1
+        } else {
+            0
+        }
+        .min(bytes.len());
+        let tail = &bytes[start..];
+        let preamble_offset =
+            cadmpeg_core::bytes::find(tail, PREAMBLE).map(|offset| start + offset);
         let history_offset = preamble_offset.unwrap_or(0);
         let history_id = crate::ids::native_scoped_id(
             stream,
             "asm-history",
             format_args!("{history_offset:010}"),
         );
-        let delta_offsets = delta_state_offsets(bytes);
+        let delta_offsets = delta_state_offsets(tail)
+            .into_iter()
+            .map(|offset| start + offset)
+            .collect();
         Self {
             preamble_offset,
             history_offset,

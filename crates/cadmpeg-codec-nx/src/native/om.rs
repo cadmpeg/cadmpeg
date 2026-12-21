@@ -5038,11 +5038,18 @@ pub(super) fn expressions(
         let Some(payload) = container.data.get(offset..end) else {
             continue;
         };
+        let markers = std::cell::OnceCell::new();
         for expression in crate::om::numeric_expressions(payload) {
-            let Some(table_offset) = payload[..expression.offset]
-                .windows(b"hostglobalvariables".len())
-                .rposition(|window| window == b"hostglobalvariables")
-            else {
+            let offsets = markers.get_or_init(|| {
+                payload
+                    .windows(b"hostglobalvariables".len())
+                    .enumerate()
+                    .filter_map(|(i, w)| (w == b"hostglobalvariables").then_some(i))
+                    .collect::<Vec<_>>()
+            });
+            let count =
+                offsets.partition_point(|&i| i + b"hostglobalvariables".len() <= expression.offset);
+            let Some(&table_offset) = offsets[..count].last() else {
                 continue;
             };
             let indexed_record = indexed
@@ -5297,9 +5304,12 @@ mod object_record_identity_tests {
                 &mut work,
             );
             // SHA-256 of the independently assembled canonical traversal.
-            assert_eq!(identity.as_deref(), Some(
-                "nx:om:object-record:38dd4fb2bf0010eae741dfec63f1d7055e7f0fd4950414bca0d29c58eecee177"
-            ));
+            assert_eq!(
+                identity.as_deref(),
+                Some(
+                    "nx:om:object-record:38dd4fb2bf0010eae741dfec63f1d7055e7f0fd4950414bca0d29c58eecee177"
+                )
+            );
             assert_eq!(work.remaining, 0);
         });
         crate::test_support::with_decode_context(|_ctx| {

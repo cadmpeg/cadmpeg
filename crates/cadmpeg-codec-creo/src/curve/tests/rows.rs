@@ -1834,7 +1834,7 @@ fn counted_two_chart_prefers_complete_angular_production_when_both_complete() {
     };
     assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
     let expected = f64::from_be_bytes([
-        0x3f, tail[0], tail[1], tail[2], tail[3], tail[4], tail[5], 0x00,
+        0x3f, 0xc1, tail[0], tail[1], tail[2], tail[3], tail[4], tail[5],
     ]);
     assert_eq!(record.samples.len(), 2);
     assert_eq!(record.samples[0][0], [std::f64::consts::PI, expected]);
@@ -1880,4 +1880,30 @@ fn counted_two_chart_tags_angular_frame_with_identical_legacy_slots() {
         assert_eq!(record.samples[0], expected);
         assert_eq!(record.samples[1], [[0.0; 2]; 2]);
     }
+}
+
+#[test]
+fn angular_legacy_compatibility_requires_identical_slots() {
+    let faces = BTreeSet::from([10, 11]);
+    let decode = |first_row: &[u8]| {
+        let payload = two_chart_body_payload(2, first_row);
+        let mut losses = Vec::new();
+        let (records, angular_ids, legacy_compatible_ids) =
+            crate::decode::with_service_context(|ctx| {
+                crate::curve::two_chart_pcurve_samples_with_modes_and_legacy(
+                    ctx,
+                    &payload,
+                    Some(&faces),
+                    &mut losses,
+                )
+            })
+            .expect("counted frame");
+        let [record] = records.as_slice() else {
+            panic!("one counted fc 02 frame");
+        };
+        assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
+        legacy_compatible_ids
+    };
+    assert_eq!(decode(&[0x11, 0x18, 0x18, 0x18]).len(), 1);
+    assert!(decode(&[0x14, 0x18, 0x18, 0x18]).is_empty());
 }

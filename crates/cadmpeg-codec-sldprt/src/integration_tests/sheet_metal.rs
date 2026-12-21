@@ -553,3 +553,33 @@ fn a_body_restatement_applies_the_template_rule_and_reports_unread_settings() {
     }));
     crate::design_v11::tests::assert_no_design_findings(ir);
 }
+
+#[test]
+fn bends_unfolds_and_folds_stay_native() {
+    for (class, kind) in [
+        ("moOneBend_c", "SketchBend"),
+        ("moSM3dBend_c", "SketchBend"),
+        ("moSketchBend_c", "SketchBend"),
+        ("moUnFold_c", "UnFold"),
+        ("moFold_c", "Fold"),
+    ] {
+        let keywords = format!(
+            r#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Thickness">1.3mm</Dimension></Feature><Feature Name="Step" Type="{kind}" id="32"/></Keywords>"#
+        );
+        let decoded = super::decode(sldprt_with_keyword_classes(
+            keywords.as_bytes(),
+            &[("moTemplateSheetMetal_c", "Rule", 31), (class, "Step", 32)],
+        ));
+        let step = decoded
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Step"))
+            .unwrap_or_else(|| panic!("{class} is a design feature"));
+        assert!(
+            matches!(step.definition.operation, FeatureOperation::Native { .. }),
+            "{class}"
+        );
+    }
+}

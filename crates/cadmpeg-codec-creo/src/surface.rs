@@ -4151,7 +4151,13 @@ impl std::fmt::Display for LossyPrototypeName<'_> {
 }
 
 fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    named_prototype_frames_cached(&scalar::ScalarCache::from_section_checked(payload), payload)
+}
+
+fn named_prototype_frames_cached<'a>(
+    cache: &scalar::ScalarCache,
+    payload: &'a [u8],
+) -> Vec<NamedPrototypeFrame<'a>> {
     let mut frames = Vec::new();
     let mut search = 0;
     let mut record_terminators = [
@@ -4217,7 +4223,7 @@ fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
                         &family,
                         name,
                         &payload[value_offset..record_end],
-                        &cache,
+                        cache,
                     ) {
                         owned_scalar_end = value_offset + length;
                     }
@@ -4245,7 +4251,7 @@ fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
                 &family,
                 name,
                 &payload[value_offset..record_end],
-                &cache,
+                cache,
             ) {
                 value_end = value_offset + length;
             } else if !scalar_body {
@@ -4259,7 +4265,7 @@ fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
             if scalar_body {
                 if name == "local_sys" {
                     if let Some(length) =
-                        bounded_local_system_body_len(&payload[value_offset..value_end], &cache)
+                        bounded_local_system_body_len(&payload[value_offset..value_end], cache)
                     {
                         let end = value_offset + length;
                         let remaining = &payload[end..value_end];
@@ -4367,7 +4373,7 @@ fn named_prototype_records_for_family(
 ) -> Result<Vec<SurfacePrototypeRecord>, CodecError> {
     let cache = scalar::ScalarCache::from_section_checked(payload);
     let mut records = Vec::new();
-    for frame in named_prototype_frames(payload) {
+    for frame in named_prototype_frames_cached(&cache, payload) {
         if family.is_some_and(|family| *family != frame.family) {
             continue;
         }
@@ -4426,6 +4432,9 @@ fn decode_row_scalar(
     offset: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
+    if kind == SurfaceKind::Plane && body.get(offset) == Some(&0x04) {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), offset + 1));
+    }
     if kind == SurfaceKind::TorusOrSphere {
         scalar::decode_in_torus_row_lane(body, offset, cache)
     } else {
@@ -6160,7 +6169,22 @@ pub(crate) fn parameter_records_for_rows(
     rows: &[SurfaceRow],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    parameter_records_for_rows_cached(
+        ctx,
+        &scalar::ScalarCache::from_section_checked(payload),
+        payload,
+        rows,
+        losses,
+    )
+}
+
+pub(crate) fn parameter_records_for_rows_cached(
+    ctx: &DecodeContext<'_>,
+    cache: &scalar::ScalarCache,
+    payload: &[u8],
+    rows: &[SurfaceRow],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
     let bounds = complete_surface_array_bounds_for_rows(payload, rows);
     let mut headers = Vec::<(SurfaceRow, usize)>::new();
     for row in rows {
@@ -6198,7 +6222,7 @@ pub(crate) fn parameter_records_for_rows(
             SurfaceBodyBoundary::SectionEnd
         };
         let named_boundary = (row.kind == SurfaceKind::Fillet)
-            .then(|| named_record_boundary(row.kind, &payload[*body_start..body_end], &cache))
+            .then(|| named_record_boundary(row.kind, &payload[*body_start..body_end], cache))
             .flatten();
         let (fillet_carrier, fillet_body_end) = if row.kind == SurfaceKind::Fillet {
             if let Some(relative) = named_boundary {
@@ -6227,17 +6251,17 @@ pub(crate) fn parameter_records_for_rows(
         } else if let Some(prototype) =
             associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
         {
-            positional_spline_replay_body_end(payload, prototype, *body_start, body_end, &cache)?
+            positional_spline_replay_body_end(payload, prototype, *body_start, body_end, cache)?
         } else {
             None
         };
         let inline = if fillet_body_end.is_none() && positional_spline_close.is_none() {
-            inline_surface_body(ctx, row.kind, &payload[*body_start..body_end], &cache)?
+            inline_surface_body(ctx, row.kind, &payload[*body_start..body_end], cache)?
         } else {
             None
         };
         let refused_rotation_inline = row.kind == SurfaceKind::Cylinder
-            && revolution::has_inline_rotation_prefix(&payload[*body_start..body_end], &cache)
+            && revolution::has_inline_rotation_prefix(&payload[*body_start..body_end], cache)
             && !inline.is_some_and(|layout| {
                 layout.rotation_cylinder
                     || (matches!(layout.carrier, Some(InlineSurfaceCarrier::Cylinder { .. }))
@@ -6245,7 +6269,7 @@ pub(crate) fn parameter_records_for_rows(
                             || layout.matrix_frame
                             || !revolution::has_invalid_inline_angular_domain(
                                 &payload[*body_start..body_end],
-                                &cache,
+                                cache,
                             )))
             });
         if let Some(close) = fillet_body_end {
@@ -6262,7 +6286,7 @@ pub(crate) fn parameter_records_for_rows(
                 boundary = SurfaceBodyBoundary::CompoundClose;
             } else if matches!(layout.carrier, Some(InlineSurfaceCarrier::RuledArcZ(_))) {
                 if let Some(relative) =
-                    named_record_boundary(row.kind, &payload[*body_start..body_end], &cache)
+                    named_record_boundary(row.kind, &payload[*body_start..body_end], cache)
                 {
                     body_end = body_start + relative;
                     boundary = SurfaceBodyBoundary::NamedRecord;
@@ -6273,21 +6297,21 @@ pub(crate) fn parameter_records_for_rows(
                 ctx,
                 row.kind,
                 &payload[*body_start..body_end],
-                &cache,
+                cache,
                 losses,
             )? {
                 body_end = body_start + relative;
                 boundary = SurfaceBodyBoundary::CompoundClose;
             }
             if let Some(relative) =
-                named_record_boundary(row.kind, &payload[*body_start..body_end], &cache)
+                named_record_boundary(row.kind, &payload[*body_start..body_end], cache)
             {
                 body_end = body_start + relative;
                 boundary = SurfaceBodyBoundary::NamedRecord;
             }
         }
         let body = payload[*body_start..body_end].to_vec();
-        let scalar_tokens = scalar_tokens(row.kind, &body, &cache);
+        let scalar_tokens = scalar_tokens(row.kind, &body, cache);
         let opaque_spans = opaque_spans(&body, &scalar_tokens);
         let scalar_frames = scalar_frames(&scalar_tokens);
         let mut record = SurfaceParameterRecord {
@@ -6325,13 +6349,13 @@ pub(crate) fn parameter_records_for_rows(
                             rows,
                             &prototypes,
                             &bounds,
-                            &cache,
+                            cache,
                         )
                     })
                     .flatten();
                 let revolution_named = (!complete_rotation)
                     .then(|| {
-                        revolution::named_frame(row, &record, rows, &prototypes, &bounds, &cache)
+                        revolution::named_frame(row, &record, rows, &prototypes, &bounds, cache)
                     })
                     .flatten();
                 // Both productions read the same frame: the matrix reader
@@ -6379,9 +6403,9 @@ pub(crate) fn parameter_records_for_rows(
                     }
                     _ => cylinder_frame_readers::decode_positional_cylinder_frame(
                         &record.body,
-                        &cache,
+                        cache,
                     )
-                    .or_else(|| record.type24_round_frame(&cache)),
+                    .or_else(|| record.type24_round_frame(cache)),
                 };
                 let split_bounds = if refused {
                     None
@@ -6400,21 +6424,21 @@ pub(crate) fn parameter_records_for_rows(
             SurfaceKind::Cone => match inline_carrier {
                 Some(InlineSurfaceCarrier::Cone(frame)) => Some(InlineSurfaceCarrier::Cone(frame)),
                 _ if inline.is_some() => None,
-                _ => decode_positional_cone_frame(&record.body, &cache)
+                _ => decode_positional_cone_frame(&record.body, cache)
                     .map(InlineSurfaceCarrier::Cone),
             },
             SurfaceKind::TorusOrSphere => match inline_carrier {
                 Some(InlineSurfaceCarrier::Torus(frame)) => {
                     Some(InlineSurfaceCarrier::Torus(frame))
                 }
-                _ => decode_positional_torus_frame(&record.body, &cache)
+                _ => decode_positional_torus_frame(&record.body, cache)
                     .map(InlineSurfaceCarrier::Torus),
             },
             SurfaceKind::Extrusion(variant) => match inline_carrier {
                 Some(InlineSurfaceCarrier::RuledArcZ(frame)) => {
                     Some(InlineSurfaceCarrier::RuledArcZ(frame))
                 }
-                _ => decode_tabulated_cylinder_frame(&record.body, &cache)
+                _ => decode_tabulated_cylinder_frame(&record.body, cache)
                     .map(|(frame, _)| InlineSurfaceCarrier::Tabulated { variant, frame }),
             },
             SurfaceKind::Plane | SurfaceKind::Spline | SurfaceKind::Fillet => None,
@@ -6451,13 +6475,29 @@ pub(crate) fn contour_records(
     contour_records_with_losses(ctx, payload, &mut Vec::new())
 }
 
+#[cfg(test)]
 pub(crate) fn contour_records_for_rows(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     rows: &[SurfaceRow],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<SurfaceContourRecord>, CodecError> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    contour_records_for_rows_cached(
+        ctx,
+        &scalar::ScalarCache::from_section_checked(payload),
+        payload,
+        rows,
+        losses,
+    )
+}
+
+pub(crate) fn contour_records_for_rows_cached(
+    ctx: &DecodeContext<'_>,
+    cache: &scalar::ScalarCache,
+    payload: &[u8],
+    rows: &[SurfaceRow],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Vec<SurfaceContourRecord>, CodecError> {
     let mut frames = Vec::new();
     for frame in surface_array_frames(payload) {
         frames.push(frame);
@@ -6482,14 +6522,14 @@ pub(crate) fn contour_records_for_rows(
         let positional_spline_close = if let Some(prototype) =
             associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
         {
-            positional_spline_replay_body_end(payload, prototype, body_start, row_end, &cache)?
+            positional_spline_replay_body_end(payload, prototype, body_start, row_end, cache)?
         } else {
             None
         };
         let contour_start = if let Some(close) = positional_spline_close {
             close.checked_add(1)
         } else if let Some(layout) =
-            inline_surface_body(ctx, row.kind, &payload[body_start..row_end], &cache)?
+            inline_surface_body(ctx, row.kind, &payload[body_start..row_end], cache)?
         {
             let Some(contour_start) = layout
                 .terminal_close
@@ -6504,7 +6544,7 @@ pub(crate) fn contour_records_for_rows(
                 ctx,
                 row.kind,
                 &payload[body_start..row_end],
-                &cache,
+                cache,
                 losses,
             )?
             .map(|relative| body_start + relative) else {
@@ -6526,8 +6566,7 @@ pub(crate) fn contour_records_for_rows(
         let Some(contour_start) = contour_start else {
             continue;
         };
-        let Some(chain) =
-            parse_surface_contour_chain(payload, contour_start, row_end, row, &cache)?
+        let Some(chain) = parse_surface_contour_chain(payload, contour_start, row_end, row, cache)?
         else {
             continue;
         };
@@ -7958,7 +7997,13 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
     let mut slots = Vec::new();
     let mut cursor = 0;
     while cursor < body.len() && slots.len() < count {
-        if body[cursor] == 0x0e {
+        if body[cursor] == 0x04 {
+            slots.push((
+                Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
+                &body[cursor..=cursor],
+            ));
+            cursor += 1;
+        } else if body[cursor] == 0x0e {
             slots.push((Some(0.5), &body[cursor..=cursor]));
             cursor += 1;
         } else if body[cursor] == 0x18 && cursor + 1 == body.len() {
@@ -8634,6 +8679,24 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
     parameters: &[SurfaceParameterRecord],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<PlaneLocalSystem>, CodecError> {
+    plane_local_systems_for_rows_with_parameters_cached(
+        ctx,
+        &scalar::ScalarCache::from_section_checked(payload),
+        payload,
+        rows,
+        parameters,
+        losses,
+    )
+}
+
+pub(crate) fn plane_local_systems_for_rows_with_parameters_cached(
+    ctx: &DecodeContext<'_>,
+    cache: &scalar::ScalarCache,
+    payload: &[u8],
+    rows: &[SurfaceRow],
+    parameters: &[SurfaceParameterRecord],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Vec<PlaneLocalSystem>, CodecError> {
     struct Candidate<'a> {
         scanner_owned: bool,
         fallback_owned: bool,
@@ -8653,7 +8716,6 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
         None,
     }
 
-    let cache = scalar::ScalarCache::from_section_checked(payload);
     let headers = rows
         .iter()
         .enumerate()
@@ -8690,7 +8752,7 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
                 payload,
                 chunk_start,
                 row_end,
-                &cache,
+                cache,
                 losses,
             )?;
             let Some(chunk_end) = chunk_end else {
@@ -8700,7 +8762,7 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
                 continue;
             }
             let body = &payload[chunk_start..chunk_end];
-            let reading = plane_local_system_reading(ctx, body, &cache, losses)?;
+            let reading = plane_local_system_reading(ctx, body, cache, losses)?;
             let refusal = match reading {
                 PlaneLocalSystemReading::Refused(reason) => Some(reason),
                 PlaneLocalSystemReading::Frame(..) | PlaneLocalSystemReading::Unread => None,
@@ -8714,7 +8776,7 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
                     .unwrap_or_default(),
                 body.strip_suffix(&[0xe1]).unwrap_or(body),
                 (row.id, chunk_start),
-                &cache,
+                cache,
                 losses,
             );
             let mut angular_loss = if losses.len() > losses_before_arbitration {
@@ -8728,7 +8790,7 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
             let layout = decoded.as_ref().map(|(_, layout)| *layout);
             let frame_body = body.strip_suffix(&[0xe1]).unwrap_or(body);
             if decoded.is_none()
-                && scalar::sheet_frames::plane(frame_body, &cache)
+                && scalar::sheet_frames::plane(frame_body, cache)
                     .is_some_and(|frame| frame.is_err())
             {
                 angular_loss = AngularLoss::Recorded;
@@ -8943,6 +9005,7 @@ fn copied_plane_envelope_tokens(slots: &ScalarTokenTable<'_>) -> Vec<Vec<u8>> {
     tokens
 }
 
+#[cfg(test)]
 pub(crate) fn plane_envelopes_for_rows(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -8950,8 +9013,25 @@ pub(crate) fn plane_envelopes_for_rows(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     include: impl Fn(&SurfaceRow) -> bool,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
+    plane_envelopes_for_rows_cached(
+        ctx,
+        &scalar::ScalarCache::from_section_checked(payload),
+        payload,
+        all_rows,
+        losses,
+        include,
+    )
+}
+
+pub(crate) fn plane_envelopes_for_rows_cached(
+    ctx: &DecodeContext<'_>,
+    cache: &scalar::ScalarCache,
+    payload: &[u8],
+    all_rows: &[SurfaceRow],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    include: impl Fn(&SurfaceRow) -> bool,
+) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
     const NAMED_OUTLINE: &[u8] = b"outline\0\xf9\x02\x03";
-    let cache = scalar::ScalarCache::from_section_checked(payload);
     let headers = all_rows
         .iter()
         .enumerate()
@@ -8970,17 +9050,17 @@ pub(crate) fn plane_envelopes_for_rows(
             continue;
         };
         let Some(body_end) =
-            surface_body_compound_close(ctx, SurfaceKind::Plane, body, &cache, losses)?
+            surface_body_compound_close(ctx, SurfaceKind::Plane, body, cache, losses)?
                 .map(|relative| body_start + relative)
         else {
             continue;
         };
         let body = &payload[body_start..body_end];
         let (envelope, corner_coordinate_equal, slots) = if body.first() == Some(&0x0e) {
-            let slots = match complete_plane_envelope_slots(&body[1..], 9, &cache) {
+            let slots = match complete_plane_envelope_slots(&body[1..], 9, cache) {
                 Some(slots) => Some(slots),
                 None => {
-                    complete_plane_envelope_slots_with_final_positive_dict(&body[1..], 8, &cache)
+                    complete_plane_envelope_slots_with_final_positive_dict(&body[1..], 8, cache)
                 }
             };
             let Some(slots) = slots else {
@@ -9005,7 +9085,7 @@ pub(crate) fn plane_envelopes_for_rows(
                 ],
                 slots,
             )
-        } else if let Some(slots) = complete_plane_compact_scalar_suffix(body, &cache) {
+        } else if let Some(slots) = complete_plane_compact_scalar_suffix(body, cache) {
             (
                 PlaneEnvelope::Compact {
                     prefix: [slots.slots[0].0, slots.slots[1].0, slots.slots[2].0],
@@ -9022,7 +9102,7 @@ pub(crate) fn plane_envelopes_for_rows(
                 slots,
             )
         } else {
-            let slots = complete_standard_plane_envelope_slots(body, &cache);
+            let slots = complete_standard_plane_envelope_slots(body, cache);
             let Some(slots) = slots else {
                 losses.push(crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.note(format!(
                     "Plane {} envelope at byte {} has no complete admitted scalar frame; its bytes remain native",
@@ -9088,14 +9168,11 @@ pub(crate) fn plane_envelopes_for_rows(
             continue;
         };
         let scalar_start = outline + NAMED_OUTLINE.len();
-        let field_end = named_record_boundary(
-            SurfaceKind::Plane,
-            &payload[scalar_start..named_end],
-            &cache,
-        )
-        .map_or(named_end, |relative| scalar_start + relative);
+        let field_end =
+            named_record_boundary(SurfaceKind::Plane, &payload[scalar_start..named_end], cache)
+                .map_or(named_end, |relative| scalar_start + relative);
         let Some(slots) =
-            scalar_slots_with_tokens_and_end(&payload[scalar_start..field_end], 6, &cache)
+            scalar_slots_with_tokens_and_end(&payload[scalar_start..field_end], 6, cache)
         else {
             continue;
         };

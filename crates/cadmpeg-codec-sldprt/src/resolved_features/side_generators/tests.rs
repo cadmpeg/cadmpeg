@@ -767,9 +767,9 @@ fn zero_tail_generators(
         45,
         &refs,
         &markers,
-        tags,
-        &[],
+        (tags, &[]),
         &std::collections::HashSet::new(),
+        &mut std::collections::HashMap::new(),
     );
     let ids = entities.iter().map(|entity| entity.id().clone()).collect();
     (generators, ids)
@@ -1001,9 +1001,9 @@ fn legacy_84_byte_lines_on_locus_05_00_01_00_and_pre14_join_side_faces() {
         45,
         &refs,
         &markers,
-        &super::LaneTagClasses::new(),
-        &[],
+        (&super::LaneTagClasses::new(), &[]),
         &HashSet::new(),
+        &mut std::collections::HashMap::new(),
     );
     assert_eq!(generators.generator(45, 3), Some(entities[0].id()));
     assert_eq!(generators.generator(45, 2), Some(entities[1].id()));
@@ -1153,9 +1153,9 @@ fn terminal_90_byte_line_then_pre14_arc_list_joins_lines_and_arcs() {
         45,
         &entities,
         &markers,
-        &super::LaneTagClasses::new(),
-        &[],
+        (&super::LaneTagClasses::new(), &[]),
         &outside_profile,
+        &mut std::collections::HashMap::new(),
     );
     assert_eq!(generators.generator(45, 2), Some(&entity("l0")));
     assert_eq!(generators.generator(45, 4), Some(&entity("l1")));
@@ -1235,9 +1235,9 @@ fn duplicate_side_claim_in_sketch_list_emits_no_ambiguous_generator() {
         45,
         &refs,
         &markers,
-        &super::LaneTagClasses::new(),
-        &[],
+        (&super::LaneTagClasses::new(), &[]),
         &HashSet::new(),
+        &mut std::collections::HashMap::new(),
     );
     assert_eq!(generators.generator(45, 2), None);
 }

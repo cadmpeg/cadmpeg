@@ -64,9 +64,52 @@ pub trait RewriteIdentities: Sized {
 /// one instance of the typed rewrite walk.
 type MapFn<'ctx> = dyn FnMut(&str) -> Result<String, CodecError> + 'ctx;
 
+/// A validated prefix insertion that is injective on identities starting with
+/// `format_prefix`.
+struct BijectivePrefix {
+    format_prefix: String,
+    target_prefix: String,
+}
+
+impl BijectivePrefix {
+    fn new(format_prefix: &str, inserted_prefix: &str) -> Option<Self> {
+        let codec_id = format_prefix.strip_suffix(':')?;
+        if codec_id.is_empty()
+            || !codec_id
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9'))
+        {
+            return None;
+        }
+        if inserted_prefix.is_empty()
+            || inserted_prefix
+                .chars()
+                .any(|c| c == ':' || c == '#' || c.is_whitespace())
+        {
+            return None;
+        }
+        let mut target_prefix = String::with_capacity(format_prefix.len() + inserted_prefix.len());
+        target_prefix.push_str(format_prefix);
+        target_prefix.push_str(inserted_prefix);
+        Some(Self {
+            format_prefix: format_prefix.to_owned(),
+            target_prefix,
+        })
+    }
+
+    fn apply(&self, source: &str) -> Option<String> {
+        let suffix = source.strip_prefix(&self.format_prefix)?;
+        let mut out = String::with_capacity(self.target_prefix.len() + suffix.len());
+        out.push_str(&self.target_prefix);
+        out.push_str(suffix);
+        Some(out)
+    }
+}
+
 /// One injective identity mapping and its cache.
 pub struct IdentityMap<'ctx> {
     map: Box<MapFn<'ctx>>,
+    bijective: Option<BijectivePrefix>,
     text_index: Option<&'ctx TextReplacements<'ctx>>,
     targets: HashMap<String, crate::ids::Identity, FastBuildHasher>,
     occupied: HashSet<crate::ids::Identity, FastBuildHasher>,
@@ -82,12 +125,38 @@ impl<'ctx> IdentityMap<'ctx> {
     pub fn new(map: impl FnMut(&str) -> Result<String, CodecError> + 'ctx) -> Self {
         Self {
             map: Box::new(map),
+            bijective: None,
             text_index: None,
             targets: HashMap::default(),
             occupied: HashSet::default(),
             refused: None,
             resource_refusal: None,
         }
+    }
+
+    /// Create an identity map that inserts `inserted_prefix` immediately after
+    /// `format_prefix` without per-identity collision tables when the mapping
+    /// is guaranteed injective. Sources that do not start with `format_prefix`
+    /// fall back to `fallback` and the checked tables.
+    ///
+    /// Returns `None` if `format_prefix` is not `<codec_id>:` or
+    /// `inserted_prefix` is empty or contains `:`, `#`, or whitespace.
+    #[must_use]
+    pub fn bijective_prefix(
+        format_prefix: &str,
+        inserted_prefix: &str,
+        fallback: impl FnMut(&str) -> Result<String, CodecError> + 'ctx,
+    ) -> Option<Self> {
+        let bijective = BijectivePrefix::new(format_prefix, inserted_prefix)?;
+        Some(Self {
+            map: Box::new(fallback),
+            bijective: Some(bijective),
+            text_index: None,
+            targets: HashMap::default(),
+            occupied: HashSet::default(),
+            refused: None,
+            resource_refusal: None,
+        })
     }
 
     /// Also rewrite ordinary text that exactly names an owned source identity.
@@ -128,6 +197,19 @@ impl<'ctx> IdentityMap<'ctx> {
 
     /// Replace an identity once and refuse invalid or colliding targets.
     pub fn identity(&mut self, source: &str) -> Result<String, CodecError> {
+        if let Some(limit) = self.resource_refusal {
+            return Err(CodecError::ResourceLimit(limit));
+        }
+        if let Some(bijective) = &self.bijective {
+            if let Some(target) = bijective.apply(source) {
+                if crate::ids::is_valid_identity(&target) {
+                    return Ok(target);
+                }
+                return self.refuse(format_args!(
+                    "identity {source} rewrites to invalid identity {target:?}"
+                ));
+            }
+        }
         self.identity_value(source)
             .map(|target| target.as_str().to_owned())
     }
@@ -178,6 +260,16 @@ impl<'ctx> IdentityMap<'ctx> {
     fn replace_identity(&mut self, source: &str) -> Result<crate::ids::Identity, CodecError> {
         if let Some(limit) = self.resource_refusal {
             return Err(CodecError::ResourceLimit(limit));
+        }
+        if let Some(bijective) = &self.bijective {
+            if let Some(target) = bijective.apply(source) {
+                return match crate::ids::Identity::admit_text(target) {
+                    Ok(target) => Ok(target),
+                    Err(target) => self.refuse(format_args!(
+                        "identity {source} rewrites to invalid identity {target:?}"
+                    )),
+                };
+            }
         }
         if let Some(target) = self.targets.get(source) {
             return Ok(target.clone());

@@ -51,6 +51,30 @@ pub(crate) fn patch_spatial_sketch(
     id: &SpatialSketchId,
     native: &mut crate::native::SldprtNative,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let mut writes = Vec::new();
+    stage_spatial_sketch(read, id, native, &mut writes)?;
+    for (lane, offset, coordinates) in writes {
+        let payload = &mut native.feature_input_lanes[lane].native_payload;
+        write_coordinates(payload, offset, coordinates);
+    }
+    Ok(())
+}
+
+fn write_coordinates(payload: &mut [u8], offset: usize, coordinates: [f64; 3]) {
+    for (slot, value) in payload[offset..offset + 24]
+        .chunks_exact_mut(8)
+        .zip(coordinates)
+    {
+        slot.copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+fn stage_spatial_sketch(
+    read: &DesignRead,
+    id: &SpatialSketchId,
+    native: &crate::native::SldprtNative,
+    writes: &mut Vec<(usize, usize, [f64; 3])>,
+) -> Result<(), CodecError> {
     let sketch = read
         .spatial_sketches
         .iter()
@@ -129,21 +153,27 @@ pub(crate) fn patch_spatial_sketch(
                 {
                     return None;
                 }
-                Some((lane_index, offset, coordinate_offset))
+                Some((lane_index, coordinate_offset))
             })
             .collect::<Vec<_>>();
-        let [(lane_index, offset, coordinate_offset)] = candidates.as_slice() else {
+        let [(lane_index, coordinate_offset)] = candidates.as_slice() else {
             return Err(cadmpeg_core::CodecError::NotImplemented(format!(
                 "SLDPRT spatial sketch point {} does not resolve to one native marker",
                 entity.id()
             )));
         };
-        if coordinate_offset.is_some() {
-            patch_spatial_marker_point(
-                &mut native.feature_input_lanes[*lane_index].native_payload,
-                *offset,
-                position,
-            )?;
+        if let Some(offset) = *coordinate_offset {
+            let payload = &native.feature_input_lanes[*lane_index].native_payload;
+            if payload.get(offset..).is_none_or(|tail| tail.len() < 24) {
+                return Err(CodecError::malformed(
+                    "SLDPRT spatial point marker coordinates lie outside its feature-input lane",
+                ));
+            }
+            writes.push((
+                *lane_index,
+                offset,
+                spatial_point_native_coordinates(position)?,
+            ));
         }
     }
     let line_entities = entities
@@ -170,25 +200,18 @@ pub(crate) fn patch_spatial_sketch(
     if native_line_entities.is_empty() {
         return Ok(());
     }
-    let object_starts = native
-        .feature_input_lanes
-        .iter()
-        .map(|lane| {
-            FeatureObjectStarts::new(
-                &native.feature_histories,
-                &FeatureObjectNames::new(&lane.names),
-            )
-        })
-        .collect::<Vec<_>>();
     let candidates = native
         .feature_input_lanes
         .iter()
-        .zip(object_starts.iter())
         .enumerate()
-        .filter(|(_, (lane, _))| sketch.native_ref.as_deref().is_none_or(|id| id == lane.id))
-        .filter_map(|(lane_index, (lane, starts))| {
+        .filter(|(_, lane)| sketch.native_ref.as_deref().is_none_or(|id| id == lane.id))
+        .filter_map(|(lane_index, lane)| {
             let name = feature_object_name(record, lane)?;
             let object_start = usize::try_from(name.offset).ok()?;
+            let starts = FeatureObjectStarts::new(
+                &native.feature_histories,
+                &FeatureObjectNames::new(&lane.names),
+            );
             let object_end = starts.end(name.offset, lane.native_payload.len());
             let object = lane.native_payload.get(object_start..object_end)?;
             let offsets = spatial_vertex_offsets(object);
@@ -214,7 +237,7 @@ pub(crate) fn patch_spatial_sketch(
             sketch.id.as_str()
         )));
     };
-    let payload = &mut native.feature_input_lanes[*lane_index].native_payload;
+    let payload = &native.feature_input_lanes[*lane_index].native_payload;
     for (entity, offsets) in native_line_entities.iter().zip(offsets.chunks_exact(2)) {
         let SpatialSketchGeometryDefinition::Line { start, end } = *entity.geometry.definition()
         else {
@@ -223,43 +246,17 @@ pub(crate) fn patch_spatial_sketch(
                 sketch.id.as_str()
             )));
         };
-        patch_spatial_vertex(payload, offsets[0], start.get())?;
-        patch_spatial_vertex(payload, offsets[1], end.get())?;
+        for (&offset, point) in offsets.iter().zip([start.get(), end.get()]) {
+            let at = spatial_vertex_coordinate_offset(payload, offset)?;
+            writes.push((*lane_index, at, [point.x, point.y, point.z]));
+        }
     }
 
     Ok(())
 }
 
-fn patch_spatial_marker_point(
-    payload: &mut [u8],
-    offset: usize,
-    point: Point3,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let native = spatial_point_native_coordinates(point)?;
-    let coordinate_offset = marker_spatial_coordinate_offset(payload, offset).ok_or_else(|| {
-        cadmpeg_core::CodecError::Malformed(
-            "SLDPRT spatial point marker changed native storage shape".into(),
-        )
-    })?;
-    let coordinates = payload
-        .get_mut(coordinate_offset..coordinate_offset + 24)
-        .ok_or_else(|| {
-            cadmpeg_core::CodecError::Malformed(
-                "SLDPRT spatial point marker coordinates lie outside its feature-input lane".into(),
-            )
-        })?;
-    coordinates[0..8].copy_from_slice(&native[0].to_le_bytes());
-    coordinates[8..16].copy_from_slice(&native[1].to_le_bytes());
-    coordinates[16..24].copy_from_slice(&native[2].to_le_bytes());
-    Ok(())
-}
-
-fn patch_spatial_vertex(
-    payload: &mut [u8],
-    offset: usize,
-    point: Point3,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let bytes = payload.get_mut(offset..offset + 69).ok_or_else(|| {
+fn spatial_vertex_coordinate_offset(payload: &[u8], offset: usize) -> Result<usize, CodecError> {
+    let bytes = payload.get(offset..offset + 69).ok_or_else(|| {
         cadmpeg_core::CodecError::Malformed(
             "SLDPRT spatial vertex record lies outside its feature-input lane".into(),
         )
@@ -271,10 +268,7 @@ fn patch_spatial_vertex(
             "SLDPRT spatial vertex record changed shape".into(),
         ));
     }
-    bytes[45..53].copy_from_slice(&point.x.to_le_bytes());
-    bytes[53..61].copy_from_slice(&point.y.to_le_bytes());
-    bytes[61..69].copy_from_slice(&point.z.to_le_bytes());
-    Ok(())
+    Ok(offset + 45)
 }
 
 fn spatial_point_native_coordinates(point: Point3) -> Result<[f64; 3], cadmpeg_core::CodecError> {

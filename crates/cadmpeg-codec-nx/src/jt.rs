@@ -887,6 +887,14 @@ fn decode_arithmetic(
     if total == 0 || total > u32::from(u16::MAX) {
         return None;
     }
+    let mut sum = 0;
+    let ends: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            sum += entry.occurrence_count;
+            sum
+        })
+        .collect();
     let mut bits = CodeBits {
         words: code_words,
         bit_len: code_bit_len,
@@ -902,16 +910,10 @@ fn decode_arithmetic(
     for _ in 0..value_count {
         let range = u32::from(high.checked_sub(low)?) + 1;
         let scaled = ((u32::from(code.checked_sub(low)?) + 1) * total - 1) / range;
-        let mut cumulative = 0u32;
-        let entry = entries.iter().find(|entry| {
-            let end = cumulative + entry.occurrence_count;
-            let contains = scaled >= cumulative && scaled < end;
-            if !contains {
-                cumulative = end;
-            }
-            contains
-        })?;
-        let entry_high = cumulative + entry.occurrence_count;
+        let index = ends.partition_point(|&end| end <= scaled);
+        let entry = entries.get(index)?;
+        let entry_high = ends[index];
+        let cumulative = entry_high - entry.occurrence_count;
         high = low.checked_add(u16::try_from((range * entry_high) / total - 1).ok()?)?;
         low = low.checked_add(u16::try_from((range * cumulative) / total).ok()?)?;
         loop {

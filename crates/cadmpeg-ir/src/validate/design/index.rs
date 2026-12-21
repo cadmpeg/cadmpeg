@@ -7,7 +7,7 @@
 //! features its definition, its sketches, and its parameters pick, and the
 //! features the names it picks by mention.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -54,6 +54,7 @@ pub(in crate::validate) struct DesignIndex<'a> {
     /// The container holding each member, and the member's index in an
     /// ordered container's list.
     places: BTreeMap<MemberKey<'a>, (&'a Container, usize)>,
+    by_scope: OnceCell<HashMap<&'a str, Vec<&'a str>>>,
     pub(super) sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Planar>>,
     pub(super) spatial_sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Spatial>>,
     pub(super) publications: BTreeSet<&'a str>,
@@ -79,6 +80,7 @@ impl<'a> DesignIndex<'a> {
         Self {
             records,
             places,
+            by_scope: OnceCell::new(),
             sketch_entities: design
                 .sketch_entities
                 .iter()
@@ -508,15 +510,22 @@ impl<'a> DesignIndex<'a> {
 
     /// Every feature of the scope of a definition.
     pub(super) fn scope_features(&self, definition: &str) -> Vec<&'a str> {
-        self.records
-            .features
-            .keys()
-            .copied()
-            .filter(|feature| {
-                self.scope_of(MemberKey::Feature(feature))
-                    .is_some_and(|scope| scope.as_str() == definition)
+        self.by_scope
+            .get_or_init(|| {
+                let mut groups = HashMap::new();
+                for &feature in self.records.features.keys() {
+                    if let Some(scope) = self.scope_of(MemberKey::Feature(feature)) {
+                        groups
+                            .entry(scope.as_str())
+                            .or_insert_with(Vec::new)
+                            .push(feature);
+                    }
+                }
+                groups
             })
-            .collect()
+            .get(definition)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Whether `from` depends on `on` through references, directly or

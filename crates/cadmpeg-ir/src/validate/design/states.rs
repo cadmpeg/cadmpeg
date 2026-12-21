@@ -25,12 +25,15 @@ type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 /// The records of one `Topology`, by id.
-fn entities(topology: &Topology) -> FastMap<&str, Arena> {
+fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
     let topology_records = records(topology);
     let mut map =
         FastMap::with_capacity_and_hasher(topology_records.len(), FastBuildHasher::default());
-    for (arena, id, _) in topology_records {
-        map.insert(id, arena);
+    for (arena, id, offset) in topology_records {
+        // Preserve first-match scans for ambiguous IDs during validation.
+        map.entry(id)
+            .and_modify(|entry| *entry = (arena, None))
+            .or_insert((arena, Some(offset)));
     }
     map
 }
@@ -38,7 +41,7 @@ fn entities(topology: &Topology) -> FastMap<&str, Arena> {
 /// One evaluation's own records and removals.
 struct Layer<'a> {
     evaluation: &'a Evaluation,
-    entities: FastMap<&'a str, Arena>,
+    entities: FastMap<&'a str, (Arena, Option<usize>)>,
     removed: FastSet<&'a str>,
 }
 
@@ -58,7 +61,7 @@ pub(super) struct Instance<'a> {
 /// The resolved states of a document's evaluations and current states.
 pub(in crate::validate) struct States<'a> {
     ir: &'a CadIr,
-    geometry: FastMap<&'a str, Arena>,
+    geometry: FastMap<&'a str, (Arena, Option<usize>)>,
     layers: FastMap<&'a str, Layer<'a>>,
     pub(super) extents: Vec<Arc<Extent<'a>>>,
     extents_by_scope: FastMap<&'a str, Vec<usize>>,
@@ -306,7 +309,7 @@ impl<'a> States<'a> {
 
     /// Whether the geometry holds the entity in its arena.
     pub(super) fn geometry_holds(&self, entity: &EntityRef) -> bool {
-        self.geometry.get(entity.id()) == Some(&Arena::of_entity(entity).0)
+        self.geometry.get(entity.id()).map(|entry| entry.0) == Some(Arena::of_entity(entity).0)
     }
 
     /// Whether the resolved state of a stored evaluation holds the entity in
@@ -326,7 +329,7 @@ impl<'a> States<'a> {
             if at.removed.contains(id) {
                 return Some(false);
             }
-            if let Some(found) = at.entities.get(id) {
+            if let Some((found, _)) = at.entities.get(id) {
                 return Some(found.label() == arena);
             }
             match self.bottom_or_next(at)? {
@@ -338,7 +341,7 @@ impl<'a> States<'a> {
                             && self
                                 .geometry
                                 .get(id)
-                                .is_some_and(|found| found.label() == arena),
+                                .is_some_and(|(found, _)| found.label() == arena),
                     )
                 }
             }
@@ -347,33 +350,43 @@ impl<'a> States<'a> {
     }
 
     pub(in crate::validate) fn body_of_face(&self, evaluation: &str, id: &str) -> Option<&'a str> {
-        let face = self.record(evaluation, id, |topology, id| {
-            topology.faces.iter().find(|face| face.id.as_str() == id)
-        })?;
-        let shell = self.record(evaluation, face.shell.as_str(), |topology, id| {
-            topology.shells.iter().find(|shell| shell.id.as_str() == id)
-        })?;
-        let region = self.record(evaluation, shell.region.as_str(), |topology, id| {
-            topology
-                .regions
-                .iter()
-                .find(|region| region.id.as_str() == id)
-        })?;
+        let face = self.record(evaluation, id, |t| &t.faces, |f| f.id.as_str())?;
+        let shell = self.record(
+            evaluation,
+            face.shell.as_str(),
+            |t| &t.shells,
+            |s| s.id.as_str(),
+        )?;
+        let region = self.record(
+            evaluation,
+            shell.region.as_str(),
+            |t| &t.regions,
+            |r| r.id.as_str(),
+        )?;
         Some(region.body.as_str())
     }
 
-    fn record<T>(
+    fn record<T: 'a>(
         &self,
         evaluation: &str,
         id: &str,
-        get: impl Fn(&'a Topology, &str) -> Option<&'a T>,
+        records: impl Fn(&'a Topology) -> &'a [T],
+        key: impl Fn(&T) -> &str,
     ) -> Option<&'a T> {
+        let get = |topology: &'a Topology, entry: &(Arena, Option<usize>)| {
+            let rows = records(topology);
+            match entry.1 {
+                Some(offset) => rows.get(offset).filter(|row| key(row) == id),
+                None => rows.iter().find(|row| key(row) == id),
+            }
+        };
         let mut at = self.layers.get(evaluation)?;
         for _ in 0..=self.layers.len() {
             if at.removed.contains(id) {
                 return None;
             }
-            if let Some(record) = get(&at.evaluation.content.as_ref()?.delta.records, id) {
+            let topology = &at.evaluation.content.as_ref()?.delta.records;
+            if let Some(record) = at.entities.get(id).and_then(|entry| get(topology, entry)) {
                 return Some(record);
             }
             match self.bottom_or_next(at)? {
@@ -383,7 +396,7 @@ impl<'a> States<'a> {
                     return extent
                         .records
                         .contains(id)
-                        .then(|| get(&self.ir.geometry, id))
+                        .then(|| get(&self.ir.geometry, self.geometry.get(id)?))
                         .flatten()
                 }
             }
