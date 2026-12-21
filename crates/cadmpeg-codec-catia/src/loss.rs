@@ -144,7 +144,7 @@ pub(crate) enum CatiaLossCode {
     GeometryRevolutionWindingPcurvesDropped,
     /// Consolidated line-profile records were not transferred by the active route.
     GeometryLineProfileNotTransferred,
-    /// Detected FBB face rows were not emitted as a B-rep boundary graph.
+    /// Detected FBB face rows were not emitted as a B-rep boundary graph (SN-50).
     TopologyBoundaryGraphNotEmitted,
     /// Candidate FBB face rows were withheld from the standard topology population.
     TopologyFbbRowsWithheld,

@@ -341,12 +341,14 @@ fn candidate_contexts_share_edge_row_storage() {
         let StandardMeshBoundaryContext {
             analysis,
             coverage,
+            local_ports,
             edge_ports,
             edge_runs,
             cycle_lengths,
         } = candidate;
         assert!(Arc::ptr_eq(analysis, &base.analysis));
         assert_eq!(coverage, &base.coverage);
+        assert_eq!(local_ports, &base.local_ports);
         assert_eq!(edge_ports, &base.edge_ports);
         assert_eq!(edge_runs, &base.edge_runs);
         assert_eq!(cycle_lengths, &base.cycle_lengths);

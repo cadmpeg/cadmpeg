@@ -591,6 +591,54 @@ fn standard_mesh_endpoint_domains_ignore_row_local_endpoint_order() {
 }
 
 #[test]
+fn mesh_coverage_omits_a_match_outside_the_owner_pair() {
+    use crate::families::standard::topology::{EdgeBoundaryLayout, EdgeRow};
+    use crate::solve::missing_edge::{mesh_face_coverage, MeshEdgeRun, StandardMeshAnalysis};
+
+    let analysis = StandardMeshAnalysis {
+        edge_rows: vec![
+            EdgeRow::new(1, vec![0, 1], EdgeBoundaryLayout::CompleteBoundaryRun)
+                .expect("admitted edge row"),
+        ],
+        cycles: vec![vec![vec![0, 1, 2]], vec![vec![0, 1, 3]]],
+        occurrences: vec![vec![
+            MeshEdgeRun {
+                edge: 0,
+                face: 0,
+                cycle: 0,
+                start: 0,
+                segment_count: 1,
+                reversed: false,
+            },
+            MeshEdgeRun {
+                edge: 0,
+                face: 1,
+                cycle: 0,
+                start: 0,
+                segment_count: 1,
+                reversed: false,
+            },
+        ]],
+        fixed_complete_row_spans: false,
+        failed_face_searches: std::sync::Mutex::default(),
+    };
+    let coverage = crate::test_support::with_service_context(|ctx| {
+        mesh_face_coverage(ctx, &analysis, &[[0, 0]])
+    })
+    .expect("build the mesh face coverage")
+    .expect("owner-face coverage");
+    assert_eq!(coverage.len(), 2);
+    assert!(coverage[0].missing_edges.is_empty());
+    assert_eq!(
+        coverage[0].gaps.iter().map(|gap| gap.length).sum::<usize>(),
+        2
+    );
+    assert_eq!(coverage[1].gaps.len(), 1);
+    assert_eq!(coverage[1].gaps[0].length, 3);
+    assert!(coverage[1].missing_edges.is_empty());
+}
+
+#[test]
 fn mesh_coverage_reports_one_gap_per_independent_cycle() {
     use crate::solve::missing_edge::{mesh_face_coverage, StandardMeshAnalysis};
     const FACES: usize = 64;
