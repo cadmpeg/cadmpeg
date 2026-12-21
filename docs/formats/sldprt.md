@@ -2041,6 +2041,8 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 | `moSelectionSetFolder_c` | little-endian u16 `0` and u32 `1` |
 | `moLiveSectionFolder_c` | little-endian u32 `1` (open item EV-45) |
 
+The decoder reads a sheet-metal sketch folder (`moFoldUpDownSketchFolder_c`), the reference-geometry, sketch and curve folders of a mirrored or derived part (`moRefPlaneFtrFolder_c`, `moRefAxisFtrFolder_c`, `moRefPointFtrFolder_c`, `moProfileFtrFolder_c`, `moCurveFtrFolder_c`) as feature folders, and a feature's solid-body and graphics-body folders (`moFeatSolidBodyFolder_c`, `moFeatGraphicsBodyFolder_c`) as body folders. None of them is a feature of the timeline.
+
 In a file whose `swVersion` is below 10000, the first u16 of the ten zero bytes of a body folder can be u16 `1`; the eight bytes after it are zero.
 
 `moFeatSurfaceBodyFolder_c` has the same surface-bodies tree role as `moSurfaceBodyFolder_c`.
