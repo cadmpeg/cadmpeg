@@ -89,12 +89,23 @@ fn framed_records<'a, 'b>(
     Some(&records.records)
 }
 
+type KernelLinks<'a> = std::collections::HashMap<(&'a str, u16), Option<&'a PmDcKernelEntityLink>>;
+
+pub(super) fn kernel_links(links: &[PmDcKernelEntityLink]) -> KernelLinks<'_> {
+    cadmpeg_core::decode::unique_index(
+        links
+            .iter()
+            .filter(|link| link.header_value == 0)
+            .map(|link| ((link.identity.segment_token.as_str(), link.header_id), link)),
+    )
+}
+
 pub(super) fn external_link<'a>(
     source: &SegmentDescriptor<'_>,
     target: &SegmentDescriptor<'_>,
     reference: PmDcReference,
     reference_counts: &[u32],
-    links: &'a [PmDcKernelEntityLink],
+    links: &KernelLinks<'a>,
 ) -> Result<Option<&'a PmDcKernelEntityLink>, CodecError> {
     if reference.qualified() {
         return Ok(None);
@@ -143,11 +154,10 @@ pub(super) fn external_link<'a>(
     if segment_id != target_meta.segment_id {
         return Ok(None);
     }
-    Ok(one(links.iter().filter(|link| {
-        link.identity.segment_token == *target.pair.token.key()
-            && link.header_value == 0
-            && link.header_id == header_id
-    })))
+    Ok(links
+        .get(&(target.pair.token.key().as_str(), header_id))
+        .copied()
+        .flatten())
 }
 
 pub(crate) fn surface_reference(property: &PmDcFeatureProperty) -> Option<PmDcReference> {
@@ -573,6 +583,7 @@ pub(crate) fn project(
     let mut sources = std::collections::HashMap::new();
     let mut carriers = std::collections::HashMap::new();
     let mut external_counts = std::collections::HashMap::new();
+    let links_by_header = kernel_links(&inventory.kernel_entity_links);
     for node in nodes {
         if node.native(operations).is_none() {
             continue;
@@ -701,7 +712,7 @@ pub(crate) fn project(
                 CodecError::malformed("Inventor Base result is not a surface body")
             })?,
             counts,
-            &inventory.kernel_entity_links,
+            &links_by_header,
         )?
         else {
             continue;

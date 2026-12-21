@@ -1356,6 +1356,17 @@ fn attach_feature_operations(
     }
     let mut body_id_candidates = BTreeMap::new();
 
+    let mut record_counts = HashMap::new();
+    for record in operation_records {
+        *record_counts.entry(record.id.as_str()).or_insert(0usize) += 1;
+    }
+    let mut writes = HashMap::new();
+    for write in operation_body_writes {
+        writes
+            .entry(write.operation_record.as_str())
+            .or_insert_with(Vec::new)
+            .push(write);
+    }
     for record in operation_records {
         let encoding = if matches!(
             record.core,
@@ -1375,18 +1386,10 @@ fn attach_feature_operations(
             }
             super::parasolid::body_id::BodyIdEncoding::BrepInteger
         };
-        if operation_records
-            .iter()
-            .filter(|r| r.id == record.id)
-            .count()
-            != 1
-        {
+        if record_counts.get(record.id.as_str()) != Some(&1) {
             continue;
         }
-        for write in operation_body_writes
-            .iter()
-            .filter(|w| w.operation_record == record.id)
-        {
+        for write in writes.get(record.id.as_str()).into_iter().flatten() {
             let Some(matched) = super::parasolid::body_id::resolve(
                 write.frame.body_identity(),
                 encoding,
@@ -1568,6 +1571,12 @@ fn attach_feature_operations(
             .push(&relation.sketch_operation_label);
     }
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
+    let mut terminal_counts = HashMap::new();
+    for frame in operation_terminal_frames {
+        *terminal_counts
+            .entry(frame.operation_record.as_str())
+            .or_insert(0usize) += 1;
+    }
     for label in chronological_labels {
         if !projects_neutral_feature(&label.value)
             || hole_packages.internal_operations.contains(&label.id)
@@ -2020,9 +2029,8 @@ fn attach_feature_operations(
                     .get(label.id.as_str())
                     .map_or(0, Vec::len),
                 operation_payload_string_records.len(),
-                record.is_some_and(|record| {
-                    one_terminal_frame(&record.id, operation_terminal_frames)
-                }) && !related_operations.contains(label.id.as_str()),
+                record.is_some_and(|record| terminal_counts.get(record.id.as_str()) == Some(&1))
+                    && !related_operations.contains(label.id.as_str()),
             );
             let fallback_definition = match history_definition {
                 Some(definition) => Some(definition),
@@ -2155,7 +2163,10 @@ fn attach_feature_operations(
                     members,
                 });
             } else {
-                let message = format!("The result of feature {id} has repeated GROUP member claims; native operation {} is retained", label.id);
+                let message = format!(
+                    "The result of feature {id} has repeated GROUP member claims; native operation {} is retained",
+                    label.id
+                );
                 losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(message));
             }
         }
@@ -2728,16 +2739,6 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
 }
 
 /// Whether exactly one terminal frame belongs to the operation record `record`.
-fn one_terminal_frame(
-    record: &str,
-    frames: &[crate::native::features::FeatureOperationTerminalFrame],
-) -> bool {
-    let mut owned = frames
-        .iter()
-        .filter(|frame| frame.operation_record == record);
-    owned.next().is_some() && owned.next().is_none()
-}
-
 /// The operations that a relation or a value lane names. Of an operation that
 /// is not among them the file stores its label, its record, and the terminal
 /// frame of its record.

@@ -14,7 +14,15 @@ use cadmpeg_ir::topology::{Body, BodyKind, LoopBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
 
 #[derive(Default)]
-struct Shapes {
+struct Shapes<'a> {
+    vertices_by_id: BTreeMap<&'a str, usize>,
+    points_by_id: BTreeMap<&'a str, usize>,
+    edges_by_id: BTreeMap<&'a str, usize>,
+    curves_by_id: BTreeMap<&'a str, usize>,
+    shells_by_id: BTreeMap<&'a str, usize>,
+    surfaces_by_id: BTreeMap<&'a str, usize>,
+    loops_by_id: BTreeMap<&'a str, usize>,
+    coedges_by_id: BTreeMap<&'a str, usize>,
     records: Vec<(String, Vec<(usize, Sense)>)>,
     ids: BTreeMap<String, usize>,
     held: BTreeSet<String>,
@@ -26,7 +34,7 @@ fn unsupported(message: &str) -> CodecError {
     CodecError::NotImplemented(message.to_owned())
 }
 
-impl Shapes {
+impl Shapes<'_> {
     fn add(&mut self, id: &str, data: String, children: Vec<(usize, Sense)>) -> usize {
         let index = self.records.len();
         self.records.push((data, children));
@@ -39,17 +47,15 @@ impl Shapes {
         if let Some(index) = self.ids.get(id) {
             return Ok(*index);
         }
-        let vertex = ir
-            .geometry
-            .vertices
-            .iter()
-            .find(|v| v.id.as_str() == id)
+        let vertex = self
+            .vertices_by_id
+            .get(id)
+            .map(|&i| &ir.geometry.vertices[i])
             .ok_or_else(|| unsupported("missing vertex"))?;
-        let point = ir
-            .geometry
-            .points
-            .iter()
-            .find(|p| p.id == vertex.point)
+        let point = self
+            .points_by_id
+            .get(vertex.point.as_str())
+            .map(|&i| &ir.geometry.points[i])
             .ok_or_else(|| unsupported("missing point"))?;
         self.held.insert(point.id.to_string());
         let p = point.position().get();
@@ -65,20 +71,18 @@ impl Shapes {
         if let Some(index) = self.ids.get(id) {
             return Ok(*index);
         }
-        let edge = ir
-            .geometry
-            .edges
-            .iter()
-            .find(|e| e.id.as_str() == id)
+        let edge = self
+            .edges_by_id
+            .get(id)
+            .map(|&i| &ir.geometry.edges[i])
             .ok_or_else(|| unsupported("missing edge"))?;
         let curve_id = edge
             .curve()
             .ok_or_else(|| unsupported("edge has no curve"))?;
-        let curve = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|c| c.id == *curve_id)
+        let curve = self
+            .curves_by_id
+            .get(curve_id.as_str())
+            .map(|&i| &ir.geometry.curves[i])
             .ok_or_else(|| unsupported("missing curve"))?;
         let CurveGeometry::Solved(geometry) = &curve.geometry else {
             return Err(unsupported("procedural edge curve"));
@@ -189,11 +193,10 @@ impl Shapes {
     }
 
     fn shell(&mut self, ir: &CadIr, id: &str, reversed: bool) -> Result<usize, CodecError> {
-        let shell = ir
-            .geometry
-            .shells
-            .iter()
-            .find(|s| s.id.as_str() == id)
+        let shell = self
+            .shells_by_id
+            .get(id)
+            .map(|&i| &ir.geometry.shells[i])
             .ok_or_else(|| unsupported("missing shell"))?;
         if shell.unstated.is_some() || !shell.members.is_empty() {
             return Err(unsupported("partial shell or non-face shell members"));
@@ -203,11 +206,10 @@ impl Shapes {
             if face.loops.is_partial() {
                 return Err(unsupported("partial face boundary"));
             }
-            let surface = ir
-                .geometry
-                .surfaces
-                .iter()
-                .find(|s| s.id == face.surface)
+            let surface = self
+                .surfaces_by_id
+                .get(face.surface.as_str())
+                .map(|&i| &ir.geometry.surfaces[i])
                 .ok_or_else(|| unsupported("missing surface"))?;
             let text = match &surface.geometry {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(p)) => {
@@ -282,11 +284,10 @@ impl Shapes {
             let surface_index = self.surfaces.len();
             let mut wires = Vec::new();
             for loop_id in face.loops.stated() {
-                let boundary = ir
-                    .geometry
-                    .loops
-                    .iter()
-                    .find(|l| l.id == *loop_id)
+                let boundary = self
+                    .loops_by_id
+                    .get(loop_id.as_str())
+                    .map(|&i| &ir.geometry.loops[i])
                     .ok_or_else(|| unsupported("missing loop"))?;
                 let LoopBoundary::Ring(ring) = &boundary.boundary else {
                     return Err(unsupported("vertex loop"));
@@ -296,11 +297,10 @@ impl Shapes {
                 }
                 let mut edges = Vec::new();
                 for id in ring.coedges() {
-                    let coedge = ir
-                        .geometry
-                        .coedges
-                        .iter()
-                        .find(|c| c.id == *id)
+                    let coedge = self
+                        .coedges_by_id
+                        .get(id.as_str())
+                        .map(|&i| &ir.geometry.coedges[i])
                         .ok_or_else(|| unsupported("missing coedge"))?;
                     if coedge.use_curve.is_some() {
                         return Err(unsupported("coedge-local curve"));
@@ -386,7 +386,73 @@ pub(super) fn body(ir: &CadIr, body: &Body) -> Result<(Vec<u8>, BTreeSet<String>
     if body.unstated.is_some() {
         return Err(unsupported("partial body"));
     }
-    let mut shapes = Shapes::default();
+    let mut shapes = Shapes {
+        vertices_by_id: ir
+            .geometry
+            .vertices
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        points_by_id: ir
+            .geometry
+            .points
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        edges_by_id: ir
+            .geometry
+            .edges
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        curves_by_id: ir
+            .geometry
+            .curves
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        shells_by_id: ir
+            .geometry
+            .shells
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        surfaces_by_id: ir
+            .geometry
+            .surfaces
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        loops_by_id: ir
+            .geometry
+            .loops
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        coedges_by_id: ir
+            .geometry
+            .coedges
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        ..Shapes::default()
+    };
     let mut regions = Vec::new();
     for region in ir.geometry.regions.iter().filter(|r| r.body == body.id) {
         if region.unstated.is_some() {
@@ -433,7 +499,13 @@ pub(super) fn body(ir: &CadIr, body: &Body) -> Result<(Vec<u8>, BTreeSet<String>
             (format!("1\n1 {values}\n"), 1)
         },
     );
-    let mut text = format!("CASCADE Topology V3, (c) Open Cascade\nLocations {locations}Curve2ds 0\nCurves {}\n{}Polygon3D 0\nPolygonOnTriangulations 0\nSurfaces {}\n{}Triangulations 0\nTShapes {count}\n",shapes.curves.len(),shapes.curves.concat(),shapes.surfaces.len(),shapes.surfaces.concat());
+    let mut text = format!(
+        "CASCADE Topology V3, (c) Open Cascade\nLocations {locations}Curve2ds 0\nCurves {}\n{}Polygon3D 0\nPolygonOnTriangulations 0\nSurfaces {}\n{}Triangulations 0\nTShapes {count}\n",
+        shapes.curves.len(),
+        shapes.curves.concat(),
+        shapes.surfaces.len(),
+        shapes.surfaces.concat()
+    );
     for (data, children) in shapes.records {
         text.push_str(&data);
         text.push_str("0101000\n");

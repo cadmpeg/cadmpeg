@@ -46,6 +46,7 @@ pub(crate) enum FeatureClass {
     SplitFace,
     Combine,
     CutWithSurface,
+    Intersect,
     DeleteBody,
     DeleteFace,
     ReplaceFace,
@@ -277,6 +278,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moExtendRefSurface_c" => NativeClassKind::Operation(FeatureClass::ExtendSurface),
         "moRuledSrfFromEdge_c" => NativeClassKind::Operation(FeatureClass::RuledSurface),
         "moSurfCut_c" => NativeClassKind::Operation(FeatureClass::CutWithSurface),
+        "moSculpt_c" => NativeClassKind::Operation(FeatureClass::Intersect),
         "moPlanarSurface_c" => NativeClassKind::PlanarSurface,
         "moDelFace_c" => NativeClassKind::Operation(FeatureClass::DeleteFace),
         "moMoveFace_c" => NativeClassKind::Operation(FeatureClass::MoveFace),
@@ -295,7 +297,13 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moEnvFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::LightsAndCameras),
         "moEqnFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Equations),
         "moFavoriteFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Favorites),
-        "moFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::FeatureFolder),
+        "moFtrFolder_c"
+        | "moFoldUpDownSketchFolder_c"
+        | "moRefPlaneFtrFolder_c"
+        | "moRefAxisFtrFolder_c"
+        | "moRefPointFtrFolder_c"
+        | "moProfileFtrFolder_c"
+        | "moCurveFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::FeatureFolder),
         "moHistoryFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::History),
         "moLiveSectionFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::LiveSections),
         "moInkMarkupFolder_c" | "moInkMarkupView_c" => {
@@ -306,7 +314,9 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moNotesAreaFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Notes),
         "moSelectionSetFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SelectionSets),
         "moSensorFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Sensors),
-        "moSolidBodyFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SolidBodies),
+        "moSolidBodyFolder_c" | "moFeatSolidBodyFolder_c" | "moFeatGraphicsBodyFolder_c" => {
+            NativeClassKind::TreeNode(TreeNodeRole::SolidBodies)
+        }
         "moSurfaceBodyFolder_c" | "moFeatSurfaceBodyFolder_c" => {
             NativeClassKind::TreeNode(TreeNodeRole::SurfaceBodies)
         }
@@ -497,6 +507,7 @@ pub(crate) fn classify_xml_element(tag: &str) -> Option<FeatureClass> {
         "Draft" => FeatureClass::Draft,
         "Combine" => FeatureClass::Combine,
         "CutWithSurface" | "SurfaceCut" => FeatureClass::CutWithSurface,
+        "Intersect" => FeatureClass::Intersect,
         "DeleteBody" | "KeepBody" => FeatureClass::DeleteBody,
         "DeleteFace" => FeatureClass::DeleteFace,
         "ReplaceFace" => FeatureClass::ReplaceFace,
@@ -541,6 +552,7 @@ pub(crate) fn classify_type_token(kind: &str) -> Option<FeatureClass> {
         "Surface-Extend" => FeatureClass::ExtendSurface,
         "Ruled Surface" => FeatureClass::RuledSurface,
         "SurfaceCut" => FeatureClass::CutWithSurface,
+        "Intersect" => FeatureClass::Intersect,
         "DeleteFace" => FeatureClass::DeleteFace,
         "Move Face" => FeatureClass::MoveFace,
         "VarFillet" => FeatureClass::Fillet,
@@ -654,6 +666,7 @@ mod tests {
             ("moCoordSys_c", FeatureClass::CoordinateSystem),
             ("moPLine_c", FeatureClass::SplitFace),
             ("moScale_c", FeatureClass::Scale),
+            ("moSculpt_c", FeatureClass::Intersect),
         ] {
             assert_eq!(
                 classify(&feature("Feature", "localized", "localized", Some(class))),
@@ -679,6 +692,7 @@ mod tests {
             ("3DPoint", FeatureClass::ReferencePoint),
             ("Coordinate System", FeatureClass::CoordinateSystem),
             ("Split Line", FeatureClass::SplitFace),
+            ("Intersect", FeatureClass::Intersect),
         ] {
             assert_eq!(
                 classify(&feature("Feature", "localized", kind, None)),
@@ -815,6 +829,14 @@ mod tests {
             ("moDirectionLight_c", TreeNodeRole::DirectionalLight),
             ("moEnvFolder_c", TreeNodeRole::LightsAndCameras),
             ("moFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moFoldUpDownSketchFolder_c", TreeNodeRole::FeatureFolder),
+            ("moRefPlaneFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moRefAxisFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moRefPointFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moProfileFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moCurveFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moFeatSolidBodyFolder_c", TreeNodeRole::SolidBodies),
+            ("moFeatGraphicsBodyFolder_c", TreeNodeRole::SolidBodies),
             ("moPointLight_c", TreeNodeRole::PointLight),
             ("moSpotLight_c", TreeNodeRole::SpotLight),
             ("moCutListFolder_c", TreeNodeRole::CutListItem),

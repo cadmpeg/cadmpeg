@@ -822,8 +822,9 @@ fn decode_graph(
     shared: Option<&carriers::StreamCarriers<'_>>,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
+    let is_unit = matches!(purpose, Purpose::Unit(_));
     let mut out = AsmBrep {
-        order: matches!(purpose, Purpose::Unit(_)).then(Box::default),
+        order: is_unit.then(Box::default),
         ..AsmBrep::default()
     };
 

@@ -101,11 +101,16 @@ pub(super) fn validate_edge_operands<'a>(
         }) && header.is_some_and(|header| {
             header.byte_offset == operand.byte_offset() && header.class_tag == operand.class_tag
         }) && (operand
-            .record_index()
-            .checked_add(scope.map_or(4, |scope| {
-                design::decode::operands::edge_operands::edge_recipe_terminal_delta(&scope.kind())
-            }))
-            .is_some_and(|expected_offset| operand.next_record_index == expected_offset)
+            .next_record_index
+            .checked_sub(operand.record_index())
+            .is_some_and(|delta| {
+                scope.map_or(delta == 4, |scope| {
+                    design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted(
+                        &scope.kind(),
+                        delta,
+                    )
+                })
+            })
             || terminal_group_member)
             && operand
                 .recipe_prefix_offset()

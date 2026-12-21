@@ -707,11 +707,15 @@ impl FeatureTrimEntityTable {
 
     /// Whether each retained external entity identifier occurs once.
     pub(crate) fn has_unique_external_ids(&self) -> bool {
-        self.rows.iter().enumerate().all(|(index, row)| {
-            self.rows[..index]
-                .iter()
-                .all(|previous| previous.external_id != row.external_id)
-        })
+        self.unique_external_ids().is_some()
+    }
+
+    pub(crate) fn unique_external_ids(&self) -> Option<std::collections::BTreeSet<u32>> {
+        let mut ids = std::collections::BTreeSet::new();
+        self.rows
+            .iter()
+            .all(|row| ids.insert(row.external_id))
+            .then_some(ids)
     }
 }
 

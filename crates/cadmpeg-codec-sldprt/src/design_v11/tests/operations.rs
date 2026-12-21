@@ -191,6 +191,31 @@ fn a_body_split_cuts_bodies_whose_operands_stay_unread() {
 }
 
 #[test]
+fn an_intersect_is_a_boundary_fill_whose_operands_stay_unread() {
+    dressed(
+        ("Feature", "moSculpt_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let Operation::BoundaryFill(fill) = &feature.definition.operation else {
+                panic!("expected a boundary fill")
+            };
+            assert!(is_unread(&fill.tools));
+            assert!(matches!(fill.cells.as_slice(), [cells] if is_unread(cells)));
+            assert!(fill.tools_after.is_none() && fill.boolean.is_none());
+            let message = unread(feature, typed);
+            for operand in [
+                "the tools of an intersect",
+                "the cells an intersect keeps",
+                "the merge and the consumed surfaces of an intersect",
+            ] {
+                assert!(message.contains(operand), "{operand}");
+            }
+        },
+    );
+}
+
+#[test]
 fn surface_offset_keeps_its_stored_face_path() {
     use crate::records::{
         FeatureInputComponentPathEntry, FeatureInputSurfaceSelection,

@@ -944,7 +944,7 @@ fn spreadsheet_cell_value(content: &str) -> Option<StoredValue> {
                     cadmpeg_ir::scalar::FiniteReal::new(value.number).map(StoredValue::Real)
                 }
                 CellKind::Quantity(_) | CellKind::Native(_) => None,
-            }
+            };
         }
     };
     let text = text.trim();
@@ -1361,6 +1361,11 @@ fn append_operation_parameters(
         "Factor",
     ];
     let owner = feature_id(object)?;
+    let mut known = reads
+        .iter()
+        .filter(|parameter| parameter.owner.as_ref() == Some(&owner))
+        .map(|parameter| parameter.name.clone())
+        .collect::<std::collections::HashSet<_>>();
     for property in properties
         .iter()
         .copied()
@@ -1423,9 +1428,7 @@ fn append_operation_parameters(
         {
             continue;
         }
-        if reads.iter().any(|parameter| {
-            parameter.owner.as_ref() == Some(&owner) && parameter.name == property.name
-        }) {
+        if known.contains(&property.name) {
             continue;
         }
         let Some(value) = scalar_value(ctx, property)? else {
@@ -1444,6 +1447,7 @@ fn append_operation_parameters(
         } else if property.name == "Factor" && is_pattern(&object.type_name) {
             parameter.value = Some(StoredValue::Real(value));
         }
+        known.insert(property.name.clone());
         reads.push(parameter);
     }
     if is_property_bag(object, properties) {
@@ -1459,15 +1463,14 @@ fn append_operation_parameters(
                 }
             )
         }) {
-            if reads.iter().any(|parameter| {
-                parameter.owner.as_ref() == Some(&owner) && parameter.name == property.name
-            }) {
+            if known.contains(&property.name) {
                 continue;
             }
             let Some(value) = scalar_value(ctx, property)? else {
                 continue;
             };
             let (engine, expression) = stored_expression(ctx, properties, property, value)?;
+            known.insert(property.name.clone());
             reads.push(property_parameter(
                 object,
                 owner.clone(),

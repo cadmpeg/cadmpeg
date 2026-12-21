@@ -215,6 +215,7 @@ pub(super) fn decode(
             )));
         }
     }
+    let mut surface_positions = None;
     for (&id, record) in exchange.records() {
         let Some(entity) = TriangulatedEntity::of(record) else {
             continue;
@@ -420,11 +421,18 @@ pub(super) fn decode(
         }
         if let Some(surface_step) = complex_triangulated_face_surface(record) {
             let surface_id = ids::data(kind!("surface"), surface_step);
-            if let Some(surface) = ir
-                .geometry
-                .surfaces
-                .iter_mut()
-                .find(|surface| surface.id.as_str() == surface_id.as_str())
+            let positions = surface_positions.get_or_insert_with(|| {
+                let mut index = BTreeMap::new();
+                for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
+                    index
+                        .entry(surface.id.as_str().to_owned())
+                        .or_insert(position);
+                }
+                index
+            });
+            if let Some(surface) = positions
+                .get(surface_id.as_str())
+                .and_then(|&position| ir.geometry.surfaces.get_mut(position))
             {
                 if surface.source_object.is_none() {
                     surface.source_object = Some(super::step_source_association(id));

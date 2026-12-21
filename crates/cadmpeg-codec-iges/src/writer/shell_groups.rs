@@ -101,15 +101,16 @@ pub(super) fn joined_groups<'a>(ir: &CadIr, faces: &[&'a Face]) -> Vec<Vec<&'a F
             }
         }
     }
-    let mut ordered: Vec<(usize, Vec<&'a Face>)> = Vec::new();
+    let mut ordered: Vec<Vec<&'a Face>> = Vec::new();
+    let mut positions = BTreeMap::new();
     for (position, face) in faces.iter().enumerate() {
-        let root = groups.root(position);
-        match ordered.iter_mut().find(|(group, _)| *group == root) {
-            Some((_, members)) => members.push(face),
-            None => ordered.push((root, vec![face])),
-        }
+        let slot = positions.entry(groups.root(position)).or_insert_with(|| {
+            ordered.push(Vec::new());
+            ordered.len() - 1
+        });
+        ordered[*slot].push(face);
     }
-    ordered.into_iter().map(|(_, members)| members).collect()
+    ordered
 }
 
 #[cfg(test)]

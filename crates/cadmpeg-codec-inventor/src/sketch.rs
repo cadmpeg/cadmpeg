@@ -2021,6 +2021,28 @@ pub(crate) fn project(
     let mut carrier_conflicts = Vec::new();
     let mut degenerate = Vec::new();
     let mut rounded = Vec::new();
+    let members = inventory
+        .sketches
+        .iter()
+        .map(|sketch| {
+            sketch
+                .entities
+                .references()
+                .iter()
+                .filter_map(|reference| reference.index().checked_sub(1))
+                .collect::<HashSet<_>>()
+        })
+        .collect::<Vec<_>>();
+    let mut members_by_key = HashMap::new();
+    for (sketch, ordinals) in inventory.sketches.iter().zip(&members) {
+        members_by_key.insert(
+            (
+                sketch.identity.segment_token.as_str(),
+                sketch.identity.record_ordinal,
+            ),
+            ordinals,
+        );
+    }
     for entity in &inventory.entities {
         let key = (
             entity.identity.segment_token.as_str(),
@@ -2041,13 +2063,10 @@ pub(crate) fn project(
             unresolved_entities += 1;
             continue;
         };
-        if !sketch.entities.references().iter().any(|reference| {
-            entity
-                .identity
-                .record_ordinal
-                .checked_add(1)
-                .is_some_and(|next| reference.index() == next)
-        }) {
+        if !members_by_key
+            .get(&(key.0, sketch_ordinal))
+            .is_some_and(|ordinals| ordinals.contains(&key.1))
+        {
             unresolved_entities += 1;
             continue;
         }
@@ -2385,10 +2404,10 @@ pub(crate) fn project(
     for constraint in &inventory.constraints {
         raw_constraint_by_native.insert(constraint.id(), constraint);
     }
-    let mut raw_sketch_by_id = HashMap::new();
-    for sketch in &inventory.sketches {
+    let mut members_by_id = HashMap::new();
+    for (sketch, ordinals) in inventory.sketches.iter().zip(&members) {
         if let Some(id) = sketch_id(sketch) {
-            raw_sketch_by_id.insert(id, sketch);
+            members_by_id.insert(id, ordinals);
         }
     }
     let previous_constraint_count = relations.len();
@@ -2402,17 +2421,9 @@ pub(crate) fn project(
         else {
             return false;
         };
-        raw_sketch_by_id
+        members_by_id
             .get(&constraint.sketch)
-            .is_some_and(|sketch| {
-                sketch.entities.references().iter().any(|reference| {
-                    raw_constraint
-                        .identity
-                        .record_ordinal
-                        .checked_add(1)
-                        .is_some_and(|next| reference.index() == next)
-                })
-            })
+            .is_some_and(|ordinals| ordinals.contains(&raw_constraint.identity.record_ordinal))
     });
     unresolved_constraints = count_removed(
         unresolved_constraints,

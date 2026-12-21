@@ -933,7 +933,7 @@ fn place(
         member.hidden
             || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
     });
-    let known = build.nested.get(&prototype).cloned().unwrap_or_default();
+    let known = build.nested.get(&prototype);
     let file = stem(&inclusion.path);
     let counter = build.ordinals.entry(file.to_ascii_lowercase()).or_insert(1);
     let ordinal = next(counter)?;
@@ -975,7 +975,7 @@ fn place(
         if !hides(configuration, member) {
             continue;
         }
-        match answered(&known, member) {
+        match known.and_then(|members| answered(members, member)) {
             Some(target) => occurrence.overrides.push(nested_visibility(target, false)),
             None => unread += 1,
         }
@@ -1600,7 +1600,7 @@ fn configure(
                     .as_ref()
                     .map(|listed| listed.contains(&inclusion.id))
                     .filter(|listed| *listed != inclusion.flexible);
-                let known = build.nested.get(prototype).cloned().unwrap_or_default();
+                let known = build.nested.get(prototype);
                 let mut nested = Vec::new();
                 let mut unread = 0_usize;
                 for member in inclusion.members.iter().filter(|member| member.nested()) {
@@ -1608,7 +1608,7 @@ fn configure(
                     if hidden == hides(Some(base), member) {
                         continue;
                     }
-                    match answered(&known, member) {
+                    match known.and_then(|members| answered(members, member)) {
                         Some(target) => nested.push(nested_visibility(target, !hidden)),
                         None => unread += 1,
                     }

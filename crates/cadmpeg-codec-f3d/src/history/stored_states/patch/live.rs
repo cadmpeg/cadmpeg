@@ -879,7 +879,10 @@ pub(super) fn build(
 
     let mut rows = Rows::decode(ctx, qualify, asm, arenas, kept, &layouts)?;
     if !prefix.is_empty() {
-        let mut map = IdentityMap::new(|id: &str| Ok(prefixed(prefix, id)));
+        let owned = prefix.to_owned();
+        let mut map =
+            IdentityMap::bijective_prefix("f3d:", prefix, move |id: &str| Ok(prefixed(&owned, id)))
+                .unwrap_or_else(|| IdentityMap::new(|id: &str| Ok(prefixed(prefix, id))));
         rows = rows.prefix(ctx, &mut map)?;
         map.finish()?;
     }

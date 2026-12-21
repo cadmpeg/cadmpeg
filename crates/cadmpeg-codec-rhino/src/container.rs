@@ -258,15 +258,38 @@ pub(crate) fn commit_given_up(
     given_up: Vec<GivenUpPart>,
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut losses = Vec::with_capacity(given_up.len());
+    let mut coverage = std::collections::BTreeMap::new();
+    let mut cover = |stream: &str, start: u64, end: u64, insert: bool| {
+        let spans = coverage
+            .entry(stream.to_owned())
+            .or_insert_with(std::collections::BTreeMap::<u64, u64>::new);
+        if spans
+            .range(..=start)
+            .next_back()
+            .is_some_and(|(_, stop)| *stop >= end)
+        {
+            return true;
+        }
+        if insert {
+            while let Some((&offset, &stop)) = spans.range(start..).next() {
+                if stop > end {
+                    break;
+                }
+                spans.remove(&offset);
+            }
+            spans.insert(start, end);
+        }
+        false
+    };
+    for kept in fidelity.retained_records().values() {
+        if kept.data().is_some() {
+            cover(kept.stream(), kept.offset(), kept.end_offset(), true);
+        }
+    }
     for mut part in given_up {
         let record = part.retained();
         let (start, end, length) = (record.offset(), record.end_offset(), record.byte_len());
-        let covered = fidelity.retained_records().iter().any(|(_, kept)| {
-            kept.data().is_some()
-                && kept.stream() == record.stream()
-                && kept.offset() <= start
-                && end <= kept.end_offset()
-        });
+        let covered = cover(record.stream(), start, end, false);
         if !covered && length <= ctx.retained_bytes_available() {
             let bytes = usize::try_from(start)
                 .ok()
@@ -285,6 +308,9 @@ pub(crate) fn commit_given_up(
                 "its bytes pass the caller's retained-bytes ceiling (max_retained_bytes); \
                  the part keeps their length and digest",
             )?;
+        }
+        if part.retained().data().is_some() {
+            cover(part.retained().stream(), start, end, true);
         }
         losses.push(part.commit(ctx, ir, fidelity)?);
     }
@@ -1356,7 +1382,7 @@ fn scan_with_record_limit<'a>(
                 ) {
                     Ok(descriptor) => descriptor,
                     Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit))
+                        return Err(CodecError::ResourceLimit(limit));
                     }
                     Err(error) => degraded_object_record(&record, &error),
                 };

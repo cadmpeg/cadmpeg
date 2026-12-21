@@ -521,6 +521,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         }
         OperationFamily::Thread => Some(hole::thread(reader)),
         OperationFamily::Pattern => Some(pattern::read(reader)),
+        OperationFamily::BoundaryFill => Some(surface::boundary_fill(reader)),
         OperationFamily::Extend => Some(surface::extend(reader)),
         OperationFamily::ImplicitSweep => Some(surface::ruled(reader)),
         OperationFamily::Knit => Some(surface::knit(reader)),

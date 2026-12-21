@@ -586,6 +586,7 @@ impl SideGenerators {
         }
         let mut out = Self::default();
         let profiles = profile_sketches(read);
+        let mut lists_by_lane = HashMap::new();
         for node in &read.nodes {
             let Role::Extrude(profile) = &node.role else {
                 continue;
@@ -607,7 +608,14 @@ impl SideGenerators {
             let Some(entities) = entities.get(sketch) else {
                 continue;
             };
-            out.extrusion(source, entities, &markers, tags, lanes, outside_profile);
+            out.extrusion(
+                source,
+                entities,
+                &markers,
+                (tags, lanes),
+                outside_profile,
+                &mut lists_by_lane,
+            );
         }
         out
     }
@@ -617,9 +625,9 @@ impl SideGenerators {
         source: u32,
         entities: &[&SketchEntity],
         markers: &HashMap<&str, (&FeatureInputLane, &SketchInputEntity)>,
-        tags: &LaneTagClasses,
-        lanes: &[FeatureInputLane],
+        (tags, lanes): (&LaneTagClasses, &[FeatureInputLane]),
         outside_profile: &HashSet<SketchEntityId>,
+        lists_by_lane: &mut HashMap<*const FeatureInputLane, SketchRecordLists>,
     ) {
         let marker_hit = entities
             .iter()
@@ -652,7 +660,10 @@ impl SideGenerators {
         }
         let excluded =
             |entity: &&SketchEntity| entity.construction || outside_profile.contains(entity.id());
-        if self.try_sketch_list_join(source, entities, lane, markers, &sides, &excluded) {
+        let lists = lists_by_lane
+            .entry(std::ptr::from_ref(lane))
+            .or_insert_with(|| SketchRecordLists::new(&lane.native_payload));
+        if self.try_sketch_list_join(source, entities, (lane, lists), markers, &sides, &excluded) {
             return;
         }
         let Some(owner) = marker_hit.and_then(|(_, first)| first.feature_ref.as_deref()) else {
@@ -776,12 +787,11 @@ impl SideGenerators {
         &mut self,
         source: u32,
         entities: &[&SketchEntity],
-        lane: &FeatureInputLane,
+        (lane, lists): (&FeatureInputLane, &SketchRecordLists),
         markers: &HashMap<&str, (&FeatureInputLane, &SketchInputEntity)>,
         sides: &BTreeSet<u32>,
         excluded: &dyn Fn(&&SketchEntity) -> bool,
     ) -> bool {
-        let lists = SketchRecordLists::new(&lane.native_payload);
         let entity_offset = |entity: &SketchEntity| -> Option<usize> {
             if let Some(native_ref) = entity.native_ref.as_deref() {
                 let (marker_lane, marker) = markers.get(native_ref)?;

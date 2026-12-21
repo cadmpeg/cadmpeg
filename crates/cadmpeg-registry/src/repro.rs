@@ -12,7 +12,7 @@ pub use cadmpeg_ir::repro::{
 };
 use cadmpeg_measure::WorkProfile;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
@@ -171,52 +171,48 @@ pub fn shrink(
         if all.is_empty() {
             break;
         }
-        let graph = edges(&value, &all);
+        let mut dependents = vec![Vec::new(); all.len()];
+        for (source, targets) in edges(&value, &all).into_iter().enumerate() {
+            for target in targets {
+                dependents[target].push(source);
+            }
+        }
+        // Link each native codec's rows through its first row in both directions.
+        let mut groups = BTreeMap::new();
+        for (index, row) in all.iter().enumerate() {
+            if let Some(codec) = row
+                .arena
+                .strip_prefix("/native/")
+                .and_then(|path| path.split('/').next())
+            {
+                let first = *groups.entry(codec).or_insert(index);
+                if first != index {
+                    dependents[first].push(index);
+                    dependents[index].push(first);
+                }
+            }
+        }
         width = width.min(all.len().div_ceil(2)).max(1);
         let mut improved = false;
         for begin in (0..all.len()).step_by(width) {
             if stopped() {
                 return best;
             }
-            let mut drop: BTreeSet<usize> = (begin..(begin + width).min(all.len())).collect();
-            loop {
-                let before = drop.len();
-                let native_groups: BTreeSet<String> = drop
-                    .iter()
-                    .filter_map(|index| {
-                        all[*index]
-                            .arena
-                            .strip_prefix("/native/")
-                            .and_then(|path| path.split('/').next())
-                            .map(str::to_owned)
-                    })
-                    .collect();
-                for (index, row) in all.iter().enumerate() {
-                    if row
-                        .arena
-                        .strip_prefix("/native/")
-                        .and_then(|path| path.split('/').next())
-                        .is_some_and(|codec| native_groups.contains(codec))
-                    {
-                        drop.insert(index);
-                    }
-                }
-
-                for (index, targets) in graph.iter().enumerate() {
-                    if targets.iter().any(|target| drop.contains(target)) {
-                        drop.insert(index);
-                    }
-                }
-                if before == drop.len() {
-                    break;
-                }
+            let mut pending: Vec<_> = (begin..(begin + width).min(all.len())).collect();
+            let mut dropped = vec![false; all.len()];
+            dropped[begin..begin + pending.len()].fill(true);
+            while let Some(index) = pending.pop() {
                 if stopped() {
                     return best;
                 }
+                for &source in &dependents[index] {
+                    if !dropped[source] {
+                        dropped[source] = true;
+                        pending.push(source);
+                    }
+                }
             }
-            let keep: BTreeSet<usize> = (0..all.len())
-                .filter(|index| !drop.contains(index))
-                .collect();
+            let keep: BTreeSet<usize> = (0..all.len()).filter(|&index| !dropped[index]).collect();
             let mut candidate_value = value.clone();
             retain(&mut candidate_value, &all, &keep);
             let Ok(document) = cadmpeg_ir::CadIr::from_projection(candidate_value) else {
@@ -224,10 +220,11 @@ pub fn shrink(
             };
             let mut candidate = best.clone();
             candidate.document = document;
-            candidate.roots.retain(|id| {
-                keep.iter()
-                    .any(|index| record(&value, &all[*index])["id"].as_str() == Some(id))
-            });
+            let retained: BTreeSet<_> = keep
+                .iter()
+                .filter_map(|&index| record(&value, &all[index])["id"].as_str())
+                .collect();
+            candidate.roots.retain(|id| retained.contains(id.as_str()));
             if stopped() {
                 return best;
             }

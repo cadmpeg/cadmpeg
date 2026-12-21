@@ -132,6 +132,7 @@ pub(crate) fn work_point_input_history_state_id(
             recipe.resolution.map(|resolution| resolution.state_id)
         }
         DesignWorkPointInputCarrier::WorkPlane { .. }
+        | DesignWorkPointInputCarrier::OriginPlane { .. }
         | DesignWorkPointInputCarrier::SketchPoint { .. } => None,
     }
 }

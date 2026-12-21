@@ -10,7 +10,7 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
 use super::{
-    references::{record_links_are_valid, Tables},
+    references::{link_validator, Tables},
     MetadataReference, Record,
 };
 use crate::native::{
@@ -117,6 +117,7 @@ pub(crate) fn validate_native(
             .filter(|frame| keys.contains(&(frame.token.as_str(), frame.ordinal)))
             .map(|frame| ((frame.token.as_str(), frame.ordinal), frame)),
     );
+    let links_valid = link_validator(&tables, &records);
     for record in &records {
         let valid = record.valid(ctx)?
             && record.operands_are_valid(|ordinal| {
@@ -125,7 +126,7 @@ pub(crate) fn validate_native(
                     .and_then(|frame| *frame)
                     .map(|frame| frame.type_id.as_str())
             })
-            && record_links_are_valid(record, &tables, &records)
+            && links_valid(record)
             && identities.insert((&record.segment_token, record.ordinal))
             && metadata
                 .iter()

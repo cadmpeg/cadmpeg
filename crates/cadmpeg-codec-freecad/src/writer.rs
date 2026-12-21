@@ -147,10 +147,14 @@ fn write_seekable(
     }
     let mut omitted_members = resolution.omitted_members().clone();
     omitted_members.extend(written.members);
+    let entry_names = entries
+        .iter()
+        .map(super::native::EntryFacts::name)
+        .collect::<HashSet<_>>();
     for span in &physical_ledger {
         if let ArchiveSpanRole::CompressedPayload(name) = &span.role {
             if name != "Document.xml"
-                && !entries.iter().any(|entry| entry.name() == name)
+                && !entry_names.contains(name.as_str())
                 && omitted_members.insert(name.clone())
             {
                 omitted.push(UNREAD_PAYLOAD, span.id.clone());

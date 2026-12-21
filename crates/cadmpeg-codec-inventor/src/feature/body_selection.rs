@@ -99,6 +99,7 @@ pub(crate) fn links(
     let Some(scope) = scoped(ctx, document, design)? else {
         return Ok(joined);
     };
+    let links_by_header = base::kernel_links(&inventory.kernel_entity_links);
     for (source, counts) in &scope.sources {
         let token = source.pair.token.key().as_str();
         for wrapper in inventory
@@ -112,13 +113,9 @@ pub(crate) fn links(
             if reference.index() == 0 || reference.qualified() {
                 continue;
             }
-            if let Some(link) = base::external_link(
-                source,
-                scope.target,
-                reference,
-                counts,
-                &inventory.kernel_entity_links,
-            )? {
+            if let Some(link) =
+                base::external_link(source, scope.target, reference, counts, &links_by_header)?
+            {
                 joined.push(WrapperLink {
                     id: format!(
                         "inventor:pmdc:body-wrapper-link#{}-{}",
@@ -279,31 +276,30 @@ impl<'a> ProducerRecords<'a> {
 }
 
 /// The wrappers that the active nodes before `node` produce.
+#[cfg(test)]
 pub(crate) fn produced_before(
     nodes: Nodes<'_>,
     results: &[FeatureResult],
     node: &Node,
     records: &ProducerRecords<'_>,
 ) -> HashSet<String> {
-    if !node.placed {
-        return HashSet::new();
-    }
-    let producers = nodes
-        .nodes
-        .iter()
-        .filter(|other| other.ordinal < node.ordinal && other.active())
-        .collect::<Vec<_>>();
-    let ids = producers
-        .iter()
-        .map(|other| &other.id)
-        .collect::<HashSet<_>>();
-    let mut wrappers = results
-        .iter()
-        .filter(|result| ids.contains(&result.output_of))
-        .flat_map(|result| &result.bodies)
-        .map(|wrapper| wrapper.as_str().to_owned())
-        .collect::<HashSet<_>>();
-    for producer in producers {
+    producer_events(nodes, results, records)
+        .into_iter()
+        .filter(|(ordinal, _)| node.placed && *ordinal < node.ordinal)
+        .map(|(_, wrapper)| wrapper)
+        .collect()
+}
+
+fn producer_events(
+    nodes: Nodes<'_>,
+    results: &[FeatureResult],
+    records: &ProducerRecords<'_>,
+) -> Vec<(u64, String)> {
+    let mut ordinals = HashMap::new();
+    let mut events = Vec::new();
+    for producer in nodes.nodes.iter().filter(|node| node.active()) {
+        let ordinal = ordinals.entry(&producer.id).or_insert(producer.ordinal);
+        *ordinal = (*ordinal).min(producer.ordinal);
         if producer.native(nodes.operations).is_none() {
             continue;
         }
@@ -335,10 +331,21 @@ pub(crate) fn produced_before(
                 .and_then(Option::as_ref)
                 .copied()
         }) {
-            wrappers.insert(output.id());
+            events.push((producer.ordinal, output.id()));
         }
     }
-    wrappers
+    for result in results {
+        if let Some(&ordinal) = ordinals.get(&result.output_of) {
+            events.extend(
+                result
+                    .bodies
+                    .iter()
+                    .map(|body| (ordinal, body.as_str().to_owned())),
+            );
+        }
+    }
+    events.sort_unstable_by_key(|event| event.0);
+    events
 }
 
 pub(crate) fn qualified_split_target(
@@ -410,17 +417,27 @@ pub(crate) fn project(
         &inventory.labels,
         &inventory.properties,
     );
+    let mut events = None;
+    let mut cursor = 0;
+    let mut produced = HashSet::new();
+    let empty = HashSet::new();
     for node in nodes {
         let source = records.sources.get(&node.record).copied().flatten();
         let earlier = match operations.get(&node.record) {
-            Some(operation) if operation.needs_produced_before() => {
-                let read = Nodes {
-                    nodes,
-                    operations: &*operations,
-                };
-                produced_before(read, results, node, &records)
+            Some(operation) if node.placed && operation.needs_produced_before() => {
+                let events = events.get_or_insert_with(|| {
+                    producer_events(Nodes { nodes, operations }, results, &records)
+                });
+                let end = events.partition_point(|(ordinal, _)| *ordinal < node.ordinal);
+                if end < cursor {
+                    produced.clear();
+                    cursor = 0;
+                }
+                produced.extend(events[cursor..end].iter().map(|(_, id)| id.clone()));
+                cursor = end;
+                &produced
             }
-            Some(_) => HashSet::new(),
+            Some(_) => &empty,
             None => continue,
         };
         let Some(operation) = operations.get_mut(&node.record) else {
@@ -433,7 +450,7 @@ pub(crate) fn project(
         let qualified_target = operation.is_split_body()
             && source.is_some_and(|source| qualified_split_target(source, &inventory.properties));
         if operation.resolves_bodies(geometry.bodies.len()) {
-            operation.resolve(bodies, &earlier, group.as_deref(), qualified_target);
+            operation.resolve(bodies, earlier, group.as_deref(), qualified_target);
         }
     }
     name_bodies(geometry, bodies, inventory);

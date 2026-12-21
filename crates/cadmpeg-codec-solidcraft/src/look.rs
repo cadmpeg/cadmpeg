@@ -197,6 +197,12 @@ impl<'a> Looks<'a> {
         else {
             return;
         };
+        let indices: BTreeMap<_, _> = face_names
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, n)| (n.as_str(), i))
+            .collect();
         for face in looks {
             if face.get("body").and_then(Value::as_str) != Some(name.as_str()) {
                 continue;
@@ -204,7 +210,7 @@ impl<'a> Looks<'a> {
             let found = face
                 .get("name")
                 .and_then(Value::as_str)
-                .and_then(|face_name| face_names.iter().position(|known| known == face_name))
+                .and_then(|face_name| indices.get(face_name).copied())
                 .and_then(|index| faces.get(index));
             let (Some(face_id), Some(appearance)) =
                 (found, face.get("look").and_then(|look| self.record(look)))

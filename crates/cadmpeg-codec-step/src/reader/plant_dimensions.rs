@@ -72,6 +72,7 @@ pub(super) fn check(
         }
     }
     let mut contexts = BTreeMap::<u64, (u64, f64)>::new();
+    let mut shapes = None;
     let mut comparisons = BTreeMap::<u64, Vec<Comparison>>::new();
     for (_, record) in exchange.entities("DIMENSIONAL_CHARACTERISTIC_REPRESENTATION") {
         let (Some(dimension), Some(representation)) = (reference(record, 0), reference(record, 1))
@@ -97,7 +98,15 @@ pub(super) fn check(
         ) else {
             continue;
         };
-        let Some(context) = connector_context(exchange, first) else {
+        let Some(shape) = exchange
+            .records()
+            .get(first)
+            .and_then(|row| reference(row, 2))
+        else {
+            continue;
+        };
+        let index = shapes.get_or_insert_with(|| shape_contexts(exchange));
+        let Some(&Some(context)) = index.get(&shape) else {
             continue;
         };
         let declared = match contexts.get(&context) {
@@ -231,15 +240,13 @@ fn end_to_end_length(
     Ok(None)
 }
 
-/// The one geometry context of the shape representations of a connector's
-/// product definition shape.
-fn connector_context(exchange: &Exchange, connector: u64) -> Option<u64> {
-    let shape = reference(exchange.records().get(connector)?, 2)?;
-    let mut contexts = BTreeSet::new();
+/// A shape with conflicting geometry contexts stays ambiguous.
+fn shape_contexts(exchange: &Exchange) -> BTreeMap<u64, Option<u64>> {
+    let mut contexts = BTreeMap::new();
     for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
-        if reference(record, 0) != Some(shape) {
+        let Some(shape) = reference(record, 0) else {
             continue;
-        }
+        };
         let Some(representation) = reference(record, 1) else {
             continue;
         };
@@ -251,13 +258,13 @@ fn connector_context(exchange: &Exchange, connector: u64) -> Option<u64> {
                 && partial.name != "SHAPE_DIMENSION_REPRESENTATION"
         });
         if let Some(context) = reference(represented, 2).filter(|_| geometric) {
-            contexts.insert(context);
+            let unique = contexts.entry(shape).or_insert(Some(context));
+            if *unique != Some(context) {
+                *unique = None;
+            }
         }
     }
-    match contexts.into_iter().collect::<Vec<_>>().as_slice() {
-        [only] => Some(*only),
-        _ => None,
-    }
+    contexts
 }
 
 /// The length unit a context assigns and its scale in millimetres.

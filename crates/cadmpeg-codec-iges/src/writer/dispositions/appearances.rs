@@ -64,31 +64,43 @@ impl AppearanceDrops {
             .iter()
             .map(|appearance| (appearance.id.as_str(), appearance))
             .collect::<BTreeMap<_, _>>();
+        let mut bodies = BTreeMap::<_, Vec<_>>::new();
+        let mut faces = BTreeMap::<_, Vec<_>>::new();
+        for presented in synthesis.presented.values() {
+            if let Some(body) = &presented.body {
+                bodies
+                    .entry(synthesis.source_body(body))
+                    .or_default()
+                    .push(presented);
+            }
+            if let Some(face) = &presented.face {
+                faces.entry(face).or_default().push(presented);
+            }
+        }
+        let mut stated = BTreeSet::new();
         let mut drops = Self::default();
         for binding in &ir.model.appearance_bindings {
             let appearance = appearances.get(binding.appearance.as_str()).copied();
-            if let Some(reason) = binding_drop(binding, appearance, synthesis) {
+            let carrying = match &binding.target.entity {
+                AppearanceTarget::Body(id) => Some(bodies.get(id).map_or(&[][..], Vec::as_slice)),
+                AppearanceTarget::Face(id) => Some(faces.get(id).map_or(&[][..], Vec::as_slice)),
+                _ => None,
+            };
+            let color = appearance
+                .and_then(|a| a.base_color)
+                .and_then(super::opaque);
+            if binding.target.path.is_none()
+                && color.is_some()
+                && carrying.is_some_and(|items| items.iter().any(|p| p.color == color))
+            {
+                stated.insert(binding.appearance.as_str());
+            }
+            if let Some(reason) = binding_drop(binding, appearance, carrying) {
                 drops
                     .bindings
                     .insert(binding.id.as_str().to_owned(), reason.to_owned());
             }
         }
-        let stated = ir
-            .model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| binding.target.path.is_none())
-            .filter(|binding| {
-                let color = appearances
-                    .get(binding.appearance.as_str())
-                    .and_then(|appearance| appearance.base_color)
-                    .and_then(super::opaque);
-                color.is_some()
-                    && carriers(&binding.target.entity, synthesis)
-                        .is_some_and(|carrying| carrying.iter().any(|p| p.color == color))
-            })
-            .map(|binding| binding.appearance.as_str())
-            .collect::<BTreeSet<_>>();
         let named = synthesis
             .entities
             .iter()
@@ -151,7 +163,7 @@ impl AppearanceDrops {
 fn binding_drop(
     binding: &AppearanceBinding,
     appearance: Option<&Appearance>,
-    synthesis: &Synthesis,
+    carrying: Option<&[&Presented]>,
 ) -> Option<&'static str> {
     if binding.target.path.is_some() {
         return Some(BINDING_PATH);
@@ -159,7 +171,7 @@ fn binding_drop(
     if binding.target.entity == AppearanceTarget::Unresolved {
         return Some(BINDING_UNRESOLVED);
     }
-    let Some(carrying) = carriers(&binding.target.entity, synthesis) else {
+    let Some(carrying) = carrying else {
         return Some(BINDING_TARGET);
     };
     if carrying.is_empty() {
@@ -178,29 +190,6 @@ fn binding_drop(
         return Some(BINDING_COLOR);
     }
     None
-}
-
-/// The written entities that carry `target` when it is a body or a face.
-fn carriers<'s>(target: &AppearanceTarget, synthesis: &'s Synthesis) -> Option<Vec<&'s Presented>> {
-    let carries = |presented: &Presented| match target {
-        AppearanceTarget::Body(id) => presented
-            .body
-            .as_ref()
-            .is_some_and(|body| synthesis.source_body(body) == id),
-        AppearanceTarget::Face(id) => presented.face.as_ref() == Some(id),
-        _ => false,
-    };
-    matches!(
-        target,
-        AppearanceTarget::Body(_) | AppearanceTarget::Face(_)
-    )
-    .then(|| {
-        synthesis
-            .presented
-            .values()
-            .filter(|p| carries(p))
-            .collect()
-    })
 }
 
 /// Whether `appearance` states more than a colour and a name.

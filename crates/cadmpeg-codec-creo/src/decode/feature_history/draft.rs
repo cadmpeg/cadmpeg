@@ -672,7 +672,7 @@ pub(in super::super) fn schema_operation(
                     feature_recipe_effect(scan, feature_id),
                     kind,
                     output_kind.is_some(),
-                    preceding_features_establish_body(source_carriers.features()),
+                    source_carriers.prior_body(),
                 ),
                 sweep_solid(output_kind),
             ));
@@ -684,7 +684,7 @@ pub(in super::super) fn schema_operation(
             feature_recipe_effect(scan, feature_id),
             kind,
             output_kind.is_some(),
-            preceding_features_establish_body(source_carriers.features()),
+            source_carriers.prior_body(),
         );
         return revolve_operation(ctx, scan, ir, source_carriers, feature_id, effect);
     }
@@ -698,7 +698,7 @@ pub(in super::super) fn schema_operation(
             feature_recipe_effect(scan, feature_id),
             kind,
             output_kind.is_some(),
-            preceding_features_establish_body(source_carriers.features()),
+            source_carriers.prior_body(),
         );
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
@@ -818,7 +818,7 @@ pub(in super::super) fn schema_operation(
             feature_recipe_effect(scan, feature_id),
             kind,
             output_kind.is_some(),
-            preceding_features_establish_body(source_carriers.features()),
+            source_carriers.prior_body(),
         );
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }

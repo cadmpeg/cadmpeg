@@ -31,6 +31,11 @@ pub(crate) fn transfer(
     admitted_entities: &mut u64,
 ) -> Result<bool, CodecError> {
     let mut transferred = false;
+    let by_name = entries
+        .iter()
+        .rev()
+        .map(|entry| (entry.name(), entry))
+        .collect::<std::collections::HashMap<_, _>>();
     for property in properties {
         let geometry_kind = match property.type_name.as_str() {
             "Mesh::PropertyMeshKernel" => GeometryKind::Mesh,
@@ -55,7 +60,7 @@ pub(crate) fn transfer(
         let Some(entry_name) = root_entry else {
             continue;
         };
-        let Some(entry) = entries.iter().find(|entry| entry.name() == entry_name) else {
+        let Some(&entry) = by_name.get(entry_name.as_str()) else {
             return Err(CodecError::malformed(format_args!(
                 "geometry property {} references missing side entry {entry_name}",
                 property.id

@@ -142,7 +142,11 @@ impl<'a, 'arena> Matcher<'a, 'arena> {
         parent_matches: bool,
     ) -> Result<Object<'a, 'arena>, Error> {
         let nested = self.container()?;
-        let members = self.actual.and_then(object_members);
+        let mut members = self.actual.and_then(object_members);
+        if let Some(fields) = &mut members {
+            // Keep the first value for duplicate keys and count every member.
+            fields.sort_by(|a, b| a.0.cmp(&b.0));
+        }
         Ok(Object {
             matcher: self,
             matched: parent_matches && members.is_some(),
@@ -368,9 +372,10 @@ impl Object<'_, '_> {
         }
         let members = self.members.as_deref().unwrap_or_default();
 
+        let position = members.partition_point(|(member, _)| member.as_ref() < key.as_str());
         let actual = members
-            .iter()
-            .find(|(member, _)| *member == key)
+            .get(position)
+            .filter(|(member, _)| *member == key)
             .map(|(_, value)| *value);
         self.matched &= value
             .serialize(self.matcher.child(actual)?)

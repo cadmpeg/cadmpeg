@@ -113,16 +113,27 @@ impl SpellingSweep {
                         format!("{at}: `{key}` written null")
                     });
                 }
+                let baseline = std::cell::LazyCell::new(|| {
+                    from_json_value::<CadIr>(&document)
+                        .ok()
+                        .and_then(|ir| canonical_text(&ir).ok())
+                });
                 for (key, value) in fields {
                     if is_empty_collection(value) {
                         let mut edited = document.clone();
                         object_at_mut(&mut edited, &path)?.remove(key);
-                        if value.is_object() && states_another_value(&document, &edited) {
-                            continue;
+                        let parsed = from_json_value::<CadIr>(&edited);
+                        if value.is_object() {
+                            if let (Some(original), Ok(ir)) = (baseline.as_ref(), &parsed) {
+                                if canonical_text(ir).is_ok_and(|changed| *original != changed) {
+                                    continue;
+                                }
+                            }
                         }
-                        self.probe(&edited, &mut accepting, || {
-                            format!("{at}: empty `{key}` left out")
-                        });
+                        self.probes += 1;
+                        if parsed.is_ok() {
+                            accepting.insert(format!("{at}: empty `{key}` left out"));
+                        }
                     }
                 }
             }
@@ -149,16 +160,6 @@ impl SpellingSweep {
             accepting.insert(edit());
         }
     }
-}
-
-/// Whether both documents read and write back as different documents.
-fn states_another_value(document: &Value, edited: &Value) -> bool {
-    let text = |value| {
-        from_json_value::<CadIr>(value)
-            .ok()
-            .and_then(|ir| canonical_text(&ir).ok())
-    };
-    matches!((text(document), text(edited)), (Some(document), Some(edited)) if document != edited)
 }
 
 /// One object of a document: its concrete path and its shape.

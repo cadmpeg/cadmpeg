@@ -757,11 +757,11 @@ fn composes(line: &str) -> bool {
 }
 
 /// Whether `path` is one of `prims` or below one.
-fn below(path: &str, prims: &[String]) -> bool {
-    prims.iter().any(|prim| {
-        path.strip_prefix(prim.as_str())
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    })
+fn below(path: &str, prims: &BTreeSet<&str>) -> bool {
+    prims.contains(path)
+        || path
+            .match_indices('/')
+            .any(|(i, _)| prims.contains(&path[..i]))
 }
 
 /// The type and name of the prim whose head is the trimmed line `line`.
@@ -851,7 +851,7 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
         }
         owners.push(pending.or_else(|| stack.iter().rev().find_map(|block| *block)));
     }
-    let mut gone = left_out.to_vec();
+    let mut gone: BTreeSet<_> = left_out.iter().map(String::as_str).collect();
     let mut needing = Vec::new();
     loop {
         let mut grew = false;
@@ -865,7 +865,7 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
                     .iter()
                     .any(|target| below(prim_of(target), &gone))
             {
-                gone.push(prim.path.clone());
+                gone.insert(prim.path.as_str());
                 needing.push(prim.path.clone());
                 grew = true;
             }

@@ -345,17 +345,65 @@ pub(super) fn same_surface(
     (before, before_surface): (&AsmHistoricalTopology, i64),
     (after, after_surface): (&AsmHistoricalTopology, i64),
 ) -> bool {
-    if let (Some((left, left_normal)), Some((right, right_normal))) = (
+    compare_surfaces(
         only_plane(before, before_surface),
         only_plane(after, after_surface),
-    ) {
+        only_cylinder(before, before_surface),
+        only_cylinder(after, after_surface),
+    )
+}
+
+type PlaneRow = (Point3, Vector3);
+type CylinderRow = (Point3, Vector3, f64);
+
+pub(super) struct SurfaceIndex {
+    planes: HashMap<i64, Option<PlaneRow>>,
+    cylinders: HashMap<i64, Option<CylinderRow>>,
+}
+
+impl SurfaceIndex {
+    pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
+        let planes = plane_rows(topology);
+        let mut cylinders = unique_rows(&topology.surface_cylinders, |row| {
+            (row.surface, (row.origin, row.axis, row.radius))
+        });
+        cylinders.retain(|id, _| !planes.contains_key(id));
+        Self { planes, cylinders }
+    }
+
+    fn plane(&self, id: i64) -> Option<PlaneRow> {
+        let (origin, normal) = unique(&self.planes, id)?;
+        Some((origin, normal.unit()?))
+    }
+
+    fn cylinder(&self, id: i64) -> Option<CylinderRow> {
+        let (origin, axis, radius) = unique(&self.cylinders, id)?;
+        Some((origin, axis.unit()?, radius))
+    }
+
+    pub(super) fn matches(&self, left: i64, other: &Self, right: i64) -> bool {
+        compare_surfaces(
+            self.plane(left),
+            other.plane(right),
+            self.cylinder(left),
+            other.cylinder(right),
+        )
+    }
+}
+
+fn compare_surfaces(
+    left_plane: Option<PlaneRow>,
+    right_plane: Option<PlaneRow>,
+    left_cylinder: Option<CylinderRow>,
+    right_cylinder: Option<CylinderRow>,
+) -> bool {
+    if let (Some((left, left_normal)), Some((right, right_normal))) = (left_plane, right_plane) {
         return left_normal.cross(right_normal).norm() <= SAME_SURFACE_DIRECTION_TOLERANCE
             && left_normal.dot(right.vector_from(left)).abs() <= SAME_SURFACE_POSITION_TOLERANCE;
     }
-    if let (Some((left, left_axis, left_radius)), Some((right, right_axis, right_radius))) = (
-        only_cylinder(before, before_surface),
-        only_cylinder(after, after_surface),
-    ) {
+    if let (Some((left, left_axis, left_radius)), Some((right, right_axis, right_radius))) =
+        (left_cylinder, right_cylinder)
+    {
         return left_axis.cross(right_axis).norm() <= SAME_SURFACE_DIRECTION_TOLERANCE
             && right.vector_from(left).cross(left_axis).norm() <= SAME_SURFACE_POSITION_TOLERANCE
             && (left_radius - right_radius).abs() <= SAME_SURFACE_POSITION_TOLERANCE;
