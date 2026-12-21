@@ -182,12 +182,15 @@ fn the_scalar_offset_parity_separates_the_two_typed_forms() {
     }
 }
 
+/// A named change to a frame.
+type Mutation = (&'static str, Box<dyn Fn(&mut Vec<u8>)>);
+
 #[test]
 fn a_typed_legacy_frame_refuses_each_field_outside_the_form() {
     let frame = typed_frame(Form::Legacy, &RADIUS);
     let trailer_at = 84 + 2 * "2.00 mm".len();
-    let mutations: [(&str, Box<dyn Fn(&mut Vec<u8>)>); 9] = [
-        ("zero run", Box::new(|frame| frame[11] = 1)),
+    let mutations: [Mutation; 9] = [
+        ("zero run", Box::new(|frame| frame[24] = 1)),
         ("owner marker", Box::new(|frame| frame[29] = 2)),
         ("owner GUID length", Box::new(|frame| frame[38] = 35)),
         ("first owner flag", Box::new(|frame| frame[78] = 1)),
