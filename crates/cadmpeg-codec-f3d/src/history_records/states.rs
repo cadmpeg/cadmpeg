@@ -628,6 +628,7 @@ pub(crate) fn history_state_index(history: &AsmHistory) -> HashMap<i64, Option<&
     states
 }
 
+#[cfg(test)]
 pub(crate) fn inserts_body(state: &crate::history_records::AsmDeltaState, slot: i64) -> bool {
     state
         .transition
@@ -635,6 +636,7 @@ pub(crate) fn inserts_body(state: &crate::history_records::AsmDeltaState, slot: 
         .is_some_and(|transition| transition.topology.bodies.inserted.contains(&slot))
 }
 
+#[cfg(test)]
 pub(crate) fn updates_body(state: &crate::history_records::AsmDeltaState, slot: i64) -> bool {
     state
         .transition

@@ -72,6 +72,7 @@ type TailRecords = FastMap<i64, TailRecord>;
 #[derive(Default)]
 pub(crate) struct MaterializedTopologies {
     states: Mutex<StateCache>,
+    replay_gate: Mutex<()>,
     order: OnceLock<Result<Option<Vec<usize>>, AsmTransitionError>>,
     unique_state_ids: OnceLock<bool>,
     validity_and_retained: OnceLock<(Vec<bool>, Vec<bool>)>,
@@ -289,12 +290,16 @@ impl<'h> SlidingTopologies<'h> {
             while pos <= before_pos {
                 let state_idx = self.order[pos];
                 let transition = self.history.states.get(state_idx)?.transition.as_ref()?;
-                transition.apply_topology_sorted(&mut topo).ok()?;
+                transition
+                    .apply_topology_without_envelopes(&mut topo)
+                    .ok()?;
                 pos += 1;
             }
             let mut next = topo.clone();
             let after_transition = self.history.states.get(after_idx)?.transition.as_ref()?;
-            after_transition.apply_topology_sorted(&mut next).ok()?;
+            after_transition
+                .apply_topology_without_envelopes(&mut next)
+                .ok()?;
             self.prev = Some((before_pos, topo));
             self.curr = Some((after_pos, next));
         }
@@ -507,122 +512,51 @@ fn replace_key_runs<'a, R: Clone + 'a>(
         .fold((0, 0), |(kept, replacing), (run, rows)| {
             (kept + run.len(), replacing + rows.len())
         });
-    let old_len = family.len();
-    // In-place left-to-right compaction is clobber-free whenever the cumulative
-    // net shift never turns positive (write cursor never passes read cursor).
-    if replacing <= kept {
-        let mut net = 0_isize;
-        let mut monotonic_shrink = true;
-        for (run, rows) in &resized {
-            let Some(delta) = isize::try_from(rows.len())
-                .ok()
-                .zip(isize::try_from(run.len()).ok())
-                .and_then(|(a, b)| a.checked_sub(b))
-                .and_then(|d| net.checked_add(d))
-            else {
-                monotonic_shrink = false;
-                break;
-            };
-            net = delta;
-            if net > 0 {
-                monotonic_shrink = false;
-                break;
-            }
-        }
-        if monotonic_shrink {
-            let mut write = first;
-            let mut read = first;
-            for (run, rows) in &resized {
-                let keep = run.start - read;
-                if keep > 0 {
-                    if write != read {
-                        for offset in 0..keep {
-                            family.swap(write + offset, read + offset);
-                        }
-                    }
-                    write += keep;
-                }
-                if !rows.is_empty() {
-                    family[write..write + rows.len()].clone_from_slice(rows);
-                    write += rows.len();
-                }
-                read = run.end;
-            }
-            let tail_keep = old_len - read;
-            if tail_keep > 0 {
-                if write != read {
-                    for offset in 0..tail_keep {
-                        family.swap(write + offset, read + offset);
-                    }
-                }
-                write += tail_keep;
-            }
-            family.truncate(write);
-            return Ok(());
-        }
-    }
-    if let Some(growth) = replacing.checked_sub(kept) {
+    if let Some(growth) = replacing.checked_sub(kept).filter(|&g| g > 0) {
         family
             .try_reserve_exact(growth)
             .map_err(|_| AsmTransitionError::Allocation)?;
-        // In-place right-to-left expansion is clobber-free whenever the trailing
-        // write cursor stays at or ahead of the read cursor at every run.
-        if growth > 0 {
-            let mut gap = isize::try_from(growth).ok();
-            let mut monotonic_grow = gap.is_some();
-            for (run, rows) in resized.iter().rev() {
-                let Some(next_gap) = gap
-                    .and_then(|g| g.checked_sub(isize::try_from(rows.len()).ok()?))
-                    .and_then(|g| g.checked_add(isize::try_from(run.len()).ok()?))
-                else {
-                    monotonic_grow = false;
-                    break;
-                };
-                if next_gap < 0 {
-                    monotonic_grow = false;
-                    break;
+    }
+    if let [(run, rows)] = resized.as_slice() {
+        family.splice(run.clone(), rows.iter().cloned());
+        return Ok(());
+    }
+    if replacing == 0 {
+        let mut write = first;
+        let mut read = first;
+        for (run, _) in resized {
+            let keep = run.start - read;
+            if write == read {
+                write += keep;
+            } else {
+                for _ in 0..keep {
+                    family.swap(write, read);
+                    write += 1;
+                    read += 1;
                 }
-                gap = Some(next_gap);
             }
-            if monotonic_grow {
-                if let Some(sample) = resized.iter().find_map(|(_, rows)| rows.first()).cloned() {
-                    let new_len = old_len + growth;
-                    drop(family.try_reserve(growth));
-                    for _ in 0..growth {
-                        family.push(sample.clone());
-                    }
-                    let mut write_end = new_len;
-                    let mut read_end = old_len;
-                    for (run, rows) in resized.into_iter().rev() {
-                        let keep = read_end - run.end;
-                        if keep > 0 {
-                            write_end -= keep;
-                            if write_end != run.end {
-                                for offset in (0..keep).rev() {
-                                    family.swap(write_end + offset, run.end + offset);
-                                }
-                            }
-                        }
-                        if !rows.is_empty() {
-                            write_end -= rows.len();
-                            family[write_end..write_end + rows.len()].clone_from_slice(rows);
-                        }
-                        read_end = run.start;
-                    }
-                    return Ok(());
-                }
+            read = run.end;
+        }
+        if write != read {
+            while read < family.len() {
+                family.swap(write, read);
+                write += 1;
+                read += 1;
             }
         }
+        family.truncate(write);
+        return Ok(());
     }
-    let mut tail = family.split_off(first).into_iter();
-    let mut position = first;
+    let tail = family.split_off(first);
+    let mut position = 0usize;
     for (run, rows) in resized {
-        family.extend(tail.by_ref().take(run.start - position));
+        let rel_start = run.start - first;
+        let rel_end = run.end - first;
+        family.extend_from_slice(&tail[position..rel_start]);
         family.extend_from_slice(rows);
-        tail.by_ref().take(run.len()).for_each(drop);
-        position = run.end;
+        position = rel_end;
     }
-    family.extend(tail);
+    family.extend_from_slice(&tail[position..]);
     Ok(())
 }
 
@@ -911,20 +845,42 @@ impl AsmHistoricalTransition {
         &self,
         topology: &mut AsmHistoricalTopology,
     ) -> Result<(), AsmTransitionError> {
-        self.apply_topology_inner(topology, false)
+        self.apply_topology_inner(topology, false, true)
     }
 
     fn apply_topology_sorted(
         &self,
         topology: &mut AsmHistoricalTopology,
     ) -> Result<(), AsmTransitionError> {
-        self.apply_topology_inner(topology, true)
+        self.apply_topology_inner(topology, true, true)
+    }
+
+    fn apply_topology_without_envelopes(
+        &self,
+        topology: &mut AsmHistoricalTopology,
+    ) -> Result<(), AsmTransitionError> {
+        self.apply_topology_inner(topology, true, false)
+    }
+
+    fn apply_envelopes_sorted(
+        &self,
+        face_envelopes: &mut AsmHistoricalEnvelopeCache,
+        edge_envelopes: &mut AsmHistoricalEnvelopeCache,
+    ) -> Result<(), AsmTransitionError> {
+        if !self.rows.face_envelopes.is_empty() {
+            self.rows.face_envelopes.apply_inner(face_envelopes, true)?;
+        }
+        if !self.rows.edge_envelopes.is_empty() {
+            self.rows.edge_envelopes.apply_inner(edge_envelopes, true)?;
+        }
+        Ok(())
     }
 
     fn apply_topology_inner(
         &self,
         topology: &mut AsmHistoricalTopology,
         trusted_sorted: bool,
+        include_envelopes: bool,
     ) -> Result<(), AsmTransitionError> {
         apply_membership_inner(
             &self.topology.bodies,
@@ -1036,12 +992,18 @@ impl AsmHistoricalTransition {
         self.rows
             .body_design_links
             .apply_inner(&mut topology.body_design_links, trusted_sorted)?;
-        self.rows
-            .face_envelopes
-            .apply_inner(&mut topology.face_envelopes, trusted_sorted)?;
-        self.rows
-            .edge_envelopes
-            .apply_inner(&mut topology.edge_envelopes, trusted_sorted)?;
+        if include_envelopes {
+            if !self.rows.face_envelopes.is_empty() {
+                self.rows
+                    .face_envelopes
+                    .apply_inner(&mut topology.face_envelopes, trusted_sorted)?;
+            }
+            if !self.rows.edge_envelopes.is_empty() {
+                self.rows
+                    .edge_envelopes
+                    .apply_inner(&mut topology.edge_envelopes, trusted_sorted)?;
+            }
+        }
         self.rows
             .face_loops
             .apply_inner(&mut topology.face_loops, trusted_sorted)?;
@@ -1271,11 +1233,16 @@ fn apply_membership_inner(
         && strictly_sorted(updated_records.iter().copied())
     {
         let mut deleted = delta.deleted.iter().peekable();
+        let mut cursor = 0usize;
         let expected_updates = updated_records.iter().copied().filter(|slot| {
             while deleted.peek().is_some_and(|&&key| key < *slot) {
                 deleted.next();
             }
-            deleted.peek().is_none_or(|&&key| key != *slot) && family.binary_search(slot).is_ok()
+            if deleted.peek().is_some_and(|&&key| key == *slot) {
+                return false;
+            }
+            cursor += gallop_partition_point(&family[cursor..], |&key| key < *slot);
+            family.get(cursor) == Some(slot)
         });
         expected_updates.eq(delta.updated.iter().copied())
     } else {
@@ -1446,7 +1413,7 @@ fn reserve_topology_prefix(
     if ordinals_newest_first.is_empty() {
         return;
     }
-    let mut cur: [usize; 36] = [
+    let mut cur: [usize; 37] = [
         topology.bodies.len(),
         topology.regions.len(),
         topology.shells.len(),
@@ -1483,6 +1450,7 @@ fn reserve_topology_prefix(
         topology.point_positions.len(),
         topology.edge_samples.len(),
         topology.face_samples.len(),
+        topology.persistent_subentity_tags.len(),
     ];
     let mut peak = cur;
 
@@ -1709,6 +1677,18 @@ fn reserve_topology_prefix(
             rows.face_samples.set.len(),
             rows.face_samples.removed.len(),
         );
+        let tags_added: usize = rows
+            .persistent_subentity_tags
+            .set
+            .iter()
+            .map(|group| group.tags.len())
+            .sum();
+        step_delta(
+            &mut cur[36],
+            &mut peak[36],
+            tags_added,
+            rows.persistent_subentity_tags.removed.len(),
+        );
     }
 
     macro_rules! finish_reserve {
@@ -1756,6 +1736,7 @@ fn reserve_topology_prefix(
     finish_reserve!(point_positions, 33);
     finish_reserve!(edge_samples, 34);
     finish_reserve!(face_samples, 35);
+    finish_reserve!(persistent_subentity_tags, 36);
 }
 
 impl AsmHistory {
@@ -1968,7 +1949,9 @@ impl AsmHistory {
         reserve_topology_prefix(&self.states, slice, &mut materialized);
         let advanced = slice.iter().rev().try_for_each(|&ordinal| {
             let transition = self.states.get(ordinal)?.transition.as_ref()?;
-            transition.apply_topology_sorted(&mut materialized).ok()
+            transition
+                .apply_topology_without_envelopes(&mut materialized)
+                .ok()
         });
         match advanced {
             Some(()) => cache.keep(index, &Arc::new(materialized)),
@@ -2002,22 +1985,62 @@ impl AsmHistory {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
         };
-        let (base, older) = {
-            let mut cache = lock();
+        let lookup = |cache: &mut StateCache| {
             let cache = cache.sized(self.states.len());
             if cache.failed[index] {
-                return None;
+                return Err(());
             }
             if let Some(found) = cache.get(index) {
                 cache.keep(index, &found);
-                return self.in_scope(found);
+                return Ok(Ok(found));
             }
-            order
+            let pair = order
                 .iter()
                 .enumerate()
                 .skip(position + 1)
                 .find_map(|(older, &ordinal)| Some((Some(cache.get(ordinal)?), older)))
-                .unwrap_or((None, order.len()))
+                .unwrap_or((None, order.len()));
+            Ok(Err(pair))
+        };
+        let mut gate_guard = None;
+        let (base, older) = {
+            let (mut base, mut older) = {
+                let mut cache = lock();
+                match lookup(&mut cache) {
+                    Err(()) => return None,
+                    Ok(Ok(found)) => return self.in_scope(found),
+                    Ok(Err(pair)) => pair,
+                }
+            };
+            // Serialize only long cold-start replays that span more than one
+            // checkpoint interval so parallel callers reuse populated
+            // checkpoints without blocking short concurrent replays.
+            if older
+                .checked_sub(position)
+                .is_some_and(|gap| gap > CHECKPOINT_SPACING)
+            {
+                let guard = self
+                    .materialized
+                    .replay_gate
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let mut cache = lock();
+                match lookup(&mut cache) {
+                    Err(()) => return None,
+                    Ok(Ok(found)) => return self.in_scope(found),
+                    Ok(Err(pair)) => {
+                        base = pair.0;
+                        older = pair.1;
+                    }
+                }
+                if older
+                    .checked_sub(position)
+                    .is_some_and(|gap| gap > CHECKPOINT_SPACING)
+                {
+                    gate_guard = Some(guard);
+                }
+            }
+            (base, older)
         };
         let checkpointed = |at: usize| {
             self.states.len() > KEEP_MATERIALIZED_MAX_STATES
@@ -2031,7 +2054,9 @@ impl AsmHistory {
             reserve_topology_prefix(&self.states, slice, &mut materialized);
             for (offset, &ordinal) in slice.iter().enumerate().rev() {
                 let transition = self.states.get(ordinal)?.transition.as_ref()?;
-                transition.apply_topology_sorted(&mut materialized).ok()?;
+                transition
+                    .apply_topology_without_envelopes(&mut materialized)
+                    .ok()?;
                 if offset != 0 && checkpointed(position + offset) {
                     checkpoints.push((ordinal, Arc::new(materialized.clone())));
                 }
@@ -2043,6 +2068,7 @@ impl AsmHistory {
         for (ordinal, checkpoint) in &checkpoints {
             cache.checkpoint(*ordinal, checkpoint);
         }
+        drop(gate_guard);
         let Some(built) = built else {
             cache.failed[index] = true;
             return None;
@@ -2058,6 +2084,198 @@ impl AsmHistory {
     fn in_scope(&self, topology: Arc<AsmHistoricalTopology>) -> Option<Arc<AsmHistoricalTopology>> {
         (self.topology_scope != AsmTopologyScope::Retained || topology.has_retained_rows())
             .then_some(topology)
+    }
+
+    /// Return the sorted body slots present at `state` without materializing
+    /// full topology rows.
+    pub(crate) fn body_slots(&self, state: &AsmDeltaState) -> Option<Vec<i64>> {
+        let index = self
+            .states
+            .iter()
+            .position(|member| std::ptr::eq(member, state))?;
+        let order = self
+            .materialized
+            .order
+            .get_or_init(|| self.bound_chain())
+            .as_ref()
+            .ok()?
+            .as_ref()?;
+        let (validity, retained) = self.validity_and_retained(order);
+        if !validity.get(index).copied()? {
+            return None;
+        }
+        if self.topology_scope == AsmTopologyScope::Retained && !retained.get(index).copied()? {
+            return None;
+        }
+        let position = order.iter().position(|&ordinal| ordinal == index)?;
+        let mut bodies = Vec::new();
+        for &ordinal in order.get(position..)?.iter().rev() {
+            let transition = self.states.get(ordinal)?.transition.as_ref()?;
+            apply_membership_inner(
+                &transition.topology.bodies,
+                &mut bodies,
+                &transition.records.updated,
+                true,
+            )
+            .ok()?;
+        }
+        Some(bodies)
+    }
+
+    /// Return the materialized topology for `state` with envelope caches
+    /// replayed from the transition chain.
+    pub(crate) fn topology_with_envelopes(
+        &self,
+        state: &AsmDeltaState,
+    ) -> Option<Arc<AsmHistoricalTopology>> {
+        let base = self.topology(state)?;
+        let index = self
+            .states
+            .iter()
+            .position(|member| std::ptr::eq(member, state))?;
+        let order = self
+            .materialized
+            .order
+            .get_or_init(|| self.bound_chain())
+            .as_ref()
+            .ok()?
+            .as_ref()?;
+        let position = order.iter().position(|&ordinal| ordinal == index)?;
+        let mut materialized = (*base).clone();
+        materialized.face_envelopes = AsmHistoricalEnvelopeCache::default();
+        materialized.edge_envelopes = AsmHistoricalEnvelopeCache::default();
+        for &ordinal in order.get(position..)?.iter().rev() {
+            let transition = self.states.get(ordinal)?.transition.as_ref()?;
+            transition
+                .apply_envelopes_sorted(
+                    &mut materialized.face_envelopes,
+                    &mut materialized.edge_envelopes,
+                )
+                .ok()?;
+        }
+        Some(Arc::new(materialized))
+    }
+
+    /// Visit an oldest-first sequence of member state indices by cloning the
+    /// nearest older cached topology once and advancing it in place.
+    pub(crate) fn visit_chunk_topologies(
+        &self,
+        state_indices: &[usize],
+        mut visit: impl FnMut(usize, &AsmHistoricalTopology),
+    ) {
+        let Some(&first_index) = state_indices.first() else {
+            return;
+        };
+        let Some(order) = self
+            .materialized
+            .order
+            .get_or_init(|| self.bound_chain())
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+        else {
+            return;
+        };
+        let validity = self.transition_validity(order);
+        let mut pos_of = FastMap::with_capacity_and_hasher(order.len(), FastBuildHasher::default());
+        for (pos, &ordinal) in order.iter().enumerate() {
+            pos_of.insert(ordinal, pos);
+        }
+        let Some(&first_pos) = pos_of.get(&first_index) else {
+            return;
+        };
+        if !validity.get(first_index).copied().unwrap_or(false) {
+            return;
+        }
+        let (base, mut current_pos) = {
+            let mut cache = self
+                .materialized
+                .states
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let cache = cache.sized(self.states.len());
+            if cache.failed.get(first_index).copied().unwrap_or(true) {
+                return;
+            }
+            if let Some(exact) = cache.get(first_index) {
+                (Some(exact), first_pos)
+            } else {
+                order
+                    .iter()
+                    .enumerate()
+                    .skip(first_pos + 1)
+                    .find_map(|(older, &ordinal)| Some((Some(cache.get(ordinal)?), older)))
+                    .unwrap_or((None, order.len()))
+            }
+        };
+        if state_indices.len() == 1 && current_pos == first_pos {
+            if let Some(exact) = base {
+                if let Some(in_scope) = self.in_scope(exact) {
+                    visit(first_index, &in_scope);
+                }
+                return;
+            }
+        }
+        let mut materialized =
+            base.map_or_else(AsmHistoricalTopology::default, |base| base.as_ref().clone());
+        let last_pos = state_indices
+            .iter()
+            .filter_map(|idx| pos_of.get(idx).copied())
+            .min()
+            .unwrap_or(first_pos);
+        if let Some(prefix) = order.get(last_pos..current_pos) {
+            reserve_topology_prefix(&self.states, prefix, &mut materialized);
+        }
+        let retained_only = self.topology_scope == AsmTopologyScope::Retained;
+        for &state_index in state_indices {
+            if !validity.get(state_index).copied().unwrap_or(false) {
+                break;
+            }
+            let Some(&target_pos) = pos_of.get(&state_index) else {
+                break;
+            };
+            if target_pos > current_pos {
+                if let Some(rebuilt) = self.topology(&self.states[state_index]) {
+                    visit(state_index, &rebuilt);
+                }
+                continue;
+            }
+            let Some(slice) = order.get(target_pos..current_pos) else {
+                break;
+            };
+            let mut failed = false;
+            for &ordinal in slice.iter().rev() {
+                let Some(transition) = self
+                    .states
+                    .get(ordinal)
+                    .and_then(|state| state.transition.as_ref())
+                else {
+                    failed = true;
+                    break;
+                };
+                if transition
+                    .apply_topology_without_envelopes(&mut materialized)
+                    .is_err()
+                {
+                    failed = true;
+                    break;
+                }
+            }
+            if failed {
+                let mut cache = self
+                    .materialized
+                    .states
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let cache = cache.sized(self.states.len());
+                cache.failed[state_index] = true;
+                break;
+            }
+            current_pos = target_pos;
+            if !retained_only || materialized.has_retained_rows() {
+                visit(state_index, &materialized);
+            }
+        }
     }
 
     /// Visit, oldest first, what [`Self::topology`] gives for each member

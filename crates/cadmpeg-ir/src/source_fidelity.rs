@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::annotations::Annotations;
 use crate::document::{CadIr, IrVersion};
@@ -333,6 +334,26 @@ pub fn decode_sidecar_path(path: &Path) -> Option<PathBuf> {
 #[error("invalid decode-sidecar JSON: {0}")]
 pub struct DecodeSidecarParseError(serde_json::Error);
 
+pub(crate) mod arc_bytes {
+    use std::sync::Arc;
+
+    use serde::{Deserializer, Serializer};
+
+    pub(crate) fn serialize<S>(bytes: &Arc<[u8]>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        crate::bytes::serialize(bytes, serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Arc<[u8]>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        crate::bytes::deserialize(deserializer).map(Arc::from)
+    }
+}
+
 /// The retained image of a source record: its bytes, or the length and digest
 /// of bytes that are not retained.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -343,9 +364,9 @@ pub enum RetainedBytes {
     /// them, so neither is stored.
     Inline {
         /// Retained source bytes.
-        #[serde(with = "crate::bytes")]
+        #[serde(with = "arc_bytes")]
         #[cfg_attr(feature = "schema", schemars(with = "String"))]
-        data: Vec<u8>,
+        data: Arc<[u8]>,
     },
     /// Unavailable source bytes, described by their length and digest.
     Digest {
@@ -469,7 +490,7 @@ impl RetainedSourceRecord {
         Self {
             stream: stream.into(),
             offset: 0,
-            bytes: RetainedBytes::Inline { data },
+            bytes: RetainedBytes::Inline { data: data.into() },
             untyped: BTreeSet::new(),
         }
     }
@@ -1940,7 +1961,7 @@ mod tests {
                 "stream-a",
                 0,
                 RetainedBytes::Inline {
-                    data: vec![1, 2, 3],
+                    data: vec![1, 2, 3].into(),
                 },
             )
             .unwrap(),
@@ -1950,7 +1971,9 @@ mod tests {
             RetainedSourceRecord::from_bytes(
                 "stream-b",
                 42,
-                RetainedBytes::Inline { data: large_data },
+                RetainedBytes::Inline {
+                    data: large_data.into(),
+                },
             )
             .unwrap(),
         );
@@ -1960,7 +1983,7 @@ mod tests {
                 "stream-c",
                 99,
                 RetainedBytes::Inline {
-                    data: vec![9, 8, 7, 6],
+                    data: vec![9, 8, 7, 6].into(),
                 },
             )
             .unwrap(),

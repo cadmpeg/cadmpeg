@@ -535,3 +535,163 @@ fn an_active_row_edit_patches_the_same_file_and_is_named_once() {
         .sum::<usize>();
     assert_eq!(named, 1, "{:#?}", report.losses);
 }
+
+#[test]
+fn source_image_compaction_omits_redundant_arenas_and_provenance() {
+    let source = crate::test_support::zip_fixture::f3d_with_smbh(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
+    );
+    let decoded = F3dCodec
+        .decode(
+            &mut std::io::Cursor::new(&source),
+            &DecodeOptions::default(),
+        )
+        .expect("compacted decode");
+    let (ir, _, fidelity) = decoded.into_parts();
+    assert!(
+        fidelity
+            .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+            .is_some(),
+        "source image must be retained"
+    );
+    let namespace = ir.native.namespace("f3d").expect("f3d native namespace");
+    for arena in namespace.arenas().keys() {
+        assert!(
+            !crate::native::F3dNative::is_never_linked_source_backed(arena.as_str()),
+            "redundant source-backed arena `{arena}` should be omitted"
+        );
+    }
+    let full = crate::test_support::native_fixture::decode_full(&source);
+    let full_ns = full.ir().native.namespace("f3d").expect("full f3d native");
+    assert!(
+        full_ns.arenas().contains_key("asm_history_records"),
+        "full decode retains asm_history_records"
+    );
+    for rec in &full_ns.arenas()["asm_history_records"] {
+        assert!(
+            !fidelity.annotations.provenance.contains_key(rec.id()),
+            "omitted record `{}` must have no provenance entry",
+            rec.id()
+        );
+    }
+    let neutral = cadmpeg_ir::validate_neutral(&ir).expect("validate neutral");
+    assert!(neutral.is_ok(), "{neutral:#?}");
+    crate::test_support::with_decode_context(|ctx| {
+        let findings = crate::validate::validate_native_with_source(ctx, &ir, Some(&fidelity))
+            .expect("validate native");
+        assert!(
+            findings
+                .iter()
+                .all(|f| f.severity != cadmpeg_ir::report::Severity::Error),
+            "{findings:#?}"
+        );
+    });
+}
+
+#[test]
+fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
+    let source = crate::test_support::zip_fixture::f3d_with_smbh(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
+    );
+    let decoded = F3dCodec
+        .decode(
+            &mut std::io::Cursor::new(&source),
+            &DecodeOptions::default(),
+        )
+        .expect("compacted decode");
+    let (ir, report, fidelity) = decoded.into_parts();
+    // Serialize and deserialize both document and sidecar.
+    let ir_json = ir.to_canonical_json().expect("serialize ir");
+    let mut sidecar_bytes = Vec::new();
+    cadmpeg_ir::source_fidelity::DecodeSidecar::write_bound(
+        &mut sidecar_bytes,
+        &cadmpeg_ir::hash::digest::Sha256Digest::digest(ir_json.as_bytes()),
+        &report,
+        &fidelity,
+        &fidelity.annotations,
+    )
+    .expect("serialize sidecar");
+    let mut restored_ir = CadIr::from_json(&ir_json).expect("deserialize ir");
+    let (restored_sidecar, _) = cadmpeg_ir::source_fidelity::DecodeSidecar::read(
+        std::str::from_utf8(&sidecar_bytes).expect("utf8 sidecar"),
+    )
+    .expect("deserialize sidecar");
+    let restored_fidelity = restored_sidecar.fidelity.expect("sidecar fidelity");
+
+    // Verify writer/target restoration recovers all omitted source-backed arenas.
+    let target_restored = crate::test_support::with_decode_context(|ctx| {
+        crate::writer::target::with_source_image_native(
+            ctx,
+            cadmpeg_ir::codec::write::EncodeInput::new(&restored_ir, Some(&restored_fidelity)),
+        )
+    })
+    .expect("restore source-image native")
+    .expect("compacted ir should be restored");
+    let full = crate::test_support::native_fixture::decode_full(&source);
+    let restored_native = crate::test_support::native_fixture::f3d_native(&target_restored);
+    let full_native = crate::test_support::native_fixture::f3d_native(full.ir());
+    assert_eq!(
+        restored_native.edge_continuities,
+        full_native.edge_continuities
+    );
+    assert_eq!(restored_native.edge_ownerships, full_native.edge_ownerships);
+    assert_eq!(
+        restored_native.vertex_ownerships,
+        full_native.vertex_ownerships
+    );
+    assert_eq!(restored_native.face_sidedness, full_native.face_sidedness);
+    assert_eq!(
+        restored_native.body_native_keys,
+        full_native.body_native_keys
+    );
+
+    // Apply a neutral geometry edit and patch via source_image.
+    let orig = restored_ir.geometry.points[0].position().get();
+    restored_ir.geometry.points[0].set_position(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            orig.x + 1.0,
+            orig.y,
+            orig.z,
+        ))
+        .expect("finite point"),
+    );
+    let mut patched = Vec::new();
+    let write_report = F3dCodec
+        .plan(cadmpeg_ir::codec::write::EncodeInput::new(
+            &restored_ir,
+            Some(&restored_fidelity),
+        ))
+        .and_then(|plan| plan.write_to(&mut patched))
+        .expect("patch compacted saved document");
+    assert!(
+        matches!(write_report.write_path(), WritePath::Patched { .. }),
+        "{:?}",
+        write_report.write_path()
+    );
+    let redecoded = crate::test_support::native_fixture::decode_full(&patched);
+    assert_eq!(
+        redecoded.ir().geometry.points[0].position().get(),
+        restored_ir.geometry.points[0].position().get()
+    );
+    let redecoded_native = crate::test_support::native_fixture::f3d_native(redecoded.ir());
+    assert_eq!(
+        redecoded_native.edge_continuities,
+        full_native.edge_continuities
+    );
+    assert_eq!(
+        redecoded_native.edge_ownerships,
+        full_native.edge_ownerships
+    );
+    assert_eq!(
+        redecoded_native.vertex_ownerships,
+        full_native.vertex_ownerships
+    );
+    assert_eq!(redecoded_native.face_sidedness, full_native.face_sidedness);
+    assert_eq!(
+        redecoded_native.body_native_keys,
+        full_native.body_native_keys
+    );
+    assert!(cadmpeg_ir::validate_neutral(redecoded.ir())
+        .unwrap()
+        .is_ok());
+}

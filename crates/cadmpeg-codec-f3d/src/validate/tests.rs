@@ -31,6 +31,7 @@ mod assemble_operand_paths;
 mod body_ownership;
 mod boundary_fill_path_members;
 mod chamfer_sets;
+mod compaction;
 mod component_insert;
 mod component_occurrences;
 mod configurations;
