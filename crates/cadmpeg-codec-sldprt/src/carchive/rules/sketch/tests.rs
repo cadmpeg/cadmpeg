@@ -1597,6 +1597,7 @@ fn a_point_handle_tail_can_end_with_zero_bytes_at_the_stream_end() {
 
 mod face_support;
 mod in_context_axis;
+mod in_context_forms;
 mod reference_curve;
 
 mod spatial_sketch;
