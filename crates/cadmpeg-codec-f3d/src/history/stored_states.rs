@@ -420,6 +420,7 @@ impl StateReader {
                 blob.stream,
                 blob.width,
                 blob.history_boundary,
+                max_workers,
             )?
             .ok_or_else(|| "the history or its record archive does not decode".to_owned()))
         })?;
@@ -433,6 +434,9 @@ impl StateReader {
             archived_ids,
             subtypes,
         } = cached;
+        let (wave_width, min_parallel_wants) = parallel_wave_plan(active_count, max_workers);
+        let run_parallel =
+            wave_width > 1 && min_parallel_wants.is_some_and(|min| wanted.len() >= min);
         let decoder = StateDecoder {
             blob,
             prefix,
@@ -445,7 +449,9 @@ impl StateReader {
             patch: std::cell::RefCell::default(),
             prior: std::cell::RefCell::default(),
             sequence: std::cell::Cell::new(0),
-            unit_workers: if max_workers > 1 {
+            unit_workers: if !run_parallel {
+                max_workers.max(1)
+            } else if max_workers > 1 {
                 (max_workers / 2).max(1)
             } else {
                 1
@@ -455,8 +461,7 @@ impl StateReader {
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
-        let (wave_width, min_parallel_wants) = parallel_wave_plan(active_count, max_workers);
-        if wave_width > 1 && min_parallel_wants.is_some_and(|min| wanted.len() >= min) {
+        if run_parallel {
             return self.read_parallel(
                 ctx,
                 &ParallelInput {
