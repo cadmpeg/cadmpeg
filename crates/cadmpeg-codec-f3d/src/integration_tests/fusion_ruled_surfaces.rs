@@ -31,29 +31,33 @@ impl Ruled {
         Self { ir, sweep }
     }
 
-    fn mode(&self) -> &Value {
-        &self.sweep["section"]["mode"]
+    /// The members of the line mode `kind`.
+    fn mode(&self, kind: &str) -> &Value {
+        let mode = &self.sweep["section"]["value"]["mode"];
+        assert_eq!(mode["kind"], kind, "{}", self.sweep);
+        &mode["value"]
     }
 
-    fn assert_line(&self, edges: usize) {
-        let mode = self.mode();
+    fn assert_line(&self, kind: &str, edges: usize, corner: &str) {
+        let mode = self.mode(kind);
         assert_eq!(picks(&mode["guide"]).len(), edges, "{mode}");
         assert_eq!(scalar(&self.ir, &mode["angle"]["value"]), 0.0, "{mode}");
+        assert_eq!(self.sweep["corner"]["kind"], corner, "{}", self.sweep);
     }
 }
 
 #[test]
 fn a_ruled_surface_states_its_type() {
     let ruled = Ruled::read(include_bytes!("../../../../corpus/f3d/ruled_tangent.f3d"));
-    assert_eq!(ruled.mode()["from"], "tangent", "{}", ruled.sweep);
-    assert_eq!(ruled.sweep["corner"], json!({"kind": "round"}));
-    ruled.assert_line(1);
+    ruled.assert_line("surface", 1, "round");
+    assert_eq!(ruled.mode("surface")["from"], "tangent");
 
     let ruled = Ruled::read(include_bytes!("../../../../corpus/f3d/ruled_direction.f3d"));
-    let mode = ruled.mode();
-    assert_eq!(mode["kind"], "direction", "{}", ruled.sweep);
-    assert_eq!(mode["direction"]["resolved"], json!([0.0, 1.0, 0.0]));
-    ruled.assert_line(1);
+    ruled.assert_line("direction", 1, "round");
+    assert_eq!(
+        ruled.mode("direction")["direction"]["resolved"],
+        json!({"x": 0.0, "y": 1.0, "z": 0.0})
+    );
 }
 
 #[test]
@@ -61,22 +65,18 @@ fn a_ruled_surface_states_its_corners_and_its_reference_face() {
     let ruled = Ruled::read(include_bytes!(
         "../../../../corpus/f3d/ruled_corner_mitered.f3d"
     ));
-    assert_eq!(ruled.mode()["from"], "normal", "{}", ruled.sweep);
-    assert_eq!(ruled.sweep["corner"], json!({"kind": "mitre"}));
-    ruled.assert_line(2);
+    ruled.assert_line("surface", 2, "mitre");
+    let mode = ruled.mode("surface");
+    assert_eq!(mode["from"], "normal", "{mode}");
+    assert_eq!(mode["reference"]["alternate"]["value"], false, "{mode}");
 
     let ruled = Ruled::read(include_bytes!(
         "../../../../corpus/f3d/ruled_alternate_face.f3d"
     ));
-    assert_eq!(ruled.mode()["from"], "normal", "{}", ruled.sweep);
-    assert_eq!(ruled.sweep["corner"], json!({"kind": "round"}));
-    assert_eq!(
-        ruled.mode()["reference"]["alternate"]["value"],
-        true,
-        "{}",
-        ruled.sweep
-    );
-    ruled.assert_line(1);
+    ruled.assert_line("surface", 1, "round");
+    let mode = ruled.mode("surface");
+    assert_eq!(mode["from"], "normal", "{mode}");
+    assert_eq!(mode["reference"]["alternate"]["value"], true, "{mode}");
 }
 
 #[test]
