@@ -1547,13 +1547,17 @@ fn decode_head(bytes: &[u8]) -> Vec<HeadToken> {
             at += 5;
         } else if (0xd1..=0xe4).contains(&byte) && at + 1 < bytes.len() {
             tokens.push(HeadToken::Reference(
-                u32::from(byte - 0xd1) * 256 + u32::from(bytes[at + 1])
-                    + u32::from(!(tokens.len() == 3 && matches!(tokens.get(1), Some(HeadToken::Separator)))),
+                u32::from(byte - 0xd1) * 256
+                    + u32::from(bytes[at + 1])
+                    + u32::from(
+                        !(tokens.len() == 3 && matches!(tokens.get(1), Some(HeadToken::Separator))),
+                    ),
             ));
             at += 2;
         } else if (0x80..=0xd0).contains(&byte) {
             let value = u32::from(byte - 0x80);
-            let value = if tokens.len() == 3 && matches!(tokens.get(1), Some(HeadToken::Separator)) {
+            let value = if tokens.len() == 3 && matches!(tokens.get(1), Some(HeadToken::Separator))
+            {
                 value.saturating_sub(1)
             } else {
                 value
@@ -1588,6 +1592,16 @@ fn tagged_value(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
         return Some((View::u32_le_at(bytes, at + 1)?, 5));
     }
     atom(bytes, at)
+}
+
+/// Whether a reference follows a `32 <key:u32le>` field: a paged value, a
+/// tagged reference, or a one-member list `82 81 <reference>`.
+fn is_field_key_value(bytes: &[u8], at: usize) -> bool {
+    match bytes.get(at) {
+        Some(0x81 | 0xd1..=0xe4) => true,
+        Some(0x82) => bytes.get(at + 1) == Some(&0x81),
+        _ => false,
+    }
 }
 
 fn reference_value(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
@@ -1626,8 +1640,12 @@ fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
                 .get(at + 5)
                 .and_then(|_| View::u32_le_at(bytes, at + 1))
             {
-                fields.push(if bytes[at] == 0x32 && matches!(bytes.get(at + 5), Some(0x81 | 0x82 | 0xd1..=0xe4)) {
-                    PayloadField::Scalar { tag: 0x32, value, offset }
+                fields.push(if bytes[at] == 0x32 && is_field_key_value(bytes, at + 5) {
+                    PayloadField::Scalar {
+                        tag: 0x32,
+                        value,
+                        offset,
+                    }
                 } else if bytes[at] == 0x80 {
                     PayloadField::Atom { value, offset }
                 } else {

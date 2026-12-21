@@ -358,7 +358,8 @@ fn principal_plane_candidate<'a>(
     let first = declarations.first()?;
     let class_name = first.class_name()?;
     let class_entry = first.class_entry()?;
-    let plane = principal_plane(class_name)?;
+    (class_name == "GSMPlane").then_some(())?;
+    let plane = principal_plane(first.declared_name.as_deref()?)?;
     declarations
         .iter()
         .all(|record| {
@@ -378,10 +379,10 @@ fn sketch_candidate<'a>(
     records: &HashMap<&str, &'a CatiaObjectRecord>,
 ) -> Option<&'a CatiaObjectRecord> {
     let owner_class = object.owner_class.as_ref()?;
-    (owner_class.name == "Sketch").then_some(())?;
+    (owner_class.name == "PRTSketch").then_some(())?;
     let owner_record_id = object.owner_record.as_deref()?;
     let owner_record = records.get(owner_record_id).copied()?;
-    (owner_record.class_name() == Some("Sketch")
+    (owner_record.class_name() == Some("PRTSketch")
         && owner_record.class_entry() == Some(owner_class.entry.as_str())
         && owner_record.design_object.as_deref() == object.owner_design_object.as_deref())
     .then_some(owner_record)

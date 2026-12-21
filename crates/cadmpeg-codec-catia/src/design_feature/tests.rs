@@ -100,6 +100,8 @@ fn object_record(
     class_entry: Option<&str>,
 ) -> CatiaObjectRecord {
     CatiaObjectRecord {
+        declared_name: None,
+        field_keys: Vec::new(),
         id: id.to_string(),
         parent: "graph".to_string(),
         design_object: design_object.map(str::to_string),
@@ -784,8 +786,8 @@ fn a_principal_plane_needs_a_plane_record() {
     ];
     let features = |tag: u8| {
         let records = [
-            (2, compact(0x08, tag), vec![0xfe]),
-            (3, compact(0x08, tag), vec![0xfe]),
+            (2, vec![0, 8, tag, 0x38], vec![0xfe]),
+            (3, vec![0, 8, tag, 0x38], vec![0xfe]),
         ];
         let bytes = outer_container_catpart(&stream_with_catalog(&records, &catalog)).0;
         CatiaCodec

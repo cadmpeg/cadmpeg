@@ -1715,13 +1715,22 @@ fn separator_owner_uses_entity_identity_and_keeps_kind_code() {
     use super::{decode_head, head_roles, HeadToken};
     let definition_suffix = [0x03, 0xa1];
     let head = decode_head(&[0x14, 0x01, 0xa1, 0xd7, 0xc2]);
-    assert_eq!(head[2], HeadToken::Reference(u32::from(definition_suffix[1] - 0x80)));
+    assert_eq!(
+        head[2],
+        HeadToken::Reference(u32::from(definition_suffix[1] - 0x80))
+    );
     assert_eq!(head_roles(0x14, &head).owner, Some(HeadOwner::Entity(1730)));
     assert_eq!(head_roles(0x14, &head).class_ref, None);
     let other = decode_head(&[0x14, 0x01, 0xa1, 0xd9, 0x3e]);
-    assert_eq!(head_roles(0x14, &other).owner, Some(HeadOwner::Entity(2110)));
+    assert_eq!(
+        head_roles(0x14, &other).owner,
+        Some(HeadOwner::Entity(2110))
+    );
     let escaped = decode_head(&[0x14, 0x01, 0xa1, 0x80, 0x3e, 0x08, 0, 0]);
-    assert_eq!(head_roles(0x14, &escaped).owner, Some(HeadOwner::Entity(2110)));
+    assert_eq!(
+        head_roles(0x14, &escaped).owner,
+        Some(HeadOwner::Entity(2110))
+    );
 }
 
 #[test]
@@ -1732,20 +1741,52 @@ fn atom_width_boundary_is_distinct_from_reference_identity() {
     assert_eq!(atom(&[0xd9, 0x3e, 0xfe], 0), Some((2111, 2)));
     assert_eq!(reference_value(&[0xd9, 0x3e, 0xfe], 0), Some((2110, 2)));
     assert_eq!(reference_value(&[0xd7, 0xc2, 0xfe], 0), Some((1730, 2)));
-    assert_eq!(reference_value(&[0x80, 0x3e, 8, 0, 0, 0xfe], 0), Some((2110, 5)));
+    assert_eq!(
+        reference_value(&[0x80, 0x3e, 8, 0, 0, 0xfe], 0),
+        Some((2110, 5))
+    );
 }
 
 #[test]
 fn keyed_payload_separates_catalog_selector_from_entity() {
     use super::PayloadField;
     let payload = decode_payload(&[0x32, 0x11, 1, 0, 0, 0xd9, 0x50, 0xfe]).unwrap();
-    assert!(matches!(payload.fields.as_slice(), [
-        PayloadField::Scalar { tag: 0x32, value: 273, offset: 0 },
-        PayloadField::Reference { value: 2128, offset: 5 },
-        PayloadField::Terminator,
-    ]));
-    let payload = decode_payload(&[0x32, 0x62, 2, 0, 0, 0x82, 0x81, 0xd9, 0x3e, 0x80, 0x97, 0x98, 5, 0x82, 0xfe]).unwrap();
-    assert!(matches!(payload.fields[0], PayloadField::Scalar { tag: 0x32, value: 610, .. }));
-    assert!(matches!(payload.fields[2], PayloadField::Reference { value: 2110, .. }));
-    assert!(matches!(payload.fields[3], PayloadField::Atom { value: 0x82059897, .. }));
+    assert!(matches!(
+        payload.fields.as_slice(),
+        [
+            PayloadField::Scalar {
+                tag: 0x32,
+                value: 273,
+                offset: 0
+            },
+            PayloadField::Reference {
+                value: 2128,
+                offset: 5
+            },
+            PayloadField::Terminator,
+        ]
+    ));
+    let payload = decode_payload(&[
+        0x32, 0x62, 2, 0, 0, 0x82, 0x81, 0xd9, 0x3e, 0x80, 0x97, 0x98, 5, 0x82, 0xfe,
+    ])
+    .unwrap();
+    assert!(matches!(
+        payload.fields[0],
+        PayloadField::Scalar {
+            tag: 0x32,
+            value: 610,
+            ..
+        }
+    ));
+    assert!(matches!(
+        payload.fields[2],
+        PayloadField::Reference { value: 2110, .. }
+    ));
+    assert!(matches!(
+        payload.fields[3],
+        PayloadField::Atom {
+            value: 0x82059897,
+            ..
+        }
+    ));
 }

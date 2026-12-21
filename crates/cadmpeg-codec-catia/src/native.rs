@@ -2304,6 +2304,38 @@ pub(crate) struct CatiaDefinitionSchemaSelection {
     pub(crate) name: Option<String>,
 }
 
+/// One `7C0A` field key and the entity its reference selects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CatiaPayloadFieldKey {
+    /// Selected catalog entry; its offset is relative to the payload.
+    #[serde(flatten)]
+    pub(crate) selection: CatiaDefinitionSchemaSelection,
+    /// Entity identity the reference after the key stores.
+    pub(crate) target_entity_id: u32,
+}
+
+/// Payload keys with the entity identity that follows each one.
+fn payload_field_keys(
+    fields: &[PayloadField],
+) -> (Vec<entity_table::DefinitionSchemaSelector>, Vec<u32>) {
+    (0..fields.len())
+        .filter_map(|index| {
+            let (value, offset, target) = match &fields[index..] {
+                [PayloadField::Scalar { tag: 0x32, value, offset }, PayloadField::Reference { value: target, .. }, ..]
+                | [PayloadField::Scalar { tag: 0x32, value, offset }, PayloadField::Atom { value: 2, .. }, PayloadField::Reference { value: target, .. }, ..] => {
+                    (value, offset, target)
+                }
+                _ => return None,
+            };
+            let selector = entity_table::DefinitionSchemaSelector {
+                value: value.checked_sub(1)?,
+                offset: *offset,
+            };
+            Some((selector, *target))
+        })
+        .unzip()
+}
+
 /// One schema selector and its following encoded `7C07` value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaEntityValueSchemaSelection {
@@ -3715,6 +3747,10 @@ pub(crate) struct CatiaObjectRecord {
     pub(crate) class: Option<CatiaObjectClass>,
     /// Storage role when the head carries a storage ordinal.
     pub(crate) storage: Option<CatiaObjectStorage>,
+    /// Declared name selected by the paired definition.
+    pub(crate) declared_name: Option<String>,
+    /// Catalog-bound payload field keys.
+    pub(crate) field_keys: Vec<CatiaPayloadFieldKey>,
     /// Typed nested payload, empty for an inline record.
     pub(crate) payload: ObjectPayload,
     /// Repeated-reference preamble selector resolved through the graph catalog.
@@ -3803,6 +3839,10 @@ impl CatiaObjectRecord {
 
 #[derive(Serialize, Deserialize)]
 struct CatiaObjectRecordWire {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    declared_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    field_keys: Vec<CatiaPayloadFieldKey>,
     id: String,
     parent: String,
     #[serde(
@@ -3917,6 +3957,8 @@ impl CatiaObjectRecordWire {
             None => (None, None, None),
         };
         Self {
+            declared_name: value.declared_name,
+            field_keys: value.field_keys,
             id: value.id,
             parent: value.parent,
             design_object: value.design_object,
@@ -3993,6 +4035,8 @@ impl TryFrom<CatiaObjectRecordWire> for CatiaObjectRecord {
             None => None,
         };
         Ok(Self {
+            declared_name: wire.declared_name,
+            field_keys: wire.field_keys,
             id: wire.id,
             parent: wire.parent,
             design_object: wire.design_object,
@@ -9166,6 +9210,34 @@ impl CatiaNative {
                 .and_then(|offset| catalogs_by_offset.get(&offset).copied());
             graph.catalog = catalog.map(|catalog| catalog.id.clone());
             for record in &mut graph.records {
+                if object_graph::separator_kind_code(&record.head).is_some() {
+                    let entity = entities_by_graph
+                        .get(&graph.id)
+                        .into_iter()
+                        .flatten()
+                        .map(|&index| &entity_records[index])
+                        .find(|entity| Some(entity.id.as_str()) == record.entity_record());
+                    if let Some(entity) = entity {
+                        let prefix = entity.definition_prefix();
+                        if let Some(class) = feature_tree::compact_class(ctx, prefix, catalog)? {
+                            record.class = Some(CatiaObjectClass {
+                                ordinal: class.ordinal,
+                                name: Some(class.name),
+                                entry: Some(class.entry),
+                            });
+                        }
+                        record.declared_name = feature_tree::declared_name(ctx, prefix, catalog)?;
+                    }
+                }
+                let (selectors, targets) = payload_field_keys(&record.payload.fields);
+                record.field_keys = definition_schema_selections(ctx, &selectors, catalog)?
+                    .into_iter()
+                    .zip(targets)
+                    .map(|(selection, target_entity_id)| CatiaPayloadFieldKey {
+                        selection,
+                        target_entity_id,
+                    })
+                    .collect();
                 if let Some(class) = &mut record.class {
                     let entry = usize::try_from(class.ordinal)
                         .ok()

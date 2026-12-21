@@ -888,6 +888,8 @@ pub(crate) fn native_object_graph(
         let entity = entity_records.get(ordinal);
         let roles = record.roles();
         let row = CatiaObjectRecord {
+            declared_name: None,
+            field_keys: Vec::new(),
             id: format!("catia:outer:object-record#{:010}", record.pos),
             parent: id.clone(),
             design_object: None,

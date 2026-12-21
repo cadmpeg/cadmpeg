@@ -944,3 +944,54 @@ fn nist_ftc_07_transfers_the_semantic_step_geometric_tolerances(decoded: &Editab
         decoded_tolerances.swap_remove(position);
     }
 }
+
+/// Owners and keyed references of the design graph of the part.
+#[test]
+fn nist_ftc_07_object_graph_owners_and_field_keys() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/nist-pmi/catia/nist_ftc_07_asme1_rd_ct5290_ra.CATPart");
+    let bytes = std::fs::read(path).expect("read FTC-07 CATPart");
+    let native = crate::native::CatiaNative::decode(&bytes);
+    let records: Vec<_> = native
+        .object_graphs
+        .iter()
+        .flat_map(|graph| &graph.records)
+        .collect();
+    let record = |entity_id: u32| {
+        records
+            .iter()
+            .find(|record| {
+                record.parent.ends_with("0000376162") && record.entity_id() == Some(entity_id)
+            })
+            .expect("paired object record")
+    };
+    let owner = |entity_id| {
+        let record = record(entity_id);
+        (
+            record.byte_offset,
+            record.class_name(),
+            record.owner_entity_id(),
+        )
+    };
+    assert_eq!(owner(1731), (402_023, Some("SolveManager"), Some(1730)));
+    assert_eq!(owner(2111), (403_114, Some("SolveManager"), Some(2110)));
+    assert_eq!(record(1730).class_name(), Some("PRTSketch"));
+    assert_eq!(record(2110).class_name(), Some("PRTSketch"));
+    assert_eq!(record(2167).class_name(), Some("GSMFill"));
+    let keys = |entity_id| -> Vec<_> {
+        record(entity_id)
+            .field_keys
+            .iter()
+            .map(|key| (key.selection.name.as_deref(), key.target_entity_id))
+            .collect()
+    };
+    assert!(keys(2167).contains(&(Some("Boundary"), 2110)));
+    assert!(keys(2186).contains(&(Some("StartPoint"), 2128)));
+    assert!(keys(2186).contains(&(Some("EndPoint"), 2187)));
+    assert!(records.iter().all(|record| {
+        record
+            .field_keys
+            .iter()
+            .all(|key| key.selection.name.as_deref() != Some("Profile"))
+    }));
+}
