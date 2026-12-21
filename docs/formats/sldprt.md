@@ -2733,6 +2733,8 @@ A loft (`moBlend_c`) shares the extrusion's head up to its `moPMarkRecord_c`, th
 
 A `moTemplateSheetMetal_c` feature writes the feature, a 122-byte block (u32 `3` at +20, bytes `1` at +34 and +54), the bend radius's display object, 15 bytes, the bend table's path as a Unicode `CString`, u32 `1`, a byte `1`, two display objects (the K-factor, whose placement gap is 262 bytes rather than a scalar's 234, and the thickness), u32 `0` or `1`, u32 `0`, four `CString` values, and two groups of bytes (46 and 4), each followed by a display object. The tail is 77 or 79 bytes in some files: two u16 values, u32 `1` three times and an f64 among zero bytes (open item EV-23).
 
+An additional zero u32 can precede the four strings at swVersion 20000; the decoder requires the Unicode `CString` marker immediately after that word.
+
 The sheet-metal allowance form is five bytes after the bend-table Unicode
 `CString` and before the next display object. The complete form
 `01 00 00 00 01` selects the dimensionless `D2` K-factor. Other forms retain
