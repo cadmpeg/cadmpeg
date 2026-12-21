@@ -810,7 +810,8 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
                 marker: 0,
                 construction: Some(construction),
                 short: false,
-                fixed: Some(false)
+                fixed: Some(false),
+                typed_assumed: false
             })
         );
         assert_eq!(
@@ -819,7 +820,8 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
                 marker: 0,
                 construction: Some(construction),
                 short: true,
-                fixed: Some(false)
+                fixed: Some(false),
+                typed_assumed: false
             })
         );
     }
@@ -831,7 +833,8 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
             marker: 1,
             construction: Some(true),
             short: true,
-            fixed: Some(false)
+            fixed: Some(false),
+            typed_assumed: false
         })
     );
 }
@@ -1279,12 +1282,20 @@ fn an_inline_guid_control_frame_line_decodes_as_construction() {
     bytes.extend_from_slice(&centerline);
     let (curves, _, _) = decode_two_curves(&bytes, sibling_start, [51, 52]);
     assert_eq!(curves[0].construction, Some(true));
-    assert_eq!(curves[1].construction, None);
+    assert_eq!(curves[1].construction, Some(true));
 
+    for (other, construction) in [
+        (build(53, 10, point_guid, [0, 0, 0], 0, 0, 1), None),
+        (build(54, 10, point_guid, [1, 0, 0], 0, 1, 1), Some(true)),
+        (build(55, 10, point_guid, [1, 0, 0], 0, 0, 0), None),
+        (frame[..frame.len() - 1].to_vec(), None),
+    ] {
+        let tail = crate::design::decode::sketch::planar_curve_tail_for_test(&other, 133, 72)
+            .expect("a typed tail that is not a control frame");
+        assert!(tail.typed_assumed);
+        assert_eq!(tail.construction, construction);
+    }
     for rejected in [
-        build(53, 10, point_guid, [0, 0, 0], 0, 0, 1),
-        build(54, 10, point_guid, [1, 0, 0], 0, 1, 1),
-        build(55, 10, point_guid, [1, 0, 0], 0, 0, 0),
         build(56, 0, point_guid, [1, 0, 0], 0, 0, 1),
         build(
             57,
@@ -1295,11 +1306,92 @@ fn an_inline_guid_control_frame_line_decodes_as_construction() {
             0,
             1,
         ),
-        frame[..frame.len() - 1].to_vec(),
+        frame[..frame.len() - 9].to_vec(),
     ] {
         assert_eq!(
             crate::design::decode::sketch::planar_curve_tail_for_test(&rejected, 133, 72),
             None
         );
     }
+}
+
+/// A line record whose 96-byte payload is followed by `references`
+/// inline-typed sketch-point references with record indices from 10, `pad`,
+/// the opaque bytes `[0, 1, 0]`, marker `0`, u32 lane `1`, and flag `0`.
+fn typed_reference_line(index: u32, references: u32, pad: &[u8], guid: &str) -> Vec<u8> {
+    let mut bytes = curve_record(index);
+    for offset in 0..references {
+        bytes.push(1);
+        bytes.extend_from_slice(&u64::from(10 + offset).to_le_bytes());
+        bytes.extend_from_slice(&u32::try_from(guid.len()).expect("len").to_le_bytes());
+        bytes.extend_from_slice(guid.as_bytes());
+        bytes.extend_from_slice(&[0; 2]);
+    }
+    bytes.extend_from_slice(pad);
+    bytes.extend_from_slice(&[0, 1, 0, 0]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.push(0);
+    bytes
+}
+
+#[test]
+fn an_inline_typed_two_reference_tail_reads_its_first_pad_byte_as_construction() {
+    let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
+    let mut bytes = typed_reference_line(41, 2, &[1, 0, 0], point_guid);
+    let sibling_start = bytes.len();
+    bytes.extend_from_slice(&typed_reference_line(42, 2, &[0, 0, 0], point_guid));
+    let (curves, losses, _) = decode_two_curves(&bytes, sibling_start, [41, 42]);
+    assert_eq!(curves[0].construction, Some(true));
+    assert_eq!(curves[1].construction, Some(false));
+    assert_eq!(curves[0].tail_marker, Some(0));
+    let typed = losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchTypedCurveTailAssumed.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(typed.len(), 1);
+    assert!(typed[0]
+        .message
+        .starts_with("2 planar sketch curve(s) in Design/BulkStream.dat"));
+}
+
+#[test]
+fn an_inline_typed_tail_of_one_or_three_references_has_a_zero_pad() {
+    let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
+    for (references, pad) in [(1, 5), (3, 3)] {
+        let bytes = typed_reference_line(41, references, &vec![0; pad], point_guid);
+        let tail =
+            crate::design::decode::sketch::planar_curve_tail(&bytes, 133).expect("a typed tail");
+        assert!(tail.typed_assumed, "{references} references");
+        assert_eq!(tail.construction, Some(false), "{references} references");
+        assert_eq!(tail.fixed, None, "{references} references");
+        let mut set = vec![0; pad];
+        set[0] = 1;
+        let refused = typed_reference_line(41, references, &set, point_guid);
+        assert_eq!(
+            crate::design::decode::sketch::planar_curve_tail(&refused, 133),
+            None,
+            "{references} references"
+        );
+    }
+}
+
+#[test]
+fn a_typed_tail_needs_one_to_three_sketch_point_references_and_a_conforming_pad() {
+    let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
+    for refused in [
+        typed_reference_line(41, 4, &[0, 0, 0], point_guid),
+        typed_reference_line(41, 2, &[0, 0, 0], "00000000-0000-0000-0000-000000000000"),
+        typed_reference_line(41, 2, &[2, 0, 0], point_guid),
+        typed_reference_line(41, 2, &[0, 1, 0], point_guid),
+        typed_reference_line(41, 2, &[0, 0, 2], point_guid),
+    ] {
+        assert_eq!(
+            crate::design::decode::sketch::planar_curve_tail(&refused, 133),
+            None
+        );
+    }
+    let eleven_byte = planar_tail(133, 2, 0);
+    let tail = crate::design::decode::sketch::planar_curve_tail(&eleven_byte, 133)
+        .expect("an eleven-byte tail");
+    assert!(!tail.typed_assumed);
 }
