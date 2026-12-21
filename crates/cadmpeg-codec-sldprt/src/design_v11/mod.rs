@@ -22,6 +22,7 @@ mod driven;
 mod edge_flange;
 mod equations;
 mod imported;
+mod mirrored;
 mod names;
 mod native_values;
 mod operation;
@@ -1030,6 +1031,7 @@ pub(crate) fn project(
     if let Some(scan) = scan {
         imported::project(&mut features, histories, scan, &bodies, losses);
     }
+    mirrored::project(&mut features, histories, losses);
     native_values::project(
         &mut features,
         &parameters,
