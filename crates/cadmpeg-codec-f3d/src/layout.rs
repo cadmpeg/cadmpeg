@@ -15087,14 +15087,14 @@ pub(crate) mod coil_matrix_boolean_section {
     pub(crate) const SECTION_SHAPE: usize = 235;
 }
 
-/// Byte offsets for the `coil_matrix_new_body_section` record.
+/// Byte offsets for the `coil_matrix_578_section` record.
 ///
 /// Spec §3.1. Record length 235 B.
 ///
 /// ```text
 /// Offsets are relative to the primary indexed scope header.
 /// ```
-pub(crate) mod coil_matrix_new_body_section {
+pub(crate) mod coil_matrix_578_section {
     /// Offset of `section_placement` (`u32`, little-endian). Spec §3.1.
     pub(crate) const SECTION_PLACEMENT: usize = 216;
     /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.

@@ -4306,6 +4306,30 @@ sha256 = "fc641dcc2b4bea2f0578d973fef9ccdd939192d392d3c6f063506c5f34046e3f"
 notes = "CC0 Fusion save. Coil placed in the UI on the root XY plane, axis through (14.772, 9.861, 0) mm, diameter 20 mm, 3 revolutions, height 15 mm, 2 mm circular section on center, new body, default rotation; bounding box x 3.772..25.772, y -1.139..20.861, z -1..16 mm, 592.1763 mm3."
 
 [[file]]
+filename = "f3d/coil_face_cut.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "d53277cfa383e1d89eac1357d6a4adb0cd9890b7b90f6350e72bc5ac40deb6bd"
+notes = "CC0 Fusion save. Coil placed in the UI on the top face of a 40 x 30 x 10 mm block, axis through (19.943, 15.016, 10) mm, diameter 10 mm, 2 revolutions, height 8 mm, 2 mm circular section on center, Cut, default rotation; right-handed. The block stays one body of 11994.7745 mm3."
+
+[[file]]
+filename = "f3d/coil_face_newbody.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "b4e69e6b596270b6afa750d1f7f1fdd3341586d1d845ceede1025fabbc9da087"
+notes = "CC0 Fusion save. The coil of coil_face_cut.f3d with operation New Body; right-handed. The block keeps 12000 mm3 and the coil is a new body of 197.3921 mm3."
+
+[[file]]
 filename = "f3d/sketch_origins.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
