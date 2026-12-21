@@ -10,7 +10,7 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
+use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
@@ -33,9 +33,13 @@ const fn at(origin: [f64; 3]) -> Pose {
     [origin, X, Y]
 }
 
-/// The poses of one occurrence, each from the timeline item with this
-/// one-based number on. The first item creates the occurrence.
+/// The poses of one placed instance, each from the timeline item with this
+/// one-based number on. The instance exists from the first of them on.
 type Steps = &'static [(usize, Pose)];
+
+/// A placed instance: the numbers of the items that create the occurrences
+/// of its path, outermost first, and its poses.
+type Instance = (&'static [usize], Steps);
 
 const ALPHA: Steps = &[
     (1, at([0.0, 0.0, 0.0])),
@@ -51,7 +55,7 @@ const BETA: Steps = &[
 /// Checks the pose of each occurrence in every evaluation and in the current
 /// state against `expected`, and that the evaluations after the items
 /// `evaluated` exist.
-fn check(bytes: &[u8], expected: &[Steps], marker: usize, evaluated: &[usize]) {
+fn check(bytes: &[u8], expected: &[Instance], marker: usize, evaluated: &[usize]) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
@@ -81,20 +85,25 @@ fn check(bytes: &[u8], expected: &[Steps], marker: usize, evaluated: &[usize]) {
             );
         }
     }
-    let parents = crate::tree::parent_ids(&ir.model.product_definitions, &ir.model.occurrences);
     let verify = |after: usize, poses: &BTreeMap<OccurrencePath, Transform>| {
-        for steps in expected {
-            let occurrence = &created[&steps[0].0];
+        for (items, steps) in expected {
+            let instance = OccurrencePath(
+                items
+                    .iter()
+                    .map(|item| PathStep {
+                        occurrence: StepRef::Occurrence(created[item].clone()),
+                        configuration: None,
+                    })
+                    .collect(),
+            );
             let Some((_, pose)) = steps.iter().rev().find(|(from, _)| *from <= after) else {
                 assert!(
-                    poses.keys().all(|path| path.0.iter().all(|step| {
-                        step.occurrence != StepRef::Occurrence(occurrence.clone())
-                    })),
-                    "a pose of {occurrence} after item {after}, before it exists"
+                    !poses.contains_key(&instance),
+                    "a pose of {items:?} after item {after}, before it exists"
                 );
                 continue;
             };
-            let rows = world(ir, &parents, poses, occurrence).rows();
+            let rows = world(ir, poses, &instance).rows();
             let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
             for (found, expected) in [column(3), column(0), column(1)].iter().zip(pose) {
                 assert!(
@@ -102,7 +111,7 @@ fn check(bytes: &[u8], expected: &[Steps], marker: usize, evaluated: &[usize]) {
                         .iter()
                         .zip(expected)
                         .all(|(found, expected)| (found - expected).abs() <= TOLERANCE_MM),
-                    "{occurrence} after item {after}: {found:?}, expected {expected:?}"
+                    "{items:?} after item {after}: {found:?}, expected {expected:?}"
                 );
             }
         }
@@ -142,32 +151,27 @@ fn check(bytes: &[u8], expected: &[Steps], marker: usize, evaluated: &[usize]) {
     }
 }
 
+/// The placement of `instance` in the root frame, with the poses of a state.
 fn world(
     ir: &CadIr,
-    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
     poses: &BTreeMap<OccurrencePath, Transform>,
-    occurrence: &OccurrenceId,
+    instance: &OccurrencePath,
 ) -> Transform {
-    let local = poses
-        .iter()
-        .find(|(path, _)| {
-            path.0.last().map(|step| &step.occurrence)
-                == Some(&StepRef::Occurrence(occurrence.clone()))
-        })
-        .map(|(_, pose)| *pose)
-        .or_else(|| {
+    let mut world = Transform::identity();
+    for (depth, step) in instance.0.iter().enumerate() {
+        let path = OccurrencePath(instance.0[..=depth].to_vec());
+        let local = poses.get(&path).copied().unwrap_or_else(|| {
             ir.model
                 .occurrences
                 .iter()
-                .find(|candidate| candidate.id == *occurrence)
+                .find(|occurrence| step.occurrence == StepRef::Occurrence(occurrence.id.clone()))
                 .expect("an occurrence")
                 .transform
-        })
-        .unwrap_or_default();
-    match parents.get(occurrence) {
-        Some(parent) => world(ir, parents, poses, parent).compose(local).unwrap(),
-        None => local,
+                .unwrap_or_default()
+        });
+        world = world.compose(local).unwrap();
     }
+    world
 }
 
 macro_rules! save {
@@ -176,23 +180,25 @@ macro_rules! save {
     };
 }
 
+const BETA_UNMOVED: Steps = &[(4, at([50.0, 0.0, 0.0]))];
+
 #[test]
 fn a_captured_move_changes_the_pose_from_its_item_on() {
     check(
         save!("occurrence_states_moves"),
-        &[ALPHA, BETA],
+        &[(&[1], ALPHA), (&[4], BETA)],
         12,
         &[6, 9, 11],
     );
     check(
         save!("occurrence_states_one_move"),
-        &[ALPHA_ONE_MOVE, &[(4, at([50.0, 0.0, 0.0]))]],
+        &[(&[1], ALPHA_ONE_MOVE), (&[4], BETA_UNMOVED)],
         9,
         &[6],
     );
     check(
         save!("occurrence_states_reverted_move"),
-        &[ALPHA, BETA],
+        &[(&[1], ALPHA), (&[4], BETA)],
         12,
         &[6, 9, 11],
     );
@@ -203,12 +209,18 @@ fn a_second_instance_has_its_own_poses() {
     check(
         save!("occurrence_states_second_instance"),
         &[
-            ALPHA,
-            &[
-                (4, at([50.0, 0.0, 0.0])),
-                (14, [[0.0, 50.0, 0.0], Y, MINUS_X]),
-            ],
-            &[(12, at([0.0, 100.0, 0.0])), (13, at([0.0, 100.0, 3.0]))],
+            (&[1], ALPHA),
+            (
+                &[4],
+                &[
+                    (4, at([50.0, 0.0, 0.0])),
+                    (14, [[0.0, 50.0, 0.0], Y, MINUS_X]),
+                ],
+            ),
+            (
+                &[12],
+                &[(12, at([0.0, 100.0, 0.0])), (13, at([0.0, 100.0, 3.0]))],
+            ),
         ],
         14,
         &[6, 9, 11],
@@ -220,16 +232,106 @@ fn a_nested_occurrence_follows_the_occurrence_that_contains_it() {
     check(
         save!("occurrence_states_nested"),
         &[
-            ALPHA,
-            &[
-                (4, at([50.0, 0.0, 0.0])),
-                (7, at([60.0, 0.0, 0.0])),
-                (10, at([60.0, 7.0, 0.0])),
-                (12, [[-7.0, 60.0, 0.0], Y, MINUS_X]),
-            ],
+            (&[1], ALPHA),
+            (
+                &[1, 4],
+                &[
+                    (4, at([50.0, 0.0, 0.0])),
+                    (7, at([60.0, 0.0, 0.0])),
+                    (10, at([60.0, 7.0, 0.0])),
+                    (12, [[-7.0, 60.0, 0.0], Y, MINUS_X]),
+                ],
+            ),
         ],
         12,
         &[6, 9, 11],
+    );
+}
+
+/// The frame of an occurrence that a 90 degree turn about Z rotates.
+const fn turned(origin: [f64; 3]) -> Pose {
+    [origin, Y, MINUS_X]
+}
+
+#[test]
+fn an_outer_move_moves_two_nested_levels_that_exist_from_their_own_items() {
+    check(
+        save!("occurrence_states_outer_move"),
+        &[
+            (
+                &[1],
+                &[
+                    (1, turned([100.0, 0.0, 0.0])),
+                    (6, turned([100.0, 11.0, 0.0])),
+                ],
+            ),
+            (
+                &[1, 2],
+                &[
+                    (2, turned([70.0, 0.0, 0.0])),
+                    (6, turned([70.0, 11.0, 0.0])),
+                ],
+            ),
+            (
+                &[1, 2, 3],
+                &[
+                    (3, turned([70.0, 0.0, 7.0])),
+                    (6, turned([70.0, 11.0, 7.0])),
+                ],
+            ),
+        ],
+        6,
+        &[5],
+    );
+}
+
+const OUTER: Instance = (
+    &[1],
+    &[
+        (1, turned([100.0, 0.0, 0.0])),
+        (8, turned([100.0, 11.0, 0.0])),
+    ],
+);
+const MID: Instance = (
+    &[1, 2],
+    &[
+        (2, turned([70.0, 0.0, 0.0])),
+        (8, turned([70.0, 11.0, 0.0])),
+    ],
+);
+const LEAF: Instance = (
+    &[1, 2, 3],
+    &[
+        (3, turned([70.0, 0.0, 7.0])),
+        (6, turned([70.0, 5.0, 7.0])),
+        (8, turned([70.0, 16.0, 7.0])),
+    ],
+);
+
+#[test]
+fn a_child_move_before_an_outer_move_keeps_both() {
+    check(
+        save!("occurrence_states_child_then_outer"),
+        &[OUTER, MID, LEAF],
+        8,
+        &[5, 7],
+    );
+}
+
+#[test]
+fn a_nested_occurrence_of_two_instances_has_the_poses_of_each() {
+    check(
+        save!("occurrence_states_nested_instances"),
+        &[
+            OUTER,
+            MID,
+            LEAF,
+            (&[9], &[(9, at([0.0, 200.0, 0.0]))]),
+            (&[9, 2], &[(9, at([0.0, 230.0, 0.0]))]),
+            (&[9, 2, 3], &[(9, at([5.0, 230.0, 7.0]))]),
+        ],
+        9,
+        &[5, 7],
     );
 }
 
@@ -237,7 +339,7 @@ fn a_nested_occurrence_follows_the_occurrence_that_contains_it() {
 fn a_rolled_back_timeline_takes_the_current_pose_at_its_marker() {
     check(
         save!("occurrence_states_rolled_back"),
-        &[ALPHA, BETA],
+        &[(&[1], ALPHA), (&[4], BETA)],
         9,
         &[6],
     );
@@ -247,7 +349,7 @@ fn a_rolled_back_timeline_takes_the_current_pose_at_its_marker() {
 fn a_suppressed_move_changes_no_pose() {
     check(
         save!("occurrence_states_suppressed_move"),
-        &[ALPHA_ONE_MOVE, BETA],
+        &[(&[1], ALPHA_ONE_MOVE), (&[4], BETA)],
         12,
         &[6, 9, 11],
     );
@@ -255,21 +357,35 @@ fn a_suppressed_move_changes_no_pose() {
 
 #[test]
 fn a_joint_moves_an_occurrence_from_its_item_on() {
-    for (bytes, height) in [
-        (save!("occurrence_states_joint"), 5.0),
-        (save!("occurrence_states_joint_offset"), 8.0),
-    ] {
-        let beta: Steps = if height > 6.0 {
-            &[
-                (4, at([50.0, 0.0, 0.0])),
-                (9, [[4.0, 9.0, 8.0], X, MINUS_Y]),
-            ]
-        } else {
-            &[
-                (4, at([50.0, 0.0, 0.0])),
-                (9, [[4.0, 9.0, 5.0], X, MINUS_Y]),
-            ]
-        };
-        check(bytes, &[&[(1, at([0.0, 0.0, 0.0]))], beta], 10, &[8]);
-    }
+    const ALPHA_STILL: Instance = (&[1], &[(1, at([0.0, 0.0, 0.0]))]);
+    check(
+        save!("occurrence_states_joint"),
+        &[
+            ALPHA_STILL,
+            (
+                &[4],
+                &[
+                    (4, at([50.0, 0.0, 0.0])),
+                    (9, [[4.0, 9.0, 5.0], X, MINUS_Y]),
+                ],
+            ),
+        ],
+        10,
+        &[8],
+    );
+    check(
+        save!("occurrence_states_joint_offset"),
+        &[
+            ALPHA_STILL,
+            (
+                &[4],
+                &[
+                    (4, at([50.0, 0.0, 0.0])),
+                    (9, [[4.0, 9.0, 8.0], X, MINUS_Y]),
+                ],
+            ),
+        ],
+        10,
+        &[8],
+    );
 }
