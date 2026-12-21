@@ -466,7 +466,9 @@ In `segtab`, `order_table`, and `ent_tab`, bytes `c0..ff` are single-byte null s
 | `e2`                 | Nested compound-body opener or continuation.            |
 | `e3`                 | Compound close or row terminator, depending on context. |
 | `e1 e3`              | Short `crv_array` row terminator.                       |
+| `e1 f2 e3`           | Short `crv_array` row terminator with `f2` marker.      |
 | `e1 f5 05 f6 e3`     | Long `crv_array` row terminator.                        |
+| `e1 f5 05 f6 f2 e3`  | Long `crv_array` row terminator with `f2` marker.       |
 
 ### 2.3 Scalar tokens
 
@@ -2855,7 +2857,11 @@ body is retained as exact native bytes and has no neutral loop meaning.
 | Positional row header  | `<crv_id_ci> <type_byte> <feat_id_ci> <dir0_flag> <dir1_flag>` |
 | Standard suffix        | `[F0, F1, E0, E1, R0, R1] e3`                                  |
 | Cross-section one-sided suffix | `[0, P, 0, N, S, 0]` in `Sld_Xsections.xsec_geom` |
-| Row terminators        | `e1 e3` or `e1 f5 05 f6 e3`                                    |
+| Row terminators        | `e1 e3`, `e1 f2 e3`, `e1 f5 05 f6 e3`, or `e1 f5 05 f6 f2 e3` |
+
+A terminator byte sequence inside a row's parameter body does not end that row
+when the following bytes do not start a valid positional prefix and a later
+terminator completes the row.
 
 The curve namespace ends at the next `crv_array`, `lo_array`, `qlt_array`, or
 `srf_array` label. The final positional row may use that next-array boundary
