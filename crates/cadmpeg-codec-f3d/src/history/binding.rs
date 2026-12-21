@@ -2831,18 +2831,6 @@ fn try_bind_parallel(
     planned: Planned<'_>,
 ) -> Option<Statistics> {
     const WAVE_RECORD_BUDGET: usize = 600_000;
-    enum StepTrace {
-        Fork(StepFork),
-        Trace(cadmpeg_core::decode::DecodeTrace),
-    }
-    impl StepTrace {
-        fn commit(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
-            match self {
-                Self::Fork(fork) => ctx.commit_fork(fork),
-                Self::Trace(trace) => ctx.accept_trace(trace),
-            }
-        }
-    }
     let ParallelBindEnv {
         archive,
         bytes,
@@ -2922,7 +2910,7 @@ fn try_bind_parallel(
         last_ordinal: None,
         stats,
     };
-    let mut traces: Vec<StepTrace> = Vec::with_capacity(total_plans);
+    let mut traces: Vec<StepFork> = Vec::with_capacity(total_plans);
     let mut remaining_plans = plans;
     while !remaining_plans.is_empty() {
         let mut wave_records = 0usize;
@@ -2940,13 +2928,34 @@ fn try_bind_parallel(
         }
         let rest = remaining_plans.split_off(wave_len);
         let wave = std::mem::replace(&mut remaining_plans, rest);
-        let (outputs, wave_traces): (Vec<Option<ParallelStepOutput>>, Vec<StepTrace>) =
+        let (outputs, wave_traces): (Vec<Option<ParallelStepOutput>>, Vec<StepFork>) =
             if wave.len() == 1 {
-                let arena = cadmpeg_core::decode::DecodeArena::new();
-                let local = ctx.checkpoint().resume(&arena);
-                let out = decode_step(&local, &wave[0]).flatten();
-                let trace = local.take_trace();
-                (vec![out], vec![StepTrace::Trace(trace)])
+                // Run single-plan waves through `fork_each_with` so they draw
+                // from the outer fork pool like multi-plan waves and commit via
+                // `commit_fork` without a second pool draw.
+                let pair = [Some(&wave[0]), None];
+                let mut wave_steps = ctx.fork_each_with(
+                    cadmpeg_core::decode::ForkOptions {
+                        workers: 2,
+                        max_inflight_weight: None,
+                    },
+                    &pair,
+                    |item| {
+                        item.map_or(0, |plan| {
+                            cadmpeg_core::decode::u64_from_index(plan.decoded_record_count())
+                        })
+                    },
+                    |local, item| match item {
+                        Some(plan) => decode_step(local, plan),
+                        None => Some(None),
+                    },
+                );
+                if wave_steps.len() != 2 {
+                    return None;
+                }
+                let mut first = wave_steps.swap_remove(0);
+                let out = first.value.take();
+                (vec![out], vec![first])
             } else {
                 let mut wave_steps = ctx.fork_each_with(
                     cadmpeg_core::decode::ForkOptions {
@@ -2964,8 +2973,7 @@ fn try_bind_parallel(
                     .iter_mut()
                     .map(|step| step.value.take())
                     .collect();
-                let forks = wave_steps.into_iter().map(StepTrace::Fork).collect();
-                (outputs, forks)
+                (outputs, wave_steps)
             };
         fold.steps(wave, outputs, workers, &initial_versions, archive)?;
         fold.transitions(workers, &initial_versions, archive)?;
@@ -3005,11 +3013,11 @@ fn try_bind_parallel(
     // the same counters and binding allowance as a serial walk.
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let trial = ctx.checkpoint().resume(&arena);
-    if !traces.iter().all(|step| step.commit(&trial)) || !work.charge_by(total_work) {
+    if !traces.iter().all(|step| trial.commit_fork(step)) || !work.charge_by(total_work) {
         return None;
     }
     for step in &traces {
-        if !step.commit(ctx) {
+        if !ctx.commit_fork(step) {
             return None;
         }
     }
