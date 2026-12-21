@@ -168,6 +168,7 @@ pub(crate) struct Projected {
 /// has stated every native operand field of the features in `cleared`, and
 /// remove them from `native_incomplete`. A feature in `incomplete` stays
 /// incomplete.
+pub(crate) use body::restate_split_tool_faces;
 pub(crate) fn restate_incomplete(
     records: &Records,
     design: &cadmpeg_ir::document::Design,
@@ -882,6 +883,7 @@ pub(crate) fn project_with_states(
                 &cleared,
                 losses,
             );
+            body::restate_split_tool_faces(&ir.design, losses);
             extrude::resolve_symmetric_measures(
                 ir,
                 records,

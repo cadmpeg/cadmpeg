@@ -11,7 +11,6 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashMap;
 
 fn topology() -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
@@ -217,7 +216,7 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
             &mut operand,
             &transition,
             &[group],
-            &HashMap::new(),
+            &crate::history_records::fast_map::FastMap::default(),
             &mut FaceOperandCaches::default(),
             &mut withdrawals,
         )

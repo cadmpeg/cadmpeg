@@ -13,7 +13,7 @@ use anyhow::{bail, Context, Result};
 use cadmpeg_ir::ArenaHome;
 use serde_json::Value;
 
-use super::item::{unknown_arena_message, ArenaTarget};
+use super::item::{unknown_arena_message, ArenaTarget, ParsedArena};
 use super::{sniff_kind, ArtifactKind};
 use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
 
@@ -39,15 +39,12 @@ pub(super) struct CadirDocument {
     by_id: BTreeMap<String, Vec<RecordRef>>,
 }
 
-#[derive(Debug, clap::Args)]
-pub(super) struct RecordArgs {
-    /// Record IDs (exact or unique suffix). Omit for the first record, or for
-    /// every record that matches `--where`.
-    #[arg(value_name = "ID")]
-    ids: Vec<String>,
-    /// Take the first N records in arena order.
-    #[arg(long, value_name = "N", conflicts_with = "ids")]
-    head: Option<usize>,
+/// Arena address and optional record selection for `query item` and `query graph`.
+#[derive(Debug)]
+pub(super) struct ArenaSelection {
+    pub(super) arena: String,
+    pub(super) ids: Vec<String>,
+    pub(super) head: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -56,7 +53,7 @@ pub(super) enum RecordSelection<'a> {
     Head(usize),
 }
 
-impl RecordArgs {
+impl ArenaSelection {
     /// The IDs, else the first `--head` records, else the first `default_head`.
     pub(super) fn selection(&self, default_head: usize) -> RecordSelection<'_> {
         if self.ids.is_empty() {
@@ -64,6 +61,79 @@ impl RecordArgs {
         } else {
             RecordSelection::Ids(&self.ids)
         }
+    }
+}
+
+impl clap::Args for ArenaSelection {
+    fn augment_args(command: clap::Command) -> clap::Command {
+        command
+            .arg(
+                clap::Arg::new("operands")
+                    .value_name("ARENA ID")
+                    .help(
+                        "Arena address (unless --arena is passed), followed by optional \
+                         record IDs (exact or unique suffix). Omit IDs for the first record.",
+                    )
+                    .num_args(0..)
+                    .action(clap::ArgAction::Append)
+                    .value_parser(clap::value_parser!(String)),
+            )
+            .arg(
+                clap::Arg::new("arena_flag")
+                    .long("arena")
+                    .value_name("ARENA")
+                    .help(
+                        "Arena address: `<home>.<arena>` (`geometry`, `model`, `design`, \
+                         `process`), `native.<codec>.<arena>`, or a unique bare `<arena>` \
+                         (same names as `query counts --json`).",
+                    )
+                    .value_parser(clap::value_parser!(String)),
+            )
+            .arg(
+                clap::Arg::new("head")
+                    .long("head")
+                    .value_name("N")
+                    .help("Take the first N records in arena order.")
+                    .value_parser(clap::value_parser!(usize)),
+            )
+    }
+
+    fn augment_args_for_update(command: clap::Command) -> clap::Command {
+        Self::augment_args(command)
+    }
+}
+
+impl clap::FromArgMatches for ArenaSelection {
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        let operands: Vec<String> = matches
+            .get_many::<String>("operands")
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        let (arena, ids) = match (matches.get_one::<String>("arena_flag"), operands.as_slice()) {
+            (Some(arena), ids) => (arena.clone(), ids.to_vec()),
+            (None, [arena, ids @ ..]) => (arena.clone(), ids.to_vec()),
+            (None, []) => {
+                return Err(clap::Error::raw(
+                    clap::error::ErrorKind::MissingRequiredArgument,
+                    "missing required argument: ARENA (pass positional ARENA or --arena ARENA)",
+                ));
+            }
+        };
+        let head = matches.get_one::<usize>("head").copied();
+        if head.is_some() && !ids.is_empty() {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                "the argument '--head <N>' cannot be used with record IDs",
+            ));
+        }
+        Ok(Self { arena, ids, head })
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
     }
 }
 
@@ -164,20 +234,29 @@ impl CadirDocument {
             .collect()
     }
 
-    fn unknown_arena(&self, target: &ArenaTarget) -> anyhow::Error {
-        let names: Vec<_> = self
-            .arenas
+    fn arena_names(&self) -> Vec<String> {
+        self.arenas
             .iter()
             .map(|arena| arena.target.dotted())
-            .collect();
-        anyhow::anyhow!(unknown_arena_message(target, &names))
+            .collect()
+    }
+
+    fn unknown_arena(&self, requested: &str) -> anyhow::Error {
+        anyhow::anyhow!(unknown_arena_message(requested, &self.arena_names()))
+    }
+
+    pub(super) fn resolve_target(&self, spec: &str) -> Result<ArenaTarget> {
+        match ParsedArena::parse(spec)? {
+            ParsedArena::Target(target) => Ok(target),
+            ParsedArena::UnknownBare(name) => Err(self.unknown_arena(&name)),
+        }
     }
 
     pub(super) fn require_arena(&self, target: &ArenaTarget) -> Result<&Arena> {
         self.arenas
             .iter()
             .find(|arena| &arena.target == target)
-            .ok_or_else(|| self.unknown_arena(target))
+            .ok_or_else(|| self.unknown_arena(&target.dotted()))
     }
 
     pub(super) fn all_ids(&self) -> std::collections::BTreeSet<&str> {
@@ -222,7 +301,7 @@ impl CadirDocument {
             .iter()
             .enumerate()
             .find(|(_, arena)| &arena.target == target)
-            .ok_or_else(|| self.unknown_arena(target))?;
+            .ok_or_else(|| self.unknown_arena(&target.dotted()))?;
         let ids = match selection {
             RecordSelection::Head(head) => {
                 let end = head.min(arena.records.len());
@@ -299,7 +378,6 @@ pub(super) fn reject_non_cadir(bytes: &[u8], path: &Path, view: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::super::item::ArenaTarget;
     use super::{CadirDocument, RecordSelection};
     use cadmpeg_core::json;
 
@@ -352,7 +430,7 @@ mod tests {
                 {"id": "other:coedge#802"}
             ]}
         }));
-        let target = ArenaTarget::parse("faces").unwrap();
+        let target = doc.resolve_target("faces").unwrap();
         let (idx, err) = doc
             .select_records(&target, RecordSelection::Head(2))
             .unwrap();

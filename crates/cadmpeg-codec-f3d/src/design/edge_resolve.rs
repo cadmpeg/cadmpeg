@@ -252,6 +252,7 @@ fn treatment_group(
     let mut selection =
         treatment_group_with_corners(group, input, ctx, (&mut assumptions, shared_transition))?;
     let complete = selection.complete().is_some();
+    selection = mark_side_neighbor_selection(group, input.operands, selection, losses);
     if complete && (assumptions.deleted_set || assumptions.first_side_pair) {
         selection = selection.assumed();
     }
@@ -268,6 +269,30 @@ fn treatment_group(
         )));
     }
     Ok(selection)
+}
+
+fn mark_side_neighbor_selection(
+    group: &DesignConstructionOperandGroup,
+    operands: &[DesignEdgeOperand],
+    mut selection: GroupEdges,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> GroupEdges {
+    for operand in operands {
+        if operand.scope_record_index == group.scope_record_index
+            && native_stream(&operand.id) == native_stream(&group.id)
+            && group
+                .members()
+                .iter()
+                .any(|member| member.value == operand.record_index())
+            && side_neighbor_assumed(operand)
+            && matches!(&selection, GroupEdges::State { slots, .. }
+                if resolved_edge_operand(operand).is_some_and(|slot| slots.contains(&slot)))
+        {
+            selection = selection.assumed();
+            note_side_neighbor_assumption(operand, losses);
+        }
+    }
+    selection
 }
 
 fn treatment_group_with_corners(
@@ -2631,6 +2656,109 @@ pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> 
         .resolved_edge_slot
         .or_else(|| primary_terminal_reference_shared_edge(operand))
         .or_else(|| primary_side_changed_reference_edge(operand))
+        .or_else(|| secondary_side_neighbor_edge(operand))
+}
+
+pub(crate) fn side_neighbor_assumed(operand: &DesignEdgeOperand) -> bool {
+    (operand.recipe_program.is_empty() || operand.recipe_structure.is_some())
+        && operand.resolved_edge_slot.is_none()
+        && primary_terminal_reference_shared_edge(operand).is_none()
+        && primary_side_changed_reference_edge(operand).is_none()
+        && secondary_side_neighbor_edge(operand).is_some()
+}
+
+pub(crate) fn note_side_neighbor_assumption(
+    operand: &DesignEdgeOperand,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let note = crate::loss::F3dLossCode::HistoricalEdgeSelectionSideNeighborAssumed.note(format!(
+        "Operand {} selects the primary-side edge adjacent to the sole secondary-side shared edge on their common support face.",
+        operand.id
+    ));
+    if !losses.contains(&note) {
+        losses.push(note);
+    }
+}
+
+fn secondary_side_neighbor_edge(operand: &DesignEdgeOperand) -> Option<i64> {
+    let candidates = primary_side_changed_reference_candidates(operand)?;
+    if candidates.len() != 2 {
+        return None;
+    }
+    let structure = operand.recipe_structure.as_ref()?;
+    if structure
+        .sides
+        .iter()
+        .filter(|side| side.entries.is_empty())
+        .count()
+        != 1
+    {
+        return None;
+    }
+    let primary = primary_side_reference_ordinals(operand)?;
+    let secondary = &structure.sides[1];
+    let mut refs = std::iter::once(secondary.header_value)
+        .chain(secondary.scalars.iter().copied())
+        .filter(|value| *value != 0)
+        .map(|value| usize::try_from(value).ok()?.checked_sub(1))
+        .collect::<Option<Vec<_>>>()?;
+    refs.sort_unstable();
+    refs.dedup();
+    let [a, b] = refs.as_slice() else {
+        return None;
+    };
+    let common = primary
+        .iter()
+        .filter(|ordinal| refs.contains(ordinal))
+        .collect::<Vec<_>>();
+    let [common] = common.as_slice() else {
+        return None;
+    };
+    let context = |ordinal: usize| {
+        operand
+            .recipe_reference_contexts
+            .get(ordinal)
+            .filter(|context| usize::try_from(context.reference_ordinal).ok() == Some(ordinal))
+    };
+    let first = context(*a)?;
+    let second = context(*b)?;
+    let mut neighbors = first
+        .changed_reference_edge_slots
+        .iter()
+        .copied()
+        .filter(|edge| second.changed_reference_edge_slots.contains(edge))
+        .collect::<Vec<_>>();
+    neighbors.sort_unstable();
+    neighbors.dedup();
+    let [neighbor] = neighbors.as_slice() else {
+        return None;
+    };
+    let [face] = context(**common)?.preceding_faces.as_slice() else {
+        return None;
+    };
+    let face = face
+        .as_str()
+        .rsplit_once('#')?
+        .1
+        .split(':')
+        .next()?
+        .parse::<i64>()
+        .ok()?;
+    let mut selected = candidates.into_iter().filter(|edge| {
+        operand
+            .changed_boundary_edge_contexts
+            .iter()
+            .any(|context| {
+                context.edge_slot == *edge
+                    && context.incident_loops.iter().any(|loop_| {
+                        loop_.face_slot == face
+                            && (loop_.next_edge_slot == *neighbor
+                                || loop_.previous_edge_slot == *neighbor)
+                    })
+            })
+    });
+    let edge = selected.next()?;
+    selected.next().is_none().then_some(edge)
 }
 
 fn primary_side_changed_reference_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {

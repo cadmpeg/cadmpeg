@@ -165,6 +165,8 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDirectionSpec_c" => |r| feature::directionspec(r),
         "moDraft_c" => |r| feature::framedfeature(r),
         "moSM3dBend_c" => |r| feature::framedfeature(r),
+        "moSMMiteredFlange_c" => |r| feature::framedfeature(r),
+        "moSketchBend_c" => |r| feature::framedfeature(r),
         "moEmboss_c" | "moDeform_c" => |r| feature::framedfeature(r),
         "moDimText_c" => |r| sketch::dimtext(r),
         "moDimController" => |r| feature::dim_controller(r),
@@ -328,7 +330,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moTableFolder_c" => |r| feature::nonefolder(r, "moTableFolder_c"),
         "moGeneralCurveRef_w" => |r| sketch::sketchextref(r),
         "moLoftSynchRef_c" => |r| sketch::sketchextref(r),
-        "moHelix_c" => |r| feature::helix(r),
+        "moHelix_c" => |r| feature::helix::helix(r),
         "moHem_c" => |r| feature::hem(r),
         "moEdgeData_c" => |r| feature::single_object(r),
         "moMPLEdgeElem" => |r| feature::single_object(r),
@@ -466,6 +468,10 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moRevolvRefSurf_c" => |r| feature::surfacefeature(r),
         "moOffsetRefSurface_c" => |r| feature::surfacefeature(r),
         "moSolidToSheetMetal_c" => |r| feature::framedfeature(r),
+        "moSingleBendData_c" => |r| feature::bend_data::singlebenddata(r),
+        "moTwoAxisRefPointData_c" | "moAxisSurfaceRefPointData_c" => {
+            |r| feature::axis::tworefpoint(r)
+        }
         "moCosmeticThread_c" | "moDerivedCosmeticThread_c" => |r| feature::framedfeature(r),
         "moSplit_c" | "moCreateAssemFeat_c" => |r| feature::framedfeature(r),
         "moSplitItem_c" => |r| feature::split_item(r),
@@ -583,6 +589,8 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "modifSplineList_c" => |r| sketch::oblist(r),
         "sgAnglDim" => |r| sketch::pntpntdist(r),
         "sg3DPlaneHandle" => |r| sketch::handle(r),
+        "sg3DCylinderHandle" => |r| sketch::handle(r),
+        "mo3DCylinderBackedUpData_c" => |r| sketch::cylinderbackup(r),
         "sg3DParametricSurfaceHandle" => |r| sketch::handle(r),
         "sgArcHandle" => |r| sketch::handle(r),
         "sgArcLenDim" => |r| sketch::pntpntdist(r),

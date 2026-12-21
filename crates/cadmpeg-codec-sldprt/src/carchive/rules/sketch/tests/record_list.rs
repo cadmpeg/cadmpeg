@@ -292,6 +292,17 @@ fn record_list_skips_a_long_lead_of_small_words_before_the_first_curve() {
     }
 }
 
+/// Up to 46 bytes of u16 words below `0x8000` can stand before the first record.
+#[test]
+fn record_list_skips_a_46_byte_lead_of_small_words_before_the_first_curve() {
+    let mut records = vec![0; 46];
+    records[0] = 1;
+    records[20] = 2;
+    records[44] = 1;
+    records.extend(curve(0));
+    reaches_dimensions(&stream(&records, 36));
+}
+
 #[test]
 fn trailer_choice_uses_the_final_curve() {
     for previous in [0, 1, 3, 4] {

@@ -2820,12 +2820,19 @@ pub(crate) fn finish_standalone(
     source_image: &[u8],
     prepared: StandalonePrepared<'_>,
 ) -> Result<Decoded, CodecError> {
+    let StandalonePrepared {
+        decoded,
+        body_tails,
+        histories,
+    } = prepared;
     let mut decoded = project_document(
         ctx,
-        prepared.decoded,
-        prepared.body_tails,
-        crate::design_v11::states::HistorySource::Standalone(&prepared.histories),
+        decoded,
+        body_tails,
+        crate::design_v11::states::HistorySource::Standalone(&histories),
     )?;
+    drop(histories);
+    decoded.clear_projection_inputs();
     decoded.retain_image(source_image)?;
     Ok(decoded.into_decoded())
 }
@@ -3119,14 +3126,41 @@ fn decode_scanned_document<'a>(
         );
     }
 
-    let model_selection = crate::design::decode::body::design_model_selection(scan)?;
-    let unbound_body_bindings = crate::design::decode::body::decode_design_body_bindings(
-        ctx,
-        scan,
-        None,
-        &[],
-        &std::collections::BTreeSet::new(),
-    )?;
+    let (model_selection, unbound_body_bindings, all_body_visibility) =
+        if cadmpeg_core::parallelism() > 1 {
+            let (sel, bind, vis) = crate::scoped::scope(|scope| {
+                let sel = scope.spawn(|| crate::design::decode::body::design_model_selection(scan));
+                let vis =
+                    scope.spawn(|| crate::design::decode::body::decode_all_body_visibility(scan));
+                let bind = crate::design::decode::body::decode_design_body_bindings(
+                    ctx,
+                    scan,
+                    None,
+                    &[],
+                    &std::collections::BTreeSet::new(),
+                );
+                (
+                    sel.join()
+                        .unwrap_or_else(|_| Err(CodecError::malformed("model selection failed"))),
+                    bind,
+                    vis.join()
+                        .unwrap_or_else(|_| Err(CodecError::malformed("body visibility failed"))),
+                )
+            });
+            (sel?, bind?, Some(vis?))
+        } else {
+            (
+                crate::design::decode::body::design_model_selection(scan)?,
+                crate::design::decode::body::decode_design_body_bindings(
+                    ctx,
+                    scan,
+                    None,
+                    &[],
+                    &std::collections::BTreeSet::new(),
+                )?,
+                None,
+            )
+        };
     let model_breps = model_brep_candidates(scan, &model_selection.blob_names)?;
     let only_history_bodies = !unbound_body_bindings.is_empty()
         && unbound_body_bindings
@@ -3148,7 +3182,10 @@ fn decode_scanned_document<'a>(
         let mut brep = Brep::default();
         let mut body_visibilities = Vec::new();
         let mut decoded_brep_count = 0usize;
-        let all_body_visibility = crate::design::decode::body::decode_all_body_visibility(scan)?;
+        let all_body_visibility = match all_body_visibility {
+            Some(vis) => vis,
+            None => crate::design::decode::body::decode_all_body_visibility(scan)?,
+        };
         let mut selected_body_keys =
             std::collections::HashMap::<String, std::collections::HashSet<u64>>::new();
         let mut map_selectors =
@@ -4209,6 +4246,16 @@ pub(crate) struct AuthoredDecoded {
 }
 
 impl AuthoredDecoded {
+    fn clear_projection_inputs(&mut self) {
+        self.scope_histories = std::collections::HashMap::new();
+        self.parameters = Vec::new();
+        self.history_owners = std::collections::HashMap::new();
+        self.sketches = crate::design::sketches::Sketches::default();
+        self.tail_nodes = None;
+        self.records = crate::design_v11::records::Records::default();
+        self.joints = Vec::new();
+    }
+
     fn retain_image(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
         self.source_fidelity
             .retain_unknown_records("f3d", [preserve_source_image(bytes)])?;

@@ -256,12 +256,27 @@ class ScopeTests(unittest.TestCase):
 
     def test_python_only_skips_rust(self):
         for path in ('scripts/check-deny-census.py', 'scripts/check-rust-policy.py',
-                     'scripts/test_check_rust_policy.py'):
+                     'scripts/test_check_rust_policy.py', 'scripts/cut_release.py',
+                     'scripts/test_cut_release.py', 'scripts/name-validation-rules.py',
+                     'scripts/test_name_validation_rules.py', 'scripts/release-notes.py',
+                     'scripts/test_release_notes.py'):
             with self.subTest(path=path):
                 scope = select(ROOT, [path])
+                self.assertFalse(scope['full'])
                 self.assertFalse(scope['rust'])
                 self.assertFalse(scope['fuzz'])
                 self.assertTrue(scope['static'])
+
+    def test_changelog_fragments_skip_rust_and_fail_closed(self):
+        scope = select(ROOT, ['changelog.d/foo.md'])
+        self.assertFalse(scope['full'])
+        self.assertFalse(scope['rust'])
+        self.assertFalse(scope['fuzz'])
+        self.assertFalse(scope['layout'])
+        self.assertTrue(scope['static'])
+        for path in ('changelog.d/nested/foo.md', 'changelog.d/foo.rs'):
+            with self.subTest(path=path):
+                self.assertTrue(select(ROOT, [path])['full'])
 
     def test_preflight_tools_skip_rust(self):
         scope = select(ROOT, ['scripts/preflight.py', 'scripts/preflight_branch.py',

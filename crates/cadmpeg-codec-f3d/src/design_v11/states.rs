@@ -1630,9 +1630,54 @@ fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
     items.into_iter().collect::<Vec<_>>().join(", ")
 }
 
+/// Source bytes for one model blob with a history partition.
+enum BlobSource<'s> {
+    Bytes(&'s [u8]),
+    Deferred(&'s crate::container::BrepSource<'s>),
+}
+
+/// Metadata and on-demand byte source for one history-bearing model blob.
+struct HistoryBlob<'s> {
+    stream: &'s str,
+    width: cadmpeg_asm::kernel_header::RefWidth,
+    namespace: Option<&'s str>,
+    source: BlobSource<'s>,
+}
+
+impl HistoryBlob<'_> {
+    fn len(&self) -> usize {
+        match self.source {
+            BlobSource::Bytes(bytes) => bytes.len(),
+            BlobSource::Deferred(source) => source.len(),
+        }
+    }
+
+    fn with_blob<R>(
+        &self,
+        f: impl FnOnce(&Blob<'_>) -> Result<R, CodecError>,
+    ) -> Result<R, CodecError> {
+        match self.source {
+            BlobSource::Bytes(bytes) => f(&Blob {
+                bytes,
+                stream: self.stream,
+                width: self.width,
+                namespace: self.namespace,
+            }),
+            BlobSource::Deferred(source) => source.with_bytes(|bytes| {
+                f(&Blob {
+                    bytes,
+                    stream: self.stream,
+                    width: self.width,
+                    namespace: self.namespace,
+                })
+            }),
+        }
+    }
+}
+
 /// One model blob with a history partition.
 struct History<'s> {
-    blob: Blob<'s>,
+    blob: HistoryBlob<'s>,
     /// The basename of the blob.
     name: &'s str,
     /// The prefix of the record ids of the blob.
@@ -2038,7 +2083,7 @@ impl<'r> Reader<'r, '_> {
         let scaled = histories
             .iter()
             .try_fold(0_usize, |total, history| {
-                total.checked_add(history.blob.bytes.len())
+                total.checked_add(history.blob.len())
             })
             .and_then(|bytes| bytes.checked_mul(stored_states::STATE_WORK_PER_BYTE))
             .ok_or_else(|| {
@@ -2110,14 +2155,9 @@ impl<'r> Reader<'r, '_> {
                 native: &native,
                 carried: HashMap::new(),
             }));
-            let read = reader.read_with_workers(
-                ctx,
-                &history.blob,
-                &bodies,
-                &wanted,
-                &mut stepper,
-                inner_workers,
-            )?;
+            let read = history.blob.with_blob(|blob| {
+                reader.read_with_workers(ctx, blob, &bodies, &wanted, &mut stepper, inner_workers)
+            })?;
             let cancelled = stepper.cancelled.get();
             let walk = read.and_then(|read| {
                 if Some(read.head) != heads[index] {
@@ -2152,7 +2192,7 @@ impl<'r> Reader<'r, '_> {
         // can force a second walk of the entire stream.
         let parallel = histories
             .iter()
-            .rposition(|history| u64_from_index(history.blob.bytes.len()) <= WINDOW)
+            .rposition(|history| u64_from_index(history.blob.len()) <= WINDOW)
             .map_or(0, |last| last + 1);
         let workers = self.workers.min(parallel);
         if workers > 1 {
@@ -2192,7 +2232,7 @@ impl<'r> Reader<'r, '_> {
                 let forks = self.ctx.fork_each_with(
                     options,
                     &indices[start..end],
-                    |&index| u64_from_index(histories[index].blob.bytes.len()),
+                    |&index| u64_from_index(histories[index].blob.len()),
                     |ctx, &index| {
                         active_outer.fetch_add(1, Relaxed);
                         let _guard = OuterGuard(&active_outer);
@@ -2202,7 +2242,7 @@ impl<'r> Reader<'r, '_> {
                         );
                         let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
                         let active = active_outer.load(Relaxed).max(1);
-                        let item_workers = if histories[index].blob.bytes.len() > (8 << 20) {
+                        let item_workers = if histories[index].blob.len() > (8 << 20) {
                             heavy_inner_workers
                         } else if active < outer_workers && end - start < outer_workers {
                             (outer_workers / active).clamp(1, 4)
@@ -2242,7 +2282,7 @@ impl<'r> Reader<'r, '_> {
                     if attempt.cancelled
                         || attempt.items != reach.targets(head.as_ref(), wants, index, projected).1
                     {
-                        let fallback_workers = if histories[index].blob.bytes.len() > (8 << 20) {
+                        let fallback_workers = if histories[index].blob.len() > (8 << 20) {
                             self.workers
                         } else {
                             1
@@ -2310,7 +2350,6 @@ impl<'r> Reader<'r, '_> {
     ) -> Result<Option<Stop>, CodecError> {
         let scope = self.scope;
         let current = chain.current;
-        let empty = Target::default();
         let mut changes = Vec::with_capacity(reads.len());
         let mut previous = Vec::with_capacity(reads.len());
         let mut unnamed = Vec::with_capacity(reads.len());
@@ -2322,8 +2361,10 @@ impl<'r> Reader<'r, '_> {
             });
             match read {
                 Ok(walk) => {
-                    changes.push(Ok(walk.steps.changes.iter_mut()));
-                    previous.push((target, &walk.steps.first));
+                    changes.push(Ok(std::collections::VecDeque::from(std::mem::take(
+                        &mut walk.steps.changes,
+                    ))));
+                    previous.push((target, std::mem::take(&mut walk.steps.first)));
                     unnamed.push(walk.steps.unnamed);
                     consumed.push(
                         owners
@@ -2337,7 +2378,7 @@ impl<'r> Reader<'r, '_> {
                 }
                 Err(reason) => {
                     changes.push(Err(reason.as_str()));
-                    previous.push((target, &empty));
+                    previous.push((target, Target::default()));
                     unnamed.push(false);
                     consumed.push(HashMap::new());
                 }
@@ -2374,7 +2415,7 @@ impl<'r> Reader<'r, '_> {
                 )));
             }
             let mut delta = StateDelta::default();
-            let mut sources = Vec::<&Source>::new();
+            let mut source_indices = Vec::<usize>::new();
             let mut marking = Vec::new();
             for (at, target) in chain.wants[index].iter().enumerate() {
                 if previous[at].0 == *target
@@ -2383,7 +2424,6 @@ impl<'r> Reader<'r, '_> {
                 {
                     continue;
                 }
-                let before = previous[at].1;
                 let history = &chain.histories[at];
                 let steps = match &mut changes[at] {
                     Ok(steps) => steps,
@@ -2397,9 +2437,9 @@ impl<'r> Reader<'r, '_> {
                 let name = target
                     .as_ref()
                     .map_or_else(|| "empty".to_owned(), |target| target.state.to_string());
-                let next = match steps.next() {
-                    Some(Change::Stepped(change, next)) => {
-                        merge(&mut delta, change);
+                let next = match steps.pop_front() {
+                    Some(Change::Stepped(mut change, next)) => {
+                        merge(&mut delta, &mut change);
                         next
                     }
                     Some(Change::Failed(reason)) => {
@@ -2415,9 +2455,10 @@ impl<'r> Reader<'r, '_> {
                         )))
                     }
                 };
-                if let Some(source) = &next.source {
-                    sources.push(source);
+                if next.source.is_some() {
+                    source_indices.push(at);
                 }
+                let before = &previous[at].1;
                 let after = next.bodies.iter().collect::<HashSet<_>>();
                 for body in before.bodies.iter().filter(|body| !after.contains(body)) {
                     if entries.remove(body).is_some() {
@@ -2455,6 +2496,10 @@ impl<'r> Reader<'r, '_> {
                 previous[at] = (target.clone(), next);
                 unnamed[at] = false;
             }
+            let sources = source_indices
+                .iter()
+                .filter_map(|&at| previous[at].1.source.as_ref())
+                .collect::<Vec<_>>();
             let held = carrying.carried.len();
             if let Err(reason) = self.carry(&delta, &sources, &mut carrying)? {
                 return Ok(Some(chain.stop(index, reason)));
@@ -2987,25 +3032,26 @@ pub(crate) struct HistoryBreps<'a> {
 struct HistoryBrep<'a> {
     stream: String,
     width: cadmpeg_asm::kernel_header::RefWidth,
-    bytes: &'a [u8],
+    source: crate::container::BrepSource<'a>,
 }
 
 impl<'a> HistoryBreps<'a> {
     pub(crate) fn from_scan(
         scan: &ContainerScan<'_>,
-        breps: &std::collections::BTreeMap<String, &'a [u8]>,
+        breps: &std::collections::BTreeMap<String, crate::container::BrepSource<'a>>,
         records: &Records,
     ) -> Result<Self, CodecError> {
-        let (qualified, blobs) = selected_blobs(scan)?;
-        let mut entries = Vec::with_capacity(blobs.len());
-        for blob in blobs {
-            let bytes = breps.get(blob.stream).ok_or_else(|| {
-                CodecError::malformed(format_args!("entry {} not found", blob.stream))
-            })?;
+        let (qualified, selected) = selected_brep_meta(scan)?;
+        let mut entries = Vec::with_capacity(selected.len());
+        for (stream, width) in selected {
+            let source = breps
+                .get(stream)
+                .ok_or_else(|| CodecError::malformed(format_args!("entry {stream} not found")))?
+                .clone();
             entries.push(HistoryBrep {
-                stream: blob.stream.to_owned(),
-                width: blob.width,
-                bytes,
+                stream: stream.to_owned(),
+                width,
+                source,
             });
         }
         let state_ids = records
@@ -3031,26 +3077,40 @@ impl<'a> HistoryBreps<'a> {
     }
 }
 
-fn selected_blobs<'a>(scan: &'a ContainerScan<'_>) -> Result<(bool, Vec<Blob<'a>>), CodecError> {
+type SelectedBrepMeta<'a> = (bool, Vec<(&'a str, cadmpeg_asm::kernel_header::RefWidth)>);
+
+fn selected_brep_meta<'a>(scan: &'a ContainerScan<'_>) -> Result<SelectedBrepMeta<'a>, CodecError> {
     let selection = crate::design::decode::body::design_model_selection(scan)?;
     let qualified = selection.blob_names.len() > 1;
     let mut out = Vec::new();
     for facts in crate::container::history_breps(scan) {
         let basename = facts.name.rsplit('/').next().unwrap_or(&facts.name);
         if selection.blob_names.iter().any(|name| name == basename) {
-            out.push(Blob {
-                bytes: scan.entry_bytes(&facts.name)?,
-                stream: &facts.name,
-                width: facts
+            out.push((
+                facts.name.as_str(),
+                facts
                     .kernel
                     .as_ref()
                     .and_then(crate::container::KernelFraming::asm_header)
                     .map_or(cadmpeg_asm::kernel_header::RefWidth::Eight, |header| {
                         header.width
                     }),
-                namespace: None,
-            });
+            ));
         }
+    }
+    Ok((qualified, out))
+}
+
+fn selected_blobs<'a>(scan: &'a ContainerScan<'_>) -> Result<(bool, Vec<Blob<'a>>), CodecError> {
+    let (qualified, meta) = selected_brep_meta(scan)?;
+    let mut out = Vec::with_capacity(meta.len());
+    for (stream, width) in meta {
+        out.push(Blob {
+            bytes: scan.entry_bytes(stream)?,
+            stream,
+            width,
+            namespace: None,
+        });
     }
     Ok((qualified, out))
 }
@@ -3060,7 +3120,21 @@ fn selected_blobs<'a>(scan: &'a ContainerScan<'_>) -> Result<(bool, Vec<Blob<'a>
 fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, String>, CodecError> {
     let mut known = None;
     let (qualified, blobs) = match source {
-        HistorySource::Member(scan) => selected_blobs(scan)?,
+        HistorySource::Member(scan) => {
+            let (qualified, blobs) = selected_blobs(scan)?;
+            (
+                qualified,
+                blobs
+                    .into_iter()
+                    .map(|blob| HistoryBlob {
+                        stream: blob.stream,
+                        width: blob.width,
+                        namespace: blob.namespace,
+                        source: BlobSource::Bytes(blob.bytes),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
         HistorySource::Standalone(Err(error)) => return Ok(Err(error.to_string())),
         HistorySource::Standalone(Ok(held)) => {
             known = Some(&held.state_ids);
@@ -3068,21 +3142,30 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
                 held.qualified,
                 held.entries
                     .iter()
-                    .map(|entry| Blob {
+                    .map(|entry| HistoryBlob {
                         stream: &entry.stream,
                         width: entry.width,
-                        bytes: entry.bytes,
                         namespace: None,
+                        source: match &entry.source {
+                            crate::container::BrepSource::Borrowed(bytes) => {
+                                BlobSource::Bytes(bytes)
+                            }
+                            deferred @ crate::container::BrepSource::Deferred(_) => {
+                                BlobSource::Deferred(deferred)
+                            }
+                        },
                     })
                     .collect(),
             )
         }
     };
     let ids = crate::history::map_headers(&blobs, |blob| {
-        known
-            .and_then(|ids| ids.get(blob.stream))
-            .cloned()
-            .or_else(|| stored_states::state_ids(blob))
+        if let Some(states) = known.and_then(|ids| ids.get(blob.stream)) {
+            return Some(states.clone());
+        }
+        blob.with_blob(|b| Ok(stored_states::state_ids(b)))
+            .ok()
+            .flatten()
     });
     let mut out = Vec::new();
     for (mut blob, states) in blobs.into_iter().zip(ids) {

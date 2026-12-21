@@ -726,6 +726,7 @@ pub(crate) enum F3dLossCode {
     /// the one distinct assignment of edges that two of each member's faces
     /// share.
     HistoricalEdgeSelectionFirstSidePairAssumed,
+    HistoricalEdgeSelectionSideNeighborAssumed,
     /// A Chamfer face member keeps a loop edge of its face whose continuity
     /// with the adjacent face is undetermined, with the assumption that the
     /// edge is sharp.
@@ -823,7 +824,6 @@ pub(crate) enum F3dLossCode {
     /// An Extrude profile names a Sketch entity that the Design stream does not register.
     FeatureExtrudeProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
-    FeatureExtrudeSymmetricDistanceAssumed,
     /// A symmetric Extrude lacks both a native measurement word and a stored-state cap-plane proof.
     FeatureExtrudeSymmetricMeasureUnstated,
     FeatureExtrudeAuxiliarySelectionNative,
@@ -1889,6 +1889,9 @@ impl F3dLossCode {
             Self::HistoricalEdgeSelectionLeftoverAssumed => {
                 "history.edge-selection-leftover-assumed"
             }
+            Self::HistoricalEdgeSelectionSideNeighborAssumed => {
+                "history.edge-selection-side-neighbor-assumed"
+            }
             Self::HistoricalEdgeSelectionFirstSidePairAssumed => {
                 "history.edge-selection-first-side-pair-assumed"
             }
@@ -1945,9 +1948,6 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeProfileSketchAbsent => "feature.extrude-profile-sketch-absent",
             Self::FeatureExtrudeSurfaceProfileAssumed => "feature.extrude-surface-profile-assumed",
-            Self::FeatureExtrudeSymmetricDistanceAssumed => {
-                "feature.extrude-symmetric-distance-assumed"
-            }
             Self::FeatureExtrudeSymmetricMeasureUnstated => {
                 "feature.extrude-symmetric-measure-unstated"
             }
@@ -2780,6 +2780,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
+            | Self::HistoricalEdgeSelectionSideNeighborAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -2818,7 +2819,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
-            | Self::FeatureExtrudeSymmetricDistanceAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
@@ -3421,6 +3421,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
+            | Self::HistoricalEdgeSelectionSideNeighborAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -3454,7 +3455,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
-            | Self::FeatureExtrudeSymmetricDistanceAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
@@ -4214,6 +4214,7 @@ mod tests {
                 "history.edge-selection-deleted-set-assumed",
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
+                "history.edge-selection-side-neighbor-assumed",
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-face-member-changed-face-assumed",
                 "history.edge-history-inferred",
@@ -4254,7 +4255,6 @@ mod tests {
                 "feature.extrude-profile-group-union-assumed",
                 "feature.extrude-profile-sketch-absent",
                 "feature.extrude-surface-profile-assumed",
-                "feature.extrude-symmetric-distance-assumed",
                 "feature.extrude-symmetric-measure-unstated",
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",

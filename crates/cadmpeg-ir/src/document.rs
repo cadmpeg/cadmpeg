@@ -656,6 +656,31 @@ macro_rules! declare_home_arenas {
                 repeated
             }
 
+            fn queue_repeated_id_scans<'a>(
+                &'a mut self,
+                home: &'static str,
+                differing: DifferingCopies,
+                jobs: &mut Vec<ArenaRepeatedScan<'a>>,
+            ) {
+                $(if self.$field.len() > 1 {
+                    let rows = &mut self.$field;
+                    jobs.push((
+                        rows.len(),
+                        Box::new(move || {
+                            let mut repeated = Vec::new();
+                            drop_repeated_copies(
+                                rows,
+                                crate::schema::ArenaRecord::record_identity,
+                                &crate::give_up::Arena::Home { home, field: stringify!($field) },
+                                differing,
+                                &mut repeated,
+                            );
+                            repeated
+                        }),
+                    ));
+                })*
+            }
+
             /// The id of the record at `index` of the arena whose wire key is
             /// `arena`.
             pub(crate) fn id_at(&self, arena: &str, index: usize) -> Option<String> {
@@ -1499,6 +1524,8 @@ pub trait EntityRewrite {
 }
 
 type ArenaSort<'a> = (usize, Box<dyn FnOnce() + Send + 'a>);
+type ArenaRepeatedJob<'a> = Box<dyn FnOnce() -> Vec<RepeatedId> + Send + 'a>;
+type ArenaRepeatedScan<'a> = (usize, ArenaRepeatedJob<'a>);
 
 fn sort_arena<T: crate::schema::ArenaRecord>(rows: &mut [T]) {
     if !arena_is_ordered(rows) {
@@ -3339,12 +3366,7 @@ impl CadIr {
     /// float, and [`CanonicalJsonError::PastBound`] for a document nesting
     /// past a bound of §2.5.
     pub fn to_canonical_json(&self) -> Result<String, CanonicalJsonError> {
-        let canonical = if self.geometry.is_finalized()
-            && self.model.is_finalized()
-            && self.design.is_finalized()
-            && self.process.is_finalized()
-            && self.native.is_finalized()
-        {
+        let canonical = if self.is_finalized() {
             std::borrow::Cow::Borrowed(self)
         } else {
             let mut sorted = self.clone();
@@ -3402,18 +3424,120 @@ impl CadIr {
         wire.admit()
     }
 
+    /// Whether every arena of the document's homes and native namespaces is
+    /// in non-decreasing order of id, as [`Self::finalize`] leaves it.
+    pub(crate) fn is_finalized(&self) -> bool {
+        self.geometry.is_finalized()
+            && self.model.is_finalized()
+            && self.design.is_finalized()
+            && self.process.is_finalized()
+            && self.native.is_finalized()
+    }
+
     /// Sorts every arena of the document's homes and native namespaces by
     /// id, keeping the arena order of the copies of one id, then states one
     /// record of each id whose copies hold one value. Returns each id whose
     /// copies differ, whose copies `differing` keeps. The arenas of a state's
     /// delta are left as they are.
     pub(crate) fn repeated_ids(&mut self, differing: DifferingCopies) -> Vec<RepeatedId> {
-        self.finalize();
-        let mut repeated = self.geometry.repeated_ids("geometry", differing);
-        repeated.extend(self.model.repeated_ids("model", differing));
-        repeated.extend(self.design.repeated_ids("design", differing));
-        repeated.extend(self.process.repeated_ids("process", differing));
-        repeated.extend(self.native.repeated_ids(differing));
+        self.repeated_ids_on(differing, cadmpeg_core::parallelism())
+    }
+
+    pub(crate) fn repeated_ids_on(
+        &mut self,
+        differing: DifferingCopies,
+        workers: usize,
+    ) -> Vec<RepeatedId> {
+        self.finalize_on(workers);
+        let native_count = self
+            .native
+            .0
+            .values()
+            .flat_map(|ns| ns.arenas().values())
+            .map(Vec::len)
+            .sum::<usize>();
+        if workers < 2 || cfg!(target_arch = "wasm32") || self.entity_count() + native_count < 4096
+        {
+            let mut repeated = self.geometry.repeated_ids("geometry", differing);
+            repeated.extend(self.model.repeated_ids("model", differing));
+            repeated.extend(self.design.repeated_ids("design", differing));
+            repeated.extend(self.process.repeated_ids("process", differing));
+            repeated.extend(self.native.repeated_ids(differing));
+            return repeated;
+        }
+        let mut jobs: Vec<ArenaRepeatedScan<'_>> = Vec::new();
+        self.geometry
+            .queue_repeated_id_scans("geometry", differing, &mut jobs);
+        self.model
+            .queue_repeated_id_scans("model", differing, &mut jobs);
+        self.design
+            .queue_repeated_id_scans("design", differing, &mut jobs);
+        self.process
+            .queue_repeated_id_scans("process", differing, &mut jobs);
+        for (format, namespace) in &mut self.native.0 {
+            let codec = format.as_str().to_owned();
+            for (arena, records) in namespace.arenas_mut() {
+                if records.len() > 1 {
+                    let codec = codec.clone();
+                    let arena = arena.as_str().to_owned();
+                    jobs.push((
+                        records.len(),
+                        Box::new(move || {
+                            let mut repeated = Vec::new();
+                            drop_repeated_copies(
+                                records,
+                                crate::native::NativeRecord::id,
+                                &crate::give_up::Arena::Native { codec, arena },
+                                differing,
+                                &mut repeated,
+                            );
+                            repeated
+                        }),
+                    ));
+                }
+            }
+        }
+        let count = jobs.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let mut order: Vec<usize> = (0..count).collect();
+        order.sort_unstable_by(|&a, &b| jobs[b].0.cmp(&jobs[a].0).then_with(|| a.cmp(&b)));
+        let slots: Vec<std::sync::Mutex<Option<ArenaRepeatedJob<'_>>>> = jobs
+            .into_iter()
+            .map(|(_, job)| std::sync::Mutex::new(Some(job)))
+            .collect();
+        let results: Vec<std::sync::Mutex<Vec<RepeatedId>>> = (0..count)
+            .map(|_| std::sync::Mutex::new(Vec::new()))
+            .collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let run = || loop {
+            let pos = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(&slot) = order.get(pos) else {
+                break;
+            };
+            let job = slots[slot]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(job) = job {
+                let found = job();
+                if !found.is_empty() {
+                    *results[slot]
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = found;
+                }
+            }
+        };
+        let helpers = workers.min(count) - 1;
+        cadmpeg_core::parallelism::join_pool(helpers, &run, run);
+        let mut repeated = Vec::new();
+        for slot in results {
+            repeated.extend(
+                slot.into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+        }
         repeated
     }
 

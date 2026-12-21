@@ -72,12 +72,34 @@ class StaticCheck(harness.FixtureCase):
         self.assertEqual(results[0].summary, "python3 scripts/bad.py --check")
         self.assertIn("bad: 2 findings", results[0].details)
 
-    def test_rev_is_skipped(self) -> None:
+    def test_rev_at_clean_head_runs(self) -> None:
+        self.repo.commit({check.WORKFLOW: WORKFLOW.replace("cargo fmt", "python3 scripts/good.py fmt"),
+                          "scripts/good.py": "print('good: ok')\n",
+                          "scripts/bad.py": "print('bad: ok')\n"})
+        self.repo.branch()
+        self.repo.commit({"README.md": "x\n"})
+        results = harness.run_check(check, self.repo.context(rev="HEAD"))
+        self.assertEqual(harness.statuses(results), ["PASS"])
+
+    def test_rev_with_dirty_worktree_is_skipped(self) -> None:
+        self.repo.commit({check.WORKFLOW: WORKFLOW.replace("cargo fmt", "python3 scripts/good.py fmt"),
+                          "scripts/good.py": "print('good: ok')\n",
+                          "scripts/bad.py": "import sys\nsys.exit(1)\n"})
+        self.repo.branch()
+        self.repo.commit({"README.md": "x\n"})
+        self.repo.write({"README.md": "dirty\n"})
+        results = harness.run_check(check, self.repo.context(rev="HEAD"))
+        self.assertEqual(harness.statuses(results), ["SKIP"])
+        self.assertIn("uncommitted changes", results[0].summary)
+
+    def test_rev_different_from_head_is_skipped(self) -> None:
         self.repo.commit({check.WORKFLOW: WORKFLOW})
         self.repo.branch()
-        head = self.repo.commit({"README.md": "x\n"})
-        results = harness.run_check(check, self.repo.context(rev=head))
+        first = self.repo.commit({"README.md": "first\n"})
+        self.repo.commit({"README.md": "second\n"})
+        results = harness.run_check(check, self.repo.context(rev=first))
         self.assertEqual(harness.statuses(results), ["SKIP"])
+        self.assertIn("differs from HEAD", results[0].summary)
 
 
 if __name__ == "__main__":

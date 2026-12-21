@@ -27,6 +27,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
@@ -43,8 +45,9 @@ jobs:
         uses: ./.github/actions/cargo-profile-key
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: freecad-native
+          shared-key: stable
           prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: false
       - uses: ./.github/actions/cargo-job-count
       - name: Install native runtime
         run: |
@@ -64,10 +67,8 @@ jobs:
           exec "$RUNNER_TEMP/freecad/squashfs-root/AppRun" freecadcmd "$@"
           EOF
           chmod +x freecadcmd
-      - name: Build codec and native regression writers
-        run: |
-          cargo build -q -p cadmpeg --no-default-features --features fcstd,step
-          cargo build -q -p cadmpeg-codec-freecad --examples
+      - name: Build codec, native regression writers, and parametric tests
+        run: python3 scripts/verify-freecad-parametric.py --build-manifest "$RUNNER_TEMP/freecad-test-bins.json"
       - name: Verify native semantic equivalence and geometry
         run: |
           python3 scripts/run-fcstd-interop.py \
@@ -77,7 +78,7 @@ jobs:
             --freecad-command "$RUNNER_TEMP/freecad/freecadcmd" \
             --work-dir "$RUNNER_TEMP/freecad-results"
       - name: Rebuild cache-free parametric documents and edit depth
-        run: python3 scripts/verify-freecad-parametric.py --cli "$RUNNER_TEMP/freecad/freecadcmd"
+        run: python3 scripts/verify-freecad-parametric.py --cli "$RUNNER_TEMP/freecad/freecadcmd" --test-manifest "$RUNNER_TEMP/freecad-test-bins.json"
       - name: Upload native reports and regression documents
         if: always()
         uses: actions/upload-artifact@v7

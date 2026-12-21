@@ -462,3 +462,50 @@ fn a_prior_session_refusal_precedes_no_value_at_scratch_and_entries() {
         matches!(ctx.finish_session(), Err(CodecError::ResourceLimit(limit)) if limit == original)
     );
 }
+
+#[test]
+fn support_values_batching_preserves_exact_work_charges_and_refusal() {
+    use crate::eval::admission::EvaluationAdmission;
+    use crate::eval::EvaluationFailure;
+    use cadmpeg_core::decode::{DecodeDepth, WorkBudget};
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+
+    // remaining < batch_cap refuses at the exact element boundary.
+    let budget = WorkBudget::new(2);
+    let result: Result<(), EvaluationFailure<()>> = EvaluationAdmission::Decode(&ctx)
+        .within_work_slice(&budget, |admission| {
+            let scratch = super::Scratch::new(admission);
+            assert!(scratch.support_values((0..4).map(Some)).is_none());
+            scratch.unless_refused().map_err(EvaluationFailure::from)
+        });
+    assert!(result.is_err());
+    assert_eq!(budget.consumed(), 2);
+
+    // remaining == batch_cap succeeds with exact total charge.
+    let budget = WorkBudget::new(4);
+    let result: Result<(), EvaluationFailure<()>> = EvaluationAdmission::Decode(&ctx)
+        .within_work_slice(&budget, |admission| {
+            let scratch = super::Scratch::new(admission);
+            let values = scratch.support_values((0..4).map(Some)).unwrap();
+            assert_eq!(&*values, &[0, 1, 2, 3]);
+            scratch.unless_refused().map_err(EvaluationFailure::from)
+        });
+    assert_eq!(result, Ok(()));
+    assert_eq!(budget.consumed(), 4);
+
+    // Mid-stream None charges only the consumed prefix.
+    let budget = WorkBudget::new(16);
+    let result: Result<(), EvaluationFailure<()>> = EvaluationAdmission::Decode(&ctx)
+        .within_work_slice(&budget, |admission| {
+            let scratch = super::Scratch::new(admission);
+            assert!(scratch
+                .support_values((0..5).map(|i| (i != 2).then_some(i)))
+                .is_none());
+            scratch.unless_refused().map_err(EvaluationFailure::from)
+        });
+    assert_eq!(result, Ok(()));
+    assert_eq!(budget.consumed(), 3);
+}

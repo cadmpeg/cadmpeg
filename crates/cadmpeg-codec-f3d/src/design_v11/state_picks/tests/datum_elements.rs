@@ -135,7 +135,7 @@ fn datum_recipe_with_several_faces_stays_native_with_a_reason() {
 #[test]
 fn datum_record_with_one_face_and_one_edge_stays_ambiguous() {
     let records = Records::default();
-    let mut slots = super::super::OperandSlots::new(&records, &HashMap::new());
+    let mut slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
     let key = (STREAM, SCOPE, 101);
     slots.faces.insert(key, Some((vec![7], false)));
     slots.edges.insert(key, Some((vec![8], false)));
@@ -184,7 +184,7 @@ fn datum_candidates_are_filtered_by_the_entering_state() {
 #[test]
 fn datum_edge_recipe_slot_is_a_single_entity_kind() {
     let records = Records::default();
-    let mut slots = super::super::OperandSlots::new(&records, &HashMap::new());
+    let mut slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
     let key = (STREAM, SCOPE, 101);
     slots.edges.insert(key, Some((vec![8], false)));
     let Some((super::super::EntityKind::Edge, found, false)) = slots.resolve_datum(key) else {
