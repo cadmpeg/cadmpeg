@@ -1984,3 +1984,14 @@ fn a_revolve_after_a_body_extrude_keeps_its_combine_unread() {
     assert_eq!(revolve.output.boolean, None);
     assert!(unread(feature, &typed).contains("how the result combines with the bodies"));
 }
+
+#[test]
+fn a_structural_member_is_a_sweep_whose_profile_and_path_are_unread() {
+    bare("moWeldMemberFeat_c", &[], |operation, _| {
+        let Operation::Sweep(sweep) = operation else {
+            panic!("expected sweep: {operation:?}")
+        };
+        assert!(matches!(&sweep.section, SweepSection::Profile(profile) if is_unread(profile)));
+        assert!(is_unread(&sweep.path));
+    });
+}

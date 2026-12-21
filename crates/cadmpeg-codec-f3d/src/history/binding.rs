@@ -2644,6 +2644,7 @@ struct Fold<'s> {
     /// Per slot, the revision each step gives it, by step.
     edits: FastMap<i64, Vec<(usize, Option<i64>)>>,
     jobs: Vec<TransitionJob>,
+    step_base: usize,
     transitions: Vec<(usize, AsmHistoricalTransition)>,
     last_ordinal: Option<usize>,
     stats: Statistics,
@@ -2651,11 +2652,15 @@ struct Fold<'s> {
 
 impl Fold<'_> {
     /// Folds the outputs of `steps`, the forks of `plans`, and queues the
-    /// transitions they make. Returns the forks, which hold the charges.
+    /// transitions they make. Flushes queued jobs on each full replacement to
+    /// bound live snapshot memory. Returns the forks, which hold the charges.
     fn steps(
         &mut self,
         plans: Vec<ParallelStepPlan<'_>>,
         mut steps: Vec<StepFork>,
+        workers: usize,
+        initial_versions: &cadmpeg_asm::history::SlotVersions,
+        archive: &HistoricalRecordArchive,
     ) -> Option<Vec<StepFork>> {
         let states = self.states;
         for (plan, step) in plans.into_iter().zip(&mut steps) {
@@ -2664,11 +2669,12 @@ impl Fold<'_> {
             if let ParallelStepPlan::ReplaceFull { diff, .. }
             | ParallelStepPlan::Incremental { diff, .. } = &plan
             {
-                let step = self.jobs.len();
+                let step = self.step_base + self.jobs.len();
                 for &(slot, revision) in diff {
                     self.edits.entry(slot).or_default().push((step, revision));
                 }
             }
+            let mut flush_now = false;
             match (plan, output) {
                 (ParallelStepPlan::Initial { ordinal, .. }, ParallelStepOutput::Full(topology)) => {
                     self.current = (*topology).into();
@@ -2697,6 +2703,7 @@ impl Fold<'_> {
                         changed,
                     });
                     self.last_ordinal = Some(ordinal);
+                    flush_now = true;
                 }
                 (
                     ParallelStepPlan::Incremental {
@@ -2756,19 +2763,26 @@ impl Fold<'_> {
                 }
                 _ => return None,
             }
+            if flush_now {
+                self.transitions(workers, initial_versions, archive)?;
+            }
         }
         Some(steps)
     }
 
-    /// Computes the queued transitions on up to `workers` threads.
+    /// Computes the queued transitions on up to `workers` threads and drops them.
     fn transitions(
         &mut self,
         workers: usize,
         initial_versions: &cadmpeg_asm::history::SlotVersions,
         archive: &HistoricalRecordArchive,
     ) -> Option<()> {
+        if self.jobs.is_empty() {
+            return Some(());
+        }
         let jobs = &self.jobs;
         let edits = &self.edits;
+        let step_base = self.step_base;
         let compute = |index: usize| {
             let job: &TransitionJob = &jobs[index];
             let versions = |step| StepVersions {
@@ -2776,8 +2790,8 @@ impl Fold<'_> {
                 edits,
                 step,
             };
-            let older = versions(index + 1);
-            let newer = versions(index);
+            let older = versions(step_base + index + 1);
+            let newer = versions(step_base + index);
             let mut transition = transition_for_changes(
                 job.older_state_id,
                 &job.topology,
@@ -2799,6 +2813,8 @@ impl Fold<'_> {
         for item in computed.serial.into_iter().chain(computed.parallel) {
             self.transitions.push(item?);
         }
+        self.step_base += self.jobs.len();
+        self.jobs.clear();
         Some(())
     }
 }
@@ -2893,11 +2909,12 @@ fn try_bind_parallel(
         current: IndexedTopology::default(),
         edits: FastMap::default(),
         jobs: Vec::with_capacity(plans.len()),
+        step_base: 0,
         transitions: Vec::with_capacity(plans.len()),
         last_ordinal: None,
         stats,
     };
-    let traces = fold.steps(plans, steps)?;
+    let traces = fold.steps(plans, steps, workers, &initial_versions, archive)?;
     fold.transitions(workers, &initial_versions, archive)?;
     let Fold {
         current,

@@ -1093,13 +1093,14 @@ pub(crate) fn bind_selection_history(
             edge_jobs.push((*h, *s, (position, *primary, *secondary, *previous_state_id)));
         }
     }
-    let edge_batches = super::binding_histories::visit_histories_parallel(
+    let edge_batches = super::binding_histories::visit_histories_with_topology(
         super::binding_histories::BindingHistories::Shared(histories),
         edge_jobs,
         true,
         |histories,
          h,
          s,
+         topology,
          group,
          updates: &mut Vec<(
             usize,
@@ -1109,10 +1110,7 @@ pub(crate) fn bind_selection_history(
             let Some(history) = histories.get(h) else {
                 return;
             };
-            let Some(state) = history.states().get(s) else {
-                return;
-            };
-            let Some(topology) = history.topology(state) else {
+            let Some(_state) = history.states().get(s) else {
                 return;
             };
             for (position, primary, secondary, previous_state_id) in group {
@@ -1122,16 +1120,13 @@ pub(crate) fn bind_selection_history(
                     selections,
                     previous_state_id,
                     &identities,
-                    &topology,
+                    topology,
                 );
                 let resolved_edge = unique_entity_selection_edge(&edge_candidates);
                 updates.push((position, edge_candidates, resolved_edge));
             }
         },
     );
-    for history in histories {
-        history.clear_topologies();
-    }
     for batch in edge_batches {
         for (position, edge_candidates, resolved_edge) in batch {
             if let Some(operand) = operands.get_mut(position) {
@@ -2584,22 +2579,20 @@ pub(crate) fn bind_edge_identity_history(
                 })
                 .or_insert(operand.layout().is_compact().then_some(1));
         }
-        super::binding_histories::visit_histories_parallel(
+        super::binding_histories::visit_histories_with_topology(
             histories,
             jobs,
             true,
             |histories,
              history_index,
              previous_index,
+             topology,
              group,
              updates: &mut Vec<EdgeIdentityUpdate>| {
                 let Some(history) = histories.get(history_index) else {
                     return;
                 };
                 let Some(previous_state) = history.states().get(previous_index) else {
-                    return;
-                };
-                let Some(topology) = history.topology(previous_state) else {
                     return;
                 };
                 let previous_state_id = previous_state.state_id;
@@ -2669,7 +2662,7 @@ pub(crate) fn bind_edge_identity_history(
                                     None,
                                     &inserted_faces,
                                     result,
-                                    &topology,
+                                    topology,
                                     &deleted_edges,
                                     &mut treatment_cache,
                                 );
@@ -2729,11 +2722,7 @@ pub(crate) fn bind_edge_identity_history(
                             .as_ref()
                             .filter(|binding| binding.state_ids.contains(&previous_state_id))
                             .and_then(|binding| {
-                                historical_identity_edge(
-                                    binding.kind,
-                                    binding.entity_ref,
-                                    &topology,
-                                )
+                                historical_identity_edge(binding.kind, binding.entity_ref, topology)
                             })
                             .filter(|edge| {
                                 deleted_in_transition.is_none_or(|deleted| deleted.contains(edge))

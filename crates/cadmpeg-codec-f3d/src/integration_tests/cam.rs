@@ -5,7 +5,7 @@ use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::{f3d_with_configuration, f3d_with_smbh};
 use crate::F3dCodec;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::DecodeOptions;
 use std::io::{Cursor, Write};
 
 fn with_cam(bytes: Vec<u8>, name: &str, xml: &[u8]) -> Vec<u8> {
@@ -27,9 +27,7 @@ const MEMBER: &str = "Toolpath/Iron.Document/synthetic.irondoc";
 fn cam_tool_overall_length_comes_from_overall_length_not_body_length() {
     let xml = br#"<document><model><tool id="t1" type="flat end mill" unit="millimeters"><body diameter="6" flute-length="15" body-length="25" overall-length="50"/></tool><object id="s" displayName="Setup11" strategy="setup"><Parameters/></object></model></document>"#;
     let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(part), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&part);
     let projected = crate::cam::project::projection(result.ir());
     let cutter = cadmpeg_core::serde_erase::json::to_value(&projected.tools[0]["cutter"]).unwrap();
     assert_eq!(cutter["overall_length"]["value"], 50.0);
@@ -62,9 +60,7 @@ fn cam_bracketed_workspace_reads_flat_objects_and_attribute_tools() {
         member,
         xml,
     );
-    let result = F3dCodec
-        .decode(&mut Cursor::new(part), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&part);
     let cam = &manufacturing(result.ir());
     assert_eq!(
         (cam.setups.len(), cam.operations.len(), cam.tools.len()),
@@ -120,9 +116,7 @@ fn cam_bracketed_workspace_reads_flat_objects_and_attribute_tools() {
 #[test]
 fn cam_object_structure_emits_assumption() {
     let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, XML);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(part), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&part);
     let manufacturing = &manufacturing(result.ir());
     assert_eq!(manufacturing.setups.len(), 1);
     assert_eq!(manufacturing.operations.len(), 1);
@@ -145,9 +139,7 @@ fn cam_object_structure_emits_assumption() {
 fn cam_repeated_tool_reference_selects_last_tool_and_emits_assumption() {
     let xml = br#"<document><model><tool id="t1"><nc number="1"/></tool><tool id="t1"><nc number="2"/></tool><object id="s" strategy="setup"/><object parent="s" strategy="face" toolId="t1"/></model></document>"#;
     let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(part), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&part);
     let manufacturing = &manufacturing(result.ir());
     assert_eq!(manufacturing.tools.len(), 2);
     assert_eq!(manufacturing.operations.len(), 1);
@@ -168,15 +160,11 @@ fn cam_repeated_tool_reference_selects_last_tool_and_emits_assumption() {
 #[test]
 fn cam_archive_decode_and_f3z_root_member() {
     let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, XML);
-    let direct = F3dCodec
-        .decode(&mut Cursor::new(&part), &DecodeOptions::default())
-        .unwrap();
+    let direct = crate::test_support::native_fixture::decode_full(&part);
     assert_eq!(manufacturing(direct.ir()).setups.len(), 1);
     assert_eq!(manufacturing(direct.ir()).operations.len(), 1);
     let archive = f3z_archive("synthetic.f3d", &[("synthetic.f3d", &part)]);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&archive);
     let manufacturing = &manufacturing(result.ir());
     assert_eq!(manufacturing.operations.len(), 1);
     assert_eq!(
@@ -209,9 +197,7 @@ fn cam_f3z_child_members_keep_distinct_identities() {
             ("second.f3d", &part),
         ],
     );
-    let result = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&archive);
     let manufacturing = &manufacturing(result.ir());
     assert_eq!(manufacturing.operations.len(), 2);
     assert_ne!(
@@ -241,9 +227,7 @@ fn cam_bad_xml_does_not_fail_file_or_other_document() {
         "Toolpath/Iron.Document/second.irondoc",
         XML,
     );
-    let result = F3dCodec
-        .decode(&mut Cursor::new(part), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&part);
     assert_eq!(manufacturing(result.ir()).operations.len(), 1);
     assert!(result
         .report()
@@ -263,7 +247,8 @@ fn cam_obeys_requested_content_scope() {
             demand: depth.into(),
             ..DecodeOptions::default()
         };
-        let result = F3dCodec.decode(&mut Cursor::new(&part), &options).unwrap();
+        let result = crate::test_support::native_fixture::decode_full_with_options(&part, &options)
+            .expect("full decode");
         assert_eq!(
             manufacturing(result.ir()).is_empty(),
             depth == cadmpeg_core::decode::DecodeDepth::Geometry
@@ -275,9 +260,7 @@ fn cam_obeys_requested_content_scope() {
 fn cam_native_archive_replay_preserves_source_bytes() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, XML);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(&part), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&part);
     let (ir, _, fidelity) = result.into_parts();
     let mut written = Vec::new();
     F3dCodec
@@ -295,9 +278,7 @@ fn cam_workspace_without_brep_keeps_definitions() {
         MEMBER,
         XML,
     );
-    let result = F3dCodec
-        .decode(&mut Cursor::new(part), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&part);
     assert_eq!(manufacturing(result.ir()).setups.len(), 1);
     assert_eq!(manufacturing(result.ir()).tools.len(), 1);
     assert_eq!(manufacturing(result.ir()).operations.len(), 1);
@@ -322,9 +303,7 @@ fn cam_face_strategy_wire_round_trip() {
 fn cam_manufacturing_wire_keeps_exact_parameter_text() {
     let xml = br#"<document><tool id="t1" type="flat end mill"><Parameters><Parameter name="tool_diameter" value="6.000" expression="6mm"/></Parameters></tool></document>"#;
     let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(part), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&part);
     let ir = result.ir();
     let encoded = serde_json::to_string(ir).unwrap();
     let decoded: cadmpeg_ir::CadIr = serde_json::from_str(&encoded).unwrap();
@@ -357,9 +336,7 @@ fn cam_empty_section_preserves_existing_wire() {
 #[test]
 fn cam_dangling_setup_is_a_reference_finding() {
     let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, XML);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(part), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&part);
     let mut ir = result.into_parts().0;
     let mut cam = manufacturing(&ir);
     let operation = cam.operations[0].id.to_string();
@@ -379,9 +356,7 @@ fn cam_dangling_setup_is_a_reference_finding() {
 fn cam_process_uses_setup_order_tool_references_and_canonical_rates() {
     let xml = br#"<document><model><tool id="t1" type="flat end mill"><body diameter="8.000"/></tool><object id="s" strategy="setup"><Parameters><Parameter name="wcs_orientation_mode" value="modelOrientation"/></Parameters></object><object id="op" parent="s" strategy="face" toolId="t1"><Parameters><Parameter name="tool_feedCutting" value="600" expression="600mmpm"/><Parameter name="tool_spindleSpeed" value="60" expression="60rpm"/></Parameters></object></model></document>"#;
     let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(part), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&part);
     let projected = crate::cam::project::projection(result.ir());
     assert_eq!(projected.setups.len(), 1);
     assert_eq!(projected.operations.len(), 1);
@@ -434,9 +409,7 @@ fn cam_f3z_keeps_source_operation_order() {
     let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
     let archive = f3z_archive("synthetic.f3d", &[("synthetic.f3d", &part)]);
     for bytes in [part, archive] {
-        let result = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = crate::test_support::native_fixture::decode_full(&bytes);
         let projected = crate::cam::project::projection(result.ir());
         let names: Vec<_> = projected.setups[0]["steps"]
             .as_array()
@@ -481,9 +454,7 @@ fn cam_cutter_units_keep_dimensions_and_report_assumptions() {
             MEMBER,
             xml.as_bytes(),
         );
-        let result = F3dCodec
-            .decode(&mut Cursor::new(part), &DecodeOptions::default())
-            .unwrap();
+        let result = crate::test_support::native_fixture::decode_full(&part);
         let projected = crate::cam::project::projection(result.ir());
         for (field, value) in [
             ("diameter", 8.0),
@@ -533,9 +504,7 @@ fn cam_named_cutter_dimensions_use_canonical_millimeters() {
             MEMBER,
             xml.as_bytes(),
         );
-        let result = F3dCodec
-            .decode(&mut Cursor::new(part), &DecodeOptions::default())
-            .unwrap();
+        let result = crate::test_support::native_fixture::decode_full(&part);
         let projected = crate::cam::project::projection(result.ir());
         let diameter = &projected.tools[0]["cutter"]["diameter"];
         if unread {
@@ -683,11 +652,7 @@ fn cam_member_documents_keep_occurrence_identities() {
             ("second.f3d", &member),
         ],
     );
-    let decoded = crate::test_support::archive_session::decode(
-        &mut std::io::Cursor::new(archive),
-        &cadmpeg_ir::codec::DecodeOptions::default(),
-    )
-    .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&archive);
     let records: Vec<crate::records::cam::CamToolDocument> = decoded
         .ir()
         .native

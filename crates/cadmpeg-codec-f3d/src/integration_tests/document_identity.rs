@@ -24,9 +24,7 @@ fn assert_identity(document: &ExternalDocument, key: &str) {
 #[test]
 fn redirections_state_self_and_linked_document_urns() {
     let bytes = f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("child.f3d", XREF_ROLE)]);
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     let definitions = &decoded.ir().model.product_definitions;
     let root = definitions.iter().find(|row| row.is_root()).unwrap();
     let Storage::File { document, .. } = &root.storage else {
@@ -95,9 +93,7 @@ fn unreferenced_design_identity_keeps_components_local() {
         zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", options)
             .unwrap();
         let bytes = zip.finish().unwrap().into_inner();
-        let decoded = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let decoded = crate::test_support::native_fixture::decode_full(&bytes);
         assert!(decoded
             .ir()
             .model
@@ -233,11 +229,8 @@ fn an_unreadable_manifest_reference_extension_is_given_up_in_the_manifest() {
         false,
     );
     let head = "part manifest-references stream=\"Manifest.dat\" offset=";
-    let decoded = EditableDecodeResult::from(
-        F3dCodec
-            .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-            .expect("an unreadable reference extension remains a reported decode"),
-    );
+    let decoded =
+        EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&bytes));
     crate::test_support::charged_part(
         decoded.ir(),
         &decoded.report().losses,
@@ -377,12 +370,11 @@ fn api_export_rewrite(
 
 #[test]
 fn api_export_manifest_export_marker_keeps_root_lineage_unassigned() {
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(api_export_with_placements(true, None)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &api_export_with_placements(true, None),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
     let definitions = &decoded.ir().model.product_definitions;
     let child = definitions
         .iter()
@@ -418,12 +410,11 @@ fn api_export_manifest_export_marker_keeps_root_lineage_unassigned() {
 
 #[test]
 fn api_export_empty_reference_extension_has_no_external_documents() {
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(api_export_with_placements(false, None)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &api_export_with_placements(false, None),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
     assert!(decoded
         .ir()
         .model
@@ -439,9 +430,7 @@ fn api_export_manifest_terminal_lineage_identifies_root() {
     for flag in [0, 1] {
         for linked in [false, true] {
             let bytes = api_export_with_placements(linked, Some((flag, ROOT_LINEAGE)));
-            let decoded = F3dCodec
-                .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-                .unwrap();
+            let decoded = crate::test_support::native_fixture::decode_full(&bytes);
             let definitions = &decoded.ir().model.product_definitions;
             let root = definitions.iter().find(|row| row.is_root()).unwrap();
             let Storage::File { document, .. } = &root.storage else {
@@ -473,9 +462,7 @@ fn api_export_manifest_terminal_lineage_identifies_root() {
 fn api_export_terminal_lineage_wins_over_design_zero_and_charges_loss() {
     const TERMINAL: &str = "urn:adsk.wipprod:dm.lineage:TerminalKey";
     let bytes = api_export_build(false, Some((1, TERMINAL)), None, true);
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     let root = decoded
         .ir()
         .model
@@ -500,9 +487,7 @@ fn api_export_terminal_lineage_wins_over_design_zero_and_charges_loss() {
 #[test]
 fn api_export_without_terminal_takes_design_zero_lineage() {
     let bytes = api_export_build(false, None, None, true);
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     let root = decoded
         .ir()
         .model
@@ -526,9 +511,7 @@ fn api_export_manifest_save_markers_keep_root_lineage_unassigned() {
     for flag in [0, 1] {
         for marker in ["NA_EXPORT", "NA_OFFLINESAVE"] {
             let bytes = api_export_with_placements(true, Some((flag, marker)));
-            let decoded = F3dCodec
-                .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-                .unwrap();
+            let decoded = crate::test_support::native_fixture::decode_full(&bytes);
             let root = decoded
                 .ir()
                 .model
@@ -549,9 +532,7 @@ fn api_export_manifest_save_markers_keep_root_lineage_unassigned() {
 fn api_export_blank_document_identity_keeps_placements_and_occurrences() {
     for field in ["LineageUrn", "URL"] {
         let bytes = api_export_with_identity_fields(true, None, Some(field));
-        let decoded = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let decoded = crate::test_support::native_fixture::decode_full(&bytes);
         assert_eq!(decoded.ir().model.occurrences.len(), 1);
         assert_eq!(f3d_native(decoded.ir()).xref_references.len(), 1);
         let child = decoded

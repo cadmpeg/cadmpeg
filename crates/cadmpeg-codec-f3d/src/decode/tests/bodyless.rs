@@ -539,6 +539,7 @@ fn bodyless_finalization_reports_the_body_history_tails() {
                 model_body_count: None,
                 model_selection_losses: Vec::new(),
                 given_up: Vec::new(),
+                native_compact: crate::decode::NativeCompact::Off,
             },
             &ModelBrepOutcome::NoPhysicalModel,
         )

@@ -360,92 +360,8 @@
     },
     "native": {
       "f3d": {
-        "act_component_links": [
-          {
-            "id": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-component-link#370",
-            "byte_offset": 370,
-            "class_tag": "267",
-            "components_root_record": 7,
-            "components_root_record_offset": 451,
-            "display_name": "(Unsaved)",
-            "display_name_offset": 431,
-            "entity_id": "0_3",
-            "entity_id_offset": 406,
-            "instance_root_record": 12,
-            "instance_root_record_offset": 392,
-            "record_index": 9,
-            "record_index_offset": 377,
-            "registry_flag": 1,
-            "registry_flag_offset": 423,
-            "tracked_entity_record": 3,
-            "tracked_entity_record_offset": 413
-          }
-        ],
-        "act_entities": [
-          {
-            "id": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-entity#7",
-            "channel_class_tag": "261",
-            "channel_entity_id_offset": 676,
-            "channel_guid_offsets": {
-              "Appearance": 504,
-              "PhysicalMaterial": 600
-            },
-            "channel_record_index_offset": 468,
-            "channels": {
-              "Appearance": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
-              "PhysicalMaterial": "cccccccc-1111-2222-3333-dddddddddddd"
-            },
-            "entity_id": "0_985",
-            "in_table": true,
-            "record_index": 7,
-            "table_entity_id_offset": 79,
-            "table_record_index_offset": 65
-          }
-        ],
-        "act_guids": [
-          {
-            "id": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-guid#89",
-            "byte_offset": 89,
-            "guid": "eeeeeeee-1111-2222-3333-ffffffffffff",
-            "guid_offset": 93,
-            "ordinal": 0
-          }
-        ],
-        "act_registry_channels": [
-          {
-            "id": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-registry-channel#184",
-            "byte_offset": 184,
-            "guid": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
-            "guid_offset": 202,
-            "name": "Appearance",
-            "name_offset": 188,
-            "ordinal": 0
-          },
-          {
-            "id": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-registry-channel#274",
-            "byte_offset": 274,
-            "guid": "cccccccc-1111-2222-3333-dddddddddddd",
-            "guid_offset": 298,
-            "name": "PhysicalMaterial",
-            "name_offset": 278,
-            "ordinal": 1
-          }
-        ],
-        "act_table_references": [
-          {
-            "id": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-table-reference#169",
-            "byte_offset": 169,
-            "ordinal": 0,
-            "target_record": 9,
-            "target_record_offset": 170
-          }
-        ],
-        "asm_bulletin_boards": [],
         "asm_delta_states": [],
-        "asm_entity_changes": [],
-        "asm_face_boundaries": [],
         "asm_histories": [],
-        "asm_history_records": [],
         "body_native_keys": [
           {
             "id": "f3d:asm:body-native-key#1",
@@ -486,23 +402,6 @@
           }
         ],
         "creation_timestamps": [],
-        "derived_references": [],
-        "design_body_bindings": [
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-body-binding#25",
-            "asm_body_key": 42,
-            "asm_body_key_offset": 25,
-            "blob_name": "BREP.synthetic.smbh",
-            "blob_name_offset": 57,
-            "body": "f3d:brep:entity#1",
-            "entity_suffix": 985,
-            "entity_suffix_offset": 33,
-            "pair_count": 1,
-            "pair_ordinal": 0,
-            "stream": "FusionAssetName[Active]/Design1/BulkStream.dat"
-          }
-        ],
-        "design_body_bounds": [],
         "design_body_members": [
           {
             "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-body-member#2816",
@@ -517,25 +416,7 @@
             "flags": 0
           }
         ],
-        "design_body_recipe_operands": [],
-        "design_body_reference_tails": [],
-        "design_canvas_images": [],
-        "design_component_naming_spaces": [],
-        "design_component_occurrences": [],
-        "design_component_paths": [],
         "design_configurations": [],
-        "design_construction_operand_groups": [],
-        "design_construction_operand_identities": [],
-        "design_decal_images": [],
-        "design_dimension_annotation_frames": [],
-        "design_dimension_locus_groups": [],
-        "design_dimension_locus_pairs": [],
-        "design_dimension_null_locus_pairs": [],
-        "design_dimension_presentation_frames": [],
-        "design_dimension_recipe_records": [],
-        "design_edge_identity_operands": [],
-        "design_edge_operands": [],
-        "design_edge_treatment_vertex_operands": [],
         "design_entity_headers": [
           {
             "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-entity-header#730",
@@ -567,35 +448,8 @@
             "reference_offsets": []
           }
         ],
-        "design_entity_selection_operands": [],
-        "design_extrude_selection_groups": [],
-        "design_extrude_selection_members": [],
-        "design_face_operands": [],
         "design_face_source_groups": [],
-        "design_feature_timelines": [],
-        "design_fillet_radius_groups": [],
-        "design_hidden_occurrences": [],
         "design_intent_failures": [],
-        "design_joint_motions": [],
-        "design_loft_legacy_body_carriers": [],
-        "design_material_assignments": [
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:material-assignment#95",
-            "asm_body_key": 42,
-            "asm_body_key_offset": 25,
-            "entity_id": "0_985",
-            "entity_id_offset": 120,
-            "entity_suffix_offset": 33,
-            "physical_token": "PrismMaterial-018",
-            "physical_token_offset": 373,
-            "visual_guid": "11111111-2222-3333-4444-555555555555",
-            "visual_guid_offset": 452,
-            "visual_preset": "Prism-001",
-            "visual_preset_offset": 604
-          }
-        ],
-        "design_mesh_features": [],
-        "design_new_components": [],
         "design_parameter_companions": [],
         "design_parameter_owners": [],
         "design_parameter_scopes": [
@@ -642,8 +496,6 @@
           }
         ],
         "design_parameters": [],
-        "design_placement_constructions": [],
-        "design_profile_curve_selections": [],
         "design_record_headers": [
           {
             "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#1006",
@@ -694,10 +546,6 @@
             "record_index": 985
           }
         ],
-        "design_sheet_metal_settings": [],
-        "design_sketch_placements": [],
-        "design_surface_trim_operations": [],
-        "design_timeline_groups": [],
         "design_types": [
           {
             "id": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#1089",
@@ -939,7 +787,6 @@
             "version_offset": 1061
           }
         ],
-        "display_poses": [],
         "edge_continuities": [
           {
             "id": "f3d:asm:edge-continuity#10",
@@ -978,13 +825,6 @@
             "id": "f3d:asm:edge-ownership#12",
             "edge": "f3d:brep:entity#12",
             "record_index": 12
-          }
-        ],
-        "face_native_keys": [
-          {
-            "id": "f3d:asm:face-native-key#4",
-            "face": "f3d:brep:entity#4",
-            "record_index": 4
           }
         ],
         "face_sidedness": [
@@ -1164,8 +1004,6 @@
           }
         ],
         "sketch_curve_links": [],
-        "sketch_derivations": [],
-        "sketch_geometry_groups": [],
         "sketch_points": [
           {
             "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1006",
@@ -1434,7 +1272,6 @@
             "unknown_constraint_bits": 0
           }
         ],
-        "sketch_surfaces": [],
         "sketch_texts": [],
         "tolerant_coedge_parameters": [],
         "tolerant_edge_tails": [],
@@ -1463,9 +1300,7 @@
             "vertex": "f3d:brep:entity#15"
           }
         ],
-        "wire_topologies": [],
-        "xref_designs": [],
-        "xref_references": []
+        "wire_topologies": []
       }
     }
   },
@@ -1649,10 +1484,6 @@
           "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "EDGE_REFERENCE_LOST"
         },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:material-assignment#95": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "material_assignment"
-        },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1035": {
           "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
@@ -1780,30 +1611,6 @@
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#981": {
           "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
-        },
-        "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-component-link#370": {
-          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
-          "tag": "ACTComponentLink"
-        },
-        "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-entity#7": {
-          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
-          "tag": "ACTEntity"
-        },
-        "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-guid#89": {
-          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
-          "tag": "ACTGuid"
-        },
-        "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-registry-channel#184": {
-          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
-          "tag": "ACTRegistryChannel"
-        },
-        "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-registry-channel#274": {
-          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
-          "tag": "ACTRegistryChannel"
-        },
-        "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-table-reference#169": {
-          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
-          "tag": "ACTTableReference"
         },
         "f3d:brep:entity#1": {
           "offset": 168,

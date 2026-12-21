@@ -1463,6 +1463,33 @@ struct GeometryIndex {
     annotation_records: Vec<cadmpeg_asm::brep::annotations::AnnotationRecord>,
 }
 
+/// Whether to omit source-image-backed native arenas on decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NativeCompact {
+    /// Emit all decoded native arenas (used by the writer's baseline reader).
+    Off,
+    /// Standalone decode whose `FILE_SOURCE_IMAGE_ID` will be retained.
+    Standalone,
+    /// Archive-member decode whose `<key>@file:source-image#0` will be retained.
+    ArchiveMember,
+}
+
+impl NativeCompact {
+    fn keep_arena(self, arena: &str) -> bool {
+        match self {
+            Self::Off => true,
+            Self::Standalone => {
+                !F3dNative::is_never_linked_source_backed(arena)
+                    || F3dNative::kept_until_standalone_compact(arena)
+            }
+            Self::ArchiveMember => {
+                !F3dNative::is_never_linked_source_backed(arena)
+                    || F3dNative::kept_until_f3z_compact(arena)
+            }
+        }
+    }
+}
+
 /// State shared by every finalization path for one decoded F3D member.
 #[derive(Debug)]
 struct DecodeSessionState {
@@ -1472,6 +1499,7 @@ struct DecodeSessionState {
     model_selection_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Archive entries the model selection gave up.
     given_up: Vec<GivenUpPart>,
+    native_compact: NativeCompact,
 }
 
 struct DeferredBodylessInputs {
@@ -1630,6 +1658,7 @@ struct F3dDecodeSession<'a> {
     joints: Vec<ScopeJoint>,
     prefetched_material_assets: Option<materials::DecodedMaterialAssets>,
     prefetched_act: Option<Result<crate::act::DecodedAct, CodecError>>,
+    native_compact: NativeCompact,
 }
 
 impl<'a> F3dDecodeSession<'a> {
@@ -1648,6 +1677,7 @@ impl<'a> F3dDecodeSession<'a> {
             model_body_count,
             model_selection_losses,
             mut given_up,
+            native_compact,
         } = session_state;
         let mut untyped = std::collections::BTreeSet::new();
         let stats = &brep.asm.stats;
@@ -1768,6 +1798,7 @@ impl<'a> F3dDecodeSession<'a> {
                 joints: Vec::new(),
                 prefetched_material_assets: None,
                 prefetched_act,
+                native_compact,
             },
             SessionPath::Geometry(Box::new(GeometrySessionPath {
                 index: GeometryIndex {
@@ -1790,6 +1821,7 @@ impl<'a> F3dDecodeSession<'a> {
             model_body_count,
             model_selection_losses,
             mut given_up,
+            native_compact,
         } = session_state;
         let MetadataIr {
             mut ir,
@@ -1838,6 +1870,7 @@ impl<'a> F3dDecodeSession<'a> {
                 joints: Vec::new(),
                 prefetched_material_assets: None,
                 prefetched_act: None,
+                native_compact,
             },
             SessionPath::Bodyless {
                 mesh_projection,
@@ -2742,19 +2775,25 @@ impl<'a> F3dDecodeSession<'a> {
         let namespace = self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
         let annotations = if ctx.wants_native("f3d") {
             let mut f3d_namespace = std::mem::take(namespace);
+            let compact = self.native_compact;
             let annotate = || {
-                populate_annotations(
+                populate_annotations_filtered(
                     &self.ir,
                     &self.sketches,
                     scan,
                     &self.native,
                     records,
                     &self.unknowns,
+                    compact,
                 )
             };
             let (stored, annotations) = crate::scoped::scope(|scope| {
                 let handle = scope.spawn(annotate);
-                let stored = self.native.store_decoded(ctx, &mut f3d_namespace);
+                let stored =
+                    self.native
+                        .store_decoded_with_filter(ctx, &mut f3d_namespace, |arena| {
+                            compact.keep_arena(arena)
+                        });
                 (stored, handle.join().unwrap_or_else(|_| annotate()))
             });
             stored?;
@@ -2806,6 +2845,7 @@ impl<'a> F3dDecodeSession<'a> {
                 tail_nodes: self.tail_nodes,
                 joints: self.joints,
                 records: self.native.into(),
+                native_compact: self.native_compact,
             },
             &mut admitted_entities,
         )
@@ -2823,7 +2863,12 @@ pub(crate) fn start_standalone<'h>(
     scan: &ContainerScan<'_>,
     buffers: &mut container::ProjectionBuffers<'_, 'h>,
 ) -> Result<StandalonePrepared<'h>, CodecError> {
-    let mut decoded = standalone(std::mem::take(&mut buffers.solved), ctx, scan)?;
+    let mut decoded = standalone(
+        std::mem::take(&mut buffers.solved),
+        ctx,
+        scan,
+        NativeCompact::Standalone,
+    )?;
     let body_tails = projection_tails(ctx, scan, &mut decoded);
     decoded.records.compact_histories(
         body_tails.as_deref().unwrap_or(&[]),
@@ -2860,6 +2905,7 @@ pub(crate) fn finish_standalone(
     drop(histories);
     decoded.clear_projection_inputs();
     decoded.retain_image(source_image)?;
+    compact_source_backed_native(&mut decoded.ir, &mut decoded.source_fidelity);
     Ok(decoded.into_decoded())
 }
 
@@ -2867,7 +2913,12 @@ pub(crate) fn decode_scanned_single(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
 ) -> Result<Decoded, CodecError> {
-    let mut decoded = standalone(std::collections::BTreeMap::new(), ctx, scan)?;
+    let mut decoded = standalone(
+        std::collections::BTreeMap::new(),
+        ctx,
+        scan,
+        NativeCompact::Off,
+    )?;
     let body_tails = projection_tails(ctx, scan, &mut decoded);
     decoded.records.compact_histories(
         body_tails.as_deref().unwrap_or(&[]),
@@ -2887,9 +2938,15 @@ fn standalone(
     solved: std::collections::BTreeMap<String, Box<[u8]>>,
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
+    native_compact: NativeCompact,
 ) -> Result<AuthoredDecoded, CodecError> {
-    let mut decoded =
-        decode_scanned_document(ctx, scan, crate::report::ReportScope::Standalone, solved)?;
+    let mut decoded = decode_scanned_document(
+        ctx,
+        scan,
+        crate::report::ReportScope::Standalone,
+        solved,
+        native_compact,
+    )?;
     joint_descent::bind_standalone_joints(
         ctx,
         &mut decoded.ir,
@@ -3042,6 +3099,7 @@ pub(crate) fn decode_archive_member<'a>(
     scan: &'a ContainerScan<'a>,
     dialects: &cadmpeg_core::dialect::DialectLayers,
     design: bool,
+    native_compact: NativeCompact,
 ) -> Result<AuthoredDecoded, CodecError> {
     let mut decoded = decode_scanned_document(
         ctx,
@@ -3051,6 +3109,7 @@ pub(crate) fn decode_archive_member<'a>(
             design,
         },
         std::collections::BTreeMap::new(),
+        native_compact,
     )?;
     let tail_nodes = std::mem::take(&mut decoded.tail_nodes);
     decoded.records.compact_histories(
@@ -3074,6 +3133,7 @@ fn decode_scanned_document<'a>(
     scan: &'a ContainerScan<'a>,
     report_scope: crate::report::ReportScope,
     solved: std::collections::BTreeMap<String, Box<[u8]>>,
+    native_compact: NativeCompact,
 ) -> Result<AuthoredDecoded, CodecError> {
     let mut admitted_entities = 0_u64;
     ctx.charge_entities(
@@ -3147,6 +3207,7 @@ fn decode_scanned_document<'a>(
                 tail_nodes: None,
                 joints: Vec::new(),
                 records: crate::design_v11::records::Records::default(),
+                native_compact,
             },
             &mut admitted_entities,
         );
@@ -3280,6 +3341,7 @@ fn decode_scanned_document<'a>(
                     model_body_count: model_selection.body_count,
                     model_selection_losses: model_selection.losses,
                     given_up: brep_given_up,
+                    native_compact,
                 },
             )?;
             return session.into_result(path, pending);
@@ -3302,6 +3364,7 @@ fn decode_scanned_document<'a>(
                 model_body_count: model_selection.body_count,
                 model_selection_losses: model_selection.losses,
                 given_up: brep_given_up,
+                native_compact,
             },
         )?;
         return session.into_result(path, None);
@@ -3317,6 +3380,7 @@ fn decode_scanned_document<'a>(
             model_body_count: model_selection.body_count,
             model_selection_losses: model_selection.losses,
             given_up: brep_given_up,
+            native_compact,
         },
         &brep_outcome,
     )?;
@@ -4318,6 +4382,7 @@ struct RetainedArtifacts {
     /// The stored records that the design reads.
     records: crate::design_v11::records::Records,
     joints: Vec<ScopeJoint>,
+    native_compact: NativeCompact,
 }
 
 fn decode_result(
@@ -4345,7 +4410,9 @@ fn decode_result(
             report.omit(Product::ModelingHistory);
         }
     }
-    cam::capture(ctx, scan, &mut ir)?;
+    if retained.native_compact == NativeCompact::Off {
+        cam::capture(ctx, scan, &mut ir)?;
+    }
     report.losses.extend(saved_free_edge_bodies_loss(&ir));
     let mut source_fidelity = cadmpeg_ir::SourceFidelity::with_annotations(
         retained.annotations,
@@ -4494,10 +4561,10 @@ fn file_definition(
 }
 
 pub(crate) fn preserve_source_image(bytes: &[u8]) -> UnknownRecord {
-    UnknownRecord::retained(
+    UnknownRecord::retained_arc(
         crate::ids::file_source_image_id(),
         0,
-        bytes.to_vec(),
+        std::sync::Arc::from(bytes),
         Vec::new(),
     )
 }
@@ -4596,6 +4663,26 @@ fn populate_annotations(
     native: &F3dNative,
     brep: Option<&[cadmpeg_asm::brep::annotations::AnnotationRecord]>,
     unknowns: &[UnknownRecord],
+) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
+    populate_annotations_filtered(
+        ir,
+        sketches,
+        scan,
+        native,
+        brep,
+        unknowns,
+        NativeCompact::Off,
+    )
+}
+
+fn populate_annotations_filtered(
+    ir: &CadIr,
+    sketches: &crate::design::sketches::Sketches,
+    scan: &ContainerScan,
+    native: &F3dNative,
+    brep: Option<&[cadmpeg_asm::brep::annotations::AnnotationRecord]>,
+    unknowns: &[UnknownRecord],
+    compact: NativeCompact,
 ) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
     use std::collections::HashMap;
 
@@ -4723,13 +4810,21 @@ fn populate_annotations(
         }};
     }
     {
-        note_family!(native.construction_recipes, "construction_recipe");
-        note_family!(native.persistent_references, "persistent_reference");
-        for entity in &native.lost_edge_references {
-            note!(&entity.id, "EDGE_REFERENCE_LOST");
+        if compact.keep_arena("construction_recipes") {
+            note_family!(native.construction_recipes, "construction_recipe");
         }
-        for entity in &native.design_types {
-            note!(entity.id(), "design_type");
+        if compact.keep_arena("persistent_references") {
+            note_family!(native.persistent_references, "persistent_reference");
+        }
+        if compact.keep_arena("lost_edge_references") {
+            for entity in &native.lost_edge_references {
+                note!(&entity.id, "EDGE_REFERENCE_LOST");
+            }
+        }
+        if compact.keep_arena("design_types") {
+            for entity in &native.design_types {
+                note!(entity.id(), "design_type");
+            }
         }
         for entity in &native.design_parameters {
             note!(&entity.id, "design_parameter");
@@ -4782,20 +4877,28 @@ fn populate_annotations(
                 note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
-        for entity in &native.design_parameter_owners {
-            note!(entity.id(), "design_parameter_owner");
+        if compact.keep_arena("design_parameter_owners") {
+            for entity in &native.design_parameter_owners {
+                note!(entity.id(), "design_parameter_owner");
+            }
         }
         for entity in &native.design_parameter_scopes {
             note!(&entity.id, "design_parameter_scope");
         }
-        for entity in &native.design_edge_operands {
-            note!(&entity.id, "design_edge_operand");
+        if compact.keep_arena("design_edge_operands") {
+            for entity in &native.design_edge_operands {
+                note!(&entity.id, "design_edge_operand");
+            }
         }
-        for entity in &native.design_face_operands {
-            note!(&entity.id, "design_face_operand");
+        if compact.keep_arena("design_face_operands") {
+            for entity in &native.design_face_operands {
+                note!(&entity.id, "design_face_operand");
+            }
         }
-        for entity in &native.design_face_source_groups {
-            note!(&entity.id, "design_face_source_group");
+        if compact.keep_arena("design_face_source_groups") {
+            for entity in &native.design_face_source_groups {
+                note!(&entity.id, "design_face_source_group");
+            }
         }
         for entity in &native.design_sketch_placements {
             note!(&entity.id, "design_sketch_placement");
@@ -4808,17 +4911,25 @@ fn populate_annotations(
                 note_projected!(&spatial, &entity.id, "spatial_sketch");
             }
         }
-        for entity in &native.design_entity_headers {
-            note!(&entity.id, "design_entity_header");
+        if compact.keep_arena("design_entity_headers") {
+            for entity in &native.design_entity_headers {
+                note!(&entity.id, "design_entity_header");
+            }
         }
-        for entity in &native.design_record_headers {
-            note!(&entity.id, "design_record_header");
+        if compact.keep_arena("design_record_headers") {
+            for entity in &native.design_record_headers {
+                note!(&entity.id, "design_record_header");
+            }
         }
-        for entity in &native.design_body_members {
-            note!(entity.id(), "BodiesRoot");
+        if compact.keep_arena("design_body_members") {
+            for entity in &native.design_body_members {
+                note!(entity.id(), "BodiesRoot");
+            }
         }
-        for entity in &native.design_material_assignments {
-            note!(&entity.id, "material_assignment");
+        if compact.keep_arena("design_material_assignments") {
+            for entity in &native.design_material_assignments {
+                note!(&entity.id, "material_assignment");
+            }
         }
         for entity in &native.sketch_relations {
             note!(&entity.id, "sketch_relation");
@@ -4849,34 +4960,56 @@ fn populate_annotations(
                 note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
-        for entity in &native.sketch_surfaces {
-            note!(&entity.id, "sketch_surface");
+        if compact.keep_arena("sketch_surfaces") {
+            for entity in &native.sketch_surfaces {
+                note!(&entity.id, "sketch_surface");
+            }
         }
-        for entity in &native.sketch_geometry_groups {
-            note!(&entity.id, "sketch_geometry_group");
+        if compact.keep_arena("sketch_geometry_groups") {
+            for entity in &native.sketch_geometry_groups {
+                note!(&entity.id, "sketch_geometry_group");
+            }
         }
-        for entity in &native.sketch_derivations {
-            note!(&entity.id, "sketch_derivation");
+        if compact.keep_arena("sketch_derivations") {
+            for entity in &native.sketch_derivations {
+                note!(&entity.id, "sketch_derivation");
+            }
         }
-        note_family!(native.sketch_curve_links, "sketch_curve_link");
-        for entity in &native.persistent_design_links {
-            note!(&entity.id, "persistent_design_link");
+        if compact.keep_arena("sketch_curve_links") {
+            note_family!(native.sketch_curve_links, "sketch_curve_link");
         }
-        note_family!(native.persistent_subentity_tags, "persistent_subentity_tag");
-        for entity in &native.act_entities {
-            note!(entity.id(), "ACTEntity");
+        if compact.keep_arena("persistent_design_links") {
+            for entity in &native.persistent_design_links {
+                note!(&entity.id, "persistent_design_link");
+            }
         }
-        for entity in &native.act_guids {
-            note!(entity.id(), "ACTGuid");
+        if compact.keep_arena("persistent_subentity_tags") {
+            note_family!(native.persistent_subentity_tags, "persistent_subentity_tag");
         }
-        for entity in &native.act_registry_channels {
-            note!(entity.id(), "ACTRegistryChannel");
+        if compact.keep_arena("act_entities") {
+            for entity in &native.act_entities {
+                note!(entity.id(), "ACTEntity");
+            }
         }
-        for entity in &native.act_component_links {
-            note!(entity.id(), "ACTComponentLink");
+        if compact.keep_arena("act_guids") {
+            for entity in &native.act_guids {
+                note!(entity.id(), "ACTGuid");
+            }
         }
-        for entity in &native.act_table_references {
-            note!(entity.id(), "ACTTableReference");
+        if compact.keep_arena("act_registry_channels") {
+            for entity in &native.act_registry_channels {
+                note!(entity.id(), "ACTRegistryChannel");
+            }
+        }
+        if compact.keep_arena("act_component_links") {
+            for entity in &native.act_component_links {
+                note!(entity.id(), "ACTComponentLink");
+            }
+        }
+        if compact.keep_arena("act_table_references") {
+            for entity in &native.act_table_references {
+                note!(entity.id(), "ACTTableReference");
+            }
         }
         for history in &native.asm_histories {
             note!(&history.id, "history_stream");
@@ -4933,6 +5066,260 @@ fn appearance_annotations(
 }
 
 const DELTA_STATES: &str = "asm_delta_states";
+
+/// Collect every `native_ref` target across the neutral layers of `ir`.
+fn collect_native_refs<'a>(
+    model: &'a cadmpeg_ir::document::Model,
+    design: &'a cadmpeg_ir::document::Design,
+    process: &'a cadmpeg_ir::document::Process,
+) -> crate::history_records::fast_map::FastSet<&'a str> {
+    use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+    use cadmpeg_ir::ids::Identity;
+    use cadmpeg_ir::process::setup::{ProgramStep, Step};
+
+    let mut linked = crate::history_records::fast_map::FastSet::default();
+    let mut push = |target: Option<&'a Identity>| {
+        if let Some(id) = target {
+            linked.insert(id.as_str());
+        }
+    };
+    for row in &model.pmi {
+        push(row.native_ref.as_ref());
+    }
+    for row in &model.presentation_layers {
+        push(row.native_ref.as_ref());
+    }
+    for row in &model.product_definitions {
+        push(row.native_ref.as_ref());
+    }
+    for row in &model.occurrences {
+        push(row.native_ref.as_ref());
+    }
+    for row in &model.declared_measures {
+        push(row.native_ref.as_ref());
+    }
+    for row in &model.assets {
+        push(row.native_ref.as_ref());
+    }
+    for row in &model.appearance_bindings {
+        push(row.native_ref.as_ref());
+    }
+    for row in &model.drawings {
+        push(row.native_ref.as_ref());
+    }
+    for scope in &design.scopes {
+        for current in &scope.current {
+            push(current.native_ref.as_ref());
+        }
+    }
+    for feature in &design.features {
+        push(feature.native_ref.as_ref());
+        let link = match &feature.definition.operation {
+            FeatureOperation::Stored {
+                origin: StoredOrigin::Linked(link),
+                ..
+            } => Some(&**link),
+            FeatureOperation::Datum(datum) => datum.link.as_ref(),
+            _ => None,
+        };
+        if let Some(link) = link {
+            push(link.native_ref.as_ref());
+        }
+    }
+    for row in &design.sketches {
+        push(row.native_ref.as_ref());
+    }
+    for row in &design.sketch_entities {
+        push(row.native_ref.as_ref());
+    }
+    for row in &design.sketch_constraints {
+        push(row.native_ref.as_ref());
+    }
+    for row in &design.spatial_sketches {
+        push(row.native_ref.as_ref());
+    }
+    for row in &design.spatial_sketch_entities {
+        push(row.native_ref.as_ref());
+    }
+    for row in &design.spatial_sketch_constraints {
+        push(row.native_ref.as_ref());
+    }
+    for row in &design.parameters {
+        push(row.native_ref.as_ref());
+    }
+    for row in &design.spreadsheets {
+        push(row.native_ref.as_ref());
+    }
+    for row in &design.sheet_metal_rules {
+        push(row.native_ref.as_ref());
+    }
+    for configuration in &design.configurations {
+        push(configuration.native_ref.as_ref());
+    }
+    for row in &design.arrangements {
+        push(row.native_ref.as_ref());
+    }
+    for row in &design.evaluations {
+        push(row.native_ref.as_ref());
+    }
+    for setup in &process.setups {
+        push(setup.native_ref.as_ref());
+        let mut pending: Vec<&Step> = setup.steps.iter().collect();
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Function(function) => push(function.native_ref.as_ref()),
+                Step::Folder { steps, .. } => pending.extend(steps),
+                Step::Operation(_) => {}
+            }
+        }
+    }
+    for row in &process.operations {
+        push(row.native_ref.as_ref());
+    }
+    for row in &process.tools {
+        push(row.native_ref.as_ref());
+    }
+    for row in &process.presets {
+        push(row.native_ref.as_ref());
+    }
+    for program in &process.programs {
+        push(program.native_ref.as_ref());
+        let mut pending: Vec<&ProgramStep> = program.steps.iter().collect();
+        while let Some(step) = pending.pop() {
+            match step {
+                ProgramStep::Function(function) => push(function.native_ref.as_ref()),
+                ProgramStep::Group { steps, .. } => pending.extend(steps),
+                ProgramStep::Setup(_) | ProgramStep::Operation(_) => {}
+            }
+        }
+    }
+    linked
+}
+
+/// Remove unlinked source-backed native records (and their provenance entries)
+/// for every document scope whose `source_image` is retained in
+/// `source_fidelity`.
+pub(crate) fn compact_source_backed_native(
+    ir: &mut CadIr,
+    source_fidelity: &mut cadmpeg_ir::SourceFidelity,
+) {
+    let root_retained = source_fidelity
+        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .is_some();
+    let member_prefixes: crate::history_records::fast_map::FastSet<String> = source_fidelity
+        .retained_records()
+        .keys()
+        .filter_map(|id| {
+            let rest = id.as_str().strip_prefix("f3d:")?;
+            let key = rest.strip_suffix("@file:source-image#0")?;
+            Some(key.to_owned())
+        })
+        .collect();
+    if !root_retained && member_prefixes.is_empty() {
+        return;
+    }
+    let is_retained = |record_id: &str| -> bool {
+        let Some(rest) = record_id.strip_prefix("f3d:") else {
+            return false;
+        };
+        if let Some((key, _)) = rest.split_once('@') {
+            member_prefixes.contains(key)
+        } else {
+            root_retained
+        }
+    };
+    let linked = collect_native_refs(&ir.model, &ir.design, &ir.process);
+    let mut dropped_ids: Vec<String> = Vec::new();
+    if let Some(namespace) = ir.native.0.get_mut("f3d") {
+        namespace.arenas_mut().retain(|name, records| {
+            if !F3dNative::is_source_backed_arena(name.as_str()) {
+                return true;
+            }
+            records.retain(|record| {
+                let id = record.id();
+                if is_retained(id) && !linked.contains(id) {
+                    dropped_ids.push(id.to_owned());
+                    false
+                } else {
+                    true
+                }
+            });
+            !records.is_empty()
+        });
+    }
+    if !dropped_ids.is_empty() {
+        for id in &dropped_ids {
+            source_fidelity.annotations.provenance.remove(id.as_str());
+        }
+    }
+    if ir
+        .native
+        .0
+        .get("f3d")
+        .is_some_and(|namespace| namespace.arenas().is_empty())
+    {
+        ir.native.0.remove("f3d");
+    }
+}
+
+/// Compact the root scope of `ir`'s `f3d` native namespace to match the
+/// `native_ref` set and explicitly supplied arenas of `reference`. Used by the
+/// patch completeness check when comparing a reconstructed baseline against a
+/// source-image-compacted target.
+pub(crate) fn compact_root_source_backed(ir: &mut CadIr, reference: &CadIr) {
+    let linked = collect_native_refs(&reference.model, &reference.design, &reference.process);
+    let supplied_arenas: crate::history_records::fast_map::FastSet<&str> = reference
+        .native
+        .namespace("f3d")
+        .map(|namespace| {
+            namespace
+                .arenas()
+                .keys()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(namespace) = ir.native.0.get_mut("f3d") {
+        namespace.arenas_mut().retain(|name, records| {
+            if !F3dNative::is_source_backed_arena(name.as_str()) {
+                return true;
+            }
+            if matches!(
+                name.as_str(),
+                "asm_bulletin_boards" | "asm_entity_changes" | "asm_history_records"
+            ) && supplied_arenas.contains(name.as_str())
+            {
+                return !records.is_empty();
+            }
+            if supplied_arenas.contains(name.as_str()) {
+                records.retain(|record| {
+                    let id = record.id();
+                    let is_root = id
+                        .strip_prefix("f3d:")
+                        .is_some_and(|rest| !rest.contains('@'));
+                    !is_root || linked.contains(id)
+                });
+            } else {
+                records.retain(|record| {
+                    let id = record.id();
+                    let is_root = id
+                        .strip_prefix("f3d:")
+                        .is_some_and(|rest| !rest.contains('@'));
+                    !is_root
+                });
+            }
+            !records.is_empty()
+        });
+    }
+    if ir
+        .native
+        .0
+        .get("f3d")
+        .is_some_and(|namespace| namespace.arenas().is_empty())
+    {
+        ir.native.0.remove("f3d");
+    }
+}
 
 pub(crate) fn release_projection_inputs(ctx: &DecodeContext<'_>, ir: &mut CadIr) {
     if ctx.wants_native("f3d") {
