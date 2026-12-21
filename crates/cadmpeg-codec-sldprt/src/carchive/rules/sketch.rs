@@ -343,6 +343,21 @@ impl SketchState {
     const REF_PLANE: u8 = 1 << 1;
     const END_DIRECTION: u8 = 1 << 2;
     const CYLINDER_3D: u8 = 1 << 3;
+    const UPTOFACE_TARGET: u8 = 1 << 4;
+
+    /// Whether an up-to-face block's target is being read.
+    pub(crate) fn uptoface_target(self) -> bool {
+        self.1 & Self::UPTOFACE_TARGET != 0
+    }
+
+    /// Sets the flag for an up-to-face block's target.
+    pub(crate) fn set_uptoface_target(&mut self, value: bool) {
+        if value {
+            self.1 |= Self::UPTOFACE_TARGET;
+        } else {
+            self.1 &= !Self::UPTOFACE_TARGET;
+        }
+    }
 
     /// The flag for a cut list's body list, whose entries each end with a
     /// body trailer.
@@ -4850,6 +4865,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if matches!(eclass, Some("moCompRefAxis_c" | "moCompRefPoint_c"))
         && !reader.st.mate
         && objat(reader, reader.p)
+        && !isclass(reader, reader.p, NEXT_REFERENCES)?
     {
         let bk = reader.ptr(None)?;
         let nm = entname(reader)?;
@@ -6298,12 +6314,9 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         && isver(r, r.p + 46)
         && r.zeros(r.p + 50, 12)
         && r.ffs(r.p + PLANE_BOX_THREE_LEAD, 4)
-        && r.open
-            .iter()
-            .any(|(class, _)| &**class == "moFromEndSpec_c")
         && box_plane_at(r, r.p + PLANE_BOX_THREE_LEAD + 4)?
     {
-        // A from-end target's plane: i32 `-1` after the twelve zero bytes.
+        // An end target's plane: i32 `-1` after the twelve zero bytes.
         Some(PLANE_BOX_THREE_LEAD + 4)
     } else if r.eq(r.p, &[0, 0, 1, 0]) || (r.zeros(r.p, 4) && r.eq(r.p + 4, &[0, 0, 1, 0])) {
         context_plane_box_lead(r)
@@ -6385,6 +6398,13 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         } else if let Some(end) = plane_value_pair_tail(r, r.p) {
             // Zero bytes, two f64 and zero bytes up to the next object.
             r.p = end;
+        } else if z >= 4
+            && r.st.sk.uptoface_target()
+            && super::endspec::uptoface_tail_at(r, r.p + z)
+            && objat(r, r.p + z + super::endspec::UPTOFACE_TAIL)
+        {
+            // An up-to-face target's plane: the block's u32 `0` and its tail follow.
+            r.skip(z - 4);
         } else if let Some(end) = plane_flag_value_tail(r, r.p + z) {
             // Byte `1`, two zero bytes, an f64 and zero bytes up to the next
             // object.
@@ -6738,13 +6758,25 @@ fn plane_flag_value_tail(r: &Reader<'_>, at: usize) -> Option<usize> {
                 let word = from + z;
                 (r.zeros(from, z) && r.eq(word, &[1, 0, 0, 0]))
                     .then(|| {
-                        (0..=PLANE_FLAG_TAIL_REACH)
-                            .find(|&t| r.zeros(word + 4, t) && objat(r, word + 4 + t))
+                        (0..=PLANE_FLAG_TAIL_REACH).find(|&t| {
+                            r.zeros(word + 4, t)
+                                && objat(r, word + 4 + t)
+                                && !false_context_tag_at(r, word + 4 + t)
+                        })
                     })
                     .flatten()
                     .map(|t| word + 4 + t)
             })
         })
+}
+
+/// Whether the tag at `at` reads as a `moContextChainComponent_c` only because its first byte is a
+/// zero byte before the tag of an object at `at + 1`.
+fn false_context_tag_at(r: &Reader<'_>, at: usize) -> bool {
+    r.zeros(at, 1)
+        && r.tagged_class_at(at)
+            .is_some_and(|c| &**c == "moContextChainComponent_c")
+        && objat(r, at + 1)
 }
 
 /// The most zero bytes before the u32 `1` that can end an in-context plane before the next object.
@@ -9069,6 +9101,31 @@ fn ref_curve_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     })
 }
 
+/// The zero bytes between an in-context axis's context component and its i32 `-1`.
+const IN_CONTEXT_AXIS_LEAD: usize = 12;
+/// The zero bytes between that `-1` and the line.
+const IN_CONTEXT_AXIS_GAP: usize = 8;
+/// The f64 of an in-context axis's line.
+const IN_CONTEXT_AXIS_VALUES: usize = 7;
+
+/// Whether u16 `0`, u16 `0` or `1` and a context component stand at `at`.
+fn axis_context_at(r: &Reader<'_>, at: usize) -> bool {
+    r.zeros(at, 2)
+        && r.pu16(at + 2).is_ok_and(|w| w <= 1)
+        && r.tagged_class_at(at + 4)
+            .is_some_and(|c| &**c == "moContextChainComponent_c")
+}
+
+/// The reference classes that can follow a reference to an axis or point in place of its
+/// backed-up object.
+const NEXT_REFERENCES: &[&str] = &[
+    "moLineRef_w",
+    "moPlaneRef_w",
+    "moPointRef_w",
+    "moSingleFaceRef_w",
+    "moCylinderRef_w",
+];
+
 /// `moCompRefAxis_c`, `moCompRefPoint_c`, `moCompRefCurve_c` (`comprefaxis`).
 pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
     let reach = if r.last_class().is_some_and(|c| &*c == "moCompRefCurve_c") {
@@ -9098,6 +9155,38 @@ pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
             ("component", V::from(component)),
             ("fid", V::from(fid)),
         ]));
+    }
+    if !r.st.mate && axis_context_at(r, r.p) {
+        // The in-context form: u16 `0`, u16 `0` or `1` and a context component (with the
+        // version), twelve zero bytes and i32 `-1`; then u16 `0` before the backed-up object of a
+        // sketch's reference, or eight zero bytes, the line (seven f64) and a zero byte.
+        let snapshot = r.snapshot();
+        r.skip(4);
+        let context = r.ptr(None)?;
+        let after = r.p + IN_CONTEXT_AXIS_LEAD + 4;
+        if r.zeros(r.p, IN_CONTEXT_AXIS_LEAD) && r.ffs(r.p + IN_CONTEXT_AXIS_LEAD, 4) {
+            if r.zeros(after, 2) && objat(r, after + 2) {
+                r.p = after + 2;
+                return Ok(V::map([
+                    ("component", V::from(component)),
+                    ("fid", V::from(fid)),
+                    ("context", V::from(context)),
+                ]));
+            }
+            let end = after + IN_CONTEXT_AXIS_GAP + 8 * IN_CONTEXT_AXIS_VALUES;
+            if r.zeros(after, IN_CONTEXT_AXIS_GAP) && r.zeros(end, 1) {
+                r.p = after + IN_CONTEXT_AXIS_GAP;
+                let line = f64s(r, IN_CONTEXT_AXIS_VALUES)?;
+                r.skip(1);
+                return Ok(V::map([
+                    ("component", V::from(component)),
+                    ("fid", V::from(fid)),
+                    ("context", V::from(context)),
+                    ("line", line),
+                ]));
+            }
+        }
+        r.restore(snapshot);
     }
     let valued = (r.p + 12..r.p + 40)
         .find(|&q| r.zeros(q - 12, 12) && r.zeros(q + 12, 4) && isver(r, q + 16));
