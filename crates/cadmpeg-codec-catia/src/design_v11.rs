@@ -151,8 +151,8 @@ pub(crate) fn mark_inferred_booleans(
 /// reads, then list as unproduced each body of a definition the scope spans
 /// that no current state holds (§5.5). Returns the loss that names the
 /// unread results where it lists any.
-pub(crate) fn state_unproduced(ir: &mut CadIr) -> Option<LossNote> {
-    current::assign(ir);
+pub(crate) fn state_unproduced(ir: &mut CadIr, owners: &[Option<u32>]) -> Option<LossNote> {
+    current::assign(ir, owners);
     let scope = ir.design.scopes.first()?;
     let spanned = ir.spanned_definitions(&scope.definition);
     let current = scope

@@ -161,8 +161,8 @@ A parallel representation of faces/edges/vertices indexed by the same topologica
 
 When `MainDataStream` begins with `A3 FF`, it stores a recursive `BagRep` (`0x62`) and `3DRep` (`0x95`) scene tree starting at byte offset 6. Each `BagRep` header begins with `04 FD FF` within eight bytes of node start and occupies 42 bytes:
 
-- `marker` at `+0`: `04 FD FF` (3 bytes)
-- `has_sphere` (`u32be`) at `+3`: `0` or `1`
+- `marker` at `+0`: `04 FD FF` (3 bytes). The marker can also be `04 FF FF`. The remaining fields keep the same offsets.
+- `has_sphere` (`u32be`) at `+3`: `0` or `1`. A header whose marker is `04 FF FF` keeps the same field offsets.
 - `reserved_a` (`bytes[21]`) at `+7`
 - `entity_id` (`u32le`) at `+28`: `CATPrtCont` entity identity
 - `kind` (`bytes[2]`) at `+32`: `FF 03` or `FF FF`
@@ -174,6 +174,7 @@ Before each child entry, an optional `0x01` byte precedes lead `0x00` or `0x01`.
 
 - `0x62`: nested `BagRep` node starting at the byte after the opcode.
 - `0x95`: `3DRep` span. When byte `+2` is `0xFF`, `length` is `u32le` at `+3`, `rstart` is `+7`, and `rend` is `+3 + length` (extended by four bytes when byte `rend - 1` equals `0xFF`). Otherwise `length` is byte `+2`, `rstart` is `+3`, and `rend` is `rstart + length`.
+- `0x73`: span with the same length form as `0x95`.
 - `0x64` or `0x78`: auxiliary span with `0xFF` at `+2` and `raw_len:u32le` at `+3`, `abs_len = (0x1_0000_0000 - raw_len) as u32` when `raw_len >= 0x8000_0000`, `rstart = +7`, and `rend = +1 + abs_len`.
 
 Within a `3DRep` or auxiliary span, an allocation-end header begins with `04 FD FF` within ten bytes of `rstart` and occupies 32 bytes:
@@ -2118,9 +2119,11 @@ The root's other fields, such as `PartAlgoConfigs`, have the same segment form. 
 
 A Boolean feature's `_FtrList` starts with the result record. The list can end after the result or carry a second member. When that member is a body, it is the Boolean's tool. `ToolList` lists the tool body independently of the result list. In the two-member form it can repeat the second member. The tool body stands outside the set member lists. A `Remove` can also store a record of class `Boolean` as the second member. A Boolean feature listed by a body targets that body.
 
-A body can store `ResultOUT`. A `field-of` value selects the `ResultOUT` field of the member that produced the body's current solid. A token value selects a `Solid` record. Where the body stores no `ResultOUT`, the current solid is the result of the last member at the rollback that produces a solid: a solid feature, a pattern, a loft, a sheet-metal feature, or a `Solid` record. A member that neither adds material nor changes the body's material is not that result.
+A body can store `ResultOUT`. A `field-of` value selects the `ResultOUT` field of the member that produced the body's current solid. A token value selects a `Solid` record. Where the body stores no `ResultOUT`, the current solid is the result of the last member at the rollback that produces a solid: a solid feature, a pattern, a loft, a sheet-metal feature, a `Solid` record, or a `Manifold Solid` record. A member that neither adds material nor changes the body's material is not that result.
 
-The transferred solid of a part with one solid is the current solid of the main body. A transferred solid whose name equals the name of one listed `Solid` member is the current solid of the body that lists that member. The decoder states one current state per joined body, at the body's rollback, holding that solid (CADIR v11 §5.5). A transferred body that this rule does not join stays unproduced.
+Each FBB population of `MainDataStream` lies in one representation span. The `BagRep` ancestor chain of that span names the design entity of the body that owns the population (§3.6). The transferred body of that population is the current result of that body. Where the ancestor chain names no body container, the first feature ancestor under the part owns the population, and the current state of that feature holds the transferred body.
+
+The transferred solid of a part with one solid is the current solid of the main body when the scene tree does not name another body. Where the main body holds no solid and one other body has a producing result, that unique solid is the current solid of that body. A transferred solid whose name equals the name of one listed `Solid` or `Manifold Solid` member is the current solid of the body that lists that member. The decoder states one current state per joined body. An ordered body takes the state at its rollback. An unordered set takes the state at `After` of the producing member. A feature that owns a population takes the state at `After` of that feature (CADIR v11 §5.5). A transferred body that this rule does not join stays unproduced. The decoder clears `history.features-unread` only when every spanned body is held.
 
 The compact class of a member names its feature kind. Each class below has the operation family of CADIR v11 §6:
 

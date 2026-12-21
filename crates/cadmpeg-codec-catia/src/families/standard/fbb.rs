@@ -961,6 +961,13 @@ pub(crate) struct FbbPopulationLayout {
     pub(crate) edge_table_form: EdgeTableForm,
 }
 
+impl FbbPopulationLayout {
+    /// Byte offset of the first face row of this population.
+    pub(crate) fn face_start(&self) -> usize {
+        self.face_run.face_start()
+    }
+}
+
 fn vertex_table_end(bytes: &[u8], position: usize) -> Option<usize> {
     if bytes.get(position..position + 2) != Some(&[0x01, 0x06]) {
         return None;
