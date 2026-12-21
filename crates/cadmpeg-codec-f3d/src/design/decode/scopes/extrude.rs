@@ -390,8 +390,11 @@ pub(super) fn extrude_prologue_loss(
             reference_members,
             PrologueForm {
                 legacy_class_415_symmetric_distance: false,
-                typed,
-                any_direction: !typed,
+                spelling: if typed {
+                    PrologueSpelling::Typed
+                } else {
+                    PrologueSpelling::PlainAnyDirection
+                },
                 opaque_distance_word: true,
             },
             &mut failure,
@@ -1214,8 +1217,7 @@ fn exact_current_extrude_prologue(
         reference_members,
         PrologueForm {
             legacy_class_415_symmetric_distance,
-            typed: false,
-            any_direction: false,
+            spelling: PrologueSpelling::Plain,
             opaque_distance_word: false,
         },
         &mut "prologue layout",
@@ -1237,8 +1239,7 @@ fn exact_slotted_extrude_prologue(
         reference_members,
         PrologueForm {
             legacy_class_415_symmetric_distance: false,
-            typed: false,
-            any_direction: true,
+            spelling: PrologueSpelling::PlainAnyDirection,
             opaque_distance_word: false,
         },
         &mut "prologue layout",
@@ -1260,8 +1261,7 @@ fn exact_opaque_distance_extrude_prologue(
         reference_members,
         PrologueForm {
             legacy_class_415_symmetric_distance: false,
-            typed: false,
-            any_direction: false,
+            spelling: PrologueSpelling::Plain,
             opaque_distance_word: true,
         },
         &mut "prologue layout",
@@ -1283,20 +1283,30 @@ pub(super) fn exact_typed_extrude_prologue(
         reference_members,
         PrologueForm {
             legacy_class_415_symmetric_distance: false,
-            typed: true,
-            any_direction: false,
+            spelling: PrologueSpelling::Typed,
             opaque_distance_word: true,
         },
         &mut "prologue layout",
     )
 }
 
+/// How the prologue spells its references, and the travel directions that the
+/// compact and shifted operation offsets take.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrologueSpelling {
+    /// Eleven-byte references, with one direction at those offsets.
+    Plain,
+    /// Eleven-byte references, with any direction at those offsets.
+    PlainAnyDirection,
+    /// 51-byte typed references.
+    Typed,
+}
+
 /// The prologue spelling and admission scope that one parse attempt accepts.
 #[derive(Clone, Copy)]
 struct PrologueForm {
     legacy_class_415_symmetric_distance: bool,
-    typed: bool,
-    any_direction: bool,
+    spelling: PrologueSpelling,
     /// Whether a solid one-sided distance can hold any target-option word.
     opaque_distance_word: bool,
 }
@@ -1316,10 +1326,11 @@ fn exact_current_extrude_prologue_with(
 
     let PrologueForm {
         legacy_class_415_symmetric_distance,
-        typed,
-        any_direction,
+        spelling,
         opaque_distance_word: admits_opaque_word,
     } = form;
+    let typed = spelling == PrologueSpelling::Typed;
+    let any_direction = spelling == PrologueSpelling::PlainAnyDirection;
 
     if legacy_class_415_symmetric_distance
         && (View::u32_le_at(bytes, start.checked_add(class_415::PREFIX_CONSTANT)?)? != 1
