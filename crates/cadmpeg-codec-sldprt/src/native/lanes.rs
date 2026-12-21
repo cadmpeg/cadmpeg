@@ -10,7 +10,7 @@ pub(super) fn admit(
     native: &SldprtNative,
     ctx: &DecodeContext<'_>,
     linear: PositiveLength,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
+) -> Result<Vec<(usize, FeatureInputLane)>, cadmpeg_ir::NativeConvertError> {
     for lane in &native.feature_input_lanes {
         if !crate::resolved_features::names::class_declarations_match(
             &lane.native_payload,
@@ -85,6 +85,13 @@ pub(super) fn admit(
         }
     }
     let expected = expected_lanes(ctx, native, linear)?;
+    let lane_index_by_id = native
+        .feature_input_lanes
+        .iter()
+        .enumerate()
+        .map(|(index, lane)| (lane.id.as_str(), index))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut indexed = Vec::new();
     for (lane, expected_lane) in expected {
         if !crate::resolved_features::scalars::scalar_indices_match(
             &lane.scalars,
@@ -131,8 +138,15 @@ pub(super) fn admit(
                 "SolidWorks feature-input reference index does not match its native payload".into(),
             ));
         }
+        let Some(&lane_index) = lane_index_by_id.get(lane.id.as_str()) else {
+            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                "SolidWorks feature-input lane {} is missing from its namespace",
+                lane.id
+            )));
+        };
+        indexed.push((lane_index, expected_lane));
     }
-    Ok(())
+    Ok(indexed)
 }
 
 /// Each lane of `native` with the lane its payload derives under the linear

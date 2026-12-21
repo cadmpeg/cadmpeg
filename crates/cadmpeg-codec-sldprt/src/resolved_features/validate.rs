@@ -18,12 +18,12 @@ pub(crate) fn validate_native(
         return Ok(Vec::new());
     };
     let mut findings = Vec::new();
-    let native = match crate::native::SldprtNative::load_with_context(
+    let (native, expected_lanes) = match crate::native::SldprtNative::load_with_expected_lanes(
         ctx,
         namespace,
         ir.tolerances.linear,
     ) {
-        Ok(native) => native,
+        Ok(loaded) => loaded,
         Err(error) => {
             findings.extend(invalid_namespace(&error));
             // A session refusal inside the namespace load fails validation;
@@ -193,9 +193,8 @@ pub(crate) fn validate_native(
             });
         }
     }
-    for (lane, expected_lane) in
-        crate::native::lanes::expected_lanes(ctx, &native, ir.tolerances.linear)?
-    {
+    for (lane_index, expected_lane) in expected_lanes {
+        let lane = &native.feature_input_lanes[lane_index];
         for (entity, expected_entity) in lane
             .sketch_entities
             .iter()

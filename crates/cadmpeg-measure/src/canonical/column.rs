@@ -264,7 +264,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
         let Some(isoline) = &self.isoline else {
             return Ok(None);
         };
-        if isoline.twice_across.is_some() || isoline.degree > 3 {
+        if isoline.twice_across.is_some() || isoline.degree > MAX_SPAN_POWER_DEGREE {
             return Ok(None);
         }
         let [v0, v1] = isoline.domain;
@@ -306,7 +306,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
             return Ok(false);
         };
         if isoline.twice_across.is_some()
-            || isoline.degree > 3
+            || isoline.degree > MAX_SPAN_POWER_DEGREE
             || xs.is_empty()
             || out.len() < xs.len()
         {
@@ -379,7 +379,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
         let Some(isoline) = &self.isoline else {
             return Ok(None);
         };
-        if isoline.twice_across.is_some() || isoline.degree > 3 || K == 0 {
+        if isoline.twice_across.is_some() || isoline.degree > MAX_SPAN_POWER_DEGREE || K == 0 {
             return Ok(None);
         }
         let [v0, v1] = isoline.domain;
@@ -949,12 +949,12 @@ impl<'a> Isoline<'a> {
         if base + self.degree >= self.controls.len() {
             return Ok(None);
         }
-        if self.twice_across.is_none() && self.degree <= 3 {
+        if self.twice_across.is_none() && self.degree <= MAX_SPAN_POWER_DEGREE {
             if let Some(partials) = self.span_partials::<POINT>(eval, span, s)? {
                 return Ok(Some(partials));
             }
-            let mut values = [0.0; 4];
-            let mut slopes = [0.0; 4];
+            let mut values = [0.0; MAX_SPAN_POWER_DEGREE + 1];
+            let mut slopes = [0.0; MAX_SPAN_POWER_DEGREE + 1];
             if !basis(self.knots, self.degree, span, s, &mut values, &mut slopes) {
                 return Ok(None);
             }
@@ -1171,15 +1171,125 @@ impl<'a> Isoline<'a> {
     }
 }
 
-/// An isoline of degree at most three over one knot span, in power form in
-/// the span fraction `(s - low) / (high - low)` and placed.
+/// The highest degree supported by [`SpanPower`], [`CurveSpanPower`], and
+/// [`SpanBasis`].
+// resource-cap: MAX_SPAN_POWER_DEGREE = N
+pub(crate) const MAX_SPAN_POWER_DEGREE: usize = 5;
+
+/// Evaluate a degree-`d` polynomial with lowest-power-first coefficients using
+/// pure IEEE-754 binary64 Horner evaluation (no FMA).
+#[inline]
+fn horner_eval_lanes<const N: usize>(
+    coeffs: &[[f64; 4]; N],
+    degree: usize,
+    lane: usize,
+    tau: f64,
+) -> f64 {
+    match degree {
+        0 => coeffs[0][lane],
+        1 => coeffs[1][lane] * tau + coeffs[0][lane],
+        2 => (coeffs[2][lane] * tau + coeffs[1][lane]) * tau + coeffs[0][lane],
+        3 => {
+            ((coeffs[3][lane] * tau + coeffs[2][lane]) * tau + coeffs[1][lane]) * tau
+                + coeffs[0][lane]
+        }
+        4 => {
+            (((coeffs[4][lane] * tau + coeffs[3][lane]) * tau + coeffs[2][lane]) * tau
+                + coeffs[1][lane])
+                * tau
+                + coeffs[0][lane]
+        }
+        _ => {
+            ((((coeffs[5][lane] * tau + coeffs[4][lane]) * tau + coeffs[3][lane]) * tau
+                + coeffs[2][lane])
+                * tau
+                + coeffs[1][lane])
+                * tau
+                + coeffs[0][lane]
+        }
+    }
+}
+
+/// Evaluate a degree-`d` polynomial across `K` nodes using pure IEEE-754
+/// binary64 `SoA` Horner loops (no FMA).
+#[inline]
+fn horner_lane_batch<const N: usize, const K: usize>(
+    coeffs: &[[f64; 4]; N],
+    degree: usize,
+    lane: usize,
+    tau: &[f64; K],
+) -> [f64; K] {
+    let mut out = [0.0; K];
+    match degree {
+        0 => {
+            let c0 = coeffs[0][lane];
+            out.fill(c0);
+        }
+        1 => {
+            let c0 = coeffs[0][lane];
+            let c1 = coeffs[1][lane];
+            for i in 0..K {
+                out[i] = c1 * tau[i] + c0;
+            }
+        }
+        2 => {
+            let c0 = coeffs[0][lane];
+            let c1 = coeffs[1][lane];
+            let c2 = coeffs[2][lane];
+            for i in 0..K {
+                let t = tau[i];
+                out[i] = (c2 * t + c1) * t + c0;
+            }
+        }
+        3 => {
+            let c0 = coeffs[0][lane];
+            let c1 = coeffs[1][lane];
+            let c2 = coeffs[2][lane];
+            let c3 = coeffs[3][lane];
+            for i in 0..K {
+                let t = tau[i];
+                out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+            }
+        }
+        4 => {
+            let c0 = coeffs[0][lane];
+            let c1 = coeffs[1][lane];
+            let c2 = coeffs[2][lane];
+            let c3 = coeffs[3][lane];
+            let c4 = coeffs[4][lane];
+            for i in 0..K {
+                let t = tau[i];
+                out[i] = (((c4 * t + c3) * t + c2) * t + c1) * t + c0;
+            }
+        }
+        _ => {
+            let c0 = coeffs[0][lane];
+            let c1 = coeffs[1][lane];
+            let c2 = coeffs[2][lane];
+            let c3 = coeffs[3][lane];
+            let c4 = coeffs[4][lane];
+            let c5 = coeffs[5][lane];
+            for i in 0..K {
+                let t = tau[i];
+                out[i] = ((((c5 * t + c4) * t + c3) * t + c2) * t + c1) * t + c0;
+            }
+        }
+    }
+    out
+}
+
+/// An isoline of degree at most [`MAX_SPAN_POWER_DEGREE`] over one knot span,
+/// in power form in the span fraction `(s - low) / (high - low)` and placed.
 ///
 /// The lanes are taken less a reference point, the dehomogenized control
 /// that starts the span, so the coefficients scale with the span and not
-/// with its distance from the origin.
+/// with its distance from the origin. Degree `4..=5` evaluations additionally
+/// check conservative `5e-13` reference-scale L1 cancellation bounds and fall
+/// back to the exact evaluator if any guard fails.
 #[derive(Clone, Copy)]
 struct SpanPower {
     span: usize,
+    degree: usize,
     /// Whether the span's knots and coefficients admit the power form.
     usable: bool,
     low: f64,
@@ -1189,12 +1299,17 @@ struct SpanPower {
     reference: [f64; 3],
     /// The coefficients of the controls less the reference, lowest power
     /// first, by lane.
-    point: [[f64; 4]; 4],
+    point: [[f64; 4]; MAX_SPAN_POWER_DEGREE + 1],
     /// The coefficients of the derivative of [`Self::point`] in `s`.
-    along: [[f64; 4]; 3],
+    along: [[f64; 4]; MAX_SPAN_POWER_DEGREE],
     /// The coefficients of the partials across the isoline less the
     /// reference.
-    across: [[f64; 4]; 4],
+    across: [[f64; 4]; MAX_SPAN_POWER_DEGREE + 1],
+    /// Conservative absolute error bounds used for degree `4..=5` guards.
+    point_bound: [f64; 4],
+    along_bound: [f64; 4],
+    across_bound: [f64; 4],
+    min_weight: f64,
 }
 
 /// The largest power coefficient of a basis function the power form
@@ -1210,16 +1325,16 @@ const SPAN_POWER_RANGE: [f64; 2] = [
 
 /// The B-spline basis functions of a span, in power form in the span
 /// fraction, by function.
-pub(crate) type SpanBasis = [[f64; 4]; 4];
+pub(crate) type SpanBasis = [[f64; MAX_SPAN_POWER_DEGREE + 1]; MAX_SPAN_POWER_DEGREE + 1];
 
 /// Precompute the span bases for every non-empty knot span `degree..count`,
-/// indexed by `span - degree`, when `degree <= 3`.
+/// indexed by `span - degree`, when `degree <= MAX_SPAN_POWER_DEGREE`.
 pub(crate) fn span_basis_table(
     knots: &[f64],
     degree: usize,
     count: usize,
 ) -> Option<Vec<Option<SpanBasis>>> {
-    if degree > 3 || count <= degree {
+    if degree > MAX_SPAN_POWER_DEGREE || count <= degree {
         return None;
     }
     let mut table = Vec::with_capacity(count - degree);
@@ -1238,9 +1353,9 @@ pub(crate) fn span_basis_table(
     Some(table)
 }
 
-/// The knots a span basis of degree at most three reads, by bits, with the
-/// degree, as the key of [`SPAN_BASES`].
-type SpanKnots = [u64; 7];
+/// The knots a span basis of degree at most [`MAX_SPAN_POWER_DEGREE`] reads,
+/// by bits, with the degree, as the key of [`SPAN_BASES`].
+type SpanKnots = [u64; MAX_SPAN_POWER_DEGREE * 2 + 1];
 
 /// One entry of [`SPAN_BASES`]: the knots and the basis they give.
 type SpanBasisSlot = Option<(SpanKnots, Option<SpanBasis>)>;
@@ -1260,13 +1375,13 @@ thread_local! {
 /// `(s - knots[span]) / (knots[span + 1] - knots[span])`, or `None` where
 /// the knots are too extreme or too uneven for the power form.
 fn span_basis(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis> {
-    if degree > 3 {
+    if degree > MAX_SPAN_POWER_DEGREE {
         return None;
     }
     let first = span.checked_sub(degree.max(1) - 1)?;
     let local = knots.get(first..=span + degree.max(1))?;
-    let mut key: SpanKnots = [0; 7];
-    key[6] = u64::try_from(degree).ok()?;
+    let mut key: SpanKnots = [0; MAX_SPAN_POWER_DEGREE * 2 + 1];
+    key[MAX_SPAN_POWER_DEGREE * 2] = u64::try_from(degree).ok()?;
     for (slot, knot) in key.iter_mut().zip(local) {
         *slot = knot.to_bits();
     }
@@ -1302,14 +1417,14 @@ fn span_basis_of(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis>
     }
     let scale = 1.0 / width;
     let fraction = |index: usize| (knots[index] - low) * scale;
-    let mut basis: SpanBasis = [[0.0; 4]; 4];
+    let mut basis: SpanBasis = [[0.0; MAX_SPAN_POWER_DEGREE + 1]; MAX_SPAN_POWER_DEGREE + 1];
     basis[0][0] = 1.0;
     for j in 1..=degree {
-        let mut saved = [0.0; 4];
+        let mut saved = [0.0; MAX_SPAN_POWER_DEGREE + 1];
         for r in 0..j {
             let denominator = (knots[span + r + 1] - knots[span + 1 - j + r]) * scale;
             let ratio = if denominator == 0.0 {
-                [0.0; 4]
+                [0.0; MAX_SPAN_POWER_DEGREE + 1]
             } else {
                 let inverse = 1.0 / denominator;
                 basis[r].map(|coefficient| coefficient * inverse)
@@ -1319,7 +1434,7 @@ fn span_basis_of(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis>
             // `τ - fraction(span + 1 - j + r)`.
             let (right, left) = (fraction(span + r + 1), fraction(span + 1 - j + r));
             let mut next = saved;
-            for power in 0..4 {
+            for power in 0..=j {
                 next[power] += right * ratio[power];
                 saved[power] = -left * ratio[power];
                 if power > 0 {
@@ -1342,13 +1457,18 @@ impl SpanPower {
     fn unusable(span: usize) -> Self {
         Self {
             span,
+            degree: 0,
             usable: false,
             low: 0.0,
             scale: 0.0,
             reference: [0.0; 3],
-            point: [[0.0; 4]; 4],
-            along: [[0.0; 4]; 3],
-            across: [[0.0; 4]; 4],
+            point: [[0.0; 4]; MAX_SPAN_POWER_DEGREE + 1],
+            along: [[0.0; 4]; MAX_SPAN_POWER_DEGREE],
+            across: [[0.0; 4]; MAX_SPAN_POWER_DEGREE + 1],
+            point_bound: [0.0; 4],
+            along_bound: [0.0; 4],
+            across_bound: [0.0; 4],
+            min_weight: 0.0,
         }
     }
 
@@ -1367,6 +1487,9 @@ impl SpanPower {
             ..
         } = isoline;
         let (degree, placement) = (*degree, *placement);
+        if degree > MAX_SPAN_POWER_DEGREE {
+            return None;
+        }
         let rational = isoline.kind == ControlKind::Rational;
         let (low, high) = (*knots.get(span)?, *knots.get(span + 1)?);
         let basis = match span_bases
@@ -1387,8 +1510,24 @@ impl SpanPower {
         } else {
             [start[0], start[1], start[2]]
         };
-        let mut point = [[0.0; 4]; 4];
-        let mut partial = [[0.0; 4]; 4];
+        let mut point = [[0.0; 4]; MAX_SPAN_POWER_DEGREE + 1];
+        let mut partial = [[0.0; 4]; MAX_SPAN_POWER_DEGREE + 1];
+        let mut b_abs = [0.0_f64; MAX_SPAN_POWER_DEGREE + 1];
+        let mut point_mag = [0.0_f64; 4];
+        let mut along_mag = [0.0_f64; 4];
+        let mut across_mag = [0.0_f64; 4];
+        let track_bounds = degree > 3;
+        if track_bounds {
+            for (dst, row) in b_abs.iter_mut().zip(basis.iter()).take(degree + 1) {
+                let mut sum = 0.0;
+                for coeff in row.iter().take(degree + 1) {
+                    sum += coeff.abs();
+                }
+                *dst = sum;
+            }
+        }
+        let mut min_weight = if rational { start[3] } else { 1.0 };
+        let mut max_weight = min_weight;
         if rational {
             // Homogeneous lanes less the reference point at their weight.
             let less_reference = |lanes: [f64; 4], weight: f64| {
@@ -1399,34 +1538,83 @@ impl SpanPower {
                     lanes[3],
                 ]
             };
-            for (r, basis) in basis.iter().enumerate().take(degree + 1) {
-                let control = *controls.get(base + r)?;
-                let control = less_reference(control, control[3]);
-                let across = *across.get(base + r)?;
-                let across = less_reference(across, across[3]);
+            for (r, basis_row) in basis.iter().enumerate().take(degree + 1) {
+                let raw_control = *controls.get(base + r)?;
+                let raw_across = *across.get(base + r)?;
+                if track_bounds {
+                    let w = raw_control[3];
+                    if !(w > 0.0 && w.is_normal()) {
+                        return None;
+                    }
+                    min_weight = min_weight.min(w);
+                    max_weight = max_weight.max(w);
+                    if max_weight > POWER_WEIGHT_RATIO_LIMIT * min_weight {
+                        return None;
+                    }
+                }
+                let control = less_reference(raw_control, raw_control[3]);
+                let across_row = less_reference(raw_across, raw_across[3]);
+                if track_bounds {
+                    let ref_scale = [0, 1, 2].map(|lane| {
+                        raw_control[lane].abs() + (raw_control[3] * reference[lane]).abs()
+                    });
+                    let across_scale = [0, 1, 2].map(|lane| {
+                        raw_across[lane].abs() + (raw_across[3] * reference[lane]).abs()
+                    });
+                    for lane in 0..3 {
+                        point_mag[lane] += b_abs[r] * (control[lane].abs() + ref_scale[lane]);
+                        across_mag[lane] +=
+                            b_abs[r] * (across_row[lane].abs() + across_scale[lane]);
+                    }
+                    point_mag[3] += b_abs[r] * control[3].abs();
+                    across_mag[3] += b_abs[r] * across_row[3].abs();
+                    for power in 0..degree {
+                        let order = f64_from_index(power + 1)? * scale;
+                        let cd = (order * basis_row[power + 1]).abs();
+                        for lane in 0..3 {
+                            along_mag[lane] += cd * (control[lane].abs() + ref_scale[lane]);
+                        }
+                        along_mag[3] += cd * control[3].abs();
+                    }
+                }
                 for power in 0..=degree {
-                    let coefficient = basis[power];
+                    let coefficient = basis_row[power];
                     for lane in 0..4 {
                         point[power][lane] += coefficient * control[lane];
-                        partial[power][lane] += coefficient * across[lane];
+                        partial[power][lane] += coefficient * across_row[lane];
                     }
                 }
             }
         } else {
-            for (r, basis) in basis.iter().enumerate().take(degree + 1) {
+            for (r, basis_row) in basis.iter().enumerate().take(degree + 1) {
                 let control = *controls.get(base + r)?;
                 let c0 = control[0] - reference[0];
                 let c1 = control[1] - reference[1];
                 let c2 = control[2] - reference[2];
-                let across = *across.get(base + r)?;
+                let across_row = *across.get(base + r)?;
+                if track_bounds {
+                    point_mag[0] += b_abs[r] * c0.abs();
+                    point_mag[1] += b_abs[r] * c1.abs();
+                    point_mag[2] += b_abs[r] * c2.abs();
+                    across_mag[0] += b_abs[r] * across_row[0].abs();
+                    across_mag[1] += b_abs[r] * across_row[1].abs();
+                    across_mag[2] += b_abs[r] * across_row[2].abs();
+                    for power in 0..degree {
+                        let order = f64_from_index(power + 1)? * scale;
+                        let cd = (order * basis_row[power + 1]).abs();
+                        along_mag[0] += cd * c0.abs();
+                        along_mag[1] += cd * c1.abs();
+                        along_mag[2] += cd * c2.abs();
+                    }
+                }
                 for power in 0..=degree {
-                    let coefficient = basis[power];
+                    let coefficient = basis_row[power];
                     point[power][0] += coefficient * c0;
                     point[power][1] += coefficient * c1;
                     point[power][2] += coefficient * c2;
-                    partial[power][0] += coefficient * across[0];
-                    partial[power][1] += coefficient * across[1];
-                    partial[power][2] += coefficient * across[2];
+                    partial[power][0] += coefficient * across_row[0];
+                    partial[power][1] += coefficient * across_row[1];
+                    partial[power][2] += coefficient * across_row[2];
                 }
             }
         }
@@ -1439,8 +1627,31 @@ impl SpanPower {
                 place(&mut point[power]);
                 place(&mut partial[power]);
             }
+            if track_bounds {
+                // Linear map mixes coordinate axes; bound each placed row by its
+                // exact matrix-row absolute dot product with the axis magnitudes.
+                let cols = [
+                    placement.vector(Vector3::new(1.0, 0.0, 0.0)),
+                    placement.vector(Vector3::new(0.0, 1.0, 0.0)),
+                    placement.vector(Vector3::new(0.0, 0.0, 1.0)),
+                ];
+                let rows = [
+                    [cols[0].x.abs(), cols[1].x.abs(), cols[2].x.abs()],
+                    [cols[0].y.abs(), cols[1].y.abs(), cols[2].y.abs()],
+                    [cols[0].z.abs(), cols[1].z.abs(), cols[2].z.abs()],
+                ];
+                let mix = |mag: &[f64; 4], row: [f64; 3]| {
+                    row[0] * mag[0] + row[1] * mag[1] + row[2] * mag[2]
+                };
+                let (pm, am, cm) = (point_mag, along_mag, across_mag);
+                for lane in 0..3 {
+                    point_mag[lane] = mix(&pm, rows[lane]);
+                    along_mag[lane] = mix(&am, rows[lane]);
+                    across_mag[lane] = mix(&cm, rows[lane]);
+                }
+            }
         }
-        let mut along = [[0.0; 4]; 3];
+        let mut along = [[0.0; 4]; MAX_SPAN_POWER_DEGREE];
         if rational {
             for power in 0..degree {
                 let order = f64_from_index(power + 1)? * scale;
@@ -1456,6 +1667,28 @@ impl SpanPower {
                 along[power][2] = order * point[power + 1][2];
             }
         }
+        let mut point_bound = [0.0; 4];
+        let mut along_bound = [0.0; 4];
+        let mut across_bound = [0.0; 4];
+        if track_bounds {
+            let h_mult = f64_from_index(2 * degree + 2)?;
+            let b_mult = f64_from_index(degree + 2)?;
+            for lane in 0..4 {
+                let mut h_p = 0.0;
+                let mut h_c = 0.0;
+                for power in 0..=degree {
+                    h_p += point[power][lane].abs();
+                    h_c += partial[power][lane].abs();
+                }
+                let mut h_a = 0.0;
+                for row in along.iter().take(degree) {
+                    h_a += row[lane].abs();
+                }
+                point_bound[lane] = f64::EPSILON * (h_mult * h_p + b_mult * point_mag[lane]);
+                along_bound[lane] = f64::EPSILON * (h_mult * h_a + b_mult * along_mag[lane]);
+                across_bound[lane] = f64::EPSILON * (h_mult * h_c + b_mult * across_mag[lane]);
+            }
+        }
         let placed = placement.point(Point3::new(reference[0], reference[1], reference[2]));
         let mut finite = placed.is_finite();
         for lanes in point.iter().chain(&partial).chain(&along) {
@@ -1463,8 +1696,12 @@ impl SpanPower {
                 finite &= value.is_finite();
             }
         }
+        for value in point_bound.iter().chain(&along_bound).chain(&across_bound) {
+            finite &= value.is_finite();
+        }
         finite.then_some(Self {
             span,
+            degree,
             usable: true,
             low,
             scale,
@@ -1472,7 +1709,106 @@ impl SpanPower {
             point,
             along,
             across: partial,
+            point_bound,
+            along_bound,
+            across_bound,
+            min_weight,
         })
+    }
+
+    #[inline]
+    fn check_high_degree_non_rational(
+        &self,
+        point: Option<Point3>,
+        along: Vector3,
+        across: Vector3,
+    ) -> bool {
+        if self.degree <= 3 {
+            return true;
+        }
+        if let Some(p) = point {
+            let p_scale = p.x.abs().max(p.y.abs()).max(p.z.abs());
+            for (axis, r) in self.reference.into_iter().enumerate() {
+                let err = 8.0 * f64::EPSILON * r.abs() + self.point_bound[axis];
+                if self.point_bound[axis] != 0.0 && err > POWER_MAX_REL_ERR * p_scale {
+                    return false;
+                }
+            }
+        }
+        let along_scale = along.x.abs().max(along.y.abs()).max(along.z.abs());
+        for bound in self.along_bound.into_iter().take(3) {
+            if bound != 0.0 && bound > POWER_MAX_REL_ERR * along_scale {
+                return false;
+            }
+        }
+        let across_scale = across.x.abs().max(across.y.abs()).max(across.z.abs());
+        for bound in self.across_bound.into_iter().take(3) {
+            if bound != 0.0 && bound > POWER_MAX_REL_ERR * across_scale {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[inline]
+    fn check_high_degree_rational(
+        &self,
+        weight: f64,
+        inv_w: f64,
+        off: [f64; 3],
+        point: Point3,
+        along: (Vector3, f64),
+        across: (Vector3, f64),
+    ) -> bool {
+        let (along, aw) = along;
+        let (across, cw) = across;
+        if self.degree <= 3 {
+            return true;
+        }
+        if !(weight.is_normal() && inv_w.is_normal() && weight >= 0.5 * self.min_weight) {
+            return false;
+        }
+        let p_scale = point.x.abs().max(point.y.abs()).max(point.z.abs());
+        for (axis, (o, r)) in off.into_iter().zip(self.reference).enumerate() {
+            if self.point_bound[axis] != 0.0 || self.point_bound[3] != 0.0 {
+                let err = 8.0 * f64::EPSILON * r.abs()
+                    + (self.point_bound[axis] + o.abs() * self.point_bound[3]) * inv_w;
+                if err > POWER_MAX_REL_ERR * p_scale {
+                    return false;
+                }
+            }
+        }
+        let along_scale = along.x.abs().max(along.y.abs()).max(along.z.abs());
+        for (axis, (dval, o)) in [along.x, along.y, along.z].into_iter().zip(off).enumerate() {
+            if self.along_bound[axis] != 0.0 || self.along_bound[3] != 0.0 {
+                let err = (self.along_bound[axis]
+                    + o.abs() * self.along_bound[3]
+                    + (self.point_bound[axis] * inv_w) * aw.abs())
+                    * inv_w
+                    + dval.abs() * (self.point_bound[3] * inv_w);
+                if err > POWER_MAX_REL_ERR * along_scale {
+                    return false;
+                }
+            }
+        }
+        let across_scale = across.x.abs().max(across.y.abs()).max(across.z.abs());
+        for (axis, (cval, o)) in [across.x, across.y, across.z]
+            .into_iter()
+            .zip(off)
+            .enumerate()
+        {
+            if self.across_bound[axis] != 0.0 || self.across_bound[3] != 0.0 {
+                let err = (self.across_bound[axis]
+                    + o.abs() * self.across_bound[3]
+                    + (self.point_bound[axis] * inv_w) * cw.abs())
+                    * inv_w
+                    + cval.abs() * (self.point_bound[3] * inv_w);
+                if err > POWER_MAX_REL_ERR * across_scale {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     /// The placed point, the placed partial along the isoline and the placed
@@ -1487,14 +1823,12 @@ impl SpanPower {
         need_point: bool,
     ) -> Option<(Point3, Vector3, Vector3)> {
         let tau = (s - self.low) * self.scale;
-        let horner = |coefficients: &[[f64; 4]; 4], lane: usize| {
-            ((coefficients[3][lane] * tau + coefficients[2][lane]) * tau + coefficients[1][lane])
-                * tau
-                + coefficients[0][lane]
+        let deg = self.degree;
+        let d_deg = if deg == 0 { 0 } else { deg - 1 };
+        let horner = |coefficients: &[[f64; 4]; MAX_SPAN_POWER_DEGREE + 1], lane: usize| {
+            horner_eval_lanes(coefficients, deg, lane, tau)
         };
-        let slope = |lane: usize| {
-            (self.along[2][lane] * tau + self.along[1][lane]) * tau + self.along[0][lane]
-        };
+        let slope = |lane: usize| horner_eval_lanes(&self.along, d_deg, lane, tau);
         let [x, y, z] = self.reference;
         if !rational {
             let point = if need_point {
@@ -1512,8 +1846,13 @@ impl SpanPower {
                 horner(&self.across, 1),
                 horner(&self.across, 2),
             );
-            return (point.is_finite() && along.is_finite() && across.is_finite())
-                .then_some((point, along, across));
+            if !(point.is_finite() && along.is_finite() && across.is_finite()) {
+                return None;
+            }
+            if !self.check_high_degree_non_rational(need_point.then_some(point), along, across) {
+                return None;
+            }
+            return Some((point, along, across));
         }
         let weight = horner(&self.point, 3);
         if !(weight.is_finite() && weight != 0.0) {
@@ -1528,11 +1867,25 @@ impl SpanPower {
                 (lanes[2] - offset[2] * lanes[3]) * inverse,
             )
         };
-        let along = derivative([0, 1, 2, 3].map(slope));
-        let across = derivative([0, 1, 2, 3].map(|lane| horner(&self.across, lane)));
+        let along_h = [0, 1, 2, 3].map(slope);
+        let across_h = [0, 1, 2, 3].map(|lane| horner(&self.across, lane));
+        let along = derivative(along_h);
+        let across = derivative(across_h);
         let point = Point3::new(x + offset[0], y + offset[1], z + offset[2]);
-        (point.is_finite() && along.is_finite() && across.is_finite())
-            .then_some((point, along, across))
+        if !(point.is_finite() && along.is_finite() && across.is_finite()) {
+            return None;
+        }
+        if !self.check_high_degree_rational(
+            weight,
+            inverse,
+            offset,
+            point,
+            (along, along_h[3]),
+            (across, across_h[3]),
+        ) {
+            return None;
+        }
+        Some((point, along, across))
     }
 
     /// Evaluate point, along-isoline partial, and across-isoline partial
@@ -1550,29 +1903,13 @@ impl SpanPower {
         for i in 0..K {
             tau[i] = (xs[i] - self.low) * self.scale;
         }
-        let horner_lane = |coefficients: &[[f64; 4]; 4], lane: usize| -> [f64; K] {
-            let c0 = coefficients[0][lane];
-            let c1 = coefficients[1][lane];
-            let c2 = coefficients[2][lane];
-            let c3 = coefficients[3][lane];
-            let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = ((c3 * t + c2) * t + c1) * t + c0;
-            }
-            out
-        };
-        let slope_lane = |lane: usize| -> [f64; K] {
-            let c0 = self.along[0][lane];
-            let c1 = self.along[1][lane];
-            let c2 = self.along[2][lane];
-            let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = (c2 * t + c1) * t + c0;
-            }
-            out
-        };
+        let deg = self.degree;
+        let d_deg = if deg == 0 { 0 } else { deg - 1 };
+        let horner_lane = |coefficients: &[[f64; 4]; MAX_SPAN_POWER_DEGREE + 1],
+                           lane: usize|
+         -> [f64; K] { horner_lane_batch(coefficients, deg, lane, &tau) };
+        let slope_lane =
+            |lane: usize| -> [f64; K] { horner_lane_batch(&self.along, d_deg, lane, &tau) };
         let [rx, ry, rz] = self.reference;
         if !rational {
             let ax = slope_lane(0);
@@ -1597,6 +1934,10 @@ impl SpanPower {
                 let along = Vector3::new(ax[i], ay[i], az[i]);
                 let across = Vector3::new(cx[i], cy[i], cz[i]);
                 if !(point.is_finite() && along.is_finite() && across.is_finite()) {
+                    return None;
+                }
+                if !self.check_high_degree_non_rational(need_point.then_some(point), along, across)
+                {
                     return None;
                 }
                 alongs[i] = along;
@@ -1645,6 +1986,16 @@ impl SpanPower {
             if !(point.is_finite() && along.is_finite() && across.is_finite()) {
                 return None;
             }
+            if !self.check_high_degree_rational(
+                pw[i],
+                inverse,
+                [ox, oy, oz],
+                point,
+                (along, aw[i]),
+                (across, cw[i]),
+            ) {
+                return None;
+            }
             points[i] = point;
             alongs[i] = along;
             acrosses[i] = across;
@@ -1668,29 +2019,13 @@ impl SpanPower {
         for i in 0..K {
             tau[i] = (xs[i] - self.low) * self.scale;
         }
-        let horner_lane = |coefficients: &[[f64; 4]; 4], lane: usize| -> [f64; K] {
-            let c0 = coefficients[0][lane];
-            let c1 = coefficients[1][lane];
-            let c2 = coefficients[2][lane];
-            let c3 = coefficients[3][lane];
-            let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = ((c3 * t + c2) * t + c1) * t + c0;
-            }
-            out
-        };
-        let slope_lane = |lane: usize| -> [f64; K] {
-            let c0 = self.along[0][lane];
-            let c1 = self.along[1][lane];
-            let c2 = self.along[2][lane];
-            let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = (c2 * t + c1) * t + c0;
-            }
-            out
-        };
+        let deg = self.degree;
+        let d_deg = if deg == 0 { 0 } else { deg - 1 };
+        let horner_lane = |coefficients: &[[f64; 4]; MAX_SPAN_POWER_DEGREE + 1],
+                           lane: usize|
+         -> [f64; K] { horner_lane_batch(coefficients, deg, lane, &tau) };
+        let slope_lane =
+            |lane: usize| -> [f64; K] { horner_lane_batch(&self.along, d_deg, lane, &tau) };
         let [rx, ry, rz] = self.reference;
         let mut out = [[0.0; 4]; K];
         if !rational {
@@ -1708,6 +2043,9 @@ impl SpanPower {
                 let along = Vector3::new(ax[i], ay[i], az[i]);
                 let across = Vector3::new(cx[i], cy[i], cz[i]);
                 if !(point.is_finite() && along.is_finite() && across.is_finite()) {
+                    return None;
+                }
+                if !self.check_high_degree_non_rational(Some(point), along, across) {
                     return None;
                 }
                 let (du, dv) = if along_u {
@@ -1759,6 +2097,16 @@ impl SpanPower {
             if !(point.is_finite() && along.is_finite() && across.is_finite()) {
                 return None;
             }
+            if !self.check_high_degree_rational(
+                pw[i],
+                inverse,
+                [ox, oy, oz],
+                point,
+                (along, aw[i]),
+                (across, cw[i]),
+            ) {
+                return None;
+            }
             let (du, dv) = if along_u {
                 (along, across)
             } else {
@@ -1788,29 +2136,12 @@ impl SpanPower {
             for i in 0..K {
                 tau[i] = (xs[i] - self.low) * self.scale;
             }
-            let slope_lane = |lane: usize| -> [f64; K] {
-                let c0 = self.along[0][lane];
-                let c1 = self.along[1][lane];
-                let c2 = self.along[2][lane];
-                let mut lane_out = [0.0; K];
-                for i in 0..K {
-                    let t = tau[i];
-                    lane_out[i] = (c2 * t + c1) * t + c0;
-                }
-                lane_out
-            };
-            let across_lane = |lane: usize| -> [f64; K] {
-                let c0 = self.across[0][lane];
-                let c1 = self.across[1][lane];
-                let c2 = self.across[2][lane];
-                let c3 = self.across[3][lane];
-                let mut lane_out = [0.0; K];
-                for i in 0..K {
-                    let t = tau[i];
-                    lane_out[i] = ((c3 * t + c2) * t + c1) * t + c0;
-                }
-                lane_out
-            };
+            let deg = self.degree;
+            let d_deg = if deg == 0 { 0 } else { deg - 1 };
+            let slope_lane =
+                |lane: usize| -> [f64; K] { horner_lane_batch(&self.along, d_deg, lane, &tau) };
+            let across_lane =
+                |lane: usize| -> [f64; K] { horner_lane_batch(&self.across, deg, lane, &tau) };
             let ax = slope_lane(0);
             let ay = slope_lane(1);
             let az = slope_lane(2);
@@ -1821,6 +2152,9 @@ impl SpanPower {
                 let along = Vector3::new(ax[i], ay[i], az[i]);
                 let across = Vector3::new(cx[i], cy[i], cz[i]);
                 if !(along.is_finite() && across.is_finite()) {
+                    return None;
+                }
+                if !self.check_high_degree_non_rational(None, along, across) {
                     return None;
                 }
                 let (du, dv) = if along_u {
@@ -3594,7 +3928,7 @@ pub(crate) fn pcurve_fast_eval(
 }
 
 /// Precomputed binary64 Horner power coefficients for one knot span of a 3D
-/// NURBS curve (degree `1..=3`), guarded to stay strictly within `1e-12`
+/// NURBS curve (degree `1..=5`), guarded to stay strictly within `1e-12`
 /// relative error of the exact reference evaluator (no FMA).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CurveSpanPower {
@@ -3607,9 +3941,9 @@ pub(crate) struct CurveSpanPower {
     rational: bool,
     reference: [f64; 3],
     /// `[x_off, y_off, z_off, w]` polynomial coefficients in `tau`, lowest power first.
-    point: [[f64; 4]; 4],
+    point: [[f64; 4]; MAX_SPAN_POWER_DEGREE + 1],
     /// Derivative of `point` with respect to parameter `t`.
-    along: [[f64; 4]; 3],
+    along: [[f64; 4]; MAX_SPAN_POWER_DEGREE],
     /// Conservative L1 magnitude bounds for cancellation checks.
     point_bound: [f64; 4],
     along_bound: [f64; 4],
@@ -3628,8 +3962,8 @@ impl CurveSpanPower {
             degree: 0,
             rational: false,
             reference: [0.0; 3],
-            point: [[0.0; 4]; 4],
-            along: [[0.0; 4]; 3],
+            point: [[0.0; 4]; MAX_SPAN_POWER_DEGREE + 1],
+            along: [[0.0; 4]; MAX_SPAN_POWER_DEGREE],
             point_bound: [0.0; 4],
             along_bound: [0.0; 4],
             min_weight: 0.0,
@@ -3649,7 +3983,7 @@ impl CurveSpanPower {
         use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
 
         let degree = usize::try_from(curve.degree()).ok()?;
-        if degree == 0 || degree > 3 {
+        if degree == 0 || degree > MAX_SPAN_POWER_DEGREE {
             return None;
         }
         let knots = curve.knots();
@@ -3669,7 +4003,7 @@ impl CurveSpanPower {
         let basis = span_basis(knots, degree, span_idx)?;
         let base = span_idx.checked_sub(degree)?;
         let last_span = span_idx == count - 1;
-        let mut b_abs = [0.0_f64; 4];
+        let mut b_abs = [0.0_f64; MAX_SPAN_POWER_DEGREE + 1];
         for (dst, row) in b_abs.iter_mut().zip(basis.iter()).take(degree + 1) {
             let mut sum = 0.0;
             for coeff in row.iter().take(degree + 1) {
@@ -3678,7 +4012,7 @@ impl CurveSpanPower {
             *dst = sum;
         }
 
-        let mut point = [[0.0_f64; 4]; 4];
+        let mut point = [[0.0_f64; 4]; MAX_SPAN_POWER_DEGREE + 1];
         let mut point_bound = [0.0_f64; 4];
         let mut along_bound = [0.0_f64; 4];
         let (reference, rational, min_weight) = match curve.pole_rows() {
@@ -3761,7 +4095,7 @@ impl CurveSpanPower {
             }
         };
 
-        let mut along = [[0.0_f64; 4]; 3];
+        let mut along = [[0.0_f64; 4]; MAX_SPAN_POWER_DEGREE];
         for power in 0..degree {
             let order = f64_from_index(power + 1)? * scale;
             along[power][0] = order * point[power + 1][0];
@@ -3774,6 +4108,8 @@ impl CurveSpanPower {
 
         // Convert conservative L1 basis + Horner coefficient bounds directly
         // into absolute rounding error bounds (eps-scaled, no FMA).
+        let h_mult = f64_from_index(2 * degree.max(3) + 2)?;
+        let b_mult = f64_from_index(4 * degree.max(3) + 4)?;
         let mut p_err = [0.0_f64; 4];
         let mut d_err = [0.0_f64; 4];
         for lane in 0..4 {
@@ -3785,8 +4121,8 @@ impl CurveSpanPower {
             for row in &along {
                 h_d += row[lane].abs();
             }
-            p_err[lane] = f64::EPSILON * (8.0 * h_p + 16.0 * point_bound[lane]);
-            d_err[lane] = f64::EPSILON * (8.0 * h_d + 16.0 * along_bound[lane]);
+            p_err[lane] = f64::EPSILON * (h_mult * h_p + b_mult * point_bound[lane]);
+            d_err[lane] = f64::EPSILON * (h_mult * h_d + b_mult * along_bound[lane]);
         }
 
         let mut finite =
@@ -3838,10 +4174,8 @@ impl CurveSpanPower {
             return None;
         }
         let tau = (t - self.low) * self.scale;
-        let horner = |lane: usize| {
-            ((self.point[3][lane] * tau + self.point[2][lane]) * tau + self.point[1][lane]) * tau
-                + self.point[0][lane]
-        };
+        let deg = self.degree;
+        let horner = |lane: usize| horner_eval_lanes(&self.point, deg, lane, tau);
         let [rx, ry, rz] = self.reference;
         if !self.rational {
             let x = rx + horner(0);
@@ -3907,29 +4241,12 @@ impl CurveSpanPower {
         for i in 0..K {
             tau[i] = (xs[i] - self.low) * self.scale;
         }
-        let horner_lane = |lane: usize| -> [f64; K] {
-            let c0 = self.point[0][lane];
-            let c1 = self.point[1][lane];
-            let c2 = self.point[2][lane];
-            let c3 = self.point[3][lane];
-            let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = ((c3 * t + c2) * t + c1) * t + c0;
-            }
-            out
-        };
-        let slope_lane = |lane: usize| -> [f64; K] {
-            let c0 = self.along[0][lane];
-            let c1 = self.along[1][lane];
-            let c2 = self.along[2][lane];
-            let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = (c2 * t + c1) * t + c0;
-            }
-            out
-        };
+        let deg = self.degree;
+        let d_deg = if deg == 0 { 0 } else { deg - 1 };
+        let horner_lane =
+            |lane: usize| -> [f64; K] { horner_lane_batch(&self.point, deg, lane, &tau) };
+        let slope_lane =
+            |lane: usize| -> [f64; K] { horner_lane_batch(&self.along, d_deg, lane, &tau) };
         let mut speeds = [0.0; K];
         if !self.rational {
             let ax = slope_lane(0);
@@ -4021,13 +4338,10 @@ impl CurveSpanPower {
             return None;
         }
         let tau = (t - self.low) * self.scale;
-        let horner = |lane: usize| {
-            ((self.point[3][lane] * tau + self.point[2][lane]) * tau + self.point[1][lane]) * tau
-                + self.point[0][lane]
-        };
-        let slope = |lane: usize| {
-            (self.along[2][lane] * tau + self.along[1][lane]) * tau + self.along[0][lane]
-        };
+        let deg = self.degree;
+        let d_deg = if deg == 0 { 0 } else { deg - 1 };
+        let horner = |lane: usize| horner_eval_lanes(&self.point, deg, lane, tau);
+        let slope = |lane: usize| horner_eval_lanes(&self.along, d_deg, lane, tau);
         let [rx, ry, rz] = self.reference;
         if !self.rational {
             let x = rx + horner(0);
@@ -4118,7 +4432,7 @@ impl CurveSpanPower {
 }
 
 /// Fast binary64 point and first derivative for a NURBS curve using a cached
-/// [`CurveSpanPower`] for degree `1..=3`, falling back to
+/// [`CurveSpanPower`] for degree `1..=5`, falling back to
 /// [`nurbs_curve_point_and_tangent_fast`] when unavailable or guarded out.
 pub(crate) fn nurbs_curve_point_and_tangent_cached(
     eval: &Eval<'_, '_>,
@@ -4129,7 +4443,7 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
 ) -> Measure<Option<(Point3, Vector3)>> {
     if let Some(cache) = cache {
         if let Ok(degree) = usize::try_from(curve.degree()) {
-            if (1..=3).contains(&degree) {
+            if (1..=MAX_SPAN_POWER_DEGREE).contains(&degree) {
                 let knots = curve.knots();
                 let count = curve.pole_count();
                 if let (Some(low), Some(high)) =
@@ -4197,7 +4511,7 @@ pub(crate) fn nurbs_curve_speeds_batch_cached<const K: usize>(
     let Ok(degree) = usize::try_from(curve.degree()) else {
         return Ok(None);
     };
-    if !(1..=3).contains(&degree) {
+    if !(1..=MAX_SPAN_POWER_DEGREE).contains(&degree) {
         return Ok(None);
     }
     let knots = curve.knots();
@@ -4242,6 +4556,211 @@ pub(crate) fn nurbs_curve_speeds_batch_cached<const K: usize>(
     drop(guard);
     eval.charge(batch_work)?;
     Ok(Some(speeds))
+}
+
+/// Fused single-pass binary64 point and first derivative for a NURBS curve
+/// of degree `<= MAX_COLUMN_DEGREE`, shifted by a local reference pole and
+/// guarded by the `5e-13` reference-scale L1 error bound (no FMA). Returns
+/// `None` whenever the guard fails or the curve is outside range so callers
+/// fall back to exact evaluation.
+pub(crate) fn nurbs_curve_point_and_tangent_guarded_local(
+    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    t: f64,
+) -> Option<(Point3, Vector3)> {
+    use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
+
+    let degree = usize::try_from(curve.degree()).ok()?;
+    if degree == 0 || degree > MAX_COLUMN_DEGREE {
+        return None;
+    }
+    let knots = curve.knots();
+    let count = curve.pole_count();
+    let low = knots.get(degree).copied()?;
+    let high = knots.get(count).copied()?;
+    let t = if curve.periodic() && !(low..=high).contains(&t) {
+        low + (t - low).rem_euclid(high - low)
+    } else {
+        t
+    };
+    let span_idx = span(knots, degree, count, t)?;
+    let mut vals: Basis = [0.0; MAX_COLUMN_DEGREE + 1];
+    let mut slopes: Basis = [0.0; MAX_COLUMN_DEGREE + 1];
+    if !basis(knots, degree, span_idx, t, &mut vals, &mut slopes) {
+        return None;
+    }
+    let base = span_idx.checked_sub(degree)?;
+    let err_mult = f64_from_index(2 * degree + 6)?;
+    match curve.pole_rows() {
+        NurbsPoles3::Polynomial { points } => {
+            let start = points.get(base)?.get();
+            let reference = [start.x, start.y, start.z];
+            let mut pos = [0.0; 3];
+            let mut deriv = [0.0; 3];
+            let mut p_mag = [0.0; 3];
+            let mut d_mag = [0.0; 3];
+            for r in 0..=degree {
+                let pole = points.get(base + r)?.get();
+                let dx = pole.x - reference[0];
+                let dy = pole.y - reference[1];
+                let dz = pole.z - reference[2];
+                let vr = vals[r];
+                let sr = slopes[r];
+                pos[0] += vr * dx;
+                pos[1] += vr * dy;
+                pos[2] += vr * dz;
+                deriv[0] += sr * dx;
+                deriv[1] += sr * dy;
+                deriv[2] += sr * dz;
+                let avr = vr.abs();
+                let asr = sr.abs();
+                p_mag[0] += avr * dx.abs();
+                p_mag[1] += avr * dy.abs();
+                p_mag[2] += avr * dz.abs();
+                d_mag[0] += asr * dx.abs();
+                d_mag[1] += asr * dy.abs();
+                d_mag[2] += asr * dz.abs();
+            }
+            let px = reference[0] + pos[0];
+            let py = reference[1] + pos[1];
+            let pz = reference[2] + pos[2];
+            if !(px.is_finite()
+                && py.is_finite()
+                && pz.is_finite()
+                && deriv[0].is_finite()
+                && deriv[1].is_finite()
+                && deriv[2].is_finite())
+            {
+                return None;
+            }
+            for (axis, (val, r)) in [(px, reference[0]), (py, reference[1]), (pz, reference[2])]
+                .into_iter()
+                .enumerate()
+            {
+                let err = f64::EPSILON * (8.0 * r.abs() + err_mult * p_mag[axis]);
+                if p_mag[axis] != 0.0 && err > POWER_MAX_REL_ERR * val.abs() {
+                    return None;
+                }
+            }
+            for (axis, dval) in deriv.into_iter().enumerate() {
+                let err = f64::EPSILON * err_mult * d_mag[axis];
+                if d_mag[axis] != 0.0 && err > POWER_MAX_REL_ERR * dval.abs() {
+                    return None;
+                }
+            }
+            Some((
+                Point3::new(px, py, pz),
+                Vector3::new(deriv[0], deriv[1], deriv[2]),
+            ))
+        }
+        NurbsPoles3::Rational { points } => {
+            let first = points.get(base)?;
+            let w0 = first.weight.get();
+            if !(w0 > 0.0 && w0.is_normal()) {
+                return None;
+            }
+            let start = first.point.get();
+            let reference = [start.x, start.y, start.z];
+            let mut w_min = w0;
+            let mut w_max = w0;
+            let mut p = [0.0; 4];
+            let mut d = [0.0; 4];
+            let mut p_mag = [0.0; 4];
+            let mut d_mag = [0.0; 4];
+            for r in 0..=degree {
+                let pole = points.get(base + r)?;
+                let w = pole.weight.get();
+                if !(w > 0.0 && w.is_normal()) {
+                    return None;
+                }
+                w_min = w_min.min(w);
+                w_max = w_max.max(w);
+                if w_max > POWER_WEIGHT_RATIO_LIMIT * w_min {
+                    return None;
+                }
+                let pt = pole.point.get();
+                let nx = w * (pt.x - reference[0]);
+                let ny = w * (pt.y - reference[1]);
+                let nz = w * (pt.z - reference[2]);
+                let r_scale = [
+                    w * (pt.x.abs() + reference[0].abs()),
+                    w * (pt.y.abs() + reference[1].abs()),
+                    w * (pt.z.abs() + reference[2].abs()),
+                ];
+                let vr = vals[r];
+                let sr = slopes[r];
+                let avr = vr.abs();
+                let asr = sr.abs();
+                for (lane, val) in [nx, ny, nz, w].into_iter().enumerate() {
+                    p[lane] += vr * val;
+                    d[lane] += sr * val;
+                }
+                for lane in 0..3 {
+                    let bound = [nx.abs(), ny.abs(), nz.abs()][lane] + r_scale[lane];
+                    p_mag[lane] += avr * bound;
+                    d_mag[lane] += asr * bound;
+                }
+                p_mag[3] += avr * w;
+                d_mag[3] += asr * w;
+            }
+            let weight = p[3];
+            if !(weight.is_normal() && weight >= 0.5 * w_min) {
+                return None;
+            }
+            let inv_w = 1.0 / weight;
+            if !inv_w.is_normal() {
+                return None;
+            }
+            let ox = p[0] * inv_w;
+            let oy = p[1] * inv_w;
+            let oz = p[2] * inv_w;
+            let px = reference[0] + ox;
+            let py = reference[1] + oy;
+            let pz = reference[2] + oz;
+            let wd = d[3];
+            let dx = (d[0] - ox * wd) * inv_w;
+            let dy = (d[1] - oy * wd) * inv_w;
+            let dz = (d[2] - oz * wd) * inv_w;
+            if !(px.is_finite()
+                && py.is_finite()
+                && pz.is_finite()
+                && dx.is_finite()
+                && dy.is_finite()
+                && dz.is_finite())
+            {
+                return None;
+            }
+            let p_err = p_mag.map(|m| f64::EPSILON * err_mult * m);
+            let d_err = d_mag.map(|m| f64::EPSILON * err_mult * m);
+            for (axis, ((val, off), ref_val)) in [
+                ((px, ox), reference[0]),
+                ((py, oy), reference[1]),
+                ((pz, oz), reference[2]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if p_err[axis] != 0.0 || p_err[3] != 0.0 {
+                    let err = 8.0 * f64::EPSILON * ref_val.abs()
+                        + (p_err[axis] + off.abs() * p_err[3]) * inv_w;
+                    if err > POWER_MAX_REL_ERR * val.abs() {
+                        return None;
+                    }
+                }
+            }
+            for (axis, (dval, off)) in [(dx, ox), (dy, oy), (dz, oz)].into_iter().enumerate() {
+                if d_err[axis] != 0.0 || d_err[3] != 0.0 {
+                    let err =
+                        (d_err[axis] + off.abs() * d_err[3] + (p_err[axis] * inv_w) * wd.abs())
+                            * inv_w
+                            + dval.abs() * (p_err[3] * inv_w);
+                    if err > POWER_MAX_REL_ERR * dval.abs() {
+                        return None;
+                    }
+                }
+            }
+            Some((Point3::new(px, py, pz), Vector3::new(dx, dy, dz)))
+        }
+    }
 }
 
 /// Find the knot span index of `t` inside a curve's knot vector.
@@ -6500,6 +7019,329 @@ mod tests {
             let outside = sub.partials(&eval, 0.1).unwrap();
             let expected_outside = full.partials(&eval, 0.1).unwrap();
             assert!(rel_err(outside.point.x, expected_outside.point.x) <= 1.0e-12);
+        }
+    }
+}
+
+#[cfg(test)]
+mod high_degree_tests {
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::{BodyKind, Sense};
+
+    use super::Column;
+    use crate::budget::PassAllowance;
+    use crate::canonical::placement::Placement;
+    use crate::canonical::surface::{Chart, NurbsChart};
+    use crate::context::Eval;
+    use crate::test_support::builders::{service_context, Builder};
+
+    #[test]
+    fn high_degree_curve_surface_and_guarded_eval_within_1e12() {
+        use super::{
+            nurbs_curve_point_and_tangent_cached, nurbs_curve_point_and_tangent_fast,
+            nurbs_curve_point_and_tangent_guarded_local, CurveSpanPower, SpanPower,
+        };
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
+
+        let rel_err = |a: f64, b: f64| {
+            let denom = b.abs().max(1.0e-300);
+            if a == b {
+                0.0
+            } else {
+                (a - b).abs() / denom
+            }
+        };
+
+        let placed = Placement::of(
+            cadmpeg_ir::transform::Transform::affine([
+                [0.6, -0.8, 0.0, 12.0],
+                [0.8, 0.6, 0.0, -7.0],
+                [0.0, 0.0, 1.0, 3.0],
+            ])
+            .expect("transform"),
+        )
+        .expect("placement");
+        let ctx = service_context();
+        let pass = PassAllowance::new(1 << 28);
+        let slice = pass.face_slice();
+
+        for degree in [4_usize, 5] {
+            let count = degree + 2;
+            let mut knots = vec![0.0; degree + 1];
+            knots.push(0.45);
+            knots.extend(std::iter::repeat_n(1.0, degree + 1));
+            let poly_points: Vec<Point3> = (0..count)
+                .map(|i| {
+                    let s = f64::from(u32::try_from(i).unwrap());
+                    Point3::new(
+                        5.0 + s * 1.3,
+                        8.0 + s * 0.9 + 0.4 * (s * 0.7).sin(),
+                        12.0 + s * 0.6 + 0.3 * (s * 0.5).cos(),
+                    )
+                })
+                .collect();
+            let rat_points: Vec<WeightedPole3<Point3>> = poly_points
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| WeightedPole3 {
+                    point: p,
+                    weight: cadmpeg_ir::scalar::NonZeroReal::new(
+                        0.8 + 0.45 * f64::from(u32::try_from(i % 4).unwrap()),
+                    )
+                    .unwrap(),
+                })
+                .collect();
+            let poly_curve = NurbsCurve::new(
+                u32::try_from(degree).unwrap(),
+                knots.clone(),
+                NurbsPoles3::Polynomial {
+                    points: poly_points,
+                },
+                false,
+            )
+            .expect("poly curve");
+            let rat_curve = NurbsCurve::new(
+                u32::try_from(degree).unwrap(),
+                knots.clone(),
+                NurbsPoles3::Rational { points: rat_points },
+                false,
+            )
+            .expect("rat curve");
+
+            let mut builder = Builder::new();
+            let rows: Vec<Vec<([f64; 3], f64)>> = (0..count)
+                .map(|i| {
+                    (0..count)
+                        .map(|j| {
+                            let x = f64::from(u32::try_from(i).unwrap()) * 1.2 + 10.0;
+                            let y = f64::from(u32::try_from(j).unwrap()) * 1.1 - 8.0;
+                            let z = 0.5 * (x * 0.2).sin() + 0.4 * (y * 0.3).cos();
+                            (
+                                [x, y, z],
+                                0.8 + 0.3 * f64::from(u32::try_from((i + j) % 4).unwrap()),
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+            let surf_id = builder.nurbs(
+                (u32::try_from(degree).unwrap(), knots.clone()),
+                (u32::try_from(degree).unwrap(), knots.clone()),
+                &rows,
+            );
+            builder.face(&surf_id, Sense::Forward, &[], false);
+            let ir = builder.finish(BodyKind::Sheet);
+            let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+            let eval = Eval {
+                ctx: &ctx,
+                index: &index,
+                work: &slice,
+            };
+
+            for curve in [&poly_curve, &rat_curve] {
+                let cache = std::sync::Mutex::new(None::<CurveSpanPower>);
+                for &t in &[0.0, 0.1, 0.25, 0.44, 0.45, 0.7, 0.95, 1.0] {
+                    let (cp, ct) =
+                        nurbs_curve_point_and_tangent_cached(&eval, curve, t, placed, Some(&cache))
+                            .expect("cached ok")
+                            .expect("cached some");
+                    let (fp, ft) = nurbs_curve_point_and_tangent_fast(&eval, curve, t, placed)
+                        .expect("fast ok")
+                        .expect("fast some");
+                    for (got, want) in [
+                        (cp.x, fp.x),
+                        (cp.y, fp.y),
+                        (cp.z, fp.z),
+                        (ct.x, ft.x),
+                        (ct.y, ft.y),
+                        (ct.z, ft.z),
+                    ] {
+                        assert!(
+                            rel_err(got, want) <= 1.0e-12,
+                            "deg={degree} t={t} got={got} want={want}"
+                        );
+                    }
+                    if let Some((gp, gt)) = nurbs_curve_point_and_tangent_guarded_local(curve, t) {
+                        let (lp, lt) = nurbs_curve_point_and_tangent_fast(
+                            &eval,
+                            curve,
+                            t,
+                            Placement::identity(),
+                        )
+                        .expect("local ok")
+                        .expect("local some");
+                        for (got, want) in [
+                            (gp.x, lp.x),
+                            (gp.y, lp.y),
+                            (gp.z, lp.z),
+                            (gt.x, lt.x),
+                            (gt.y, lt.y),
+                            (gt.z, lt.z),
+                        ] {
+                            assert!(
+                                rel_err(got, want) <= 1.0e-12,
+                                "guarded deg={degree} t={t} got={got} want={want}"
+                            );
+                        }
+                    }
+                }
+            }
+
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+                &ir.geometry.surfaces[0].geometry
+            else {
+                panic!("nurbs");
+            };
+            let chart = Chart::Nurbs(NurbsChart::new(surface, placed).expect("chart"));
+            let column = Column::new(&eval, &chart, 0.3).expect("column");
+            let isoline = column.isoline.as_ref().expect("isoline");
+            let span_idx = isoline.span_for_interval(0.05, 0.40).expect("span");
+            let power = SpanPower::of(isoline, span_idx).expect("power");
+            let xs = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40];
+            if let Some((pts, alongs, acrosses)) = power.sample_batch(&xs, true, true) {
+                for i in 0..xs.len() {
+                    let want = chart.partials(&eval, 0.3, xs[i]).expect("exact partials");
+                    for (got, ref_v, scale) in [
+                        (
+                            pts[i].x,
+                            want.point.x,
+                            want.point
+                                .x
+                                .abs()
+                                .max(want.point.y.abs())
+                                .max(want.point.z.abs()),
+                        ),
+                        (
+                            pts[i].y,
+                            want.point.y,
+                            want.point
+                                .x
+                                .abs()
+                                .max(want.point.y.abs())
+                                .max(want.point.z.abs()),
+                        ),
+                        (
+                            pts[i].z,
+                            want.point.z,
+                            want.point
+                                .x
+                                .abs()
+                                .max(want.point.y.abs())
+                                .max(want.point.z.abs()),
+                        ),
+                        (
+                            acrosses[i].x,
+                            want.du.x,
+                            want.du.x.abs().max(want.du.y.abs()).max(want.du.z.abs()),
+                        ),
+                        (
+                            acrosses[i].y,
+                            want.du.y,
+                            want.du.x.abs().max(want.du.y.abs()).max(want.du.z.abs()),
+                        ),
+                        (
+                            acrosses[i].z,
+                            want.du.z,
+                            want.du.x.abs().max(want.du.y.abs()).max(want.du.z.abs()),
+                        ),
+                        (
+                            alongs[i].x,
+                            want.dv.x,
+                            want.dv.x.abs().max(want.dv.y.abs()).max(want.dv.z.abs()),
+                        ),
+                        (
+                            alongs[i].y,
+                            want.dv.y,
+                            want.dv.x.abs().max(want.dv.y.abs()).max(want.dv.z.abs()),
+                        ),
+                        (
+                            alongs[i].z,
+                            want.dv.z,
+                            want.dv.x.abs().max(want.dv.y.abs()).max(want.dv.z.abs()),
+                        ),
+                    ] {
+                        assert!(
+                            (got - ref_v).abs() / scale.max(1.0e-300) <= 1.0e-12,
+                            "surf deg={degree} i={i} got={got} want={ref_v} scale={scale}"
+                        );
+                    }
+                }
+                let origin = Point3::new(-2.0, 1.5, -4.0);
+                let flux = column
+                    .sample_span_orientation_flux(&eval, &xs, origin)
+                    .expect("flux ok")
+                    .expect("flux some");
+                for i in 0..xs.len() {
+                    let normal = acrosses[i].cross(alongs[i]);
+                    let d = pts[i].vector_from(origin);
+                    let want = [d.dot(normal) / 3.0, normal.x, normal.y, normal.z];
+                    for k in 0..4 {
+                        assert!(rel_err(flux[i][k], want[k]) <= 1.0e-12);
+                    }
+                }
+                let norms = column
+                    .sample_span_normals_norm(&eval, &xs)
+                    .expect("norm ok")
+                    .expect("norm some");
+                for i in 0..xs.len() {
+                    let want = acrosses[i].cross(alongs[i]).norm();
+                    assert!(rel_err(norms[i], want) <= 1.0e-12);
+                }
+            }
+            // Also verify a well-conditioned polynomial degree-4/5 surface hits the fast batch path.
+            let mut poly_builder = Builder::new();
+            let poly_rows: Vec<Vec<([f64; 3], f64)>> = (0..count)
+                .map(|i| {
+                    (0..count)
+                        .map(|j| {
+                            let x = f64::from(u32::try_from(i).unwrap()) * 1.2 + 1.0;
+                            let y = f64::from(u32::try_from(j).unwrap()) * 1.1 + 1.0;
+                            let z = 1.0 + 0.5 * x + 0.3 * y;
+                            ([x, y, z], 1.0)
+                        })
+                        .collect()
+                })
+                .collect();
+            let poly_surf_id = poly_builder.nurbs(
+                (u32::try_from(degree).unwrap(), knots.clone()),
+                (u32::try_from(degree).unwrap(), knots.clone()),
+                &poly_rows,
+            );
+            poly_builder.face(&poly_surf_id, Sense::Forward, &[], false);
+            let poly_ir = poly_builder.finish(BodyKind::Sheet);
+            let poly_index = cadmpeg_ir::index::ModelIndex::new_model_only(&poly_ir);
+            let poly_eval = Eval {
+                ctx: &ctx,
+                index: &poly_index,
+                work: &slice,
+            };
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(poly_surf)) =
+                &poly_ir.geometry.surfaces[0].geometry
+            else {
+                panic!("nurbs");
+            };
+            let poly_chart =
+                Chart::Nurbs(NurbsChart::new(poly_surf, Placement::identity()).expect("chart"));
+            let poly_col = Column::new(&poly_eval, &poly_chart, 0.3).expect("column");
+            let poly_flux = poly_col
+                .sample_span_orientation_flux(&poly_eval, &xs, Point3::new(-1.0, -1.0, -1.0))
+                .expect("poly flux ok")
+                .expect("poly flux some");
+            for (i, &s) in xs.iter().enumerate() {
+                let want = poly_chart.partials(&poly_eval, 0.3, s).expect("partials");
+                let normal = want.du.cross(want.dv);
+                let d = want.point.vector_from(Point3::new(-1.0, -1.0, -1.0));
+                let want_flux = [d.dot(normal) / 3.0, normal.x, normal.y, normal.z];
+                for k in 0..4 {
+                    assert!(
+                        rel_err(poly_flux[i][k], want_flux[k]) <= 1.0e-12,
+                        "poly flux deg={degree} i={i} k={k} got={} want={}",
+                        poly_flux[i][k],
+                        want_flux[k]
+                    );
+                }
+            }
         }
     }
 }

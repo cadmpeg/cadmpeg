@@ -69,7 +69,10 @@ impl Clone for CurveChart<'_> {
             nurbs: self.nurbs,
             span_power: self
                 .nurbs
-                .filter(|n| (1..=3).contains(&n.degree()))
+                .filter(|n| {
+                    usize::try_from(n.degree())
+                        .is_ok_and(|d| (1..=super::column::MAX_SPAN_POWER_DEGREE).contains(&d))
+                })
                 .map(|_| std::sync::Mutex::new(None)),
         }
     }
@@ -141,7 +144,10 @@ impl<'ir> CurveChart<'ir> {
             }
         };
         let span_power = nurbs
-            .filter(|n| (1..=3).contains(&n.degree()))
+            .filter(|n| {
+                usize::try_from(n.degree())
+                    .is_ok_and(|d| (1..=super::column::MAX_SPAN_POWER_DEGREE).contains(&d))
+            })
             .map(|_| std::sync::Mutex::new(None));
         Ok(Self {
             curve,

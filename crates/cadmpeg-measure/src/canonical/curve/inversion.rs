@@ -24,7 +24,10 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
 use cadmpeg_ir::units::FinitePoint3;
 
-use crate::canonical::column::{curve_knot_span, CurveSpanPower};
+use crate::canonical::column::{
+    curve_knot_span, nurbs_curve_point_and_tangent_guarded_local, CurveSpanPower,
+    MAX_SPAN_POWER_DEGREE,
+};
 use boundary::BoundaryIndex;
 use speed::FiniteSpeed;
 
@@ -115,13 +118,13 @@ impl<'curve> CurveInverter<'curve> {
     }
 
     /// Look up or build the cached [`CurveSpanPower`] for `t` in the 2-slot
-    /// inline cache (non-periodic degree `1..=3` curves only).
+    /// inline cache (non-periodic degree `1..=5` curves only).
     fn lookup_span_power(&mut self, t: f64) -> Option<&CurveSpanPower> {
         if self.curve.periodic() {
             return None;
         }
         let degree = usize::try_from(self.curve.degree()).ok()?;
-        if !(1..=3).contains(&degree) {
+        if !(1..=MAX_SPAN_POWER_DEGREE).contains(&degree) {
             return None;
         }
         let knots = self.curve.knots();
@@ -359,29 +362,61 @@ impl<'curve> CurveInverter<'curve> {
         upper: f64,
     ) -> Result<Search, ResourceLimit> {
         for _ in 0..NEWTON_EXACT_POLISH_ITERATIONS {
-            let Some(position) = self.position(ctx, parameter)? else {
-                return Ok(Search::Witness(None));
+            let (position, fused_tangent) = if self.curve.periodic() {
+                let Some(pos) = self.position(ctx, parameter)? else {
+                    return Ok(Search::Witness(None));
+                };
+                (pos.get(), None)
+            } else {
+                match nurbs_curve_point_and_tangent_guarded_local(self.curve, parameter.get()) {
+                    Some((pos, tan)) => (pos, Some(tan)),
+                    None => {
+                        let Some(pos) = self.position(ctx, parameter)? else {
+                            return Ok(Search::Witness(None));
+                        };
+                        (pos.get(), None)
+                    }
+                }
             };
-            let residual = Vector3::new(
+            let mut residual = Vector3::new(
                 position.x - point.x,
                 position.y - point.y,
                 position.z - point.z,
             );
-            if residual.norm() <= tolerance {
+            if fused_tangent.is_some() {
+                if residual.norm() <= tolerance * (1.0 + NEWTON_FAST_VERIFY_MARGIN) {
+                    let Some(exact_pos) = self.position(ctx, parameter)? else {
+                        return Ok(Search::Witness(None));
+                    };
+                    residual = Vector3::new(
+                        exact_pos.x - point.x,
+                        exact_pos.y - point.y,
+                        exact_pos.z - point.z,
+                    );
+                    if residual.norm() <= tolerance {
+                        return Ok(Search::Witness(Some(parameter)));
+                    }
+                }
+            } else if residual.norm() <= tolerance {
                 return Ok(Search::Witness(Some(parameter)));
             }
             if self.curve.periodic() && parameter.get() == upper {
                 return Ok(Search::Stateless);
             }
-            let Some(tangent) = finite_or_refusal(curve_tangent_solved(
-                EvaluationAdmission::Standard,
-                self.geometry,
-                parameter.get(),
-            ))?
-            else {
-                return Ok(Search::Witness(None));
+            let tangent = match fused_tangent {
+                Some(tan) => tan,
+                None => {
+                    let Some(tan) = finite_or_refusal(curve_tangent_solved(
+                        EvaluationAdmission::Standard,
+                        self.geometry,
+                        parameter.get(),
+                    ))?
+                    else {
+                        return Ok(Search::Witness(None));
+                    };
+                    tan.get()
+                }
             };
-            let tangent = tangent.get();
             let denominator = tangent.dot(tangent);
             if !denominator.is_finite() || denominator <= 0.0 {
                 return Ok(Search::Witness(None));
@@ -464,29 +499,63 @@ impl<'curve> CurveInverter<'curve> {
                 parameter = next;
                 continue;
             }
-            let Some(position) = self.position(ctx, parameter)? else {
-                return Ok(Search::Witness(None));
+            let (position, fused_tangent) = if self.curve.periodic() {
+                let Some(pos) = self.position(ctx, parameter)? else {
+                    return Ok(Search::Witness(None));
+                };
+                (pos.get(), None)
+            } else {
+                match nurbs_curve_point_and_tangent_guarded_local(self.curve, parameter.get()) {
+                    Some((pos, tan)) => (pos, Some(tan)),
+                    None => {
+                        let Some(pos) = self.position(ctx, parameter)? else {
+                            return Ok(Search::Witness(None));
+                        };
+                        (pos.get(), None)
+                    }
+                }
             };
-            let residual = Vector3::new(
+            let mut residual = Vector3::new(
                 position.x - point.x,
                 position.y - point.y,
                 position.z - point.z,
             );
-            if residual.norm() <= tolerance {
+            if fused_tangent.is_some() {
+                if residual.norm() <= tolerance * (1.0 + NEWTON_FAST_VERIFY_MARGIN) {
+                    let Some(exact_pos) = self.position(ctx, parameter)? else {
+                        return Ok(Search::Witness(None));
+                    };
+                    residual = Vector3::new(
+                        exact_pos.x - point.x,
+                        exact_pos.y - point.y,
+                        exact_pos.z - point.z,
+                    );
+                    if residual.norm() <= tolerance {
+                        return Ok(Search::Witness(Some(parameter)));
+                    }
+                    return self
+                        .newton_exact_polish(ctx, point, tolerance, parameter, window, upper);
+                }
+            } else if residual.norm() <= tolerance {
                 return Ok(Search::Witness(Some(parameter)));
             }
             if self.curve.periodic() && parameter.get() == upper {
                 return Ok(Search::Stateless);
             }
-            let Some(tangent) = finite_or_refusal(curve_tangent_solved(
-                EvaluationAdmission::Standard,
-                self.geometry,
-                parameter.get(),
-            ))?
-            else {
-                return Ok(Search::Witness(None));
+            let tangent = match fused_tangent {
+                Some(tan) => tan,
+                None => {
+                    let Some(tan) = finite_or_refusal(curve_tangent_solved(
+                        EvaluationAdmission::Standard,
+                        self.geometry,
+                        parameter.get(),
+                    ))?
+                    else {
+                        return Ok(Search::Witness(None));
+                    };
+                    tan.get()
+                }
             };
-            let tangent = tangent.get();
             let denominator = tangent.dot(tangent);
             if !denominator.is_finite() || denominator <= 0.0 {
                 return Ok(Search::Witness(None));

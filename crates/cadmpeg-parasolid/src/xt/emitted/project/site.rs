@@ -569,19 +569,18 @@ pub fn refine_intersection_charts(
                     }
                 }
                 let index = cadmpeg_ir::index::ModelIndex::new_model_only(&check_ir);
-                for (curve_slot, solved) in refined {
-                    let curve = &brep.curves[curve_slot];
-                    let carried = edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
-                    if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)?
-                        && keeps_support_pcurves(
-                            ctx,
-                            &index,
-                            curve,
-                            &brep.procedural_curves,
-                            &proc_by_id,
-                            &solved,
-                        )?
-                    {
+                let filter = ChartFilter {
+                    index: Some(&index),
+                    curves: &brep.curves,
+                    procedural_curves: &brep.procedural_curves,
+                    proc_by_id: &proc_by_id,
+                    edges: &edges,
+                    vertices: &vertices,
+                };
+                let flags =
+                    filter_refined_charts(ctx, &filter, &refined, cadmpeg_core::parallelism())?;
+                for ((curve_slot, solved), keep) in refined.into_iter().zip(flags) {
+                    if keep {
                         kept.push((curve_slot, solved));
                     }
                 }
@@ -599,10 +598,17 @@ pub fn refine_intersection_charts(
                     edges.entry(curve).or_default().push(edge);
                 }
             }
-            for (curve_slot, solved) in refined {
-                let curve = &brep.curves[curve_slot];
-                let carried = edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
-                if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)? {
+            let filter = ChartFilter {
+                index: None,
+                curves: &brep.curves,
+                procedural_curves: &brep.procedural_curves,
+                proc_by_id: &proc_by_id,
+                edges: &edges,
+                vertices: &vertices,
+            };
+            let flags = filter_refined_charts(ctx, &filter, &refined, cadmpeg_core::parallelism())?;
+            for ((curve_slot, solved), keep) in refined.into_iter().zip(flags) {
+                if keep {
                     kept.push((curve_slot, solved));
                 }
             }
@@ -634,6 +640,85 @@ pub fn refine_intersection_charts(
         }
     }
     Ok(out)
+}
+
+struct ChartFilter<'a> {
+    index: Option<&'a cadmpeg_ir::index::ModelIndex<'a>>,
+    curves: &'a [cadmpeg_ir::geometry::Curve],
+    procedural_curves: &'a [cadmpeg_ir::geometry::ProceduralCurve],
+    proc_by_id: &'a HashMap<&'a cadmpeg_ir::ids::ProceduralCurveId, usize>,
+    edges: &'a HashMap<&'a cadmpeg_ir::ids::CurveId, Vec<&'a cadmpeg_ir::topology::Edge>>,
+    vertices: &'a HashMap<&'a cadmpeg_ir::ids::VertexId, cadmpeg_ir::math::Point3>,
+}
+
+fn filter_refined_charts(
+    ctx: &DecodeContext<'_>,
+    filter: &ChartFilter<'_>,
+    refined: &[(
+        usize,
+        std::sync::Arc<super::super::chart_refine::RefinedChart>,
+    )],
+    workers: usize,
+) -> Result<Vec<bool>, CodecError> {
+    const CHUNK: usize = 8;
+    const PAR_MIN: usize = 16;
+    let eval_one = |local: &DecodeContext<'_>,
+                    curve_slot: usize,
+                    solved: &super::super::chart_refine::RefinedChart|
+     -> Result<bool, CodecError> {
+        let curve = &filter.curves[curve_slot];
+        let carried = filter.edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
+        if !keeps_vertices(
+            local,
+            &curve.geometry,
+            &solved.curve,
+            carried,
+            filter.vertices,
+        )? {
+            return Ok(false);
+        }
+        match filter.index {
+            Some(index) => keeps_support_pcurves(
+                local,
+                index,
+                curve,
+                filter.procedural_curves,
+                filter.proc_by_id,
+                solved,
+            ),
+            None => Ok(true),
+        }
+    };
+    let mut flags = Vec::with_capacity(refined.len());
+    if workers > 1 && !cfg!(target_arch = "wasm32") && refined.len() >= PAR_MIN {
+        if let Some(index) = filter.index {
+            // Pre-initialize lazy ModelIndex maps once so workers hit lock-free reads.
+            // discarded-value: warms lazy OnceLock map before forking workers.
+            let _ = index.surfaces("", cadmpeg_ir::index::StandardIndex);
+            // discarded-value: warms lazy OnceLock map before forking workers.
+            let _ = index.curve_use_hull("");
+            // discarded-value: warms lazy OnceLock map before forking workers.
+            let _ = index.procedural_surface_for_surface("", cadmpeg_ir::index::StandardIndex);
+        }
+        let chunks: Vec<_> = refined.chunks(CHUNK).collect();
+        let prefix = ctx.fork_each(workers, &chunks, |local, chunk| {
+            let mut out = Vec::with_capacity(chunk.len());
+            for (curve_slot, solved) in *chunk {
+                out.push(eval_one(local, *curve_slot, solved).ok()?);
+            }
+            Some(out)
+        });
+        for fork in prefix {
+            if !ctx.commit_fork(&fork) {
+                break;
+            }
+            flags.extend(fork.value);
+        }
+    }
+    for (curve_slot, solved) in &refined[flags.len()..] {
+        flags.push(eval_one(ctx, *curve_slot, solved)?);
+    }
+    Ok(flags)
 }
 
 fn support_pcurve_context<'a>(
@@ -5013,5 +5098,106 @@ mod tests {
         };
         assert_eq!(face_limit.operation, "face-2");
         assert!(face_calls.lock().unwrap().contains(&0));
+    }
+
+    #[test]
+    fn filter_refined_charts_preserves_order_and_refusals() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy};
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+        use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, VertexId};
+        use cadmpeg_ir::math::Point3;
+        use std::sync::Arc;
+
+        let make_nurbs = |y_offset: f64| {
+            NurbsCurve::new(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                NurbsPoles3::Polynomial {
+                    points: vec![
+                        Point3::new(0.0, y_offset, 0.0),
+                        Point3::new(1.0, y_offset, 0.0),
+                    ],
+                },
+                false,
+            )
+            .unwrap()
+        };
+        let mut curves = Vec::new();
+        let mut refined = Vec::new();
+        for i in 0..32_usize {
+            let curve_id: CurveId = format!("test:model:curve#{i}").try_into().unwrap();
+            let proc_id: ProceduralCurveId = format!("test:model:proc#{i}").try_into().unwrap();
+            let stored = make_nurbs(0.0);
+            let moved = make_nurbs(if i % 3 == 0 { 0.0 } else { 1.0 });
+            curves.push(Curve {
+                id: curve_id,
+                source_object: None,
+                geometry: CurveGeometry::Procedural {
+                    construction: proc_id,
+                    cache: Some(SolvedCurveGeometry::Nurbs(stored)),
+                },
+                parameter_range: None,
+            });
+            refined.push((
+                i,
+                Arc::new(super::super::super::chart_refine::RefinedChart {
+                    curve: moved,
+                    chord_error_mm: 1.0e-6,
+                }),
+            ));
+        }
+        let v_start: VertexId = "test:model:v#0".try_into().unwrap();
+        let v_end: VertexId = "test:model:v#1".try_into().unwrap();
+        let mut vertices = HashMap::default();
+        vertices.insert(&v_start, Point3::new(0.0, 0.0, 0.0));
+        vertices.insert(&v_end, Point3::new(1.0, 0.0, 0.0));
+        let edge_storage: Vec<_> = curves
+            .iter()
+            .enumerate()
+            .map(|(i, curve)| cadmpeg_ir::topology::Edge {
+                id: format!("test:model:edge#{i}").try_into().unwrap(),
+                carrier: cadmpeg_ir::topology::EdgeCarrier::Curve(curve.id.clone()),
+                ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                    v_start.clone(),
+                    v_end.clone(),
+                )),
+                tolerance: None,
+            })
+            .collect();
+        let mut edges: HashMap<_, Vec<_>> = HashMap::default();
+        for (curve, edge) in curves.iter().zip(&edge_storage) {
+            edges.entry(&curve.id).or_default().push(edge);
+        }
+        let proc_by_id = HashMap::default();
+        let filter = ChartFilter {
+            index: None,
+            curves: &curves,
+            procedural_curves: &[],
+            proc_by_id: &proc_by_id,
+            edges: &edges,
+            vertices: &vertices,
+        };
+        let run = |workers, max_depth| {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_recursion_depth = max_depth;
+            let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+            let res =
+                filter_refined_charts(&ctx, &filter, &refined, workers).map_err(|e| e.to_string());
+            (res, ctx.resource_refusal())
+        };
+        for depth in [0, 1, 256] {
+            let serial = run(1, depth);
+            let parallel = run(4, depth);
+            assert_eq!(serial, parallel, "depth={depth}");
+            if depth == 256 {
+                let flags = serial.0.unwrap();
+                assert!(flags.iter().any(|&keep| keep));
+                assert!(flags.iter().any(|&keep| !keep));
+            } else if depth == 0 {
+                assert!(serial.1.is_some());
+            }
+        }
     }
 }

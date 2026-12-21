@@ -210,11 +210,24 @@ pub(super) fn check_procedural_support_consistency(
     evaluations: &ModelEvaluationPass,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    let ir = index.ir();
-    let model = PassEvaluator {
+    check_procedural_support_consistency_on(
+        ctx,
         index,
-        pass: evaluations,
-    };
+        evaluations,
+        findings,
+        cadmpeg_core::parallelism().min(4),
+    )
+}
+
+fn check_procedural_support_consistency_on(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'_>,
+    evaluations: &ModelEvaluationPass,
+    findings: &mut Vec<Finding>,
+    workers: usize,
+) -> Result<(), CodecError> {
+    const CHUNK: usize = 32;
+    let ir = index.ir();
     let curves = BorrowedIdentities::build(|add| {
         for curve in &ir.geometry.curves {
             add(curve.id.as_str(), &curve.geometry);
@@ -231,251 +244,363 @@ pub(super) fn check_procedural_support_consistency(
             }
         }
     });
-    for procedural in &ir.geometry.procedural_curves {
-        let Some(owner) = owners.get_unique(procedural.id.as_str()).copied() else {
-            continue;
-        };
-        let solved_fit = procedural.cache_fit_tolerance().map(FitTolerance::get);
-        if let crate::geometry::procedural_curves::ProceduralCurveDefinition::TolerantIntersection {
-            construction: intersection,
-            parameterization: Some(parameterization),
-            ..
-        } = procedural.definition()
-        {
-            let endpoints = intersection.endpoints();
-            let tolerance = intersection.tolerance().get();
-
-            let evaluated = parameterization
-                .parameter_range()
-                .endpoints()
-                .map(|parameter| model.curve_point(ctx, owner, parameter));
-            // The pass reports an evaluation its work cap skipped.
-            if evaluated
-                .iter()
-                .any(|evaluation| matches!(evaluation, Err(EvaluationFailure::WorkExhausted)))
-            {
-                continue;
-            }
-            let [start, end] = evaluated.map(measured_point);
-            let [Some(start), Some(end)] = [start?, end?] else {
-                super::record_finding(
-                    findings,
-                    Check::GeometricConsistency,
-                    Severity::Warning,
-                    Some(procedural.id.as_str()),
-                    crate::rule!("geometry_consistency.charted-tolerant-intersection-does-not-evaluate", 
-                        "charted tolerant intersection does not evaluate at both endpoints"
-                    ),
-                );
-                continue;
-            };
-            let mismatch = worse_mismatch(
-                Point3::distance(start, endpoints[0].get()),
-                Point3::distance(end, endpoints[1].get()),
-            );
-            let bound = coincidence_allowance(
-                tolerance,
-                &[solved_fit],
-                magnitude(&[start, end, endpoints[0].get(), endpoints[1].get()]),
-            );
-            if !mismatch.is_finite() || mismatch > bound {
-                super::record_finding(
-                    findings,
-                    Check::GeometricConsistency,
-                    Severity::Warning,
-                    Some(procedural.id.as_str()),
-                    crate::rule!("geometry_consistency.charted-tolerant-intersection-misses-endpoint-witnesses", 
-                        "charted tolerant intersection misses its endpoint witnesses by \
-                         {mismatch:.6}"
-                    ),
-                );
-            }
-            continue;
-        }
-        if let crate::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceOffset(
-            definition_payload,
-        ) = procedural.definition()
-        {
-            let context = definition_payload.context();
-            let base = definition_payload.base();
-            let base_endpoints = definition_payload.base_endpoints();
-            let offset = definition_payload.distance().get();
-            let Some(solved_curve) = curves.get(owner.as_str()) else {
-                continue;
-            };
-            let (solved_parameters, parameters) =
-                support_contract_parameters(index, owner.as_str(), context);
-            let solved = solved_parameters.map(|parameter| {
-                measured_point(crate::eval::decode::curve_point(
-                    ctx,
-                    solved_curve,
-                    parameter,
-                ))
-            });
-            let [Some(solved_start), Some(solved_end)] = [solved[0]?, solved[1]?] else {
-                continue;
-            };
-            let witness = construction_witness(context, parameters, |parameter| {
-                measured_point(crate::eval::decode::curve_point(
-                    ctx,
-                    solved_curve,
-                    parameter,
-                ))
-            })?;
-            let base_fit = curve_fits.get(base.as_str()).copied().flatten();
-            let Some(base) = curves.get(base.as_str()) else {
-                continue;
-            };
-            let base = base_endpoints.map(|parameter| match parameter {
-                Some(parameter) => {
-                    measured_point(crate::eval::decode::curve_point(ctx, base, parameter.get()))
-                }
-                None => Ok(None),
-            });
-            let [Some(base_start), Some(base_end)] = [base[0]?, base[1]?] else {
-                check_support_sides(
-                    ctx,
-                    (context, None, parameters, witness),
-                    SupportEndpointContract::Offset {
-                        endpoints: [solved_start, solved_end],
-                        distance: offset.abs(),
-                    },
-                    model,
-                    SideAllowance::validation(ir.tolerances.linear, solved_fit, solved_fit),
-                    procedural.id.as_str(),
-                    findings,
+    let lookups = ProceduralLookups {
+        curves,
+        owners,
+        curve_fits,
+    };
+    let items = &ir.geometry.procedural_curves;
+    let mut done = 0;
+    #[cfg(test)]
+    let test_capped = crate::test_support::evaluation_work::EVALUATION_CAP
+        .with(std::cell::Cell::get)
+        .is_some();
+    #[cfg(not(test))]
+    let test_capped = false;
+    if workers > 1 && !test_capped && !cfg!(target_arch = "wasm32") && items.len() > CHUNK {
+        // Pre-initialize shared ModelIndex maps once so workers read lock-free.
+        // discarded-value: warms lazy OnceLock map before forking workers.
+        let _ = index.surfaces("", StandardIndex);
+        // discarded-value: warms lazy OnceLock map before forking workers.
+        let _ = index.curve_use_hull("");
+        // discarded-value: warms lazy OnceLock map before forking workers.
+        let _ = index.procedural_surface_for_surface("", StandardIndex);
+        let shadow = ModelEvaluationPass::new();
+        let charge = |pass: &ModelEvaluationPass, consumed| {
+            pass.evaluate::<_, Point3>(EvaluationAdmission::Decode(ctx), |admission| {
+                crate::index::IndexQuery::work(
+                    &admission,
+                    consumed,
+                    "procedural support evaluations",
                 )?;
-                continue;
-            };
-            let construction = context.parameter_range().endpoints();
-            let [witness_start, witness_end] = if parameters == construction {
-                [solved_start, solved_end]
-            } else {
-                let witnesses = construction.map(|parameter| {
-                    measured_point(crate::eval::decode::curve_point(
-                        ctx,
-                        solved_curve,
-                        parameter,
-                    ))
-                });
-                let [Some(start), Some(end)] = [witnesses[0]?, witnesses[1]?] else {
-                    continue;
-                };
-                [start, end]
-            };
-            let offset_mismatch = worse_mismatch(
-                (Point3::distance(witness_start, base_start) - offset.abs()).abs(),
-                (Point3::distance(witness_end, base_end) - offset.abs()).abs(),
-            );
-            let bound = coincidence_allowance(
-                ir.tolerances.linear.get(),
-                &[solved_fit, base_fit],
-                magnitude(&[witness_start, witness_end, base_start, base_end]),
-            )
-            .max(procedural_support_allowance(
-                ir.tolerances.linear,
-                solved_fit,
-            ));
-            if !offset_mismatch.is_finite() || offset_mismatch > bound {
-                super::record_finding(
-                    findings,
-                    Check::GeometricConsistency,
-                    Severity::Warning,
-                    Some(procedural.id.as_str()),
-                    crate::rule!(
-                        "geometry_consistency.surface-offset-solved-curve-misses-base",
-                        "surface-offset solved curve misses its base offset distance by \
-                         {offset_mismatch:.6}"
-                    ),
-                );
+                Ok(())
+            })
+        };
+        let window_size = CHUNK.checked_mul(workers).unwrap_or(items.len());
+        'windows: for window in items.chunks(window_size) {
+            let chunks: Vec<_> = window.chunks(CHUNK).collect();
+            let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
+                let work = WorkBudget::new(1 << 20);
+                let model = PassEvaluator { index, pass: &work };
+                let mut local_findings = Vec::new();
+                for procedural in *chunk {
+                    if check_procedural_support_item(
+                        local,
+                        index,
+                        &lookups,
+                        model,
+                        procedural,
+                        &mut local_findings,
+                    )
+                    .is_err()
+                    {
+                        return None;
+                    }
+                    if work.exhausted() {
+                        return None;
+                    }
+                }
+                (!work.exhausted()).then(|| (work.consumed(), local_findings))
+            });
+            let complete = forks.len() == chunks.len();
+            for (chunk, fork) in chunks.iter().zip(forks) {
+                let consumed = fork.value.0;
+                if charge(&shadow, consumed).is_err() || !ctx.commit_fork(&fork) {
+                    break 'windows;
+                }
+                if charge(evaluations, consumed).is_err() {
+                    done += chunk.len();
+                    findings.extend(fork.value.1);
+                    break 'windows;
+                }
+                findings.extend(fork.value.1);
+                done += chunk.len();
             }
-            let (contract, constrained) = if parameters == construction {
-                (
-                    SupportEndpointContract::Coincident([base_start, base_end]),
-                    base_fit,
-                )
-            } else {
-                (
-                    SupportEndpointContract::Offset {
-                        endpoints: [solved_start, solved_end],
-                        distance: offset.abs(),
-                    },
-                    solved_fit,
-                )
-            };
+            if !complete {
+                break;
+            }
+        }
+    }
+    let model = PassEvaluator {
+        index,
+        pass: evaluations,
+    };
+    for procedural in &items[done..] {
+        check_procedural_support_item(ctx, index, &lookups, model, procedural, findings)?;
+    }
+    Ok(())
+}
+
+struct ProceduralLookups<'a> {
+    curves: BorrowedIdentities<'a, &'a crate::geometry::CurveGeometry>,
+    owners: BorrowedIdentities<'a, &'a crate::ids::CurveId>,
+    curve_fits: BorrowedIdentities<'a, Option<f64>>,
+}
+
+fn check_procedural_support_item<P: EvaluationWork>(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'_>,
+    lookups: &ProceduralLookups<'_>,
+    model: PassEvaluator<'_, '_, P>,
+    procedural: &crate::geometry::ProceduralCurve,
+    findings: &mut Vec<Finding>,
+) -> Result<(), CodecError> {
+    let curves = &lookups.curves;
+    let owners = &lookups.owners;
+    let curve_fits = &lookups.curve_fits;
+    let ir = index.ir();
+    let Some(owner) = owners.get_unique(procedural.id.as_str()).copied() else {
+        return Ok(());
+    };
+    let solved_fit = procedural.cache_fit_tolerance().map(FitTolerance::get);
+    if let crate::geometry::procedural_curves::ProceduralCurveDefinition::TolerantIntersection {
+        construction: intersection,
+        parameterization: Some(parameterization),
+        ..
+    } = procedural.definition()
+    {
+        let endpoints = intersection.endpoints();
+        let tolerance = intersection.tolerance().get();
+
+        let evaluated = parameterization
+            .parameter_range()
+            .endpoints()
+            .map(|parameter| model.curve_point(ctx, owner, parameter));
+        // The pass reports an evaluation its work cap skipped.
+        if evaluated
+            .iter()
+            .any(|evaluation| matches!(evaluation, Err(EvaluationFailure::WorkExhausted)))
+        {
+            return Ok(());
+        }
+        let [start, end] = evaluated.map(measured_point);
+        let [Some(start), Some(end)] = [start?, end?] else {
+            super::record_finding(
+                findings,
+                Check::GeometricConsistency,
+                Severity::Warning,
+                Some(procedural.id.as_str()),
+                crate::rule!(
+                    "geometry_consistency.charted-tolerant-intersection-does-not-evaluate",
+                    "charted tolerant intersection does not evaluate at both endpoints"
+                ),
+            );
+            return Ok(());
+        };
+        let mismatch = worse_mismatch(
+            Point3::distance(start, endpoints[0].get()),
+            Point3::distance(end, endpoints[1].get()),
+        );
+        let bound = coincidence_allowance(
+            tolerance,
+            &[solved_fit],
+            magnitude(&[start, end, endpoints[0].get(), endpoints[1].get()]),
+        );
+        if !mismatch.is_finite() || mismatch > bound {
+            super::record_finding(
+                findings,
+                Check::GeometricConsistency,
+                Severity::Warning,
+                Some(procedural.id.as_str()),
+                crate::rule!(
+                    "geometry_consistency.charted-tolerant-intersection-misses-endpoint-witnesses",
+                    "charted tolerant intersection misses its endpoint witnesses by \
+                     {mismatch:.6}"
+                ),
+            );
+        }
+        return Ok(());
+    }
+    if let crate::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceOffset(
+        definition_payload,
+    ) = procedural.definition()
+    {
+        let context = definition_payload.context();
+        let base = definition_payload.base();
+        let base_endpoints = definition_payload.base_endpoints();
+        let offset = definition_payload.distance().get();
+        let Some(solved_curve) = curves.get(owner.as_str()) else {
+            return Ok(());
+        };
+        let (solved_parameters, parameters) =
+            support_contract_parameters(index, owner.as_str(), context);
+        let solved = solved_parameters.map(|parameter| {
+            measured_point(crate::eval::decode::curve_point(
+                ctx,
+                solved_curve,
+                parameter,
+            ))
+        });
+        let [Some(solved_start), Some(solved_end)] = [solved[0]?, solved[1]?] else {
+            return Ok(());
+        };
+        let witness = construction_witness(context, parameters, |parameter| {
+            measured_point(crate::eval::decode::curve_point(
+                ctx,
+                solved_curve,
+                parameter,
+            ))
+        })?;
+        let base_fit = curve_fits.get(base.as_str()).copied().flatten();
+        let Some(base) = curves.get(base.as_str()) else {
+            return Ok(());
+        };
+        let base = base_endpoints.map(|parameter| match parameter {
+            Some(parameter) => {
+                measured_point(crate::eval::decode::curve_point(ctx, base, parameter.get()))
+            }
+            None => Ok(None),
+        });
+        let [Some(base_start), Some(base_end)] = [base[0]?, base[1]?] else {
             check_support_sides(
                 ctx,
                 (context, None, parameters, witness),
-                contract,
+                SupportEndpointContract::Offset {
+                    endpoints: [solved_start, solved_end],
+                    distance: offset.abs(),
+                },
                 model,
-                SideAllowance::validation(ir.tolerances.linear, constrained, solved_fit),
+                SideAllowance::validation(ir.tolerances.linear, solved_fit, solved_fit),
                 procedural.id.as_str(),
                 findings,
             )?;
-            continue;
+            return Ok(());
+        };
+        let construction = context.parameter_range().endpoints();
+        let [witness_start, witness_end] = if parameters == construction {
+            [solved_start, solved_end]
+        } else {
+            let witnesses = construction.map(|parameter| {
+                measured_point(crate::eval::decode::curve_point(
+                    ctx,
+                    solved_curve,
+                    parameter,
+                ))
+            });
+            let [Some(start), Some(end)] = [witnesses[0]?, witnesses[1]?] else {
+                return Ok(());
+            };
+            [start, end]
+        };
+        let offset_mismatch = worse_mismatch(
+            (Point3::distance(witness_start, base_start) - offset.abs()).abs(),
+            (Point3::distance(witness_end, base_end) - offset.abs()).abs(),
+        );
+        let bound = coincidence_allowance(
+            ir.tolerances.linear.get(),
+            &[solved_fit, base_fit],
+            magnitude(&[witness_start, witness_end, base_start, base_end]),
+        )
+        .max(procedural_support_allowance(
+            ir.tolerances.linear,
+            solved_fit,
+        ));
+        if !offset_mismatch.is_finite() || offset_mismatch > bound {
+            super::record_finding(
+                findings,
+                Check::GeometricConsistency,
+                Severity::Warning,
+                Some(procedural.id.as_str()),
+                crate::rule!(
+                    "geometry_consistency.surface-offset-solved-curve-misses-base",
+                    "surface-offset solved curve misses its base offset distance by \
+                     {offset_mismatch:.6}"
+                ),
+            );
         }
-        let (context, third) = match procedural.definition() {
-            crate::geometry::procedural_curves::ProceduralCurveDefinition::Law { context, .. } => {
-                (std::borrow::Cow::Borrowed(context), None)
-            }
-            crate::geometry::procedural_curves::ProceduralCurveDefinition::Intersection { context, .. } => {
-                (std::borrow::Cow::Borrowed(context), None)
-            }
-            crate::geometry::procedural_curves::ProceduralCurveDefinition::Silhouette(definition_payload) => (
-                std::borrow::Cow::Borrowed(definition_payload.context()),
-                None,
-            ),
-            crate::geometry::procedural_curves::ProceduralCurveDefinition::Projection(definition_payload) => {
-                let context = definition_payload.context();
-
-                (std::borrow::Cow::Borrowed(context), None)
-            }
-            crate::geometry::procedural_curves::ProceduralCurveDefinition::TwoSidedOffset(definition_payload) => {
-                let context = definition_payload.context();
-                {
-                    (std::borrow::Cow::Borrowed(context), None)
-                }
-            }
-            crate::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
-                (std::borrow::Cow::Borrowed(family.context()), None)
-            }
-            crate::geometry::procedural_curves::ProceduralCurveDefinition::Spring(definition_payload) => (
-                std::borrow::Cow::Borrowed(definition_payload.support_context()),
-                None,
-            ),
-            crate::geometry::procedural_curves::ProceduralCurveDefinition::ThreeSurfaceIntersection(
-                definition_payload,
-            ) => {
-                let context = definition_payload.context();
-                let third = definition_payload.third();
-                (std::borrow::Cow::Borrowed(context), Some(third))
-            }
-            _ => continue,
+        let (contract, constrained) = if parameters == construction {
+            (
+                SupportEndpointContract::Coincident([base_start, base_end]),
+                base_fit,
+            )
+        } else {
+            (
+                SupportEndpointContract::Offset {
+                    endpoints: [solved_start, solved_end],
+                    distance: offset.abs(),
+                },
+                solved_fit,
+            )
         };
-        let Some(curve) = curves.get(owner.as_str()) else {
-            continue;
-        };
-        let (solved_parameters, parameters) =
-            support_contract_parameters(index, owner.as_str(), &context);
-        let solved = solved_parameters.map(|parameter| {
-            measured_point(crate::eval::decode::curve_point(ctx, curve, parameter))
-        });
-        let [Some(solved_start), Some(solved_end)] = [solved[0]?, solved[1]?] else {
-            continue;
-        };
-        let witness = construction_witness(&context, parameters, |parameter| {
-            measured_point(crate::eval::decode::curve_point(ctx, curve, parameter))
-        })?;
         check_support_sides(
             ctx,
-            (&context, third, parameters, witness),
-            SupportEndpointContract::Coincident([solved_start, solved_end]),
+            (context, None, parameters, witness),
+            contract,
             model,
-            SideAllowance::validation(ir.tolerances.linear, solved_fit, solved_fit),
+            SideAllowance::validation(ir.tolerances.linear, constrained, solved_fit),
             procedural.id.as_str(),
             findings,
         )?;
+        return Ok(());
     }
+    let (context, third) = match procedural.definition() {
+        crate::geometry::procedural_curves::ProceduralCurveDefinition::Law { context, .. } => {
+            (std::borrow::Cow::Borrowed(context), None)
+        }
+        crate::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
+            context,
+            ..
+        } => (std::borrow::Cow::Borrowed(context), None),
+        crate::geometry::procedural_curves::ProceduralCurveDefinition::Silhouette(
+            definition_payload,
+        ) => (
+            std::borrow::Cow::Borrowed(definition_payload.context()),
+            None,
+        ),
+        crate::geometry::procedural_curves::ProceduralCurveDefinition::Projection(
+            definition_payload,
+        ) => {
+            let context = definition_payload.context();
+
+            (std::borrow::Cow::Borrowed(context), None)
+        }
+        crate::geometry::procedural_curves::ProceduralCurveDefinition::TwoSidedOffset(
+            definition_payload,
+        ) => {
+            let context = definition_payload.context();
+            (std::borrow::Cow::Borrowed(context), None)
+        }
+        crate::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
+            family,
+            ..
+        } => (std::borrow::Cow::Borrowed(family.context()), None),
+        crate::geometry::procedural_curves::ProceduralCurveDefinition::Spring(
+            definition_payload,
+        ) => (
+            std::borrow::Cow::Borrowed(definition_payload.support_context()),
+            None,
+        ),
+        crate::geometry::procedural_curves::ProceduralCurveDefinition::ThreeSurfaceIntersection(
+            definition_payload,
+        ) => {
+            let context = definition_payload.context();
+            let third = definition_payload.third();
+            (std::borrow::Cow::Borrowed(context), Some(third))
+        }
+        _ => return Ok(()),
+    };
+    let Some(curve) = curves.get(owner.as_str()) else {
+        return Ok(());
+    };
+    let (solved_parameters, parameters) =
+        support_contract_parameters(index, owner.as_str(), &context);
+    let solved = solved_parameters
+        .map(|parameter| measured_point(crate::eval::decode::curve_point(ctx, curve, parameter)));
+    let [Some(solved_start), Some(solved_end)] = [solved[0]?, solved[1]?] else {
+        return Ok(());
+    };
+    let witness = construction_witness(&context, parameters, |parameter| {
+        measured_point(crate::eval::decode::curve_point(ctx, curve, parameter))
+    })?;
+    check_support_sides(
+        ctx,
+        (&context, third, parameters, witness),
+        SupportEndpointContract::Coincident([solved_start, solved_end]),
+        model,
+        SideAllowance::validation(ir.tolerances.linear, solved_fit, solved_fit),
+        procedural.id.as_str(),
+        findings,
+    )?;
     Ok(())
 }
 
@@ -538,7 +663,7 @@ enum SupportEndpointContract {
     },
 }
 
-fn check_support_sides(
+fn check_support_sides<P: EvaluationWork>(
     ctx: &DecodeContext<'_>,
     supports: (
         &crate::geometry::intersection_curves::IntcurveSupportContext,
@@ -547,7 +672,7 @@ fn check_support_sides(
         Option<ConstructionWitness>,
     ),
     contract: SupportEndpointContract,
-    model: PassEvaluator<'_, '_>,
+    model: PassEvaluator<'_, '_, P>,
     allowance: SideAllowance,
     entity: &str,
     findings: &mut Vec<Finding>,
@@ -625,7 +750,7 @@ pub fn cache_support_endpoint_failures(
     Ok(sides)
 }
 
-fn visit_support_failures(
+fn visit_support_failures<P: EvaluationWork>(
     ctx: &DecodeContext<'_>,
     supports: (
         &crate::geometry::intersection_curves::IntcurveSupportContext,
@@ -634,7 +759,7 @@ fn visit_support_failures(
         Option<ConstructionWitness>,
     ),
     contract: SupportEndpointContract,
-    model: PassEvaluator<'_, '_>,
+    model: PassEvaluator<'_, '_, P>,
     allowance: SideAllowance,
     mut failure: impl FnMut(usize, f64),
 ) -> Result<(), CodecError> {
@@ -2163,6 +2288,111 @@ mod parallel_tests {
             let serial = run(1, 256);
             assert!(serial
                 .3
+                .iter()
+                .any(|finding| finding.severity == Severity::Warning));
+            assert_eq!(serial, run(4, 256));
+        });
+    }
+
+    #[test]
+    fn procedural_support_check_preserves_order_and_refusals() {
+        use crate::geometry::intersection_curves::{
+            TolerantIntersectionConstruction, TolerantIntersectionParameterization,
+        };
+        use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+        use crate::geometry::ProceduralCurve;
+        use crate::ids::ProceduralCurveId;
+
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let supports = [
+            ir.geometry.surfaces[0].id.clone(),
+            ir.geometry.surfaces[1].id.clone(),
+        ];
+        let template_curve = ir.geometry.curves[0].clone();
+        ir.geometry.curves.clear();
+        ir.geometry.procedural_curves.clear();
+        let pcurve = PcurveGeometry::Line(
+            crate::geometry::pcurve::LinePcurve::try_new(
+                crate::math::Point2::new(0.0, 0.0),
+                crate::math::Point2::new(1.0, 0.0),
+            )
+            .unwrap(),
+        );
+        for i in 0..80_usize {
+            let proc_id: ProceduralCurveId = format!("test:model:proc#{i}").try_into().unwrap();
+            let curve_id: crate::ids::CurveId = format!("test:model:curve#{i}").try_into().unwrap();
+            let mut curve = template_curve.clone();
+            curve.id = curve_id.clone();
+            let miss = if i % 7 == 0 { 10.0 } else { 0.0 };
+            curve.geometry = crate::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                crate::geometry::analytic::LineCurve::try_new(
+                    Point3::new(miss, 0.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            ));
+            ir.geometry.curves.push(curve);
+            ir.geometry
+                .add_procedural_curve(
+                    &curve_id,
+                    ProceduralCurve::new(
+                        proc_id,
+                        ProceduralCurveDefinition::TolerantIntersection {
+                            construction: TolerantIntersectionConstruction::try_new(
+                                supports.clone(),
+                                [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+                                1.0e-4,
+                            )
+                            .unwrap(),
+                            parameterization: Some(
+                                TolerantIntersectionParameterization::try_new(
+                                    [pcurve.clone(), pcurve.clone()],
+                                    [0.0, 1.0],
+                                )
+                                .unwrap(),
+                            ),
+                            cache: None,
+                        },
+                    ),
+                )
+                .unwrap();
+        }
+        let index = crate::index::ModelIndex::new_model_only(&ir);
+        let run = |workers, depth| {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_recursion_depth = depth;
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+            let pass = ModelEvaluationPass::new();
+            let mut findings = Vec::new();
+            let result = check_procedural_support_consistency_on(
+                &ctx,
+                &index,
+                &pass,
+                &mut findings,
+                workers,
+            );
+            pass.report(&mut findings);
+            (
+                result.map_err(|e| e.to_string()),
+                ctx.resource_refusal(),
+                findings,
+            )
+        };
+        for depth in [0, 1, 256] {
+            let serial = run(1, depth);
+            assert_eq!(serial, run(4, depth), "depth={depth}");
+            if depth == 0 {
+                assert!(serial.1.is_some());
+            }
+            if depth == 256 {
+                assert!(!serial.2.is_empty());
+            }
+        }
+        crate::test_support::evaluation_work::with_evaluation_cap(0, || {
+            let serial = run(1, 256);
+            assert!(serial
+                .2
                 .iter()
                 .any(|finding| finding.severity == Severity::Warning));
             assert_eq!(serial, run(4, 256));

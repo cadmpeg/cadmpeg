@@ -473,6 +473,14 @@ impl SldprtNative {
         namespace: &cadmpeg_ir::NativeNamespace,
         linear: cadmpeg_ir::scalar::PositiveLength,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
+        Self::load_with_expected_lanes(ctx, namespace, linear).map(|(native, _)| native)
+    }
+
+    pub(crate) fn load_with_expected_lanes(
+        ctx: &DecodeContext<'_>,
+        namespace: &cadmpeg_ir::NativeNamespace,
+        linear: cadmpeg_ir::scalar::PositiveLength,
+    ) -> Result<(Self, Vec<(usize, FeatureInputLane)>), cadmpeg_ir::NativeConvertError> {
         macro_rules! read_arena {
             ($name:literal) => {
                 namespace.arena_as_for_decode(ctx, $name)?
@@ -944,8 +952,8 @@ impl SldprtNative {
             lane.sketch_entities
                 .sort_by_key(super::records::SketchInputEntity::ordinal);
         }
-        lanes::admit(&native, ctx, linear)?;
-        Ok(native)
+        let expected_lanes = lanes::admit(&native, ctx, linear)?;
+        Ok((native, expected_lanes))
     }
 
     pub(crate) fn store(
