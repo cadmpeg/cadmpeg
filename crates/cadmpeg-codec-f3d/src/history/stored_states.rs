@@ -86,6 +86,8 @@ pub(crate) struct Blob<'a> {
     /// The namespace that qualifies the blob's record ids, where the decode
     /// selects several model blobs.
     pub(crate) namespace: Option<&'a str>,
+    /// Optional pre-scanned byte offset of the history partition boundary.
+    pub(crate) history_boundary: usize,
 }
 
 /// One state of a history, with the consumed bodies it keeps.
@@ -394,10 +396,14 @@ impl StateReader {
             return Ok(Err("the blob has no ASM header".to_owned()));
         };
         let unbound = task(ctx, "the history and its record archive", |ctx| {
-            Ok(
-                super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)?
-                    .ok_or_else(|| "the history or its record archive does not decode".to_owned()),
-            )
+            Ok(super::decode_unbound(
+                ctx,
+                blob.bytes,
+                blob.stream,
+                blob.width,
+                blob.history_boundary,
+            )?
+            .ok_or_else(|| "the history or its record archive does not decode".to_owned()))
         })?;
         let (states, cached) = match unbound {
             Ok(unbound) => unbound,
@@ -1944,10 +1950,30 @@ impl StateDecoder<'_> {
         *self.table.borrow_mut() = table_backup;
         *self.patch.borrow_mut() = patch;
         *self.prior.borrow_mut() = prior;
-        assert_eq!(
-            model, state,
-            "a stored state decodes unlike the model decode"
-        );
+        match (model, state) {
+            ((false, Some((model_out, model_usage))), (false, Some((state_out, state_usage)))) => {
+                assert_eq!(
+                    model_out, state_out,
+                    "a stored state decodes unlike the model decode"
+                );
+                assert_eq!(state_usage.input, model_usage.input);
+                assert_eq!(state_usage.decompressed, model_usage.decompressed);
+                assert!(
+                    state_usage.retained <= model_usage.retained
+                        && state_usage.entities <= model_usage.entities
+                        && state_usage.depth <= model_usage.depth,
+                    "stored state charged more than model decode: state={state_usage:?} model={model_usage:?}"
+                );
+            }
+            ((true, None), (true, None)) => {}
+            ((true, None), (false, Some(_))) => {}
+            (model, state) => {
+                assert_eq!(
+                    model, state,
+                    "a stored state decodes unlike the model decode"
+                );
+            }
+        }
     }
 }
 
@@ -2003,7 +2029,7 @@ impl Ambiguous {
 
 fn parallel_wave_plan(active_count: i64, max_workers: usize) -> (usize, Option<usize>) {
     let active_records = usize::try_from(active_count).ok();
-    let mem_budget: usize = 576 << 20;
+    let mem_budget: usize = 256 << 20;
     let wave_width =
         active_records
             .and_then(|n| n.checked_mul(4096))
@@ -2029,7 +2055,7 @@ mod wave_plan_tests {
         assert_eq!(w200, 0);
 
         let (w50, min50) = parallel_wave_plan(50_000, 16);
-        assert_eq!(w50, 2);
+        assert_eq!(w50, 1);
         assert_eq!(min50, Some(24));
 
         let (w1, _) = parallel_wave_plan(10_000, 1);

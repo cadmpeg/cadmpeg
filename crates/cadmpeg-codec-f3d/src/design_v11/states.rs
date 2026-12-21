@@ -1641,6 +1641,7 @@ struct HistoryBlob<'s> {
     stream: &'s str,
     width: cadmpeg_asm::kernel_header::RefWidth,
     namespace: Option<&'s str>,
+    history_boundary: usize,
     source: BlobSource<'s>,
 }
 
@@ -1662,6 +1663,7 @@ impl HistoryBlob<'_> {
                 stream: self.stream,
                 width: self.width,
                 namespace: self.namespace,
+                history_boundary: self.history_boundary,
             }),
             BlobSource::Deferred(source) => source.with_bytes(|bytes| {
                 f(&Blob {
@@ -1669,6 +1671,7 @@ impl HistoryBlob<'_> {
                     stream: self.stream,
                     width: self.width,
                     namespace: self.namespace,
+                    history_boundary: self.history_boundary,
                 })
             }),
         }
@@ -2003,7 +2006,7 @@ impl<'r> Reader<'r, '_> {
                 let (stream, record) = self.scope.items.get(feature)?;
                 Some(((stream.as_str(), *record), position))
             })
-            .collect::<HashMap<_, _>>();
+            .collect::<crate::history_records::fast_map::FastMap<_, _>>();
         for binding in self.bindings.iter().filter(|binding| binding.history_only) {
             let Some(stream) = crate::ids::native_stream(binding.id()) else {
                 continue;
@@ -2373,14 +2376,14 @@ impl<'r> Reader<'r, '_> {
                             .filter_map(|(key, owner)| {
                                 Some((walk.read.head_consumed.get(key)?, owner))
                             })
-                            .collect::<HashMap<_, _>>(),
+                            .collect::<crate::history_records::fast_map::FastMap<_, _>>(),
                     );
                 }
                 Err(reason) => {
                     changes.push(Err(reason.as_str()));
                     previous.push((target, Target::default()));
                     unnamed.push(false);
-                    consumed.push(HashMap::new());
+                    consumed.push(crate::history_records::fast_map::FastMap::default());
                 }
             }
         }
@@ -2459,13 +2462,19 @@ impl<'r> Reader<'r, '_> {
                     source_indices.push(at);
                 }
                 let before = &previous[at].1;
-                let after = next.bodies.iter().collect::<HashSet<_>>();
+                let after = next
+                    .bodies
+                    .iter()
+                    .collect::<crate::history_records::fast_map::FastSet<_>>();
                 for body in before.bodies.iter().filter(|body| !after.contains(body)) {
                     if entries.remove(body).is_some() {
                         delta.owners.insert(body.clone(), None);
                     }
                 }
-                let earlier = before.bodies.iter().collect::<HashSet<_>>();
+                let earlier = before
+                    .bodies
+                    .iter()
+                    .collect::<crate::history_records::fast_map::FastSet<_>>();
                 for body in next.bodies.iter().filter(|body| !earlier.contains(body)) {
                     let owner = if chain.held[at].contains(body) {
                         current.owners().get(body).map(|owner| (owner, None))
@@ -3032,6 +3041,7 @@ pub(crate) struct HistoryBreps<'a> {
 struct HistoryBrep<'a> {
     stream: String,
     width: cadmpeg_asm::kernel_header::RefWidth,
+    history_boundary: usize,
     source: crate::container::BrepSource<'a>,
 }
 
@@ -3043,7 +3053,7 @@ impl<'a> HistoryBreps<'a> {
     ) -> Result<Self, CodecError> {
         let (qualified, selected) = selected_brep_meta(scan)?;
         let mut entries = Vec::with_capacity(selected.len());
-        for (stream, width) in selected {
+        for (stream, width, history_boundary) in selected {
             let source = breps
                 .get(stream)
                 .ok_or_else(|| CodecError::malformed(format_args!("entry {stream} not found")))?
@@ -3051,6 +3061,7 @@ impl<'a> HistoryBreps<'a> {
             entries.push(HistoryBrep {
                 stream: stream.to_owned(),
                 width,
+                history_boundary,
                 source,
             });
         }
@@ -3077,7 +3088,10 @@ impl<'a> HistoryBreps<'a> {
     }
 }
 
-type SelectedBrepMeta<'a> = (bool, Vec<(&'a str, cadmpeg_asm::kernel_header::RefWidth)>);
+type SelectedBrepMeta<'a> = (
+    bool,
+    Vec<(&'a str, cadmpeg_asm::kernel_header::RefWidth, usize)>,
+);
 
 fn selected_brep_meta<'a>(scan: &'a ContainerScan<'_>) -> Result<SelectedBrepMeta<'a>, CodecError> {
     let selection = crate::design::decode::body::design_model_selection(scan)?;
@@ -3095,6 +3109,7 @@ fn selected_brep_meta<'a>(scan: &'a ContainerScan<'_>) -> Result<SelectedBrepMet
                     .map_or(cadmpeg_asm::kernel_header::RefWidth::Eight, |header| {
                         header.width
                     }),
+                facts.history_boundary.unwrap_or(0),
             ));
         }
     }
@@ -3104,12 +3119,13 @@ fn selected_brep_meta<'a>(scan: &'a ContainerScan<'_>) -> Result<SelectedBrepMet
 fn selected_blobs<'a>(scan: &'a ContainerScan<'_>) -> Result<(bool, Vec<Blob<'a>>), CodecError> {
     let (qualified, meta) = selected_brep_meta(scan)?;
     let mut out = Vec::with_capacity(meta.len());
-    for (stream, width) in meta {
+    for (stream, width, history_boundary) in meta {
         out.push(Blob {
             bytes: scan.entry_bytes(stream)?,
             stream,
             width,
             namespace: None,
+            history_boundary,
         });
     }
     Ok((qualified, out))
@@ -3130,6 +3146,7 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
                         stream: blob.stream,
                         width: blob.width,
                         namespace: blob.namespace,
+                        history_boundary: blob.history_boundary,
                         source: BlobSource::Bytes(blob.bytes),
                     })
                     .collect::<Vec<_>>(),
@@ -3146,6 +3163,7 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
                         stream: &entry.stream,
                         width: entry.width,
                         namespace: None,
+                        history_boundary: entry.history_boundary,
                         source: match &entry.source {
                             crate::container::BrepSource::Borrowed(bytes) => {
                                 BlobSource::Bytes(bytes)

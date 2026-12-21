@@ -2949,7 +2949,7 @@ fn project_document(
     let mut projected = crate::design_v11::Projected::default();
     let sources = crate::design_v11::Sources {
         body_tails,
-        records: &decoded.records,
+        records: &mut decoded.records,
         sketches: &decoded.sketches,
         parameters: &decoded.parameters,
     };

@@ -130,6 +130,8 @@ struct Run {
 /// The pass and record that emitted each row of each arena of a graph.
 #[derive(Clone)]
 pub struct RowOrder {
+    /// The pass of the last mark.
+    pass: Pass,
     /// The order of the rows emitted since the last mark.
     key: u64,
     /// The number of rows of each arena at the last mark.
@@ -142,6 +144,7 @@ pub struct RowOrder {
 impl Default for RowOrder {
     fn default() -> Self {
         Self {
+            pass: Pass::End,
             key: 0,
             lens: [0; ARENAS],
             runs: std::array::from_fn(|_| Vec::new()),
@@ -151,45 +154,180 @@ impl Default for RowOrder {
 }
 
 impl RowOrder {
-    fn at(&mut self, key: u64, lens: &[usize; ARENAS]) {
-        for ((runs, last), &len) in self.runs.iter_mut().zip(&mut self.lens).zip(lens) {
-            if len == *last {
-                continue;
-            }
-            match len.checked_sub(*last) {
-                Some(grown) => {
-                    if let (Ok(grown_u32), Ok(start_u32)) =
-                        (u32::try_from(grown), u32::try_from(*last))
-                    {
-                        runs.push(Run {
-                            key: self.key,
-                            unit: u32::MAX,
-                            len: grown_u32,
-                            start: start_u32,
-                        });
-                    } else {
-                        self.broken = true;
-                    }
+    #[inline]
+    fn mark_one(&mut self, arena: usize, len: usize) {
+        let last = &mut self.lens[arena];
+        if len == *last {
+            return;
+        }
+        match len.checked_sub(*last) {
+            Some(grown) => {
+                if let (Ok(grown_u32), Ok(start_u32)) = (u32::try_from(grown), u32::try_from(*last))
+                {
+                    self.runs[arena].push(Run {
+                        key: self.key,
+                        unit: u32::MAX,
+                        len: grown_u32,
+                        start: start_u32,
+                    });
+                } else {
+                    self.broken = true;
                 }
-                None => self.broken = true,
             }
-            *last = len;
+            None => self.broken = true,
+        }
+        *last = len;
+    }
+
+    fn at(&mut self, key: u64, lens: &[usize; ARENAS]) {
+        for (arena, &len) in lens.iter().enumerate() {
+            self.mark_one(arena, len);
         }
         self.key = key;
     }
+}
+
+macro_rules! arena_names {
+    ($($arena:ident),*) => {
+        const ARENA_NAMES: [&str; ARENAS] = [$(stringify!($arena)),*];
+    };
+}
+asm_arenas!(arena_names);
+
+const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn arena_idx(name: &str) -> Option<usize> {
+    let target = name.as_bytes();
+    let mut i = 0;
+    while i < ARENA_NAMES.len() {
+        if bytes_eq(ARENA_NAMES[i].as_bytes(), target) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+macro_rules! mark_arena {
+    ($order:expr, $self:expr, $arena:ident) => {
+        if let Some(idx) = const { arena_idx(stringify!($arena)) } {
+            $order.mark_one(idx, $self.$arena.len());
+        }
+    };
 }
 
 impl AsmBrep {
     /// Starts the rows that `pass` emits for the record `index`, where the
     /// decode records the order of the rows.
     pub(crate) fn mark(&mut self, pass: Pass, index: usize) {
-        if self.order.is_none() {
+        let Some(order) = self.order.as_deref_mut() else {
+            return;
+        };
+        let next_key = key(pass, index);
+        let prev = order.pass;
+        order.pass = pass;
+        if matches!(pass, Pass::End) || matches!(prev, Pass::End) {
+            let lens = lens(self);
+            if let Some(order) = self.order.as_deref_mut() {
+                order.at(next_key, &lens);
+            }
             return;
         }
-        let lens = lens(self);
-        if let Some(order) = self.order.as_deref_mut() {
-            order.at(key(pass, index), &lens);
+        match prev {
+            Pass::Points => mark_arena!(order, self, points),
+            Pass::Vertices => {
+                mark_arena!(order, self, vertices);
+                mark_arena!(order, self, vertex_ownerships);
+                mark_arena!(order, self, tolerant_vertex_tails);
+            }
+            Pass::Edges => {
+                mark_arena!(order, self, edges);
+                mark_arena!(order, self, edge_continuities);
+                mark_arena!(order, self, edge_ownerships);
+                mark_arena!(order, self, tolerant_edge_tails);
+                mark_arena!(order, self, undecoded_procedural_curve_edges);
+                mark_arena!(order, self, approximated_procedural_curve_edges);
+            }
+            Pass::Coedges => {
+                mark_arena!(order, self, coedges);
+                mark_arena!(order, self, tolerant_coedge_parameters);
+                mark_arena!(order, self, pcurves);
+                mark_arena!(order, self, curves);
+                mark_arena!(order, self, procedural_curves);
+            }
+            Pass::Loops => mark_arena!(order, self, loops),
+            Pass::FaceRows => {
+                mark_arena!(order, self, faces);
+                mark_arena!(order, self, face_sidedness);
+                mark_arena!(order, self, face_native_keys);
+            }
+            Pass::Shells => mark_arena!(order, self, shells),
+            Pass::Carriers => {
+                mark_arena!(order, self, surfaces);
+                mark_arena!(order, self, curves);
+                mark_arena!(order, self, procedural_surfaces);
+                mark_arena!(order, self, procedural_curves);
+                mark_arena!(order, self, unknowns);
+            }
+            Pass::Pcurves => {
+                mark_arena!(order, self, pcurves);
+                mark_arena!(order, self, curves);
+                mark_arena!(order, self, procedural_curves);
+                mark_arena!(order, self, unknowns);
+            }
+            Pass::Containers => {
+                mark_arena!(order, self, bodies);
+                mark_arena!(order, self, regions);
+                mark_arena!(order, self, shells);
+                mark_arena!(order, self, transform_hints);
+                mark_arena!(order, self, body_native_keys);
+            }
+            Pass::Attributes | Pass::InheritedAttributes => {
+                mark_arena!(order, self, attributes);
+            }
+            Pass::Unknowns => {
+                mark_arena!(order, self, unknowns);
+                mark_arena!(order, self, unbounded_faces);
+            }
+            Pass::Faces => {
+                mark_arena!(order, self, mesh_surface_sentinels);
+                mark_arena!(order, self, unbounded_faces);
+                mark_arena!(order, self, unknowns);
+            }
+            Pass::WireShells => {
+                mark_arena!(order, self, wire_topologies);
+                mark_arena!(order, self, shells);
+            }
+            Pass::SavedEdges => {
+                mark_arena!(order, self, bodies);
+                mark_arena!(order, self, regions);
+                mark_arena!(order, self, shells);
+                mark_arena!(order, self, faces);
+                mark_arena!(order, self, loops);
+                mark_arena!(order, self, coedges);
+                mark_arena!(order, self, edges);
+                mark_arena!(order, self, body_native_keys);
+            }
+            Pass::PointEdges => {
+                mark_arena!(order, self, edges);
+                mark_arena!(order, self, points);
+                mark_arena!(order, self, curves);
+            }
+            Pass::End => {}
         }
+        order.key = next_key;
     }
 }
 
