@@ -16,9 +16,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase};
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::OccurrenceId;
@@ -69,12 +71,15 @@ impl Track {
 pub(super) struct StatePoses {
     tracks: BTreeMap<Instance, Track>,
     positions: BTreeMap<FeatureId, usize>,
-    /// The features whose changes of occurrence poses the tables state.
+    /// The features that change poses or create an occurrence, and nothing
+    /// else of the membership, where the tables state the poses before them.
     read: BTreeSet<FeatureId>,
 }
 
 impl StatePoses {
-    /// Whether the states before `feature` hold the occurrence poses before it.
+    /// Whether the states before `feature` hold the occurrence poses and the
+    /// membership before it. A feature that gives an occurrence or a body
+    /// another owner is not read.
     pub(super) fn reads(&self, feature: &FeatureId) -> bool {
         self.read.contains(feature)
     }
@@ -150,7 +155,7 @@ impl StatePoses {
             poses.read = moved
                 .into_iter()
                 .filter(|(feature, instances)| {
-                    !model.places.contains_key(*feature)
+                    model.moves.contains(*feature)
                         && instances.iter().all(|instance| {
                             instance
                                 .as_ref()
@@ -159,11 +164,13 @@ impl StatePoses {
                 })
                 .map(|(feature, _)| feature.clone())
                 .collect();
-            // A creating feature changes no pose of another occurrence.
+            // Existence follows from the creating feature (§6.7), which
+            // changes no pose of another occurrence.
             poses.read.extend(
                 model
                     .created
                     .iter()
+                    .filter(|(_, (_, feature))| model.creates.contains(*feature))
                     .filter(|(occurrence, _)| {
                         poses
                             .tracks
@@ -289,6 +296,35 @@ fn path(instance: &[OccurrenceId]) -> OccurrencePath {
     )
 }
 
+/// Whether an item of `operation` moves occurrences and gives no body or
+/// occurrence another owner: a joint, a geometric relationship, or a capture
+/// position.
+fn moves_only(operation: &FeatureOperation) -> bool {
+    match operation {
+        FeatureOperation::Joint(_)
+        | FeatureOperation::Unresolved {
+            family: OperationFamily::Joint,
+            ..
+        } => true,
+        FeatureOperation::Native { kind, .. } => {
+            matches!(kind.as_str(), "f3d:Position" | "f3d:GeometricRelationship")
+        }
+        _ => false,
+    }
+}
+
+/// Whether `operation` places a new component or a pasted instance.
+fn creates_only(operation: &FeatureOperation) -> bool {
+    let FeatureOperation::Place(place) = operation else {
+        return false;
+    };
+    place.source_settings.iter().any(|(name, value)| {
+        name.as_str() == "f3d:item_kind"
+            && matches!(value, NativeOption::Text(Dimension::Literal(kind))
+                if matches!(kind.as_str(), "NewComponent" | "CopyPaste"))
+    })
+}
+
 /// The occurrences of the document that the tables of a scope can name.
 struct Model<'a> {
     scope: &'a str,
@@ -296,8 +332,11 @@ struct Model<'a> {
     owners: BTreeMap<&'a str, &'a str>,
     /// The occurrence, its definition, and its placement, by native id.
     natives: BTreeMap<&'a str, (&'a OccurrenceId, &'a str, Transform)>,
-    /// The occurrence that each `Place` feature names.
-    places: BTreeMap<&'a FeatureId, &'a OccurrenceId>,
+    /// The features that move occurrences and change no owner.
+    moves: BTreeSet<&'a FeatureId>,
+    /// The `Place` features whose item creates an occurrence and gives no
+    /// existing body or occurrence another owner.
+    creates: BTreeSet<&'a FeatureId>,
     /// The first timeline position and feature that names each occurrence.
     created: BTreeMap<&'a OccurrenceId, (usize, &'a FeatureId)>,
 }
@@ -313,6 +352,14 @@ impl<'a> Model<'a> {
                 _ => None,
             })
             .collect::<BTreeMap<_, _>>();
+        let of_kind = |test: fn(&FeatureOperation) -> bool| {
+            ir.design
+                .features
+                .iter()
+                .filter(|feature| test(&feature.definition.operation))
+                .map(|feature| &feature.id)
+                .collect::<BTreeSet<_>>()
+        };
         let mut created = BTreeMap::<_, (usize, &FeatureId)>::new();
         for (feature, occurrence) in &places {
             let Some(position) = positions.get(*feature) else {
@@ -351,7 +398,8 @@ impl<'a> Model<'a> {
                     ))
                 })
                 .collect(),
-            places,
+            moves: of_kind(moves_only),
+            creates: of_kind(creates_only),
             created,
         }
     }

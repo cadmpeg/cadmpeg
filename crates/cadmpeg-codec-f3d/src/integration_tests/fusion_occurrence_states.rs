@@ -151,6 +151,38 @@ fn check(bytes: &[u8], expected: &[Instance], marker: usize, evaluated: &[usize]
     }
 }
 
+/// The numbers of the timeline items that have an evaluation, and the
+/// losses that name the assumed poses and membership.
+fn evaluated(bytes: &[u8]) -> (Vec<usize>, Vec<String>, cadmpeg_ir::DecodeResult) {
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the corpus file");
+    let Some(Container::Ordered { members, .. }) = result.ir().design.containers.first() else {
+        panic!("no timeline");
+    };
+    let items = result
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .filter_map(|evaluation| match &evaluation.of {
+            Evaluated::State(Position::After(at)) => members
+                .iter()
+                .position(|member| member == at)
+                .map(|index| index + 1),
+            _ => None,
+        })
+        .collect();
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind())
+        .map(|loss| loss.message.clone())
+        .collect();
+    (items, losses, result)
+}
+
 /// The placement of `instance` in the root frame, with the poses of a state.
 fn world(
     ir: &CadIr,
@@ -388,4 +420,66 @@ fn a_joint_moves_an_occurrence_from_its_item_on() {
         10,
         &[8],
     );
+}
+
+#[test]
+fn a_capture_position_has_an_evaluation_that_a_following_sketch_reads() {
+    // Position1 is item 7, Sketch2 item 8, and the cut item 9.
+    let (items, losses, _) = evaluated(save!("occurrence_states_moves"));
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(items.iter().filter(|item| **item < 8).max(), Some(&7));
+    // `check` reads the pose of the evaluation of item 7: Alpha at 10 mm.
+    check(
+        save!("occurrence_states_moves"),
+        &[(&[1], ALPHA), (&[4], BETA)],
+        12,
+        &[7, 10],
+    );
+}
+
+#[test]
+fn a_component_created_after_a_body_leaves_the_owner_of_the_body() {
+    // The body of item 2 is the root component's; item 4 creates the
+    // component, and item 5 makes its body.
+    let (items, losses, result) = evaluated(save!("occurrence_states_component_after_body"));
+    assert!(losses.is_empty(), "{losses:?}");
+    assert!(items.contains(&2), "{items:?}");
+    let ir = result.ir();
+    let [occurrence] = ir.model.occurrences.as_slice() else {
+        panic!("one occurrence");
+    };
+    let owner = |body: &cadmpeg_ir::ids::BodyId| {
+        ir.model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.bodies.contains(body))
+            .map(|definition| definition.id.clone())
+    };
+    let owners = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter_map(|body| owner(&body.id))
+        .collect::<Vec<_>>();
+    assert_eq!(owners.len(), 2);
+    assert_eq!(
+        owners
+            .iter()
+            .filter(|definition| **definition == occurrence.prototype)
+            .count(),
+        1
+    );
+    for evaluation in &ir.design.evaluations {
+        let delta = &evaluation.content.as_ref().expect("a stored state").delta;
+        assert!(delta.poses.is_empty() && delta.members.is_empty());
+    }
+}
+
+#[test]
+fn a_body_that_moves_to_a_new_component_keeps_the_membership_loss() {
+    // Item 5 gives body P1 to a new component. The states before it hold P1
+    // under its current owner, so the loss names the item.
+    let (items, losses, _) = evaluated(save!("occurrence_states_body_to_component"));
+    assert!(items.iter().any(|item| *item < 5), "{items:?}");
+    assert_eq!(losses.len(), 1, "{losses:?}");
 }
