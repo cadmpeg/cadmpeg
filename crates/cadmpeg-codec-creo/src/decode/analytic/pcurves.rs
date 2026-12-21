@@ -23,7 +23,8 @@ use crate::container::ContainerScan;
 use super::super::native::annotate;
 use super::super::surfaces::intersection_resolve::curve_contains_points;
 
-use super::carriers::placed_carriers;
+use super::super::surfaces::intersections::carrier_intersection_curve;
+use super::carriers::{placed_carriers, surface_carrier};
 use super::edges::{
     nurbs_control_extent, nurbs_intrinsic_parameter_range, orient_periodic_conic_edge_carrier,
     periodic_conic_edge_parameter_range, point_pair_alignments,
@@ -45,6 +46,8 @@ macro_rules! require_some {
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
+const EPS_SAMPLED_PLANAR_CIRCLE: f64 = 1.0e-7;
+const SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT: f64 = 1.0e3;
 const PCURVE_MISMATCH_SAMPLE_LIMIT: usize = 4;
 const PCURVE_CARRIER_PARALLEL_EPS_SQUARED: f64 = 1e-18;
 const PCURVE_CARRIER_SAMPLE_PARAMETERS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
@@ -382,6 +385,11 @@ fn map_two_chart_endpoint_sets(
         [None, Some(second)] => Some(TwoChartEndpointSets::Second(second)),
         [None, None] => None,
     };
+    let single_stored_face = match endpoint_sets {
+        Some(TwoChartEndpointSets::First(_)) => pcurve.faces[1] == 0,
+        Some(TwoChartEndpointSets::Second(_)) => pcurve.faces[0] == 0,
+        _ => false,
+    };
     if scan
         .curves
         .angular_two_chart_curve_ids
@@ -390,6 +398,7 @@ fn map_two_chart_endpoint_sets(
             .curves
             .legacy_compatible_angular_curve_ids
             .contains(&pcurve.curve_id)
+        && !single_stored_face
         && !crate::decode::sweep::surfaces::admit_angular_constraints(
             ctx,
             scan,
@@ -1440,6 +1449,116 @@ fn signed_reference_frame(mut frame: OrthonormalFrame3, sign: f64) -> Orthonorma
     frame
 }
 
+fn sampled_planar_circle_carrier(
+    geometry: &SurfaceGeometry,
+    samples: &crate::curve::TwoChartPcurveSamples,
+    face_index: usize,
+) -> Option<CurveGeometry> {
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = geometry else {
+        return None;
+    };
+    let points: Vec<[f64; 2]> = samples
+        .samples
+        .iter()
+        .map(|sample| sample[face_index])
+        .collect();
+    if points.len() < 4 || points.iter().flatten().any(|value| !value.is_finite()) {
+        return None;
+    }
+    let first = points[0];
+    let second = *points.iter().max_by(|left, right| {
+        let distance = |point: &[f64; 2]| {
+            let dx = point[0] - first[0];
+            let dy = point[1] - first[1];
+            dx * dx + dy * dy
+        };
+        distance(left).total_cmp(&distance(right))
+    })?;
+    let span = (second[0] - first[0]).hypot(second[1] - first[1]);
+    if span <= EPS_NEAR_ZERO {
+        return None;
+    }
+    let third = points
+        .iter()
+        .copied()
+        .max_by(|left, right| {
+            let area = |point: &[f64; 2]| {
+                ((second[0] - first[0]) * (point[1] - first[1])
+                    - (second[1] - first[1]) * (point[0] - first[0]))
+                    .abs()
+            };
+            area(left).total_cmp(&area(right))
+        })
+        .filter(|point| {
+            ((second[0] - first[0]) * (point[1] - first[1])
+                - (second[1] - first[1]) * (point[0] - first[0]))
+                .abs()
+                > EPS_NEAR_ZERO * span * span
+        })?;
+    let determinant = 2.0
+        * (first[0] * (second[1] - third[1])
+            + second[0] * (third[1] - first[1])
+            + third[0] * (first[1] - second[1]));
+    if determinant.abs() <= EPS_NEAR_ZERO {
+        return None;
+    }
+    let first_norm = first[0] * first[0] + first[1] * first[1];
+    let second_norm = second[0] * second[0] + second[1] * second[1];
+    let third_norm = third[0] * third[0] + third[1] * third[1];
+    let center_u = (first_norm * (second[1] - third[1])
+        + second_norm * (third[1] - first[1])
+        + third_norm * (first[1] - second[1]))
+        / determinant;
+    let center_v = (first_norm * (third[0] - second[0])
+        + second_norm * (first[0] - third[0])
+        + third_norm * (second[0] - first[0]))
+        / determinant;
+    let radius = (first[0] - center_u).hypot(first[1] - center_v);
+    if !center_u.is_finite()
+        || !center_v.is_finite()
+        || !radius.is_finite()
+        || radius <= EPS_NEAR_ZERO
+        || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT
+    {
+        return None;
+    }
+    // curve_contains_points scales its circle tolerance with the radius, so
+    // gate every sample on the absolute on-curve residual here.
+    if points.iter().any(|point| {
+        ((point[0] - center_u).hypot(point[1] - center_v) - radius).abs()
+            > EPS_SAMPLED_PLANAR_CIRCLE
+    }) {
+        return None;
+    }
+    let origin = plane.origin().get();
+    let axis = *plane.frame().axis().as_raw();
+    let reference = *plane.frame().reference().as_raw();
+    let transverse = axis.cross(reference);
+    let center = finite_model_point([
+        origin.x + reference.x * center_u + transverse.x * center_v,
+        origin.y + reference.y * center_u + transverse.y * center_v,
+        origin.z + reference.z * center_u + transverse.z * center_v,
+    ])?;
+    let radius = PositiveLength::new(radius)?;
+    Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        cadmpeg_ir::geometry::analytic::CircleCurve::new(center, *plane.frame(), radius),
+    )))
+}
+
+fn sampled_surface_intersection_carrier(
+    model_surfaces: &ModelSurfaceIndex<'_>,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    geometry: &SurfaceGeometry,
+    samples: &crate::curve::TwoChartPcurveSamples,
+    face_index: usize,
+) -> Option<CurveGeometry> {
+    let other_surface = model_surfaces.unique(samples.faces[1 - face_index])?;
+    let other_geometry = source_carriers.surface_geometry(other_surface);
+    let face_carrier = surface_carrier(geometry)?;
+    let other_carrier = surface_carrier(other_geometry)?;
+    carrier_intersection_curve(face_carrier, other_carrier).map(|(geometry, _)| geometry)
+}
+
 pub(in crate::decode) fn linear_pcurve_carrier(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -1878,30 +1997,72 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                     }
                 }
             }
-            if let Some(carrier) = linear_pcurve_carrier(ctx, geometry, endpoints)? {
-                if let Some((samples, face_index)) = sampled {
-                    let agreement = sampled_pcurve_carrier_matches(
-                        ctx, geometry, &carrier, samples, face_index,
-                    )?;
-                    if agreement == SampledCarrierMatch::Disagrees {
-                        return Ok(true);
-                    }
-                    let reason = match agreement {
-                        SampledCarrierMatch::Agrees => "agrees with its analytic candidate",
-                        SampledCarrierMatch::Disagrees => {
-                            "has samples outside its analytic candidate"
-                        }
-                        SampledCarrierMatch::Unevaluable => {
-                            "has samples that cannot be evaluated on its surface"
-                        }
-                    };
-                    if let Some(code) = agreement.loss_code() {
-                        losses.push(code.note(format!(
-                            "Curve {curve_id} chart on face {face_id} {reason}; its sampled path remains native"
+            let mut path_carriers = Vec::new();
+            if let Some((samples, face_index)) = sampled {
+                if let Some(carrier) = sampled_surface_intersection_carrier(
+                    &model_surfaces,
+                    source_carriers,
+                    geometry,
+                    samples,
+                    face_index,
+                ) {
+                    if let CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola)) =
+                        &carrier
+                    {
+                        path_carriers.push(carrier.clone());
+                        path_carriers.push(CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
+                            hyperbola.opposite_branch(),
                         )));
-                        return Ok(false);
+                    } else {
+                        path_carriers.push(carrier);
                     }
                 }
+                if let Some(carrier) = sampled_planar_circle_carrier(geometry, samples, face_index)
+                {
+                    path_carriers.push(carrier);
+                } else if let Some(carrier) = linear_pcurve_carrier(ctx, geometry, endpoints)? {
+                    path_carriers.push(carrier);
+                }
+            } else if let Some(carrier) = linear_pcurve_carrier(ctx, geometry, endpoints)? {
+                path_carriers.push(carrier);
+            }
+            if let Some((samples, face_index)) = sampled {
+                let had_carriers = !path_carriers.is_empty();
+                let mut selected = None;
+                for carrier in path_carriers {
+                    match sampled_pcurve_carrier_matches(
+                        ctx, geometry, &carrier, samples, face_index,
+                    )? {
+                        SampledCarrierMatch::Agrees => {
+                            selected = Some(carrier);
+                            break;
+                        }
+                        SampledCarrierMatch::Unevaluable => {
+                            if let Some(code) = SampledCarrierMatch::Unevaluable.loss_code() {
+                                losses.push(code.note(format!(
+                                    "Curve {curve_id} chart on face {face_id} has samples that cannot be evaluated on its surface; its sampled path remains native"
+                                )));
+                            }
+                            return Ok(false);
+                        }
+                        SampledCarrierMatch::Disagrees => {}
+                    }
+                }
+                let Some(carrier) = selected else {
+                    return Ok(had_carriers);
+                };
+                match candidates.entry(curve_id) {
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        entry.get_mut().push((carrier, offset));
+                    }
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        let values = vec![(carrier, offset)];
+                        entry.insert(values);
+                    }
+                }
+                return Ok(false);
+            }
+            if let Some(carrier) = path_carriers.into_iter().next() {
                 match candidates.entry(curve_id) {
                     std::collections::btree_map::Entry::Occupied(mut entry) => {
                         entry.get_mut().push((carrier, offset));
@@ -2831,6 +2992,8 @@ pub(in crate::decode) fn planar_curve_pcurve(
 }
 
 #[cfg(test)]
+mod carrier_fallback_tests;
+#[cfg(test)]
 mod native_tests;
 #[cfg(test)]
 mod withheld_chart_tests;
@@ -3008,6 +3171,42 @@ mod tests {
         assert_eq!(diagnostics.accepted_records, 1);
     }
 
+    /// An angular-selected frame whose second stored face reference is zero
+    /// can still establish one-sided endpoint evidence from its only chart.
+    #[test]
+    fn single_face_angular_two_chart_retains_one_sided_endpoint_evidence() {
+        let (mut scan, ir) = one_plane_pcurve_fixture();
+        let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+        let mut samples = crate::curve::TwoChartPcurveSamples {
+            curve_id: 7,
+            faces: [10, 0],
+            samples: vec![
+                [[1.0, 0.0], [0.0, 0.0]],
+                [[0.0, 1.0], [0.0, 0.0]],
+                [[-1.0, 0.0], [0.0, 0.0]],
+            ],
+            offset: 0,
+        };
+        scan.curves.angular_two_chart_curve_ids.insert(7);
+        assert!(scan.curves.legacy_compatible_angular_curve_ids.is_empty());
+        let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
+        let mapped = crate::decode::with_service_context(|ctx| {
+            mapped_two_chart_endpoint_sets(ctx, &scan, &model_surfaces, &samples, &carriers)
+        })
+        .expect("map single-face angular chart");
+        assert_eq!(
+            mapped,
+            Some(TwoChartEndpointSets::First([[1.0, 0.0], [-1.0, 0.0]]))
+        );
+
+        samples.faces = [10, 11];
+        let mapped = crate::decode::with_service_context(|ctx| {
+            mapped_two_chart_endpoint_sets(ctx, &scan, &model_surfaces, &samples, &carriers)
+        })
+        .expect("map two-face angular chart");
+        assert!(mapped.is_none());
+    }
+
     #[test]
     fn sampled_pcurve_carrier_requires_every_stored_point() {
         let (mut scan, mut ir) = one_plane_pcurve_fixture();
@@ -3057,6 +3256,191 @@ mod tests {
         .expect("admit the agreeing sampled line");
         assert_eq!(transferred.len(), 1);
         assert!(losses.is_empty());
+    }
+
+    #[test]
+    fn sampled_planar_circle_carrier_requires_four_or_more_points() {
+        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("plane fixture"),
+        ));
+        let mut record = crate::curve::TwoChartPcurveSamples {
+            curve_id: 7,
+            faces: [10, 11],
+            samples: [0.0, 0.25, 0.5, 0.75, 1.0]
+                .into_iter()
+                .map(|fraction| {
+                    let angle = std::f64::consts::PI * fraction;
+                    [[2.0 * angle.cos(), 2.0 * angle.sin()], [0.0, 0.0]]
+                })
+                .collect(),
+            offset: 0,
+        };
+        let carrier = super::sampled_planar_circle_carrier(&plane, &record, 0)
+            .expect("planar circle carrier");
+        assert!(matches!(
+            carrier,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))
+                if (circle.radius().get() - 2.0).abs() < 1.0e-12
+        ));
+        record.samples.truncate(3);
+        assert!(super::sampled_planar_circle_carrier(&plane, &record, 0).is_none());
+        record.samples = [[0.0, 0.0], [1.0, 0.0], [2.0, 1.0e-5], [3.0, 0.0]]
+            .map(|uv| [uv, [0.0, 0.0]])
+            .to_vec();
+        assert!(super::sampled_planar_circle_carrier(&plane, &record, 0).is_none());
+        record.samples = [0.0, 0.25, 0.5, 0.75, 1.0]
+            .into_iter()
+            .map(|fraction| {
+                let angle = std::f64::consts::PI * fraction;
+                let mut uv = [10.0 * angle.cos(), 10.0 * angle.sin()];
+                if fraction == 0.5 {
+                    uv[1] += 1.0e-4;
+                }
+                [uv, [0.0, 0.0]]
+            })
+            .collect();
+        assert!(super::sampled_planar_circle_carrier(&plane, &record, 0).is_none());
+    }
+
+    #[test]
+    fn sampled_intersection_conic_carriers_transfer_plane_cone_and_plane_cylinder_charts() {
+        let surface = |id: u32, geometry: SolvedSurfaceGeometry| Surface {
+            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(geometry),
+            source_object: None,
+        };
+        let transfer = |samples: Vec<[[f64; 2]; 2]>, surfaces: Vec<Surface>| {
+            let mut scan = crate::test_support::empty_container_scan();
+            scan.curves
+                .two_chart_pcurves
+                .push(crate::curve::TwoChartPcurveSamples {
+                    curve_id: 7,
+                    faces: [10, 11],
+                    samples,
+                    offset: 0,
+                });
+            let mut ir = CadIr::empty();
+            ir.geometry.surfaces = surfaces;
+            let mut losses = Vec::new();
+            let transferred = crate::decode::with_service_context(|ctx| {
+                transfer_analytic_pcurve_carriers(
+                    ctx,
+                    &scan,
+                    &mut ir,
+                    &mut cadmpeg_ir::AnnotationBuilder::new(),
+                    &mut losses,
+                    &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+                )
+            })
+            .expect("transfer sampled conic carriers");
+            (transferred.len(), ir, losses)
+        };
+
+        let cone = surface(
+            10,
+            SolvedSurfaceGeometry::Cone(
+                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    0.0,
+                    1.0,
+                    std::f64::consts::FRAC_PI_4,
+                )
+                .expect("cone fixture"),
+            ),
+        );
+        let hyperbola_plane = surface(
+            11,
+            SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.3, 0.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    Vector3::new(0.0, 1.0, 0.0),
+                )
+                .expect("plane fixture"),
+            ),
+        );
+        let samples: Vec<_> = [-0.4_f64, -0.2, 0.0, 0.2, 0.4]
+            .into_iter()
+            .map(|y| {
+                let z = (y * y + 0.09_f64).sqrt();
+                [[y.atan2(0.3), z], [y, z]]
+            })
+            .collect();
+        let (transferred, ir, losses) =
+            transfer(samples.clone(), vec![cone.clone(), hyperbola_plane.clone()]);
+        assert_eq!((transferred, losses.len()), (1, 0));
+        assert!(matches!(
+            &ir.geometry.curves[0].geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola))
+                if (hyperbola.major_radius().get() - 0.3).abs() < 1.0e-9
+                    && (hyperbola.minor_radius().get() - 0.3).abs() < 1.0e-9
+        ));
+        let opposite_samples: Vec<_> = [-0.4_f64, -0.2, 0.0, 0.2, 0.4]
+            .into_iter()
+            .map(|y| {
+                let z = (y * y + 0.09_f64).sqrt();
+                [[y.atan2(0.3) + std::f64::consts::PI, -z], [y, -z]]
+            })
+            .collect();
+        let (transferred, ir, losses) = transfer(
+            opposite_samples,
+            vec![cone.clone(), hyperbola_plane.clone()],
+        );
+        assert_eq!((transferred, losses.len()), (1, 0));
+        assert!(matches!(
+            &ir.geometry.curves[0].geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(_))
+        ));
+        let (transferred, _ir, losses) =
+            transfer(samples[..3].to_vec(), vec![cone, hyperbola_plane]);
+        assert_eq!((transferred, losses.len()), (1, 0));
+
+        let half_root_two = std::f64::consts::FRAC_1_SQRT_2;
+        let cylinder = surface(
+            10,
+            SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .expect("cylinder fixture"),
+            ),
+        );
+        let ellipse_plane = surface(
+            11,
+            SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, -half_root_two, half_root_two),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("plane fixture"),
+            ),
+        );
+        let samples: Vec<_> = [-0.4_f64, -0.2, 0.0, 0.2, 0.4]
+            .into_iter()
+            .map(|angle| {
+                let (sine, cosine) = angle.sin_cos();
+                [[angle, sine], [cosine, std::f64::consts::SQRT_2 * sine]]
+            })
+            .collect();
+        let (transferred, ir, losses) = transfer(samples, vec![cylinder, ellipse_plane]);
+        assert_eq!((transferred, losses.len()), (1, 0));
+        assert!(matches!(
+            &ir.geometry.curves[0].geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse))
+                if (ellipse.major_radius().get() - std::f64::consts::SQRT_2).abs() < 1.0e-9
+                    && (ellipse.minor_radius().get() - 1.0).abs() < 1.0e-9
+        ));
     }
 
     #[test]
@@ -3141,6 +3525,81 @@ mod tests {
         ir.geometry.surfaces.remove(0);
         let (transferred, _, sampled_losses) = transfer(&ir);
         assert_eq!((transferred, sampled_losses), (0, 1));
+    }
+
+    #[test]
+    fn paired_cylinder_sampled_paths_emit_loss_without_admitted_topology() {
+        let large = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .expect("large cylinder");
+        let small = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+            Point3::new(2.5, 8.0, -1.5),
+            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(-1.0, 0.0, 0.0),
+            1.2,
+        )
+        .expect("small cylinder");
+        let samples = (0..24)
+            .map(|index| {
+                let u = std::f64::consts::PI * (1.0 - f64::from(index) / 23.0);
+                let x = 2.5 - 1.2 * u.cos();
+                let z = if matches!(index, 0 | 23) {
+                    -1.5
+                } else {
+                    -1.5 - 1.2 * u.sin()
+                };
+                let y = -(100.0 - x * x).sqrt();
+                [[y.atan2(x), z], [u, 8.0 - y]]
+            })
+            .collect();
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 7,
+                faces: [10, 11],
+                samples,
+                offset: 0,
+            });
+        let surface = |id: u32, geometry: SolvedSurfaceGeometry| Surface {
+            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(geometry),
+            source_object: None,
+        };
+        let mut ir = CadIr::empty();
+        ir.geometry
+            .surfaces
+            .push(surface(10, SolvedSurfaceGeometry::Cylinder(large)));
+        ir.geometry
+            .surfaces
+            .push(surface(11, SolvedSurfaceGeometry::Cylinder(small)));
+        let mut losses = Vec::new();
+        let transferred = crate::decode::with_service_context(|ctx| {
+            transfer_analytic_pcurve_carriers(
+                ctx,
+                &scan,
+                &mut ir,
+                &mut cadmpeg_ir::AnnotationBuilder::new(),
+                &mut losses,
+                &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            )
+        })
+        .expect("inspect paired cylinder samples");
+        assert!(transferred.is_empty());
+        assert!(ir.geometry.curves.is_empty());
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| {
+                    loss.code == crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
+                })
+                .count(),
+            1
+        );
     }
 
     #[test]

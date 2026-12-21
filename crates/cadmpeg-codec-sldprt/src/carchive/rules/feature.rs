@@ -5,10 +5,12 @@
 
 pub(crate) mod axis;
 pub(crate) mod base_body;
+pub(crate) mod bend_data;
 mod blend;
 mod bounding_box;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
+mod cut_list_material;
 mod detail_folder;
 pub(crate) mod dimension;
 mod direction_face;
@@ -17,6 +19,7 @@ mod fillet_tail;
 mod framed_end;
 mod hole_data;
 mod mark_word_guid;
+mod mirror_faces;
 pub(crate) mod mirror_stock;
 mod own_bytes;
 pub(crate) mod pattern;
@@ -1614,6 +1617,9 @@ pub(crate) fn backlink(r: &Reader<'_>, q: usize) -> bool {
     q + 10 <= r.len() && r.pu16(q).is_ok_and(|w| 0 < w && w < 0x8000) && r.zeros(q + 2, 8)
 }
 
+/// The zero bytes between u32 `1` and the fixed bytes of a block's short head.
+const SHORT_HEAD_ZEROS: usize = 4;
+
 /// How far a feature block's tail string can follow its children when the feature writes its
 /// own values before it.
 const BLOCK_TAIL_REACH: usize = 512;
@@ -1629,6 +1635,8 @@ fn block_owner(class: &str) -> Option<String> {
                 | "moMirrorPattern_c"
                 | "moMirrorSolid_c"
                 | "moEdgeFlange_c"
+                | "moSMMiteredFlange_c"
+                | "moSolidToSheetMetal_c"
                 | "moTemplateFlatPattern_c"
         ))
     .then(|| class.to_owned())
@@ -1820,11 +1828,18 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     }
     let hole_flag = hole_flag_without_input_word(reader, class, count)?;
     let mut word = reader.pu16(reader.p)?;
-    if count != 0
+    let short_head = count != 0
+        && hole_flag.is_none()
         && reader.eq(reader.p, &[1, 0, 0, 0])
-        && (reader.zeros(reader.p + 4, 12) || word_lead_at(reader, reader.p + 4))
-        && tailat(reader, reader.p + 16 + fixed(class))?.is_some()
+        && reader.zeros(reader.p + 4, 4)
+        && tailat(reader, reader.p + 8 + fixed(class))?.is_some();
+    if short_head
+        || (count != 0
+            && reader.eq(reader.p, &[1, 0, 0, 0])
+            && (reader.zeros(reader.p + 4, 12) || word_lead_at(reader, reader.p + 4))
+            && tailat(reader, reader.p + 16 + fixed(class))?.is_some())
     {
+        // u32 `1` before the block's zero bytes; four zero bytes in the short head.
         reader.skip(4);
         word = 0;
     }
@@ -1832,7 +1847,9 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         ftrlink(reader, &format!("{class} children"))?;
     }
     let inputs_end = reader.p;
-    let mut found = hole_flag.map(|_| HOLE_INPUTS_END_TO_STRING - fixed(class));
+    let mut found = hole_flag
+        .map(|_| HOLE_INPUTS_END_TO_STRING - fixed(class))
+        .or(short_head.then_some(SHORT_HEAD_ZEROS));
     for zeros_ in [12_usize, 14, 10, 16, 8, 2] {
         if found.is_none()
             && reader.zeros(reader.p, zeros_)
@@ -6824,7 +6841,10 @@ const CUT_LIST_IDS: u32 = 64;
 /// `moCutListFolder_c`.
 pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moFtrFolder_c")?;
-    let zeros = folder_zeros(r);
+    let mut zeros = folder_zeros(r);
+    if cut_list_material::material_before_bodies(r, zeros)?.is_some() {
+        zeros = 0;
+    }
     r.expect_zeros(zeros, "cut list zero bytes")?;
     r.st.sk.set_body_list(true);
     let bodies = r.ptr(Some(SUOBLIST));
@@ -7646,6 +7666,9 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
         n.set("scope", list(u32s(r, 3)?));
         r.skip(MIRROR_SCOPE_TAIL);
     }
+    if let Some(faces) = mirror_faces::face_list(r, &[0, 0, 1, 0, 0, 0, 1, 0, 0, 0])? {
+        n.set("faces", V::List(faces.into_iter().map(V::from).collect()));
+    }
     let counted = r
         .pu16(r.p + MIRROR_BODY_BLOCK)
         .is_ok_and(|n| (1..=MIRROR_BODY_LIMIT).contains(&n))
@@ -8450,7 +8473,11 @@ fn read_framed_member(reader: &mut Reader<'_>) -> Res<Ptr> {
     let outer = std::mem::replace(&mut reader.st.core.framed, true);
     let member = reader.ptr(None);
     reader.st.core.framed = outer;
-    member
+    let member = member?;
+    if member.obj_class() == Some("moLineRef_w") && !objat(reader, reader.p) {
+        bend_data::line_tail(reader)?;
+    }
+    Ok(member)
 }
 
 /// How far a framed block's values can run before the next named feature.
@@ -8475,7 +8502,7 @@ pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Re
 }
 
 /// The first position within `reach` where the block tail of an `owner`
-/// feature stands: zero bytes (or u32 `1` and twelve zero bytes) before its
+/// feature stands: zero bytes (or u32 `1` and twelve or four zero bytes) before its
 /// tail record.
 fn owner_block_tail(r: &Reader<'_>, owner: &str, reach: usize) -> Res<Option<usize>> {
     for q in r.p..(r.p + reach).min(r.len()) {
@@ -8487,6 +8514,10 @@ fn owner_block_tail(r: &Reader<'_>, owner: &str, reach: usize) -> Res<Option<usi
         if r.eq(q, &[1, 0, 0, 0])
             && (r.zeros(q + 4, 12) || word_lead_at(r, q + 4))
             && tailat(r, q + 16 + fixed(owner))?.is_some()
+        {
+            return Ok(Some(q));
+        }
+        if r.eq(q, &[1, 0, 0, 0]) && r.zeros(q + 4, 4) && tailat(r, q + 8 + fixed(owner))?.is_some()
         {
             return Ok(Some(q));
         }

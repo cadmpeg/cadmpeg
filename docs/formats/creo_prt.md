@@ -2751,6 +2751,24 @@ monotonically through less than half a turn, and the first and last samples
 match the solved edge endpoints in one order. A rational quadratic represents
 the selected arc; its cylindrical pcurves are polar projections.
 
+Any other pair of placed cylinders with nonparallel axes can meet on a sampled
+carrier selected from a complete two-chart path. The axes must satisfy
+`1 - (axis1 . axis2)^2 > 1e-12`. Both charts must map every sample to the same
+point, and the samples must have strictly monotone angles about the
+smaller-radius cylinder's axis with positive step greater than `1e-10` in one
+consistent direction. Evaluating the cylinder equation of the other cylinder
+at each angle gives two axial roots; exactly one root branch must match every
+sample within `4e-9` scaled by the largest model coordinate, and the sample
+order must match the solved edge endpoints in one order. The carrier is a
+clamped cubic B-spline interpolating that root branch at 129, 257, or 513
+uniform angle stations, with endpoint tangents scaled by the angle span. The
+first station count is accepted when every stored sample agrees with the
+spline within the scaled model tolerance and every interval midpoint lies on
+both cylinders within `1e-10` scaled by the midpoint coordinates. Both
+cylindrical polar pcurves must project successfully; a pole on the negative
+radial seam is kept when the arc's poles stay on one sign side. A refused pair
+or sample path leaves the edge carrier unresolved.
+
 The two cylinder parameter envelopes also select an elliptic arc when each
 angular interval spans less than half a turn, both solved edge endpoints lie
 on both bounded cylinders, and exactly one arc shorter than half a turn stays
@@ -3125,7 +3143,8 @@ ends before that trailer and the trailer supplies no scalar slot.
 The other explicit coordinates use the signed first-coordinate lane, except
 that in the legacy two-chart production a second-coordinate
 `4f <tail6>`, `50 <tail6>`, or `57 <tail6>` reconstructs `3f c1 <tail6>`,
-`3f c2 <tail6>`, or `3f ca <tail6>`. In a legacy two-chart production,
+`3f c2 <tail6>`, or `3f ca <tail6>`. Seven-byte DICT prefixes `4b..df` except
+`a4` use the DICT table of §2.3 in these scalar streams; a legacy two-chart production's
 `53 <tail6>` in the first chart's first coordinate reconstructs
 `3f c5 <tail6>`. In these bodies and in the legacy and
 angular two-chart productions, `41 <tail7>` gives `bf <tail7>`, and
@@ -3210,7 +3229,10 @@ surfaces are available, corresponding model-space points must agree. In the lega
 in the available face chart; that path supplies one-sided, non-authoritative
 endpoint evidence. An angular-selected frame whose legacy production decodes
 identical scalar slots retains that one-sided endpoint evidence when angular
-chart admission fails; its model constraints remain withheld. Two agreeing
+chart admission fails; its model constraints remain withheld. An
+angular-selected frame whose other stored face reference is zero likewise
+retains the complete path in its one available face chart as one-sided,
+non-authoritative endpoint evidence, with its model constraints withheld. Two agreeing
 complete paths supply authoritative endpoint evidence. A nonperiodic spline
 sample marginally outside its stored parameter interval is evaluated with the
 polynomial of the adjacent boundary knot span. It is not clamped or rejected.

@@ -46,7 +46,7 @@ const SKETCH_COUNTER: &str = "DcSketchMetaType";
 /// The counter the timeline context keeps for the `WorkPlane` family.
 const WORKPLANE_COUNTER: &str = "DcWorkPlaneMetaType";
 /// The flag of a dependency-table edge from a profile selection to its
-/// `Sketch` scope (f3d-open-items.md DR-891), and from a placement path to
+/// `Sketch` scope (f3d-open-items.md DR-919), and from a placement path to
 /// the `WorkPlane` scope of the plane it names.
 pub(super) const SKETCH_EDGE: u32 = 4;
 /// The flag of a dependency-table edge to the component record.
@@ -1152,7 +1152,7 @@ impl Writer<'_> {
     /// `WorkPlane` scope; the result owner depends on the `Base Feature`
     /// scope. A Base Feature design lists both maps in ascending record
     /// index. A design with a geometry item lists the inputs in timeline
-    /// order with the item's in its own order (f3d-open-items.md DR-891),
+    /// order with the item's in its own order (f3d-open-items.md DR-919),
     /// and the dependents in ascending record index. A record with edges
     /// from several items has one dependent entry.
     fn dependencies(&self) -> (Vec<Dependency>, Vec<Dependency>) {

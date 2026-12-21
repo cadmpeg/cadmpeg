@@ -1102,7 +1102,7 @@ pub(super) fn timeline_owned_base_feature(
             break;
         }
     }
-    let Some((owner, (mut construction, source_loss))) = admitted else {
+    let Some((owner, (mut construction, source_losses))) = admitted else {
         return Ok(None);
     };
     if owners.len() > 1 {
@@ -1122,10 +1122,10 @@ pub(super) fn timeline_owned_base_feature(
             copy_sources.clear();
         }
         if !owner.pastes {
-            losses.extend(source_loss);
+            losses.extend(source_losses);
         }
     } else {
-        losses.extend(source_loss);
+        losses.extend(source_losses);
     }
     if owner.pastes && !owner.paired {
         losses.push(F3dLossCode::FeatureTimelineOwnerUnpaired.note(format!(
@@ -1150,7 +1150,7 @@ pub(super) fn exact_timeline_owned_base_feature(
 ) -> Result<
     Option<(
         DesignBaseFeatureConstruction,
-        Option<cadmpeg_ir::report::loss::LossNote>,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
     )>,
     CodecError,
 > {
@@ -1163,12 +1163,13 @@ pub(super) fn exact_timeline_owned_base_feature(
     else {
         return Ok(None);
     };
-    let mut source_loss = typed.then(|| {
-        F3dLossCode::FeatureOwnedBodyPairingAssumed.note(format!(
+    let mut source_losses = Vec::new();
+    if typed {
+        source_losses.push(F3dLossCode::FeatureOwnedBodyPairingAssumed.note(format!(
             "{} pairs its typed parameter-body and result-body runs by position",
             scope.id
-        ))
-    });
+        )));
+    }
     let copy_sources = if owner.keeps_sources {
         let pairs = usize::try_from(scope.reference_count_offset())
             .ok()
@@ -1176,14 +1177,14 @@ pub(super) fn exact_timeline_owned_base_feature(
             .and_then(|bounded| paste_source_pairs(bounded, end, owner.body_count));
         match pairs {
             None => {
-                source_loss = Some(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
+                source_losses.push(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
                     "{} keeps its pasted bodies; its source GUID pairs are missing or unreadable.",
                     scope.id
                 )));
                 Vec::new()
             }
             Some(pairs) => paste_sources(pairs, &parameter_bodies, nodes).unwrap_or_else(|| {
-                source_loss = Some(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
+                source_losses.push(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
                     "{} keeps its pasted copies as stored bodies; a source GUID names no unique browser node, or a copy GUID names no unique copy.",
                     scope.id
                 )));
@@ -1204,7 +1205,7 @@ pub(super) fn exact_timeline_owned_base_feature(
                 paste_owner_timeline_name(stream.window(), at, frame_end)
             }),
         },
-        source_loss,
+        source_losses,
     )))
 }
 

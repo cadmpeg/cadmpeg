@@ -40,7 +40,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What are the field roles of the extension run in an `off_spl_sur` record?
 
-**Known.** `asm.md` §6.3 `off_spl_sur` gives the run's field sequence, the prefix states that require it, the zero first integer, and the unit-independent tolerance. A run written to that sequence is accepted on read and is retained field for field, so the sequence is the true layout. The first fields agree with the start of a surface-to-surface intersection payload. That start is a presence logical, a six-integer header, an intersection curve, two pcurve logicals, and a tolerance. The four `-1` integers at the end are more than the three endpoint-term slots of that layout. The five integers after the leading zero are retained verbatim and have no established meaning. A run whose four `-1` integers hold `0 1 2 3` is refused on read, and so is a run whose two post-curve logicals are both true; a refusal does not give the accepted sets.
+**Known.** `asm.md` §6.3 `off_spl_sur` gives the run's field sequence, the prefix states that require it, the zero first integer, and the unit-independent tolerance. A run written to that sequence is accepted on read and is retained field for field, so the sequence is the true layout. The first fields agree with the start of a surface-to-surface intersection payload. That start is a presence logical, a six-integer header, an intersection curve, two pcurve logicals, and a tolerance. The four `-1` integers at the end are more than the three endpoint-term slots of that layout. The five integers after the leading zero are retained verbatim and have no established meaning. A run whose four `-1` integers hold `0 1 2 3` is refused on read, and so is a run whose two post-curve logicals are both true; a refusal does not give the accepted sets. In `crates/cadmpeg-asm/src/nurbs/proc_surface.rs`, `off_spl_sur` reads the four prefix booleans and proceeds directly to `revision_surface_tail` without parsing an extension run.
 
 **Need.** We can now make a record that has a run, but only by copying a run we read. To make one from a neutral model we must know what the five integers, the two logicals, and the four `-1` integers hold, and which values each accepts.
 
@@ -160,7 +160,7 @@ If an endpoint overshoots by less than the hard-coded tolerance, the decoder sil
 
 **Need.** A source rule or a specimen with endpoint error near the boundary must settle the tolerance, the clamping rule, and whether the full-domain fallback is valid after rejection.
 
-**Note.** QA sweep locations: `crates/cadmpeg-asm/src/brep/geometry.rs:386-420` and `crates/cadmpeg-asm/src/brep/topology.rs:355-372`. The ordered signed candidates and full-domain fallback are documented, but the numeric threshold is not.
+**Note.** QA sweep locations: `crates/cadmpeg-asm/src/brep/geometry.rs:476-512` (`pcurve_ranges_on_domain`, using `EPS_GEOMETRY_PCURVE_RANGES_ON_DOMAIN_E9`) and `crates/cadmpeg-asm/src/brep/topology.rs:481-483`. The ordered signed candidates and full-domain fallback are documented, but the numeric threshold is not.
 
 ### GC-35. Reversal of an embedded blend support
 
@@ -170,7 +170,7 @@ If an endpoint overshoots by less than the hard-coded tolerance, the decoder sil
 
 **Need.** A paired support/face specimen or an authoritative field description must give the native member that selects the normal side of an embedded blend support, or show that no such member exists. The answer determines whether the neutral field must be populated or removed from this path.
 
-**Note.** QA sweep locations: `crates/cadmpeg-asm/src/nurbs/proc_curve.rs:2481-2583,2631-2733`, `crates/cadmpeg-asm/src/nurbs/blend.rs:384-440`, and `crates/cadmpeg-asm/src/brep/emit.rs:2441-2483`.
+**Note.** QA sweep locations: `crates/cadmpeg-asm/src/nurbs/proc_curve.rs` (`analytic_support`, `decode_embedded_surface`), `crates/cadmpeg-asm/src/nurbs/blend.rs:420-470` (`rolling_ball_side`, `read_rolling_ball_side`), and `crates/cadmpeg-asm/src/brep/emit.rs:3255-3301` (`emit_blend_surface`).
 
 ### GC-36. Ownership and width of decoded NURBS cache blocks
 
@@ -182,7 +182,7 @@ If a nested support cache precedes an owning cache, a raw scan can return the su
 
 **Need.** Every remaining read path must use the owning construction scope and the stream's known integer width, and must withhold when two blocks remain valid.
 
-**Note.** QA sweep locations: `crates/cadmpeg-asm/src/nurbs/reader.rs:20-26,52-92`, `crates/cadmpeg-asm/src/nurbs/core.rs:146-187,551-630`, `crates/cadmpeg-asm/src/nurbs/pcurve.rs:160-171`, and `crates/cadmpeg-asm/src/nurbs/proc_curve.rs:560-583,2876-2935`. The format paragraphs in `asm.md` §6.3-§6.6 assert first/final cache roles, and owned-scope helpers exist, but neither is an independent witness for every generic caller.
+**Note.** QA sweep locations: `crates/cadmpeg-asm/src/nurbs/reader.rs:213-224` (`owned_marker_positions`), `crates/cadmpeg-asm/src/nurbs/core.rs:60,118,455,590` (`surface_block`, `curve_block`, `decode_surface_block`, `decode_curve_block`), `crates/cadmpeg-asm/src/nurbs/pcurve.rs:301` (`pcurve_fit_tolerance`), and `crates/cadmpeg-asm/src/nurbs/toks.rs:268,613`. The format paragraphs in `asm.md` §6.3-§6.6 assert first/final cache roles, and owned-scope helpers exist, but neither is an independent witness for every generic caller.
 
 ### GC-37. Procedural construction identity with auxiliary outer definitions
 
@@ -301,7 +301,7 @@ the record grammar does not identify one construction.
 
 **Need.** A pinned key vocabulary, or specimens exercising each census branch, that separates a new native kind from a key change. Until then the census keys remain unpinned strings.
 
-**Note.** QA sweep location: `crates/cadmpeg-asm/src/brep/stats.rs:15-35`.
+**Note.** QA sweep location: `crates/cadmpeg-asm/src/brep/stats.rs:22-47`.
 
 ### GC-49. Zero axis vector of a `helix_int_cur`
 
@@ -310,6 +310,34 @@ the record grammar does not identify one construction.
 **Known.** `asm.md` §6.3 `helix_int_cur` gives the payload and the curve `C(t)`. A current-form record stores the interval `[0, t1]` with `t1` below `π/2`, a major and a minor vector of equal magnitude, a pitch vector whose magnitude is between `1e-9` and `1e-8` of that magnitude, apex factor `0`, and the zero vector as the axis. Two `null_surface` tokens and two `nullbs` tokens follow the axis, and the record stores no cache. The pitch vector is antiparallel to `major × minor`. The record is the curve of an edge between a circular cylinder face and a plane face of a sheet-metal bend, and `C(t)` at the two ends of the interval lies on the two vertices of that edge. The decoder states the axis of each `helix_int_cur` that stores the zero vector as its axis, in both forms and with or without a cache, as the unit vector of the stored `major × minor`. It keeps the stored center, major, minor, and pitch vectors, apex factor, and interval, and F3D, SAT, Inventor, Alibre, and IronCAD report `geometry.helix-axis-assumed` with the count of these records. F3D also reports it for each stored state whose evaluation states such a curve, and Inventor for each history state whose decode states one. A patch whose helix axis is the stated vector for the sense of the record keeps the stored zero vector. For a record whose major and minor vectors are parallel, the decoder keeps the edge with its vertices and parameter range. F3D reports that edge as `geometry.procedural-curve-undecoded`; the SAT, Inventor, Alibre, and IronCAD reports are silent on it.
 
 **Need.** Save a sheet-metal body with one bend, and a solid of the same shape whose arc edges between the cylinder faces and the plane faces are `ellipse` records. Compare the normal of each `ellipse` record with `major × minor` and with the pitch vector of the `helix_int_cur` record of the same edge. A save of a helical edge with a pitch of visible magnitude and a zero axis vector gives the sign of the axis against the pitch vector.
+
+### GC-3858. Fields and other shapes of the revision-`0` variable blend
+
+**Question.** We must find three answers:
+
+- what the integer and double between the second side and the slice curve hold
+- the layout of the other variable-blend subtypes, slice curve types, radius laws, and cross-sections with serializer revision `0`
+- whether a side curve or side pcurve changes the side layout
+
+**Known.** `asm.md` §6.3 "**Variable blend with revision `0`.**" gives the one layout. A save-format 3300 record of this form stores the integer `58` and the double `-1.0`, a `straight` slice, a single `two_ends` law, and a circular cross-section. The reader leaves every other shape undecoded.
+
+**Need.** A revision-`0` record with a curved edge, a multiple-edge chain, or a law other than `two_ends` shows the other shapes. **Settling specimen:** an Alibre part with a variable fillet on a circular edge.
+
+### GC-3858A. Context tail of the save-format 3300 cache-first surface intersection curve
+
+**Question.** What do the two doubles after the parameter curves and the double in the extension slot of a `surfintcur` record hold?
+
+**Known.** A save-format 3300 `surfintcur` record stores a cache-first context tail with two doubles, the two optional solved-curve interval endpoints, three counted discontinuity arrays, and a double in place of the extension integer. All three doubles are `-1.0`. The shared context parse refuses this shape, so the curve transfers its solved cache with no construction.
+
+**Need.** A record with a double other than `-1.0` shows what the field holds. **Settling specimen:** an Alibre part whose fillet edge curve has a nonzero tolerance.
+
+### GC-4065. Zero tolerance stored in a legacy `tvertex-vertex` record
+
+**Question.** What does a tolerance value of `0` in a save-format 600 `tvertex-vertex` record state?
+
+**Known.** `asm.md` §5.2 "**Tolerant vertex:**" states that a set tolerance slot is never zero and is bounded below by `1e-11`. Save-format 600 text streams store `tvertex-vertex` records carrying the single tolerance value `0` after the attribute, owning-edge, and point references (for example `tvertex-vertex $-1 $31 $76 0 #`). The SAT decoder leaves the tolerance unset and charges `sat/vertex.tolerance-unresolved`.
+
+**Need.** Save a model with an exact vertex converted to a tolerant vertex in a save-format 600 writer, then adjust only the vertex tolerance to zero and a small positive value. Compare the stored tolerance field and the adjacent edge tolerances to determine whether `0` means exact, unset, or a default tolerance.
 
 ## 2. Topology
 
@@ -323,7 +351,7 @@ If one coedge of a valid pair is dropped because its face carrier is unavailable
 
 **Need.** A source rule or a retained native reference must distinguish a genuinely laminar self-ring from a partner lost during reachability filtering. The decoder must withhold the coedge or report the missing partner until that distinction is known.
 
-**Note.** QA sweep locations: `crates/cadmpeg-asm/src/brep/topology.rs:90-103` and `crates/cadmpeg-asm/src/brep/emit.rs:3690-3751`. Self-radial laminar boundaries are valid counter-evidence, but the current code uses the same value for a dropped partner.
+**Note.** QA sweep locations: `crates/cadmpeg-asm/src/brep/topology.rs:106-160` (`keep_faces_and_carriers_dense`) and `crates/cadmpeg-asm/src/brep/emit.rs:5120-5123` (`emit_coedges_dense`). Self-radial laminar boundaries are valid counter-evidence, but the current code uses the same value for a dropped partner.
 
 ### TG-02. Body-kind inference from edge-use counts
 
@@ -347,7 +375,15 @@ If the directrix normal is opposite the chosen cylinder axis, the point set is u
 
 **Need.** A specimen with an oriented directrix and an antiparallel extrusion or blend axis must settle whether parallel means oriented parallel, either sign, or a sign plus face-sense rule.
 
-**Note.** QA sweep locations: `crates/cadmpeg-asm/src/brep/geometry.rs:625-652,732-782` and `crates/cadmpeg-asm/src/brep/emit.rs:3830-3847`. Existing tests deliberately use an antiparallel extrusion and therefore prove only that the implementation accepts it.
+**Note.** QA sweep locations: `crates/cadmpeg-asm/src/brep/geometry.rs:740-820` (`analytic_procedural_surface`, `analytic_rolling_ball_surface`) and `crates/cadmpeg-asm/src/brep/emit.rs:5208` (`emit_faces_dense`). Existing tests deliberately use an antiparallel extrusion and therefore prove only that the implementation accepts it.
+
+### TG-4065. Invalid `previous coedge` ring link in save-format 103 text streams
+
+**Question.** Which `previous coedge` convention does a save-format 103 text stream use when its stored link names a record outside the owning loop's ring?
+
+**Known.** `asm.md` §7.5 gives the save-format 102–600 `coedge` field sequence as `next`, `previous`, `partner`, `edge`, `sense`, `loop`, and `pcurve`. Save-format 103 text streams can contain a `coedge` whose `previous` reference fails ring membership validation; the decoder rejects the record as `decode/record.unreadable` and drops the owning entity subtree.
+
+**Need.** Save a simple closed solid in save format 103 with a single-coedge loop and a multi-coedge loop. Compare the `next`, `previous`, and `partner` links of every `coedge` record to establish whether save format 103 permits an alternate terminator or cross-loop link.
 
 ## 3. Attributes
 
@@ -355,13 +391,15 @@ If the directrix normal is opposite the chosen cylinder axis, the point set is u
 
 **Question.** Which colour attribute wins when one ASM attribute chain contains more than one decodable colour record?
 
-**Known.** `asm.md` §5.6 allows colour and feature-tag attributes to coexist but gives no precedence among `rgb_color`, `truecolor`, and `entatt_color-bt-attrib`. `attribute_chain_color` returns the first decodable matching record in chain order, skips an `rgb_color` whose channels fail the `0.0..=1.0` plausibility check, and then accepts a later colour record. It records no conflict or skipped candidate.
+**Known.** `asm.md` §5.6 states that forward chain order gives colour precedence among `rgb_color-st-attrib`, `truecolor-adesk-attrib`, and `entatt_color-bt-attrib`, and that an out-of-range RGB channel, non-`0xc2` truecolor method, malformed decimal text, palette-index record, or material-library record does not stop the forward search. `attribute_chain_color_carrier` in `crates/cadmpeg-asm/src/brep/attributes.rs:365-473` implements that rule and records no skipped candidate or conflict.
 
-If a chain contains `truecolor` before `rgb_color`, the first record supplies the neutral colour even when the later record is the authoritative display colour. If the first `rgb_color` is out of range because its encoding is not normalized, the function silently selects a later record. Chain order and a numeric plausibility test therefore decide the result.
+If a chain contains `truecolor` before `rgb_color`, the first record supplies the neutral colour even when the later record is the authoritative display colour. If the first `rgb_color` is out of range because its encoding is not normalized, the function silently selects a later record.
 
 **Need.** A source rule or a specimen with multiple colour classes must establish precedence, channel units, and the treatment of an invalid first candidate.
 
-**Note.** QA sweep location: `crates/cadmpeg-asm/src/brep/attributes.rs:132-193`. Chain order is counter-evidence only if the format explicitly defines it as precedence.
+**Conflict.** `asm.md` §5.6 states forward chain order as the settled rule, matching the decoder, while no independent specimen confirms chain order over attribute-class precedence.
+
+**Note.** QA sweep location: `crates/cadmpeg-asm/src/brep/attributes.rs:365-473` (`direct_attribute_color`, `attribute_chain_color_carrier`, `attribute_chain_color`).
 
 ### AT-02. Precedence of multiple display-name attributes
 
@@ -383,6 +421,22 @@ without changing the set of name attributes.
 
 **Note.** Preserve every native name attribute independently of the single neutral display-name
 projection.
+
+### AT-4065. Unspecified colour attributes and extended `gen-attrib` flag runs
+
+**Question.** What do `color-adesk-attrib` and `colour-tsl-attrib` store, and what do the 18 integer migration flags in a save-format 2500 `integer_attrib-name_attrib-gen-attrib` record select?
+
+**Known.** `asm.md` §5.6 defines `rgb_color-st-attrib`, `truecolor-adesk-attrib`, `entatt_color-bt-attrib`, and the four-flag `string_attrib-name_attrib-gen-attrib` layout. Text streams also carry `color-adesk-attrib` records storing four references and one integer (such as `256`), `colour-tsl-attrib` records, and save-format 2500 `integer_attrib-name_attrib-gen-attrib` records storing 18 integer flags before the `@`-counted name string and trailing integer value (for example `... 2 1 2 1 1 1 1 1 1 1 1 1 1 1 0 1 1 1 @<len> <name> 0 #`). The decoder retains these records without neutral projection.
+
+**Need.** Save a part with indexed display colour set to inherited, fixed palette index, and direct RGB; compare `color-adesk-attrib` and `colour-tsl-attrib` payloads. Save a part with an integer named attribute in save format 2500 and toggle each copy, merge, split, and transform behaviour individually to map each of the 18 integer slots.
+
+### AT-4065A. Spatial PMI attribute records in save-format 2500 text streams
+
+**Question.** What are the field layouts of `datum-spaxpmi-attrib` and `geom_tol-spaxpmi-attrib` records and their referenced `datum`, `drf`, and `dimension-collection` records?
+
+**Known.** Save-format 2500 text streams carry `datum-spaxpmi-attrib` and `geom_tol-spaxpmi-attrib` records with an extended 18-integer migration-flag run after the owner reference. A `datum-spaxpmi-attrib` ends with a reference to a `datum` record. A `geom_tol-spaxpmi-attrib` appends a characteristic integer, a modifier integer, a tolerance value double, eight integer flags, a nullable `drf` reference, two integers, a format version integer (`2500`), a null reference, and a counted string. Neither record family is projected into neutral PMI.
+
+**Need.** Save a part with one datum feature and one geometric tolerance, then change one field per copy (characteristic type, tolerance value, material condition, datum reference frame, and attached text). Compare the attribute and referenced `datum`/`drf` records to map every field.
 
 ## 4. Text encoding
 
@@ -409,6 +463,22 @@ projection.
 **Known.** `asm.md` §7.5 "The `exactcur`" gives its position: after the two degree fields and before the closure words. The word is optional. The decoder keeps it as a text token and does not change the control grid for it.
 
 **Need.** If the word selects a rational or periodic direction, the decoder must apply it to the grid to give the exact surface.
+
+### TE-4065. Save-format 2200–2500 text-stream framing extensions
+
+**Question.** What do the leading integer before `full` and the singularity word `low` in a save-format 2500 `exactsur` block, the trailing logical on a save-format 2200 `body` record, and the text header extension string `T @52 <token>` encode?
+
+**Known.** `asm.md` §7.2 states only `none` for singularity slots and omits a leading integer before `full` in `exactsur`. Save-format 2500 streams store a header extension line `T @<len> <token>` with a 52-byte alphanumeric token (shorter than the 77-byte binary token of `BE-01`) and `exactsur` blocks of the form `{ exactsur 0 full nurbs 2 2 both open open low none ... }`. Save-format 2200 `body` records append a trailing logical (`F`) after the transform and attribute fields (`body <lump> -1 -1 $-1 <transform> $-1 $-1 F #`).
+
+**Need.** Save models in save formats 2200 and 2500 with open, closed, low-singular, high-singular, and doubly singular surfaces, and with the header extension toggled. Compare the `exactsur` header tokens, singularity vocabulary, `body` trailing logical, and header extension string.
+
+### TE-4065A. Legacy save-format 106–500 spline-surface subtype layouts
+
+**Question.** What field layouts do legacy `pipesur`, `sumsur`, `skinsur`, `rbblnsur`, `netsur`, and `srfsrfblndsur` subtypes use in save-format 106–500 text streams?
+
+**Known.** `asm.md` §6.3 and §6.6 describe the modern and revision-gated layouts of these families. Legacy text streams store shorter or differently ordered layouts: save-format 106 `pipesur` opens with a signed radius double followed by `intcurve`; save-format 106 `sumsur` opens directly with `intcurve`; save-format 400 `skinsur` opens with `FALSE ISO SKIN 5 -1 -1 -1 -1 0` before the first curve; save-format 500 `netsur` opens with an integer `2` and `0` before `intcurve`; save-format 400–500 `rbblnsur` and `srfsrfblndsur` open each side with a byte-counted label (`11 blendsupsur`) and omit the serializer revision integer. The decoder retains these faces as untyped procedural surfaces (`sat/geometry.procedural-surface-untyped`).
+
+**Need.** Save each surface family in save formats 106 through 500 with its construction curves and supports, and compare each subtype's fields against the modern layout in `asm.md` §6.3 and §6.6.
 
 ## 5. Law formulas
 
@@ -447,7 +517,7 @@ projection.
 
 **Need.** Native SAT specimens with concatenated streams, record extensions, legacy contexts, and divergent later-stream layouts must settle each recovered extent's grammar and reference ownership. Until then the recovered extents stay unprojected.
 
-**Note.** QA sweep locations: `crates/cadmpeg-codec-sat/src/loss.rs:30-69` and `crates/cadmpeg-codec-sat/src/decode.rs:317-361`. This item owns the SAT gap.
+**Note.** QA sweep locations: `crates/cadmpeg-codec-sat/src/loss.rs:30-75` and `crates/cadmpeg-codec-sat/src/decode.rs:340-448`. This item owns the SAT gap.
 
 ### XL-02. Native owners of unprojected SAT topology
 
@@ -457,17 +527,17 @@ projection.
 
 **Need.** Native specimens or an authoritative ownership rule must give each record its neutral owner or confirm the ownerless case. Until then these records stay unprojected.
 
-**Note.** QA sweep location: `crates/cadmpeg-codec-sat/src/decode.rs:460-490`. This item owns the SAT gap.
+**Note.** QA sweep locations: `crates/cadmpeg-codec-sat/src/decode.rs:291-305,388-401,577`. This item owns the SAT gap.
 
 ### XL-03. Projection of the Parasolid layer
 
 **Question.** What neutral geometry does each named Parasolid schema row project, and what does the residual row retain?
 
-**Known.** `siemens_nx.md` §3 "The partition zlib stream is preceded by" gives the embedded stream framing. The two-file `cadmpeg-parasolid` helper crate owns the `parasolid:` dialect rows and the schema-token grammar; it is not a codec facade entry and has no decoder. Three schema rows are named, with a residual row for every other schema, and the SLDPRT and NX hosts classify their embedded streams through these rows.
+**Known.** `siemens_nx.md` §3 "The partition zlib stream is preceded by" gives the embedded stream framing. The `cadmpeg-parasolid` helper crate (12 modules including `layout.rs`, `records.rs`, `geometry.rs`, `native.rs`, `pointer.rs`, `precision.rs`, and `xmt.rs`) owns the `parasolid:` dialect rows and the schema-token grammar; it is not a codec facade entry. Three schema rows are named (`SCH_SW_33103_11000`, `SCH_SW_32001_11000`, and suffix `13006`), with `PARASOLID_UNKNOWN` for every other schema, and the SLDPRT and NX hosts classify their embedded streams through these rows.
 
 **Need.** A tracking decision: either a Parasolid projection specification with specimens for each named row, or an explicit statement keeping the layer identity-only. Until then embedded Parasolid streams stay unprojected.
 
-**Note.** The schema-row map and the residual rule live in `crates/cadmpeg-parasolid/src/lib.rs:179-192`. This item tracks the layer without adding a facade or codec.
+**Note.** The schema-row map and the residual rule live in `crates/cadmpeg-parasolid/src/lib.rs:210-223` (`schema_row`). This item tracks the layer without adding a facade or codec.
 
 
 ## 8. Interned binary encoding
@@ -503,23 +573,3 @@ projection.
 **Known.** An interned identifier holds the text, the byte `%`, and a little-endian `u32` name id, and the 1-byte length counts all three parts. The `delta_state` marker of `asm.md` §3.2 "Each history node is a linked construction state" is therefore longer than its 11-byte class name in such a stream. A BREP stream takes the interned form when its kernel header declares a save format in `1100..10000` (`f3d.md` §2 "The BREP header selects the identifier encoding"). The solved record sequence of that stream frames through the header's selection, and the construction-history partition of the same stream frames with no name table. A partition that holds interned identifiers therefore gives no `delta_state` marker, and the stream decodes no construction history. No committed f3d BREP stream declares a save format in `1100..10000`, so no committed stream shows the encoding of the partition.
 
 **Need.** A BREP stream whose kernel header declares a save format in `1100..10000` and whose construction-history partition holds interned identifiers gives the encoding of that partition. Until one arrives, a stream whose header selects the intern table decodes its solved model and no history.
-
-### GC-3858. Fields and other shapes of the revision-`0` variable blend
-
-**Question.** We must find three answers:
-
-- what the integer and double between the second side and the slice curve hold
-- the layout of the other variable-blend subtypes, slice curve types, radius laws, and cross-sections with serializer revision `0`
-- whether a side curve or side pcurve changes the side layout
-
-**Known.** `asm.md` §6.3 "**Variable blend with revision `0`.**" gives the one layout. A save-format 3300 record of this form stores the integer `58` and the double `-1.0`, a `straight` slice, a single `two_ends` law, and a circular cross-section. The reader leaves every other shape undecoded.
-
-**Need.** A revision-`0` record with a curved edge, a multiple-edge chain, or a law other than `two_ends` shows the other shapes. **Settling specimen:** an Alibre part with a variable fillet on a circular edge.
-
-### GC-3858A. Context tail of the save-format 3300 cache-first surface intersection curve
-
-**Question.** What do the two doubles after the parameter curves and the double in the extension slot of a `surfintcur` record hold?
-
-**Known.** A save-format 3300 `surfintcur` record stores a cache-first context tail with two doubles, the two optional solved-curve interval endpoints, three counted discontinuity arrays, and a double in place of the extension integer. All three doubles are `-1.0`. The shared context parse refuses this shape, so the curve transfers its solved cache with no construction.
-
-**Need.** A record with a double other than `-1.0` shows what the field holds. **Settling specimen:** an Alibre part whose fillet edge curve has a nonzero tolerance.

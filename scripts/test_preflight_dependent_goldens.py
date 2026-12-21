@@ -67,5 +67,74 @@ class DependentGoldens(harness.FixtureCase):
         self.repo.commit({"scripts/tool.py": "\n"})
         self.assertEqual(harness.statuses(harness.run_check(check, self.repo.context())), ["PASS"])
 
+    def test_local_test_paths(self) -> None:
+        for path in (
+            "crates/cadmpeg-asm/src/pool/tests.rs",
+            "crates/cadmpeg-asm/src/pool/tests/case.rs",
+            "crates/cadmpeg-asm/src/pool_tests.rs",
+            "crates/cadmpeg-asm/src/golden_tests.rs",
+            "crates/cadmpeg-asm/src/integration_tests/case.rs",
+            "crates/cadmpeg-asm/tests/integration.rs",
+            "crates/cadmpeg-asm/benches/bench.rs",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(check.is_local_test_path(path))
+        for path in (
+            "crates/cadmpeg-asm/src/lib.rs",
+            "crates/cadmpeg-asm/src/test_support.rs",
+            "crates/cadmpeg-asm/src/test_support/sab.rs",
+            "crates/cadmpeg-test-support/src/lib.rs",
+            "crates/cadmpeg-foo_tests/src/lib.rs",
+            "crates/cadmpeg-asm/tests/golden/fixtures/input.bin",
+            "crates/cadmpeg-asm/Cargo.toml",
+            "scripts/test_preflight.py",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(check.is_local_test_path(path))
+
+    def test_shared_crate_test_only_change_passes(self) -> None:
+        self.repo.commit({
+            "crates/cadmpeg-asm/src/pool/tests.rs": "// test only\n",
+            "crates/cadmpeg-asm/tests/smoke.rs": "// test only\n",
+        })
+        results = harness.run_check(check, self.repo.context())
+        self.assertEqual(harness.statuses(results), ["PASS"])
+        self.assertIn("non-test", results[0].summary)
+
+    def test_shared_crate_test_support_change_still_warns(self) -> None:
+        self.repo.commit({"crates/cadmpeg-asm/src/test_support.rs": "// shared helper\n"})
+        results = harness.run_check(check, self.repo.context())
+        self.assertEqual(harness.statuses(results), ["WARN"])
+        self.assertIn("cadmpeg-codec-sat", results[0].details)
+
+    def test_mixed_test_and_leaf_change_ignores_shared_test_file(self) -> None:
+        self.repo.commit({
+            "crates/cadmpeg-asm/src/pool/tests.rs": "// test only\n",
+            "crates/cadmpeg-codec-sat/src/lib.rs": "// leaf change\n",
+        })
+        results = harness.run_check(check, self.repo.context())
+        self.assertEqual(harness.statuses(results), ["PASS"])
+
+    def test_rev_at_clean_head_warns(self) -> None:
+        self.repo.commit({"crates/cadmpeg-asm/src/lib.rs": "// body kind\n"})
+        results = harness.run_check(check, self.repo.context(rev="HEAD"))
+        self.assertEqual(harness.statuses(results), ["WARN"])
+        self.assertIn("cadmpeg-codec-sat", results[0].details)
+
+    def test_rev_reads_commit_tree_not_head_or_dirty_worktree(self) -> None:
+        first = self.repo.commit({"crates/cadmpeg-asm/src/lib.rs": "// body kind\n"})
+        self.repo.commit({"crates/cadmpeg-codec-step/src/golden_tests.rs": "\n"})
+        self.repo.write({"crates/cadmpeg-codec-sat/src/golden_tests.rs": None})
+        results = harness.run_check(check, self.repo.context(rev=first))
+        self.assertEqual(harness.statuses(results), ["WARN"])
+        self.assertIn("cadmpeg-codec-sat", results[0].details)
+        self.assertNotIn("cadmpeg-codec-step", results[0].details)
+
+    def test_rev_head_with_dirty_worktree_ignores_uncommitted_change(self) -> None:
+        self.repo.commit({"crates/cadmpeg-asm/src/pool/tests.rs": "// test only\n"})
+        self.repo.write({"crates/cadmpeg-asm/src/lib.rs": "// dirty production edit\n"})
+        results = harness.run_check(check, self.repo.context(rev="HEAD"))
+        self.assertEqual(harness.statuses(results), ["PASS"])
+
 if __name__ == "__main__":
     unittest.main()

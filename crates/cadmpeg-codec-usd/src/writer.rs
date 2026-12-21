@@ -2121,7 +2121,7 @@ impl<'ir> Writer<'ir> {
             let Some(face) = group.face.as_ref().filter(|_| own.is_none()) else {
                 continue;
             };
-            if let Some(path) = self.binding_path(&face.to_string()) {
+            if let Some(path) = self.face_binding_path(face) {
                 face_materials.entry(path).or_default().extend(
                     group
                         .triangles

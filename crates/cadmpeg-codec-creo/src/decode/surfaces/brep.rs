@@ -2765,6 +2765,14 @@ pub(in super::super) fn transfer_native_brep(
                         witness,
                         Exactness::Derived,
                     )?;
+                    if witness == "paired_cylinder_intersection" {
+                        let prefix = format!("Curve {} chart on face ", row.id);
+                        losses.retain(|loss| {
+                            loss.code
+                                != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
+                                || !loss.message.starts_with(&prefix)
+                        });
+                    }
                     model_curve_counts.insert(row.id, 1);
                     proved_cylinder_intersections.insert(row.id);
                     continue;

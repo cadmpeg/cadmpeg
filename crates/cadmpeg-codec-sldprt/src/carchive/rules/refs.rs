@@ -411,6 +411,15 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
 /// The bytes before the -12345 run in a reference block's long form.
 const REF_BLOCK_LONG_LEAD: usize = 44;
 
+/// The bytes of a handle block's -12345 run and the u32 `0` after it.
+const REF_BLOCK_RUN: usize = 16;
+
+/// Whether three u32, u32 `0` and a version number stand at the reader's position, where a
+/// handle block's -12345 run and u32 `0` stand before the version.
+fn words_before_version(r: &Reader<'_>) -> bool {
+    r.zeros(r.p + REF_BLOCK_RUN - 4, 4) && super::feature::isver(r, r.p + REF_BLOCK_RUN)
+}
+
 /// `refblock`: a reference's handle block.
 pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
     if r.eq(r.p, &[0, 0, 1, 0]) && isclass(r, r.p + 4, &["moContextChainComponent_c"])? {
@@ -471,7 +480,12 @@ pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
     }
     let mut m = M12345.to_vec();
     m.extend_from_slice(&[0; 4]);
-    r.expect_bytes(&m, "ref block -12345")?;
+    if !r.eq(r.p, &m) && words_before_version(r) {
+        // Three u32 and u32 `0` in place of the -12345 run, then the version.
+        r.skip(REF_BLOCK_RUN);
+    } else {
+        r.expect_bytes(&m, "ref block -12345")?;
+    }
     r.u32()?;
     if r.ffs(r.p + 12, 4) {
         let mut x = vec![0; 12];

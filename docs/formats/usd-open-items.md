@@ -98,12 +98,18 @@ With the default sense, the Trim Curve Sense section draws the inside of the tri
 
 **Need.** We must read face and B-rep appearances.
 
-## 3. Mesh
+### USD-4065. Layer-local `over` specifications with no defining prim
 
-### USD-09. Face appearance on a triangle group
+**Question.** How should a standalone layer reader classify `over` prim specifications whose target path has no `def` or composition arc in that layer?
 
-**Question.** When a triangle group of a tessellation names a B-rep face, does the encoder bind an appearance of that face to the `GeomSubset` of the group?
+**Known.** `crates/cadmpeg-codec-usd/src/model.rs:1896` skips `over`-only prims and charges `usd/composition.over-undefined`. In self-contained packages without an external sublayer, such specs can hold unused prototype overrides or opinions targeting omitted layer entries.
 
-**Known.** `usd.md` §15.1 "A prim binds a material" gives the binding of a `materialBind` subset. A CADIR triangle group can name the face whose triangles it holds. The encoder writes a `materialBind` subset only for a group that has a source identity and a binding to that triangle group. It does not map a `Face` binding to the group that names the face, and it writes no subset for a group with no source identity. The `usd/export.appearance-reduced` note for bindings to faces counts such a `Face` binding. No `GeomSubset` property states the face of a group, and the `usd/export.group-face-not-written` note counts each group that names a face. No decoder sets the face of a triangle group now.
+**Need.** Layers containing `over`-only prim specs opened with full USD composition, identifying whether those specs represent uncomposed external targets, dead export remnants, or opinions that expect implicit creation.
 
-**Need.** We must write the face appearances of a body whose mesh the encoder writes without its B-rep, so that the subset of each face shows the material of its face.
+### USD-4065A. `BrepArray` edge-loop poles without a trim curve
+
+**Question.** How does a `BrepArray` prim encode a singular pole vertex inside an edge loop when the loop has no UV trim curve for that pole?
+
+**Known.** `crates/cadmpeg-codec-usd/src/writer.rs:2755-2762` omits poles of edge loops that lack a trim curve and charges `usd/export.brep-pole-not-written`. `usd.md` §17 defines the loop and edgeuse arrays without specifying a zero-curve representation for singular poles.
+
+**Need.** A `BrepArray` example containing a spherical or conical pole vertex loop, showing the `loop:vertexIndex`, `loop:edgeuseCount`, and `BrepCurveUvNurbAPI` entries expected by conforming readers.

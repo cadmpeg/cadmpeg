@@ -340,6 +340,7 @@ impl SketchState {
     const PLANE_3D: u8 = 1 << 0;
     const REF_PLANE: u8 = 1 << 1;
     const END_DIRECTION: u8 = 1 << 2;
+    const CYLINDER_3D: u8 = 1 << 3;
 
     /// The flag for a cut list's body list, whose entries each end with a
     /// body trailer.
@@ -429,6 +430,19 @@ impl SketchState {
     }
 
     /// Sets the flag for a `mo3DPlaneBackedUpData_c` object.
+    /// Whether the last backed-up geometry read was a cylinder (`mo3DCylinderBackedUpData_c`).
+    pub(crate) fn cylinder_3d(self) -> bool {
+        self.1 & Self::CYLINDER_3D != 0
+    }
+
+    pub(crate) fn set_cylinder_3d(&mut self, value: bool) {
+        if value {
+            self.1 |= Self::CYLINDER_3D;
+        } else {
+            self.1 &= !Self::CYLINDER_3D;
+        }
+    }
+
     pub(crate) fn set_plane_3d(&mut self, value: bool) {
         if value {
             self.1 |= Self::PLANE_3D;
@@ -705,6 +719,24 @@ fn bare_plane_owner(ext: &Ptr) -> bool {
     ext.is_null() || ext.obj_class() == Some("sgExtEnt_c")
 }
 
+/// The f64 values of a backed-up cylinder.
+const CYLINDER_VALUES: usize = 7;
+
+/// Whether a cylinder face's record body stands at `at` after a pointer that held a
+/// `mo3DCylinderBackedUpData_c`: seven finite f64 and u32 `0`.
+fn cylinder_record_at(r: &Reader<'_>, at: usize) -> bool {
+    r.st.sk.cylinder_3d()
+        && (0..CYLINDER_VALUES).all(|i| r.pf64(at + 8 * i).is_ok_and(f64::is_finite))
+        && r.zeros(at + 8 * CYLINDER_VALUES, 4)
+}
+
+/// `mo3DCylinderBackedUpData_c`: a cylinder as seven f64.
+pub(crate) fn cylinderbackup(r: &mut Reader<'_>) -> Res<V> {
+    let values = f64s(r, CYLINDER_VALUES)?;
+    r.st.sk.set_cylinder_3d(true);
+    Ok(values)
+}
+
 /// `rhead`: the 64 bytes every sketch record starts with.
 fn rhead(r: &mut Reader<'_>) -> Res<V> {
     if !isattr(r, r.p) {
@@ -723,6 +755,7 @@ fn rhead(r: &mut Reader<'_>) -> Res<V> {
     r.skip(4);
     r.st.sk.set_plane_3d(false);
     r.st.sk.set_ref_plane(false);
+    r.st.sk.set_cylinder_3d(false);
     let ext = r.ptr(None)?;
     if plane_record_at(r, r.p, bare_plane_owner(&ext)) {
         r.skip(PLANE_RECORD_NAME_AT);
@@ -756,7 +789,8 @@ fn rhead(r: &mut Reader<'_>) -> Res<V> {
     let w = r.pu16(r.p)?;
     // Before 11000 the endpoint indices, a u32 and the f64 `-1` follow at once; the f64 stands 8
     // bytes on, where the later form holds its endpoint indices and u32.
-    let endpoints_first = r.eq(r.p + 8, &F64_MINUS_ONE);
+    // A cylinder record's eight zero bytes stand before its seven f64, whichever value the first is.
+    let endpoints_first = !r.st.sk.cylinder_3d() && r.eq(r.p + 8, &F64_MINUS_ONE);
     if !endpoints_first && (r.eq(r.p, &[0, 0]) || w >= 0x100) {
         // Before 11000 the next word is the tag .
         record_zeros(r)?;
@@ -798,6 +832,13 @@ const DIRECTED_ZEROS: usize = 8;
 pub(crate) fn line(reader: &mut Reader<'_>) -> Res<V> {
     let mut value = rhead(reader)?;
     if value.get("plane3d").truthy() {
+        return Ok(value);
+    }
+    if cylinder_record_at(reader, reader.p) {
+        // A record of a cylinder face: the cylinder's seven f64 and u32 `0`.
+        let cylinder = f64s(reader, CYLINDER_VALUES)?;
+        reader.skip(4);
+        value.set("cylinder", cylinder);
         return Ok(value);
     }
     if reader.p >= FACE_RECORD_ZEROS
@@ -1361,7 +1402,7 @@ pub(crate) fn list_trailer(reader: &Reader<'_>, lines: &[V]) -> Res<usize> {
         &BODY_LIST_TRAILERS
     } else if spline(&["plain"]) {
         &PLAIN_LIST_TRAILERS
-    } else if has("face") {
+    } else if has("face") || has("cylinder") {
         &[FACE_LIST_TRAILER]
     } else if last.is_some_and(|v| v.get("plane3d").truthy()) {
         &PLANE_3D_LIST_TRAILERS
@@ -1744,7 +1785,7 @@ const TEXT_RECORD_GAP: usize = 18;
 /// The largest u16 after u16 `0` in the twelve bytes before a sketch's next line record.
 const LINE_LEAD_WORD_MAX: u8 = 4;
 /// The most bytes of small values before a sketch's next line record.
-const LINE_PREFIX_REACH: usize = 40;
+const LINE_PREFIX_REACH: usize = 48;
 /// The fewest bytes of small words that can precede a list's first record.
 const FIRST_RECORD_PREFIX: usize = 16;
 
@@ -3524,6 +3565,26 @@ fn arc_circle_at(r: &Reader<'_>, at: usize) -> bool {
         && r.zeros(flag_at + 4, 2)
 }
 
+/// Whether a sketch arc's parameter range (two finite f64, not always increasing) stands at `at`
+/// with the arc's circle after it.
+fn arc_range_before_circle_at(r: &Reader<'_>, at: usize) -> bool {
+    (0..2).all(|i| r.pf64(at + 8 * i).is_ok_and(f64::is_finite)) && arc_circle_at(r, at + 16)
+}
+
+/// How far a framed feature's next object can stand after a point handle's point.
+const FRAMED_POINT_VALUES_REACH: usize = 1024;
+
+/// Whether a point handle's point (three finite f64) at `at` is followed, in a framed feature's
+/// block, by the feature's values and its next object within reach.
+fn framed_values_after_point(r: &Reader<'_>, at: usize) -> bool {
+    r.st.core.framed
+        && (0..3).all(|i| r.pf64(at + 8 * i).is_ok_and(f64::is_finite))
+        && super::feature::next_object_within(r, at + POINT_BYTES, FRAMED_POINT_VALUES_REACH)
+            .ok()
+            .flatten()
+            .is_some()
+}
+
 /// Reads the sketch arc's circle that [`arc_circle_at`] finds: the circle and its flag.
 fn arc_circle(r: &mut Reader<'_>) -> Res<(V, u32)> {
     r.skip(1 + EDGE_CIRCLE_MARK.len());
@@ -3867,7 +3928,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     }
     let eclass = entry.obj_class().map(str::to_owned);
     let eclass = eclass.as_deref();
-    if reader.st.sk.byref()
+    if (reader.st.sk.byref() || reader.st.core.framed)
         && me == "moCircleRef_w"
         && eclass == Some("moCompSketchEntHandle_c")
         && arc_circle_at(reader, reader.p)
@@ -5229,7 +5290,9 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
         }
         let q = r.p + 40;
         if let Some(at) = [q + 16, q + 12].into_iter().find(|&at| {
-            r.zeros(q, 12) && (at == q + 12 || r.ffs(q + 12, 4)) && curve_range_at(r, at)
+            r.zeros(q, 12)
+                && (at == q + 12 || r.ffs(q + 12, 4))
+                && (curve_range_at(r, at) || arc_range_before_circle_at(r, at))
         }) {
             // Twelve zero bytes, an optional i32 `-1` and the curve's parameter range after the
             // version.
@@ -5261,6 +5324,9 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             Some(12)
         } else if r.zeros(point_end, 4) && objat(r, point_end + 4) {
             Some(4)
+        } else if framed_values_after_point(r, q + 16) {
+            // In a framed feature's block, the feature's own values up to its next object.
+            Some(0)
         } else {
             r.len()
                 .checked_sub(point_end)
@@ -7854,6 +7920,28 @@ const COMP_PROFILE_BOX_HEAD: [u8; 11] = [0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 
 /// The largest of the four u32 after that block's f64.
 const COMP_PROFILE_WORD_MAX: u32 = 255;
 
+/// How far the next object can stand after a component profile's identifier.
+const COMP_PROFILE_ID_VALUES_REACH: usize = 128;
+
+/// Where the next object stands when a component profile's handle block ends at `at` with twelve
+/// zero bytes, i32 `-1` and a u32 identifier: right after the identifier, or after values that
+/// open with a normal f64 (not a denormal, as words such as i32 `-7` and u32 `0` read) and hold
+/// no object.
+fn comp_profile_id_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let id = at + COMP_PROFILE_ID_LEAD + 4;
+    if !r.zeros(at, COMP_PROFILE_ID_LEAD) || !r.ffs(at + COMP_PROFILE_ID_LEAD, 4) || objat(r, id) {
+        return None;
+    }
+    let values = id + 4;
+    if objat(r, values) {
+        return Some(values);
+    }
+    r.pf64(values)
+        .is_ok_and(f64::is_normal)
+        .then(|| (values + 8..values + COMP_PROFILE_ID_VALUES_REACH).find(|&q| objat(r, q)))
+        .flatten()
+}
+
 /// `moCompProfile_c`, `moCompReferenceCurve_c` (`compprofile`).
 /// The zero bytes that open a component profile's identifier block, and that end it.
 const COMP_PROFILE_ID_LEAD: usize = 12;
@@ -8086,6 +8174,13 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
             ("point", point),
             ("word", V::from(word)),
         ]));
+    }
+    if let Some(next) = comp_profile_id_end(r, r.p) {
+        // Twelve zero bytes, i32 `-1` and a u32 identifier, then values up to the next object.
+        r.skip(COMP_PROFILE_ID_LEAD + 4);
+        let id = r.u32()?;
+        r.p = next;
+        return Ok(V::map([("fid", V::from(fid)), ("id", V::from(id))]));
     }
     let mut tail = vec![0xff; 8];
     tail.extend_from_slice(&[0; 6]);

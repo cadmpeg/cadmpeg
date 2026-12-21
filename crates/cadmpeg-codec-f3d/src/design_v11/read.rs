@@ -1434,16 +1434,22 @@ impl<'a> Read<'a> {
     }
 
     /// The work plane whose entity `selection` names alone.
+    pub(super) fn work_plane_for_identity(
+        &self,
+        scope: &'a DesignParameterScope,
+        primary_identity: u64,
+    ) -> Option<&'a DesignParameterScope> {
+        let record = u32::try_from(primary_identity).ok()?.checked_add(1)?;
+        self.scope(scope, record)
+            .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)
+    }
+
     fn work_plane(
         &self,
         scope: &'a DesignParameterScope,
         selection: &DesignEntitySelectionOperand,
     ) -> Option<&'a DesignParameterScope> {
-        let record = u32::try_from(selection.primary_identity)
-            .ok()?
-            .checked_add(1)?;
-        self.scope(scope, record)
-            .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)
+        self.work_plane_for_identity(scope, selection.primary_identity)
     }
 
     fn work_point(
