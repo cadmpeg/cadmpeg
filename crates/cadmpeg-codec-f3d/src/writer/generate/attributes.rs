@@ -411,32 +411,6 @@ fn color_attribute_ref(
     native_record_index(attribute_start, preceding)
 }
 
-fn persistent_links<'i, 'n>(
-    index: &'i AttributeIndex<'n>,
-    entity: &cadmpeg_ir::attributes::AttributeTarget,
-) -> &'i [&'n PersistentDesignLink] {
-    if let cadmpeg_ir::attributes::AttributeTarget::Body(id) = entity {
-        index.body_links.get(id.as_str()).map_or(&[], Vec::as_slice)
-    } else {
-        &[]
-    }
-}
-
-fn persistent_subentity_tags<'i, 'n>(
-    index: &'i AttributeIndex<'n>,
-    entity: &cadmpeg_ir::attributes::AttributeTarget,
-) -> &'i [&'n PersistentSubentityTag] {
-    match entity {
-        cadmpeg_ir::attributes::AttributeTarget::Face(id) => {
-            index.face_tags.get(id.as_str()).map_or(&[], Vec::as_slice)
-        }
-        cadmpeg_ir::attributes::AttributeTarget::Edge(id) => {
-            index.edge_tags.get(id.as_str()).map_or(&[], Vec::as_slice)
-        }
-        _ => &[],
-    }
-}
-
 fn creation_timestamp<'a>(
     index: &'a AttributeIndex<'_>,
     entity: &cadmpeg_ir::attributes::AttributeTarget,
@@ -485,30 +459,30 @@ fn body_persistent_links<'i, 'n>(
     index: &'i AttributeIndex<'n>,
     body: &Body,
 ) -> &'i [&'n PersistentDesignLink] {
-    persistent_links(
-        index,
-        &cadmpeg_ir::attributes::AttributeTarget::Body(body.id.clone()),
-    )
+    index
+        .body_links
+        .get(body.id.as_str())
+        .map_or(&[], Vec::as_slice)
 }
 
 fn face_persistent_tags<'i, 'n>(
     index: &'i AttributeIndex<'n>,
     face: &Face,
 ) -> &'i [&'n PersistentSubentityTag] {
-    persistent_subentity_tags(
-        index,
-        &cadmpeg_ir::attributes::AttributeTarget::Face(face.id.clone()),
-    )
+    index
+        .face_tags
+        .get(face.id.as_str())
+        .map_or(&[], Vec::as_slice)
 }
 
 fn edge_persistent_tags<'i, 'n>(
     index: &'i AttributeIndex<'n>,
     edge: &Edge,
 ) -> &'i [&'n PersistentSubentityTag] {
-    persistent_subentity_tags(
-        index,
-        &cadmpeg_ir::attributes::AttributeTarget::Edge(edge.id.clone()),
-    )
+    index
+        .edge_tags
+        .get(edge.id.as_str())
+        .map_or(&[], Vec::as_slice)
 }
 
 fn body_persistent_attribute_ref(

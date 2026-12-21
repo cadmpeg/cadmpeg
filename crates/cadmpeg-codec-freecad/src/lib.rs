@@ -1382,6 +1382,11 @@ impl CodecBackend for FcstdCodec {
                 "admit FCStd entities",
             )?;
             if keeps_native {
+                let mut entries = archived
+                    .iter_mut()
+                    .rev()
+                    .map(|entry| (entry.name().to_owned(), entry))
+                    .collect::<HashMap<_, _>>();
                 for (entry_name, owner) in gui_graph
                     .properties
                     .iter()
@@ -1400,9 +1405,7 @@ impl CodecBackend for FcstdCodec {
                         })
                     }))
                 {
-                    if let Some(entry) =
-                        archived.iter_mut().find(|entry| entry.name() == entry_name)
-                    {
+                    if let Some(entry) = entries.get_mut(entry_name) {
                         entry.add_reference(owner)?;
                     }
                 }

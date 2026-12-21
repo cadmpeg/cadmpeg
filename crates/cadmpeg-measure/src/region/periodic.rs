@@ -14,6 +14,7 @@
 //! Every other configuration is unbounded or self-contradictory.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
@@ -38,12 +39,17 @@ struct Ring<'a> {
     integral: f64,
     /// The net shift along the periodic coordinate.
     turns: i32,
+    sample: OnceCell<Option<[f64; 2]>>,
 }
 
 impl Ring<'_> {
     /// The midpoint of the loop's longest polyline segment: a point of the
     /// loop away from the vertices where other loops meet it.
     fn sample(&self) -> Option<[f64; 2]> {
+        *self.sample.get_or_init(|| self.segment_midpoint())
+    }
+
+    fn segment_midpoint(&self) -> Option<[f64; 2]> {
         let points = &self.points;
         let segments = if self.turns == 0 {
             points.len()
@@ -165,6 +171,7 @@ pub(super) fn classify(
             points,
             integral: shape.integral.value,
             turns,
+            sample: OnceCell::new(),
         };
         if turns == 0 {
             if degenerate(shape) {
@@ -213,9 +220,13 @@ pub(super) fn classify(
     {
         return Err(invalid("a loop at the apex and no one loop reaching it"));
     }
+    let contains = |a: &Ring<'_>, b: &Ring<'_>| {
+        b.sample()
+            .is_some_and(|point| encloses(&a.points, point, period))
+    };
     let (base, outer, apex_member) = match wrapping.as_slice() {
         [] => {
-            let outer = strip_outer(&contractible, period)?;
+            let outer = contractible[super::nesting(&contractible, contains)?].index;
             (low, Some(outer), None)
         }
         [ring] => {
@@ -292,20 +303,12 @@ pub(super) fn classify(
         }
         _ => return Err(invalid("more than two loops wrap the axis")),
     };
-    for (position, hole) in contractible.iter().enumerate() {
-        if Some(hole.index) == outer {
-            continue;
-        }
-        for other in contractible.iter().skip(position + 1) {
-            if Some(other.index) == outer {
-                continue;
-            }
-            let contains = |a: &Ring<'_>, b: &Ring<'_>| {
-                b.sample()
-                    .is_some_and(|point| encloses(&a.points, point, period))
-            };
-            if contains(hole, other) || contains(other, hole) {
-                return Err(invalid("one hole contains another"));
+    if !wrapping.is_empty() {
+        for (position, hole) in contractible.iter().enumerate() {
+            for other in contractible.iter().skip(position + 1) {
+                if contains(hole, other) || contains(other, hole) {
+                    return Err(invalid("one hole contains another"));
+                }
             }
         }
     }
@@ -356,29 +359,6 @@ pub(super) fn classify(
         exterior: 0.0,
         closed: None,
     })
-}
-
-/// The outer loop of contractible loops in the strip: the one loop that
-/// winds around a point of every other loop at some lift.
-fn strip_outer(rings: &[Ring<'_>], period: f64) -> Measure<usize> {
-    let outers: Vec<usize> = rings
-        .iter()
-        .filter(|ring| {
-            rings
-                .iter()
-                .filter(|other| other.index != ring.index)
-                .all(|other| {
-                    other
-                        .sample()
-                        .is_some_and(|point| encloses(&ring.points, point, period))
-                })
-        })
-        .map(|ring| ring.index)
-        .collect();
-    match outers.as_slice() {
-        [outer] => Ok(*outer),
-        _ => Err(invalid("no single loop encloses every other loop")),
-    }
 }
 
 #[cfg(test)]

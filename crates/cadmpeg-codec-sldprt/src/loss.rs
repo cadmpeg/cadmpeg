@@ -278,6 +278,8 @@ pub(crate) enum SldprtLossCode {
     FeatureImportedHeadLayoutAssumed,
     FeatureImportedTailUnread,
     FeatureImportedOptionsUnread,
+    /// A mirrored part's source part, configuration, mirror plane and placement are unread.
+    FeatureMirroredPartLinkUnread,
     /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
     FeatureImportedHeadLaneDisagreement,
     /// The attribute feature has no complete design operation.
@@ -642,6 +644,8 @@ pub(crate) enum SldprtLossCode {
     WriterMaterialsOmitted,
     /// Export omits records named by the counted loss message.
     WriterTessellationMetadataOmitted,
+    /// A PMI mesh is not written.
+    WriterPmiMeshOmitted,
     /// Semantic regeneration omits native cache or directory-padding bytes.
     WriterNativeEnvelopeAuxiliaryOmitted,
     /// Export writes the unit code in a generated `Units` member that no
@@ -1215,6 +1219,7 @@ impl SldprtLossCode {
             Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
             Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
             Self::FeatureImportedOptionsUnread => "feature.imported-options-unread",
+            Self::FeatureMirroredPartLinkUnread => "feature.mirrored-part-link-unread",
             Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
@@ -1358,6 +1363,7 @@ impl SldprtLossCode {
             Self::WriterUnboundAppearancesOmitted => "writer.unbound-appearances-omitted",
             Self::WriterMaterialsOmitted => "writer.materials-omitted",
             Self::WriterTessellationMetadataOmitted => "writer.tessellation-metadata-omitted",
+            Self::WriterPmiMeshOmitted => "writer.pmi-mesh-omitted",
             Self::WriterNativeEnvelopeAuxiliaryOmitted => {
                 "writer.native-envelope-auxiliary-omitted"
             }
@@ -1550,7 +1556,9 @@ impl SldprtLossCode {
             Self::CamCribNative => Severity::Warning,
             Self::CamStockSideOrderAssumed => Severity::Warning,
             Self::CamMachineSelectionAssumed => Severity::Warning,
-            Self::WriterTessellationMetadataOmitted => Severity::Warning,
+            Self::WriterTessellationMetadataOmitted | Self::WriterPmiMeshOmitted => {
+                Severity::Warning
+            }
             Self::BodyResolutionInvalid | Self::BodyResolutionUnread => Severity::Warning,
             Self::WriterNativeEnvelopeAuxiliaryOmitted => Severity::Warning,
             Self::WriterUnitsMemberGenerated => Severity::Warning,
@@ -1663,6 +1671,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
             | Self::FeatureImportedOptionsUnread
+            | Self::FeatureMirroredPartLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -1928,6 +1937,7 @@ impl SldprtLossCode {
             Self::CamMachineSelectionAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::MetadataAttributeUnresolved => LossTaxonomy::AttributesNotTransferred,
             Self::WriterTessellationMetadataOmitted => LossTaxonomy::AttributesNotTransferred,
+            Self::WriterPmiMeshOmitted => LossTaxonomy::TessellationOmitted,
             Self::BodyResolutionInvalid => LossTaxonomy::SourceTopologyInvalid,
             Self::BodyResolutionUnread => LossTaxonomy::DecodeDiagnostic,
             Self::WriterNativeEnvelopeAuxiliaryOmitted
@@ -2226,6 +2236,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
             | Self::FeatureImportedOptionsUnread
+            | Self::FeatureMirroredPartLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -2541,6 +2552,7 @@ mod tests {
                 "feature.imported-head-layout-assumed",
                 "feature.imported-tail-unread",
                 "feature.imported-options-unread",
+                "feature.mirrored-part-link-unread",
                 "feature.imported-head-lane-disagreement",
                 "feature.attribute-native-retained",
                 "feature.sketch-picture-native-retained",
@@ -2676,6 +2688,7 @@ mod tests {
                 "writer.unbound-appearances-omitted",
                 "writer.materials-omitted",
                 "writer.tessellation-metadata-omitted",
+                "writer.pmi-mesh-omitted",
                 "writer.native-envelope-auxiliary-omitted",
                 "writer.units-member-generated",
                 "writer.native-skeleton-unlaid-runs",

@@ -335,3 +335,42 @@ fn merge_detects_cross_worker_collisions() {
         .is_err());
     assert!(refused.into_replacements().is_none());
 }
+
+#[test]
+fn bijective_prefix_validates_prefix_rewrites_and_falls_back() {
+    assert!(IdentityMap::bijective_prefix("f3d", "sub/", |s| Ok(s.to_owned())).is_none());
+    assert!(IdentityMap::bijective_prefix("F3D:", "sub/", |s| Ok(s.to_owned())).is_none());
+    assert!(IdentityMap::bijective_prefix("f3d:", "", |s| Ok(s.to_owned())).is_none());
+    assert!(IdentityMap::bijective_prefix("f3d:", "a:b/", |s| Ok(s.to_owned())).is_none());
+    assert!(IdentityMap::bijective_prefix("f3d:", "a#b/", |s| Ok(s.to_owned())).is_none());
+    assert!(IdentityMap::bijective_prefix("f3d:", "a b/", |s| Ok(s.to_owned())).is_none());
+
+    let fallback_calls = std::cell::Cell::new(0_usize);
+    let mut map = IdentityMap::bijective_prefix("f3d:", "brep/ns/", |source: &str| {
+        fallback_calls.set(fallback_calls.get() + 1);
+        Ok(format!("f3d:fallback:{}", source.replace(':', "_")))
+    })
+    .expect("valid bijective prefix");
+
+    assert_eq!(
+        map.identity("f3d:model:face#1").unwrap(),
+        "f3d:brep/ns/model:face#1"
+    );
+    assert_eq!(
+        map.identity_value("f3d:model:edge#2").unwrap().as_str(),
+        "f3d:brep/ns/model:edge#2"
+    );
+    assert_eq!(fallback_calls.get(), 0);
+
+    // Source without format_prefix uses fallback and checked collision tracking.
+    assert_eq!(
+        map.identity("other:model:face#1").unwrap(),
+        "f3d:fallback:other_model_face#1"
+    );
+    assert_eq!(fallback_calls.get(), 1);
+    map.finish().unwrap();
+
+    // Invalid suffix after format_prefix is still refused.
+    assert!(map.identity("f3d:bad").is_err());
+    assert!(map.finish().is_err());
+}

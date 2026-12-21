@@ -349,6 +349,21 @@ fn design_projection_gaps(
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
 ) -> Result<DesignProjectionGaps, CodecError> {
+    let scope_keys = native
+        .design_parameter_scopes
+        .iter()
+        .filter_map(|scope| Some((crate::ids::native_stream(&scope.id)?, scope.record_index)))
+        .collect::<std::collections::HashSet<_>>();
+    let resolved_owners = native
+        .design_parameter_owners
+        .iter()
+        .filter_map(|owner| {
+            let stream = crate::ids::native_stream(owner.id())?;
+            scope_keys
+                .contains(&(stream, owner.scope_record_index()))
+                .then_some((stream, owner.record_index()))
+        })
+        .collect::<std::collections::HashSet<_>>();
     let projected_constraint_refs = sketches
         .constraints
         .iter()
@@ -583,14 +598,7 @@ fn design_projection_gaps(
                 let Some(stream) = crate::ids::native_stream(&parameter.id) else {
                     return true;
                 };
-                !native.design_parameter_owners.iter().any(|owner| {
-                    crate::ids::native_stream(owner.id()) == Some(stream)
-                        && owner.record_index() == owner_record_index
-                        && native.design_parameter_scopes.iter().any(|scope| {
-                            crate::ids::native_stream(&scope.id) == Some(stream)
-                                && scope.record_index == owner.scope_record_index()
-                        })
-                })
+                !resolved_owners.contains(&(stream, owner_record_index))
             })
             .count(),
         untyped_parameter_units: crate::design::parameters::untyped_parameter_unit_count(
@@ -2170,20 +2178,18 @@ impl<'a> F3dDecodeSession<'a> {
         };
         let allowance = self.ctx.retained_allowance();
         let mode = prereq_mode(self.ctx, self.scan, &self.report_scope);
-        let mut prereqs = match pending {
-            Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => {
-                self.prefetched_material_assets = Some(fork.value.material_assets);
-                fork.value.prereqs
-            }
+        let BesidePrereqs {
+            mut prereqs,
+            material_assets,
+        } = match pending {
+            Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
             Some(PendingBeside::Single(fork)) if self.ctx.commit_fork(&fork) => match fork.value {
-                SingleBrepSlot::Beside(beside) => {
-                    self.prefetched_material_assets = Some(beside.material_assets);
-                    beside.prereqs
-                }
-                SingleBrepSlot::Stream(_) => prereqs::decode_with_mode(self.ctx, self.scan, mode)?,
+                SingleBrepSlot::Beside(beside) => beside,
+                SingleBrepSlot::Stream(_) => decode_beside(self.ctx, self.scan, mode)?,
             },
-            _ => prereqs::decode_with_mode(self.ctx, self.scan, mode)?,
+            _ => decode_beside(self.ctx, self.scan, mode)?,
         };
+        self.prefetched_material_assets = Some(material_assets);
         prereqs.history_retained_allowance = allowance;
         prereqs.design_body_bindings = design_body_bindings;
         self.given_up.append(&mut prereqs.given_up);
@@ -2344,7 +2350,16 @@ impl<'a> F3dDecodeSession<'a> {
                 model_body_maps_empty,
                 model_body_maps_explicitly_empty,
             } => {
-                let decoded_materials = materials::decode(self.ctx, scan)?;
+                let decoded_materials = match self.prefetched_material_assets.take() {
+                    Some(assets) => materials::bind_with_body_bindings(
+                        self.ctx,
+                        scan,
+                        assets,
+                        &prereqs.design_material_assignments,
+                        &[],
+                    )?,
+                    None => materials::decode(self.ctx, scan)?,
+                };
                 if decoded_materials.untyped_distance_properties != 0 {
                     self.untyped.insert(cadmpeg_core::decode::ArenaClass::Model);
                 }
@@ -3006,7 +3021,7 @@ fn project_document(
     let mut projected = crate::design_v11::Projected::default();
     let sources = crate::design_v11::Sources {
         body_tails,
-        records: &decoded.records,
+        records: &mut decoded.records,
         sketches: &decoded.sketches,
         parameters: &decoded.parameters,
     };
@@ -5403,8 +5418,9 @@ fn decode_beside<'a>(
     scan: &ContainerScan<'a>,
     mode: prereqs::PrereqMode,
 ) -> Result<BesidePrereqs, CodecError> {
-    let prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
+    let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
     let material_assets = materials::decode_assets(ctx, scan)?;
+    prereqs.design_material_assignments = material_assets.design_assignments()?;
     Ok(BesidePrereqs {
         prereqs,
         material_assets,

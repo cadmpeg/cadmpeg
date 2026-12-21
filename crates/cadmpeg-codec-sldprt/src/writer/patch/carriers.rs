@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that carry an edited parameter or feature.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::design_read::parameters::ParameterValue as HistoryValue;
 use cadmpeg_core::text::NonBlankString;
@@ -82,7 +82,10 @@ impl Patcher<'_> {
     }
 
     /// The record that holds `parameter` and the name it holds it under.
-    fn parameter_record(&self, parameter: &DesignParameter) -> Option<(RecordPlace, String)> {
+    fn parameter_record<'p>(
+        &self,
+        parameter: &'p DesignParameter,
+    ) -> Option<(RecordPlace, &'p str)> {
         let name = parameter.name.as_ref()?.as_str();
         // The design states no owner of a global variable, whose record is
         // that of the part's equations.
@@ -101,7 +104,7 @@ impl Patcher<'_> {
         record
             .parameters
             .contains_key(name)
-            .then(|| (place, name.to_owned()))
+            .then_some((place, name))
     }
 
     /// The text the stored record of `parameter` holds.
@@ -109,7 +112,7 @@ impl Patcher<'_> {
         let (place, name) = self.parameter_record(parameter)?;
         self.native.feature_histories[place.0].features[place.1]
             .parameters
-            .get(name.as_str())
+            .get(name)
             .map(String::as_str)
     }
 
@@ -142,11 +145,14 @@ impl Patcher<'_> {
         let number = scalar_number(&value)?;
         let mut candidates = Vec::new();
         for (lane, records) in self.native.feature_input_lanes.iter().enumerate() {
+            let names = records
+                .names
+                .iter()
+                .filter(|n| n.value == name)
+                .map(|n| n.id.as_str())
+                .collect::<HashSet<_>>();
             for (at, scalar) in records.scalars.iter().enumerate() {
-                let named = records
-                    .names
-                    .iter()
-                    .any(|stated| stated.id == scalar.name && stated.value == name);
+                let named = names.contains(scalar.name.as_str());
                 let same = scalar
                     .value
                     .is_some_and(|value| (value.get() - number).abs() <= SAME_VALUE * number.abs());
@@ -207,7 +213,7 @@ impl Patcher<'_> {
     ) -> Result<(), CodecError> {
         if let (Some(text), Some(((history, at), name))) = (&text, self.parameter_record(before)) {
             let record = &mut self.native.feature_histories[history].features[at];
-            if let Some(stored) = record.parameters.get_mut(name.as_str()) {
+            if let Some(stored) = record.parameters.get_mut(name) {
                 *stored = match text {
                     Text::Literal(text) => {
                         stored_scale(stored, before.value.as_ref(), parameter.value.as_ref())
@@ -249,7 +255,7 @@ impl Patcher<'_> {
         if let Some(((history, at), name)) = self.parameter_record(parameter) {
             let stated = self.native.feature_histories[history].features[at]
                 .dimension_properties
-                .get_mut(name.as_str())
+                .get_mut(name)
                 .and_then(|properties| properties.get_mut("Value"));
             if let Some(stated) = stated {
                 *stated = format_parameter_value(value);
@@ -310,21 +316,60 @@ impl Patcher<'_> {
     fn rename_references(&mut self, feature: &FeatureId, old: &str, new: &str) {
         let stored = self.stored;
         let owner = ParameterOwner::Feature(feature.clone());
-        let owned =
-            |id: &cadmpeg_ir::design::ids::ParameterId| {
-                stored.design.parameters.iter().any(|parameter| {
-                    parameter.id == *id && parameter.owner.as_ref() == Some(&owner)
-                })
+        let owned = stored
+            .design
+            .parameters
+            .iter()
+            .filter(|p| p.owner.as_ref() == Some(&owner))
+            .map(|p| &p.id)
+            .collect::<HashSet<_>>();
+        let parameters = self
+            .source
+            .parameters
+            .iter()
+            .rev()
+            .map(|p| (&p.id, p))
+            .collect::<HashMap<_, _>>();
+        let nodes = self
+            .source
+            .nodes
+            .iter()
+            .rev()
+            .map(|n| (&n.id, n.native_ref.as_str()))
+            .collect::<HashMap<_, _>>();
+        let mut records = HashMap::new();
+        for (history, h) in self.native.feature_histories.iter().enumerate() {
+            for (at, f) in h.features.iter().enumerate() {
+                records.entry(f.id.clone()).or_insert((history, at));
+            }
+        }
+        for (i, parameter) in stored.design.parameters.iter().enumerate() {
+            let Some(stated) = parameters.get(&parameter.id) else {
+                continue;
             };
-        for parameter in &stored.design.parameters {
-            let Some(((history, at), name)) = self.parameter_record(parameter) else {
+            let Some(name) = parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+            else {
+                continue;
+            };
+            let Some(&(history, at)) = stated
+                .owner
+                .as_ref()
+                .and_then(|id| nodes.get(id))
+                .and_then(|id| records.get(*id))
+            else {
                 continue;
             };
             let record = &mut self.native.feature_histories[history].features[at];
+            if !record.parameters.contains_key(name) {
+                continue;
+            }
             if parameter.owner.as_ref() == Some(&owner) {
                 let stated = record
                     .dimension_properties
-                    .get_mut(name.as_str())
+                    .get_mut(name)
                     .and_then(|properties| properties.get_mut("EquationId"));
                 if let Some(equation) = stated {
                     if let Some(base) = equation.strip_suffix(&format!("@{old}")) {
@@ -332,15 +377,10 @@ impl Patcher<'_> {
                     }
                 }
             }
-            let Some(text) = record.parameters.get_mut(name.as_str()) else {
+            let Some(text) = record.parameters.get_mut(name) else {
                 continue;
             };
-            let refers = self
-                .source
-                .parameters
-                .iter()
-                .find(|stated| stated.id == parameter.id)
-                .is_some_and(|stated| stated.dependencies.iter().any(owned));
+            let refers = stated.dependencies.iter().any(|id| owned.contains(id));
             if !refers {
                 continue;
             }
@@ -356,12 +396,7 @@ impl Patcher<'_> {
                 *text = rewritten;
             }
             // The design spells a reference that the decode does not bind.
-            let replayed = self
-                .replayed
-                .design
-                .parameters
-                .iter_mut()
-                .find(|candidate| candidate.id == parameter.id);
+            let replayed = self.replayed.design.parameters.get_mut(i);
             if let Some(ParameterDefinition::Expression(Expression::Source { tokens, .. })) =
                 replayed.map(|parameter| &mut parameter.definition)
             {

@@ -441,6 +441,18 @@ impl Item<'_> {
             },
             &[],
         )?;
+        let mut curves = vec![Vec::new(); self.planned.points.len()];
+        for (curve, &record) in self.planned.curves.iter().zip(&self.records.curves) {
+            let points = curve.geometry.points();
+            for (i, &index) in points.iter().enumerate() {
+                if points[..i].contains(&index) {
+                    continue;
+                }
+                if let Some(records) = curves.get_mut(index) {
+                    records.push(record);
+                }
+            }
+        }
         for (index, (at, [record, companion])) in self
             .planned
             .points
@@ -448,7 +460,6 @@ impl Item<'_> {
             .zip(&self.records.points)
             .enumerate()
         {
-            let curves = self.curves_of(index);
             self.point(
                 out,
                 &PointRecord {
@@ -458,7 +469,7 @@ impl Item<'_> {
                     identity: next(),
                     origin: false,
                 },
-                &curves,
+                &curves[index],
             )?;
         }
         for (curve, record) in self.planned.curves.iter().zip(&self.records.curves) {
@@ -471,17 +482,6 @@ impl Item<'_> {
         self.dimensions(out, ordinals)
             .map_err(|failure| failure.or_named(|| Culprit::Part(Part::Dimensions)))?;
         Ok(identity)
-    }
-
-    /// The curve records that name point `index`.
-    fn curves_of(&self, index: usize) -> Vec<u32> {
-        self.planned
-            .curves
-            .iter()
-            .zip(&self.records.curves)
-            .filter(|(curve, _)| curve.geometry.points().contains(&index))
-            .map(|(_, record)| *record)
-            .collect()
     }
 
     fn record_of(&self, entity: Entity) -> Result<u32, CodecError> {

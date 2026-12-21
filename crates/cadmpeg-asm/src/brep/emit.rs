@@ -4698,7 +4698,7 @@ pub(super) fn emit_vertices_dense(
                                 "vertex leading tolerance must be finite",
                             ));
                         };
-                        if reach.neutral {
+                        if reach.neutral || out.order.is_some() {
                             continue;
                         }
                         out.tolerant_vertex_tails.push(TolerantVertexTail {
@@ -4729,7 +4729,7 @@ pub(super) fn emit_vertices_dense(
                         });
                     }
                 }
-                if reach.neutral {
+                if reach.neutral || out.order.is_some() {
                     continue;
                 }
                 if let (Some(owning_edge), Some(endpoint_index)) = (
@@ -4909,7 +4909,7 @@ pub(super) fn emit_edges_dense(
             tolerance,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if reach.neutral {
+        if reach.neutral || out.order.is_some() {
             continue;
         }
         if let Some((entity_revision, trailing_field)) = tolerant_tail {
@@ -5142,7 +5142,7 @@ pub(super) fn emit_coedges_dense(
             use_curve,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if reach.neutral {
+        if reach.neutral || out.order.is_some() {
             continue;
         }
         if let Some((parameter_range, extension)) = tolerant {
@@ -5285,6 +5285,9 @@ pub(super) fn emit_faces_dense(
             tolerance: None,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
+        if out.order.is_some() {
+            continue;
+        }
         let containment = match (view.chunk(pos, r, 9), view.chunk(pos, r, 10)) {
             (Some(Token::True), Some(Token::True)) => Some(FaceContainment::In),
             (Some(Token::True), Some(Token::False)) => Some(FaceContainment::Out),
@@ -5505,7 +5508,9 @@ pub(super) fn emit_containers_dense(
                     reach.insert(t_pos, R_KEPT_TRANSFORM);
                 }
                 let transform_record = transform_pos.map(|tp| records[tp].as_ref());
-                if let Some(transform) = transform_record.filter(|_| !reach.neutral) {
+                if let Some(transform) =
+                    transform_record.filter(|_| !reach.neutral && out.order.is_none())
+                {
                     let mut flags = transform.tokens.iter().filter_map(|token| match token {
                         Token::True => Some(true),
                         Token::False => Some(false),
@@ -5645,23 +5650,34 @@ pub(super) fn emit_attributes_dense(
         Vec::new()
     };
 
+    let face_edge_only = out.order.is_some();
     for pos in 0..records.len() {
         let canon = view.canon_pos(pos);
         let host = match view.kinds[pos] {
-            RecordKind::Body if reach.has(canon, R_EMITTED_BODY) => Some(AttrHostKind::Body),
-            RecordKind::Shell if reach.has(canon, R_EMITTED_SHELL) => Some(AttrHostKind::Shell),
-            RecordKind::RegionOrLump if region_body_pos.contains_key(&canon) => {
+            RecordKind::Body if !face_edge_only && reach.has(canon, R_EMITTED_BODY) => {
+                Some(AttrHostKind::Body)
+            }
+            RecordKind::Shell if !face_edge_only && reach.has(canon, R_EMITTED_SHELL) => {
+                Some(AttrHostKind::Shell)
+            }
+            RecordKind::RegionOrLump if !face_edge_only && region_body_pos.contains_key(&canon) => {
                 Some(AttrHostKind::RegionBody)
             }
             RecordKind::Face if reach.has(canon, R_FACE) => Some(AttrHostKind::Face),
-            RecordKind::Loop if reach.has(canon, R_LOOP) => Some(AttrHostKind::Loop),
-            RecordKind::Coedge | RecordKind::TCoedge if reach.has(canon, R_COEDGE) => {
+            RecordKind::Loop if !face_edge_only && reach.has(canon, R_LOOP) => {
+                Some(AttrHostKind::Loop)
+            }
+            RecordKind::Coedge | RecordKind::TCoedge
+                if !face_edge_only && reach.has(canon, R_COEDGE) =>
+            {
                 Some(AttrHostKind::Coedge)
             }
             RecordKind::Edge | RecordKind::TEdge if reach.has(canon, R_EDGE) => {
                 Some(AttrHostKind::Edge)
             }
-            RecordKind::Vertex | RecordKind::TVertex if reach.has(canon, R_VERTEX) => {
+            RecordKind::Vertex | RecordKind::TVertex
+                if !face_edge_only && reach.has(canon, R_VERTEX) =>
+            {
                 Some(AttrHostKind::Vertex)
             }
             _ => None,

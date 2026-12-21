@@ -202,6 +202,7 @@ fn family(feature: &Feature, class: FeatureClass) -> Option<OperationFamily> {
         FeatureClass::TrimSurface | FeatureClass::SplitFace | FeatureClass::CutWithSurface => {
             OperationFamily::Split
         }
+        FeatureClass::Intersect => OperationFamily::BoundaryFill,
         FeatureClass::Combine => OperationFamily::Combine,
         FeatureClass::DeleteBody => OperationFamily::DeleteBodies,
         FeatureClass::DeleteFace => OperationFamily::DeleteFaces,

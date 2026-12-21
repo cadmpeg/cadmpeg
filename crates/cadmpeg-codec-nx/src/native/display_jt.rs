@@ -3424,10 +3424,19 @@ pub(super) fn display_jt_topology_packet_sequences(
             let Some(remaining) = representation.get(cursor..) else {
                 return Ok(DisplayJtTopologyArrays::default());
             };
-            let Some((value_count, codec, byte_len)) =
-                crate::jt::frame_int32_cdp2(ctx, work_bound, remaining)?
-            else {
-                return Ok(DisplayJtTopologyArrays::default());
+            let decoded = crate::jt::decode_int32_cdp2(ctx, work_bound, remaining)?;
+            let (value_count, codec, byte_len) = if let Some((values, len)) = &decoded {
+                let Ok(count) = u32::try_from(values.len()) else {
+                    return Ok(DisplayJtTopologyArrays::default());
+                };
+                let codec = if count == 0 { 0 } else { remaining[4] };
+                (count, codec, *len)
+            } else {
+                // Unsupported symbols can still have a valid packet boundary.
+                let Some(frame) = crate::jt::frame_int32_cdp2(ctx, work_bound, remaining)? else {
+                    return Ok(DisplayJtTopologyArrays::default());
+                };
+                frame
             };
             let Some(packet_end) = cursor.checked_add(byte_len) else {
                 return Ok(DisplayJtTopologyArrays::default());
@@ -3440,7 +3449,7 @@ pub(super) fn display_jt_topology_packet_sequences(
             else {
                 return Ok(DisplayJtTopologyArrays::default());
             };
-            let values = match crate::jt::decode_int32_cdp2(ctx, work_bound, packet)? {
+            let values = match decoded {
                 Some((residuals, decoded_byte_len)) if decoded_byte_len == packet.len() => {
                     let predictor = match role {
                         TopologyPacketRole::VertexFlags | TopologyPacketRole::SplitFaceSymbols => {

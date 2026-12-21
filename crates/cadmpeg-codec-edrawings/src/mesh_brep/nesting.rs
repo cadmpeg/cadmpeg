@@ -194,28 +194,22 @@ fn ray_hits(origin: V3, direction: V3, tri: [V3; 3]) -> bool {
 impl Nesting {
     /// Whether a point of `inner` lies inside the closed component `outer`.
     fn inside(
-        &self,
         mesh: &Mesh,
         probe: V3,
-        outer: usize,
+        triangles: &[usize],
         budget: &mut usize,
     ) -> Result<bool, MeshBrepError> {
         let mut votes = 0_usize;
         for direction in RAY_DIRECTIONS {
             let mut crossings = 0_usize;
-            for (t, &component) in self.component_of.iter().enumerate() {
-                if component != outer {
-                    continue;
-                }
+            for &t in triangles {
                 let [a, b, c] = *mesh.tris.slot(t)?;
                 let tri = [*mesh.pos.slot(a)?, *mesh.pos.slot(b)?, *mesh.pos.slot(c)?];
                 if ray_hits(probe, direction, tri) {
                     crossings += 1;
                 }
             }
-            *budget = budget
-                .checked_sub(self.components.slot(outer)?.triangles)
-                .unwrap_or(0);
+            *budget = budget.checked_sub(triangles.len()).unwrap_or(0);
             if !crossings.is_multiple_of(2) {
                 votes += 1;
             }
@@ -236,8 +230,10 @@ impl Nesting {
         if solids.len() < 2 {
             return Ok(());
         }
+        let mut groups = vec![Vec::new(); self.components.len()];
         let mut largest = vec![NONE; self.components.len()];
         for (t, &component) in self.component_of.iter().enumerate() {
+            groups.slot_mut(component)?.push(t);
             let best = largest.slot_mut(component)?;
             if *best == NONE || *mesh.area.slot(t)? > *mesh.area.slot(*best)? {
                 *best = t;
@@ -281,7 +277,7 @@ impl Nesting {
                     .triangles
                     .checked_mul(RAY_DIRECTIONS.len())
                     .is_none_or(|need| budget < need);
-                if exhausted || self.inside(mesh, probe, outer, &mut budget)? {
+                if exhausted || Self::inside(mesh, probe, groups.slot(outer)?, &mut budget)? {
                     found.push((inner, outer, candidate.volume.abs()));
                 }
             }

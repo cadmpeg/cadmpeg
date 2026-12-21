@@ -187,6 +187,12 @@ pub(crate) fn write_semantic(
     }
     let edited_curves =
         validate_curve_edits(&baseline.ir().geometry.curves, &target.geometry.curves)?;
+    let mut before_curves = BTreeMap::new();
+    for item in &baseline.ir().geometry.curves {
+        if edited_curves.contains(item.id.as_str()) {
+            before_curves.entry(item.id.as_str()).or_insert(item);
+        }
+    }
     let nurbs_curve_edits = target
         .geometry
         .curves
@@ -195,12 +201,7 @@ pub(crate) fn write_semantic(
             Some(SolvedCurveGeometry::Nurbs(nurbs))
                 if edited_curves.contains(curve.id.as_str()) =>
             {
-                let before = baseline
-                    .ir()
-                    .geometry
-                    .curves
-                    .iter()
-                    .find(|before| before.id == curve.id)?;
+                let before = before_curves.get(curve.id.as_str())?;
                 let Some(SolvedCurveGeometry::Nurbs(before)) = before.geometry.solved() else {
                     return None;
                 };
@@ -213,9 +214,9 @@ pub(crate) fn write_semantic(
                 Some((
                     curve.id.as_str().to_owned(),
                     NurbsCurveEdit {
-                        curve: nurbs.clone(),
                         periodic: (before.periodic() != nurbs.periodic())
                             .then_some(nurbs.periodic()),
+                        curve: nurbs,
                     },
                 ))
             }
@@ -225,6 +226,12 @@ pub(crate) fn write_semantic(
     let pcurve_edits = validate_pcurve_edits(&baseline.ir().geometry, &target.geometry)?;
     let edited_surfaces =
         validate_surface_edits(&baseline.ir().geometry.surfaces, &target.geometry.surfaces)?;
+    let mut before_surfaces = BTreeMap::new();
+    for item in &baseline.ir().geometry.surfaces {
+        if edited_surfaces.contains(item.id.as_str()) {
+            before_surfaces.entry(item.id.as_str()).or_insert(item);
+        }
+    }
     let nurbs_surface_edits = target
         .geometry
         .surfaces
@@ -233,12 +240,7 @@ pub(crate) fn write_semantic(
             Some(SolvedSurfaceGeometry::Nurbs(nurbs))
                 if edited_surfaces.contains(surface.id.as_str()) =>
             {
-                let before = baseline
-                    .ir()
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .find(|before| before.id == surface.id)?;
+                let before = before_surfaces.get(surface.id.as_str())?;
                 let Some(SolvedSurfaceGeometry::Nurbs(before)) = before.geometry.solved() else {
                     return None;
                 };
@@ -319,34 +321,32 @@ pub(crate) fn write_semantic(
         validate_edge_range_edits(&baseline.ir().geometry.edges, &target.geometry.edges)?;
     // IR line-edge parameters are millimeter arc lengths; the native stream
     // stores centimeters. Conic parameters are angles in both.
+    let mut edge_curves = BTreeMap::new();
+    let mut lines = std::collections::BTreeSet::new();
+    if !edge_range_edits.is_empty() {
+        for edge in &target.geometry.edges {
+            edge_curves
+                .entry(edge.id.as_str())
+                .or_insert_with(|| edge.curve());
+        }
+        for curve in &target.geometry.curves {
+            if matches!(
+                curve.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+            ) {
+                lines.insert(curve.id.as_str());
+            }
+        }
+    }
     for (edge_id, range) in &mut edge_range_edits {
-        let is_line = target
-            .geometry
-            .edges
-            .iter()
-            .find(|edge| edge.id.as_str() == edge_id)
-            .and_then(|edge| edge.curve())
-            .is_some_and(|curve_id| {
-                target.geometry.curves.iter().any(|curve| {
-                    curve.id == *curve_id
-                        && matches!(
-                            curve.geometry,
-                            CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-                        )
-                })
-            });
-        if is_line {
+        let Some(&Some(curve)) = edge_curves.get(edge_id.as_str()) else {
+            continue;
+        };
+        if lines.contains(curve.as_str()) {
             range[0] /= LEN_TO_MM;
             range[1] /= LEN_TO_MM;
         }
-        if let Some(shift) = target
-            .geometry
-            .edges
-            .iter()
-            .find(|edge| edge.id.as_str() == edge_id)
-            .and_then(|edge| edge.curve())
-            .and_then(|curve| native_subset_shift(target, curve))
-        {
+        if let Some(shift) = native_subset_shift(target, curve) {
             range[0] += shift;
             range[1] += shift;
         }
@@ -388,13 +388,12 @@ pub(crate) fn write_semantic(
         .geometry
         .pcurves
         .clone_from(&target.geometry.pcurves);
+    let mut bodies = BTreeMap::new();
+    for body in &target.geometry.bodies {
+        bodies.entry(body.id.as_str()).or_insert(body);
+    }
     for body in &mut supported_target.geometry.bodies {
-        if let Some(candidate) = target
-            .geometry
-            .bodies
-            .iter()
-            .find(|candidate| candidate.id == body.id)
-        {
+        if let Some(candidate) = bodies.get(body.id.as_str()) {
             body.transform = candidate.transform;
             body.color = candidate.color;
             body.visible = candidate.visible;

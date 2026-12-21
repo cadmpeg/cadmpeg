@@ -1497,16 +1497,45 @@ pub(crate) fn decode_dimension_annotation_frames(
         .collect();
     let mut out = Vec::new();
     let mut decoded_offsets = HashSet::new();
-    for (companion_ordinal, companion) in companions.iter().enumerate() {
+    let mut streams = Vec::new();
+    let mut by_stream = HashMap::new();
+    let mut offsets = HashMap::new();
+    for companion in companions {
         let Some(stream) = native_stream(companion.id()) else {
             continue;
         };
-        if companions[..companion_ordinal]
-            .iter()
-            .any(|previous| native_stream(previous.id()) == Some(stream))
-        {
+        by_stream
+            .entry(stream)
+            .or_insert_with(|| {
+                streams.push(stream);
+                Vec::new()
+            })
+            .push(companion);
+        offsets
+            .entry((stream, companion.record_index()))
+            .or_insert(companion.byte_offset());
+    }
+    let mut ends = HashMap::new();
+    let mut governed = HashMap::new();
+    for owner in owners {
+        let Some(stream) = native_stream(owner.id()) else {
             continue;
+        };
+        let key = (stream, owner.companion_record_index());
+        if dimension_companions.contains(&key) {
+            governed
+                .entry(stream)
+                .or_insert_with(HashMap::new)
+                .insert(owner.record_index(), key.1);
         }
+        if let Some(&offset) = offsets.get(&key) {
+            let end = ends
+                .entry((stream, owner.scope_record_index()))
+                .or_insert(offset);
+            *end = (*end).min(offset);
+        }
+    }
+    for stream in streams {
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -1514,19 +1543,10 @@ pub(crate) fn decode_dimension_annotation_frames(
         let geometry_indices = geometry.get(stream).unwrap_or(&no_indices);
         let sketch_entities = entities.get(stream).unwrap_or(&no_indices);
         let null_locus = NullLocus::of_stream(scan, &entry.name);
-        let mut governed_owners = HashMap::new();
-        for owner in owners.iter().filter(|owner| {
-            native_stream(owner.id()) == Some(stream)
-                && dimension_companions.contains(&(stream, owner.companion_record_index()))
-        }) {
-            governed_owners.insert(owner.record_index(), owner.companion_record_index());
-        }
+        let governed_owners = governed.remove(stream).unwrap_or_default();
         let bytes = scan.entry_bytes(&entry.name)?;
         let mut intervals = Vec::new();
-        for companion in companions
-            .iter()
-            .filter(|companion| native_stream(companion.id()) == Some(stream))
-        {
+        for companion in &by_stream[stream] {
             let Some((start, end)) = bounds.interval(companion, bytes.len()) else {
                 continue;
             };
@@ -1537,22 +1557,7 @@ pub(crate) fn decode_dimension_annotation_frames(
             if native_stream(&scope.id) != Some(stream) {
                 return None;
             }
-            let end = owners
-                .iter()
-                .filter(|owner| {
-                    native_stream(owner.id()) == Some(stream)
-                        && owner.scope_record_index() == scope.record_index
-                })
-                .filter_map(|owner| {
-                    companions
-                        .iter()
-                        .find(|companion| {
-                            native_stream(companion.id()) == Some(stream)
-                                && companion.record_index() == owner.companion_record_index()
-                        })
-                        .and_then(|companion| usize::try_from(companion.byte_offset()).ok())
-                })
-                .min()?;
+            let end = usize::try_from(*ends.get(&(stream, scope.record_index))?).ok()?;
             let start = usize::try_from(scope.byte_offset()).ok()?;
             (start < end).then_some((start, end, None))
         }) {

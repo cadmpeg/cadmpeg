@@ -1146,6 +1146,20 @@ pub(crate) fn transfer(
 ) -> Result<Transfer, CodecError> {
     let mut stats = Transfer::default();
     let mut candidate_count = 0_usize;
+    let mut by_graph = std::collections::BTreeMap::new();
+    for entity in &native.entity_records {
+        by_graph
+            .entry(entity.object_graph.as_str())
+            .or_insert_with(Vec::new)
+            .push(entity);
+    }
+    let records = |id: &str| by_graph.get(id).into_iter().flatten().copied();
+    let catalogs = native
+        .catalogs
+        .iter()
+        .rev()
+        .map(|c| (&c.id, c))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for root in native
         .object_graphs
         .iter()
@@ -1154,14 +1168,11 @@ pub(crate) fn transfer(
         let Some(catalog) = root
             .catalog
             .as_ref()
-            .and_then(|id| native.catalogs.iter().find(|c| &c.id == id))
+            .and_then(|id| catalogs.get(id).copied())
         else {
             continue;
         };
-        let count = native
-            .entity_records
-            .iter()
-            .filter(|e| e.object_graph == root.id)
+        let count = records(&root.id)
             .filter(|e| {
                 matches!(
                     inline_type(e, catalog),
@@ -1194,15 +1205,11 @@ pub(crate) fn transfer(
             let Some(catalog) = root
                 .catalog
                 .as_ref()
-                .and_then(|id| native.catalogs.iter().find(|c| &c.id == id))
+                .and_then(|id| catalogs.get(id).copied())
             else {
                 continue;
             };
-            let in_scope = |e: &&CatiaEntityRecord| e.object_graph == root.id;
-            let candidates = native
-                .entity_records
-                .iter()
-                .filter(in_scope)
+            let candidates = records(&root.id)
                 .filter(|entity| {
                     matches!(
                         inline_type(entity, catalog),
@@ -1213,12 +1220,9 @@ pub(crate) fn transfer(
             if candidates == 0 {
                 continue;
             }
-            let count = native.entity_records.iter().filter(in_scope).count();
+            let count = records(&root.id).count();
             let mut entities = ctx.alloc_filled(count, &native.entity_records[0], OPERATION)?;
-            for (slot, entity) in entities
-                .iter_mut()
-                .zip(native.entity_records.iter().filter(in_scope))
-            {
+            for (slot, entity) in entities.iter_mut().zip(records(&root.id)) {
                 *slot = entity;
             }
             entities.sort_unstable_by_key(|entity| entity.entity_id);

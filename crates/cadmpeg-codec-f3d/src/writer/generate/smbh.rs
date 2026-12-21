@@ -938,6 +938,7 @@ fn encode_face_topology_smbh(
     native_ident(&mut records, "asmheader")?;
     native_string(&mut records, "231.6.3.65535")?;
     records.push(0x11);
+    let mut next_transform = 0;
     for (body_ordinal, body) in geometry.bodies.iter().enumerate() {
         let first_region = complete_regions(&body.id)?
             .first()
@@ -948,10 +949,8 @@ fn encode_face_topology_smbh(
                 "body references missing region {first_region}"
             ))
         })?;
-        let transform_ordinal = geometry.bodies[..body_ordinal]
-            .iter()
-            .filter(|candidate| candidate.transform.is_some())
-            .count();
+        let transform_ordinal = next_transform;
+        next_transform += usize::from(body.transform.is_some());
         let first_wire = complete_regions(&body.id)?
             .iter()
             .map(|region| {

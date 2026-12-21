@@ -338,6 +338,7 @@ pub(crate) fn links(
     {
         return Ok(joined);
     }
+    let links_by_header = super::base::kernel_links(&inventory.kernel_entity_links);
     let Some(scope) = super::body_selection::scoped(ctx, document, design)? else {
         return Ok(joined);
     };
@@ -389,7 +390,7 @@ pub(crate) fn links(
                 scope.target,
                 *reference,
                 counts,
-                &inventory.kernel_entity_links,
+                &links_by_header,
             )? {
                 joined.push(MemberLink {
                     id: format!(

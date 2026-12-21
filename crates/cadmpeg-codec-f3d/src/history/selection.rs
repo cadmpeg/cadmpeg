@@ -13,8 +13,7 @@ use crate::history_records::{
     fast_map::{FastMap, FastSet},
     same_axis_line,
     states::{
-        bound_scope_history, effective_scope_previous_history_state_id, history_state_reaches,
-        unique_history_state_pair,
+        effective_scope_previous_history_state_id, history_state_reaches, unique_history_state_pair,
     },
     AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory, AsmTopologyScope, FamilySlots,
 };
@@ -2438,6 +2437,13 @@ pub(crate) fn bind_edge_identity_history(
     let history_identities =
         HistoricalIdentityIndex::build(histories.get(), local_ids.iter().copied());
     let multi_history = histories.get().len() > 1;
+    let mut history_indices = FastMap::default();
+    for (index, history) in histories.get().iter().enumerate() {
+        history_indices
+            .entry(history.id.as_str())
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(index));
+    }
     let mut pre_entries = Vec::with_capacity(operands.len());
     let mut distinct_histories = FastSet::default();
     for (position, operand) in operands.iter_mut().enumerate() {
@@ -2461,13 +2467,11 @@ pub(crate) fn bind_edge_identity_history(
             continue;
         };
         let current_state_id = scope.history_state_id();
-        let bound_history = bound_scope_history(&scope.id, scope_histories, histories.get())
-            .and_then(|history| {
-                histories
-                    .get()
-                    .iter()
-                    .position(|item| std::ptr::eq(item, history))
-            });
+        let bound_history = scope_histories
+            .get(&scope.id)
+            .and_then(|id| history_indices.get(id.as_str()))
+            .copied()
+            .flatten();
         if multi_history {
             if let Some(history_index) = bound_history {
                 distinct_histories.insert(history_index);

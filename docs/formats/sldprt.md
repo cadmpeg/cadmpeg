@@ -2041,6 +2041,8 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 | `moSelectionSetFolder_c` | little-endian u16 `0` and u32 `1` |
 | `moLiveSectionFolder_c` | little-endian u32 `1` (open item EV-45) |
 
+The decoder reads a sheet-metal sketch folder (`moFoldUpDownSketchFolder_c`), the reference-geometry, sketch and curve folders of a mirrored or derived part (`moRefPlaneFtrFolder_c`, `moRefAxisFtrFolder_c`, `moRefPointFtrFolder_c`, `moProfileFtrFolder_c`, `moCurveFtrFolder_c`) as feature folders, and a feature's solid-body and graphics-body folders (`moFeatSolidBodyFolder_c`, `moFeatGraphicsBodyFolder_c`) as body folders. None of them is a feature of the timeline.
+
 In a file whose `swVersion` is below 10000, the first u16 of the ten zero bytes of a body folder can be u16 `1`; the eight bytes after it are zero.
 
 `moFeatSurfaceBodyFolder_c` has the same surface-bodies tree role as `moSurfaceBodyFolder_c`.
@@ -2611,7 +2613,7 @@ Types `1` and `2` write two more bytes, or in their place the display object of 
 
 In some parts of `swVersion` 10000 the face form holds two i32 `-12345` in place of three, and eight zero bytes in place of twelve before the four f64 (open item EV-55): the two-sentinel face form writes eight zero bytes, a little-endian u32, twelve bytes (zero bytes, or four zero bytes, i32 `-1` and four zero bytes), the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes. In a file of `swVersion` below 10000 the two-sentinel face form writes four zero bytes in place of the eight before its u32, and its version word can be a multiple of 100 from 4400. In place of those five bytes, a target that is a body writes (after an optional u16 `0`) a little-endian u32 identifier, a little-endian u32, a byte `1`, a little-endian u16 count and that many bodies (each a `moCompSolidBody_c` with its face reference), a handle block up to its i32 `-1`, a box of four f64 and u32 `0`; the extrusion's 76-byte block then holds a little-endian u32 identifier, a little-endian u32 and an f64 (the offset) in its first sixteen bytes; after a target written with u16 `0` before it, the block also opens with u16 `0`.
 
-A target body in an in-context part can instead be followed by values and the support sequence of a sketch's face group (u16 `0`, u16 `1`, a context component and the face geometry). In an up-to-surface end, a plane reference, which holds its own geometry, is followed by the next object with no support block. A swept surface (`moSweepRefSurface_c`) is a framed feature. A wrap (`moEmboss_c`) and a deform (`moDeform_c`) are framed features. An intersect (`moSculpt_c`) is a framed feature.
+A target body in an in-context part can instead be followed by values and the support sequence of a sketch's face group (u16 `0`, u16 `1`, a context component and the face geometry). In an up-to-surface end, a plane reference, which holds its own geometry, is followed by the next object with no support block. A swept surface (`moSweepRefSurface_c`) is a framed feature. A wrap (`moEmboss_c`) and a deform (`moDeform_c`) are framed features. An intersect (`moSculpt_c`) is a framed feature. Its block holds its tools (`moSolidRef_w` and `moPlaneRef_w` references), the regions they form (per-body choosers with bounding boxes) and the identities of the faces it makes. The decoder types it as a boundary fill; its tools, kept cells, merge and consumed surfaces are unread.
 
 Before the first object of the block of a wrap, an intersect, an extended surface (`moExtendRefSurface_c`), a trimmed surface (`moTrimRefSurface_c`), a split (`moSplit_c`), a face deletion (`moDelFace_c`) or a knit surface (`moSewRefSurface_c`), within 256 bytes of its start, a little-endian u16 count and that many identity objects (`*IdRep_c`, the first as a declaration or a class tag) can stand (their owner can be a long back-reference, `ff 7f` and a u32); further counted lists of the same form can follow at once; the mark record follows them. When no object stands among a framed block's values, the block ends at the next named feature (an object followed at once by its `moNodeName_c`) within 4096 bytes.
 
@@ -3544,6 +3546,8 @@ The deltas transmit also stores the states before the current mark. The deltas o
 - An imported body (`moBaseBody_c`) has no state of its own: its bodies merge into the delta of the next feature.
 
 The decoder states a base-body feature of kind `Imported` as an imported stored feature with no body binding. A lone import does so only when it owns the current bodies (its `LocalBodies` streams); a part with several imports states each of them, as their bodies can merge into the deltas of the features after them.
+
+The decoder states a mirrored part (`moMirrorStock_c`) as a stored copy that keeps its link to the source part, with no body binding. The link's source part, configuration, mirror plane and placement are unread (`feature.mirrored-part-link-unread`).
 
 A later record names the same mark as an earlier record or a mark nearer the current mark.
 

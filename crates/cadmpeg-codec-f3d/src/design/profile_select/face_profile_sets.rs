@@ -31,8 +31,8 @@ use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::cap_regions::{
-    face_cap, face_outlines_cover_caps, oriented_loops, oriented_loops_indexed, relation, Cap,
-    HistoricalTopologyIndex, PlaneFrame, AREA_AGREEMENT, CAP_EDGES, PARALLEL_CAP,
+    face_cap_indexed, face_outlines_cover_caps, oriented_loops, oriented_loops_indexed, relation,
+    Cap, HistoricalTopologyIndex, PlaneFrame, AREA_AGREEMENT, CAP_EDGES, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::{TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -630,7 +630,16 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
             }
             let Some(caps) = cap_faces
                 .iter()
-                .map(|face| face_cap(&frame, topology, *face, tolerance))
+                .map(|face| {
+                    face_cap_indexed(
+                        &frame,
+                        current_planes
+                            .index
+                            .get_or_init(|| HistoricalTopologyIndex::new(topology)),
+                        *face,
+                        tolerance,
+                    )
+                })
                 .collect::<Option<Vec<Cap>>>()
             else {
                 return CapReading::Disputed(
@@ -649,9 +658,16 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
                     unread_oversized = true;
                     continue;
                 }
-                let outline = preceding_planes
-                    .get(face)
-                    .and_then(|_| face_cap(&frame, preceding, face, tolerance));
+                let outline = preceding_planes.get(face).and_then(|_| {
+                    face_cap_indexed(
+                        &frame,
+                        preceding_planes
+                            .index
+                            .get_or_init(|| HistoricalTopologyIndex::new(preceding)),
+                        face,
+                        tolerance,
+                    )
+                });
                 match outline
                     .as_ref()
                     .and_then(|outline| interior_point(outline, tolerance))

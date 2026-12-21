@@ -77,6 +77,7 @@ pub(crate) fn bind_sketch_profiles(
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let headers = indexed_operand_headers(headers);
     let mut losses = Vec::new();
+    let entity_index = OnceCell::new();
     let mut record_offsets = HashMap::<_, OnceCell<_>>::new();
     for scope in scopes.iter_mut().filter(|scope| {
         design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
@@ -102,23 +103,32 @@ pub(crate) fn bind_sketch_profiles(
             else {
                 continue;
             };
-            let profile =
-                parse_sketch_profile(bytes, stream, ordinal, header, entities).or_else(|| {
-                    if scope.legacy_class_330_profile_member_ordinal() != Some(ordinal) {
-                        return None;
-                    }
-                    parse_sketch_profile_frame(
-                        bytes,
-                        stream,
-                        ordinal,
-                        header,
-                        entities,
-                        Some((
-                            scope.record_index,
-                            record_offsets.entry(entry.name.as_str()).or_default(),
-                        )),
-                    )
-                });
+            let profile = parse_indexed_frame(
+                bytes,
+                stream,
+                ordinal,
+                header,
+                entities,
+                &entity_index,
+                None,
+            )
+            .or_else(|| {
+                if scope.legacy_class_330_profile_member_ordinal() != Some(ordinal) {
+                    return None;
+                }
+                parse_indexed_frame(
+                    bytes,
+                    stream,
+                    ordinal,
+                    header,
+                    entities,
+                    &entity_index,
+                    Some((
+                        scope.record_index,
+                        record_offsets.entry(entry.name.as_str()).or_default(),
+                    )),
+                )
+            });
             let Some(profile) = profile else {
                 continue;
             };
@@ -238,6 +248,29 @@ pub(super) fn parse_sketch_profile_frame(
     entities: &[DesignEntityHeader],
     legacy: Option<(u32, &OnceCell<IndexedRecordOffsets>)>,
 ) -> Option<DesignSketchProfileOperand> {
+    parse_indexed_frame(
+        bytes,
+        stream,
+        scope_reference_ordinal,
+        header,
+        entities,
+        &OnceCell::new(),
+        legacy,
+    )
+}
+type EntityIndex<'a> = (
+    HashMap<(&'a str, u64), Option<&'a str>>,
+    HashMap<&'a str, Option<&'a str>>,
+);
+fn parse_indexed_frame<'a>(
+    bytes: &[u8],
+    stream: &str,
+    scope_reference_ordinal: u32,
+    header: &DesignRecordHeader,
+    entities: &'a [DesignEntityHeader],
+    index: &OnceCell<EntityIndex<'a>>,
+    legacy: Option<(u32, &OnceCell<IndexedRecordOffsets>)>,
+) -> Option<DesignSketchProfileOperand> {
     if legacy.is_some() && header.class_tag.as_str() != "272" {
         return None;
     }
@@ -353,36 +386,34 @@ pub(super) fn parse_sketch_profile_frame(
             bytes[tail + nested_one_at - 1] != 0,
         ]);
     }
-    let mut matches = entities.iter().filter(|entity| {
-        native_stream(&entity.id) == Some(stream)
-            && entity.in_sketch_module()
-            && entity.entity_id.suffix() == entity_suffix
-    });
-    let (entity_id_text, sketch_absent) = match matches.next() {
-        Some(entity) => {
-            if matches.next().is_some() {
-                return None;
-            }
-            (entity.entity_id.as_str().to_owned(), false)
+    let (ids, prefixes) = index.get_or_init(|| {
+        let mut ids = HashMap::new();
+        let mut prefixes = HashMap::new();
+        for e in entities.iter().filter(|e| e.in_sketch_module()) {
+            let Some(key) = native_stream(&e.id) else {
+                continue;
+            };
+            let id = e.entity_id.as_str();
+            ids.entry((key, e.entity_id.suffix()))
+                .and_modify(|v| *v = None)
+                .or_insert(Some(id));
+            let prefix = id.rsplit_once('_').map(|(p, _)| p);
+            prefixes
+                .entry(key)
+                .and_modify(|v| {
+                    if *v != prefix {
+                        *v = None;
+                    }
+                })
+                .or_insert(prefix);
         }
+        (ids, prefixes)
+    });
+    let (entity_id_text, sketch_absent) = match ids.get(&(stream, entity_suffix)) {
+        Some(Some(id)) => ((*id).to_owned(), false),
+        Some(None) => return None,
         None => {
-            // No Sketch entity carries the suffix. The profile keeps the
-            // stream's one Sketch entity prefix with the stored suffix.
-            let mut prefixes = entities
-                .iter()
-                .filter(|entity| native_stream(&entity.id) == Some(stream))
-                .filter(|entity| entity.in_sketch_module())
-                .map(|entity| {
-                    entity
-                        .entity_id
-                        .as_str()
-                        .rsplit_once('_')
-                        .map(|(prefix, _)| prefix)
-                });
-            let prefix = prefixes.next()??;
-            if prefixes.any(|other| other != Some(prefix)) {
-                return None;
-            }
+            let prefix = prefixes.get(stream).copied().flatten()?;
             (format!("{prefix}_{entity_suffix}"), true)
         }
     };

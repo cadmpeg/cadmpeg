@@ -15,13 +15,15 @@ pub(crate) fn resolve_scalar_operand_markers<'a>(
     operands: &[FeatureInputOperand],
 ) -> Vec<Option<&'a SketchInputEntity>> {
     let entities = entities.into_iter().collect::<Vec<_>>();
-    let mut resolved = Vec::new();
+    let mut resolved = Vec::with_capacity(operands.len());
+    let mut cache = HashMap::new();
     for operand in operands {
-        let marker =
+        let key = (operand.kind, operand.entity_index);
+        resolved.push(*cache.entry(key).or_insert_with(|| {
             resolve_operand_marker_excluding(&entities, operand.kind, operand.entity_index, |_| {
                 false
-            });
-        resolved.push(marker);
+            })
+        }));
     }
     if let ([first_operand, second_operand], [Some(first), Some(second)]) =
         (operands, resolved.as_slice())
@@ -337,20 +339,26 @@ fn resolve_operand_marker_excluding<'a>(
                     return Some(entity);
                 }
             }
+            let mut graph = None;
             let mut indirect = if point_operand_uses_link_graph(kind) {
-                linked_point_markers(entities, address, kind, excluded)
+                let by_id = entities
+                    .iter()
+                    .map(|entity| (entity.id(), *entity))
+                    .collect();
+                let linked = linked_point_markers(entities, &by_id, address, kind, excluded);
+                graph = Some(by_id);
+                linked
             } else if operand_accepts_link_indirection(kind) {
+                let mut first_by_id = HashMap::new();
+                for &entity in entities {
+                    first_by_id.entry(entity.id()).or_insert(entity);
+                }
                 entities
                     .iter()
                     .copied()
                     .filter(|entity| entity.local_id() == Some(u32::from(address)))
                     .flat_map(crate::records::SketchInputEntity::links)
-                    .filter_map(|link| {
-                        entities
-                            .iter()
-                            .copied()
-                            .find(|entity| entity.id() == link.entity_ref)
-                    })
+                    .filter_map(|link| first_by_id.get(link.entity_ref.as_str()).copied())
                     .filter(|entity| operand_accepts_marker(kind, entity.kind()))
                     .filter(|entity| !excluded(entity.id()))
                     .collect::<Vec<_>>()
@@ -361,10 +369,10 @@ fn resolve_operand_marker_excluding<'a>(
             indirect.dedup_by_key(|entity| entity.id());
             match indirect.as_slice() {
                 [entity] => Some(*entity),
-                [] if point_operand_uses_link_graph(kind) && {
-                    let linked = linked_point_markers(entities, address, kind, |_| false);
+                [] if graph.as_ref().is_some_and(|by_id| {
+                    let linked = linked_point_markers(entities, by_id, address, kind, |_| false);
                     !linked.is_empty() && linked.iter().all(|entity| excluded(entity.id()))
-                } =>
+                }) =>
                 {
                     let remaining = compatible
                         .iter()
@@ -390,9 +398,12 @@ fn resolve_operand_marker_excluding<'a>(
                 _ => None,
             }
         }
-        (Some(_), Some(_)) => {
-            unique_entity(exact_candidates().filter(|entity| entity.coordinates_m.is_some()))
-        }
+        (Some(first), Some(second)) => unique_entity(
+            [first, second]
+                .into_iter()
+                .chain(exact)
+                .filter(|entity| entity.coordinates_m.is_some()),
+        ),
     }
 }
 
@@ -402,14 +413,11 @@ fn point_operand_uses_link_graph(kind: FeatureInputOperandKind) -> bool {
 
 fn linked_point_markers<'a>(
     entities: &[&'a SketchInputEntity],
+    by_id: &HashMap<&str, &'a SketchInputEntity>,
     address: u16,
     kind: FeatureInputOperandKind,
     excluded: impl Fn(&str) -> bool,
 ) -> Vec<&'a SketchInputEntity> {
-    let by_id = entities
-        .iter()
-        .map(|entity| (entity.id(), *entity))
-        .collect::<HashMap<_, _>>();
     let mut pending = entities
         .iter()
         .copied()

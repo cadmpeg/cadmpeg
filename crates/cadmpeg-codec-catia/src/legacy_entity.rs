@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Identity framing for the pre-`7C05` design stream.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, View};
 use serde::{Deserialize, Serialize};
@@ -645,8 +645,7 @@ fn parse_synchronous_states(
         .filter_map(|role| {
             let at = role.end_offset()?;
             let interval_end = identities
-                .iter()
-                .find(|identity| identity.offset > role.offset)
+                .get(identities.partition_point(|identity| identity.offset <= role.offset))
                 .map_or(catalog_offset, |identity| identity.offset);
             let (state, end) = match &role.name {
                 LegacyRoleName::Literal(name) if name == "synchrone" => {
@@ -662,8 +661,8 @@ fn parse_synchronous_states(
                         return None;
                     };
                     if !roles
-                        .iter()
-                        .any(|next| next.entity_id == role.entity_id && next.offset == end)
+                        .get(roles.partition_point(|next| next.offset < end))
+                        .is_some_and(|next| next.entity_id == role.entity_id && next.offset == end)
                     {
                         return None;
                     }
@@ -1059,6 +1058,10 @@ fn parse_relations(
     fields: &[LegacyTextField],
     identities: &[LegacyEntityIdentity],
 ) -> Vec<LegacyRelation> {
+    let entity_ids: HashSet<_> = identities
+        .iter()
+        .map(|identity| identity.entity_id)
+        .collect();
     let mut relations = Vec::new();
     let mut start = 0;
     while start < fields.len() {
@@ -1138,7 +1141,7 @@ fn parse_relations(
                         entity_id,
                         body_selector,
                         parameter_selector,
-                        identities,
+                        &entity_ids,
                     ),
                     expression_offset: expression.offset,
                     expression: expression.value.clone(),
@@ -1166,14 +1169,11 @@ fn relation_parameter_entity(
     entity_id: u32,
     body_selector: Option<u32>,
     parameter_selector: Option<u32>,
-    identities: &[LegacyEntityIdentity],
+    entity_ids: &HashSet<u32>,
 ) -> Option<u32> {
     let parameter_selector = parameter_selector?;
-    (body_selector == Some(entity_id)
-        && identities
-            .iter()
-            .any(|identity| identity.entity_id == parameter_selector))
-    .then_some(parameter_selector)
+    (body_selector == Some(entity_id) && entity_ids.contains(&parameter_selector))
+        .then_some(parameter_selector)
 }
 
 /// Parse a complete legacy relation type signature.
@@ -1236,6 +1236,12 @@ fn parse_text_fields(
     role_selectors: &[LegacyRoleSelector],
 ) -> Vec<LegacyTextField> {
     let mut fields = Vec::new();
+    let mut by_end = HashMap::new();
+    for role in role_selectors {
+        if let Some(end) = role.end_offset() {
+            by_end.entry(end).or_insert(role);
+        }
+    }
     for relative in memchr::memmem::find_iter(&data[start..end], TEXT_OPEN) {
         let Some((offset, encoding, value)) = (|| {
             let offset = start + relative;
@@ -1245,10 +1251,7 @@ fn parse_text_fields(
         })() else {
             continue;
         };
-        let role = role_selectors
-            .iter()
-            .find(|role| role.end_offset() == Some(offset))
-            .cloned();
+        let role = by_end.get(&offset).copied().cloned();
         let field = LegacyTextField {
             offset,
             entity_id,
@@ -1298,16 +1301,18 @@ fn parse_schema_fields(
                 data.get(next_offset) == Some(&0xe8)
                     && next_offset.checked_add(3).and_then(|at| data.get(at)) == Some(&0x01)
             });
-            let boundary_closes_text = text_fields.iter().any(|field| {
-                field.offset == offset
-                    && field.entity_id == role.entity_id
-                    && field.encoding == LegacyTextEncoding::U8InclusiveLengthE3RoleTail
-                    && field.role.as_ref().is_some_and(|bound| bound == role)
-                    && payload_offset
-                        .checked_add(1)
-                        .and_then(|value_offset| value_offset.checked_add(field.value.len()))
-                        == Some(boundary.offset)
-            });
+            let boundary_closes_text = text_fields
+                .get(text_fields.partition_point(|field| field.offset < offset))
+                .is_some_and(|field| {
+                    field.offset == offset
+                        && field.entity_id == role.entity_id
+                        && field.encoding == LegacyTextEncoding::U8InclusiveLengthE3RoleTail
+                        && field.role.as_ref().is_some_and(|bound| bound == role)
+                        && payload_offset
+                            .checked_add(1)
+                            .and_then(|value_offset| value_offset.checked_add(field.value.len()))
+                            == Some(boundary.offset)
+                });
             if !boundary_binds_field && !boundary_closes_text {
                 return None;
             }
@@ -1432,6 +1437,10 @@ fn parse_role_selectors(
         };
         roles.push(role);
     }
+    let role_ends: HashSet<_> = roles
+        .iter()
+        .filter_map(LegacyRoleSelector::end_offset)
+        .collect();
     let field_bound_roles = memchr::memchr_iter(0xe8, &data[start..end])
         .filter_map(|relative| {
             let field_offset = start.checked_add(relative)?;
@@ -1439,10 +1448,7 @@ fn parse_role_selectors(
             if field_header_end > end || data.get(field_offset + 3) != Some(&0x01) {
                 return None;
             }
-            if roles
-                .iter()
-                .any(|role| role.end_offset() == Some(field_offset))
-            {
+            if role_ends.contains(&field_offset) {
                 return None;
             }
             let fixed = field_offset

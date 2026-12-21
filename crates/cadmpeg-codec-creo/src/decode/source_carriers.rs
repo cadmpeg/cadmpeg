@@ -37,6 +37,7 @@ pub(super) struct SourceUnitCarriers {
     sections: Vec<Section>,
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
+    body_prefix: (usize, bool),
 }
 
 impl SourceUnitCarriers {
@@ -51,6 +52,7 @@ impl SourceUnitCarriers {
             sections: Vec::new(),
             parameters: Vec::new(),
             features: Vec::new(),
+            body_prefix: (0, false),
         }
     }
 
@@ -101,7 +103,32 @@ impl SourceUnitCarriers {
     }
 
     pub(super) fn features_mut(&mut self) -> &mut [FeatureRecord] {
+        self.body_prefix = (0, false);
         &mut self.features
+    }
+
+    pub(super) fn prior_body(&self) -> bool {
+        let (checked, found) = self.body_prefix;
+        found
+            || super::feature_history::draft::preceding_features_establish_body(
+                &self.features[checked..],
+            )
+    }
+
+    pub(super) fn apply_feature_outputs(
+        &mut self,
+        start: usize,
+        outputs: Vec<Option<Vec<cadmpeg_ir::ids::BodyId>>>,
+    ) {
+        if start < self.body_prefix.0 {
+            self.body_prefix = (0, false);
+        }
+        for (feature, outputs) in self.features[start..].iter_mut().zip(outputs) {
+            if let Some(outputs) = outputs {
+                feature.outputs = outputs;
+            }
+        }
+        self.body_prefix = (self.features.len(), self.prior_body());
     }
 
     /// The features of the records, and the sketch feature of each section.

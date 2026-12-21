@@ -82,6 +82,7 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{RetainedSourceRecord, SourceFidelity};
@@ -1192,6 +1193,23 @@ fn unstated(
     })
 }
 
+/// How many leading entries of `planned` have an emitted evaluation in `out`.
+/// Forwarding evaluations emitted for non-stateless inert items do not belong
+/// to `planned`, so `out.len()` can exceed `planned.len()`.
+fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation]) -> usize {
+    let emitted: HashSet<&FeatureId> = out
+        .iter()
+        .filter_map(|evaluation| match &evaluation.of {
+            Evaluated::State(Position::After(Member::Feature(feature))) => Some(feature),
+            _ => None,
+        })
+        .collect();
+    planned
+        .iter()
+        .take_while(|item| emitted.contains(entries[item.entry].feature))
+        .count()
+}
+
 /// The loss of the items of `emitted` that store no history state and
 /// create, move, or re-own occurrences, if any: the walk gives each the
 /// state that every history holds at it.
@@ -1641,6 +1659,7 @@ struct HistoryBlob<'s> {
     stream: &'s str,
     width: cadmpeg_asm::kernel_header::RefWidth,
     namespace: Option<&'s str>,
+    history_boundary: usize,
     source: BlobSource<'s>,
 }
 
@@ -1662,6 +1681,7 @@ impl HistoryBlob<'_> {
                 stream: self.stream,
                 width: self.width,
                 namespace: self.namespace,
+                history_boundary: self.history_boundary,
             }),
             BlobSource::Deferred(source) => source.with_bytes(|bytes| {
                 f(&Blob {
@@ -1669,6 +1689,7 @@ impl HistoryBlob<'_> {
                     stream: self.stream,
                     width: self.width,
                     namespace: self.namespace,
+                    history_boundary: self.history_boundary,
                 })
             }),
         }
@@ -1903,13 +1924,14 @@ impl<'r> Reader<'r, '_> {
         }
         self.losses
             .extend(marked(&scope.definition, &histories, &marks));
+        let emitted = emitted_planned(&planned, &entries, out);
         self.losses.extend(poses_assumed(
             &scope.definition,
             &entries,
-            &planned[..out.len()],
+            &planned[..emitted],
         ));
         self.losses
-            .extend(holding(&scope.definition, &entries, &planned[..out.len()]));
+            .extend(holding(&scope.definition, &entries, &planned[..emitted]));
         Ok(Ok(()))
     }
 
@@ -2003,7 +2025,7 @@ impl<'r> Reader<'r, '_> {
                 let (stream, record) = self.scope.items.get(feature)?;
                 Some(((stream.as_str(), *record), position))
             })
-            .collect::<HashMap<_, _>>();
+            .collect::<crate::history_records::fast_map::FastMap<_, _>>();
         for binding in self.bindings.iter().filter(|binding| binding.history_only) {
             let Some(stream) = crate::ids::native_stream(binding.id()) else {
                 continue;
@@ -2373,14 +2395,14 @@ impl<'r> Reader<'r, '_> {
                             .filter_map(|(key, owner)| {
                                 Some((walk.read.head_consumed.get(key)?, owner))
                             })
-                            .collect::<HashMap<_, _>>(),
+                            .collect::<crate::history_records::fast_map::FastMap<_, _>>(),
                     );
                 }
                 Err(reason) => {
                     changes.push(Err(reason.as_str()));
                     previous.push((target, Target::default()));
                     unnamed.push(false);
-                    consumed.push(HashMap::new());
+                    consumed.push(crate::history_records::fast_map::FastMap::default());
                 }
             }
         }
@@ -2404,6 +2426,12 @@ impl<'r> Reader<'r, '_> {
         let limit = self.ctx.policy().limits.max_state_chain_depth;
         let mut depth = 0_u64;
         let mut base = StateBase::Current(scope.at.clone());
+        let mut prev_position: Option<usize> = chain
+            .entries
+            .iter()
+            .filter(|candidate| candidate.current)
+            .map(|candidate| candidate.position)
+            .min();
         let mut owed = 0_u64;
         let headed = assumed_tails(chain.entries, chain.heads);
         for (index, planned) in chain.planned.iter().enumerate() {
@@ -2459,13 +2487,19 @@ impl<'r> Reader<'r, '_> {
                     source_indices.push(at);
                 }
                 let before = &previous[at].1;
-                let after = next.bodies.iter().collect::<HashSet<_>>();
+                let after = next
+                    .bodies
+                    .iter()
+                    .collect::<crate::history_records::fast_map::FastSet<_>>();
                 for body in before.bodies.iter().filter(|body| !after.contains(body)) {
                     if entries.remove(body).is_some() {
                         delta.owners.insert(body.clone(), None);
                     }
                 }
-                let earlier = before.bodies.iter().collect::<HashSet<_>>();
+                let earlier = before
+                    .bodies
+                    .iter()
+                    .collect::<crate::history_records::fast_map::FastSet<_>>();
                 for body in next.bodies.iter().filter(|body| !earlier.contains(body)) {
                     let owner = if chain.held[at].contains(body) {
                         current.owners().get(body).map(|owner| (owner, None))
@@ -2501,7 +2535,7 @@ impl<'r> Reader<'r, '_> {
                 .filter_map(|&at| previous[at].1.source.as_ref())
                 .collect::<Vec<_>>();
             let held = carrying.carried.len();
-            if let Err(reason) = self.carry(&delta, &sources, &mut carrying)? {
+            if let Err(reason) = self.carry(&mut delta, &sources, &mut carrying)? {
                 return Ok(Some(chain.stop(index, reason)));
             }
             let owing =
@@ -2528,45 +2562,115 @@ impl<'r> Reader<'r, '_> {
                 carrying.carried.truncate(held);
                 return Ok(Some(chain.stop(index, reason)));
             }
-            let id = evaluation_id(entry.stream, entry.record)?;
+            // Inert items that CADIR does not treat as stateless (RigidGroup, Ground,
+            // MotionLink, Canvas) carry no ASM state change of their own, yet a
+            // downstream feature anchored at Input stops at them when they have no
+            // evaluation. Forward the preceding entry's state through each such
+            // non-current, non-suppressed inert item strictly between this entry and
+            // the previously emitted (later) entry so the delta lands at the highest
+            // inert item and every lower item down to `entry` shares that state.
+            let ir = self.ir;
+            let mut inerts = prev_position
+                .into_iter()
+                .flat_map(|upper| {
+                    chain.entries.iter().filter(move |candidate| {
+                        candidate.position > entry.position
+                            && candidate.position < upper
+                            && candidate.role == Role::Inert
+                            && !candidate.current
+                            && candidate.kind == Kind::NoState
+                            && ir.is_stateless(candidate.feature, configuration) == Ok(false)
+                    })
+                })
+                .collect::<Vec<_>>();
+            inerts.sort_by_key(|candidate| std::cmp::Reverse(candidate.position));
+            let delta_owner = inerts.first().copied().unwrap_or(entry);
+            let delta_id = evaluation_id(delta_owner.stream, delta_owner.record)?;
             if !current.names().is_empty() {
                 let holds = |id: &str| {
                     unstepped.contains(id)
                         || previous.iter().any(|(_, target)| target.named.contains(id))
                 };
-                self.names(&mut delta, &mut named, current, &holds, &id);
+                self.names(&mut delta, &mut named, current, &holds, &delta_id);
             }
-            self.notes(&delta.records, current.records(), &sources, &id);
+            self.notes(&delta.records, current.records(), &sources, &delta_id);
             sort(&mut delta.records);
             self.projected_ends += sources
                 .iter()
                 .map(|source| source.projected_ends)
                 .sum::<usize>();
-            out.push(Evaluation {
-                id: id.clone(),
-                scope: scope.definition.clone(),
-                configuration: configuration.cloned(),
-                of: Evaluated::State(Position::After(Member::Feature(entry.feature.clone()))),
-                status: EvaluationStatus::Current,
-                content: Some(StateContent {
-                    base: std::mem::replace(&mut base, StateBase::Evaluation(id.clone())),
-                    delta,
-                }),
-                native_ref: match entry.kind {
-                    Kind::Bound { history, state, .. } => chain.histories[history]
-                        .states
-                        .get(&state)
-                        .cloned()
-                        .and_then(native_record_id),
-                    Kind::NoState
-                    | Kind::Tailless
-                    | Kind::Unresolved(_)
-                    | Kind::Ambiguous { .. } => None,
-                },
-            });
+            let entry_native_ref = match entry.kind {
+                Kind::Bound { history, state, .. } => chain.histories[history]
+                    .states
+                    .get(&state)
+                    .cloned()
+                    .and_then(native_record_id),
+                Kind::NoState | Kind::Tailless | Kind::Unresolved(_) | Kind::Ambiguous { .. } => {
+                    None
+                }
+            };
+            if let Some((first, rest)) = inerts.split_first() {
+                let first_id = evaluation_id(first.stream, first.record)?;
+                out.push(Evaluation {
+                    id: first_id.clone(),
+                    scope: scope.definition.clone(),
+                    configuration: configuration.cloned(),
+                    of: Evaluated::State(Position::After(Member::Feature(first.feature.clone()))),
+                    status: EvaluationStatus::Current,
+                    content: Some(StateContent {
+                        base: std::mem::replace(&mut base, StateBase::Evaluation(first_id)),
+                        delta,
+                    }),
+                    native_ref: None,
+                });
+                for inert in rest {
+                    let inert_id = evaluation_id(inert.stream, inert.record)?;
+                    out.push(Evaluation {
+                        id: inert_id.clone(),
+                        scope: scope.definition.clone(),
+                        configuration: configuration.cloned(),
+                        of: Evaluated::State(Position::After(Member::Feature(
+                            inert.feature.clone(),
+                        ))),
+                        status: EvaluationStatus::Current,
+                        content: Some(StateContent {
+                            base: std::mem::replace(&mut base, StateBase::Evaluation(inert_id)),
+                            delta: StateDelta::default(),
+                        }),
+                        native_ref: None,
+                    });
+                }
+                let entry_id = evaluation_id(entry.stream, entry.record)?;
+                out.push(Evaluation {
+                    id: entry_id.clone(),
+                    scope: scope.definition.clone(),
+                    configuration: configuration.cloned(),
+                    of: Evaluated::State(Position::After(Member::Feature(entry.feature.clone()))),
+                    status: EvaluationStatus::Current,
+                    content: Some(StateContent {
+                        base: std::mem::replace(&mut base, StateBase::Evaluation(entry_id)),
+                        delta: StateDelta::default(),
+                    }),
+                    native_ref: entry_native_ref,
+                });
+            } else {
+                out.push(Evaluation {
+                    id: delta_id.clone(),
+                    scope: scope.definition.clone(),
+                    configuration: configuration.cloned(),
+                    of: Evaluated::State(Position::After(Member::Feature(entry.feature.clone()))),
+                    status: EvaluationStatus::Current,
+                    content: Some(StateContent {
+                        base: std::mem::replace(&mut base, StateBase::Evaluation(delta_id)),
+                        delta,
+                    }),
+                    native_ref: entry_native_ref,
+                });
+            }
             for (key, body) in marking {
                 marks.entry(key).or_default().insert(body);
             }
+            prev_position = Some(entry.position);
             depth += 1;
         }
         Ok(None)
@@ -2621,11 +2725,15 @@ impl<'r> Reader<'r, '_> {
 
     /// Adds to the records `carrying` carries each native record of
     /// `sources` that a record of `delta` references and that neither the
-    /// document nor `carrying` holds. The inner error names a native record
-    /// whose bytes differ from those of the record with its id.
+    /// document nor `carrying` holds. When a historical state stores different
+    /// bytes under an existing record id (as when an ASM history overwrites an
+    /// undecoded spline slot in place), the historical copy is carried under a
+    /// deterministic content-qualified id and references to it inside
+    /// `delta.records` are rewritten to match. The inner error names a native
+    /// record whose conflict cannot be disambiguated or whose links are absent.
     fn carry(
         &self,
-        delta: &StateDelta,
+        delta: &mut StateDelta,
         sources: &[&Source],
         carrying: &mut Carrying<'_, '_>,
     ) -> Result<Result<(), String>, CodecError> {
@@ -2638,48 +2746,61 @@ impl<'r> Reader<'r, '_> {
             return Ok(Ok(()));
         }
         let mut additions = Vec::new();
+        let mut rewrites = HashMap::<String, String>::new();
+        let ir = carrying.ir;
+        let native = carrying.native.get_or_insert_with(|| native_ids(ir));
+        let positions = &carrying.positions;
+        let carried = &*carrying.carried;
         for id in referenced(self.ctx, &delta.records, &held)? {
             let unknown = held[id.as_str()];
-            if let Some(retained) = self.fidelity.retained_record(&id) {
-                if same_bytes(retained, unknown) {
-                    continue;
+            let record = match resolve_carry_id(
+                &id,
+                unknown,
+                self.fidelity,
+                |key| native.contains(key),
+                |key| positions.get(key).map(|&index| &carried[index]),
+            ) {
+                CarryChoice::Reuse => continue,
+                CarryChoice::Keep => unknown.clone(),
+                CarryChoice::Rewrite(candidate_id, needs_add) => {
+                    rewrites.insert(id.clone(), candidate_id.as_str().to_owned());
+                    if !needs_add {
+                        continue;
+                    }
+                    let mut renamed = unknown.clone();
+                    renamed.set_id(candidate_id);
+                    renamed
                 }
-                return Ok(Err(format!(
-                    "its native record {id} differs from the document's record {id}"
-                )));
-            }
-            if carrying.native().contains(id.as_str()) {
-                return Ok(Err(format!(
-                    "the document holds its native record {id} without its bytes"
-                )));
-            }
-            if let Some(&earlier) = carrying.positions.get(id.as_str()) {
-                let earlier = &carrying.carried[earlier];
-                if earlier.data().is_some() && earlier.data() == unknown.data() {
-                    continue;
-                }
-                return Ok(Err(format!(
-                    "two states hold the native record {id} with different bytes"
-                )));
-            }
-            for link in unknown.links() {
-                if !(carrying.document().contains(link.as_str())
-                    || carrying.native().contains(link.as_str())
+                CarryChoice::Conflict(reason) => return Ok(Err(reason)),
+            };
+            for link in record.links() {
+                let document = carrying.document.get_or_insert_with(|| ids(&ir.geometry));
+                if !(document.contains(link.as_str())
+                    || native.contains(link.as_str())
                     || self.fidelity.retained_record(link).is_some())
                 {
                     return Ok(Err(format!(
-                        "its native record {id} links {link}, which the document does not hold"
+                        "its native record {} links {link}, which the document does not hold",
+                        record.id()
                     )));
                 }
             }
-            additions.push(unknown);
+            additions.push(record);
+        }
+        if !rewrites.is_empty() {
+            let mut map = IdentityMap::new(|id: &str| {
+                Ok(rewrites.get(id).cloned().unwrap_or_else(|| id.to_owned()))
+            });
+            delta.records =
+                std::mem::take(&mut delta.records).rewrite_identities(self.ctx, &mut map)?;
+            map.finish()?;
         }
         for unknown in additions {
             carrying
                 .positions
                 .entry(unknown.id().as_str().to_owned())
                 .or_insert(carrying.carried.len());
-            carrying.carried.push(unknown.clone());
+            carrying.carried.push(unknown);
         }
         Ok(Ok(()))
     }
@@ -2741,18 +2862,6 @@ impl<'r, 'c> Carrying<'r, 'c> {
             native: None,
             document: None,
         }
-    }
-
-    /// The ids of the document's native unknown records.
-    fn native(&mut self) -> &HashSet<&'r str> {
-        let ir = self.ir;
-        self.native.get_or_insert_with(|| native_ids(ir))
-    }
-
-    /// The record ids of the document's geometry.
-    fn document(&mut self) -> &BTreeSet<&'r str> {
-        let ir = self.ir;
-        self.document.get_or_insert_with(|| ids(&ir.geometry))
     }
 }
 
@@ -2817,29 +2926,30 @@ impl StepStop for CarryStop<'_, '_, '_> {
         };
         for id in referenced {
             let unknown = held[id.as_str()];
-            if let Some(retained) = self.fidelity.retained_record(&id) {
-                if same_bytes(retained, unknown) {
-                    continue;
+            match resolve_carry_id(
+                &id,
+                unknown,
+                self.fidelity,
+                |key| {
+                    self.native
+                        .get_or_init(|| native_ids(self.ir))
+                        .contains(key)
+                },
+                |key| self.carried.get(key),
+            ) {
+                CarryChoice::Reuse => {}
+                CarryChoice::Keep => {
+                    self.carried.insert(id, unknown.clone());
                 }
-                return true;
-            }
-            if self
-                .native
-                .get_or_init(|| native_ids(self.ir))
-                .contains(id.as_str())
-            {
-                return true;
-            }
-            match self.carried.entry(id) {
-                std::collections::hash_map::Entry::Occupied(earlier) => {
-                    let earlier = earlier.get().data();
-                    if !(earlier.is_some() && earlier == unknown.data()) {
-                        return true;
+                CarryChoice::Rewrite(candidate_id, needs_add) => {
+                    if needs_add {
+                        let mut renamed = unknown.clone();
+                        renamed.set_id(candidate_id.clone());
+                        self.carried
+                            .insert(candidate_id.as_str().to_owned(), renamed);
                     }
                 }
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(unknown.clone());
-                }
+                CarryChoice::Conflict(_) => return true,
             }
         }
         false
@@ -2961,6 +3071,75 @@ fn same_bytes(retained: &RetainedSourceRecord, unknown: &UnknownRecord) -> bool 
     }
 }
 
+enum CarryChoice {
+    /// An identical record is already present under `id`.
+    Reuse,
+    /// `id` is free; carry `unknown` unchanged.
+    Keep,
+    /// Carry `unknown` under a content-qualified id (adding it only when the
+    /// boolean is `true`) and rewrite references inside `delta.records`.
+    Rewrite(cadmpeg_ir::ids::UnknownId, bool),
+    /// The conflict cannot be resolved without losing record identity or bytes.
+    Conflict(String),
+}
+
+fn resolve_carry_id<'a>(
+    id: &str,
+    unknown: &UnknownRecord,
+    fidelity: &SourceFidelity,
+    mut native: impl FnMut(&str) -> bool,
+    carried: impl Fn(&str) -> Option<&'a UnknownRecord>,
+) -> CarryChoice {
+    let reason = if let Some(retained) = fidelity.retained_record(id) {
+        if same_bytes(retained, unknown) {
+            return CarryChoice::Reuse;
+        }
+        format!("its native record {id} differs from the document's record {id}")
+    } else if native(id) {
+        return CarryChoice::Conflict(format!(
+            "the document holds its native record {id} without its bytes"
+        ));
+    } else if let Some(earlier) = carried(id) {
+        if earlier.data().is_some() && earlier.data() == unknown.data() {
+            return CarryChoice::Reuse;
+        }
+        format!("two states hold the native record {id} with different bytes")
+    } else {
+        return CarryChoice::Keep;
+    };
+    let Some(bytes) = unknown.data() else {
+        return CarryChoice::Conflict(reason);
+    };
+    let digest = cadmpeg_ir::hash::sha256_hex(bytes);
+    for len in [16_usize, 64_usize] {
+        let Some(candidate_id) = content_qualified_id(id, &digest, len) else {
+            break;
+        };
+        let key = candidate_id.as_str();
+        if let Some(retained) = fidelity.retained_record(key) {
+            if same_bytes(retained, unknown) {
+                return CarryChoice::Rewrite(candidate_id, false);
+            }
+            continue;
+        }
+        if native(key) {
+            continue;
+        }
+        if let Some(earlier) = carried(key) {
+            if earlier.data().is_some() && earlier.data() == Some(bytes) {
+                return CarryChoice::Rewrite(candidate_id, false);
+            }
+            continue;
+        }
+        return CarryChoice::Rewrite(candidate_id, true);
+    }
+    CarryChoice::Conflict(reason)
+}
+
+fn content_qualified_id(id: &str, digest: &str, len: usize) -> Option<cadmpeg_ir::ids::UnknownId> {
+    cadmpeg_ir::ids::UnknownId::mint(format!("{id}.s{}", &digest[..len])).ok()
+}
+
 /// Where the state `state` after the item with scope tail `tail` lies among
 /// `histories`.
 /// The one of `candidates` that the parameter scope of `tail` binds.
@@ -3032,6 +3211,7 @@ pub(crate) struct HistoryBreps<'a> {
 struct HistoryBrep<'a> {
     stream: String,
     width: cadmpeg_asm::kernel_header::RefWidth,
+    history_boundary: usize,
     source: crate::container::BrepSource<'a>,
 }
 
@@ -3043,7 +3223,7 @@ impl<'a> HistoryBreps<'a> {
     ) -> Result<Self, CodecError> {
         let (qualified, selected) = selected_brep_meta(scan)?;
         let mut entries = Vec::with_capacity(selected.len());
-        for (stream, width) in selected {
+        for (stream, width, history_boundary) in selected {
             let source = breps
                 .get(stream)
                 .ok_or_else(|| CodecError::malformed(format_args!("entry {stream} not found")))?
@@ -3051,6 +3231,7 @@ impl<'a> HistoryBreps<'a> {
             entries.push(HistoryBrep {
                 stream: stream.to_owned(),
                 width,
+                history_boundary,
                 source,
             });
         }
@@ -3077,7 +3258,10 @@ impl<'a> HistoryBreps<'a> {
     }
 }
 
-type SelectedBrepMeta<'a> = (bool, Vec<(&'a str, cadmpeg_asm::kernel_header::RefWidth)>);
+type SelectedBrepMeta<'a> = (
+    bool,
+    Vec<(&'a str, cadmpeg_asm::kernel_header::RefWidth, usize)>,
+);
 
 fn selected_brep_meta<'a>(scan: &'a ContainerScan<'_>) -> Result<SelectedBrepMeta<'a>, CodecError> {
     let selection = crate::design::decode::body::design_model_selection(scan)?;
@@ -3095,6 +3279,7 @@ fn selected_brep_meta<'a>(scan: &'a ContainerScan<'_>) -> Result<SelectedBrepMet
                     .map_or(cadmpeg_asm::kernel_header::RefWidth::Eight, |header| {
                         header.width
                     }),
+                facts.history_boundary.unwrap_or(0),
             ));
         }
     }
@@ -3104,12 +3289,13 @@ fn selected_brep_meta<'a>(scan: &'a ContainerScan<'_>) -> Result<SelectedBrepMet
 fn selected_blobs<'a>(scan: &'a ContainerScan<'_>) -> Result<(bool, Vec<Blob<'a>>), CodecError> {
     let (qualified, meta) = selected_brep_meta(scan)?;
     let mut out = Vec::with_capacity(meta.len());
-    for (stream, width) in meta {
+    for (stream, width, history_boundary) in meta {
         out.push(Blob {
             bytes: scan.entry_bytes(stream)?,
             stream,
             width,
             namespace: None,
+            history_boundary,
         });
     }
     Ok((qualified, out))
@@ -3130,6 +3316,7 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
                         stream: blob.stream,
                         width: blob.width,
                         namespace: blob.namespace,
+                        history_boundary: blob.history_boundary,
                         source: BlobSource::Bytes(blob.bytes),
                     })
                     .collect::<Vec<_>>(),
@@ -3146,6 +3333,7 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
                         stream: &entry.stream,
                         width: entry.width,
                         namespace: None,
+                        history_boundary: entry.history_boundary,
                         source: match &entry.source {
                             crate::container::BrepSource::Borrowed(bytes) => {
                                 BlobSource::Bytes(bytes)

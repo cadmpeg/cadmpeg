@@ -2105,33 +2105,32 @@ fn release_delta(
     stated.geometry.finalize();
     let before = unreached(ctx, &stated)?;
     let mut assigned = Vec::new();
-    for field in [
-        "bodies",
-        "regions",
-        "shells",
-        "faces",
-        "loops",
-        "coedges",
-        "edges",
-        "vertices",
-        "points",
-        "surfaces",
-        "curves",
-        "subds",
-        "pcurves",
-        "procedural_surfaces",
-        "procedural_curves",
-    ] {
-        let arena = Arena::Home {
-            home: "geometry",
-            field,
-        };
-        for id in &plan.ids {
-            if text(&stated, &arena, id).is_some() {
-                assigned.push((arena.clone(), id.clone()));
+    macro_rules! assign {
+        ($($field:ident),* $(,)?) => {$(
+            for id in &plan.ids {
+                if !records(&stated.geometry.$field, id).is_empty() {
+                    assigned.push((Arena::Home { home: "geometry", field: stringify!($field) }, id.clone()));
+                }
             }
-        }
+        )*};
     }
+    assign!(
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        subds,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves,
+    );
     let mut local = references.alike();
     for id in &plan.gone {
         local.name(id);
