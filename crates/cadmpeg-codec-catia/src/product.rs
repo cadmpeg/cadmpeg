@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Product structure: the root product and the instances it places.
+//! Framed product structure: the root product and the instances it places.
 //!
 //! The pool is the largest `7C02` frame of `docs/formats/catia.md` §7.2 that
 //! names the root product. When no such frame exists, the pool is the largest
-//! frame that names instances. When that framed pool transfers no instance,
-//! instances are read from a legacy identity run. Placement bytes are not read.
+//! frame that names instances. Placement bytes in that pool are not read.
 
 use std::collections::BTreeMap;
 
@@ -18,7 +17,6 @@ use cadmpeg_ir::products::{
 };
 
 use crate::container::{ExternalReference, V5DocumentKind};
-use crate::legacy_entity::{self, LegacyEntityRun};
 use crate::loss::CatiaLossCode;
 use crate::wire::tokens::compact_atom;
 
@@ -79,27 +77,6 @@ const CONSTRAINT_PREFIXES: [&str; 19] = [
 ];
 
 const DOCUMENT_EXTENSIONS: [&str; 4] = [".catpart", ".catproduct", ".catshape", ".cgr"];
-
-const IDENTITY_CLASS_NAMES: [&str; 16] = [
-    "3DIC",
-    "Shape 1",
-    "Electrical",
-    "plug",
-    "ElecLogTerm",
-    "ElecLogTermLight",
-    "ElecBundleLink",
-    "ElecNetworkCnx",
-    "ElectricalDiscipline",
-    "ElecBundleSegmentExtremity",
-    "ElecWireCnx",
-    "ElecWireExtremity",
-    "ElecMatingCnx",
-    "ElecAssCnx",
-    "ElecBundleSegmentC",
-    "ParameterSet",
-];
-
-const TEXT_FIELD_CODE: u16 = 0x1200;
 
 /// Entry bytes the structure scan may walk per input byte.
 // resource-cap: MAX_PRODUCT_WALK_BYTES_PER_INPUT_BYTE = 4
@@ -227,25 +204,6 @@ impl PoolMarker {
 }
 
 fn read(data: &[u8]) -> Option<Structure> {
-    let framed = framed_read(data);
-    if framed
-        .as_ref()
-        .is_some_and(|structure| !structure.instances.is_empty())
-    {
-        return framed;
-    }
-    if let Some(mut identity) = identity_read(data) {
-        if identity.root_name.is_none() {
-            identity.root_name = framed
-                .as_ref()
-                .and_then(|structure| structure.root_name.clone());
-        }
-        return Some(identity);
-    }
-    framed
-}
-
-fn framed_read(data: &[u8]) -> Option<Structure> {
     if let Some(items) = structure_items(data, PoolMarker::Assembly) {
         // This frame is the pool even when its pairing is empty. A second
         // frame is not read in its place.
@@ -254,191 +212,6 @@ fn framed_read(data: &[u8]) -> Option<Structure> {
     let items = structure_items(data, PoolMarker::Instance)?;
     let structure = paired(&items)?;
     (!structure.instances.is_empty()).then_some(structure)
-}
-
-fn identity_read(data: &[u8]) -> Option<Structure> {
-    let mut best: Option<(usize, Vec<Instance>)> = None;
-    for run in legacy_entity::parse_runs(data) {
-        let (name_count, instances) = pair_identity_run(data, &run);
-        if name_count == 0 || instances.is_empty() {
-            continue;
-        }
-        if best
-            .as_ref()
-            .is_none_or(|(current, _)| name_count > *current)
-        {
-            best = Some((name_count, instances));
-        }
-    }
-    best.map(|(_, instances)| Structure {
-        root_name: None,
-        instances,
-    })
-}
-
-fn pair_identity_run(data: &[u8], run: &LegacyEntityRun) -> (usize, Vec<Instance>) {
-    let identities: Vec<_> = run.identities().collect();
-    let mut intervals = Vec::with_capacity(identities.len());
-    let mut stored = Vec::new();
-    let mut name_count = 0usize;
-    for (index, identity) in identities.iter().enumerate() {
-        let Some(start) = identity.offset.checked_add(6) else {
-            return (0, Vec::new());
-        };
-        let end = identities
-            .get(index + 1)
-            .map_or(run.catalog_offset, |next| next.offset);
-        if start > end || end > data.len() {
-            return (0, Vec::new());
-        }
-        let refs = identity_reference_names(data, start, end);
-        stored.extend(refs.iter().cloned());
-        let names = identity_instance_names(data, start, end);
-        let Some(next_count) = name_count.checked_add(names.len()) else {
-            return (0, Vec::new());
-        };
-        name_count = next_count;
-        intervals.push((refs, names));
-    }
-    let mut stem_part = BTreeMap::<String, String>::new();
-    let mut instances = Vec::new();
-    for (index, (_refs, names)) in intervals.iter().enumerate() {
-        if names.is_empty() {
-            continue;
-        }
-        let previous = index
-            .checked_sub(1)
-            .and_then(|prev| intervals.get(prev))
-            .and_then(|(prev_refs, _)| prev_refs.last())
-            .cloned();
-        for name in names {
-            let stem = instance_stem(name, dot_shape(name));
-            let part = previous
-                .clone()
-                .or_else(|| stem_part.get(stem).cloned())
-                .or_else(|| {
-                    stored
-                        .iter()
-                        .find(|stored_name| stored_name.as_str() == stem)
-                        .cloned()
-                });
-            let Some(part) = part else {
-                continue;
-            };
-            stem_part.insert(stem.to_owned(), part.clone());
-            push_instance(&mut instances, name, &part);
-        }
-    }
-    (name_count, instances)
-}
-
-fn identity_instance_names(data: &[u8], start: usize, end: usize) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut pos = start;
-    while pos + 4 <= end {
-        let Some(opener) = identity_text_opener(data, pos, end) else {
-            pos += 1;
-            continue;
-        };
-        if let Some(text) = identity_closed_text(data, pos + opener, end) {
-            if (dot_shape(text) || colon_shape(text)) && !is_constraint(text) {
-                names.push(text.to_owned());
-            }
-        }
-        pos += opener;
-    }
-    names
-}
-
-fn identity_text_opener(data: &[u8], pos: usize, end: usize) -> Option<usize> {
-    let lead = *data.get(pos)?;
-    if lead == 0xe8
-        && pos + 4 <= end
-        && View::u16_le_at(data, pos + 1) == Some(TEXT_FIELD_CODE)
-        && data.get(pos + 3) == Some(&0x01)
-    {
-        return Some(4);
-    }
-    if lead == 0xe9
-        && pos + 5 <= end
-        && View::u16_le_at(data, pos + 1) == Some(TEXT_FIELD_CODE)
-        && data.get(pos + 4) == Some(&0x01)
-    {
-        return Some(5);
-    }
-    None
-}
-
-fn identity_closed_text(data: &[u8], payload: usize, end: usize) -> Option<&str> {
-    let first = *data.get(payload)?;
-    if first == 0 {
-        let length = usize::try_from(View::u32_le_at(data, payload + 1)?).ok()?;
-        let start = payload.checked_add(5)?;
-        return identity_text_value(data, start, length, end);
-    }
-    let length = usize::from(first).checked_sub(1)?;
-    identity_text_value(data, payload + 1, length, end)
-}
-
-fn identity_text_value(data: &[u8], start: usize, length: usize, end: usize) -> Option<&str> {
-    let value_end = start.checked_add(length)?;
-    if length == 0 || value_end >= end || data.get(value_end) != Some(&0xfe) {
-        return None;
-    }
-    let raw = data.get(start..value_end)?;
-    let text = std::str::from_utf8(raw).ok()?;
-    text.chars()
-        .all(|character| !character.is_control() || matches!(character, '\t' | '\n' | '\r'))
-        .then_some(text)
-}
-
-fn identity_reference_names(data: &[u8], start: usize, end: usize) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut pos = start;
-    while pos + 3 <= end {
-        if data.get(pos) != Some(&0xfe) || data.get(pos + 1) != Some(&0x00) {
-            pos += 1;
-            continue;
-        }
-        let length_at = pos + 2;
-        let Some(&inclusive) = data.get(length_at) else {
-            break;
-        };
-        if (2..=127).contains(&inclusive) {
-            let text_len = usize::from(inclusive) - 1;
-            if let Some(text) = identity_reference_text(data, length_at + 1, text_len, end) {
-                names.push(text.to_owned());
-            }
-        }
-        pos += 1;
-    }
-    names
-}
-
-fn identity_reference_text(data: &[u8], start: usize, length: usize, end: usize) -> Option<&str> {
-    let value_end = start.checked_add(length)?;
-    if length == 0 || value_end > end {
-        return None;
-    }
-    if value_end < end {
-        let after = *data.get(value_end)?;
-        if after < 0x80 && !matches!(after, 0x00 | 0x01 | 0x04) {
-            return None;
-        }
-    }
-    let raw = data.get(start..value_end)?;
-    let text = std::str::from_utf8(raw).ok()?;
-    let text = stated_text(text)?;
-    if is_token(text)
-        || is_class(text)
-        || is_constraint(text)
-        || IDENTITY_CLASS_NAMES.contains(&text)
-    {
-        return None;
-    }
-    text.chars()
-        .all(|character| !character.is_control() || matches!(character, '\t' | '\n' | '\r'))
-        .then_some(text)
 }
 
 fn paired(items: &[Item]) -> Option<Structure> {
