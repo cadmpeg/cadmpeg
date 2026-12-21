@@ -187,6 +187,7 @@ pub struct F3zSession<'a> {
     checkpoint: DecodeCheckpoint,
     members: Vec<F3zMember>,
     origin: Arc<()>,
+    pub(super) full_native: bool,
     #[cfg(test)]
     reexecutions: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -272,6 +273,7 @@ impl<'a> F3zSession<'a> {
             checkpoint,
             members,
             origin: Arc::new(()),
+            full_native: false,
             #[cfg(test)]
             reexecutions: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -533,11 +535,17 @@ impl<'a> F3zSession<'a> {
         self.archive.with_member_scan(&self.scan, id, |scan| {
             let arena = DecodeArena::new();
             ctx.with_arena(&arena, |local| {
+                let native_compact = if self.full_native || id == self.model_root {
+                    crate::decode::NativeCompact::Off
+                } else {
+                    crate::decode::NativeCompact::ArchiveMember
+                };
                 let mut decoded = crate::decode::decode_archive_member(
                     local,
                     scan,
                     &self.archive.layers,
                     design,
+                    native_compact,
                 )?;
                 crate::cam::project::scope(local, &mut decoded.ir, id, &mut decoded.body.losses)?;
                 let mut identity_changed = false;

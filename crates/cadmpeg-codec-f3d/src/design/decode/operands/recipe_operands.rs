@@ -332,6 +332,7 @@ pub(super) fn parse_edge_operand(
             recipe_selectors: Vec::new(),
             recipe_state_id: None,
             resolved_edge_slot: None,
+            resolved_edge_source: None,
             resolved_axis: None,
             next_record_index: parsed.next_record_index,
             next_byte_offset: parsed.next_byte_offset,
