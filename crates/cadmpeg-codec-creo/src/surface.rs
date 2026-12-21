@@ -4426,6 +4426,9 @@ fn decode_row_scalar(
     offset: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
+    if kind == SurfaceKind::Plane && body.get(offset) == Some(&0x04) {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), offset + 1));
+    }
     if kind == SurfaceKind::TorusOrSphere {
         scalar::decode_in_torus_row_lane(body, offset, cache)
     } else {
@@ -7958,7 +7961,13 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
     let mut slots = Vec::new();
     let mut cursor = 0;
     while cursor < body.len() && slots.len() < count {
-        if body[cursor] == 0x0e {
+        if body[cursor] == 0x04 {
+            slots.push((
+                Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
+                &body[cursor..=cursor],
+            ));
+            cursor += 1;
+        } else if body[cursor] == 0x0e {
             slots.push((Some(0.5), &body[cursor..=cursor]));
             cursor += 1;
         } else if body[cursor] == 0x18 && cursor + 1 == body.len() {

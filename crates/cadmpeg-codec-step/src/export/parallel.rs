@@ -31,8 +31,8 @@ use crate::writer::{
     push_ref, ChunkPiece, CoordinateKey, DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,
 };
 
-const WAVE_REGIONS: usize = 128;
-const WAVE_FACES: usize = 32_768;
+const WAVE_REGIONS: usize = 256;
+const WAVE_FACES: usize = 65_536;
 
 impl<'a> Builder<'a> {
     /// Emit all shape items in deterministic document order.

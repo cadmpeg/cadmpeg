@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use cadmpeg_registry::{ForcedInput, InputCatalog};
 
 use super::document::CadirDocument;
-use super::item::{emit_values, ArenaTarget};
+use super::item::emit_values;
 use super::load::QueryDecodeArgs;
 use super::output::OutputArgs;
 use crate::application::refusal::ApplicationError;
@@ -118,8 +118,10 @@ fn project(
     right_doc: Option<&CadirDocument>,
 ) -> Result<()> {
     let output = args.output.mode();
-    let left_target = ArenaTarget::parse(&args.left_arena)?;
-    let right_target = ArenaTarget::parse(&args.right_arena)?;
+    let left_target = left_doc.resolve_target(&args.left_arena)?;
+    let right_target = right_doc
+        .unwrap_or(left_doc)
+        .resolve_target(&args.right_arena)?;
     let left_arena = left_doc.require_arena(&left_target)?;
     let right_arena = match right_doc {
         Some(doc) => doc.require_arena(&right_target)?,

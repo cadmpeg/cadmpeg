@@ -449,8 +449,8 @@ pub(crate) struct WrittenFile {
     pub(crate) sha256: Sha256Digest,
 }
 
-const SPOOL_CHUNK_BYTES: usize = 2 << 20;
-const SPOOL_INFLIGHT_CHUNKS: usize = 8;
+const SPOOL_CHUNK_BYTES: usize = 4 << 20;
+const SPOOL_INFLIGHT_CHUNKS: usize = 4;
 
 #[derive(Debug)]
 struct SpoolWriter {
@@ -685,6 +685,14 @@ impl Spool for PayloadSpool {
         self.holds.set(true);
         let mut storage = self.storage.borrow_mut();
         let mut rest = bytes;
+        if let SpoolStorage::Buffered { file, buf } = &mut *storage {
+            if buf.is_empty() && rest.len() >= SPOOL_CHUNK_BYTES && cadmpeg_core::parallelism() <= 1
+            {
+                let result = file.write_all(rest);
+                self.record(result);
+                return;
+            }
+        }
         while !rest.is_empty() {
             let maybe_space = match &mut *storage {
                 SpoolStorage::Buffered { buf, .. } | SpoolStorage::Pipelined { buf, .. } => {

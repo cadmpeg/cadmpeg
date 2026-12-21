@@ -344,3 +344,109 @@ fn group_edges_bind_preserves_peeled_primary_side_member_order() {
         Some(vec![Some(20), Some(11)])
     );
 }
+
+#[test]
+fn partial_side_payload_marks_complete_and_partial_neighbor_selections_assumed() {
+    for payload_side in [0, 1] {
+        let mut operand = three_reference_operand(10, [&[10, 11, 20], &[10, 11], &[20]]);
+        let mut structure = cadmpeg_core::json!({
+            "root": 2,
+            "sides": [
+                {"field_count": 3, "header_value": 1, "scalars": [2, 0], "payload_prefix": [0], "payload_entry_count": 0, "entries": []},
+                {"field_count": 3, "header_value": 1, "scalars": [0, 3], "payload_prefix": [0], "payload_entry_count": 0, "entries": []}
+            ]
+        });
+        structure["sides"][payload_side]["payload_entry_count"] = cadmpeg_core::json!(1);
+        structure["sides"][payload_side]["entries"] = cadmpeg_core::json!([{
+            "selector": 1, "boundary_edge_count": 4,
+            "topology_triplets": [
+                {"outer": 1, "middle": 0, "vertex_ordinal": 0},
+                {"outer": 1, "middle": 0, "vertex_ordinal": 0}
+            ]
+        }]);
+        operand.recipe_structure = Some(json::from_value(structure).unwrap());
+        operand.changed_boundary_edge_contexts = json::from_value(cadmpeg_core::json!([
+            {"edge_slot": 10, "incident_loops": [{
+                "face_slot": 100, "loop_slot": 200, "coedge_slot": 300,
+                "coedge_ordinal": 0, "boundary_edge_count": 4,
+                "next_edge_slot": 20, "previous_edge_slot": 30
+            }]},
+            {"edge_slot": 11, "incident_loops": [{
+                "face_slot": 100, "loop_slot": 200, "coedge_slot": 301,
+                "coedge_ordinal": 2, "boundary_edge_count": 4,
+                "next_edge_slot": 40, "previous_edge_slot": 30
+            }]}
+        ]))
+        .unwrap();
+        assert_eq!(super::super::resolved_edge_operand(&operand), Some(10));
+        let selection_group = group(2, 10);
+        let mut losses = Vec::new();
+        let selection = crate::test_support::with_decode_context(|ctx| {
+            super::super::treatment_group(
+                &selection_group,
+                EdgeTreatmentInputs {
+                    groups: std::slice::from_ref(&selection_group),
+                    operands: std::slice::from_ref(&operand),
+                    identity_operands: &[],
+                    vertex_operands: &[],
+                    histories: &[],
+                    previous_state_id: Some(7),
+                    treatment_radius: None,
+                },
+                None,
+                ctx,
+                &mut losses,
+            )
+        })
+        .unwrap();
+        assert_eq!(selection.complete(), Some((7, &[10][..])));
+        assert_eq!(losses.len(), 1);
+        assert!(super::super::side_neighbor_assumed(&operand));
+        super::super::note_side_neighbor_assumption(&operand, &mut losses);
+        assert_eq!(losses.len(), 1);
+
+        losses.clear();
+        let mut partial_group = selection_group.clone();
+        let mut members = partial_group.members().to_vec();
+        members.push(members[0]);
+        members[1].value = 11;
+        members[1].offset += 11;
+        partial_group.try_set_members(members).unwrap();
+        let missing = three_reference_operand(11, [&[30], &[31], &[]]);
+        let partial = crate::test_support::with_decode_context(|ctx| {
+            super::super::treatment_group(
+                &partial_group,
+                EdgeTreatmentInputs {
+                    groups: std::slice::from_ref(&partial_group),
+                    operands: &[operand.clone(), missing.clone()],
+                    identity_operands: &[],
+                    vertex_operands: &[],
+                    histories: &[],
+                    previous_state_id: Some(7),
+                    treatment_radius: None,
+                },
+                None,
+                ctx,
+                &mut losses,
+            )
+        })
+        .unwrap();
+        assert_eq!(
+            partial,
+            super::super::GroupEdges::State {
+                state_id: 7,
+                slots: vec![10],
+                unresolved: vec![missing.id],
+                inferred: true,
+            }
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0], crate::loss::F3dLossCode::HistoricalEdgeSelectionSideNeighborAssumed.note(
+            format!("Operand {} selects the primary-side edge adjacent to the sole secondary-side shared edge on their common support face.", operand.id)));
+
+        operand.changed_boundary_edge_contexts[1].incident_loops[0].next_edge_slot = 20;
+        assert_eq!(super::super::resolved_edge_operand(&operand), None);
+        operand.changed_boundary_edge_contexts.clear();
+        assert_eq!(super::super::resolved_edge_operand(&operand), None);
+    }
+}

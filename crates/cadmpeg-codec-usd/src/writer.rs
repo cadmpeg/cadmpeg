@@ -2121,7 +2121,7 @@ impl<'ir> Writer<'ir> {
             let Some(face) = group.face.as_ref().filter(|_| own.is_none()) else {
                 continue;
             };
-            if let Some(path) = self.binding_path(&face.to_string()) {
+            if let Some(path) = self.face_binding_path(face) {
                 face_materials.entry(path).or_default().extend(
                     group
                         .triangles
@@ -2467,9 +2467,9 @@ impl<'ir> Writer<'ir> {
 
     /// The abstract `Prototypes` prim with the shared definitions.
     fn prototypes_with_workers(&mut self, workers: usize) {
-        const PROTOTYPE_WAVE: usize = 16;
-        const PREFORMAT_MESH_LIMIT: usize = 25_000;
-        const PREFORMAT_WAVE_WEIGHT: usize = 64_000;
+        const PROTOTYPE_WAVE: usize = 64;
+        const PREFORMAT_MESH_LIMIT: usize = 50_000;
+        const PREFORMAT_WAVE_WEIGHT: usize = 256_000;
         self.out.blank();
         self.out.name_next(PROTOTYPES);
         self.out.line(&format!("class {}", quoted(PROTOTYPES)));

@@ -10,7 +10,7 @@ use crate::query_support::write;
 
 const REL_DOC: &str = r#"{
   "ir_version": "11",
-  "model": {
+  "design": {
     "features": [
       {
         "id": "f1",
@@ -36,7 +36,7 @@ fn schema_relation_column_marks_ref_and_refs() {
     let path = doc.to_str().unwrap();
 
     cadmpeg()
-        .args(["query", "schema", "file", path, "model.features"])
+        .args(["query", "schema", "file", path, "design.features"])
         .assert()
         .success()
         .stdout(
@@ -53,7 +53,7 @@ fn schema_relation_column_marks_ref_and_refs() {
         ));
 
     let json = cadmpeg()
-        .args(["query", "schema", "--json", "file", path, "model.features"])
+        .args(["query", "schema", "--json", "file", path, "design.features"])
         .output()
         .unwrap();
     assert!(json.status.success());

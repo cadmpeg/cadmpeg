@@ -162,7 +162,7 @@ fn resolve_inner(
     ) else {
         return Ok(BTreeSet::new());
     };
-    let slots = OperandSlots::new(records, scope_histories);
+    let slots = OperandSlots::new(records, scope_histories, losses);
     let prefix = history_prefix(scope_definition.as_str());
     let tails = TailBodies::new(records, scope_histories, &prefix, body_tails);
     let scopes_by_id: FastMap<&str, (&str, u32)> = records
@@ -432,7 +432,11 @@ struct OperandSlots<'a> {
 }
 
 impl<'a> OperandSlots<'a> {
-    fn new(records: &'a Records, scope_histories: &HashMap<String, String>) -> Self {
+    fn new(
+        records: &'a Records,
+        scope_histories: &HashMap<String, String>,
+        losses: &mut Vec<LossNote>,
+    ) -> Self {
         let bodies = unique(
             records
                 .design_body_recipe_operands
@@ -649,12 +653,33 @@ impl<'a> OperandSlots<'a> {
             }
             Some((
                 key,
-                crate::design::edge_resolve::resolved_edge_operand(operand)?,
+                (
+                    crate::design::edge_resolve::resolved_edge_operand(operand)?,
+                    crate::design::edge_resolve::side_neighbor_assumed(operand),
+                ),
             ))
         })) {
+            if let Some((_, true)) = slot {
+                for operand in &records.design_edge_operands {
+                    if (
+                        native_stream(&operand.id),
+                        operand.scope_record_index,
+                        operand.record_index(),
+                    ) == (Some(key.0), key.1, key.2)
+                        && crate::design::edge_resolve::side_neighbor_assumed(operand)
+                    {
+                        crate::design::edge_resolve::note_side_neighbor_assumption(operand, losses);
+                    }
+                }
+            }
             edges
                 .entry(key)
-                .or_insert(slot.map(|slot| (vec![slot], false)));
+                .and_modify(|entry| {
+                    if let (Some((_, inferred)), Some((_, assumed))) = (entry, slot) {
+                        *inferred |= assumed;
+                    }
+                })
+                .or_insert(slot.map(|(slot, inferred)| (vec![slot], inferred)));
         }
         for (key, slot) in unique(records.design_entity_selection_operands.iter().filter_map(
             |operand| {
