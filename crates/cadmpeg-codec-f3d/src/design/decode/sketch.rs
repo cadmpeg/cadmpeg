@@ -4732,7 +4732,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if typed_tails != 0 {
         losses.push(F3dLossCode::SketchTypedCurveTailAssumed.note(format!(
-            "{typed_tails} planar sketch curve(s) in {stream} store inline-typed point references; the pad and the fields after them are read as in the eleven-byte reference tail, so the first pad byte and the u32 lane state their construction geometry (DR-463)."
+            "{typed_tails} planar sketch curve(s) in {stream} store inline-typed point references; their tails are read at the field positions of the eleven-byte reference tail, and where the lane is 1 and the flag 0 the first pad byte is read as their construction state (DR-463)."
         )));
     }
     if conics != 0 {
@@ -5227,8 +5227,8 @@ pub(crate) struct PlanarCurveTail {
     /// Whether the third pad byte after two references is `1`, which a fixed
     /// line stores; `None` for one or three references.
     pub(crate) fixed: Option<bool>,
-    /// The fields follow inline-typed point references and are read with the
-    /// grammar of the eleven-byte reference tail (DR-463).
+    /// The point references are inline-typed and the construction state is
+    /// read on the DR-463 assumption.
     pub(crate) typed_assumed: bool,
 }
 
@@ -5237,7 +5237,8 @@ pub(crate) struct PlanarCurveTail {
 /// except the first and third after two references, which are `0` or `1`),
 /// three or two opaque bytes, the marker, the u32 lane, and the construction
 /// flag. The two-byte form has a u32 lane of `0` or `1` and a flag byte of
-/// `1`. `None` for a tail of another shape.
+/// `1`. The references can instead be inline-typed sketch-point references.
+/// `None` for a tail of another shape.
 #[cfg(test)]
 pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Option<PlanarCurveTail> {
     planar_curve_tail_for_payload(payload, geometry_offset, PLANAR_ANALYTIC_PAYLOAD_LEN)
@@ -5268,55 +5269,81 @@ fn planar_curve_tail_for_payload(
         references += 1;
         cursor += 11;
     }
-    if (1..=3).contains(&references) {
-        return planar_tail_fields(tail, cursor, references, false);
+    if !(1..=3).contains(&references) {
+        return inline_guid_control_frame_tail(payload, start)
+            .or_else(|| typed_point_reference_tail(payload, start));
     }
-    inline_guid_control_frame_tail(payload, start)
-        .or_else(|| typed_point_reference_tail(payload, start))
-}
-
-/// Read the pad and the fields that follow a run of `references` point
-/// references ending at `cursor` in `tail`.
-fn planar_tail_fields(
-    tail: &[u8],
-    cursor: usize,
-    references: usize,
-    typed_assumed: bool,
-) -> Option<PlanarCurveTail> {
-    let pad = if references == 1 { 5 } else { 3 };
-    let pad_bytes = tail.get(cursor..cursor + pad)?;
-    let (centerline, zeros, fixed) = if references == 2 {
-        (pad_bytes[0], &pad_bytes[1..2], pad_bytes[2])
-    } else {
-        (0, pad_bytes, 0)
-    };
-    if centerline > 1 || zeros.iter().any(|&byte| byte != 0) || fixed > 1 {
-        return None;
-    }
-    let fields = cursor + pad;
-    let short_lane = View::u32_le_at(tail, fields + 3)
-        .filter(|lane| *lane <= 1 && tail.get(fields + 7) == Some(&1));
+    let pad = tail_pad(tail, cursor, references)?;
+    let short_lane = View::u32_le_at(tail, pad.fields + 3)
+        .filter(|lane| *lane <= 1 && tail.get(pad.fields + 7) == Some(&1));
     if let Some(lane) = short_lane {
         return Some(PlanarCurveTail {
-            marker: *tail.get(fields + 2)?,
-            construction: Some(lane == 1 || centerline == 1),
+            marker: *tail.get(pad.fields + 2)?,
+            construction: Some(lane == 1 || pad.first == 1),
             short: true,
-            fixed: (references == 2).then_some(fixed == 1),
-            typed_assumed,
+            fixed: (references == 2).then_some(pad.third == 1),
+            typed_assumed: false,
         });
     }
+    let fields = long_tail_fields(tail, pad.fields)?;
     Some(PlanarCurveTail {
-        marker: *tail.get(fields + 3)?,
-        construction: View::u32_le_at(tail, fields + 4)
-            .zip(tail.get(fields + 8).copied())
-            .and_then(|(lane, flag)| match (lane, flag) {
-                (0, 1) | (1, 0) => Some(centerline == 1),
-                (1, 1) => Some(true),
-                _ => None,
-            }),
+        marker: fields.marker,
+        construction: fields.lane.zip(fields.flag).and_then(|pair| match pair {
+            (0, 1) | (1, 0) => Some(pad.first == 1),
+            (1, 1) => Some(true),
+            _ => None,
+        }),
         short: false,
-        fixed: (references == 2).then_some(fixed == 1),
-        typed_assumed,
+        fixed: (references == 2).then_some(pad.third == 1),
+        typed_assumed: false,
+    })
+}
+
+/// The pad after a run of point references.
+struct TailPad {
+    /// The first pad byte after two references; `0` otherwise.
+    first: u8,
+    /// The third pad byte after two references; `0` otherwise.
+    third: u8,
+    /// Offset in the tail of the byte after the pad.
+    fields: usize,
+}
+
+/// Read the pad after `references` point references that end at `cursor`:
+/// five zero bytes after one reference, three bytes after two or three, all
+/// zero except the first and third after two references, which are `0` or
+/// `1`.
+fn tail_pad(tail: &[u8], cursor: usize, references: usize) -> Option<TailPad> {
+    let len = if references == 1 { 5 } else { 3 };
+    let bytes = tail.get(cursor..cursor + len)?;
+    let (first, zeros, third) = if references == 2 {
+        (bytes[0], &bytes[1..2], bytes[2])
+    } else {
+        (0, bytes, 0)
+    };
+    if first > 1 || zeros.iter().any(|&byte| byte != 0) || third > 1 {
+        return None;
+    }
+    Some(TailPad {
+        first,
+        third,
+        fields: cursor + len,
+    })
+}
+
+/// The marker, u32 lane, and flag byte that follow three opaque bytes at
+/// `fields`; the lane and flag are `None` past the end of `tail`.
+struct LongTailFields {
+    marker: u8,
+    lane: Option<u32>,
+    flag: Option<u8>,
+}
+
+fn long_tail_fields(tail: &[u8], fields: usize) -> Option<LongTailFields> {
+    Some(LongTailFields {
+        marker: *tail.get(fields + 3)?,
+        lane: View::u32_le_at(tail, fields + 4),
+        flag: tail.get(fields + 8).copied(),
     })
 }
 
@@ -5327,13 +5354,17 @@ fn typed_point_reference(entry: &[u8]) -> bool {
         && entry[0] == 1
         && View::u32_le_at(entry, 1).is_some_and(|index| index != 0)
         && entry[5..9] == [0; 4]
-        && View::u32_le_at(entry, 9) == Some(36)
+        && View::u32_le_at(entry, 9) == u32::try_from(SKETCH_POINT_TYPE_GUID.len()).ok()
         && &entry[13..49] == SKETCH_POINT_TYPE_GUID.as_bytes()
         && entry[49..51] == [0; 2]
 }
 
 /// Read a planar tail whose 1 to 3 point references are inline-typed
-/// references, with the pad and fields of the eleven-byte reference tail.
+/// references, with the pad and the three opaque bytes, marker, u32 lane,
+/// and flag of the eleven-byte tail. The marker and the third pad byte are
+/// zero. Lane `1` with flag `0` states construction geometry when the first
+/// pad byte is `1` and profile geometry when it is `0` (DR-463); other lane
+/// and flag values leave the construction state undecoded.
 fn typed_point_reference_tail(payload: &[u8], start: usize) -> Option<PlanarCurveTail> {
     let tail = payload.get(start..)?;
     let mut references = 0usize;
@@ -5348,7 +5379,19 @@ fn typed_point_reference_tail(payload: &[u8], start: usize) -> Option<PlanarCurv
     if !(1..=3).contains(&references) {
         return None;
     }
-    planar_tail_fields(tail, cursor, references, true)
+    let pad = tail_pad(tail, cursor, references)?;
+    let fields = long_tail_fields(tail, pad.fields)?;
+    if pad.third != 0 || fields.marker != 0 {
+        return None;
+    }
+    let decided = fields.lane == Some(1) && fields.flag == Some(0);
+    Some(PlanarCurveTail {
+        marker: 0,
+        construction: decided.then_some(pad.first == 1),
+        short: false,
+        fixed: None,
+        typed_assumed: true,
+    })
 }
 
 /// Read a planar line tail whose two point references carry an inline
