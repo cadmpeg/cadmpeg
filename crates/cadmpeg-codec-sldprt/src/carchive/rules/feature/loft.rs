@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Lofts and loft cuts (`moBlend_c`, `moBlendCut_c`).
+
+use super::{bodyhead, feature, framed_members, isclass, units, PMARK};
+use crate::carchive::reader::{bad, Reader, Res, V};
+
+/// The most bytes a loft's block spans between its objects.
+const LOFT_FRAME_REACH: usize = 32768;
+
+/// The classes a loft's block holds among its values.
+const LOFT_MEMBERS: &[&str] = &[
+    "moGeneralCurveRef_w",
+    "moCompEntGroup_c",
+    "moContourChooser_c",
+    "moWireContact_c",
+    "moLoftSynchRef_c",
+    "moCompProfile_c",
+    "moCompEdge_c",
+    "moCompFace_c",
+];
+
+/// The u32 `1` and u16 `1` before a loft cut's units.
+const LOFT_CUT_UNITS_LEAD: [u8; 6] = [1, 0, 0, 0, 1, 0];
+
+/// `moBlend_c`, `moBlendCut_c`: a loft or a loft cut: a feature, a body head,
+/// the profile ids, a closing id, the option words (a loft cut's units), a
+/// mark record, the profile curves, the wire contact pairs and a block that
+/// ends at the next named object. The block is open item EV-10.
+pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
+    let class = r.last_class().map_or_else(String::new, |c| c.to_string());
+    let mut n = feature(r, &class)?;
+    let head = bodyhead(r, &class)?;
+    let (profiles, closing) = if isclass(r, r.p, PMARK)? {
+        (V::None, 0)
+    } else {
+        let profiles = loft_ids(r)?;
+        let closing = r.u32()?;
+        r.expect_zeros(8, "loft zeros after the profile ids")?;
+        if r.eq(r.p, &LOFT_CUT_UNITS_LEAD) {
+            // A loft cut's u32 `1` and u16 `1`, then its per-body units.
+            r.skip(LOFT_CUT_UNITS_LEAD.len());
+            units(r)?;
+        } else {
+            r.expect_bytes(&LOFT_OPTIONS, "loft options")?;
+        }
+        (profiles, closing)
+    };
+    let mark = r.ptr(Some(PMARK))?;
+    r.u32()?;
+    let k = r.u16()?;
+    let mut curves = Vec::new();
+    for _ in 0..k {
+        curves.push(V::from(r.ptr(None)?));
+    }
+    let c = r.u16()?;
+    let mut contacts = Vec::new();
+    for _ in 0..c {
+        let contact = r.ptr(Some(&["moWireContact_c"]))?;
+        let curve = r.ptr(None)?;
+        contacts.push(V::List(vec![V::from(contact), V::from(curve)]));
+    }
+    let at = r.p;
+    let mut parts = Vec::new();
+    framed_members(r, &mut parts, LOFT_MEMBERS, LOFT_FRAME_REACH, false)?;
+    let block = r.slice(at, r.p - at).to_vec();
+    n.set("head", head);
+    n.set("profiles", profiles);
+    n.set("closing", V::from(closing));
+    n.set("mark", V::from(mark));
+    n.set("curves", V::from(curves));
+    n.set("contacts", V::from(contacts));
+    n.set("parts", V::from(parts));
+    n.set("block", V::Bytes(block));
+    Ok(n)
+}
+
+/// The bytes after a loft's closing id and zero bytes: u32 `1` and the
+/// option words.
+const LOFT_OPTIONS: [u8; 30] = [
+    1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+];
+/// The most profile ids a loft holds.
+const LOFT_PROFILES: u32 = 1024;
+
+/// A loft's u32 profile count and that many u32 profile ids.
+fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
+    let n = r.u32()?;
+    if n > LOFT_PROFILES {
+        return Err(bad(format!("loft profile count {n}")));
+    }
+    let mut ids = Vec::new();
+    for _ in 0..n {
+        ids.push(V::from(r.u32()?));
+    }
+    Ok(V::from(ids))
+}
