@@ -278,3 +278,24 @@ fn a_dotted_description_name_leaves_the_next_instance_unconsumed() {
         ]
     );
 }
+
+#[test]
+fn an_identity_run_is_not_a_structure_pool() {
+    let mut bytes = Vec::new();
+    for (index, payload) in [
+        b"catalogLinks".as_slice(),
+        b"\xfe\xfe\xfe\x00\x08Housing\x80".as_slice(),
+        b"\xe8\x00\x12\x01\x07Body.1\xfe".as_slice(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        bytes.push(0xea);
+        let entity_id = u32::try_from(index + 1).expect("fixture identity");
+        bytes.extend_from_slice(&entity_id.to_le_bytes());
+        bytes.push(0x81);
+        bytes.extend_from_slice(payload);
+    }
+    bytes.extend_from_slice(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+    assert!(read(&bytes).is_none());
+}
