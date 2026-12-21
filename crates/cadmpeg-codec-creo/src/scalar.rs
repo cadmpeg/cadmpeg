@@ -2920,6 +2920,13 @@ pub(crate) fn decode_stateful_scalar_run(
         let (value, end) = ieee8(body, cursor, 0xbf)?;
         return value.is_finite().then_some((value, 1, end));
     }
+    if matches!(kind, StatefulScalarKind::CylinderRotation) && token == 0xea {
+        let mut image = [0; 8];
+        image[..3].copy_from_slice(body.get(cursor + 1..cursor + 4)?);
+        // endian-exception: reconstructed-scalar
+        let value = f64::from_be_bytes(image);
+        return value.is_finite().then_some((value, 1, cursor + 4));
+    }
     if matches!(
         kind,
         StatefulScalarKind::Pcurve
@@ -2982,7 +2989,10 @@ pub(crate) fn decode_stateful_scalar_run(
         _ => {
             let dict = matches!(
                 kind,
-                StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+                StatefulScalarKind::Pcurve
+                    | StatefulScalarKind::LegacyTwoChart
+                    | StatefulScalarKind::Plane
+                    | StatefulScalarKind::CylinderRotation
             )
             .then(|| {
                 let head = dict_head(*body.get(cursor)?)?;

@@ -52,7 +52,8 @@ use super::super::sweep::surfaces::{
     transfer_feature_extrusion_surfaces, transfer_saved_spline_curves,
 };
 use crate::decode::analytic::carriers::{
-    report_non_visible_carriers, retain_unresolved_surface_carriers, transfer_topology_bound_planes,
+    periodic_twin_partners, report_non_visible_carriers, retain_unresolved_surface_carriers,
+    transfer_topology_bound_planes,
 };
 use crate::decode::analytic::pcurves::{
     reconcile_support_apex_cone_parameter_branches, transfer_analytic_pcurve_carriers,
@@ -199,6 +200,8 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_positional_cylinders(ctx, scan, ir, annotations, source_carriers)?;
     let positional_cone_count =
         transfer_positional_cones(ctx, scan, ir, annotations, source_carriers)?;
+    let _periodic_twin_surface_count =
+        transfer_periodic_twin_surfaces(ctx, scan, ir, annotations, source_carriers)?;
     let split_outline_cylinder_count =
         transfer_split_outline_cylinders(ctx, scan, ir, annotations, source_carriers)?;
     let hole_cylinder_count = transfer_hole_cylinders(ctx, scan, ir, annotations, source_carriers)?;
@@ -862,6 +865,86 @@ pub(super) fn transfer_and_record_scanned_geometry(
         }
     }
     Ok(brep_diagnostics)
+}
+
+fn transfer_periodic_twin_surfaces(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    source_carriers: &mut SourceUnitCarriers,
+) -> Result<usize, CodecError> {
+    let mut transferred = 0;
+    for (twin, partner) in periodic_twin_partners(scan) {
+        let Some(partner_offset) = scan
+            .surfaces
+            .rows
+            .iter()
+            .find(|row| row.id == partner)
+            .map(|row| row.offset)
+        else {
+            continue;
+        };
+        let partner_id = crate::identity::compose_checked::<cadmpeg_ir::ids::SurfaceId>(
+            &crate::identity::VISIBGEOM_SURFACE,
+            partner,
+        )?;
+        let Some(partner_surface) = ir
+            .geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == partner_id)
+        else {
+            continue;
+        };
+        let geometry = source_carriers.surface_geometry(partner_surface).clone();
+        if !matches!(
+            geometry,
+            cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(_)
+                    | cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cone(_)
+                    | cadmpeg_ir::geometry::SolvedSurfaceGeometry::Torus(_)
+                    | cadmpeg_ir::geometry::SolvedSurfaceGeometry::Sphere(_)
+            )
+        ) {
+            continue;
+        }
+        let id = crate::identity::compose_checked::<cadmpeg_ir::ids::SurfaceId>(
+            &crate::identity::VISIBGEOM_SURFACE,
+            twin,
+        )?;
+        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
+            continue;
+        }
+        crate::decode::native::annotate(
+            annotations,
+            &id,
+            "VisibGeom",
+            cadmpeg_core::decode::u64_from_index(partner_offset),
+            "periodic_twin_face",
+            cadmpeg_ir::Exactness::Derived,
+        )?;
+        ctx.charge_entities(1, "admit Creo model surfaces")?;
+        source_carriers.admit_surface(
+            ctx,
+            ir,
+            cadmpeg_ir::geometry::Surface {
+                id,
+                geometry,
+                source_object: Some(cadmpeg_ir::SourceObjectAssociation {
+                    geometry_role: None,
+                    format: cadmpeg_ir::codec_id!("creo"),
+                    object_id: cadmpeg_core::text::NonBlankString::new(format!("VisibGeom:{twin}"))
+                        .ok_or_else(|| {
+                            CodecError::malformed("source object_id must not be empty")
+                        })?,
+                    instance_path: Vec::new(),
+                }),
+            },
+        )?;
+        transferred += 1;
+    }
+    Ok(transferred)
 }
 
 #[cfg(test)]
