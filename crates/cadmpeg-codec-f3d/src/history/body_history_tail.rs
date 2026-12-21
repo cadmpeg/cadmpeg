@@ -633,18 +633,8 @@ fn changed_after_with_store<'h>(
             return true;
         };
         let revs = revisions.get_or_insert_with(|| Revisions::new(history));
-        let key = (std::ptr::from_ref(before), std::ptr::from_ref(state));
-        let only_attributes = match revs.attributes.get(&key) {
-            Some(&result) => result,
-            None => {
-                let result = attribute_only(before, state, work, revs);
-                if !work.exhausted() {
-                    revs.attributes.insert(key, result);
-                }
-                result
-            }
-        };
-        if only_attributes {
+        // Each body pays for the transition and advances the revision replay.
+        if attribute_only(before, state, work, revs) {
             continue;
         }
         for (target_state, deleted) in [(state, false), (before, true)] {
@@ -1189,7 +1179,6 @@ fn attribute_only(
 /// the oldest state.
 struct Revisions<'h> {
     nodes: FastMap<i64, Option<i64>>,
-    attributes: FastMap<(*const AsmDeltaState, *const AsmDeltaState), bool>,
     history: &'h AsmHistory,
     ranks: FastMap<*const AsmDeltaState, usize>,
     order: Vec<usize>,
@@ -1221,7 +1210,6 @@ impl<'h> Revisions<'h> {
             applied: 0,
             versions: FastMap::default(),
             nodes,
-            attributes: FastMap::default(),
         }
     }
 

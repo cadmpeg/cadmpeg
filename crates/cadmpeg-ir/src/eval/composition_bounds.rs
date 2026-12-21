@@ -551,19 +551,8 @@ fn nurbs_partials(
         ..SurfacePartials::default()
     };
     let mut covered = false;
-    let columns = patches.partition_point(|patch| patch.u_domain.lower() == first.u_domain.lower());
-    let start = patches.partition_point(|patch| patch.u_domain.upper() < u_box[0]);
-    let row = patches.get(..columns)?;
-    let column = row.partition_point(|patch| patch.v_domain.upper() < v_box[0]);
-    for patch in patches[start..]
-        .chunks(columns)
-        .take_while(|row| row[0].u_domain.lower() <= u_box[1])
-        .flat_map(|row| {
-            row[column..]
-                .iter()
-                .take_while(|patch| patch.v_domain.lower() <= v_box[1])
-        })
-    {
+    // Even disjoint patches debit the shared work budget in grid order.
+    for patch in patches {
         if !budget.charge() {
             return None;
         }

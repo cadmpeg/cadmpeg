@@ -16,7 +16,7 @@ fn compressed_member() -> Vec<u8> {
 }
 
 #[test]
-fn display_jt_cache_charges_once_per_absolute_segment_across_documents() {
+fn display_jt_cache_charges_each_read_even_for_a_warm_segment() {
     let member = compressed_member();
     let mut data = member.clone();
     data.extend_from_slice(&member);
@@ -26,7 +26,7 @@ fn display_jt_cache_charges_once_per_absolute_segment_across_documents() {
     let payload = b"DisplayJT payload".as_slice();
     crate::test_support::with_decode_context_over(
         &data,
-        |policy| policy.limits.max_decompressed_bytes_total = 34,
+        |policy| policy.limits.max_decompressed_bytes_total = 51,
         |ctx| {
             let mut cache = super::DisplayJtInflations::default();
             let second_offset = u64::try_from(member.len()).unwrap();
@@ -39,13 +39,12 @@ fn display_jt_cache_charges_once_per_absolute_segment_across_documents() {
                 );
             }
             assert_eq!(cache.len(), 2);
-            let mut fresh = super::DisplayJtInflations::default();
             assert!(matches!(
-                super::inflate_display_jt(&mut fresh, 0, ctx, first),
+                super::inflate_display_jt(&mut cache, 0, ctx, first),
                 Err(CodecError::ResourceLimit(limit))
                     if limit.dimension == ResourceDimension::DecompressedBytes
             ));
-            assert!(fresh.is_empty());
+            assert_eq!(cache.len(), 2);
         },
     );
 }

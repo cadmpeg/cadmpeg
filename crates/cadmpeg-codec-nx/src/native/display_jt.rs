@@ -68,6 +68,7 @@ pub(super) type DisplayJtInflations = BTreeMap<(u64, usize), DisplayJtInflation>
 
 pub(super) struct DisplayJtInflation {
     bytes: Vec<u8>,
+    charges: cadmpeg_core::decode::DecodeTrace,
     sequence: OnceCell<Option<(Vec<ParsedJtElement>, usize)>>,
 }
 
@@ -86,22 +87,31 @@ fn inflate_display_jt<'a>(
     ctx: &DecodeContext<'_>,
     member: View<'_>,
 ) -> Result<Option<&'a DisplayJtInflation>, CodecError> {
-    let vacant = match cache.entry((offset, member.window().len())) {
-        std::collections::btree_map::Entry::Occupied(entry) => return Ok(Some(entry.into_mut())),
-        std::collections::btree_map::Entry::Vacant(entry) => entry,
+    let key = (offset, member.window().len());
+    let entry = match cache.entry(key) {
+        std::collections::btree_map::Entry::Occupied(hit)
+            if ctx.accept_trace(&hit.get().charges) =>
+        {
+            return Ok(Some(hit.into_mut()));
+        }
+        // Replay is transactional. Run the original operation for its exact refusal.
+        entry => entry,
     };
-    let (buffer, consumed) =
-        match inflate_zlib_member_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown) {
-            Ok(output) => output,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => return Ok(None),
-        };
+    let (result, charges) = ctx.record_trace(|| {
+        inflate_zlib_member_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown)
+    });
+    let (buffer, consumed) = match result {
+        Ok(output) => output,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok(None),
+    };
     if consumed != member.window().len() {
         return Ok(None);
     }
 
-    Ok(Some(vacant.insert(DisplayJtInflation {
+    Ok(Some(entry.or_insert(DisplayJtInflation {
         bytes: buffer,
+        charges,
         sequence: OnceCell::new(),
     })))
 }

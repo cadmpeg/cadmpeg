@@ -3167,11 +3167,20 @@ fn tied_line_faces(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget)
             previous = Some(index);
         }
     }
-    budget.work(vertices.len() + nets.len() * 2)?;
+    net_faces(&vertices, &nets, budget)
+}
+
+fn net_faces(
+    vertices: &[[f64; 2]],
+    nets: &BTreeSet<(usize, usize)>,
+    budget: &mut Budget,
+) -> Mapping<usize> {
+    let vertex_count = vertices.len();
     let mut neighbors = vec![Vec::new(); vertices.len()];
-    for &(from, to) in &nets {
-        neighbors.get_mut(from).ok_or(BUDGET_LOSS)?.push(to);
-        neighbors.get_mut(to).ok_or(BUDGET_LOSS)?.push(from);
+    for (rank, &(from, to)) in nets.iter().enumerate() {
+        budget.work(vertex_count)?;
+        neighbors.get_mut(from).ok_or(BUDGET_LOSS)?.push((to, rank));
+        neighbors.get_mut(to).ok_or(BUDGET_LOSS)?.push((from, rank));
     }
     if neighbors.iter().any(|links| links.len() < 2) {
         return Err("a tied source loop has a line end that no other line meets".into());
@@ -3182,46 +3191,76 @@ fn tied_line_faces(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget)
     let mut low = vec![0usize; vertices.len()];
     let mut stack = Vec::new();
     let mut visited = 0;
-    let mut bridge = false;
-    if !vertices.is_empty() {
+    let mut first_bridge = nets.len();
+    if vertex_count != 0 {
         visited = 1;
         order[0] = 1;
         low[0] = 1;
         stack.push((0usize, None));
     }
     while let Some(&(at, parent)) = stack.last() {
-        if let Some(next) = neighbors[at].pop() {
-            if Some(next) == parent {
+        if let Some((next, rank)) = neighbors[at].pop() {
+            if Some((next, rank)) == parent {
                 continue;
             }
             if order[next] == 0 {
                 visited += 1;
                 order[next] = visited;
                 low[next] = visited;
-                stack.push((next, Some(at)));
+                stack.push((next, Some((at, rank))));
             } else {
                 low[at] = low[at].min(order[next]);
             }
         } else {
             stack.pop();
-            if let Some(parent) = parent {
-                bridge |= low[at] > order[parent];
+            if let Some((parent, rank)) = parent {
+                if low[at] > order[parent] {
+                    first_bridge = first_bridge.min(rank);
+                }
                 low[parent] = low[parent].min(low[at]);
             }
         }
     }
-    if visited == 0 || visited != vertices.len() {
+    if visited == 0 || visited != vertex_count {
         return Err("tied source loops that form separate nets are not supported yet".into());
     }
-    if bridge {
+    // The original skip-one-link search paid through the first bridge in net order.
+    let per_link = nets.len().checked_mul(vertex_count).ok_or(BUDGET_LOSS)?;
+    for rank in 0..nets.len() {
+        budget.work(per_link)?;
+        if rank == first_bridge {
+            break;
+        }
+    }
+    if first_bridge < nets.len() {
         return Err(
             "a tied source loop has a line that bounds no face, so a face can be nested in another"
                 .into(),
         );
     }
     (nets.len() + 1)
-        .checked_sub(vertices.len())
+        .checked_sub(vertex_count)
         .ok_or_else(|| "a tied source loop net has no face".into())
+}
+
+#[test]
+fn tied_net_budget_follows_link_order_even_with_a_single_dfs() {
+    let mut budget = Budget {
+        work: WORK_LIMIT,
+        output: OUTPUT_LIMIT,
+        bytes: OUTPUT_BYTES,
+        exhausted: false,
+    };
+    let bridged = BTreeSet::from([(0, 1), (0, 2), (1, 2), (2, 3), (3, 4), (3, 5), (4, 5)]);
+    assert!(net_faces(&[[0.0; 2]; 6], &bridged, &mut budget).is_err());
+    assert_eq!(budget.work, WORK_LIMIT - 7 * 6 - 4 * 7 * 6);
+    let ring = (0..127).map(|i| (i, i + 1)).chain([(0, 127)]).collect();
+    budget.work = WORK_LIMIT;
+    assert_eq!(
+        net_faces(&[[0.0; 2]; 128], &ring, &mut budget).unwrap_err(),
+        BUDGET_LOSS
+    );
+    assert!(budget.exhausted);
 }
 
 fn exterior_region(
