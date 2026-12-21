@@ -22,6 +22,7 @@ mod driven;
 mod edge_flange;
 mod equations;
 mod imported;
+mod mirrored;
 mod names;
 mod native_values;
 mod operation;
@@ -31,6 +32,7 @@ pub(crate) mod parameters;
 pub(crate) mod profile_check;
 mod read;
 mod sheet_metal;
+mod sheet_native;
 mod sketch;
 #[cfg(test)]
 pub(crate) use sketch::solid_extrude_leaves_unprofiled_helpers;
@@ -1030,6 +1032,8 @@ pub(crate) fn project(
     if let Some(scan) = scan {
         imported::project(&mut features, histories, scan, &bodies, losses);
     }
+    mirrored::project(&mut features, histories, losses);
+    sheet_native::project(&mut features, histories, losses);
     native_values::project(
         &mut features,
         &parameters,

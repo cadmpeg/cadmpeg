@@ -428,6 +428,7 @@ fn histories(stored: &[Stored]) -> Vec<History<'static>> {
                 stream: stored.name,
                 width: RefWidth::Eight,
                 namespace: None,
+                history_boundary: 0,
                 source: BlobSource::Bytes(&[]),
             },
             name: stored.name,
@@ -1661,8 +1662,60 @@ fn a_state_carries_the_native_records_its_records_reference() {
 }
 
 #[test]
-fn a_state_whose_native_record_differs_from_the_documents_ends_the_states() {
+fn a_state_whose_native_record_differs_from_the_documents_is_content_qualified() {
     let (design, reads, unknown) = surface_state(vec![1, 2, 3]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("a context");
+    let mut fidelity = no_fidelity();
+    let document = UnknownRecord::retained(unknown.id().clone(), 0, vec![4], Vec::new());
+    fidelity
+        .attach_native_unknown_records(&mut CadIr::empty(), "f3d", vec![document], &ctx)
+        .expect("the document's record");
+    let outcome = run(
+        &design,
+        vec![bound(0, 1, None), bound(0, 2, Some(1))],
+        &[Stored {
+            name: "BREP.x",
+            states: &[1, 2],
+        }],
+        &reads,
+        &[Consumed::default()],
+        &fidelity,
+    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    assert_eq!(outcome.evaluations.len(), 1);
+    let digest = cadmpeg_ir::hash::sha256_hex(&[1, 2, 3]);
+    let expected_id =
+        UnknownId::mint(format!("{}.s{}", unknown.id(), &digest[..16])).expect("identity grammar");
+    assert_eq!(outcome.carried.len(), 1);
+    assert_eq!(outcome.carried[0].id(), &expected_id);
+    assert_eq!(outcome.carried[0].data(), Some(&[1, 2, 3][..]));
+    let (_, delta) = content(&outcome.evaluations[0]);
+    assert_eq!(delta.records.surfaces.len(), 1);
+    assert_eq!(
+        delta.records.surfaces[0].geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            record: Some(expected_id),
+        })
+    );
+}
+
+#[test]
+fn a_state_whose_unavailable_native_record_differs_from_the_documents_ends_the_states() {
+    let (design, mut reads, unknown) = surface_state(vec![1, 2, 3]);
+    if let Ok(read) = &mut reads[0] {
+        let (_, state) = &mut read.states[0];
+        if let Ok(records) = state {
+            records.unknowns[0] = UnknownRecord::unavailable(
+                unknown.id().clone(),
+                0,
+                3,
+                cadmpeg_ir::hash::sha256_hex(&[1, 2, 3]),
+                Vec::new(),
+            );
+        }
+    }
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("a context");

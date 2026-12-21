@@ -198,3 +198,251 @@ fn a_candidate_present_in_only_one_entering_state_does_not_disambiguate_another(
     let (pick, _) = bind_faces_in_states(vec![7, 99], true, true);
     assert!(pick.resolved.is_none());
 }
+
+fn synthetic_vertex_recipe(
+    record_index: u32,
+    resolution: Option<crate::records::feature::work_geometry::DesignVertexResolution>,
+) -> crate::records::feature::work_geometry::DesignVertexRecipe {
+    crate::records::feature::work_geometry::DesignVertexRecipe::try_new(
+        crate::records::feature::work_geometry::DesignVertexRecipeDraft {
+            record_index,
+            byte_offset: 100 + u64::from(record_index) * 100,
+            class_tag: crate::records::references::DesignClassTag::try_from("306".to_owned())
+                .unwrap(),
+            paired_byte_offset: 120 + u64::from(record_index) * 100,
+            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                "261".to_owned(),
+            )
+            .unwrap(),
+            recipe_record_index: record_index + 3,
+            recipe_record_byte_offset: 140 + u64::from(record_index) * 100,
+            recipe_id: format!("{STREAM}:construction-recipe#{record_index}"),
+            recipe_prefix_offset: 151 + u64::from(record_index) * 100,
+            recipe_prefix_bytes: Vec::new(),
+            recipe_references: Vec::new(),
+            recipe_program_offset: 160 + u64::from(record_index) * 100,
+            recipe_program: vec![0, -1],
+            resolution,
+            next_record_index: record_index + 5,
+            next_byte_offset: 180 + u64::from(record_index) * 100,
+        },
+    )
+    .unwrap()
+}
+
+fn bind_datum_vertex(
+    is_work_point: bool,
+    vertex_slot: Option<i64>,
+    state_vertices: &[i64],
+) -> (Picked, Vec<LossNote>) {
+    use crate::records::feature::scope::DesignScopePayloadMut;
+    use crate::records::feature::work_geometry::{
+        DesignVertexResolution, DesignWorkPlaneConstruction, DesignWorkPointConstruction,
+        DesignWorkPointInput, DesignWorkPointInputCarrier, DesignWorkPointRule,
+        DesignWorkPointRuleForm,
+    };
+
+    let base = feature(
+        "f3d:model:feature#base",
+        None,
+        FeatureOperation::unresolved(OperationFamily::Extrude),
+    );
+    let mut scope = scope_at(
+        if is_work_point {
+            DesignFeatureKind::WorkPoint
+        } else {
+            DesignFeatureKind::WorkPlane
+        },
+        SCOPE,
+    );
+    let resolution = vertex_slot.and_then(|slot| DesignVertexResolution::new(4, slot));
+    let operation = if is_work_point {
+        let input = DesignWorkPointInput::try_new(
+            101,
+            0,
+            Some(Box::new(DesignWorkPointInputCarrier::VertexRecipe {
+                recipe: synthetic_vertex_recipe(101, resolution),
+            })),
+        )
+        .unwrap();
+        if let DesignScopePayloadMut::WorkPoint(slot) = scope.payload_mut() {
+            *slot = Some(DesignWorkPointConstruction {
+                point_record_index: 100,
+                point_record_byte_offset: 0,
+                position: crate::test_support::reals([1.0, 2.0, 3.0]),
+                position_offset: 0,
+                rule: DesignWorkPointRule::try_from(DesignWorkPointRuleForm::Vertex { input })
+                    .unwrap(),
+                reference_type_offset: 0,
+            });
+        }
+        json::from_value(cadmpeg_core::json!({
+            "kind": "datum", "value": {
+                "element": {"kind": "points", "value": [{
+                    "inputs": [{"reference": {"kind": "picks", "value": {
+                        "at": {"kind": "input"}, "picks": {"kind": "named", "value": [{
+                            "target": {"kind": "native", "value": {}},
+                            "native": {"codec": "f3d", "value": {"kind": "integers", "value": [101]}}
+                        }]}
+                    }}}], "after": [], "resolved_in": {}
+                }]}, "native_options": {}, "source_settings": {}
+            }
+        }))
+        .unwrap()
+    } else {
+        let r0 = synthetic_vertex_recipe(101, resolution);
+        let r1 = synthetic_vertex_recipe(
+            106,
+            vertex_slot.and_then(|slot| DesignVertexResolution::new(4, slot + 1)),
+        );
+        let r2 = synthetic_vertex_recipe(
+            111,
+            vertex_slot.and_then(|slot| DesignVertexResolution::new(4, slot + 2)),
+        );
+        if let DesignScopePayloadMut::WorkPlane(frame) = scope.payload_mut() {
+            *frame = Some(crate::records::feature::scope::DesignWorkPlaneTransform {
+                work_plane_transform: [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]
+                .try_into()
+                .unwrap(),
+                work_plane_transform_offset: 0,
+                reference: None,
+                work_plane_construction: Some(
+                    DesignWorkPlaneConstruction::try_new(100, Box::new([r0, r1, r2])).unwrap(),
+                ),
+                input_selections: None,
+            });
+        }
+        json::from_value(cadmpeg_core::json!({
+            "kind": "datum", "value": {
+                "element": {"kind": "plane", "value": {
+                    "inputs": [{"reference": {"kind": "picks", "value": {
+                        "at": {"kind": "input"}, "picks": {"kind": "named", "value": [{
+                            "target": {"kind": "native", "value": {}},
+                            "native": {"codec": "f3d", "value": {"kind": "integers", "value": [101]}}
+                        }]}
+                    }}}], "after": [], "resolved_in": {}
+                }}, "native_options": {}, "source_settings": {}
+            }
+        }))
+        .unwrap()
+    };
+    let datum = feature("f3d:model:feature#datum", Some(&scope.id), operation);
+    let base_id = base.id.clone();
+    let topology = Topology {
+        vertices: state_vertices
+            .iter()
+            .map(|slot| cadmpeg_ir::topology::Vertex {
+                id: cadmpeg_ir::ids::VertexId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
+                point: cadmpeg_ir::ids::PointId::mint(format!("f3d:brep:point#{slot}")).unwrap(),
+                tolerance: None,
+            })
+            .collect(),
+        ..Topology::default()
+    };
+    let (mut ir, definition) = base_ir(vec![base, datum], Some((&base_id, topology)));
+    let mut records = Records::default();
+    records.design_parameter_scopes.push(scope);
+    let mut losses = Vec::new();
+    resolve(
+        &mut ir,
+        &records,
+        &definition,
+        &Inputs {
+            scope_histories: &HashMap::new(),
+            body_tails: &[],
+            bound_move_faces: &BTreeSet::new(),
+        },
+        &mut Vec::new(),
+        &mut losses,
+    )
+    .unwrap();
+    let FeatureOperation::Datum(datum) = &ir.design.features[1].definition.operation else {
+        panic!("expected datum")
+    };
+    let inputs = match &datum.element {
+        DatumElement::Plane(plane) => &plane.inputs,
+        DatumElement::Points(points) => &points[0].inputs,
+        _ => panic!("expected plane or points"),
+    };
+    let Some(InputReference::Picks(selection)) = &inputs[0].reference else {
+        panic!("expected picks")
+    };
+    let Picks::Named(members) = &selection.picks else {
+        panic!("expected named picks")
+    };
+    (members.as_slice()[0].clone(), losses)
+}
+
+#[test]
+fn work_plane_three_point_vertex_resolutions_bind_in_entering_state() {
+    let (pick, losses) = bind_datum_vertex(false, Some(43), &[43, 44, 45]);
+    assert_eq!(
+        pick.resolved,
+        Some(vec![EntityRef::Vertex(
+            cadmpeg_ir::ids::VertexId::mint("f3d:brep:entity#43").unwrap()
+        )])
+    );
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureDatumRecipeAssumed.kind()));
+
+    let (missing, missing_losses) = bind_datum_vertex(false, Some(43), &[99]);
+    assert!(missing.resolved.is_none());
+    assert!(missing_losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureDatumElementUnresolved.kind()));
+}
+
+#[test]
+fn work_point_vertex_recipe_resolution_binds_in_element_value_index() {
+    let (pick, losses) = bind_datum_vertex(true, Some(43), &[43]);
+    assert_eq!(
+        pick.resolved,
+        Some(vec![EntityRef::Vertex(
+            cadmpeg_ir::ids::VertexId::mint("f3d:brep:entity#43").unwrap()
+        )])
+    );
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureDatumRecipeAssumed.kind()));
+
+    let (unresolved, unresolved_losses) = bind_datum_vertex(true, None, &[43]);
+    assert!(unresolved.resolved.is_none());
+    assert!(unresolved_losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureDatumElementUnresolved.kind()));
+}
+
+#[test]
+fn work_plane_edge_recipe_terminal_delta_admits_four_and_five_only() {
+    use crate::design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted;
+    assert!(edge_recipe_terminal_delta_admitted(
+        &DesignFeatureKind::WorkPlane,
+        4
+    ));
+    assert!(edge_recipe_terminal_delta_admitted(
+        &DesignFeatureKind::WorkPlane,
+        5
+    ));
+    assert!(!edge_recipe_terminal_delta_admitted(
+        &DesignFeatureKind::WorkPlane,
+        3
+    ));
+    assert!(!edge_recipe_terminal_delta_admitted(
+        &DesignFeatureKind::WorkPlane,
+        6
+    ));
+    assert!(edge_recipe_terminal_delta_admitted(
+        &DesignFeatureKind::Extrude,
+        4
+    ));
+    assert!(!edge_recipe_terminal_delta_admitted(
+        &DesignFeatureKind::Extrude,
+        5
+    ));
+}
