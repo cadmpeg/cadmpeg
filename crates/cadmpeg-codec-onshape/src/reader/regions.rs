@@ -1246,6 +1246,14 @@ fn walk_boundary(
             if distance(far, previous) <= roundoff || distance(far, at) <= roundoff {
                 continue;
             }
+            let back = [previous[0] - at[0], previous[1] - at[1]];
+            let ahead = [far[0] - at[0], far[1] - at[1]];
+            if dot(back, ahead) > 0.0
+                && cross(back, ahead).abs()
+                    <= TURN_ROUNDOFF * distance(at, previous) * distance(at, far)
+            {
+                continue;
+            }
             let turn = (heading(at, previous) - heading(at, far)).rem_euclid(std::f64::consts::TAU);
             if leaving.iter().any(|(other, _, other_far)| {
                 (other - turn).abs() <= TURN_ROUNDOFF && distance(*other_far, far) <= roundoff

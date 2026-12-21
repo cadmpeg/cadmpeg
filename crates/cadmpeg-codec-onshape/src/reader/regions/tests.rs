@@ -939,8 +939,13 @@ fn a_boundary_gap_between_parallel_lines_closes_along_the_one_line_that_crosses_
 }
 
 fn walk_case(sketch: &[(&str, Value)]) -> (Mapping<bool>, Vec<Edge>) {
-    let mut edges = vec![walked("T", [4.0, 2.0], [0.0, 2.0])];
     let solved = trim_sketch(sketch);
+    let source = solved
+        .entities
+        .iter()
+        .find(|entity| entity.id.as_str() == id("entity", &format!("{NATIVE}/T")))
+        .unwrap();
+    let mut edges = vec![Edge::new(source.id.clone(), &source.wire(&solved.id)).unwrap()];
     let result = walk_boundary(
         &mut edges,
         &solved,

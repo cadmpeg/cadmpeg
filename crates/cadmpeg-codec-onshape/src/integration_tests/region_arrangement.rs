@@ -66,7 +66,13 @@ fn trimmed_listed_line_keeps_its_interval_when_an_unlisted_line_closes_the_bound
         ["outer"]
         .as_array()
         .unwrap();
-    assert_eq!(outer.len(), 5);
+    assert_eq!(outer.len(), 4);
+    let right = crate::reader::id("entity", "drawn-profile/frame1");
+    let listed_right = outer
+        .iter()
+        .find(|edge| edge["entity"].as_str() == Some(right.as_str()))
+        .unwrap();
+    assert!(listed_right.get("fragment").is_none());
     assert!(outer
         .iter()
         .any(|edge| edge.get("fragment").is_some_and(|f| !f.is_null())));

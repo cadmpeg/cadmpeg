@@ -1420,9 +1420,15 @@ to one open end and one open start and the whole-loop-edge rule above names
 no face. The walk also applies when the source loops tie or a listed edge
 stores trimming vertices. Stored trimming intervals stay unchanged.
 Non-construction source lines split at line
-crossings, endpoints on a line, and listed interval endpoints. The region
-lies on the side of the directed listed edges. At each vertex the walk takes
-the line piece that turns furthest toward that side. Repeated pieces through
+crossings, endpoints on a line, and listed interval endpoints. This subdivision
+supplies the graph for the closing walk and the interior-component check.
+An interior tree attachment does not split an emitted listed boundary use.
+A listed use that covers its whole source interval stays one whole use,
+including at such attachments. Stored trimmed uses keep their stated intervals.
+The region lies on the side of the directed listed edges. At each vertex the walk takes
+the line piece that turns furthest toward that side. Pieces that retrace the
+incoming direction are excluded, including subdivisions of the incoming line.
+Repeated pieces through
 the same two vertices count once. No two pieces may tie for that turn. The
 walk must reach the open start, and no sketch curve may cross a walked piece.
 A chosen piece of a listed line, an arc, or a dead end leaves the boundary open.
