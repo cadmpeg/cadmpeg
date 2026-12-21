@@ -1047,7 +1047,54 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
         )
     };
     assert_eq!(count(&framed(false), &sketches), 0);
-    assert_eq!(count(&framed(true), &sketches), 0);
+    let typed = framed(true);
+    assert_eq!(count(&typed, &sketches), 1);
+    let frame = typed
+        .design_dimension_annotation_frames
+        .last()
+        .unwrap()
+        .id
+        .clone();
+    sketches
+        .constraints
+        .push(crate::design::sketches::SketchConstraint {
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
+                "f3d:model:sketch-constraint#typed",
+            )
+            .unwrap(),
+            sketch: cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#1").unwrap(),
+            definition: crate::design::sketches::SketchConstraintDefinition::Radius {
+                entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
+                    "f3d:model:sketch-entity#first",
+                )
+                .unwrap(),
+                parameter: cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#1")
+                    .unwrap(),
+            },
+            driving: None,
+            native_ref: Some(frame.clone()),
+        });
+    assert_eq!(count(&typed, &sketches), 0);
+    sketches.constraints.clear();
+    sketches
+        .spatial_constraints
+        .push(crate::design::sketches::SpatialSketchConstraint {
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
+                "f3d:model:sketch-constraint#typed",
+            )
+            .unwrap(),
+            sketch: cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#1")
+                .unwrap(),
+            definition: crate::design::sketches::SpatialSketchConstraintDefinition::Fixed {
+                entity: cadmpeg_ir::design::ids::SpatialSketchEntityId::mint(
+                    "f3d:model:spatial-sketch-entity#first",
+                )
+                .unwrap(),
+            },
+            native_ref: Some(frame),
+        });
+    assert_eq!(count(&typed, &sketches), 0);
+    sketches.spatial_constraints.clear();
 
     native.design_dimension_locus_pairs = vec![DesignDimensionLocusPair::try_new(
         crate::records::dimensions::DesignDimensionLocusPairDraft {

@@ -2,10 +2,10 @@
 
 use std::num::NonZeroU32;
 
+use crate::design::test_support::typed_dimension_frame::*;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
 use crate::layout::sketch_item_dimension_frame_text as text_frame;
 use crate::records::dimensions::DesignDimensionAnnotationFrame;
-use crate::design::test_support::typed_dimension_frame::*;
 use cadmpeg_core::decode::View;
 
 #[test]
@@ -66,10 +66,30 @@ fn an_eleven_byte_reference_frame_is_no_typed_frame() {
 #[test]
 fn a_paired_header_at_the_end_of_the_companion_keeps_the_native_dimension() {
     assert!(Frame {
-        end_at_paired: true,
+        end_after_paired: Some(0),
         ..Frame::default()
     }
     .is_refused());
+}
+
+#[test]
+fn a_paired_part_past_the_end_of_the_companion_keeps_the_native_dimension() {
+    for length in [11, 138] {
+        assert!(Frame {
+            end_after_paired: Some(length),
+            ..Frame::default()
+        }
+        .is_refused());
+    }
+    assert_eq!(
+        Frame {
+            end_after_paired: Some(139),
+            ..Frame::default()
+        }
+        .decode()
+        .len(),
+        1
+    );
 }
 
 #[test]
@@ -119,6 +139,41 @@ fn a_frame_of_one_measured_member_is_read() {
 }
 
 #[test]
+fn two_operands_with_an_empty_property_block_are_no_typed_frame() {
+    for kind in [Kind::Diameter, Kind::Radial] {
+        assert!(Frame {
+            properties: Properties::Empty,
+            ..Frame::of_kind(kind)
+        }
+        .is_refused());
+    }
+}
+
+#[test]
+fn a_source_kind_instance_is_the_kind_and_a_numeric_suffix() {
+    assert!(super::is_source_kind_instance(
+        "Linear Dimension-2",
+        "Linear Dimension"
+    ));
+    assert!(super::is_source_kind_instance(
+        "Linear Dimension-12",
+        "Linear Dimension"
+    ));
+    for source_kind in [
+        "Linear Dimension",
+        "Linear Dimension-",
+        "Linear Dimension-2a",
+        "Linear Dimension 2",
+        "Angular Dimension-2",
+    ] {
+        assert!(!super::is_source_kind_instance(
+            source_kind,
+            "Linear Dimension"
+        ));
+    }
+}
+
+#[test]
 fn the_paired_flag_byte_one_is_read_and_charged() {
     let frames = Frame {
         flag: 1,
@@ -136,6 +191,27 @@ fn the_paired_flag_byte_one_is_read_and_charged() {
         [crate::loss::F3dLossCode::DimensionPairedFlagUnread.kind()]
     );
     assert!(Frame::default().losses().is_empty());
+}
+
+#[test]
+fn paired_flag_notes_name_each_frame_up_to_the_bound() {
+    let ids = (0..=super::PAIRED_FLAG_NOTES)
+        .map(|ordinal| format!("frame#{ordinal}"))
+        .collect::<Vec<_>>();
+    let flagged = ids.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut losses = Vec::new();
+    super::charge_paired_flags(&flagged[..super::PAIRED_FLAG_NOTES], &mut losses);
+    assert_eq!(losses.len(), super::PAIRED_FLAG_NOTES);
+    assert!(losses
+        .iter()
+        .zip(&flagged)
+        .all(|(loss, id)| loss.message.contains(&format!("frame {id} "))));
+    losses.clear();
+    super::charge_paired_flags(&flagged, &mut losses);
+    assert_eq!(losses.len(), super::PAIRED_FLAG_NOTES + 1);
+    assert!(losses[super::PAIRED_FLAG_NOTES]
+        .message
+        .starts_with("1 further typed-reference dimension frame(s)"));
 }
 
 #[test]
@@ -244,6 +320,25 @@ fn an_operand_that_is_no_decoded_sketch_geometry_keeps_the_native_dimension() {
 fn an_owner_reference_of_another_type_keeps_the_native_dimension() {
     assert!(Frame {
         owner_type: POINT,
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn an_owner_reference_to_a_record_of_another_type_keeps_the_native_dimension() {
+    assert!(Frame {
+        owner_type: SKETCH_TYPE,
+        owner_registration: SKETCH_TYPE,
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn an_owner_reference_to_an_owner_without_a_dimension_parameter_keeps_the_native_dimension() {
+    assert!(Frame {
+        owner: UNGOVERNED_OWNER,
         ..Frame::default()
     }
     .is_refused());

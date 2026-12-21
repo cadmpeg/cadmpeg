@@ -28,6 +28,7 @@ fn project_dimension_constraints(
         spatial_sketches,
         EPS_DIMENSION_PROJECTION_LINEAR,
     )
+    .0
 }
 
 fn project_spatial_dimension_constraints(

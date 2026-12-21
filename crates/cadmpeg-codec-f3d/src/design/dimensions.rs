@@ -35,7 +35,7 @@ use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Kind stem of an angular dimension.
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
@@ -228,51 +228,132 @@ pub(crate) fn container_only_dimension_companions<'a>(
 /// constraints. Solved linear measurements use the source kernel's absolute
 /// resolution. Two-locus dimensions have neutral semantics; aggregate and
 /// role-dependent forms remain explicit native constraints.
+/// Also returns the identities of the typed-reference frames whose relation
+/// differs from the kept relation of their parameter.
 pub(crate) fn project_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
     linear_tolerance: f64,
-) -> Vec<crate::design::sketches::SketchConstraint> {
-    let constraints =
+) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
+    let (constraints, kept) =
         project_read_dimension_constraints(inputs, presentation_frames, linear_tolerance);
-    retain_planar_dimension_constraints(inputs.placements, spatial_sketches, constraints)
+    (
+        retain_planar_dimension_constraints(inputs.placements, spatial_sketches, constraints),
+        kept,
+    )
 }
 
-/// Project the dimension constraints of `inputs`. A typed-reference frame
-/// that yields no constraint is left out, so that its dimension projects as
-/// in a document whose typed frames are not read.
+/// Project the dimension constraints of `inputs`. The plain frames project as
+/// in a document whose typed-reference frames are not read. A typed frame then
+/// adds its constraint only for a parameter that has no constraint there or
+/// only native constraints, which its constraint replaces. Also returns the
+/// typed frames whose constraint differs from every kept constraint of its
+/// parameter.
 fn project_read_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
     linear_tolerance: f64,
-) -> Vec<crate::design::sketches::SketchConstraint> {
-    let constraints =
-        project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
-    let projected = constraints
-        .iter()
-        .filter_map(|constraint| constraint.native_ref.as_deref())
-        .collect::<HashSet<_>>();
-    let read = |frame: &&DesignDimensionAnnotationFrame| {
-        frame.typed_paired_flag().is_none() || projected.contains(frame.id.as_str())
-    };
-    if inputs.annotation_frames.iter().all(|frame| read(&frame)) {
-        return constraints;
-    }
-    let annotation_frames = inputs
+) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
+    let typed = inputs
         .annotation_frames
         .iter()
-        .filter(read)
+        .filter(|frame| frame.typed_paired_flag().is_some())
+        .map(|frame| frame.id.as_str())
+        .collect::<HashSet<_>>();
+    if typed.is_empty() {
+        return (
+            project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance),
+            Vec::new(),
+        );
+    }
+    let plain_frames = inputs
+        .annotation_frames
+        .iter()
+        .filter(|frame| frame.typed_paired_flag().is_none())
         .cloned()
         .collect::<Vec<_>>();
-    project_all_dimension_constraints(
+    let constraints = project_all_dimension_constraints(
         &DimensionConstraintInputs {
-            annotation_frames: &annotation_frames,
+            annotation_frames: &plain_frames,
             ..*inputs
         },
         presentation_frames,
         linear_tolerance,
-    )
+    );
+    let read = project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
+    merge_typed_frame_constraints(constraints, read, &typed)
+}
+
+/// Add to `constraints` the constraint of each typed-reference frame of `typed`
+/// in `read` whose parameters have no constraint in `constraints` other than
+/// native ones, which it replaces. Also returns the typed frames whose
+/// constraint differs from every kept constraint of its parameter.
+fn merge_typed_frame_constraints(
+    mut constraints: Vec<crate::design::sketches::SketchConstraint>,
+    read: Vec<crate::design::sketches::SketchConstraint>,
+    typed: &HashSet<&str>,
+) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
+    use crate::design::sketches::SketchConstraintDefinition as Definition;
+
+    let mut related = HashMap::<_, Vec<_>>::new();
+    for constraint in constraints
+        .iter()
+        .filter(|constraint| !matches!(constraint.definition, Definition::Native { .. }))
+    {
+        for parameter in constraint_parameters(&constraint.definition) {
+            related
+                .entry(parameter.clone())
+                .or_default()
+                .push(constraint.definition.clone());
+        }
+    }
+    let mut added = Vec::new();
+    let mut kept = BTreeSet::new();
+    for constraint in read {
+        let Some(frame) = constraint
+            .native_ref
+            .as_deref()
+            .filter(|native_ref| typed.contains(native_ref))
+        else {
+            continue;
+        };
+        let mut parameters = constraint_parameters(&constraint.definition).peekable();
+        if parameters.peek().is_none() {
+            continue;
+        }
+        let kept_definitions = parameters
+            .filter_map(|parameter| related.get(parameter))
+            .collect::<Vec<_>>();
+        if kept_definitions.is_empty() {
+            added.push(constraint);
+        } else if !kept_definitions
+            .iter()
+            .any(|definitions| definitions.contains(&constraint.definition))
+        {
+            kept.insert(frame.to_owned());
+        }
+    }
+    let replaced = added
+        .iter()
+        .flat_map(|constraint| constraint_parameters(&constraint.definition))
+        .cloned()
+        .collect::<HashSet<_>>();
+    constraints.retain(|constraint| {
+        !matches!(constraint.definition, Definition::Native { .. })
+            || constraint_parameters(&constraint.definition)
+                .all(|parameter| !replaced.contains(parameter))
+    });
+    let ids = constraints
+        .iter()
+        .map(|constraint| constraint.id.clone())
+        .collect::<HashSet<_>>();
+    constraints.extend(
+        added
+            .into_iter()
+            .filter(|constraint| !ids.contains(&constraint.id)),
+    );
+    (constraints, kept.into_iter().collect())
 }
 
 fn retain_planar_dimension_constraints(
@@ -2797,7 +2878,7 @@ pub(crate) fn project_spatial_dimension_constraints(
             parameter,
         );
     }
-    let source_constraints = project_read_dimension_constraints(inputs, &[], linear_tolerance);
+    let (source_constraints, _) = project_read_dimension_constraints(inputs, &[], linear_tolerance);
     let mut parameter_constraint_counts = HashMap::new();
     for parameter in source_constraints
         .iter()

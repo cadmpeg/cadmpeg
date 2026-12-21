@@ -39,6 +39,8 @@ pub(crate) const TYPED_MAGIC: u32 = 134_222_000;
 pub(crate) const ASSET_SETTINGS_RECORD: u32 = 4;
 pub(crate) const FRAME: u32 = 233;
 pub(crate) const OWNER: u32 = 70;
+/// A record of the parameter owner type that no decoded parameter owner carries.
+pub(crate) const UNGOVERNED_OWNER: u32 = 71;
 pub(crate) const COMPANION: u32 = 72;
 pub(crate) const SKETCH: u32 = 201;
 /// A record of the sketch container type with no design entity header.
@@ -89,8 +91,9 @@ pub(crate) struct Frame {
     pub(crate) kind: Kind,
     /// Every reference in the eleven-byte form in place of the typed form.
     pub(crate) plain_references: bool,
-    /// The companion interval ends at the paired header.
-    pub(crate) end_at_paired: bool,
+    /// The companion interval ends this many bytes after the paired header,
+    /// in place of after the paired part.
+    pub(crate) end_after_paired: Option<u64>,
     pub(crate) primary_class: [u8; 3],
     pub(crate) head_fill: u8,
     pub(crate) marker: u8,
@@ -102,6 +105,8 @@ pub(crate) struct Frame {
     pub(crate) properties: Properties,
     pub(crate) owner: u32,
     pub(crate) owner_type: &'static str,
+    /// The type under which the metastream registers `OWNER`.
+    pub(crate) owner_registration: &'static str,
     pub(crate) stored_member_count: Option<u32>,
     pub(crate) returns: Vec<u32>,
     pub(crate) return_type: &'static str,
@@ -123,7 +128,7 @@ impl Default for Frame {
         Self {
             kind: Kind::Linear,
             plain_references: false,
-            end_at_paired: false,
+            end_after_paired: None,
             primary_class: LINEAR_CLASS,
             head_fill: 0,
             marker: 1,
@@ -135,6 +140,7 @@ impl Default for Frame {
             properties: Properties::Absent,
             owner: OWNER,
             owner_type: OWNER_TYPE,
+            owner_registration: OWNER_TYPE,
             stored_member_count: None,
             returns: vec![SECOND, FIRST],
             return_type: POINT,
@@ -233,11 +239,10 @@ impl Frame {
         bytes.push(self.flag);
         bytes.push(self.after_flag);
         self.reference(&mut bytes, self.closing_container, self.container_type);
-        let owner_offset = if self.end_at_paired {
-            paired_offset
-        } else {
-            u64::try_from(bytes.len()).unwrap()
-        };
+        let owner_offset = self.end_after_paired.map_or_else(
+            || u64::try_from(bytes.len()).unwrap(),
+            |length| paired_offset + length,
+        );
         bytes.resize(bytes.len() + 64, 0);
         (bytes, owner_offset)
     }
@@ -245,6 +250,13 @@ impl Frame {
     pub(crate) fn metastream(&self) -> Vec<u8> {
         let asset_settings = self.asset_settings.map(u64::from);
         let frame = [u64::from(FRAME)];
+        let mut owners = vec![u64::from(UNGOVERNED_OWNER)];
+        let mut sketches = vec![u64::from(SKETCH), u64::from(HEADERLESS_SKETCH)];
+        if self.owner_registration == OWNER_TYPE {
+            owners.insert(0, u64::from(OWNER));
+        } else if self.owner_registration == SKETCH_TYPE {
+            sketches.push(u64::from(OWNER));
+        }
         let registered = |kind: Kind| {
             if self.kind == kind {
                 &frame[..]
@@ -275,14 +287,8 @@ impl Frame {
                         u64::from(UNDECODED_POINT),
                     ],
                 ),
-                (OWNER_TYPE, "", 0, "Design", &[u64::from(OWNER)]),
-                (
-                    SKETCH_TYPE,
-                    "",
-                    0,
-                    "MSketch",
-                    &[u64::from(SKETCH), u64::from(HEADERLESS_SKETCH)],
-                ),
+                (OWNER_TYPE, "", 0, "Design", &owners),
+                (SKETCH_TYPE, "", 0, "MSketch", &sketches),
                 (DIAMETER_FRAME, "", 0, "MSketch", registered(Kind::Diameter)),
                 (RADIAL_FRAME, "", 0, "MSketch", registered(Kind::Radial)),
             ],

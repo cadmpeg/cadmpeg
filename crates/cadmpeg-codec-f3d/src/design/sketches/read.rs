@@ -154,7 +154,8 @@ pub(crate) fn read(
         &mut out.planar,
         &mut out.spatial,
     ));
-    constraints(ctx, sources, &mut out)?;
+    let kept = constraints(ctx, sources, &mut out)?;
+    charge_kept_relations(&kept, losses);
     let fixed = crate::design::constraints::spatial_fixed_point_constraints(
         sources.points,
         sources.relations,
@@ -205,12 +206,34 @@ pub(crate) fn read(
     Ok(out)
 }
 
-/// Read the relations and the dimensions of the sketches of `out`.
+/// The most typed-member notes one decode charges by frame; one further note
+/// counts the frames past this bound.
+const TYPED_MEMBER_NOTES: usize = 16;
+
+/// Charge one loss for each typed-reference frame of `kept`, up to
+/// [`TYPED_MEMBER_NOTES`], and one loss that counts the rest.
+fn charge_kept_relations(kept: &[String], losses: &mut Vec<LossNote>) {
+    for frame in kept.iter().take(TYPED_MEMBER_NOTES) {
+        losses.push(crate::loss::F3dLossCode::DimensionTypedMemberAssumed.note(format!(
+            "Typed-reference dimension frame {frame} stores members other than the relation of its parameter; the relation of the companion reading is kept."
+        )));
+    }
+    let rest = kept.len().saturating_sub(TYPED_MEMBER_NOTES);
+    if rest != 0 {
+        losses.push(crate::loss::F3dLossCode::DimensionTypedMemberAssumed.note(format!(
+            "{rest} further typed-reference dimension frame(s) store members other than the relation of their parameter; the relation of the companion reading is kept."
+        )));
+    }
+}
+
+/// Read the relations and the dimensions of the sketches of `out`. Returns
+/// the typed-reference frames whose relation differs from the kept relation
+/// of their parameter.
 fn constraints(
     ctx: &DecodeContext<'_>,
     sources: &Sources<'_>,
     out: &mut Sketches,
-) -> Result<(), CodecError> {
+) -> Result<Vec<String>, CodecError> {
     let mut constraints = crate::design::constraints::project_sketch_constraints(
         ctx,
         sources.placements,
@@ -241,12 +264,13 @@ fn constraints(
         curves: sources.curves,
         entities: &out.entities,
     };
-    constraints.extend(crate::design::dimensions::project_dimension_constraints(
+    let (dimensions, kept) = crate::design::dimensions::project_dimension_constraints(
         &inputs,
         sources.presentation_frames,
         &out.spatial,
         sources.linear_tolerance,
-    ));
+    );
+    constraints.extend(dimensions);
     spatial.extend(
         crate::design::dimensions::project_spatial_dimension_constraints(
             &inputs,
@@ -263,7 +287,7 @@ fn constraints(
     spatial.sort_by(|a, b| a.id.cmp(&b.id));
     out.constraints = constraints;
     out.spatial_constraints = spatial;
-    Ok(())
+    Ok(kept)
 }
 
 #[cfg(test)]

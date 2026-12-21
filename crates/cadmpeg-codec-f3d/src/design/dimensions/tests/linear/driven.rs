@@ -198,6 +198,7 @@ fn a_driven_text_style_makes_the_constraint_driven() {
             &[],
             EPS_DIMENSION_PROJECTION_LINEAR,
         )
+        .0
     };
     for (style, driving) in [(1, Some(false)), (0, None)] {
         for constraints in [

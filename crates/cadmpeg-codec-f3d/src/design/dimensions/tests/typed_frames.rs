@@ -252,3 +252,114 @@ fn a_typed_frame_without_an_exact_definition_keeps_a_container_only_companion() 
         sketch.project(&[container])
     );
 }
+
+mod merge {
+    use std::collections::{BTreeMap, HashSet};
+
+    use cadmpeg_ir::design::ids::{ParameterId, SketchConstraintId, SketchEntityId, SketchId};
+
+    use crate::design::dimensions::merge_typed_frame_constraints;
+    use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition};
+
+    const TYPED: &str = "f3d:A:design-dimension-annotation-frame#100";
+    const COMPANION: &str = "f3d:A:design-parameter-companion#22";
+
+    fn entity(name: &str) -> SketchEntityId {
+        SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap()
+    }
+
+    fn parameter(name: &str) -> ParameterId {
+        ParameterId::mint(format!("synthetic:test:parameter#{name}")).unwrap()
+    }
+
+    fn diameter(circle: &str, of: &str) -> SketchConstraintDefinition {
+        SketchConstraintDefinition::Diameter {
+            entity: entity(circle),
+            parameter: parameter(of),
+        }
+    }
+
+    fn native(of: &str) -> SketchConstraintDefinition {
+        SketchConstraintDefinition::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new("Diameter Dimension").unwrap(),
+            native_state: None,
+            native_properties: BTreeMap::new(),
+            entities: Vec::new(),
+            parameter: Some(parameter(of)),
+            operands: Vec::new(),
+        }
+    }
+
+    fn constraint(
+        id: &str,
+        native_ref: &str,
+        definition: SketchConstraintDefinition,
+    ) -> SketchConstraint {
+        SketchConstraint {
+            id: SketchConstraintId::mint(format!("synthetic:test:constraint#{id}")).unwrap(),
+            sketch: SketchId::mint("synthetic:test:sketch#1").unwrap(),
+            definition,
+            driving: None,
+            native_ref: Some(native_ref.to_owned()),
+        }
+    }
+
+    fn merge(
+        kept: Vec<SketchConstraint>,
+        read: Vec<SketchConstraint>,
+    ) -> (Vec<SketchConstraint>, Vec<String>) {
+        merge_typed_frame_constraints(kept, read, &HashSet::from([TYPED]))
+    }
+
+    #[test]
+    fn a_typed_frame_that_names_another_member_keeps_the_relation_and_is_reported() {
+        let companion = constraint("companion", COMPANION, diameter("first", "d2"));
+        let (constraints, kept) = merge(
+            vec![companion.clone()],
+            vec![constraint("typed", TYPED, diameter("second", "d2"))],
+        );
+        assert_eq!(constraints, [companion]);
+        assert_eq!(kept, [TYPED]);
+    }
+
+    #[test]
+    fn a_typed_frame_that_states_the_kept_relation_is_not_reported() {
+        let companion = constraint("companion", COMPANION, diameter("first", "d2"));
+        let (constraints, kept) = merge(
+            vec![companion.clone()],
+            vec![constraint("typed", TYPED, diameter("first", "d2"))],
+        );
+        assert_eq!(constraints, [companion]);
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn a_typed_frame_replaces_the_native_constraints_of_its_parameter() {
+        let typed = constraint("typed", TYPED, diameter("second", "d2"));
+        let other = constraint("other", COMPANION, native("d3"));
+        let (constraints, kept) = merge(
+            vec![constraint("native", COMPANION, native("d2")), other.clone()],
+            vec![typed.clone()],
+        );
+        assert_eq!(constraints, [other, typed]);
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn a_typed_frame_adds_the_relation_of_a_parameter_with_none() {
+        let typed = constraint("typed", TYPED, diameter("second", "d2"));
+        let (constraints, kept) = merge(Vec::new(), vec![typed.clone()]);
+        assert_eq!(constraints, [typed]);
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn a_constraint_of_another_source_in_the_read_projection_is_not_added() {
+        let (constraints, kept) = merge(
+            Vec::new(),
+            vec![constraint("companion", COMPANION, diameter("first", "d2"))],
+        );
+        assert!(constraints.is_empty());
+        assert!(kept.is_empty());
+    }
+}

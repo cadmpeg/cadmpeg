@@ -125,9 +125,13 @@ impl StreamContext<'_> {
     }
 }
 
+/// The most paired-flag notes one decode charges by frame; one further note
+/// counts the frames past this bound.
+const PAIRED_FLAG_NOTES: usize = 16;
+
 /// Decode the typed-reference dimension frames in the owned payloads of
-/// dimension parameter companions. One loss counts the frames whose paired
-/// flag byte is `1`, because the meaning of that byte is not read.
+/// dimension parameter companions. A frame whose paired flag byte is `1` is
+/// charged a loss, because the meaning of that byte is not read.
 pub(crate) fn decode_typed_dimension_frames(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
@@ -153,7 +157,6 @@ pub(crate) fn decode_typed_dimension_frames(
     let no_indices = HashSet::new();
     let mut streams = HashSet::new();
     let mut out = Vec::new();
-    let mut flagged = 0usize;
     for stream in companions
         .iter()
         .filter_map(|companion| native_stream(companion.id()))
@@ -217,6 +220,7 @@ pub(crate) fn decode_typed_dimension_frames(
                 let Some(mut frame) = parse_typed_dimension_frame(
                     bytes,
                     at,
+                    end,
                     &interval,
                     companion.record_index(),
                     &context,
@@ -232,26 +236,43 @@ pub(crate) fn decode_typed_dimension_frames(
                         ":design-dimension-annotation-frame#",
                         frame.byte_offset(),
                     );
-                    flagged += usize::from(frame.typed_paired_flag() == Some(1));
                     out.push(frame);
                 }
             }
         }
     }
-    if flagged != 0 {
-        losses.push(F3dLossCode::DimensionPairedFlagUnread.note(format!(
-            "{flagged} typed-reference dimension frame(s) store paired flag byte 1, whose meaning is not read."
-        )));
-    }
     out.sort_by(|a, b| a.id.cmp(&b.id));
+    let flagged = out
+        .iter()
+        .filter(|frame| frame.typed_paired_flag() == Some(1))
+        .map(|frame| frame.id.as_str())
+        .collect::<Vec<_>>();
+    charge_paired_flags(&flagged, losses);
     Ok(out)
 }
 
+/// Charge one loss for each frame of `flagged`, up to [`PAIRED_FLAG_NOTES`],
+/// and one loss that counts the rest.
+fn charge_paired_flags(flagged: &[&str], losses: &mut Vec<LossNote>) {
+    for id in flagged.iter().take(PAIRED_FLAG_NOTES) {
+        losses.push(F3dLossCode::DimensionPairedFlagUnread.note(format!(
+            "Typed-reference dimension frame {id} stores paired flag byte 1, whose meaning is not read."
+        )));
+    }
+    let rest = flagged.len().saturating_sub(PAIRED_FLAG_NOTES);
+    if rest != 0 {
+        losses.push(F3dLossCode::DimensionPairedFlagUnread.note(format!(
+            "{rest} further typed-reference dimension frame(s) store paired flag byte 1, whose meaning is not read."
+        )));
+    }
+}
+
 /// Parse the typed-reference dimension frame at `start`, inside a companion
-/// interval whose indexed headers are `interval`.
+/// interval that ends at `end` and whose indexed headers are `interval`.
 fn parse_typed_dimension_frame(
     bytes: &[u8],
     start: usize,
+    end: usize,
     interval: &IntervalHeaders,
     companion_record_index: u32,
     context: &StreamContext<'_>,
@@ -340,6 +361,13 @@ fn parse_typed_dimension_frame(
         });
     }
 
+    if paired_byte_offset
+        .checked_add(paired::CONTAINER_CLOSING)?
+        .checked_add(TYPED_LOCAL_REFERENCE_LEN)?
+        > end
+    {
+        return None;
+    }
     let container = paired_byte_offset.checked_add(paired::CONTAINER)?;
     let owner_reference = context.typed_reference(bytes, container)?;
     let flag = *bytes.get(paired_byte_offset.checked_add(paired::FLAG)?)?;

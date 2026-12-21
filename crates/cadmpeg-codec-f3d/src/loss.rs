@@ -118,6 +118,9 @@ pub(crate) enum F3dLossCode {
     /// A typed-reference dimension frame stores paired flag byte `1`, whose
     /// meaning is not read.
     DimensionPairedFlagUnread,
+    /// A typed-reference dimension frame stores members other than the
+    /// relation of its parameter, and that relation is kept.
+    DimensionTypedMemberAssumed,
     /// A whole-body reference tail has no admitted standard reference-run frame.
     BodyReferenceTailUntyped,
     BodyRecipeSerializationFormAssumed,
@@ -1520,6 +1523,7 @@ impl F3dLossCode {
             Self::OperationPoseNative => "assembly.operation-table-pose-native",
             Self::DimensionCompanionUntyped => "dimension.companion-untyped",
             Self::DimensionPairedFlagUnread => "dimension.paired-flag-unread",
+            Self::DimensionTypedMemberAssumed => "dimension.typed-member-assumed",
             Self::BodyReferenceTailUntyped => "body-reference.tail-untyped",
             Self::BodyRecipeSerializationFormAssumed => "body-recipe.serialization-form-assumed",
             Self::PlacementConstructionUntyped => "placement.construction-untyped",
@@ -2569,6 +2573,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::DimensionTypedMemberAssumed
             | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -3200,6 +3205,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::DimensionTypedMemberAssumed
             | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -3950,6 +3956,7 @@ mod tests {
                 "assembly.operation-table-pose-native",
                 "dimension.companion-untyped",
                 "dimension.paired-flag-unread",
+                "dimension.typed-member-assumed",
                 "body-reference.tail-untyped",
                 "body-recipe.serialization-form-assumed",
                 "placement.construction-untyped",
