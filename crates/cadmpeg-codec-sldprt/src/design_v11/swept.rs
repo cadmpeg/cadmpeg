@@ -85,12 +85,18 @@ impl Context<'_> {
 /// no reference geometry, cosmetic thread, sketch picture or timeline
 /// marker. A modeled thread changes the body.
 pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
-    operation_changes_body(&feature.definition.operation)
+    let class = read
+        .record(feature)
+        .and_then(|record| record.input_class.as_deref());
+    (class == Some(MODELED_THREAD_CLASS) || operation_changes_body(&feature.definition.operation))
         && !suppressed(feature)
-        && read
-            .record(feature)
-            .is_none_or(|record| record.input_class.as_deref() != Some("moSketchBitmap_c"))
+        && class != Some("moSketchBitmap_c")
 }
+
+/// The class of a thread that the body holds as helical geometry. Its
+/// operation is still unresolved when the readers ask which features before a
+/// feature change the body.
+const MODELED_THREAD_CLASS: &str = "moSweepThread_c";
 
 /// Whether an operation of the kind of `operation` can change a body.
 fn operation_changes_body(operation: &FeatureOperation) -> bool {

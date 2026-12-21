@@ -60,3 +60,34 @@ fn a_sketch_picture_keeps_its_native_kind_with_the_reference_image_marker() {
         },
     );
 }
+
+/// The boolean of a loft that follows a feature of `class` in a part with
+/// no other feature.
+fn loft_after(class: &str) -> Option<cadmpeg_ir::design::options::Boolean> {
+    let ir = super::super::part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Before" id="9"/><Feature Name="Loft" id="10"/></Keywords>"#,
+        &[(class, "Before", 9), ("moBlend_c", "Loft", 10)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let (timeline, _, _) = super::super::typed_timeline(&ir, &native);
+    let Operation::Loft(loft) = &super::super::timeline_feature(&timeline, "Loft")
+        .definition
+        .operation
+    else {
+        panic!("expected loft")
+    };
+    loft.output.boolean.clone()
+}
+
+#[test]
+fn a_modeled_thread_changes_the_body_that_the_next_feature_reads() {
+    use cadmpeg_ir::design::options::Boolean;
+
+    assert_eq!(loft_after("moCosmeticThread_c"), Some(Boolean::NewBody));
+    assert_ne!(loft_after("moSweepThread_c"), Some(Boolean::NewBody));
+}
