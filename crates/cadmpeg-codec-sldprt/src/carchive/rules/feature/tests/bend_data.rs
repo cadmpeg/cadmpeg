@@ -103,3 +103,32 @@ fn a_line_tail_is_absent_without_its_layout() {
     assert_eq!(tail, Ok(None));
     assert_eq!(at, 0);
 }
+
+#[test]
+fn a_mirrored_part_bounds_only_its_bends_tails() {
+    let bytes = [0; 8];
+    with_reader(&bytes, |r| {
+        assert!(crate::carchive::rules::feature::bend_data::bounds_tail(
+            r,
+            "moSolidToSheetMetal_c"
+        ));
+        assert!(!crate::carchive::rules::feature::bend_data::bounds_tail(
+            r,
+            "moMirrorStock_c"
+        ));
+    });
+}
+
+#[test]
+fn a_bend_without_a_feature_component_has_no_lead_unless_a_display_follows() {
+    let mut bytes = Vec::new();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.resize(40, 0);
+    with_reader(&bytes, |r| {
+        let lead = crate::carchive::rules::feature::bend_data::null_feature_lead(
+            r,
+            &crate::carchive::reader::Ptr::Null,
+        );
+        assert_eq!(lead, Ok(None));
+    });
+}

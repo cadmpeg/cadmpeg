@@ -826,7 +826,16 @@ pub(crate) fn plndata(r: &mut Reader<'_>) -> Res<V> {
             .ok()
             .flatten()
     };
-    let Some(next) = named.or_else(unnamed) else {
+    let derived_close = || {
+        // In a reference to a source part's feature, the closing words end the plane's data.
+        r.open
+            .iter()
+            .any(|(class, _)| &**class == "moDerivedFeatRef_w")
+            .then(|| r.find(&PLANE_DATA_CLOSE, r.p, r.p + PLANE_DATA_VALUES_REACH))
+            .flatten()
+            .map(|words| words + PLANE_DATA_CLOSE.len())
+    };
+    let Some(next) = named.or_else(unnamed).or_else(derived_close) else {
         return Err(bad(format!("plane data values at +{}", r.p)));
     };
     let values = r.slice(r.p, next - r.p).to_vec();

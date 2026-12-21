@@ -9,6 +9,7 @@ pub(crate) mod bend_data;
 mod blend;
 mod bounding_box;
 pub(crate) mod dome;
+pub(crate) mod pmark_close;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 mod cut_list_material;
@@ -1632,6 +1633,7 @@ fn block_owner(class: &str) -> Option<String> {
         || matches!(
             class,
             "moDetailCabinet_c"
+                | "moMirrorStock_c"
                 | "moHoleWzd_c"
                 | "moMirrorPattern_c"
                 | "moMirrorSolid_c"
@@ -5411,6 +5413,8 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
         let tail_word = if r.eq(r.p, &[1, 0, 0, 0]) && r.zeros(r.p + 4, 10) && objat(r, r.p + 14) {
             // u32 `1` and ten zero bytes in place of the fourteen.
             r.u32()?
+        } else if let Some(close) = pmark_close::counted(r)? {
+            return Ok(close);
         } else if ver_or(r, u32::MAX) < PMARK_LONG_CLOSE_VERSION {
             let short_end = r.p + PMARK_SHORT_CLOSE_ZEROS;
             if !(short_end == r.len() || objat(r, short_end))
@@ -8188,8 +8192,13 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
     let mut dims = Vec::new();
     displays(reader, &mut dims)?;
     let cf = reader.ptr(Some(&["moCompFeature_c"]))?;
-    reader.skip(33);
-    reader.ptr(Some(&["moCompEdge_c"]))?;
+    if let Some(lead) = bend_data::null_feature_lead(reader, &cf)? {
+        // No feature component: the bend's display objects follow the lead.
+        reader.skip(lead);
+    } else {
+        reader.skip(33);
+        reader.ptr(Some(&["moCompEdge_c"]))?;
+    }
     displays(reader, &mut dims)?;
     if reader.p + 8 <= reader.len()
         && reader.eq(reader.p, &[0x00, 0x00, 0x80, 0x00, 0x08, 0x00, 0x00, 0x00])
@@ -8240,7 +8249,11 @@ pub(crate) fn framed_tail_from(
     frame_reach: usize,
 ) -> Res<()> {
     let mut objects = false;
-    let owner = reader.st.block_owner.take();
+    let owner = reader
+        .st
+        .block_owner
+        .take()
+        .filter(|owner| bend_data::bounds_tail(reader, owner));
     let end = loop {
         if let Some(z) = (0..=FRAMED_BLOB_LEAD).find(|&z| {
             reader.zeros(reader.p, z)
