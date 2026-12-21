@@ -57,9 +57,6 @@ pub(crate) fn transfer(
             .map(|object| (object.id.as_str(), object)),
     );
     for sketch in feature_transfer.sketches_mut() {
-        if !sketch.compact {
-            continue;
-        }
         let Some(object) = roster_record(sketch, &records, &design_objects) else {
             continue;
         };
@@ -70,7 +67,9 @@ pub(crate) fn transfer(
     }
 }
 
-fn unique_records<'a, T>(items: impl Iterator<Item = (&'a str, &'a T)>) -> HashMap<&'a str, &'a T> {
+pub(super) fn unique_records<'a, K: Copy + Eq + std::hash::Hash, T>(
+    items: impl Iterator<Item = (K, &'a T)>,
+) -> HashMap<K, &'a T> {
     let mut records = HashMap::new();
     let mut ambiguous = HashSet::new();
     for (id, item) in items {
@@ -79,16 +78,19 @@ fn unique_records<'a, T>(items: impl Iterator<Item = (&'a str, &'a T)>) -> HashM
         }
     }
     for id in ambiguous {
-        records.remove(id);
+        records.remove(&id);
     }
     records
 }
 
-fn roster_record<'a>(
+pub(super) fn roster_record<'a>(
     sketch: &SketchRecord,
     records: &HashMap<&str, &'a CatiaObjectRecord>,
     design_objects: &HashMap<&str, &CatiaDesignObject>,
 ) -> Option<&'a CatiaObjectRecord> {
+    if !sketch.compact {
+        return None;
+    }
     if let Some(record) = records.get(sketch.native_ref.as_str()).copied() {
         return Some(record);
     }

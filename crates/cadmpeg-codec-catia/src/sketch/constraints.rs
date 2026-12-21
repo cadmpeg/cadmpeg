@@ -12,12 +12,13 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
+use super::geometry::{roster_record, unique_records};
 use super::record::{ConstraintOperand, ConstraintRecord, SketchRecord, TypedConstraint};
 use crate::design_feature::DesignFeatureTransfer;
 use crate::ids::neutral_history_id;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::paired_records::PairedRecords;
-use crate::native::{CatiaDesignObject, CatiaNative, CatiaObjectRecord};
+use crate::native::{CatiaNative, CatiaObjectRecord};
 use crate::object_graph::{HeadToken, PayloadField};
 
 const BLOB_LEN: usize = 46;
@@ -343,34 +344,6 @@ fn class_name(entity: &CatiaEntityRecord) -> Option<&str> {
         .compact_class
         .as_ref()
         .map(|class| class.name.as_str())
-}
-
-fn unique_records<'a, K: Copy + Eq + std::hash::Hash, T>(
-    items: impl Iterator<Item = (K, &'a T)>,
-) -> HashMap<K, &'a T> {
-    let mut records = HashMap::new();
-    let mut ambiguous = HashSet::new();
-    for (id, item) in items {
-        if records.insert(id, item).is_some() {
-            ambiguous.insert(id);
-        }
-    }
-    for id in ambiguous {
-        records.remove(&id);
-    }
-    records
-}
-
-fn roster_record<'a>(
-    sketch: &SketchRecord,
-    records: &HashMap<&str, &'a CatiaObjectRecord>,
-    design_objects: &HashMap<&str, &CatiaDesignObject>,
-) -> Option<&'a CatiaObjectRecord> {
-    if let Some(record) = records.get(sketch.native_ref.as_str()).copied() {
-        return Some(record);
-    }
-    let object = design_objects.get(sketch.native_ref.as_str()).copied()?;
-    records.get(object.owner_record.as_deref()?).copied()
 }
 
 #[cfg(test)]
