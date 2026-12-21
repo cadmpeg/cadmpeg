@@ -4576,7 +4576,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** How do the group and plane lists select neutral tools?
 
-**Known.** A role-4 group at the start of the scope reference table contains ordered body-recipe members. The prefix stores separate group and plane lists.
+**Known.** A role-4 group at the start of the scope reference table contains ordered body-recipe members. The prefix stores separate group and plane lists. A body-recipe member of a role-`0x0000000500000000` group whose frame carries auxiliary path references can store an empty persistent-reference table; that member names no tool face.
 
 **Need.** A same-state identity join for the plane selectors and an assignment for each body-group reference outside the role-4 group.
 

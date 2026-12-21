@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) fn body_recipe_reference_table_is_admitted(
     scope: Option<&DesignParameterScope>,
+    group: Option<&records::topology::construction::DesignConstructionOperandGroup>,
     operand: &records::topology::body_recipe::DesignBodyRecipeOperand,
 ) -> bool {
     if operand.has_legacy_cut_frame() {
@@ -40,6 +41,26 @@ pub(super) fn body_recipe_reference_table_is_admitted(
                         .any(|tool| tool.record_index == operand.record_index())
                 })
         })
+        || boundary_fill_path_member_is_admitted(scope, group, operand)
+}
+
+/// A `BoundaryFill` body-recipe member can store an empty table when its
+/// role-`0x5` group carries auxiliary paths.
+fn boundary_fill_path_member_is_admitted(
+    scope: Option<&DesignParameterScope>,
+    group: Option<&records::topology::construction::DesignConstructionOperandGroup>,
+    operand: &records::topology::body_recipe::DesignBodyRecipeOperand,
+) -> bool {
+    scope.is_some_and(|scope| {
+        scope.kind() == crate::records::feature::scope::DesignFeatureKind::BoundaryFill
+    }) && group.is_some_and(|group| {
+        operand
+            .owner
+            .group()
+            .is_some_and(|(group_record_index, _)| group_record_index == group.record_index)
+            && group.role() == records::topology::extrude_selection::DesignOperandRole::ROLE_0X5
+            && !group.frame.auxiliary_paths().is_empty()
+    })
 }
 
 /// An operand-list `Combine` stores its operation after the presence byte, or
