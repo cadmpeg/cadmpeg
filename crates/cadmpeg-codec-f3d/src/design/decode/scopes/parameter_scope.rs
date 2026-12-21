@@ -95,7 +95,8 @@ use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope_layout::{
     fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid,
-    typed_scope_previous_history_offset, OrdinaryRigidGroupTail, RigidGroupLayout,
+    typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
+    RigidGroupLayout,
 };
 use crate::records::feature::{assembly, coil, direct_face, scope, scope::DesignParameterScope};
 use cadmpeg_core::container::ContainerRole;
@@ -202,6 +203,39 @@ pub(crate) fn decode_parameter_scopes_with_mode(
         losses,
         work_plane_inferred_axes,
     })
+}
+
+/// Whether `scope` is an unlabeled registered `Assemble` scope in the short
+/// closing form that omits its reference slot or stores a reference in it,
+/// and the version-three grammar, which checks the slot reference's marker,
+/// type and target, does not read it.
+fn assemble_slot_unchecked(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
+) -> bool {
+    use crate::records::feature::scope_layout::{
+        assemble_short_closing_previous_history_offset, assemble_short_closing_slot,
+    };
+    let slot_form = (|| {
+        let tail = usize::try_from(
+            scope
+                .paired_byte_offset()
+                .checked_sub(scope.feature_ordinal_offset())?,
+        )
+        .ok()?;
+        let relative = assemble_short_closing_previous_history_offset(tail)?;
+        (assemble_short_closing_slot(tail)? != OptionalTailReference::Null
+            && scope.previous_history_state_id_offset()
+                == scope
+                    .feature_ordinal_offset()
+                    .checked_add(u64_from_index(relative)))
+        .then_some(())
+    })()
+    .is_some();
+    slot_form
+        && super::assembly_v3::registered(scope, stream_types)
+        && super::assembly_v3::parse(bytes, scope, stream_types).is_none()
 }
 
 fn should_keep_scope(
@@ -568,6 +602,9 @@ fn decode_header_chunk(
             }
             continue;
         };
+        if assemble_slot_unchecked(bytes, &scope, stream_types) {
+            continue;
+        }
         if !should_keep_scope(mode, &scope.kind(), header.record_index, owner_targets) {
             continue;
         }
@@ -3401,7 +3438,66 @@ fn plain_scope_tail(
     let state = bytes.get(cursor..state_end)?;
     cursor = state_end;
     named_scope_reference(bytes, &mut cursor)?.into_local()?;
-    let middle = named_scope_reference(bytes, &mut cursor)?.into_local();
+    let head = PlainScopeTailHead {
+        associated,
+        state_at,
+        state,
+        slot_at: cursor,
+    };
+    // A registered `Assemble` scope can omit the slot or store a reference in
+    // it; exactly one slot reading must close at the paired header.
+    let mut readings = OptionalTailReference::ALL
+        .into_iter()
+        .filter(|slot| assemble.is_some() || *slot != OptionalTailReference::Absent)
+        .filter_map(|slot| {
+            plain_scope_tail_after_slot(bytes, kind_end, paired_at, assemble, &head, slot)
+        });
+    let reading = readings.next()?;
+    readings.next().is_none().then_some(reading)
+}
+
+/// The fields of a plain scope tail before the reference slot.
+struct PlainScopeTailHead<'a> {
+    associated: Vec<crate::records::identity::Located<u32>>,
+    state_at: usize,
+    state: &'a [u8],
+    slot_at: usize,
+}
+
+/// The rest of a plain scope tail after the first tail reference, read with
+/// the reference slot form `slot`.
+fn plain_scope_tail_after_slot(
+    bytes: &[u8],
+    kind_end: usize,
+    paired_at: usize,
+    assemble: Option<u32>,
+    head: &PlainScopeTailHead<'_>,
+    slot: OptionalTailReference,
+) -> Option<PlainScopeTail> {
+    let PlainScopeTailHead {
+        associated,
+        state_at,
+        state,
+        slot_at,
+    } = head;
+    let (associated, state_at, slot_at) = (associated.as_slice(), *state_at, *slot_at);
+    if !slot.stored(bytes, slot_at) {
+        return None;
+    }
+    let mut cursor = slot_at;
+    let middle = match slot {
+        OptionalTailReference::Absent => None,
+        OptionalTailReference::Null => {
+            named_scope_reference(bytes, &mut cursor)?;
+            None
+        }
+        OptionalTailReference::Present => {
+            Some(named_scope_reference(bytes, &mut cursor)?.into_local()?)
+        }
+    };
+    if cursor.checked_sub(slot_at)? != slot.width() {
+        return None;
+    }
     let previous_history_state_id = cursor.checked_sub(kind_end)?;
     let epoch_at =
         cursor.checked_add(named_tail::EVALUATION_EPOCH - named_tail::PREVIOUS_HISTORY_STATE_ID)?;
@@ -3424,35 +3520,41 @@ fn plain_scope_tail(
     };
     // The 78-byte form stores `01` before the no-result and rolled-back
     // flags; the 77-byte form omits it and has no extra references, except in
-    // the short closing form of an `Assemble` scope.
-    let long_form = (bytes.get(cursor) == Some(&1) && flag(cursor + 1) && flag(cursor + 2))
-        .then(|| close(cursor + flags))
-        .flatten();
+    // the short closing form of an `Assemble` scope. Only that form omits the
+    // slot or stores a reference in it.
+    let long_form = (slot != OptionalTailReference::Absent
+        && bytes.get(cursor) == Some(&1)
+        && flag(cursor + 1)
+        && flag(cursor + 2))
+    .then(|| close(cursor + flags))
+    .flatten();
     let (closing, no_result_at) = match long_form {
         Some(closing) => (closing, cursor.checked_add(1)?),
         None => {
-            if middle.is_some() || !flag(cursor) || !flag(cursor + 1) {
+            if !flag(cursor) || !flag(cursor + 1) {
                 return None;
             }
             let closing = close(cursor + flags - 1)?;
             let assemble_closing = assemble.is_some_and(|scope| {
-                matches!(associated.as_slice(), [first, _] if first.value == scope)
+                matches!(associated, [first, _] if first.value == scope)
                     && closing
                         .as_ref()
                         .is_some_and(|closing| closing.value == scope)
             });
-            if !((associated.is_empty() && closing.is_none()) || assemble_closing) {
+            if !((associated.is_empty() && closing.is_none() && slot == OptionalTailReference::Null)
+                || assemble_closing)
+            {
                 return None;
             }
             (closing, cursor)
         }
     };
-    if *bytes.get(no_result_at)? == 0 && state != [0; 3] {
+    if *bytes.get(no_result_at)? == 0 && *state != [0; 3] {
         return None;
     }
     Some(PlainScopeTail {
         references: scope::DesignNamedScopeReferences {
-            associated,
+            associated: associated.to_vec(),
             middle,
             closing,
         },
