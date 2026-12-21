@@ -340,6 +340,34 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// A structural member (`moWeldMemberFeat_c`): a library profile swept along path segments.
+pub(super) fn member(mut reader: Reader<'_>) -> FeatureOperation {
+    let section = SweepSection::Profile(reader.unread_picks("the profile of a structural member"));
+    let path = reader.unread_picks("the path segments of a structural member");
+    reader
+        .unread("the profile placement, the trims and the merged segments of a structural member");
+    FeatureOperation::Sweep(Box::new(Sweep {
+        section,
+        path,
+        controls: SweepControls {
+            orientation: None,
+            twist: None,
+            scaling: None,
+        },
+        guides: Vec::new(),
+        extent: None,
+        placement: None,
+        limits: SpineLimits {
+            start: None,
+            end: None,
+        },
+        transition: None,
+        output: reader.swept(false),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
 /// What the loft readers state besides the lofts.
 #[derive(Default)]
 pub(super) struct LoftLosses {

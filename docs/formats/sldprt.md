@@ -3570,6 +3570,8 @@ A weldment feature (`moWeldmentFeature_c`) keeps its native kind with the `weldm
 
 The decoder states a mirrored part (`moMirrorStock_c`) as a stored copy that keeps its link to the source part, with no body binding. The link's source part, configuration, mirror plane and placement are unread (`feature.mirrored-part-link-unread`).
 
+The decoder states a structural member (`moWeldMemberFeat_c`) as a sweep whose profile (a weldment library profile), path segments, profile placement, trims and merged segments are unread.
+
 A later record names the same mark as an earlier record or a mark nearer the current mark.
 
 ## 4. Topology nodes
