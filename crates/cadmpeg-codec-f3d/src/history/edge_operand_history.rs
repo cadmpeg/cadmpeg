@@ -43,24 +43,42 @@ pub(crate) fn bind_edge_operand_history_candidates(
     .map(|(face_boundaries, _)| face_boundaries)
 }
 
-/// [`bind_edge_operand_history_candidates`], with a
-/// `history.edge-selection-inferred` note for each operand whose edge is
-/// read from the faces its recipe names alone.
-pub(crate) fn bind_edge_operand_history_candidates_with_notes(
-    operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-    recipes: &[crate::records::recipes::ConstructionRecipe],
-    mut histories: BindingHistories<'_>,
+pub(super) struct EdgeOperandJob<'a> {
+    position: usize,
+    scope: &'a crate::records::feature::scope::DesignParameterScope,
+    state_index: usize,
+    operand: &'a mut crate::records::topology::edge_identity::DesignEdgeOperand,
+}
+
+#[derive(Default)]
+pub(super) struct EdgeOperandBatch {
+    first_error: Option<(usize, cadmpeg_core::CodecError)>,
+    face_boundaries: FaceBoundaryArena,
+    inferred: Vec<(usize, EdgeReading, String, i64, i64)>,
+}
+
+pub(super) struct EdgeOperandPlan<'a> {
+    recipe_record_indices: crate::history_records::fast_map::FastMap<&'a str, i32>,
+    pub(super) independent: bool,
+    first_error: Option<(usize, cadmpeg_core::CodecError)>,
+    inferred: Vec<(usize, EdgeReading, String, i64, i64)>,
+}
+
+pub(super) type PreparedEdgeOperandHistory<'s, 'o> =
+    (EdgeOperandPlan<'s>, Vec<(usize, usize, EdgeOperandJob<'o>)>);
+
+pub(super) fn prepare_edge_operand_history<'s, 'o>(
+    operands: &'o mut [crate::records::topology::edge_identity::DesignEdgeOperand],
+    scopes: &'s [crate::records::feature::scope::DesignParameterScope],
+    recipes: &'s [crate::records::recipes::ConstructionRecipe],
+    histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
-) -> Result<
-    (
-        Vec<crate::records::topology::historical_context::AsmFaceBoundary>,
-        Vec<cadmpeg_ir::report::loss::LossNote>,
-    ),
-    cadmpeg_core::CodecError,
-> {
-    if projection_was_finalized(histories.get()) {
-        return Ok((Vec::new(), Vec::new()));
+) -> Result<Option<PreparedEdgeOperandHistory<'s, 'o>>, cadmpeg_core::CodecError>
+where
+    's: 'o,
+{
+    if projection_was_finalized(histories) {
+        return Ok(None);
     }
     let mut recipe_record_indices = crate::history_records::fast_map::FastMap::default();
     for recipe in recipes {
@@ -68,11 +86,10 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
             recipe_record_indices.insert(recipe.id.as_str(), index.value);
         }
     }
-    let lookup = StateLookup::new(histories.get());
+    let lookup = StateLookup::new(histories);
     let scope_index = super::binding_histories::scope_index(scopes);
     let mut state_keys = crate::history_records::fast_map::FastSet::default();
     let independent = histories
-        .get()
         .iter()
         .flat_map(AsmHistory::states)
         .all(|state| state_keys.insert((state.id.as_str(), state.byte_offset)));
@@ -117,7 +134,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
             if is_loft {
                 if let (Some(previous), Some(bound)) = (scope.previous_history_state_id(), bound) {
                     if let Some((reading, edge)) =
-                        bind_loft_previous_edge_operand(operand, histories.get(), bound, previous)?
+                        bind_loft_previous_edge_operand(operand, histories, bound, previous)?
                     {
                         if reading != EdgeReading::Plain {
                             inferred.push((position, reading, operand.id.clone(), previous, edge));
@@ -146,7 +163,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
         else {
             if is_loft {
                 if let Some((reading, edge)) =
-                    bind_loft_previous_edge_operand(operand, histories.get(), bound, previous)?
+                    bind_loft_previous_edge_operand(operand, histories, bound, previous)?
                 {
                     if reading != EdgeReading::Plain {
                         inferred.push((position, reading, operand.id.clone(), previous, edge));
@@ -158,12 +175,17 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
         jobs.push((
             history_index,
             previous_index,
-            (position, scope, state_index, operand),
+            EdgeOperandJob {
+                position,
+                scope,
+                state_index,
+                operand,
+            },
         ));
     }
     let mut first_error = None;
     if !active.is_empty() {
-        let terminal_held = terminal_topologies(histories.get());
+        let terminal_held = terminal_topologies(histories);
         let terminal_topologies: Vec<(i64, &AsmHistoricalTopology)> = terminal_held
             .iter()
             .map(|(state_id, topology)| (*state_id, &**topology))
@@ -211,129 +233,197 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
             }
         }
     }
-    let mut face_boundaries = FaceBoundaryArena::default();
-    let results =
-        visit_histories_with_topology(
-            histories.reborrow(),
-            jobs,
+    Ok(Some((
+        EdgeOperandPlan {
+            recipe_record_indices,
             independent,
-            |histories,
-             history_index,
-             previous_index,
-             topology,
-             group,
-             (first_error, face_boundaries, inferred): &mut (
-                Option<_>,
-                FaceBoundaryArena,
-                Vec<_>,
-            )| {
-                let Some(history) = histories.get(history_index) else {
-                    return;
+            first_error,
+            inferred,
+        },
+        jobs,
+    )))
+}
+
+impl EdgeOperandPlan<'_> {
+    pub(super) fn visit(
+        &self,
+        histories: &[AsmHistory],
+        (history_index, previous_index): (usize, usize),
+        topology: &AsmHistoricalTopology,
+        group: Vec<EdgeOperandJob<'_>>,
+        stepped_by_state: &mut crate::history_records::fast_map::FastMap<
+            usize,
+            Option<Box<AsmHistoricalTopology>>,
+        >,
+        batch: &mut EdgeOperandBatch,
+    ) {
+        let Some(history) = histories.get(history_index) else {
+            return;
+        };
+        let Some(previous) = history.states().get(previous_index) else {
+            return;
+        };
+        let held = crate::history_records::HeldTopologies::new(histories);
+        for job in &group {
+            let Some(state) = history.states().get(job.state_index) else {
+                continue;
+            };
+            if state
+                .transition
+                .as_ref()
+                .is_some_and(|t| t.previous_state_id == Some(previous.state_id))
+            {
+                stepped_by_state.entry(job.state_index).or_insert_with(|| {
+                    let transition = state.transition.as_ref()?;
+                    let mut next = topology.clone();
+                    transition
+                        .apply_topology_without_envelopes(&mut next)
+                        .ok()?;
+                    (history.topology_scope != crate::history_records::AsmTopologyScope::Retained
+                        || next.has_retained_rows())
+                    .then(|| Box::new(next))
+                });
+            }
+        }
+        let mut caches = EdgeOperandCaches::default();
+        for EdgeOperandJob {
+            position,
+            scope,
+            state_index,
+            operand,
+        } in group
+        {
+            let Some(state) = history.states().get(state_index) else {
+                continue;
+            };
+            let result_topology = if let Some(entry) = stepped_by_state.get(&state_index) {
+                match entry {
+                    Some(boxed) => boxed.as_ref(),
+                    None => continue,
+                }
+            } else {
+                let Some(found) = held.topology(history, state) else {
+                    continue;
                 };
-                let Some(previous) = history.states().get(previous_index) else {
-                    return;
-                };
-                let held = crate::history_records::HeldTopologies::new(histories);
-                let mut stepped_by_state: crate::history_records::fast_map::FastMap<
-                    usize,
-                    Option<Box<AsmHistoricalTopology>>,
-                > = crate::history_records::fast_map::FastMap::default();
-                for &(_, _, state_index, _) in &group {
-                    let Some(state) = history.states().get(state_index) else {
-                        continue;
-                    };
-                    if state
-                        .transition
-                        .as_ref()
-                        .is_some_and(|t| t.previous_state_id == Some(previous.state_id))
-                    {
-                        stepped_by_state.entry(state_index).or_insert_with(|| {
-                            let transition = state.transition.as_ref()?;
-                            let mut next = topology.clone();
-                            transition
-                                .apply_topology_without_envelopes(&mut next)
-                                .ok()?;
-                            (history.topology_scope
-                                != crate::history_records::AsmTopologyScope::Retained
-                                || next.has_retained_rows())
-                            .then(|| Box::new(next))
-                        });
+                found
+            };
+            let transition = EdgeOperandTransition {
+                scope,
+                history,
+                state,
+                previous,
+                result_topology,
+                topology,
+            };
+            match bind_historical_edge_operand(
+                operand,
+                &transition,
+                &self.recipe_record_indices,
+                &mut caches,
+                &mut batch.face_boundaries,
+            ) {
+                Ok(EdgeReading::Plain) => {}
+                Ok(reading) => {
+                    if let Some(edge) = operand.resolved_edge_slot {
+                        batch.inferred.push((
+                            position,
+                            reading,
+                            operand.id.clone(),
+                            previous.state_id,
+                            edge,
+                        ));
                     }
                 }
-                let mut caches = EdgeOperandCaches::default();
-                for (position, scope, state_index, operand) in group {
-                    let Some(state) = history.states().get(state_index) else {
-                        continue;
-                    };
-                    let result_topology = if let Some(entry) = stepped_by_state.get(&state_index) {
-                        match entry {
-                            Some(boxed) => boxed.as_ref(),
-                            None => continue,
-                        }
-                    } else {
-                        let Some(found) = held.topology(history, state) else {
-                            continue;
-                        };
-                        found
-                    };
-                    let transition = EdgeOperandTransition {
-                        scope,
-                        history,
-                        state,
-                        previous,
-                        result_topology,
-                        topology,
-                    };
-                    match bind_historical_edge_operand(
-                        operand,
-                        &transition,
-                        &recipe_record_indices,
-                        &mut caches,
-                        face_boundaries,
-                    ) {
-                        Ok(EdgeReading::Plain) => {}
-                        Ok(reading) => {
-                            if let Some(edge) = operand.resolved_edge_slot {
-                                inferred.push((
-                                    position,
-                                    reading,
-                                    operand.id.clone(),
-                                    previous.state_id,
-                                    edge,
-                                ));
-                            }
-                        }
-                        Err(error) => keep_first_error(first_error, position, error),
-                    }
-                }
-            },
-        );
-    for (error, local, notes) in results {
-        face_boundaries.absorb(local);
-        inferred.extend(notes);
-        if let Some((position, error)) = error {
-            keep_first_error(&mut first_error, position, error);
+                Err(error) => keep_first_error(&mut batch.first_error, position, error),
+            }
         }
     }
-    if let Some((_, error)) = first_error {
-        return Err(error);
+
+    pub(super) fn finish(
+        mut self,
+        results: Vec<EdgeOperandBatch>,
+        operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
+        scopes: &[crate::records::feature::scope::DesignParameterScope],
+        histories: &[AsmHistory],
+        scope_histories: &HashMap<String, String>,
+    ) -> Result<
+        (
+            Vec<crate::records::topology::historical_context::AsmFaceBoundary>,
+            Vec<cadmpeg_ir::report::loss::LossNote>,
+        ),
+        cadmpeg_core::CodecError,
+    > {
+        let mut face_boundaries = FaceBoundaryArena::default();
+        for batch in results {
+            face_boundaries.absorb(batch.face_boundaries);
+            self.inferred.extend(batch.inferred);
+            if let Some((position, error)) = batch.first_error {
+                keep_first_error(&mut self.first_error, position, error);
+            }
+        }
+        if let Some((_, error)) = self.first_error {
+            return Err(error);
+        }
+        let scope_index = super::binding_histories::scope_index(scopes);
+        bind_cross_history_pattern_direction_edges(
+            operands,
+            &scope_index,
+            histories,
+            scope_histories,
+        )?;
+        self.inferred.sort_by_key(|(position, ..)| *position);
+        let notes = self
+            .inferred
+            .into_iter()
+            .map(|(_, reading, operand, state, edge)| match reading {
+                EdgeReading::OneSideZeroBased => one_side_zero_based_note(&operand, state, edge),
+                EdgeReading::WireReference => crate::loss::F3dLossCode::HistoricalSweepWireReferenceAssumed.note(format!("edge operand {operand} reads wire edge slot {edge} of history state {state} as the sweep path because its persistent references name only that wire edge; the remaining recipe program is not interpreted")),
+                _ => inferred_edge_selection_note(&operand, state, edge),
+            })
+            .collect();
+        Ok((face_boundaries.into_records(), notes))
     }
-    bind_cross_history_pattern_direction_edges(
-        operands,
-        &scope_index,
-        histories.get(),
-        scope_histories,
-    )?;
-    inferred.sort_by_key(|(position, ..)| *position);
-    let notes = inferred
-        .into_iter()
-        .map(|(_, reading, operand, state, edge)| match reading {
-            EdgeReading::OneSideZeroBased => one_side_zero_based_note(&operand, state, edge),
-            EdgeReading::WireReference => crate::loss::F3dLossCode::HistoricalSweepWireReferenceAssumed.note(format!("edge operand {operand} reads wire edge slot {edge} of history state {state} as the sweep path because its persistent references name only that wire edge; the remaining recipe program is not interpreted")),
-            _ => inferred_edge_selection_note(&operand, state, edge),
-        })
-        .collect();
-    Ok((face_boundaries.into_records(), notes))
+}
+
+/// [`bind_edge_operand_history_candidates`], with a
+/// `history.edge-selection-inferred` note for each operand whose edge is
+/// read from the faces its recipe names alone.
+pub(crate) fn bind_edge_operand_history_candidates_with_notes(
+    operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    recipes: &[crate::records::recipes::ConstructionRecipe],
+    mut histories: BindingHistories<'_>,
+    scope_histories: &HashMap<String, String>,
+) -> Result<
+    (
+        Vec<crate::records::topology::historical_context::AsmFaceBoundary>,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
+    ),
+    cadmpeg_core::CodecError,
+> {
+    let Some((plan, jobs)) =
+        prepare_edge_operand_history(operands, scopes, recipes, histories.get(), scope_histories)?
+    else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let independent = plan.independent;
+    let results = visit_histories_with_topology(
+        histories.reborrow(),
+        jobs,
+        independent,
+        |histories, history_index, previous_index, topology, group, batch| {
+            let mut stepped_by_state = crate::history_records::fast_map::FastMap::default();
+            plan.visit(
+                histories,
+                (history_index, previous_index),
+                topology,
+                group,
+                &mut stepped_by_state,
+                batch,
+            );
+        },
+    );
+    plan.finish(results, operands, scopes, histories.get(), scope_histories)
 }
 
 /// Keep the error of the earliest item, as a pass that stops at its first
