@@ -160,8 +160,9 @@ pub(crate) enum F3dLossCode {
     /// Planar sketch-curve tails with two opaque bytes read a u32 lane of `1`
     /// as construction geometry.
     SketchCurveTailConstructionAssumed,
-    /// Planar sketch-curve tails whose point references are inline-typed are
-    /// read with the pad and fields of the eleven-byte reference tail.
+    /// Planar sketch-line tails after two inline-typed point references, other
+    /// than the spline control-frame tail, are read with the pad and fields of
+    /// the eleven-byte reference tail.
     SketchTypedCurveTailAssumed,
     /// Elliptical sketch curves without the tail form that states their
     /// construction lane are read as profile geometry.

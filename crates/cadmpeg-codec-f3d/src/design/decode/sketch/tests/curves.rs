@@ -1341,6 +1341,14 @@ const PROFILE_SIDE: TypedTail<'static> = TypedTail {
 /// `guid`, then the fields of `tail`.
 fn typed_reference_line(index: u32, tail: &TypedTail<'_>, guid: &str) -> Vec<u8> {
     let mut bytes = curve_record(index);
+    bytes.extend_from_slice(&typed_tail_bytes(tail, guid));
+    bytes
+}
+
+/// `tail.references` inline-typed point references with record indices from
+/// 10 and type `guid`, then the fields of `tail`.
+fn typed_tail_bytes(tail: &TypedTail<'_>, guid: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
     for offset in 0..tail.references {
         bytes.push(1);
         bytes.extend_from_slice(&u64::from(10 + offset).to_le_bytes());
@@ -1385,12 +1393,12 @@ fn an_inline_typed_two_reference_tail_reads_its_first_pad_byte_as_construction()
     assert_eq!(typed.len(), 1);
     assert!(typed[0]
         .message
-        .starts_with("2 planar sketch-curve tail(s) in Design/BulkStream.dat after two"));
+        .starts_with("2 planar sketch-line tail(s) in Design/BulkStream.dat after two"));
 }
 
 #[test]
-fn an_inline_typed_tail_of_one_or_three_references_is_not_read() {
-    for (references, pad) in [(1, &[0u8; 5][..]), (3, &[0u8; 3][..])] {
+fn an_inline_typed_tail_of_one_three_or_four_references_is_not_read() {
+    for (references, pad) in [(1, &[0u8; 5][..]), (3, &[0u8; 3][..]), (4, &[0u8; 3][..])] {
         let other = TypedTail {
             references,
             pad,
@@ -1442,13 +1450,13 @@ fn an_inline_typed_tail_with_a_set_marker_third_pad_byte_or_other_pad_is_not_rea
             pad: &[0, 1, 0],
             ..PROFILE_SIDE
         },
-        TypedTail {
-            references: 4,
-            ..PROFILE_SIDE
-        },
     ] {
         assert_eq!(typed_tail(&refused), None);
     }
+}
+
+#[test]
+fn an_inline_typed_tail_that_also_reads_as_the_two_opaque_byte_form_is_not_read() {
     let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
     let mut short = typed_reference_line(41, &PROFILE_SIDE, point_guid);
     let fields = 133 + 96 + 2 * 51 + 3;
@@ -1484,9 +1492,11 @@ fn an_inline_typed_reference_names_a_sketch_point_record_below_two_to_the_32() {
     let mut guid = line.clone();
     guid[first + 13] = b'D';
     cases.push(guid);
-    let mut closing = line.clone();
-    closing[first + 50] = 1;
-    cases.push(closing);
+    for offset in [49, 50] {
+        let mut closing = line.clone();
+        closing[first + offset] = 1;
+        cases.push(closing);
+    }
     for refused in cases {
         assert_eq!(
             crate::design::decode::sketch::planar_curve_tail(&refused, 133),
@@ -1505,4 +1515,62 @@ fn an_inline_typed_reference_names_a_sketch_point_record_below_two_to_the_32() {
     let tail = crate::design::decode::sketch::planar_curve_tail(&eleven_byte, 133)
         .expect("an eleven-byte tail");
     assert!(!tail.typed_assumed);
+}
+
+#[test]
+fn an_inline_typed_tail_on_an_arc_record_is_not_read() {
+    use crate::design::test_support::{design_type, primary_record};
+    use crate::test_support::lp_ascii;
+
+    let mut bytes = Vec::new();
+    lp_ascii(&mut bytes, "256");
+    bytes.extend_from_slice(&41u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.push(1);
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    for (name, value) in [("crv_primary_id", 41u64), ("crv_secondary_id", 0)] {
+        lp_ascii(&mut bytes, name);
+        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in [
+        0.0f64, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0,
+    ] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    let diagonal = TypedTail {
+        pad: &[1, 0, 0],
+        ..PROFILE_SIDE
+    };
+    bytes.extend_from_slice(&typed_tail_bytes(
+        &diagonal,
+        crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID,
+    ));
+    let (guid, version, module) = super::super::CURRENT_SKETCH_CIRCULAR_TYPE;
+    let meta = crate::metastream::MetaStream {
+        types: vec![design_type(guid, None, version, module, vec![41])],
+        records: vec![primary_record(41, 0)],
+        secondary_records: Vec::new(),
+    };
+    let mut losses = Vec::new();
+    let mut given_up = Vec::new();
+    let curves = super::super::decode_sketch_curve_identities_from_stream(
+        &bytes,
+        &meta,
+        "Design/BulkStream.dat",
+        &mut losses,
+        &mut given_up,
+    )
+    .unwrap();
+    let [arc] = curves.as_slice() else {
+        panic!("one curve: {curves:#?}");
+    };
+    assert!(matches!(
+        arc.geometry,
+        Some(SketchCurveGeometry::Arc { .. })
+    ));
+    assert_eq!(arc.construction, None);
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::F3dLossCode::SketchTypedCurveTailAssumed.kind()));
 }

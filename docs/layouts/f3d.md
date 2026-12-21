@@ -9273,7 +9273,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 115 B
 
-Two inline-typed sketch-point references. Offsets are relative to the end of the 96-byte analytic payload.
+Two inline-typed sketch-point references. Offsets are relative to the end of the analytic payload of the line or arc record.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`

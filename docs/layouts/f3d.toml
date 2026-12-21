@@ -30908,9 +30908,9 @@ name = "sketch_curve_control_frame_tail"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
 kind = "byte"
 section = "3.1"
-anchor = "is a spline control-frame line, which is construction geometry"
+anchor = "is the tail of a spline control-frame line, which is construction geometry"
 size = 115
-note = "Two inline-typed sketch-point references. Offsets are relative to the end of the 96-byte analytic payload."
+note = "Two inline-typed sketch-point references. Offsets are relative to the end of the analytic payload of the line or arc record."
 
 [[record.field]]
 name = "first_reference_marker"

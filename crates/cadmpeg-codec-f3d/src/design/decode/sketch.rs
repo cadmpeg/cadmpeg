@@ -4615,8 +4615,13 @@ fn decode_sketch_curve_identities_with_frames(
                     SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. }
                 )
             })
-            .and_then(|_| {
-                planar_curve_tail_for_payload(payload, geometry_offset, tail_payload_len)
+            .and_then(|geometry| {
+                planar_curve_tail_for_payload(
+                    payload,
+                    geometry_offset,
+                    tail_payload_len,
+                    matches!(geometry, SketchCurveGeometry::Line { .. }),
+                )
             });
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
@@ -4732,7 +4737,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if typed_tails != 0 {
         losses.push(F3dLossCode::SketchTypedCurveTailAssumed.note(format!(
-            "{typed_tails} planar sketch-curve tail(s) in {stream} after two inline-typed point references are read at the field positions of the eleven-byte reference tail: where the lane is 1 and the flag 0, the first pad byte is read as the construction state, and a zero third pad byte as a line that is not fixed (DR-463)."
+            "{typed_tails} planar sketch-line tail(s) in {stream} after two inline-typed point references are read at the field positions of the eleven-byte reference tail: the zero byte in the marker position is read as the tail marker, the first pad byte as the construction state where the lane is 1 and the flag 0, and the zero third pad byte as a line that is not fixed (DR-463)."
         )));
     }
     if conics != 0 {
@@ -5244,7 +5249,7 @@ pub(crate) struct PlanarCurveTail {
 /// `None` for a tail of another shape.
 #[cfg(test)]
 pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Option<PlanarCurveTail> {
-    planar_curve_tail_for_payload(payload, geometry_offset, PLANAR_ANALYTIC_PAYLOAD_LEN)
+    planar_curve_tail_for_payload(payload, geometry_offset, PLANAR_ANALYTIC_PAYLOAD_LEN, true)
 }
 
 #[cfg(test)]
@@ -5253,13 +5258,16 @@ pub(crate) fn planar_curve_tail_for_test(
     geometry_offset: usize,
     payload_len: usize,
 ) -> Option<PlanarCurveTail> {
-    planar_curve_tail_for_payload(payload, geometry_offset, payload_len)
+    planar_curve_tail_for_payload(payload, geometry_offset, payload_len, true)
 }
 
+/// Read the planar tail after the analytic payload of a line (`line`) or an
+/// arc record.
 fn planar_curve_tail_for_payload(
     payload: &[u8],
     geometry_offset: usize,
     payload_len: usize,
+    line: bool,
 ) -> Option<PlanarCurveTail> {
     let start = geometry_offset.checked_add(payload_len)?;
     let end = start
@@ -5273,8 +5281,10 @@ fn planar_curve_tail_for_payload(
         cursor += 11;
     }
     if !(1..=3).contains(&references) {
-        return inline_guid_control_frame_tail(payload, start)
-            .or_else(|| typed_point_reference_tail(payload, start));
+        return inline_guid_control_frame_tail(payload, start).or_else(|| {
+            line.then(|| typed_point_reference_tail(payload, start))
+                .flatten()
+        });
     }
     let pad = tail_pad(tail, cursor, references)?;
     if let Some(lane) = short_lane(tail, pad.fields) {
@@ -5356,9 +5366,8 @@ fn long_tail_fields(tail: &[u8], fields: usize) -> Option<LongTailFields> {
 
 /// Whether `entry` is an inline-typed reference to a sketch point whose record
 /// index is a nonzero u32.
-fn typed_point_reference(entry: &[u8]) -> bool {
-    entry.len() == TYPED_POINT_REFERENCE_LEN
-        && entry[0] == 1
+fn typed_point_reference(entry: &[u8; TYPED_POINT_REFERENCE_LEN]) -> bool {
+    entry[0] == 1
         && View::u32_le_at(entry, 1).is_some_and(|index| index != 0)
         && entry[5..9] == [0; 4]
         && View::u32_le_at(entry, 9) == Some(SKETCH_POINT_TYPE_GUID_LEN)
@@ -5366,7 +5375,23 @@ fn typed_point_reference(entry: &[u8]) -> bool {
         && entry[49..51] == [0; 2]
 }
 
-/// Read a planar tail whose two point references are inline-typed
+/// The number of consecutive inline-typed point references at the start of
+/// `tail`, and the offset of the byte after them.
+fn typed_point_reference_run(tail: &[u8]) -> (usize, usize) {
+    let mut references = 0usize;
+    let mut cursor = 0usize;
+    while tail
+        .get(cursor..cursor + TYPED_POINT_REFERENCE_LEN)
+        .and_then(|entry| <&[u8; TYPED_POINT_REFERENCE_LEN]>::try_from(entry).ok())
+        .is_some_and(typed_point_reference)
+    {
+        references += 1;
+        cursor += TYPED_POINT_REFERENCE_LEN;
+    }
+    (references, cursor)
+}
+
+/// Read a planar line tail whose two point references are inline-typed
 /// references, at the positions of the three-opaque-byte eleven-byte tail.
 /// The marker, the second and third pad bytes are zero, and the bytes do not
 /// also read as the two-opaque-byte form. Lane `1` with flag `0` states
@@ -5375,15 +5400,7 @@ fn typed_point_reference(entry: &[u8]) -> bool {
 /// state undecoded.
 fn typed_point_reference_tail(payload: &[u8], start: usize) -> Option<PlanarCurveTail> {
     let tail = payload.get(start..)?;
-    let mut references = 0usize;
-    let mut cursor = 0usize;
-    while tail
-        .get(cursor..cursor + TYPED_POINT_REFERENCE_LEN)
-        .is_some_and(typed_point_reference)
-    {
-        references += 1;
-        cursor += TYPED_POINT_REFERENCE_LEN;
-    }
+    let (references, cursor) = typed_point_reference_run(tail);
     if references != 2 {
         return None;
     }
@@ -5416,13 +5433,9 @@ fn inline_guid_control_frame_tail(payload: &[u8], start: usize) -> Option<Planar
     const TRAILER: [u8; 13] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
 
     let tail = payload.get(start..)?;
-    let mut cursor = 0usize;
-    for _ in 0..2 {
-        let entry = tail.get(cursor..cursor + TYPED_POINT_REFERENCE_LEN)?;
-        if !typed_point_reference(entry) {
-            return None;
-        }
-        cursor += TYPED_POINT_REFERENCE_LEN;
+    let (references, cursor) = typed_point_reference_run(tail);
+    if references != 2 {
+        return None;
     }
     // pad = [1, 0, 0], opaque = [0, 0, 0], marker = 0, lane = 0 (u32),
     // flag = 0, followed by byte 1.
