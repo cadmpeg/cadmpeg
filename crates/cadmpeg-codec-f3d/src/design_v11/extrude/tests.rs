@@ -691,7 +691,7 @@ fn the_offset_of_a_target_is_positive_the_way_its_limit_is_measured() {
         };
         let document = over_face(form, UP, normal_reversed).groups([end(1, 120, 121)]);
         let stated = length(document, "Side1Offset", 2.0).stated();
-        assert!(stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
+        assert!(stated.complete());
         let offset = target(limits(&stated).1).1;
         assert_eq!(offset, Some(&LimitOffset::Distance(expected)));
     }
@@ -746,8 +746,7 @@ fn the_offset_of_a_start_face_runs_along_the_direction() {
         let document = length(document, "ProfileOffset", 2.0);
         let stated = length(document, "AlongDistance", distance).stated();
         assert!(stated.complete());
-        let assumed = stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed);
-        assert_eq!(assumed, normal != UP);
+        assert!(!stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed));
         let Some(ExtrudeOrigin::Faces { faces, offset }) = &extrude(&stated).origin else {
             panic!("expected start faces")
         };
@@ -1425,7 +1424,7 @@ fn a_start_that_the_records_do_not_settle_is_charged() {
     let inclined = Vector3::new(0.8, 0.0, 0.6);
     for (normal, offset, assumed) in [
         (UP, 2.0, false),
-        (inclined, 2.0, true),
+        (inclined, 2.0, false),
         (inclined, 0.0, false),
     ] {
         let start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
@@ -1837,13 +1836,8 @@ fn tapered_through_all_keeps_both_angles_and_reports_the_control_assumption() {
             holes: Some(HoleDraft::WithRegion),
         })
     );
-    assert!(stated.noted(F3dLossCode::FeatureExtrudeThroughAllControlsAssumed));
-    assert_eq!(
-        extrude(&stated)
-            .native_options
-            .get(&cadmpeg_ir::codec_name!("f3d:through_all_target_option")),
-        Some(&NativeOption::Integer(Dimension::Literal(1)))
-    );
+    assert!(stated.complete());
+    assert!(extrude(&stated).native_options.is_empty());
 }
 
 mod symmetric_measure;

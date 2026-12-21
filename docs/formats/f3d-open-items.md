@@ -28,17 +28,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Build a rigid group of three members, one of them a linked design whose contained occurrence has a pose other than the identity. Save it, move one member, save again, and save after a rebuild. Export each state to STEP. Compare the stored occurrence, operation and locator frames with the exported world poses.
 
-### DR-1197. Control words of a tapered two-sided through-all Extrude
-
-**Question.** Do the two control words `2` or target option `1` change the through-all termination or the independent side taper laws?
-
-**Known.** The current reference-aware Extrude prologue stores direction `2` and first- and second-side extent words `4`. Relative to the first extent word, the tail stores a zero byte at `+4`, control word `2` at `+5`, target option `1` at `+9`, and the second extent word at `+13`. Two zero bytes at `+17` precede control word `2` at `+19`. A marked reference at `+23` names the `Side2TaperAngle` owner in the scope reference table. A zero byte at `+34` precedes sided measurement word `0` at `+35`. Nullable slot five before the first extent names the `TaperAngle` owner. Extent tag `4` means through all; the measurement word selects a two-sided reading. These tags do not state the effect of the two control words.
-
-**Need.** Controlled saves of a two-sided through-all Extrude with a fixed profile and fixed affected bodies. Vary the first and second taper angles independently through zero, equal, and unequal angles of both signs. Vary each available side termination control separately. Compare the two control words, target option, taper-owner references, termination groups, and resulting side faces to determine which controls change the termination or taper laws.
-
-**Conflict.** None.
-
-**Note.** The decoder assumes target option `1` and the control-word-`2` spelling preserve through-all termination on both sides and the independent side taper angles. It retains the target option as a native option and charges `feature.extrude-through-all-controls-assumed` for this reading.
 ### DR-1244. Pose frame of typed local occurrence paths
 
 **Question.** Which occurrence instance and coordinate frame does a typed operation-table path select, and which saved pose has precedence over a typed local component path?
@@ -2688,7 +2677,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Question.** Where does a two-sided distance Extrude with distances of opposite sign put its solid when a side has a draft, and when it has a wall thickness?
 
-**Known.** `f3d.md` §3.1 states that the two distances place the solid's ends at `AlongDistance` and at the negated `AgainstDistance` on the profile normal, with the solid between them. A controlled save confirms this for solid Extrudes with every sign pair (+20/−5, −20/+5, −20/−5 and +20/+5 mm give final bodies spanning 5…20, −20…−5, −20…5 and −5…20 mm), and two Extrudes of another design agree. The decoder reads distances of opposite sign as a one-sided Extrude from an offset profile plane at the nearer end. In the same save, an Extrude of −20/+5 mm with a 5° draft on side one spans −20…0 mm: the solid reaches the profile plane. Wall-thickness Extrudes of open chains of +20/−5 and −20/+5 mm span 5…20 and −20…−5 mm, but a wall-thickness Extrude of a closed profile of 50/−2 mm in another design records a body centre 25 mm above its profile plane. Recorded body centres are bounding-box centres in the controlled save, so that body spans 0…50 mm, not 2…50 mm; its parameter roles and extent form equal those of the open-chain Extrudes. The decoder keeps both forms native.
+**Known.** `f3d.md` §3.1 states that the two distances place the solid's ends at `AlongDistance` and at the negated `AgainstDistance` on the profile normal, with the solid between them. A controlled save confirms this for solid Extrudes with every sign pair (+20/−5, −20/+5, −20/−5 and +20/+5 mm give final bodies spanning 5…20, −20…−5, −20…5 and −5…20 mm), and two Extrudes of another design agree. The decoder reads distances of opposite sign as a one-sided Extrude from an offset profile plane at the nearer end. In the same save, an Extrude of −20/+5 mm with a 5° draft on side one spans −20…0 mm: the solid reaches the profile plane. Wall-thickness Extrudes of open chains of +20/−5 and −20/+5 mm span 5…20 and −20…−5 mm, but a wall-thickness Extrude of a closed profile of 50/−2 mm in another design records a body centre 25 mm above its profile plane. Recorded body centres are bounding-box centres in the controlled save, so that body spans 0…50 mm, not 2…50 mm; its parameter roles and extent form equal those of the open-chain Extrudes. The decoder keeps both forms native. A closed circle of radius 4 mm extruded +6/−2 mm with a 5 degree draft on side one and none on side two gives the side-one frustum from 0 to 6 mm without the cylinder of radius 4 mm from 0 to 2 mm: the solid of the side with the negative distance is removed from the other. The same circle with a wall thickness of 1 mm at the same location on both sides spans 2…6 mm, which the same rule gives.
 
 **Need.** Saves of drafted Extrudes with distances of opposite sign, with the draft on either side and with several drafts, and wall-thickness Extrudes with distances of opposite sign of a closed profile and of an open chain, with each wall location.
 
@@ -3621,17 +3610,17 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** A one-sided distance New Body scope with a `ProfileOffset` and no face or shape target group projects with an unresolved start face. The neutral feature retains the stored start offset along the travel direction and the blind distance. The decoder reports `feature.design-operand-omitted` and, for a nonzero start offset, `feature.extrude-start-offset-direction-assumed`.
 
-### DR-1085. Start offset from an inclined or curved start face
+### DR-1085. Neutral start offset of a curved start face
 
-**Question.** Along which direction does a selected-face `Extrude` start apply its `ProfileOffset` when the start face is not planar, or when its normal is inclined to the travel direction?
+**Question.** Which neutral start states a selected-face `Extrude` start whose start face is curved and whose `ProfileOffset` is not zero, and does the offset of an inner cylindrical face also run along its outward normal?
 
-**Known.** `f3d.md` §3.1 "The reference-aware `Extrude` or `Extrusion` prologue" gives the `ProfileOffset` of a selected-face start as a signed distance along the outward normal of the start face. For a planar start face whose normal is parallel to the travel direction, the start plane is the face plane displaced by that distance along the outward normal. The decoder reads an inclined planar start face as the face plane offset by that distance along the outward normal, so the travel offset is the distance divided by the cosine between the unit outward normal and the unit travel direction. It reads every other start offset as the stored distance along the travel direction. Both readings report `feature.extrude-start-offset-direction-assumed`.
+**Known.** `f3d.md` §3.1 "The reference-aware `Extrude` or `Extrusion` prologue" gives the start surface: the start face offset by the `ProfileOffset` along its outward normal. The start surface of an outer cylindrical face is the coaxial cylinder whose radius is larger by the offset. The neutral start offset is a distance along the travel direction, which gives a translated face and not an offset face.
 
-**Need.** Saves of a one-sided distance New Body `Extrude` with a nonzero start offset From Object on a planar face inclined at 45 degrees to the travel direction, on the outer face of a cylinder, and on the inner wall of a hole, each with the result body extent recorded.
+**Need.** A save of a one-sided distance New Body `Extrude` with a nonzero start offset from the inner wall of a hole, with the extent of the result body recorded, and a neutral start offset along the face normals.
 
 **Conflict.** None.
 
-**Note.** None.
+**Note.** The decoder states the stored distance along the travel direction for a start face that it does not read as a plane, and reports `feature.extrude-start-offset-direction-assumed`.
 
 ### DR-326. Extrude start face on another component's body
 
@@ -3944,17 +3933,17 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The Loft section binder retains selections with non-outer loops as native profiles and records `feature.design-operand-native`.
 
-### DR-461. One-sided face-target Extrude direction and offset reference
+### DR-461. To-object Extrude offset from a target that is not parallel to the profile
 
-**Question.** Which vector defines the signed `Side1Offset` of a one-sided face-target Extrude, and how is travel selected when the target lies behind the start plane?
+**Question.** Where does a one-sided face-target Extrude with a nonzero `Side1Offset` end when its target is a curved face or a plane inclined to the profile plane?
 
-**Known.** An Extrude record can store profile normal `+Z`, profile offset `0.75` cm, direction `1`, direction reversal `0`, and `Side1Offset = -0.15` cm. Its ASM transition inserts a plane face at z=7.5 mm, a plane face at z=18.5 mm, and 120 cylindrical side faces with boundary z coordinates from 7.5 to 18.5 mm. The input state has planar annular faces at z=0 and z=20 mm. The termination operand carries both faces among its recipe candidates. The decoder projects the z=20 mm face as the historical termination: the z=20 mm target with a displacement of -1.5 mm along `+Z` gives the inserted z=18.5 mm cap. Another Extrude record stores profile normal `+Z`, a target face at z=8 mm, and `Side1Offset = 1.6` cm; its transition inserts a plane face at z=24 mm. The travel, profile normal, and target surface normal are parallel in that case.
+**Known.** `f3d.md` §3.1 "The extent form is carried by" gives the offset of a target plane parallel to the profile: it runs along the outward normal of a face and along the normal of a construction plane. A selected-face start offsets its start face as a surface.
 
-**Need.** Independent transitions with a nonzero offset whose profile normal, oriented travel, and target surface normal distinguish the possible sign rules. A target behind the start plane must also distinguish the direction-reversal setting from travel toward the target.
+**Need.** One-sided to-object Extrudes with an offset of 2 mm and of −2 mm to a planar face inclined at 45 degrees and to a cylindrical face, each with the extent of the result body recorded.
 
 **Conflict.** None.
 
-**Note.** The transition travels along `+Z` and agrees with direction reversal `0`. The decoder source property `extrude_to_distance = 7.5` equals the start-plane offset in this transition. The design layer reads an offset from one plane face along the outward normal of that face, and charges `feature.extrude-target-offset-assumed`. Where the target is not one plane face parallel to the profile plane, the offset is the native option `f3d:Side1Offset` or `f3d:Side2Offset`.
+**Note.** Where the target is not one plane parallel to the profile plane, the offset is the native option `f3d:Side1Offset` or `f3d:Side2Offset`.
 
 ### DR-465. Matrix Scale prologue word
 

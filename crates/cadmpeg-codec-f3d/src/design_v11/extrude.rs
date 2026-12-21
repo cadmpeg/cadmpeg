@@ -235,12 +235,6 @@ pub(super) fn extrude(
     let groups = source.read.groups(source.scope).iter().copied();
     let faces = LimitGroups::read(prologue, groups);
     let mut native_options = NativeOptions::new();
-    if crate::design::decode::scopes::extrude::assumes_tapered_through_all(prologue) {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("f3d:through_all_target_option"),
-            NativeOption::Integer(Dimension::Literal(1)),
-        );
-    }
     let profile = profile(source);
     let Extent {
         reversed,
@@ -675,7 +669,7 @@ fn extent(
     let along = if stored_reversed { -1.0 } else { 1.0 };
     let mut target = |sense: f64, group, side: usize, source: &mut Source<'_>| {
         let offset = measures.offsets[side].as_ref();
-        to_group(group, (side, offset), sense, native_options, source, losses)
+        to_group(group, (side, offset), sense, native_options, source)
     };
     let (reversed, start, end, sides) = match prologue.extent() {
         None => {
@@ -846,7 +840,7 @@ fn two_distances(
 }
 
 /// A limit at what `group` selects. The stored offset runs along the outward
-/// normal of a plane face, and the offset of a limit runs along `sense` times
+/// normal of a plane face or the normal of a construction plane, and the offset of a limit runs along `sense` times
 /// the profile normal.
 fn to_group(
     group: Option<&Group>,
@@ -854,7 +848,6 @@ fn to_group(
     sense: f64,
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
-    losses: &mut Vec<LossNote>,
 ) -> Limit<Length> {
     const TARGET: &str = "the target of the extent";
     let Some(group) = group else {
@@ -874,13 +867,7 @@ fn to_group(
             .filter(|cosine| 1.0 - cosine.abs() <= EPS_PARALLEL)
             .map(|cosine| (cosine * sense).signum());
         match turn.and_then(|turn| offset.length(turn)) {
-            Some(distance) => {
-                losses.push(F3dLossCode::FeatureExtrudeTargetOffsetAssumed.note(format!(
-                    "feature {}: the offset of a target of the extent is read along the outward normal of the target face (DR-461).",
-                    source.feature
-                )));
-                Some(LimitOffset::Distance(distance))
-            }
+            Some(distance) => Some(LimitOffset::Distance(distance)),
             None => {
                 let key = [
                     cadmpeg_ir::codec_name!("f3d:Side1Offset"),
@@ -903,11 +890,20 @@ fn to_group(
     }
 }
 
-/// The cosine between the outward normal of the plane face that `group` selects
-/// and the profile normal, where they are not perpendicular.
+/// The cosine between the profile normal and the outward normal of the plane
+/// face, or the normal of the construction plane, that `group` selects, where
+/// they are not perpendicular.
 fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     const EPS_FACING: f64 = 1e-9;
-    let outward = source.read.outward(source.scope, group)?.unit()?;
+    let outward = match source.read.outward(source.scope, group) {
+        Some(outward) => outward.unit()?,
+        None => {
+            let [member] = group.members() else {
+                return None;
+            };
+            Vector3::from(source.read.plane(source.scope, member.value)?.normal)
+        }
+    };
     let normal: Vector3 = source.read.profile_normal(source.scope)?;
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
@@ -950,9 +946,9 @@ fn origin(
         [group] => facing(group, source),
         _ => None,
     };
-    if stored.is_some() && cosine.is_none_or(|cosine| 1.0 - cosine.abs() > EPS_PARALLEL) {
+    if stored.is_some() && cosine.is_none() {
         losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
-            "Extrude {} assumes the travel reading of its start-face offset; the specification settles it only for a planar start face whose outward normal the decoder resolves parallel or antiparallel to the travel. An inclined planar face reads the stored distance divided by the normal-travel cosine, and any other start face keeps the stored distance along the travel (DR-1085).",
+            "Extrude {} states its start-face offset as a distance along the travel. Fusion offsets the start face along its outward normal; the two differ on a curved face, and the decoder reads no plane for this start face (DR-1085).",
             source.feature
         )));
     }
@@ -984,12 +980,6 @@ fn origin(
 fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mut Vec<LossNote>) {
     use DesignExtrudeExtent as Form;
     let feature = &source.feature;
-    if crate::design::decode::scopes::extrude::assumes_tapered_through_all(prologue) {
-        losses.push(F3dLossCode::FeatureExtrudeThroughAllControlsAssumed.note(format!(
-            "Extrude {feature} assumes target option 1 preserves both through-all terminations and the independent side taper angles, including the control-word-2 spelling (DR-1197)."
-        )));
-    }
-
     if let Some(edges) = source.read.swept_edges(source.scope) {
         losses.push(
             F3dLossCode::FeatureExtrudeSurfaceProfileAssumed.note(format!(
