@@ -34,6 +34,7 @@ mod registered_tail;
 mod standalone_thread;
 mod tail_forms;
 mod text_owner;
+mod typed_legacy_form;
 mod unparsed_frames;
 
 /// The text scalar envelope of a text parameter's owner: `00` + LP-UTF16 `text`.
