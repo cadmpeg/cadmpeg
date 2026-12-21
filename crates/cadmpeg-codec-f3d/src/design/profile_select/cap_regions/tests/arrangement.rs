@@ -392,3 +392,76 @@ fn after_state_cap_rejects_a_region_that_encloses_an_island() {
     .unwrap();
     assert!(selected.is_none());
 }
+
+#[test]
+fn fused_after_state_selection_matches_two_pass_fallback() {
+    let sketch = xy_sketch();
+    let outline = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (0.0, 4.0)];
+    let mut entities = polygon("outline", &outline);
+    entities.push(line("divider", (5.0, 0.0), (5.0, 4.0)));
+    let left = vec![(0.0, 0.0), (5.0, 0.0), (5.0, 4.0), (0.0, 4.0)];
+    let right = vec![(5.0, 0.0), (10.0, 0.0), (10.0, 4.0), (5.0, 4.0)];
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let required = std::collections::HashSet::new();
+
+    let single_offset_miss = cut_history(
+        AsmHistoricalTopology::default(),
+        plane_faces(&[(1, 3.0, vec![left.clone()])]),
+    );
+    let work_two = ProfileGeometryWork::new();
+    let work_fused = ProfileGeometryWork::new();
+    let res = |histories, work| ScopedExtrudeProfileResolution {
+        entities: &entities,
+        spatial_entities: &[],
+        histories,
+        linear_tolerance: TOLERANCE,
+        angular_tolerance: 1e-9,
+        profile_work: work,
+        ctx: &ctx,
+    };
+    let mut expected = cap::after_state_selection(
+        &sketch,
+        res(std::slice::from_ref(&single_offset_miss), &work_two),
+        2,
+        &[9.0],
+        &required,
+    )
+    .unwrap();
+    if expected.is_none() {
+        expected = cap::after_state_selection(
+            &sketch,
+            res(std::slice::from_ref(&single_offset_miss), &work_two),
+            2,
+            &[],
+            &required,
+        )
+        .unwrap();
+    }
+    let fused = cap::after_state_selection_with_fallback(
+        &sketch,
+        res(std::slice::from_ref(&single_offset_miss), &work_fused),
+        2,
+        &[9.0],
+        &required,
+        true,
+    )
+    .unwrap();
+    assert_eq!(fused, expected);
+    assert!(fused.is_some());
+
+    let ambiguous_at_offset = cut_history(
+        AsmHistoricalTopology::default(),
+        plane_faces(&[(1, 0.0, vec![left]), (2, 0.0, vec![right])]),
+    );
+    let work_ambig = ProfileGeometryWork::new();
+    let fused_ambig = cap::after_state_selection_with_fallback(
+        &sketch,
+        res(std::slice::from_ref(&ambiguous_at_offset), &work_ambig),
+        2,
+        &[0.0],
+        &required,
+        true,
+    )
+    .unwrap();
+    assert!(fused_ambig.is_none());
+}

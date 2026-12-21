@@ -450,3 +450,209 @@ fn partial_side_payload_marks_complete_and_partial_neighbor_selections_assumed()
         assert_eq!(super::super::resolved_edge_operand(&operand), None);
     }
 }
+
+fn absent_context(
+    ordinal: usize,
+) -> crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+    json::from_value(cadmpeg_core::json!({
+        "reference_ordinal": ordinal,
+        "result_faces": [],
+        "result_shared_edge_slots": [],
+        "preceding_faces": [],
+        "shared_edge_slots": [],
+        "changed_shared_edge_slots": [],
+        "changed_reference_edge_slots": [],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn first_side_pair_skips_absent_context_and_resolves_two_live_shared_lanes() {
+    let mut op = three_reference_operand(30, [&[], &[77, 81], &[77, 82]]);
+    op.recipe_reference_contexts[0] = absent_context(0);
+    op.transition_deleted_edge_slots = vec![77, 88];
+    assert_eq!(
+        crate::design::edge_resolve::first_side_pair_edge_candidates(&op),
+        Some(vec![77])
+    );
+
+    // Non-deleted shared overlap without changed-lane agreement stays unresolved.
+    op.recipe_reference_contexts[1].shared_edge_slots = vec![91, 92];
+    op.recipe_reference_contexts[2].shared_edge_slots = vec![92, 93];
+    assert_eq!(
+        crate::design::edge_resolve::first_side_pair_edge_candidates(&op),
+        None
+    );
+
+    // A non-absent context with empty lanes keeps the conservative rejection.
+    let mut with_face = three_reference_operand(31, [&[], &[77, 81], &[77, 82]]);
+    with_face.transition_deleted_edge_slots = vec![77, 88];
+    assert_eq!(
+        crate::design::edge_resolve::first_side_pair_edge_candidates(&with_face),
+        None
+    );
+
+    // A four-reference primary side with one absent context reduces to three live lanes.
+    let mut four = three_reference_operand(32, [&[], &[10, 11], &[11, 12]]);
+    four.recipe_structure = Some(DesignEdgeRecipeStructure {
+        root: 2,
+        sides: vec![side(1, &[0, 4, 3, 2]), side(1, &[0, 5])],
+    });
+    four.recipe_reference_contexts[0] = absent_context(0);
+    four.recipe_reference_contexts.push(
+        json::from_value(cadmpeg_core::json!({
+            "reference_ordinal": 3,
+            "result_faces": [],
+            "result_shared_edge_slots": [],
+            "preceding_faces": ["f3d:brep:entity#103"],
+            "shared_edge_slots": [12, 13],
+            "changed_shared_edge_slots": [12, 13],
+            "changed_reference_edge_slots": [12, 13],
+        }))
+        .unwrap(),
+    );
+    four.transition_deleted_edge_slots = vec![11];
+    assert_eq!(
+        crate::design::edge_resolve::first_side_pair_edge_candidates(&four),
+        Some(vec![11])
+    );
+
+    // A four-reference primary side with all four contexts live stays unresolved.
+    four.recipe_reference_contexts[0] = json::from_value(cadmpeg_core::json!({
+        "reference_ordinal": 0,
+        "result_faces": [],
+        "result_shared_edge_slots": [],
+        "preceding_faces": ["f3d:brep:entity#100"],
+        "shared_edge_slots": [10, 11],
+        "changed_shared_edge_slots": [10, 11],
+        "changed_reference_edge_slots": [10, 11],
+    }))
+    .unwrap();
+    assert_eq!(
+        crate::design::edge_resolve::first_side_pair_edge_candidates(&four),
+        None
+    );
+}
+
+#[test]
+fn group_edges_bind_preserves_peeled_members_for_partial_group() {
+    let operands = [
+        proven_operand(10, 20),
+        two_reference_operand(11, [&[20, 21], &[20, 21]], &[20, 21, 22, 23]),
+        two_reference_operand(12, [&[22, 23], &[22, 23]], &[20, 21, 22, 23]),
+        two_reference_operand(13, [&[22, 23], &[22, 23]], &[20, 21, 22, 23]),
+    ];
+    let mut selection_group = group(5, 1);
+    selection_group
+        .try_set_members(
+            [10, 11, 12, 13]
+                .into_iter()
+                .map(|value| Located {
+                    value,
+                    offset: u64::from(value) * 11,
+                })
+                .collect(),
+        )
+        .unwrap();
+    let mut selected = std::collections::HashMap::new();
+    selected.insert(
+        selection_group.id.clone(),
+        crate::design::edge_resolve::group_edges::GroupEdges::State {
+            state_id: 7,
+            slots: vec![20, 21],
+            unresolved: vec![operands[2].id.clone(), operands[3].id.clone()],
+            inferred: false,
+        },
+    );
+    let mut groups = [selection_group];
+    let mut losses = Vec::new();
+    crate::design::edge_resolve::group_edges::bind(
+        &mut groups,
+        &crate::design::edge_resolve::group_edges::BindInputs {
+            scopes: &[],
+            histories: &[],
+            scope_histories: &std::collections::HashMap::new(),
+            selected: &selected,
+            operands: &operands,
+            identities: &[],
+            equal_radius_blend_groups: &std::collections::HashSet::new(),
+        },
+        &mut losses,
+    );
+    let bound = groups[0].selected.as_ref().unwrap();
+    assert_eq!(bound.member_slots, vec![Some(20), Some(21), None, None]);
+    assert!(bound.slots.is_empty());
+    assert!(bound.member_evidence[0].is_none());
+    assert!(bound.member_evidence[1].is_none());
+    assert!(bound.member_evidence[2].is_some());
+    assert!(bound.member_evidence[3].is_some());
+}
+
+#[test]
+fn group_edges_bind_skips_peeling_when_recipe_and_identity_conflict() {
+    let operands = [
+        proven_operand(10, 20),
+        two_reference_operand(11, [&[20, 21], &[20, 21]], &[20, 21, 22, 23]),
+        two_reference_operand(12, [&[22, 23], &[22, 23]], &[20, 21, 22, 23]),
+        two_reference_operand(13, [&[22, 23], &[22, 23]], &[20, 21, 22, 23]),
+    ];
+    let mut selection_group = group(6, 1);
+    selection_group
+        .try_set_members(
+            [10, 11, 12, 13]
+                .into_iter()
+                .map(|value| Located {
+                    value,
+                    offset: u64::from(value) * 11,
+                })
+                .collect(),
+        )
+        .unwrap();
+    let conflicting: crate::records::topology::edge_identity::DesignEdgeIdentityOperand =
+        json::from_value(cadmpeg_core::json!({
+            "id": "f3d:test:edge-id-10",
+            "scope_record_index": 1,
+            "group_record_index": 6,
+            "group_member_ordinal": 0,
+            "record_index": 10,
+            "byte_offset": 0,
+            "class_tag": "277",
+            "compact_layout": true,
+            "local_id": 10,
+            "local_id_offset": 23,
+            "asset_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            "asset_id_offset": 41,
+            "context_id": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+            "context_id_offset": 117,
+            "resolved_edge_slot": 99,
+        }))
+        .unwrap();
+    let mut selected = std::collections::HashMap::new();
+    selected.insert(
+        selection_group.id.clone(),
+        crate::design::edge_resolve::group_edges::GroupEdges::State {
+            state_id: 7,
+            slots: vec![20, 21],
+            unresolved: vec![operands[2].id.clone(), operands[3].id.clone()],
+            inferred: false,
+        },
+    );
+    let mut groups = [selection_group];
+    let mut losses = Vec::new();
+    crate::design::edge_resolve::group_edges::bind(
+        &mut groups,
+        &crate::design::edge_resolve::group_edges::BindInputs {
+            scopes: &[],
+            histories: &[],
+            scope_histories: &std::collections::HashMap::new(),
+            selected: &selected,
+            operands: &operands,
+            identities: &[conflicting],
+            equal_radius_blend_groups: &std::collections::HashSet::new(),
+        },
+        &mut losses,
+    );
+    let bound = groups[0].selected.as_ref().unwrap();
+    assert_eq!(bound.member_slots, vec![None, None, None, None]);
+    assert!(bound.slots.is_empty());
+}

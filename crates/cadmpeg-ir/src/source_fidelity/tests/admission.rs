@@ -284,7 +284,9 @@ fn complete_sidecar_admission_checks_inline_and_digest_extents() {
     assert!(RetainedSourceRecord::from_bytes(
         SourceOwner::Root,
         u64::MAX,
-        crate::source_fidelity::RetainedBytes::Inline { data: vec![1] }
+        crate::source_fidelity::RetainedBytes::Inline {
+            data: vec![1].into(),
+        }
     )
     .is_err());
     assert!(RetainedSourceRecord::from_bytes(

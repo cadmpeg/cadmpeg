@@ -257,6 +257,7 @@ fn a_work_point_vertex_input_resolves_the_vertex_its_persistent_names_select() {
                 recipes: std::slice::from_ref(&recipe),
                 edge_operands: &[],
                 sketch_points: &[],
+                types: &[],
                 tags: &tags,
                 timelines: std::slice::from_ref(&timeline),
                 histories: std::slice::from_ref(&history),

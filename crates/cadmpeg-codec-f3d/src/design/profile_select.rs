@@ -1345,7 +1345,10 @@ fn bind_one_extrude_profile_selection_indexed(
             _ => None,
         };
         planar_source = planar_source.or_else(|| {
-            final_sketch.and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
+            final_sketch.and_then(|id| match fast {
+                Some(fast) => fast.sketches_by_id.get(id.as_str()).copied(),
+                None => sketches.iter().find(|sketch| sketch.id == *id),
+            })
         });
         if planar_source.is_none() {
             if let Some((operand, stream)) = scope.extrude_profile().zip(native_stream(&scope.id)) {
@@ -1355,7 +1358,10 @@ fn bind_one_extrude_profile_selection_indexed(
                 });
                 if let (Some(placement), None) = (placements.next(), placements.next()) {
                     let id = crate::record_ids::neutral_sketch_id(placement);
-                    planar_source = sketches.iter().find(|sketch| sketch.id == id);
+                    planar_source = match fast {
+                        Some(fast) => fast.sketches_by_id.get(id.as_str()).copied(),
+                        None => sketches.iter().find(|sketch| sketch.id == id),
+                    };
                 }
             }
         }
@@ -1371,14 +1377,16 @@ fn bind_one_extrude_profile_selection_indexed(
                             .iter()
                             .map(|hole| hole.to_vec())
                             .collect::<Vec<_>>();
-                        crate::design::geometry::trimmed_sketch_region(
-                            sketch,
-                            resolution.entities,
-                            outer_boundary,
-                            &holes,
-                            resolution.linear_tolerance,
-                        )
-                        .is_none()
+                        resolution
+                            .profile_work
+                            .trimmed_sketch_region(
+                                sketch,
+                                resolution.entities,
+                                outer_boundary,
+                                &holes,
+                                resolution.linear_tolerance,
+                            )
+                            .is_none()
                     }
                     crate::design::profiles::SketchProfileRegion::Loops { .. } => false,
                 })
@@ -1423,22 +1431,14 @@ fn bind_one_extrude_profile_selection_indexed(
                         )
                     })
                     .unwrap_or_default();
-                let mut proven = cap_regions::after_state_selection(
+                let proven = cap_regions::after_state_selection_with_fallback(
                     sketch,
                     resolution.scoped(histories),
                     state,
                     &offsets,
                     &required,
+                    true,
                 )?;
-                if proven.is_none() && !offsets.is_empty() {
-                    proven = cap_regions::after_state_selection(
-                        sketch,
-                        resolution.scoped(histories),
-                        state,
-                        &[],
-                        &required,
-                    )?;
-                }
                 if let Some(ResolvedProfileSelection::Regions(regions)) = proven {
                     if let Ok(selected) =
                         PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
@@ -1908,12 +1908,12 @@ fn historical_face_profile_selection(
     let Some((history, state)) = states.next() else {
         return Ok(None);
     };
-    let Some(topology) = history.topology(state) else {
-        return Ok(None);
-    };
     if states.next().is_some() {
         return Ok(None);
     }
+    let Some(topology) = history.topology(state) else {
+        return Ok(None);
+    };
     let Some(stream) = groups.first().and_then(|group| native_stream(&group.id)) else {
         return Ok(None);
     };

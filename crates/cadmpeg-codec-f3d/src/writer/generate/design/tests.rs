@@ -215,9 +215,7 @@ fn write_bytes_as(ir: &CadIr, missing_states: MissingStateForm) -> (ExportReport
         .plan(EncodeInput::new(ir, None).with_missing_states(missing_states))
         .and_then(|plan| plan.write_to(&mut bytes))
         .expect("the writer writes the design scope");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     crate::test_support::assert_decodes_back(&report, decoded.report());
     (report, decoded.into_parts().0, bytes)
 }
