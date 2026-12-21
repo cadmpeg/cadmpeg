@@ -1,8 +1,9 @@
+use crate::history_records::fast_map::FastSet;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::ids::{NativeId, SubdId};
 use cadmpeg_ir::members::NonEmptyMembers;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[doc = "Native inputs and evidence for a Form construction."]
@@ -483,7 +484,7 @@ impl FormConstruction {
             }
         }
         for list in &inputs.lists {
-            let mut ordinals = HashSet::new();
+            let mut ordinals = FastSet::default();
             if list.members.iter().any(|member| {
                 member.ordinal >= list.declared_count || !ordinals.insert(member.ordinal)
             }) {
@@ -516,7 +517,7 @@ impl FormConstruction {
         }) {
             return Err("invalid Form closure evidence");
         }
-        let mut counts = HashSet::new();
+        let mut counts = FastSet::default();
         if inputs
             .cardinality_evidence
             .iter()
@@ -551,7 +552,7 @@ impl FormConstruction {
         {
             return Err("duplicate Form observation path");
         }
-        let mut cages = HashSet::new();
+        let mut cages = FastSet::default();
         if observations
             .iter()
             .any(|observation| match &observation.binding {
@@ -573,7 +574,7 @@ impl FormConstruction {
                 return Err("invalid Form resource association");
             }
         }
-        let mut decoded_resources = HashSet::new();
+        let mut decoded_resources = FastSet::default();
         let mut ambiguous_resource = false;
         for observation in &observations {
             if let FormCageBinding::Decoded {
@@ -598,7 +599,7 @@ impl FormConstruction {
         if ambiguous_resource {
             return Err("ambiguous Form resource association");
         }
-        let mut undecoded_resources = HashSet::new();
+        let mut undecoded_resources = FastSet::default();
         for observation in &observations {
             if let FormCageBinding::Undecoded {
                 resource,
@@ -629,8 +630,8 @@ impl FormConstruction {
                 }
             }
         }
-        let mut selected = HashSet::new();
-        let mut positions = HashSet::new();
+        let mut selected = FastSet::default();
+        let mut positions = FastSet::default();
         let mut admit = |index: FormObservationIndex,
                          ordinal: Option<u32>,
                          cardinality: Option<u32>,

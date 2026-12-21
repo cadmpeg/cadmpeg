@@ -440,6 +440,22 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
     }
 }
 
+fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) -> bool) -> usize {
+    if slice.is_empty() || !pred(&slice[0]) {
+        return 0;
+    }
+    let mut lo = 0usize;
+    let mut step = 1usize;
+    while let Some(hi) = lo.checked_add(step).filter(|&hi| hi < slice.len()) {
+        if !pred(&slice[hi]) {
+            return lo + 1 + slice[lo + 1..hi].partition_point(pred);
+        }
+        lo = hi;
+        step = step.checked_mul(2).unwrap_or(slice.len());
+    }
+    lo + 1 + slice[lo + 1..].partition_point(pred)
+}
+
 /// Replace the run of rows with each set key by that key's rows and drop the
 /// run of each removed key, in a family sorted by key. Rows before the first
 /// run whose length changes stay in place.
@@ -468,7 +484,7 @@ fn replace_key_runs<'a, R: Clone + 'a>(
         if remove {
             removed.next();
         }
-        let start = cursor + family[cursor..].partition_point(|row| key(row) < target);
+        let start = cursor + gallop_partition_point(&family[cursor..], |row| key(row) < target);
         cursor = start;
         while cursor < family.len() && key(&family[cursor]) == target {
             cursor += 1;
@@ -1286,7 +1302,24 @@ fn apply_membership_inner(
     if intersects(&delta.inserted, &delta.deleted) {
         return Err(AsmTransitionError::InsertedPresent);
     }
-    let present = |slot: &&i64| family.binary_search(slot).is_ok();
+    let mut ins_cursor = 0usize;
+    let mut first_inserted_present = None;
+    for &slot in &delta.inserted {
+        ins_cursor += gallop_partition_point(&family[ins_cursor..], |&key| key < slot);
+        if family.get(ins_cursor) == Some(&slot) {
+            first_inserted_present = Some(slot);
+            break;
+        }
+    }
+    let mut del_cursor = 0usize;
+    let mut first_deleted_absent = None;
+    for &slot in &delta.deleted {
+        del_cursor += gallop_partition_point(&family[del_cursor..], |&key| key < slot);
+        if family.get(del_cursor) != Some(&slot) {
+            first_deleted_absent = Some(slot);
+            break;
+        }
+    }
     // A key-order merge of the family and the insertions meets an inserted
     // slot already present at that slot, and an absent deletion only at the
     // next merged slot above it.
@@ -1294,11 +1327,8 @@ fn apply_membership_inner(
         keys.get(keys.partition_point(|&key| key <= low))
             .is_some_and(|&key| key < high)
     };
-    match (
-        delta.inserted.iter().find(present),
-        delta.deleted.iter().find(|slot| !present(slot)),
-    ) {
-        (Some(&inserted), Some(&absent))
+    match (first_inserted_present, first_deleted_absent) {
+        (Some(inserted), Some(absent))
             if absent < inserted
                 && (follows(family, absent, inserted)
                     || follows(&delta.inserted, absent, inserted)) =>

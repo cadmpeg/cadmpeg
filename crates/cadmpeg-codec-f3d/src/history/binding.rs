@@ -1878,6 +1878,88 @@ struct ContainerUnit {
     kept_faces: Vec<i64>,
 }
 
+fn build_container_units(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    bodies: &[SlotId],
+    saved_limit: Option<i64>,
+    unit_scratch: &mut MarkSet<SlotId>,
+    pending_scratch: &mut Vec<SlotId>,
+) -> Vec<Option<ContainerUnit>> {
+    if bodies.len() >= 16 && cadmpeg_core::parallelism::available_helpers() >= 1 {
+        let slot_cap = interner.len();
+        let pool = std::sync::Mutex::new(Vec::<(MarkSet<SlotId>, Vec<SlotId>)>::new());
+        let built = cadmpeg_core::parallelism::Schedule::default().ordered(
+            bodies.len(),
+            |at| {
+                let body = bodies[at];
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    unit_scratch,
+                    pending_scratch,
+                ))
+            },
+            || Some(&pool),
+            |pool, at| {
+                let body = bodies[at];
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                let (mut unit, mut pending) = pool
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pop()
+                    .unwrap_or_else(|| (MarkSet::with_capacity(slot_cap), Vec::new()));
+                let res = Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    &mut unit,
+                    &mut pending,
+                ));
+                pool.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((unit, pending));
+                res
+            },
+        );
+        built.serial.into_iter().chain(built.parallel).collect()
+    } else {
+        bodies
+            .iter()
+            .map(|&body| {
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    unit_scratch,
+                    pending_scratch,
+                ))
+            })
+            .collect()
+    }
+}
+
 /// Container closure follows complete chains, but does not enter face loops.
 fn container_unit(
     live: &Live<'_>,
@@ -3508,8 +3590,15 @@ impl<'a> Binder<'a> {
             self.orphan_containers.insert(id);
         }
         let bodies = self.live.kind("body").to_vec();
-        for body in bodies {
-            let unit = self.build_container_unit(body);
+        let built = build_container_units(
+            &self.live,
+            &self.interner,
+            &bodies,
+            self.saved_limit,
+            &mut self.container_unit_scratch,
+            &mut self.container_pending_scratch,
+        );
+        for (body, unit) in bodies.into_iter().zip(built) {
             self.replace_container_diff(body, unit);
         }
         self.free_edges.clear();
@@ -3744,6 +3833,7 @@ impl<'a> Binder<'a> {
             return ContainerOutcome::Multi;
         }
         self.container_keys_scratch.clear();
+        let mut to_build = Vec::new();
         for i in 0..count {
             let body = self.affected_bodies_scratch.items()[i];
             if let Some(old) = self.containers.get(&body) {
@@ -3753,7 +3843,17 @@ impl<'a> Binder<'a> {
                     continue;
                 }
             }
-            let new_unit = self.build_container_unit(body);
+            to_build.push(body);
+        }
+        let built = build_container_units(
+            &self.live,
+            &self.interner,
+            &to_build,
+            self.saved_limit,
+            &mut self.container_unit_scratch,
+            &mut self.container_pending_scratch,
+        );
+        for (body, new_unit) in to_build.into_iter().zip(built) {
             if let Some(ref unit) = new_unit {
                 self.container_keys_scratch
                     .extend(unit.slots.iter().copied());

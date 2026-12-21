@@ -1414,6 +1414,8 @@ fn try_decode_text_model(
                     terminator: stream.terminator,
                 }),
                 sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes),
+                history_boundary: None,
+                cached_history_header: None,
             },
             decoded,
         ));

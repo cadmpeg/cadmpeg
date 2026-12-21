@@ -466,11 +466,12 @@ fn decode_asm_history(
 ) -> Result<Option<AsmHistory>, CodecError> {
     scan.with_entry_bytes(
         &history_brep.name,
-        |bytes| match crate::history::decode_with_budget(
+        |bytes| match crate::history::decode_with_budget_from(
             ctx,
             bytes,
             &history_brep.name,
             history_ref_width(history_brep),
+            history_brep.history_boundary.unwrap_or(0),
             budget,
         ) {
             Ok(history) => Ok(history),
