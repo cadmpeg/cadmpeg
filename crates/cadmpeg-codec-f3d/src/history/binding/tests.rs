@@ -1880,3 +1880,95 @@ fn build_container_units_matches_serial_container_unit() {
         assert_eq!(actual.kept_faces, expected.kept_faces);
     }
 }
+
+#[test]
+fn plan_steps_parallel_matches_serial_and_handles_over_budget() {
+    use cadmpeg_asm::history::{DeltaStateView, EntityChange};
+
+    let active_count = 4_i64;
+    let count = 28_usize;
+    let mut records = BTreeMap::new();
+    for slot in 0..active_count {
+        records.insert(slot, refs(slot, "edge", &[]));
+    }
+    let mut views = Vec::with_capacity(count);
+    let mut archived_ids = Vec::new();
+    for i in 0..count {
+        let node = i64::try_from(i).unwrap();
+        let changes = if i + 1 < count {
+            let rev = 100 + node;
+            records.insert(rev, refs(1, "edge", &[]));
+            archived_ids.push(rev);
+            vec![EntityChange::Update { old: rev, new: 1 }]
+        } else {
+            (1..active_count)
+                .map(|slot| EntityChange::Insert { new: slot })
+                .collect()
+        };
+        views.push(DeltaStateView {
+            state_id: node + 1,
+            node_index: node,
+            previous_ref: i.checked_sub(1).map(|p| i64::try_from(p).unwrap()),
+            next_ref: (i + 1 < count).then(|| node + 1),
+            changes,
+            records: Vec::new(),
+        });
+    }
+    let archive: crate::history_records::archive::HistoricalRecordArchive =
+        records.into_iter().collect();
+    let subtypes = cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]);
+    let full_work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let env_serial = super::ParallelBindEnv {
+        archive: &archive,
+        active_count,
+        archived_ids: &archived_ids,
+        source_subtypes: &subtypes,
+        header: None,
+        saved_limit: None,
+        bytes: &[],
+        work: &full_work,
+        workers: 1,
+        started: crate::clock::Instant::now(),
+    };
+    let env_par = super::ParallelBindEnv {
+        workers: 4,
+        ..env_serial
+    };
+
+    let super::Planned::Fits {
+        plans: s_plans,
+        stats: s_stats,
+        total_work: s_work,
+        ..
+    } = super::plan_steps_serial(&views, &env_serial)
+    else {
+        panic!("serial plan must fit");
+    };
+    let super::Planned::Fits {
+        plans: p_plans,
+        stats: p_stats,
+        total_work: p_work,
+        ..
+    } = super::plan_steps_parallel(&views, &env_par).expect("parallel plan must succeed")
+    else {
+        panic!("parallel plan must fit");
+    };
+    assert_eq!(p_plans.len(), s_plans.len());
+    assert_eq!(p_work, s_work);
+    assert_eq!(p_stats.full_records, s_stats.full_records);
+    assert_eq!(p_stats.steps, s_stats.steps);
+    for (p, s) in p_plans.iter().zip(&s_plans) {
+        assert_eq!(p.work_cost(), s.work_cost());
+        assert_eq!(p.decoded_record_count(), s.decoded_record_count());
+    }
+
+    let tight_work = WorkBudget::new(s_work - 1);
+    let tight_env = super::ParallelBindEnv {
+        work: &tight_work,
+        ..env_par
+    };
+    assert!(matches!(
+        super::plan_steps(&views, &tight_env),
+        super::Planned::OverBudget
+    ));
+}

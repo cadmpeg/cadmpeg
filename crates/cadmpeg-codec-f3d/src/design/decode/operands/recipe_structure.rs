@@ -320,7 +320,7 @@ pub(super) fn edge_recipe_delimiter(words: &[i32]) -> Option<&[i32]> {
     matches!(words.first(), Some(-1..=1)).then(|| &words[1..])
 }
 
-pub(super) fn recipe_delimiter(words: &[i32]) -> Option<&[i32]> {
+pub(crate) fn recipe_delimiter(words: &[i32]) -> Option<&[i32]> {
     matches!(words.first(), Some(-1 | 0)).then(|| &words[1..])
 }
 
@@ -609,7 +609,7 @@ pub(super) fn topology_recipe_references(
     Some(references)
 }
 
-pub(super) fn edge_recipe_entries(words: &[i32]) -> Option<Vec<DesignTopologyRecipeEntry>> {
+pub(crate) fn edge_recipe_entries(words: &[i32]) -> Option<Vec<DesignTopologyRecipeEntry>> {
     let mut entries = Vec::new();
     for entry in words.chunks_exact(8) {
         let parsed = (|| {

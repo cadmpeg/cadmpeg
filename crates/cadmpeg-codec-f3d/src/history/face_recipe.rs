@@ -10,8 +10,10 @@ use crate::records::topology::face::{
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+mod mixed_nodes;
+
 // resource-cap: MAX_FACE_RECIPE_MATCH_WORK = 4
-const MAX_FACE_RECIPE_MATCH_WORK: usize = 1 << 22;
+pub(super) const MAX_FACE_RECIPE_MATCH_WORK: usize = 1 << 22;
 const FAN_MATCH_PASSES: usize = 6;
 
 pub(super) fn bind_operation_operand<'a>(
@@ -418,7 +420,7 @@ impl FaceRecipeIndex {
     /// ordinals the recipe holds. The index answers no other operand, so a
     /// caller builds it only for one that passes.
     pub(super) fn reads(operand: &DesignFaceOperand) -> bool {
-        Self::counted(operand).is_some()
+        Self::counted(operand).is_some() || mixed_nodes::has_mixed_counted_recipe(operand)
     }
 
     /// The reference ordinals and node structures of a counted bounded-face
@@ -560,6 +562,17 @@ impl FaceRecipeIndex {
         resolved
     }
 
+    pub(super) fn resolve_boundary_program(
+        &self,
+        operand: &DesignFaceOperand,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        if let Some(recipe) = self.prepare(operand, Lanes::Any) {
+            return self.resolve_program_ranges(&recipe, false, true, work);
+        }
+        mixed_nodes::resolve_mixed_boundary_program(self, operand, work)
+    }
+
     fn resolve_loop_program(
         &self,
         operand: &DesignFaceOperand,
@@ -568,12 +581,30 @@ impl FaceRecipeIndex {
         let Some(recipe) = self.prepare(operand, Lanes::Any) else {
             return Ok(None);
         };
+        self.resolve_program_ranges(&recipe, true, false, work)
+    }
+
+    fn resolve_program_ranges(
+        &self,
+        recipe: &BoundaryRecipe<'_>,
+        single_loop: bool,
+        veto_missing_boundary: bool,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
         let mut resolved = None;
-        for face in recipe.candidates {
-            let (Some(boundary), Some(ranges)) =
-                (self.boundaries.get(&face), self.loops.get(&face))
+        for &face in &recipe.candidates {
+            let (Some(boundary), Some(loops)) = (self.boundaries.get(&face), self.loops.get(&face))
             else {
+                if veto_missing_boundary {
+                    return Ok(None);
+                }
                 continue;
+            };
+            let whole = 0..boundary.len();
+            let ranges = if single_loop {
+                loops.as_slice()
+            } else {
+                std::slice::from_ref(&whole)
             };
             for range in ranges {
                 let boundary = &boundary[range.clone()];

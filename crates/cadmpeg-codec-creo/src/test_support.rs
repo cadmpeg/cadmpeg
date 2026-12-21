@@ -223,6 +223,11 @@ pub(crate) fn push_named_analytic_prototype(
         payload.push(0);
         if *name == "half_angle" {
             payload.extend_from_slice(&[0x74, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x23]);
+        } else if matches!(*name, "radius" | "radius1" | "radius2") && *value == 0.0 {
+            // A named radius field stores zero as bare `18` (§3.2); the
+            // generic generated scalar's `0f` is the frame-slot unit literal
+            // in this lane, not zero.
+            payload.push(0x18);
         } else {
             push_generated_scalar(payload, *value);
         }

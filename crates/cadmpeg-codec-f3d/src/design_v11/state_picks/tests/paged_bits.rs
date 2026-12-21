@@ -224,6 +224,7 @@ fn entity_pool_slot_index_matches_brute_force_scan() {
         owned_features: FastSet::default(),
         entering: FastMap::default(),
         rollbacks: FastMap::default(),
+        order: crate::design_v11::read::FeatureOrder::new(&[]),
         configurations: vec![None],
         active_configuration: None,
         stateless: FastMap::default(),
