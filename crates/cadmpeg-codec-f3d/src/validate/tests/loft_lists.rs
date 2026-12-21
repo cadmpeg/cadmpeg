@@ -107,7 +107,7 @@ fn a_loft_section_that_names_an_unclosed_member_validates() {
     );
     assert_eq!(findings(new_body, vec![99, 103], profile, vec![104]), 1);
     assert_eq!(findings(new_body, vec![99, 99, 103], profile, vec![104]), 1);
-    assert_eq!(findings(new_body, vec![99, 104], None, vec![104]), 0);
+    assert_eq!(findings(new_body, vec![99, 103], None, vec![104]), 0);
     assert_eq!(findings(new_body, vec![99], None, vec![104]), 1);
     assert_eq!(findings(new_body, vec![99, 99], None, vec![104]), 1);
     assert_eq!(
