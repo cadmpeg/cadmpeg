@@ -245,3 +245,38 @@ fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes
     assert_eq!(reader.counter, 9);
     assert!(placement < reader.p);
 }
+
+/// Runs `late_unit_words_end` over `bytes`.
+fn late_end(bytes: &[u8]) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = crate::test_support::carchive::reader_over(&ctx, bytes);
+    super::super::dimension::late_unit_words_end(&reader)
+}
+
+/// `zeros` zero bytes, the three u16 `words`, ten zero bytes and an empty `CString`.
+fn late_words(zeros: usize, words: [u16; 3]) -> Vec<u8> {
+    let mut bytes = vec![0; zeros];
+    for word in words {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([0; 10]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes
+}
+
+#[test]
+fn an_entity_handle_list_can_end_with_late_unit_words_before_the_strings() {
+    for zeros in [0, 2, 56, 64] {
+        let bytes = late_words(zeros, [1, 1, 1]);
+        assert_eq!(late_end(&bytes), Some(zeros + 16), "{zeros}");
+    }
+}
+
+#[test]
+fn late_unit_words_are_non_zero_flags_within_the_reach() {
+    assert_eq!(late_end(&late_words(4, [1, 0, 1])), None);
+    assert_eq!(late_end(&late_words(4, [1, 17, 1])), None);
+    assert_eq!(late_end(&late_words(66, [1, 1, 1])), None);
+}
