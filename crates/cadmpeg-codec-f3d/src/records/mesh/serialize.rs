@@ -332,6 +332,8 @@ impl Serialize for DesignMeshFeature {
             texture_flags_count_offset: u64,
             texture_filename_count_offset: u64,
             bodies: SliceColumn<'a, DesignMeshBody, BodyRef<'a>>,
+            #[serde(skip_serializing_if = "<[super::DesignMeshUnjoinedBody]>::is_empty")]
+            unjoined_bodies: &'a [super::DesignMeshUnjoinedBody],
             textures: TextureRows<'a>,
             #[serde(skip_serializing_if = "<[super::DesignMeshOperationBody]>::is_empty")]
             operation_bodies: &'a [super::DesignMeshOperationBody],
@@ -339,7 +341,7 @@ impl Serialize for DesignMeshFeature {
         let collection_start = self.collection.record().byte_offset()
             + self.collection.prefix_len()
             + u64_from_index(crate::layout::paramesh_mesh_collection_base_prefix::LEN);
-        let body_count = u32::try_from(self.bodies.len())
+        let body_count = u32::try_from(self.bodies.len() + self.unjoined_bodies.len())
             .map_err(|_| serde::ser::Error::custom("mesh body count exceeds u32"))?;
         Wire {
             id: &self.id,
@@ -370,6 +372,7 @@ impl Serialize for DesignMeshFeature {
             texture_flags_count_offset: self.texture_table.flags_count_offset(),
             texture_filename_count_offset: self.texture_table.filename_count_offset(),
             bodies: SliceColumn::new(&self.bodies, BodyRef),
+            unjoined_bodies: &self.unjoined_bodies,
             textures: TextureRows(&self.texture_table),
             operation_bodies: &self.operation_bodies,
         }

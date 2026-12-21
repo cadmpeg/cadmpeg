@@ -459,3 +459,54 @@ fn mesh_inventory_counts_collection_members_without_container_geometry() {
             .all(|body| body.tessellation_id.is_none()));
     }
 }
+
+/// A mesh operation keeps the GUID and entry-name records of the state before
+/// it, which no mesh body names.
+#[test]
+fn records_of_an_earlier_mesh_state_leave_the_current_bodies_joined() {
+    let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
+    let second = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
+        .unwrap()
+        .into_iter()
+        .find(|frame| frame.entity_id == 117)
+        .unwrap()
+        .start;
+    put_reference(
+        &mut graph.bytes,
+        second + mesh_body::CONTAINER_GUID_REFERENCE,
+        103,
+    );
+    let parsed = super::parse_mesh_graph(&graph);
+    assert_eq!(parsed.features[0].bodies().len(), 2);
+    assert!(parsed.collections_joined);
+    assert!(parsed.losses.is_empty());
+    assert_eq!(parsed.unnamed_entries.len(), 1);
+}
+
+/// A body that a mesh operation makes names the scope of the operation, and no
+/// `Base Mesh Feature` scope lists it.
+#[test]
+fn a_listed_body_of_an_operation_scope_has_no_scope_ordinal() {
+    let mut graph = synthetic_mesh_graph_with_body_count(false, 1);
+    let body = sole_typed_frame(&graph, MESH_BODY_TYPE_GUID).start;
+    put_reference(
+        &mut graph.bytes,
+        body + mesh_body::FEATURE_SCOPE_REFERENCE,
+        122,
+    );
+    let parsed = super::parse_mesh_graph(&graph);
+    let [feature] = parsed.features.as_slice() else {
+        panic!("one mesh feature");
+    };
+    let [body] = feature.bodies() else {
+        panic!("one body");
+    };
+    assert_eq!(body.scope_record_index, Some(122));
+    assert_eq!(body.scope_body_ordinal, None);
+    assert_eq!(feature.scopes().count(), 0);
+    let wire = json::to_value(feature).unwrap();
+    assert_eq!(
+        json::from_value::<crate::records::mesh::DesignMeshFeature>(wire).unwrap(),
+        *feature
+    );
+}

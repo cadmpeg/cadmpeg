@@ -158,6 +158,18 @@ design_errors = 0
 features = 6
 design_errors = 0
 
+["mesh_comb_cut.f3d"]
+features = 5
+design_errors = 0
+
+["mesh_cut_flip.f3d"]
+features = 3
+design_errors = 0
+
+["mesh_cut_splitbody.f3d"]
+features = 3
+design_errors = 0
+
 ["mirror_remove.f3d"]
 features = 6
 design_errors = 0

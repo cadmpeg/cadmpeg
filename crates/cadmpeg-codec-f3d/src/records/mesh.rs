@@ -2031,6 +2031,15 @@ pub(crate) struct DesignMeshOperationBody {
     pub(crate) body: DesignMeshBody,
 }
 
+/// A body that a mesh collection lists and whose records do not join.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DesignMeshUnjoinedBody {
+    /// Position in the body list of the collection.
+    pub(crate) collection_ordinal: u32,
+    /// Record index of the mesh body.
+    pub(crate) record_index: u32,
+}
+
 /// One complete `Base Mesh Feature` Design graph.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignMeshFeatureWire")]
@@ -2046,8 +2055,10 @@ pub(crate) struct DesignMeshFeature {
     pub(crate) texture_table: DesignMeshTextureTable,
     /// Typed Design owner of the mesh-body collection.
     pub(crate) collection_owner: DesignMeshCollectionOwner,
-    /// Mesh bodies in the source collection order.
+    /// Joined mesh bodies in the source collection order.
     bodies: Vec<DesignMeshBody>,
+    /// Bodies that the collection lists and whose records do not join.
+    unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
     pub(crate) operation_bodies: Vec<DesignMeshOperationBody>,
 }
 
@@ -2076,13 +2087,21 @@ impl DesignMeshFeature {
         texture_table: DesignMeshTextureTable,
         collection_owner: DesignMeshCollectionOwner,
         bodies: Vec<DesignMeshBody>,
+        unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
     ) -> Result<Self, String> {
-        let body_count = u32::try_from(bodies.len()).map_err(|_| "bodies count must fit u32")?;
+        let body_count = u32::try_from(bodies.len() + unjoined_bodies.len())
+            .map_err(|_| "bodies count must fit u32")?;
         if collection.body_count() != u64::from(body_count) {
             return Err("bodies count must match collection_record.frame_length".into());
         }
-        if scopes.is_empty() && bodies.iter().any(|body| body.scope_record_index.is_some()) {
-            return Err("a mesh collection with a scoped body must name its scope".into());
+        if unjoined_bodies
+            .windows(2)
+            .any(|pair| pair[0].collection_ordinal >= pair[1].collection_ordinal)
+            || unjoined_bodies
+                .last()
+                .is_some_and(|body| body.collection_ordinal >= body_count)
+        {
+            return Err("unjoined bodies must follow the collection order".into());
         }
         if bodies
             .iter()
@@ -2105,15 +2124,12 @@ impl DesignMeshFeature {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             ordinals.sort_unstable();
-            if !ordinals
-                .iter()
-                .copied()
-                .eq(0..u32::try_from(ordinals.len())
-                    .map_err(|_| "scope body count must fit u32")?)
-            {
-                return Err("scope body ordinals must form an ordered run".into());
+            if ordinals.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err("scope body ordinals must be unique".into());
             }
-            let body_bytes = u64_from_index(ordinals.len()) * 11;
+            let body_bytes = ordinals
+                .last()
+                .map_or(0, |last| (u64::from(*last) + 1) * 11);
             let scope_prefix = owner.prefix_len();
             let scope_base_length = u64_from_index(crate::layout::paramesh_feature_scope_base::LEN);
             if body_bytes > owner.record().frame_length() - scope_prefix - scope_base_length {
@@ -2124,6 +2140,7 @@ impl DesignMeshFeature {
             let mut ids = bodies
                 .iter()
                 .map(|body| body.placement.record().record_index())
+                .chain(unjoined_bodies.iter().map(|body| body.record_index))
                 .collect::<std::collections::HashSet<_>>();
             if !data.entries.is_empty()
                 && data
@@ -2135,10 +2152,12 @@ impl DesignMeshFeature {
             }
         }
         if bodies.iter().any(|body| {
-            body.scope_record_index
-                .is_some_and(|index| !scope_ids.contains(&index))
+            body.scope_body_ordinal.is_some()
+                && body
+                    .scope_record_index
+                    .is_some_and(|index| !scope_ids.contains(&index))
         }) {
-            return Err("each body must name a collection scope".into());
+            return Err("a body with a scope ordinal must name a collection scope".into());
         }
         Ok(Self {
             #[cfg(test)]
@@ -2149,6 +2168,7 @@ impl DesignMeshFeature {
             texture_table,
             collection_owner,
             bodies,
+            unjoined_bodies,
             operation_bodies: Vec::new(),
         })
     }
@@ -2160,6 +2180,9 @@ impl DesignMeshFeature {
     }
     pub(crate) fn bodies(&self) -> &[DesignMeshBody] {
         &self.bodies
+    }
+    pub(crate) fn unjoined_bodies(&self) -> &[DesignMeshUnjoinedBody] {
+        &self.unjoined_bodies
     }
     pub(crate) fn all_bodies(&self) -> impl Iterator<Item = &DesignMeshBody> {
         self.bodies.iter().chain(
@@ -2297,9 +2320,10 @@ struct DesignMeshFeatureWire {
     body_count_offsets: [u64; 2],
     /// Ordered mesh-body record identities owned by the feature.
     body_record_indices: Vec<u32>,
-    /// Scope body-reference offsets parallel to `body_record_indices`.
+    /// Scope body-reference offsets of the bodies with a scope ordinal, in body
+    /// order.
     scope_body_reference_offsets: Vec<u64>,
-    /// Collection body-reference offsets parallel to `body_record_indices`.
+    /// Offsets of every body reference of the collection.
     collection_body_reference_offsets: Vec<u64>,
     /// Byte offset of the collection's texture-table reference.
     texture_table_reference_offset: u64,
@@ -2327,6 +2351,8 @@ struct DesignMeshFeatureWire {
     texture_filename_count_offset: u64,
     /// Mesh bodies in the source collection order.
     bodies: Vec<DesignMeshBodyWire>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
     /// Texture resources in flags-map order.
     textures: Vec<DesignMeshTextureResourceWire>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2361,12 +2387,14 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
             != wire
                 .bodies
                 .iter()
-                .filter(|body| body.scope_record_index.is_some())
+                .filter(|body| body.scope_body_ordinal.is_some())
                 .count()
         {
             return Err("scope_body_reference_offsets must match the scoped bodies".into());
         }
-        if wire.collection_body_reference_offsets.len() != wire.bodies.len() {
+        if wire.collection_body_reference_offsets.len()
+            != wire.bodies.len() + wire.unjoined_bodies.len()
+        {
             return Err("collection_body_reference_offsets must match bodies".into());
         }
         if !wire.body_record_indices.iter().copied().eq(wire
@@ -2391,7 +2419,8 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
         let collection = DesignMeshCollection::new(
             wire.collection_record,
             wire.collection_base_record,
-            u32::try_from(bodies.len()).map_err(|_| "bodies count must fit u32")?,
+            u32::try_from(bodies.len() + wire.unjoined_bodies.len())
+                .map_err(|_| "bodies count must fit u32")?,
             wire.collection_flagged_data,
         )?;
         let collection = match wire.collection_received_count {
@@ -2436,6 +2465,7 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
                 Some(_) => return Err("collection owner frame and name count conflict".into()),
             },
             bodies,
+            wire.unjoined_bodies,
         )?;
         feature.operation_bodies = wire.operation_bodies;
         if feature.operation_bodies.iter().any(|operation| {
@@ -2492,6 +2522,7 @@ impl From<DesignMeshFeature> for DesignMeshFeatureWire {
         ) = value.texture_table.into_wire();
         Self {
             operation_bodies: value.operation_bodies,
+            unjoined_bodies: value.unjoined_bodies,
             body_record_indices,
             scope_body_reference_offsets,
             collection_body_reference_offsets,
