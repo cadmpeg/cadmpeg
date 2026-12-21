@@ -815,7 +815,7 @@ pub(super) fn after_state_cap_offsets(
     match &travel.sides {
         TravelSides::Symmetric(end) => {
             let half = end.blind()? / 2.0;
-            Some(vec![start - half, start + half])
+            Some(vec![-half, half])
         }
         TravelSides::One(end) => {
             let mut offsets = vec![start];
@@ -965,7 +965,11 @@ pub(super) fn after_state_selection(
             .enumerate()
             .filter_map(|(i, region)| cap.contains_carriers(region.point, tolerance).then_some(i))
             .collect();
-        if selected.is_empty() {
+        if selected.is_empty()
+            || selected
+                .iter()
+                .any(|index| sampled[*index].region.encloses_island)
+        {
             continue;
         }
         let agreement = outlines_agree(
@@ -1017,7 +1021,15 @@ pub(super) fn after_state_selection(
         outline_assumed |= sampled_agreement;
         chosen = Some(selected);
     }
+    let island_absence_assumed = chosen.as_ref().is_some_and(|selected| {
+        selected
+            .iter()
+            .any(|index| sampled[*index].region.island_absence_assumed)
+    });
     let result = chosen.and_then(|selected| trimmed_selection(&sampled, &selected, tolerance));
+    if result.is_some() && island_absence_assumed {
+        resolution.profile_work.note_island_absence_assumed();
+    }
     if result.is_some() && carrier_assumed {
         resolution.profile_work.note_cap_carrier_assumed();
     }

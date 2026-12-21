@@ -167,7 +167,7 @@ fn symmetric_cap_planes_use_half_the_total_distance() {
             drafted: false,
         }),
     };
-    assert_eq!(cap::after_state_cap_offsets(&travel), Some(vec![-2.0, 8.0]));
+    assert_eq!(cap::after_state_cap_offsets(&travel), Some(vec![-5.0, 5.0]));
     travel.sides = TravelSides::Symmetric(TravelEnd::Distance {
         length: 10.0,
         drafted: true,
@@ -359,4 +359,36 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
     .unwrap();
     assert_eq!(neutral.outer.len(), 4);
     assert!(neutral.holes.is_empty());
+}
+
+#[test]
+fn after_state_cap_rejects_a_region_that_encloses_an_island() {
+    let sketch = xy_sketch();
+    let outline = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (0.0, 4.0)];
+    let mut entities = polygon("outline", &outline);
+    entities.push(circle("island", (5.0, 2.0), 1.0));
+    let history = cut_history(
+        AsmHistoricalTopology::default(),
+        plane_faces(&[(1, 0.0, vec![outline])]),
+    );
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let work = ProfileGeometryWork::new();
+    let resolution = ScopedExtrudeProfileResolution {
+        entities: &entities,
+        spatial_entities: &[],
+        histories: std::slice::from_ref(&history),
+        linear_tolerance: TOLERANCE,
+        angular_tolerance: 1e-9,
+        profile_work: &work,
+        ctx: &ctx,
+    };
+    let selected = cap::after_state_selection(
+        &sketch,
+        resolution,
+        2,
+        &[0.0],
+        &std::collections::HashSet::new(),
+    )
+    .unwrap();
+    assert!(selected.is_none());
 }
