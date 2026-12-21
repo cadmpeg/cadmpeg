@@ -82,6 +82,7 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{RetainedSourceRecord, SourceFidelity};
@@ -2525,7 +2526,7 @@ impl<'r> Reader<'r, '_> {
                 .filter_map(|&at| previous[at].1.source.as_ref())
                 .collect::<Vec<_>>();
             let held = carrying.carried.len();
-            if let Err(reason) = self.carry(&delta, &sources, &mut carrying)? {
+            if let Err(reason) = self.carry(&mut delta, &sources, &mut carrying)? {
                 return Ok(Some(chain.stop(index, reason)));
             }
             let owing =
@@ -2715,11 +2716,15 @@ impl<'r> Reader<'r, '_> {
 
     /// Adds to the records `carrying` carries each native record of
     /// `sources` that a record of `delta` references and that neither the
-    /// document nor `carrying` holds. The inner error names a native record
-    /// whose bytes differ from those of the record with its id.
+    /// document nor `carrying` holds. When a historical state stores different
+    /// bytes under an existing record id (as when an ASM history overwrites an
+    /// undecoded spline slot in place), the historical copy is carried under a
+    /// deterministic content-qualified id and references to it inside
+    /// `delta.records` are rewritten to match. The inner error names a native
+    /// record whose conflict cannot be disambiguated or whose links are absent.
     fn carry(
         &self,
-        delta: &StateDelta,
+        delta: &mut StateDelta,
         sources: &[&Source],
         carrying: &mut Carrying<'_, '_>,
     ) -> Result<Result<(), String>, CodecError> {
@@ -2732,48 +2737,61 @@ impl<'r> Reader<'r, '_> {
             return Ok(Ok(()));
         }
         let mut additions = Vec::new();
+        let mut rewrites = HashMap::<String, String>::new();
+        let ir = carrying.ir;
+        let native = carrying.native.get_or_insert_with(|| native_ids(ir));
+        let positions = &carrying.positions;
+        let carried = &*carrying.carried;
         for id in referenced(self.ctx, &delta.records, &held)? {
             let unknown = held[id.as_str()];
-            if let Some(retained) = self.fidelity.retained_record(&id) {
-                if same_bytes(retained, unknown) {
-                    continue;
+            let record = match resolve_carry_id(
+                &id,
+                unknown,
+                self.fidelity,
+                |key| native.contains(key),
+                |key| positions.get(key).map(|&index| &carried[index]),
+            ) {
+                CarryChoice::Reuse => continue,
+                CarryChoice::Keep => unknown.clone(),
+                CarryChoice::Rewrite(candidate_id, needs_add) => {
+                    rewrites.insert(id.clone(), candidate_id.as_str().to_owned());
+                    if !needs_add {
+                        continue;
+                    }
+                    let mut renamed = unknown.clone();
+                    renamed.set_id(candidate_id);
+                    renamed
                 }
-                return Ok(Err(format!(
-                    "its native record {id} differs from the document's record {id}"
-                )));
-            }
-            if carrying.native().contains(id.as_str()) {
-                return Ok(Err(format!(
-                    "the document holds its native record {id} without its bytes"
-                )));
-            }
-            if let Some(&earlier) = carrying.positions.get(id.as_str()) {
-                let earlier = &carrying.carried[earlier];
-                if earlier.data().is_some() && earlier.data() == unknown.data() {
-                    continue;
-                }
-                return Ok(Err(format!(
-                    "two states hold the native record {id} with different bytes"
-                )));
-            }
-            for link in unknown.links() {
-                if !(carrying.document().contains(link.as_str())
-                    || carrying.native().contains(link.as_str())
+                CarryChoice::Conflict(reason) => return Ok(Err(reason)),
+            };
+            for link in record.links() {
+                let document = carrying.document.get_or_insert_with(|| ids(&ir.geometry));
+                if !(document.contains(link.as_str())
+                    || native.contains(link.as_str())
                     || self.fidelity.retained_record(link).is_some())
                 {
                     return Ok(Err(format!(
-                        "its native record {id} links {link}, which the document does not hold"
+                        "its native record {} links {link}, which the document does not hold",
+                        record.id()
                     )));
                 }
             }
-            additions.push(unknown);
+            additions.push(record);
+        }
+        if !rewrites.is_empty() {
+            let mut map = IdentityMap::new(|id: &str| {
+                Ok(rewrites.get(id).cloned().unwrap_or_else(|| id.to_owned()))
+            });
+            delta.records =
+                std::mem::take(&mut delta.records).rewrite_identities(self.ctx, &mut map)?;
+            map.finish()?;
         }
         for unknown in additions {
             carrying
                 .positions
                 .entry(unknown.id().as_str().to_owned())
                 .or_insert(carrying.carried.len());
-            carrying.carried.push(unknown.clone());
+            carrying.carried.push(unknown);
         }
         Ok(Ok(()))
     }
@@ -2835,18 +2853,6 @@ impl<'r, 'c> Carrying<'r, 'c> {
             native: None,
             document: None,
         }
-    }
-
-    /// The ids of the document's native unknown records.
-    fn native(&mut self) -> &HashSet<&'r str> {
-        let ir = self.ir;
-        self.native.get_or_insert_with(|| native_ids(ir))
-    }
-
-    /// The record ids of the document's geometry.
-    fn document(&mut self) -> &BTreeSet<&'r str> {
-        let ir = self.ir;
-        self.document.get_or_insert_with(|| ids(&ir.geometry))
     }
 }
 
@@ -2911,29 +2917,30 @@ impl StepStop for CarryStop<'_, '_, '_> {
         };
         for id in referenced {
             let unknown = held[id.as_str()];
-            if let Some(retained) = self.fidelity.retained_record(&id) {
-                if same_bytes(retained, unknown) {
-                    continue;
+            match resolve_carry_id(
+                &id,
+                unknown,
+                self.fidelity,
+                |key| {
+                    self.native
+                        .get_or_init(|| native_ids(self.ir))
+                        .contains(key)
+                },
+                |key| self.carried.get(key),
+            ) {
+                CarryChoice::Reuse => {}
+                CarryChoice::Keep => {
+                    self.carried.insert(id, unknown.clone());
                 }
-                return true;
-            }
-            if self
-                .native
-                .get_or_init(|| native_ids(self.ir))
-                .contains(id.as_str())
-            {
-                return true;
-            }
-            match self.carried.entry(id) {
-                std::collections::hash_map::Entry::Occupied(earlier) => {
-                    let earlier = earlier.get().data();
-                    if !(earlier.is_some() && earlier == unknown.data()) {
-                        return true;
+                CarryChoice::Rewrite(candidate_id, needs_add) => {
+                    if needs_add {
+                        let mut renamed = unknown.clone();
+                        renamed.set_id(candidate_id.clone());
+                        self.carried
+                            .insert(candidate_id.as_str().to_owned(), renamed);
                     }
                 }
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(unknown.clone());
-                }
+                CarryChoice::Conflict(_) => return true,
             }
         }
         false
@@ -3053,6 +3060,75 @@ fn same_bytes(retained: &RetainedSourceRecord, unknown: &UnknownRecord) -> bool 
         (None, Some(unknown)) => retained.sha256() == cadmpeg_ir::hash::sha256_hex(unknown),
         (_, None) => false,
     }
+}
+
+enum CarryChoice {
+    /// An identical record is already present under `id`.
+    Reuse,
+    /// `id` is free; carry `unknown` unchanged.
+    Keep,
+    /// Carry `unknown` under a content-qualified id (adding it only when the
+    /// boolean is `true`) and rewrite references inside `delta.records`.
+    Rewrite(cadmpeg_ir::ids::UnknownId, bool),
+    /// The conflict cannot be resolved without losing record identity or bytes.
+    Conflict(String),
+}
+
+fn resolve_carry_id<'a>(
+    id: &str,
+    unknown: &UnknownRecord,
+    fidelity: &SourceFidelity,
+    mut native: impl FnMut(&str) -> bool,
+    carried: impl Fn(&str) -> Option<&'a UnknownRecord>,
+) -> CarryChoice {
+    let reason = if let Some(retained) = fidelity.retained_record(id) {
+        if same_bytes(retained, unknown) {
+            return CarryChoice::Reuse;
+        }
+        format!("its native record {id} differs from the document's record {id}")
+    } else if native(id) {
+        return CarryChoice::Conflict(format!(
+            "the document holds its native record {id} without its bytes"
+        ));
+    } else if let Some(earlier) = carried(id) {
+        if earlier.data().is_some() && earlier.data() == unknown.data() {
+            return CarryChoice::Reuse;
+        }
+        format!("two states hold the native record {id} with different bytes")
+    } else {
+        return CarryChoice::Keep;
+    };
+    let Some(bytes) = unknown.data() else {
+        return CarryChoice::Conflict(reason);
+    };
+    let digest = cadmpeg_ir::hash::sha256_hex(bytes);
+    for len in [16_usize, 64_usize] {
+        let Some(candidate_id) = content_qualified_id(id, &digest, len) else {
+            break;
+        };
+        let key = candidate_id.as_str();
+        if let Some(retained) = fidelity.retained_record(key) {
+            if same_bytes(retained, unknown) {
+                return CarryChoice::Rewrite(candidate_id, false);
+            }
+            continue;
+        }
+        if native(key) {
+            continue;
+        }
+        if let Some(earlier) = carried(key) {
+            if earlier.data().is_some() && earlier.data() == Some(bytes) {
+                return CarryChoice::Rewrite(candidate_id, false);
+            }
+            continue;
+        }
+        return CarryChoice::Rewrite(candidate_id, true);
+    }
+    CarryChoice::Conflict(reason)
+}
+
+fn content_qualified_id(id: &str, digest: &str, len: usize) -> Option<cadmpeg_ir::ids::UnknownId> {
+    cadmpeg_ir::ids::UnknownId::mint(format!("{id}.s{}", &digest[..len])).ok()
 }
 
 /// Where the state `state` after the item with scope tail `tail` lies among
