@@ -17,8 +17,9 @@ use super::face_operand_history::{
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::face_resolution::historical_brep_source;
 use super::recipe_index::RecipeTopologyCache;
+use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
-use super::vertex_recipes::vertex_recipe_candidate;
+use super::vertex_recipes::{recipe_reference_common_vertex, vertex_recipe_candidate};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_unambiguous_design_primary_frames,
@@ -30,12 +31,15 @@ use crate::design::decode::operands::face_operand_frames::{parse_face_operand, F
 use crate::design::decode::operands::recipe_operands::{
     parse_recipe_operand, parse_vertex_recipe, RecipeOperandTerminator,
 };
+use crate::design::decode::operands::recipe_structure::{
+    edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
+};
 use crate::history_records::states::unique_history_state;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory, HeldTopologies};
 use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::decal::DesignRecordHeader;
-use crate::records::dimensions::DesignRecipeReference;
+use crate::records::dimensions::{reference_lanes, DesignRecipeReference};
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::work_geometry::{DesignVertexRecipe, DesignVertexRecipeDraft};
@@ -95,6 +99,9 @@ pub(crate) fn resolve_sketch_derivation_sources(
         .iter()
         .map(|history| (history.id.as_str(), history))
         .collect();
+    let history_scopes_by_stream = history_scopes_by_stream(inputs.scopes, inputs.timelines);
+    let source_ordinals =
+        crate::design::features::ordinals(inputs.scopes, inputs.timelines).positions;
 
     let mut recipes_by_stream: HashMap<&str, Vec<&ConstructionRecipe>> = HashMap::new();
     for recipe in inputs.recipes {
@@ -121,6 +128,10 @@ pub(crate) fn resolve_sketch_derivation_sources(
         if scope.kind() != DesignFeatureKind::Sketch {
             continue;
         }
+        let Some(&sketch_ordinal) = source_ordinals.get(&(stream, derivation.sketch_reference))
+        else {
+            continue;
+        };
         let Some(&(preceding_scope_id, state_id)) =
             entering_states.get(&(stream, derivation.sketch_reference))
         else {
@@ -138,14 +149,11 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 let state = matches.next()?;
                 matches.next().is_none().then_some((history, state))
             });
-        let Some((history, state)) =
-            bound_history.or_else(|| unique_history_state(inputs.histories, state_id))
-        else {
-            continue;
-        };
-        let Some(topology) = held.topology(history, state) else {
-            continue;
-        };
+        let primary_state = bound_history
+            .or_else(|| unique_history_state(inputs.histories, state_id))
+            .and_then(|(history, state)| {
+                Some((history, state.state_id, held.topology(history, state)?))
+            });
         let Some(&source_header) = headers_by_key.get(&(stream, derivation.source_reference))
         else {
             continue;
@@ -218,28 +226,45 @@ pub(crate) fn resolve_sketch_derivation_sources(
         else {
             continue;
         };
-        let Some((entity_kind, slot)) = resolve_recipe_member(
-            ctx,
-            RecipeMember {
-                bytes,
-                offsets,
-                stream,
-                scope,
-                group_record_index: group.record_index,
-                member_header,
-                member_end: member_limit,
-                first_kind: first_recipe.kind,
-                recipes: inputs.recipes,
-            },
-            topology,
-            &mut caches,
-        )?
-        else {
+        let recipe_member = RecipeMember {
+            bytes,
+            offsets,
+            stream,
+            scope,
+            group_record_index: group.record_index,
+            member_header,
+            member_end: member_limit,
+            first_kind: first_recipe.kind,
+            recipes: inputs.recipes,
+        };
+        let resolved = if let Some((primary_history, primary_state_id, topology)) = primary_state {
+            resolve_recipe_member(ctx, recipe_member, topology, &mut caches)?
+                .map(|(entity_kind, slot)| (primary_history, primary_state_id, entity_kind, slot))
+        } else {
+            None
+        };
+        let resolved = match resolved {
+            Some(hit) => Some(hit),
+            None if inputs.histories.len() > 1 => {
+                let primary_id = primary_state.map(|(history, _, _)| history.id.as_str());
+                let siblings = preceding_sibling_history_states(
+                    history_scopes_by_stream.get(stream).map(Vec::as_slice),
+                    sketch_ordinal,
+                    primary_id,
+                    inputs.scope_histories,
+                    &histories_by_id,
+                    &held,
+                );
+                resolve_in_unique_sibling(ctx, recipe_member, &siblings, &mut caches)?
+            }
+            None => None,
+        };
+        let Some((history, resolved_state_id, entity_kind, slot)) = resolved else {
             continue;
         };
         derivation.resolved_source = Some(SketchDerivationResolvedSource {
             member_record_index: member_index,
-            state_id,
+            state_id: resolved_state_id,
             brep_source: historical_brep_source(&history.id).map(str::to_owned),
             entity_kind,
             slot,
@@ -270,6 +295,116 @@ fn recipe_record_bounds(
         .and_then(|next| offsets.first_at_or_after(position, next))
         .unwrap_or(bytes_len);
     Some((u64::try_from(rec_start).ok()?, u64::try_from(limit).ok()?))
+}
+
+/// A history-bearing feature scope ordered along a Design stream timeline.
+#[derive(Clone, Copy)]
+struct HistoryScopeEntry<'a> {
+    ordinal: u64,
+    scope_id: &'a str,
+    state_id: i64,
+}
+
+/// Group all history-bearing scopes by stream, sorted by timeline ordinal.
+fn history_scopes_by_stream<'a>(
+    scopes: &'a [DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+) -> HashMap<&'a str, Vec<HistoryScopeEntry<'a>>> {
+    let source_ordinals = crate::design::features::ordinals(scopes, timelines).positions;
+    let mut by_stream: HashMap<&'a str, Vec<HistoryScopeEntry<'a>>> = HashMap::new();
+    for scope in scopes {
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        let Some(&ordinal) = source_ordinals.get(&(stream, scope.record_index)) else {
+            continue;
+        };
+        let Some(state_id) = scope.history_state_id() else {
+            continue;
+        };
+        by_stream
+            .entry(stream)
+            .or_default()
+            .push(HistoryScopeEntry {
+                ordinal,
+                scope_id: scope.id.as_str(),
+                state_id,
+            });
+    }
+    for entries in by_stream.values_mut() {
+        entries.sort_by_key(|entry| entry.ordinal);
+    }
+    by_stream
+}
+
+/// For each distinct ASM history other than `primary_history_id`, collect the
+/// latest history-bearing feature state strictly preceding `sketch_ordinal` in
+/// the same stream.
+fn preceding_sibling_history_states<'a>(
+    stream_entries: Option<&[HistoryScopeEntry<'a>]>,
+    sketch_ordinal: u64,
+    primary_history_id: Option<&str>,
+    scope_histories: &HashMap<String, String>,
+    histories_by_id: &HashMap<&str, &'a AsmHistory>,
+    held: &'a HeldTopologies<'a>,
+) -> Vec<(&'a AsmHistory, i64, &'a AsmHistoricalTopology)> {
+    let Some(entries) = stream_entries else {
+        return Vec::new();
+    };
+    let end = entries.partition_point(|entry| entry.ordinal < sketch_ordinal);
+    let mut seen_histories = HashSet::new();
+    if let Some(primary) = primary_history_id {
+        seen_histories.insert(primary);
+    }
+    let mut out = Vec::new();
+    for entry in entries[..end].iter().rev() {
+        let Some(history_id) = scope_histories.get(entry.scope_id) else {
+            continue;
+        };
+        let Some(&history) = histories_by_id.get(history_id.as_str()) else {
+            continue;
+        };
+        if !seen_histories.insert(history.id.as_str()) {
+            continue;
+        }
+        let mut matches = history
+            .states()
+            .iter()
+            .filter(|state| state.state_id == entry.state_id);
+        let Some(state) = matches.next() else {
+            continue;
+        };
+        if matches.next().is_some() {
+            continue;
+        }
+        let Some(topology) = held.topology(history, state) else {
+            continue;
+        };
+        out.push((history, state.state_id, topology));
+    }
+    out
+}
+
+/// Resolve a recipe member against sibling histories' preceding states,
+/// returning a match only when exactly one sibling history resolves it.
+fn resolve_in_unique_sibling<'a>(
+    ctx: &DecodeContext<'_>,
+    member: RecipeMember<'_>,
+    siblings: &[(&'a AsmHistory, i64, &'a AsmHistoricalTopology)],
+    caches: &mut SketchDerivationCaches<'a>,
+) -> Result<Option<(&'a AsmHistory, i64, SketchDerivationEntityKind, i64)>, CodecError> {
+    let mut found = None;
+    for &(history, state_id, topology) in siblings {
+        let Some((entity_kind, slot)) = resolve_recipe_member(ctx, member, topology, caches)?
+        else {
+            continue;
+        };
+        if found.is_some() {
+            return Ok(None);
+        }
+        found = Some((history, state_id, entity_kind, slot));
+    }
+    Ok(found)
 }
 
 /// For each `Sketch` scope in an ordered timeline, find the last
@@ -382,7 +517,13 @@ fn resolve_recipe_member<'a>(
             ) else {
                 return Ok(None);
             };
-            let slot = resolve_edge_source(&mut parsed.recipe_references, topology, caches)?;
+            let slot = resolve_edge_source(
+                ctx,
+                &mut parsed.recipe_references,
+                &parsed.recipe_program,
+                topology,
+                caches,
+            )?;
             Ok(slot.map(|slot| (SketchDerivationEntityKind::Edge, slot)))
         }
         ConstructionRecipeKind::Vertex => {
@@ -501,10 +642,13 @@ pub(crate) fn resolve_face_source<'a>(
 
 /// Resolve an edge derivation recipe against the sketch's entering history
 /// topology. Returns a slot only when the recipe references uniquely prove one
-/// live edge in `topology` — either by direct edge-tag intersection or as the
+/// live edge in `topology` — by direct edge-tag intersection, by the recipe's
+/// primary-side face pair when the program structure decodes cleanly, or as the
 /// sole boundary edge shared by two or more distinct uniquely named faces.
 pub(crate) fn resolve_edge_source<'a>(
+    ctx: &DecodeContext<'_>,
     references: &mut [DesignRecipeReference],
+    recipe_program: &[i32],
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
 ) -> Result<Option<i64>, CodecError> {
@@ -538,6 +682,42 @@ pub(crate) fn resolve_edge_source<'a>(
         }
     }
     let live_faces: HashSet<i64> = topology.faces.iter().copied().collect();
+    let boundary_index = caches
+        .topology_queries
+        .vertices
+        .get(topology, VertexBoundaryIndex::new);
+    if let Ok(Some(structure)) = edge_recipe_structure_within(
+        ctx,
+        &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK),
+        recipe_program,
+    ) {
+        let lanes = reference_lanes(references);
+        if let Some(edge) = primary_reference_common_edge(&structure, |ordinal| {
+            let lane = lanes.get(ordinal)?;
+            let mut slots: Vec<i64> = lane
+                .iter()
+                .flat_map(|reference| reference.candidate_faces.iter())
+                .filter_map(|id| stable_ref(id.as_str()))
+                .filter(|slot| live_faces.contains(slot))
+                .collect();
+            slots.sort_unstable();
+            slots.dedup();
+            let [face] = slots.as_slice() else {
+                return None;
+            };
+            let edges = boundary_index.boundaries.get(face)?;
+            Some((
+                *face,
+                edges
+                    .iter()
+                    .copied()
+                    .filter(|slot| live_edges.contains(slot))
+                    .collect(),
+            ))
+        }) {
+            return Ok(Some(edge));
+        }
+    }
     let mut unique_faces = Vec::new();
     for reference in references.iter() {
         let mut slots: Vec<i64> = reference
@@ -557,10 +737,6 @@ pub(crate) fn resolve_edge_source<'a>(
     if unique_faces.len() < 2 {
         return Ok(None);
     }
-    let boundary_index = caches
-        .topology_queries
-        .vertices
-        .get(topology, VertexBoundaryIndex::new);
     let mut shared: Option<HashSet<i64>> = None;
     for face in &unique_faces {
         let Some(edges) = boundary_index.boundaries.get(face) else {
@@ -600,11 +776,10 @@ pub(crate) fn resolve_vertex_source<'a>(
         )?;
     }
     let live_vertices: HashSet<i64> = topology.vertices.iter().copied().collect();
-    Ok(
-        vertex_recipe_candidate(recipe, topology, &mut caches.topology_queries)
-            .map(|(slot, _)| slot)
-            .filter(|slot| live_vertices.contains(slot)),
-    )
+    let vertex = vertex_recipe_candidate(recipe, topology, &mut caches.topology_queries)
+        .map(|(slot, _)| slot)
+        .or_else(|| recipe_reference_common_vertex(recipe, topology, &mut caches.topology_queries));
+    Ok(vertex.filter(|slot| live_vertices.contains(slot)))
 }
 
 #[cfg(test)]
@@ -728,49 +903,73 @@ mod tests {
 
     #[test]
     fn edge_source_resolves_unique_direct_edge_and_shared_face_edge_and_rejects_ambiguous() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let topology = box_corner_topology();
         let mut caches = SketchDerivationCaches::default();
 
         // Direct unique edge tag.
         let mut refs = vec![recipe_ref("7", 700, 10)];
         assert_eq!(
-            resolve_edge_source(&mut refs, &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             Some(100)
         );
 
         // Ambiguous direct edge tag without narrowing face intersection -> None.
         let mut refs = vec![recipe_ref("8", 700, 10)];
         assert_eq!(
-            resolve_edge_source(&mut refs, &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             None
         );
 
         // Intersection of two edge tag sets narrows to 100.
         let mut refs = vec![recipe_ref("8", 700, 10), recipe_ref("7", 700, 20)];
         assert_eq!(
-            resolve_edge_source(&mut refs, &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             Some(100)
         );
 
         // Two distinct uniquely named faces (10, 20) share only edge 100.
         let mut refs = vec![recipe_ref("1", 500, 10), recipe_ref("2", 500, 20)];
         assert_eq!(
-            resolve_edge_source(&mut refs, &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             Some(100)
         );
 
         // One face alone cannot uniquely prove an edge.
         let mut refs = vec![recipe_ref("1", 500, 10)];
         assert_eq!(
-            resolve_edge_source(&mut refs, &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             None
         );
 
         // Ambiguous face tag resolves to no edge.
         let mut refs = vec![recipe_ref("9", 600, 10), recipe_ref("2", 500, 20)];
         assert_eq!(
-            resolve_edge_source(&mut refs, &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             None
+        );
+
+        // Primary-side face pair resolves edge 100 even when a third fan face
+        // (30) is also present in the recipe references.
+        let primary_side_program = [
+            -1, -1, 2, 0, -1, 1, -1, 2, -1, 3, 1, -1, 0, -1, 2, -1, 0, 0, -1, 3, 0, -1, 0, -1, 0,
+            -1, 0, 0, -1,
+        ];
+        let mut refs = vec![
+            recipe_ref("1", 500, 10),
+            recipe_ref("2", 500, 20),
+            recipe_ref("3", 500, 30),
+        ];
+        assert_eq!(
+            resolve_edge_source(
+                &ctx,
+                &mut refs,
+                &primary_side_program,
+                &topology,
+                &mut caches
+            )
+            .unwrap(),
+            Some(100)
         );
     }
 
@@ -825,9 +1024,280 @@ mod tests {
             recipe_ref("2", 500, 20),
             recipe_ref("3", 500, 30),
         ]);
+        // Faces {10, 20} share boundary vertices {1000, 1001, 1002, 1003};
+        // intersecting with face 20 ({1000, 1001, 1003}) and face 30
+        // ({1000, 1002, 1003}) still leaves {1000, 1003} -> ambiguous -> None.
         assert_eq!(
             resolve_vertex_source(&mut recipe, &topology, &mut caches).unwrap(),
             None
         );
+
+        // Multi-candidate face tag ("9" -> faces 10 and 20) narrowed with face 30
+        // uniquely resolves to vertex 1000 even when the vertex has no carrier
+        // point position.
+        let mut topology_no_pos = topology.clone();
+        topology_no_pos.vertex_points.clear();
+        topology_no_pos.point_positions.clear();
+        // Remove vertex 1003 from face 20's extra edge so face 30 and {10,20}
+        // share only vertex 1000.
+        let mut topology_unique = topology_no_pos;
+        topology_unique.persistent_subentity_tags.push(tag(
+            AsmHistoricalEntityKind::Face,
+            10,
+            "10",
+            610,
+        ));
+        topology_unique.persistent_subentity_tags.push(tag(
+            AsmHistoricalEntityKind::Face,
+            20,
+            "10",
+            610,
+        ));
+        // Face 10 boundary: edges 100(1000,1001), 101(1000,1002) -> {1000,1001,1002}
+        // Face 20 boundary: edges 100(1000,1001), 102(1000,1003) -> {1000,1001,1003}
+        // Union of {10, 20}: {1000,1001,1002,1003}; replace edge 103 endpoints so
+        // face 30 only shares vertex 1000 with face 10:
+        topology_unique.vertices.push(1004);
+        topology_unique.vertices.push(1005);
+        topology_unique.edge_vertices = vec![
+            AsmHistoricalEdge {
+                edge: 100,
+                start_vertex: 1000,
+                end_vertex: 1001,
+            },
+            AsmHistoricalEdge {
+                edge: 101,
+                start_vertex: 1000,
+                end_vertex: 1002,
+            },
+            AsmHistoricalEdge {
+                edge: 102,
+                start_vertex: 1000,
+                end_vertex: 1004,
+            },
+            AsmHistoricalEdge {
+                edge: 103,
+                start_vertex: 1002,
+                end_vertex: 1005,
+            },
+        ];
+        // Face 30 boundary: edges 101(1000,1002), 103(1002,1005) -> {1000,1002,1005}
+        // Face 20 boundary: edges 100(1000,1001), 102(1000,1004) -> {1000,1001,1004}
+        // Intersection of {10, 20}, 20, and 30 leaves only vertex 1000.
+        let mut recipe = make_recipe(vec![
+            recipe_ref("10", 610, 10),
+            recipe_ref("2", 500, 20),
+            recipe_ref("3", 500, 30),
+        ]);
+        let mut caches_unique = SketchDerivationCaches::default();
+        assert_eq!(
+            resolve_vertex_source(&mut recipe, &topology_unique, &mut caches_unique).unwrap(),
+            Some(1000)
+        );
+
+        // Disjoint/missing vertex tag -> None.
+        let mut recipe = make_recipe(vec![recipe_ref("99", 500, 10)]);
+        assert_eq!(
+            resolve_vertex_source(&mut recipe, &topology_unique, &mut caches_unique).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn sibling_history_states_obey_feature_order_and_skip_primary() {
+        use crate::history_records::AsmDeltaState;
+
+        let make_state = |history_id: &str, state_id: i64| {
+            let mut topology = box_corner_topology();
+            topology.faces.sort_unstable();
+            topology.face_loops.sort_by_key(|row| row.owner_ref);
+            topology
+                .persistent_subentity_tags
+                .sort_by_key(|row| row.entity_ref);
+            let versions = [10, 20, 30]
+                .into_iter()
+                .map(|entity_ref| crate::history_records::AsmEntityVersion {
+                    entity_ref,
+                    record_ref: entity_ref,
+                })
+                .collect();
+            (
+                AsmDeltaState {
+                    id: format!("{history_id}:state#{state_id}"),
+                    parent: history_id.to_owned(),
+                    byte_offset: 0,
+                    state_id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: None,
+                    next_ref: None,
+                    node_index: state_id,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
+                },
+                Some(topology),
+                versions,
+            )
+        };
+        let make_history = |id: &str, state_ids: &[i64]| {
+            crate::test_support::history::history(
+                id.to_owned(),
+                0,
+                None,
+                false,
+                state_ids
+                    .iter()
+                    .map(|&state_id| make_state(id, state_id))
+                    .collect(),
+            )
+        };
+        let h_a = make_history("h_a", &[1, 2]);
+        let h_b = make_history("h_b", &[10, 20]);
+        let h_c = make_history("h_c", &[30]);
+        let histories = vec![h_a, h_b, h_c];
+        let held = HeldTopologies::new(&histories);
+        let histories_by_id: HashMap<&str, &AsmHistory> =
+            histories.iter().map(|h| (h.id.as_str(), h)).collect();
+        let mut scope_histories = HashMap::new();
+        scope_histories.insert("s1".to_owned(), "h_a".to_owned());
+        scope_histories.insert("s2".to_owned(), "h_b".to_owned());
+        scope_histories.insert("s3".to_owned(), "h_b".to_owned());
+        scope_histories.insert("s4".to_owned(), "h_a".to_owned());
+        scope_histories.insert("s5".to_owned(), "h_c".to_owned());
+        let entries = vec![
+            HistoryScopeEntry {
+                ordinal: 1,
+                scope_id: "s1",
+                state_id: 1,
+            },
+            HistoryScopeEntry {
+                ordinal: 2,
+                scope_id: "s2",
+                state_id: 10,
+            },
+            HistoryScopeEntry {
+                ordinal: 3,
+                scope_id: "s3",
+                state_id: 20,
+            },
+            HistoryScopeEntry {
+                ordinal: 4,
+                scope_id: "s4",
+                state_id: 2,
+            },
+            // Forward-ordered scope after sketch ordinal 5 must be excluded.
+            HistoryScopeEntry {
+                ordinal: 6,
+                scope_id: "s5",
+                state_id: 30,
+            },
+        ];
+        let siblings = preceding_sibling_history_states(
+            Some(&entries),
+            5,
+            Some("h_a"),
+            &scope_histories,
+            &histories_by_id,
+            &held,
+        );
+        // Only h_b's latest preceding state (20) is eligible; h_a is primary
+        // and h_c is forward-ordered after ordinal 5.
+        let summary: Vec<(&str, i64)> = siblings
+            .iter()
+            .map(|(history, state_id, _)| (history.id.as_str(), *state_id))
+            .collect();
+        assert_eq!(summary, vec![("h_b", 20)]);
+    }
+
+    #[test]
+    fn sibling_history_states_allow_primary_when_none_and_dedup_multiple_states() {
+        use crate::history_records::AsmDeltaState;
+
+        let make_state = |history_id: &str, state_id: i64| {
+            let mut topology = box_corner_topology();
+            topology.faces.sort_unstable();
+            topology.face_loops.sort_by_key(|row| row.owner_ref);
+            topology
+                .persistent_subentity_tags
+                .sort_by_key(|row| row.entity_ref);
+            let versions = [10, 20, 30]
+                .into_iter()
+                .map(|entity_ref| crate::history_records::AsmEntityVersion {
+                    entity_ref,
+                    record_ref: entity_ref,
+                })
+                .collect();
+            (
+                AsmDeltaState {
+                    id: format!("{history_id}:state#{state_id}"),
+                    parent: history_id.to_owned(),
+                    byte_offset: 0,
+                    state_id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: None,
+                    next_ref: None,
+                    node_index: state_id,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
+                },
+                Some(topology),
+                versions,
+            )
+        };
+        let h_a = crate::test_support::history::history(
+            "h_a".to_owned(),
+            0,
+            None,
+            false,
+            vec![make_state("h_a", 1)],
+        );
+        let h_b = crate::test_support::history::history(
+            "h_b".to_owned(),
+            0,
+            None,
+            false,
+            vec![make_state("h_b", 10)],
+        );
+        let histories = vec![h_a, h_b];
+        let held = HeldTopologies::new(&histories);
+        let histories_by_id: HashMap<&str, &AsmHistory> =
+            histories.iter().map(|h| (h.id.as_str(), h)).collect();
+        let mut scope_histories = HashMap::new();
+        scope_histories.insert("s1".to_owned(), "h_a".to_owned());
+        scope_histories.insert("s2".to_owned(), "h_b".to_owned());
+        let entries = vec![
+            HistoryScopeEntry {
+                ordinal: 1,
+                scope_id: "s1",
+                state_id: 1,
+            },
+            HistoryScopeEntry {
+                ordinal: 2,
+                scope_id: "s2",
+                state_id: 10,
+            },
+        ];
+        // When primary is absent, both preceding sibling histories are returned
+        // (most recent first), so uniqueness check rejects ambiguous hits.
+        let siblings = preceding_sibling_history_states(
+            Some(&entries),
+            3,
+            None,
+            &scope_histories,
+            &histories_by_id,
+            &held,
+        );
+        let summary: Vec<(&str, i64)> = siblings
+            .iter()
+            .map(|(history, state_id, _)| (history.id.as_str(), *state_id))
+            .collect();
+        assert_eq!(summary, vec![("h_b", 10), ("h_a", 1)]);
     }
 }
