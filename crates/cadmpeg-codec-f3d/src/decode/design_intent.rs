@@ -586,6 +586,10 @@ fn decode_histories(
         .iter()
         .rposition(|brep| brep.uncompressed_len <= WINDOW)
         .map_or(0, |last| last + 1);
+    let heavy_count = breps
+        .iter()
+        .filter(|brep| brep.uncompressed_len > (8 << 20))
+        .count();
     let heavy_inner_workers = (workers / 2).max(1);
     let started_outer = AtomicUsize::new(0);
     let active_outer = AtomicUsize::new(0);
@@ -612,7 +616,7 @@ fn decode_histories(
             let mut retained = budget.retained;
             let mut run = Histories::default();
             let item_workers = if brep.uncompressed_len > (8 << 20) {
-                if breps.len() == 1 || (active == 1 && remaining == 0) {
+                if heavy_count <= 1 || (active == 1 && remaining == 0) {
                     workers
                 } else {
                     heavy_inner_workers

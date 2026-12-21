@@ -201,8 +201,8 @@ enum ReachDelta {
     Full,
 }
 
-const MAX_UNLINKED_TARGETS: usize = 2048;
-const MAX_SUSPECT_NODES: usize = 16_384;
+const UNLINKED_TARGET_LIMIT: usize = 2048;
+const SUSPECT_NODE_LIMIT: usize = 16_384;
 
 /// The ids of the graphs of a walk, and, of the last decoded graph, the ids
 /// each one depends on, as [`Brep::retain_bodies`] links them.
@@ -281,7 +281,7 @@ impl Graph {
                 && !self.force_full_reach
                 && self.visit_marks[src] == self.visit_epoch
             {
-                if self.unlinked_targets.len() >= MAX_UNLINKED_TARGETS {
+                if self.unlinked_targets.len() >= UNLINKED_TARGET_LIMIT {
                     self.force_full_reach = true;
                 } else {
                     self.unlinked_targets.push(target);
@@ -361,154 +361,233 @@ impl Graph {
     /// Computes reachability from `seeds`, returning an incremental delta when
     /// valid and bounded or [`ReachDelta::Full`] after a full-graph BFS.
     fn reach(&mut self, seeds: &[usize]) -> ReachDelta {
-        if self.has_last_reach && !self.force_full_reach && self.last_seeds.as_slice() == seeds {
-            if self.unlinked_targets.is_empty() && self.linked_from_visited.is_empty() {
-                return ReachDelta::Unchanged;
-            }
-            if self.unlinked_targets.is_empty() {
-                let epoch = self.visit_epoch;
-                let mut pending = std::mem::take(&mut self.pending_scratch);
-                let mut gained = std::mem::take(&mut self.gained_scratch);
-                pending.clear();
-                gained.clear();
-                for (source, target) in self.linked_from_visited.drain(..) {
-                    let src = index_from_u32(source);
-                    let dst = index_from_u32(target);
-                    if self.visit_marks[src] == epoch
-                        && self.out[src].contains(target)
-                        && self.visit_marks[dst] != epoch
-                    {
-                        self.visit_marks[dst] = epoch;
-                        pending.push(dst);
-                        gained.push(target);
-                    }
-                }
-                if pending.is_empty() {
-                    self.pending_scratch = pending;
-                    self.gained_scratch = gained;
-                    return ReachDelta::Unchanged;
-                }
-                while let Some(node) = pending.pop() {
-                    for adj_u32 in self.out[node].iter() {
-                        let adjacent = index_from_u32(adj_u32);
-                        if self.visit_marks[adjacent] != epoch {
-                            self.visit_marks[adjacent] = epoch;
-                            pending.push(adjacent);
-                            gained.push(adj_u32);
+        if self.has_last_reach && !self.force_full_reach {
+            let seeds_same = self.last_seeds.as_slice() == seeds;
+            let mut added_seeds = Vec::new();
+            if !seeds_same {
+                let use_sets = seeds.len() > 16 || self.last_seeds.len() > 16;
+                let old_set =
+                    use_sets.then(|| self.last_seeds.iter().copied().collect::<FastSet<_>>());
+                let new_set = use_sets.then(|| seeds.iter().copied().collect::<FastSet<_>>());
+                for &old_seed in &self.last_seeds {
+                    let still_seed = match &new_set {
+                        Some(set) => set.contains(&old_seed),
+                        None => seeds.contains(&old_seed),
+                    };
+                    if !still_seed && self.visit_marks[old_seed] == self.visit_epoch {
+                        if self.unlinked_targets.len() >= UNLINKED_TARGET_LIMIT {
+                            self.force_full_reach = true;
+                            break;
                         }
-                    }
-                }
-                self.pending_scratch = pending;
-                self.gained_scratch = gained;
-                self.lost_scratch.clear();
-                return ReachDelta::Incremental;
-            }
-
-            if let Some(suspect_epoch) = self.visit_epoch.checked_add(1) {
-                let epoch = self.visit_epoch;
-                let seed_set =
-                    (seeds.len() > 16).then(|| seeds.iter().copied().collect::<FastSet<_>>());
-                let is_seed = |node: usize| match &seed_set {
-                    Some(set) => set.contains(&node),
-                    None => seeds.contains(&node),
-                };
-                let mut pending = std::mem::take(&mut self.pending_scratch);
-                let mut suspects = std::mem::take(&mut self.suspect_scratch);
-                pending.clear();
-                suspects.clear();
-                let mut overflowed = false;
-                for target in self.unlinked_targets.iter().copied() {
-                    let node = index_from_u32(target);
-                    if self.visit_marks[node] == epoch && !is_seed(node) {
-                        self.visit_marks[node] = suspect_epoch;
-                        suspects.push(target);
-                        pending.push(node);
-                        if suspects.len() > MAX_SUSPECT_NODES {
-                            overflowed = true;
+                        if let Some(target) = id_from_index(old_seed) {
+                            self.unlinked_targets.push(target);
+                        } else {
+                            self.force_full_reach = true;
                             break;
                         }
                     }
                 }
-                if !overflowed {
-                    'collect: while let Some(node) = pending.pop() {
-                        for adj_u32 in self.out[node].iter() {
-                            let adjacent = index_from_u32(adj_u32);
-                            if self.visit_marks[adjacent] == epoch && !is_seed(adjacent) {
-                                self.visit_marks[adjacent] = suspect_epoch;
-                                suspects.push(adj_u32);
-                                pending.push(adjacent);
-                                if suspects.len() > MAX_SUSPECT_NODES {
-                                    overflowed = true;
-                                    break 'collect;
-                                }
-                            }
+                if !self.force_full_reach {
+                    for &seed in seeds {
+                        let was_seed = match &old_set {
+                            Some(set) => set.contains(&seed),
+                            None => self.last_seeds.contains(&seed),
+                        };
+                        if !was_seed {
+                            added_seeds.push(seed);
                         }
                     }
                 }
-                if !overflowed {
-                    self.unlinked_targets.clear();
+            }
+            if !self.force_full_reach {
+                if self.unlinked_targets.is_empty()
+                    && self.linked_from_visited.is_empty()
+                    && added_seeds.is_empty()
+                {
+                    if !seeds_same {
+                        self.last_seeds.clear();
+                        self.last_seeds.extend_from_slice(seeds);
+                    }
+                    return ReachDelta::Unchanged;
+                }
+                if self.unlinked_targets.is_empty() {
+                    let epoch = self.visit_epoch;
+                    let mut pending = std::mem::take(&mut self.pending_scratch);
                     let mut gained = std::mem::take(&mut self.gained_scratch);
-                    let mut lost = std::mem::take(&mut self.lost_scratch);
-                    gained.clear();
-                    lost.clear();
                     pending.clear();
-                    for &u_u32 in &suspects {
-                        let u = index_from_u32(u_u32);
-                        if self.in_edges[u]
-                            .iter()
-                            .any(|p| self.visit_marks[index_from_u32(p)] == epoch)
-                        {
-                            self.visit_marks[u] = epoch;
-                            pending.push(u);
+                    gained.clear();
+                    for seed in added_seeds {
+                        if self.visit_marks[seed] != epoch {
+                            self.visit_marks[seed] = epoch;
+                            pending.push(seed);
+                            if let Some(u) = id_from_index(seed) {
+                                gained.push(u);
+                            }
                         }
                     }
                     for (source, target) in self.linked_from_visited.drain(..) {
                         let src = index_from_u32(source);
                         let dst = index_from_u32(target);
-                        if self.visit_marks[src] == epoch && self.out[src].contains(target) {
-                            let mark = self.visit_marks[dst];
-                            if mark == suspect_epoch {
-                                self.visit_marks[dst] = epoch;
-                                pending.push(dst);
-                            } else if mark != epoch {
-                                self.visit_marks[dst] = epoch;
-                                pending.push(dst);
-                                gained.push(target);
-                            }
+                        if self.visit_marks[src] == epoch
+                            && self.out[src].contains(target)
+                            && self.visit_marks[dst] != epoch
+                        {
+                            self.visit_marks[dst] = epoch;
+                            pending.push(dst);
+                            gained.push(target);
                         }
+                    }
+                    if !seeds_same {
+                        self.last_seeds.clear();
+                        self.last_seeds.extend_from_slice(seeds);
+                    }
+                    if pending.is_empty() {
+                        self.pending_scratch = pending;
+                        self.gained_scratch = gained;
+                        return ReachDelta::Unchanged;
                     }
                     while let Some(node) = pending.pop() {
                         for adj_u32 in self.out[node].iter() {
                             let adjacent = index_from_u32(adj_u32);
-                            let mark = self.visit_marks[adjacent];
-                            if mark == suspect_epoch {
-                                self.visit_marks[adjacent] = epoch;
-                                pending.push(adjacent);
-                            } else if mark != epoch {
+                            if self.visit_marks[adjacent] != epoch {
                                 self.visit_marks[adjacent] = epoch;
                                 pending.push(adjacent);
                                 gained.push(adj_u32);
                             }
                         }
                     }
-                    for &u_u32 in &suspects {
-                        let u = index_from_u32(u_u32);
-                        if self.visit_marks[u] == suspect_epoch {
-                            self.visit_marks[u] = 0;
-                            lost.push(u_u32);
+                    self.pending_scratch = pending;
+                    self.gained_scratch = gained;
+                    self.lost_scratch.clear();
+                    return ReachDelta::Incremental;
+                }
+
+                if let Some(suspect_epoch) = self.visit_epoch.checked_add(1) {
+                    let epoch = self.visit_epoch;
+                    let seed_set =
+                        (seeds.len() > 16).then(|| seeds.iter().copied().collect::<FastSet<_>>());
+                    let is_seed = |node: usize| match &seed_set {
+                        Some(set) => set.contains(&node),
+                        None => seeds.contains(&node),
+                    };
+                    let mut pending = std::mem::take(&mut self.pending_scratch);
+                    let mut suspects = std::mem::take(&mut self.suspect_scratch);
+                    pending.clear();
+                    suspects.clear();
+                    let mut overflowed = false;
+                    for target in self.unlinked_targets.iter().copied() {
+                        let node = index_from_u32(target);
+                        if self.visit_marks[node] == epoch && !is_seed(node) {
+                            self.visit_marks[node] = suspect_epoch;
+                            suspects.push(target);
+                            pending.push(node);
+                            if suspects.len() > SUSPECT_NODE_LIMIT {
+                                overflowed = true;
+                                break;
+                            }
                         }
+                    }
+                    if !overflowed {
+                        'collect: while let Some(node) = pending.pop() {
+                            for adj_u32 in self.out[node].iter() {
+                                let adjacent = index_from_u32(adj_u32);
+                                if self.visit_marks[adjacent] == epoch && !is_seed(adjacent) {
+                                    self.visit_marks[adjacent] = suspect_epoch;
+                                    suspects.push(adj_u32);
+                                    pending.push(adjacent);
+                                    if suspects.len() > SUSPECT_NODE_LIMIT {
+                                        overflowed = true;
+                                        break 'collect;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !overflowed {
+                        self.unlinked_targets.clear();
+                        let mut gained = std::mem::take(&mut self.gained_scratch);
+                        let mut lost = std::mem::take(&mut self.lost_scratch);
+                        gained.clear();
+                        lost.clear();
+                        pending.clear();
+                        for seed in added_seeds {
+                            let mark = self.visit_marks[seed];
+                            if mark == suspect_epoch {
+                                self.visit_marks[seed] = epoch;
+                                pending.push(seed);
+                            } else if mark != epoch {
+                                self.visit_marks[seed] = epoch;
+                                pending.push(seed);
+                                if let Some(u) = id_from_index(seed) {
+                                    gained.push(u);
+                                }
+                            }
+                        }
+                        for &u_u32 in &suspects {
+                            let u = index_from_u32(u_u32);
+                            if self.in_edges[u]
+                                .iter()
+                                .any(|p| self.visit_marks[index_from_u32(p)] == epoch)
+                            {
+                                self.visit_marks[u] = epoch;
+                                pending.push(u);
+                            }
+                        }
+                        for (source, target) in self.linked_from_visited.drain(..) {
+                            let src = index_from_u32(source);
+                            let dst = index_from_u32(target);
+                            if self.visit_marks[src] == epoch && self.out[src].contains(target) {
+                                let mark = self.visit_marks[dst];
+                                if mark == suspect_epoch {
+                                    self.visit_marks[dst] = epoch;
+                                    pending.push(dst);
+                                } else if mark != epoch {
+                                    self.visit_marks[dst] = epoch;
+                                    pending.push(dst);
+                                    gained.push(target);
+                                }
+                            }
+                        }
+                        while let Some(node) = pending.pop() {
+                            for adj_u32 in self.out[node].iter() {
+                                let adjacent = index_from_u32(adj_u32);
+                                let mark = self.visit_marks[adjacent];
+                                if mark == suspect_epoch {
+                                    self.visit_marks[adjacent] = epoch;
+                                    pending.push(adjacent);
+                                } else if mark != epoch {
+                                    self.visit_marks[adjacent] = epoch;
+                                    pending.push(adjacent);
+                                    gained.push(adj_u32);
+                                }
+                            }
+                        }
+                        for &u_u32 in &suspects {
+                            let u = index_from_u32(u_u32);
+                            if self.visit_marks[u] == suspect_epoch {
+                                self.visit_marks[u] = 0;
+                                lost.push(u_u32);
+                            }
+                        }
+                        if !seeds_same {
+                            self.last_seeds.clear();
+                            self.last_seeds.extend_from_slice(seeds);
+                        }
+                        self.pending_scratch = pending;
+                        self.suspect_scratch = suspects;
+                        self.gained_scratch = gained;
+                        self.lost_scratch = lost;
+                        if self.gained_scratch.is_empty() && self.lost_scratch.is_empty() {
+                            return ReachDelta::Unchanged;
+                        }
+                        return ReachDelta::Incremental;
+                    }
+                    for &u in &suspects {
+                        self.visit_marks[index_from_u32(u)] = 0;
                     }
                     self.pending_scratch = pending;
                     self.suspect_scratch = suspects;
-                    self.gained_scratch = gained;
-                    self.lost_scratch = lost;
-                    if self.gained_scratch.is_empty() && self.lost_scratch.is_empty() {
-                        return ReachDelta::Unchanged;
-                    }
-                    return ReachDelta::Incremental;
                 }
-                self.pending_scratch = pending;
-                self.suspect_scratch = suspects;
             }
         }
 
@@ -2661,5 +2740,65 @@ mod tests {
             .filter(|&r| keys[r] == NONE || graph.is_visited(keys[r]))
             .collect();
         assert_eq!(arena.kept_rows, expected_relinked);
+    }
+
+    #[test]
+    fn overflow_fallback_clears_suspect_epoch_before_full_bfs() {
+        let mut graph = Graph::default();
+        // Seed 0 -> hub 1 -> chain of SUSPECT_NODE_LIMIT + 16 nodes.
+        let count = SUSPECT_NODE_LIMIT + 18;
+        for i in 0..count {
+            graph.node(&format!("s{i}")).unwrap();
+        }
+        let mut edges = Vec::with_capacity(count - 1);
+        for i in 0..count - 1 {
+            let a = u32::try_from(i).unwrap();
+            let b = u32::try_from(i + 1).unwrap();
+            edges.push((a, b));
+        }
+        graph.link(&edges);
+        assert_eq!(graph.reach(&[0]), ReachDelta::Full);
+        assert!(graph.is_visited(count - 1));
+
+        // Sever 0->1 so collecting suspects overflows SUSPECT_NODE_LIMIT.
+        graph.unlink(&[(0, 1)]);
+        assert_eq!(graph.reach(&[0]), ReachDelta::Full);
+        assert!(graph.is_visited(0));
+        assert!(!graph.is_visited(1));
+        assert!(!graph.is_visited(count - 1));
+    }
+
+    #[test]
+    fn incremental_reach_handles_added_and_removed_seeds() {
+        let mut graph = Graph::default();
+        for i in 0..8 {
+            graph.node(&format!("n{i}")).unwrap();
+        }
+        // Component A: 0 -> 1 -> 2, Component B: 3 -> 4 -> 5, shared node 6 reached by 2 and 4.
+        graph.link(&[(0, 1), (1, 2), (3, 4), (4, 5), (2, 6), (4, 6), (6, 7)]);
+        assert_eq!(graph.reach(&[0]), ReachDelta::Full);
+        assert!(graph.is_visited(6) && graph.is_visited(7) && !graph.is_visited(3));
+
+        // Add seed 3 without unlinks.
+        assert_eq!(graph.reach(&[0, 3]), ReachDelta::Incremental);
+        assert!(graph.is_visited(3) && graph.is_visited(4) && graph.is_visited(5));
+
+        // Remove seed 0; nodes 0,1,2 drop, shared 6,7 survive via seed 3.
+        assert_eq!(graph.reach(&[3]), ReachDelta::Incremental);
+        assert!(!graph.is_visited(0) && !graph.is_visited(1) && !graph.is_visited(2));
+        assert!(graph.is_visited(6) && graph.is_visited(7));
+
+        // Re-add seed 0 and remove seed 3 simultaneously; 0,1,2,6,7 stay/return, 3,4,5 drop.
+        assert_eq!(graph.reach(&[0]), ReachDelta::Incremental);
+        assert!(
+            graph.is_visited(0)
+                && graph.is_visited(2)
+                && graph.is_visited(6)
+                && graph.is_visited(7)
+        );
+        assert!(!graph.is_visited(3) && !graph.is_visited(4) && !graph.is_visited(5));
+
+        // Same seed set as before with no edits -> Unchanged.
+        assert_eq!(graph.reach(&[0]), ReachDelta::Unchanged);
     }
 }

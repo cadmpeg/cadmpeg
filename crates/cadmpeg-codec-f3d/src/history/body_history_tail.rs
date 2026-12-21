@@ -214,11 +214,13 @@ fn collect_with_work(
         let limit = work.remaining();
         let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(limit, workers));
         let results = if groups.len() < workers {
+            let mut state_indices: Vec<HashMap<i64, Option<&AsmDeltaState>>> =
+                Vec::with_capacity(groups.len());
             let mut work_items = Vec::new();
-            for &(history_index, ref group_jobs) in &groups {
+            for (group_pos, &(history_index, ref group_jobs)) in groups.iter().enumerate() {
                 let history = &histories[history_index];
+                let states = crate::history_records::states::history_state_index(history);
                 if group_jobs.len() >= 4 {
-                    let states = crate::history_records::states::history_state_index(history);
                     let window = SlidingTopologies::new(history);
                     let mut ordered_jobs = group_jobs.clone();
                     if let Some(ref win) = window {
@@ -241,21 +243,22 @@ fn collect_with_work(
                             (pos.is_none(), pos, job_index)
                         });
                     }
-                    let chunk_count = workers.min(group_jobs.len() / 2).max(1);
+                    let chunk_count = workers.min(8).min(group_jobs.len() / 2).max(1);
                     let chunk_len = ordered_jobs.len().div_ceil(chunk_count);
                     for chunk in ordered_jobs.chunks(chunk_len) {
-                        work_items.push((history_index, chunk.to_vec(), true));
+                        work_items.push((group_pos, history_index, chunk.to_vec(), true));
                     }
                 } else {
-                    work_items.push((history_index, group_jobs.clone(), false));
+                    work_items.push((group_pos, history_index, group_jobs.clone(), false));
                 }
+                state_indices.push(states);
             }
             crate::scoped::ordered(work_items.len(), |idx| {
-                let (history_index, ordered_jobs, use_warm) = &work_items[idx];
+                let (group_pos, history_index, ordered_jobs, use_warm) = &work_items[idx];
                 let history_index = *history_index;
                 let local = WorkBudget::drawing_from(&pool, limit);
                 let history = &histories[history_index];
-                let states = crate::history_records::states::history_state_index(history);
+                let states = &state_indices[*group_pos];
                 let mut touch_cache = FastMap::default();
                 let mut revisions = None;
                 let mut group_tails = Vec::new();
@@ -267,7 +270,7 @@ fn collect_with_work(
                             histories,
                             (history_index, history, body, change),
                             &local,
-                            &states,
+                            states,
                             &mut store,
                             &mut revisions,
                         ) {
@@ -286,7 +289,7 @@ fn collect_with_work(
                             histories,
                             (history_index, history, body, change),
                             &local,
-                            &states,
+                            states,
                             &mut store,
                             &mut revisions,
                         ) {

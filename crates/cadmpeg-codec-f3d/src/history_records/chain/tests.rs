@@ -1626,8 +1626,8 @@ fn adaptive_checkpoints_stay_bounded_and_match_full_replay() {
         .checkpoints
         .len();
     assert!(
-        cache_count <= MAX_CHECKPOINTS,
-        "retained {cache_count} checkpoints, expected <= {MAX_CHECKPOINTS}"
+        cache_count <= RETAINED_CHECKPOINTS,
+        "retained {cache_count} checkpoints, expected <= {RETAINED_CHECKPOINTS}"
     );
     for idx in [0, 17, 131, 259, 391, 503, 519] {
         let topo = history.topology(&history.states()[idx]).unwrap();
@@ -1641,8 +1641,8 @@ fn adaptive_checkpoints_stay_bounded_and_match_full_replay() {
         .checkpoints
         .len();
     assert!(
-        cache_count <= MAX_CHECKPOINTS,
-        "retained {cache_count} checkpoints after probes, expected <= {MAX_CHECKPOINTS}"
+        cache_count <= RETAINED_CHECKPOINTS,
+        "retained {cache_count} checkpoints after probes, expected <= {RETAINED_CHECKPOINTS}"
     );
 }
 

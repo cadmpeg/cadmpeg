@@ -107,11 +107,11 @@ const RECENT_TOPOLOGIES: usize = 4;
 /// chain, counted from the oldest state, is a multiple of its adaptive spacing,
 /// up to [`MAX_CHECKPOINTS`] checkpoints.
 const CHECKPOINT_SPACING: usize = 32;
-const MAX_CHECKPOINTS: usize = 8;
-const MAX_ENVELOPE_CHECKPOINTS: usize = 4;
+const RETAINED_CHECKPOINTS: usize = 8;
+const RETAINED_ENVELOPE_CHECKPOINTS: usize = 4;
 
 pub(crate) fn checkpoint_spacing(states_len: usize) -> usize {
-    (states_len / MAX_CHECKPOINTS).clamp(CHECKPOINT_SPACING, 128)
+    (states_len / RETAINED_CHECKPOINTS).clamp(CHECKPOINT_SPACING, 128)
 }
 
 /// The materialized member states. A state stays materialized while a caller
@@ -157,7 +157,7 @@ impl StateCache {
         edge: &AsmHistoricalEnvelopeCache,
     ) {
         if !self.envelope_checkpoints.contains_key(&index) {
-            while self.envelope_checkpoints.len() >= MAX_ENVELOPE_CHECKPOINTS {
+            while self.envelope_checkpoints.len() >= RETAINED_ENVELOPE_CHECKPOINTS {
                 let Some((&evict, _)) = self
                     .envelope_checkpoints
                     .iter()
@@ -180,7 +180,7 @@ impl StateCache {
             *held = Arc::downgrade(topology);
         }
         if !self.checkpoints.contains_key(&index) {
-            while self.checkpoints.len() >= MAX_CHECKPOINTS {
+            while self.checkpoints.len() >= RETAINED_CHECKPOINTS {
                 let mut entries: Vec<(usize, usize)> = self
                     .checkpoint_pos
                     .iter()
@@ -194,7 +194,7 @@ impl StateCache {
                     if idx == index {
                         continue;
                     }
-                    let gap = entries[j + 1].0.saturating_sub(entries[j - 1].0);
+                    let gap = entries[j + 1].0 - entries[j - 1].0;
                     let candidate = (gap, entries[j].0, idx);
                     if best.is_none_or(|cur| candidate < cur) {
                         best = Some(candidate);
@@ -811,14 +811,13 @@ impl AsmHistoricalTransition {
     /// pre-sorted `(entity_ref, record_ref)` version slices with no map allocation.
     pub(crate) fn between_sorted(
         older: Option<SortedStateSnapshot<'_>>,
-        (newer_state_id, new, new_versions): SortedStateSnapshot<'_>,
+        (_newer_state_id, new, new_versions): SortedStateSnapshot<'_>,
     ) -> Option<Self> {
         let empty = AsmHistoricalTopology::default();
         let (older_state_id, old_topology, old_versions) = match older {
             Some((state_id, topology, versions)) => (Some(state_id), topology, versions),
             None => (None, &empty, &[][..]),
         };
-        let _ = newer_state_id;
         let old_surfaces = slot_repeats(&old_topology.surfaces)?;
         let new_surfaces = slot_repeats(&new.surfaces)?;
         let old_curves = slot_repeats(&old_topology.curves)?;
@@ -2396,7 +2395,11 @@ impl AsmHistory {
                 )
         };
         let start_pos = order.len() - 1 - start_rank;
-        let replayed = before_rank.saturating_sub(start_rank) + 1;
+        let replayed = if before_rank >= start_rank {
+            before_rank - start_rank + 1
+        } else {
+            1
+        };
         if start_rank <= before_rank {
             for &ordinal in order.get(before_pos..=start_pos)?.iter().rev() {
                 let transition = self.states.get(ordinal)?.transition.as_ref()?;

@@ -2657,21 +2657,20 @@ struct Fold<'s> {
 }
 
 impl Fold<'_> {
-    /// Folds the outputs of `steps`, the forks of `plans`, and queues the
-    /// transitions they make. Flushes queued jobs on each full replacement to
-    /// bound live snapshot memory. Returns the forks, which hold the charges.
+    /// Folds the outputs of `plans`, and queues the transitions they make.
+    /// Flushes queued jobs on each full replacement to bound live snapshot memory.
     fn steps(
         &mut self,
         plans: Vec<ParallelStepPlan<'_>>,
-        mut steps: Vec<StepFork>,
+        outputs: Vec<Option<ParallelStepOutput>>,
         workers: usize,
         initial_versions: &cadmpeg_asm::history::SlotVersions,
         archive: &HistoricalRecordArchive,
-    ) -> Option<Vec<StepFork>> {
+    ) -> Option<()> {
         let states = self.states;
-        for (plan, step) in plans.into_iter().zip(&mut steps) {
+        for (plan, output) in plans.into_iter().zip(outputs) {
             self.stats.decoded_records += plan.decoded_record_count();
-            let output = step.value.take()?;
+            let output = output?;
             if let ParallelStepPlan::ReplaceFull { diff, .. }
             | ParallelStepPlan::Incremental { diff, .. } = &plan
             {
@@ -2773,7 +2772,7 @@ impl Fold<'_> {
                 self.transitions(workers, initial_versions, archive)?;
             }
         }
-        Some(steps)
+        Some(())
     }
 
     /// Computes the queued transitions on up to `workers` threads and drops them.
@@ -2832,6 +2831,18 @@ fn try_bind_parallel(
     planned: Planned<'_>,
 ) -> Option<Statistics> {
     const WAVE_RECORD_BUDGET: usize = 600_000;
+    enum StepTrace {
+        Fork(StepFork),
+        Trace(cadmpeg_core::decode::DecodeTrace),
+    }
+    impl StepTrace {
+        fn commit(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
+            match self {
+                Self::Fork(fork) => ctx.commit_fork(fork),
+                Self::Trace(trace) => ctx.accept_trace(trace),
+            }
+        }
+    }
     let ParallelBindEnv {
         archive,
         bytes,
@@ -2911,37 +2922,52 @@ fn try_bind_parallel(
         last_ordinal: None,
         stats,
     };
-    let mut traces = Vec::with_capacity(total_plans);
+    let mut traces: Vec<StepTrace> = Vec::with_capacity(total_plans);
     let mut remaining_plans = plans;
     while !remaining_plans.is_empty() {
         let mut wave_records = 0usize;
         let mut wave_len = 0usize;
         for plan in &remaining_plans {
             let count = plan.decoded_record_count();
-            if wave_len > 0 && wave_records.saturating_add(count) > WAVE_RECORD_BUDGET {
+            let Some(next_records) = wave_records.checked_add(count) else {
+                break;
+            };
+            if wave_len > 0 && next_records > WAVE_RECORD_BUDGET {
                 break;
             }
-            wave_records = wave_records.saturating_add(count);
+            wave_records = next_records;
             wave_len += 1;
-            if matches!(plan, ParallelStepPlan::ReplaceFull { .. }) {
-                break;
-            }
         }
         let rest = remaining_plans.split_off(wave_len);
         let wave = std::mem::replace(&mut remaining_plans, rest);
-        let wave_steps = ctx.fork_each_with(
-            cadmpeg_core::decode::ForkOptions {
-                workers: workers.min(wave.len()),
-                max_inflight_weight: None,
-            },
-            &wave,
-            |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
-            decode_step,
-        );
-        if wave_steps.len() != wave.len() {
-            return None;
-        }
-        let wave_traces = fold.steps(wave, wave_steps, workers, &initial_versions, archive)?;
+        let (outputs, wave_traces): (Vec<Option<ParallelStepOutput>>, Vec<StepTrace>) =
+            if wave.len() == 1 {
+                let arena = cadmpeg_core::decode::DecodeArena::new();
+                let local = ctx.checkpoint().resume(&arena);
+                let out = decode_step(&local, &wave[0]).flatten();
+                let trace = local.take_trace();
+                (vec![out], vec![StepTrace::Trace(trace)])
+            } else {
+                let mut wave_steps = ctx.fork_each_with(
+                    cadmpeg_core::decode::ForkOptions {
+                        workers: workers.min(wave.len()),
+                        max_inflight_weight: None,
+                    },
+                    &wave,
+                    |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
+                    decode_step,
+                );
+                if wave_steps.len() != wave.len() {
+                    return None;
+                }
+                let outputs = wave_steps
+                    .iter_mut()
+                    .map(|step| step.value.take())
+                    .collect();
+                let forks = wave_steps.into_iter().map(StepTrace::Fork).collect();
+                (outputs, forks)
+            };
+        fold.steps(wave, outputs, workers, &initial_versions, archive)?;
         fold.transitions(workers, &initial_versions, archive)?;
         traces.extend(wave_traces);
     }
@@ -2979,11 +3005,11 @@ fn try_bind_parallel(
     // the same counters and binding allowance as a serial walk.
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let trial = ctx.checkpoint().resume(&arena);
-    if !traces.iter().all(|step| trial.commit_fork(step)) || !work.charge_by(total_work) {
+    if !traces.iter().all(|step| step.commit(&trial)) || !work.charge_by(total_work) {
         return None;
     }
     for step in &traces {
-        if !ctx.commit_fork(step) {
+        if !step.commit(ctx) {
             return None;
         }
     }

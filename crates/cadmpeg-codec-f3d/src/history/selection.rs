@@ -2622,20 +2622,20 @@ pub(crate) fn bind_edge_identity_history(
                                 {
                                     return None;
                                 }
-                                let stepped = current_state
+                                let direct_transition = current_state
                                     .transition
                                     .as_ref()
-                                    .filter(|t| t.previous_state_id == Some(previous_state_id))
-                                    .and_then(|transition| {
-                                        let mut next = topology.clone();
-                                        transition
-                                            .apply_topology_without_envelopes(&mut next)
-                                            .ok()?;
-                                        (history.topology_scope
-                                            != crate::history_records::AsmTopologyScope::Retained
-                                            || next.has_retained_rows())
-                                        .then_some(next)
-                                    });
+                                    .filter(|t| t.previous_state_id == Some(previous_state_id));
+                                let stepped = direct_transition.and_then(|transition| {
+                                    let mut next = topology.clone();
+                                    transition
+                                        .apply_topology_without_envelopes(&mut next)
+                                        .ok()?;
+                                    (history.topology_scope
+                                        != crate::history_records::AsmTopologyScope::Retained
+                                        || next.has_retained_rows())
+                                    .then_some(next)
+                                });
                                 let held_arc;
                                 let result = if let Some(ref next) = stepped {
                                     next
@@ -2645,26 +2645,36 @@ pub(crate) fn bind_edge_identity_history(
                                 };
                                 let mut treatment_cache =
                                     super::treatment_index::TreatmentCache::default();
-                                let mut preceding_faces = FastSet::default();
-                                for face in &topology.faces {
-                                    preceding_faces.insert(*face);
-                                }
-                                let inserted_faces = result
-                                    .faces
-                                    .iter()
-                                    .copied()
-                                    .filter(|face| !preceding_faces.contains(face))
-                                    .collect::<Vec<_>>();
-                                let mut result_edges = FastSet::default();
-                                for edge in &result.edges {
-                                    result_edges.insert(*edge);
-                                }
-                                let deleted_edges = topology
-                                    .edges
-                                    .iter()
-                                    .copied()
-                                    .filter(|edge| !result_edges.contains(edge))
-                                    .collect::<Vec<_>>();
+                                let (inserted_faces, deleted_edges) =
+                                    match (stepped.is_some(), direct_transition) {
+                                        (true, Some(transition)) => (
+                                            transition.topology.faces.inserted.clone(),
+                                            transition.topology.edges.deleted.clone(),
+                                        ),
+                                        _ => {
+                                            let mut preceding_faces = FastSet::default();
+                                            for face in &topology.faces {
+                                                preceding_faces.insert(*face);
+                                            }
+                                            let inserted_faces = result
+                                                .faces
+                                                .iter()
+                                                .copied()
+                                                .filter(|face| !preceding_faces.contains(face))
+                                                .collect::<Vec<_>>();
+                                            let mut result_edges = FastSet::default();
+                                            for edge in &result.edges {
+                                                result_edges.insert(*edge);
+                                            }
+                                            let deleted_edges = topology
+                                                .edges
+                                                .iter()
+                                                .copied()
+                                                .filter(|edge| !result_edges.contains(edge))
+                                                .collect::<Vec<_>>();
+                                            (inserted_faces, deleted_edges)
+                                        }
+                                    };
                                 let (radii, treatment_edges) = treatment_edge_candidates(
                                     None,
                                     &inserted_faces,
