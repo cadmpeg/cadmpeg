@@ -422,6 +422,7 @@ struct OperandSlots<'a> {
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     group_selected: HashMap<OperandKey<'a>, GroupSelected>,
+    changed_reference_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     member_aliases: HashSet<OperandKey<'a>>,
     member_unresolved: HashMap<OperandKey<'a>, DesignUnresolvedMember>,
     /// Every face operand, with the complete face boundaries that its recipe
@@ -737,6 +738,19 @@ impl<'a> OperandSlots<'a> {
             })
             .collect();
 
+        let changed_reference_candidates =
+            unique(records.design_edge_operands.iter().filter_map(|operand| {
+                Some((
+                    (
+                        native_stream(&operand.id)?,
+                        operand.scope_record_index,
+                        operand.record_index(),
+                    ),
+                    crate::design::edge_resolve::primary_side_changed_reference_pair_evidence(
+                        operand,
+                    )?,
+                ))
+            }));
         Self {
             datum_face_candidates,
             bodies,
@@ -744,6 +758,7 @@ impl<'a> OperandSlots<'a> {
             edges,
             vertices,
             group_selected,
+            changed_reference_candidates,
             member_aliases,
             member_unresolved,
             face_operands,
@@ -3308,6 +3323,30 @@ impl FeatureWalker<'_, '_> {
         }
         let record = integer_native_record(pick)?;
         let key = (self.stream, self.scope_record_index, record);
+        if matches!(expected, ExpectedKind::Edge) {
+            if let Some(Some(slots)) = self.slots.changed_reference_candidates.get(&key) {
+                let mut candidates = slots
+                    .iter()
+                    .flat_map(|&slot| {
+                        self.states.edge_slot_candidates(
+                            stored,
+                            self.prefix,
+                            self.brep_source,
+                            slot,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                candidates.sort();
+                candidates.dedup();
+                if candidates.len() >= 2 {
+                    candidates.truncate(16);
+                    return Some(PickResolution::Unresolved(UnresolvedPick {
+                        reason: UnresolvedPickReason::MultipleCandidates,
+                        candidates: Some(candidates),
+                    }));
+                }
+            }
+        }
         if let Some(unresolved) = self.slots.member_unresolved.get(&key) {
             let mut candidates = Vec::new();
             for &slot in &unresolved.candidate_slots {
