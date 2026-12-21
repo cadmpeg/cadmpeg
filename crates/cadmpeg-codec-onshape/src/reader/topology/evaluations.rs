@@ -279,8 +279,10 @@ fn records(
     ))
 }
 
+type Ends = ([f64; 3], [f64; 3]);
+
 /// The start and end points in millimetres that an edge's geometry states.
-fn stated_ends(edge: &Value) -> Result<Option<([f64; 3], [f64; 3])>, String> {
+fn stated_ends(edge: &Value) -> Result<Option<Ends>, String> {
     let Some(geometry) = edge.get("geometry") else {
         return Ok(None);
     };
