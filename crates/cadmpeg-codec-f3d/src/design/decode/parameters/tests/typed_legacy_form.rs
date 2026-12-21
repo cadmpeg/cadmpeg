@@ -277,15 +277,71 @@ fn a_typed_legacy_frame_bounds_its_expression_kind_and_name() {
     let long = "x".repeat(257);
     let widest = "x".repeat(256);
     for (field, fields, reads) in [
-        ("empty expression", Fields { expression: "", ..RADIUS }, false),
-        ("widest expression", Fields { expression: &widest, ..RADIUS }, true),
-        ("long expression", Fields { expression: &long, ..RADIUS }, false),
-        ("empty source kind", Fields { source_kind: "", ..RADIUS }, false),
-        ("widest source kind", Fields { source_kind: &widest, ..RADIUS }, true),
-        ("long source kind", Fields { source_kind: &long, ..RADIUS }, false),
+        (
+            "empty expression",
+            Fields {
+                expression: "",
+                ..RADIUS
+            },
+            false,
+        ),
+        (
+            "widest expression",
+            Fields {
+                expression: &widest,
+                ..RADIUS
+            },
+            true,
+        ),
+        (
+            "long expression",
+            Fields {
+                expression: &long,
+                ..RADIUS
+            },
+            false,
+        ),
+        (
+            "empty source kind",
+            Fields {
+                source_kind: "",
+                ..RADIUS
+            },
+            false,
+        ),
+        (
+            "widest source kind",
+            Fields {
+                source_kind: &widest,
+                ..RADIUS
+            },
+            true,
+        ),
+        (
+            "long source kind",
+            Fields {
+                source_kind: &long,
+                ..RADIUS
+            },
+            false,
+        ),
         ("empty name", Fields { name: "", ..RADIUS }, true),
-        ("widest name", Fields { name: &widest, ..RADIUS }, true),
-        ("long name", Fields { name: &long, ..RADIUS }, false),
+        (
+            "widest name",
+            Fields {
+                name: &widest,
+                ..RADIUS
+            },
+            true,
+        ),
+        (
+            "long name",
+            Fields {
+                name: &long,
+                ..RADIUS
+            },
+            false,
+        ),
     ] {
         assert_eq!(
             legacy_reading(&typed_frame(Form::Legacy, &fields)),
