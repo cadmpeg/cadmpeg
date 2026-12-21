@@ -9088,9 +9088,13 @@ impl CatiaNative {
             let row = CatiaAliasRow::from_source(row);
             alias_rows.push(row);
         }
-        let mut parsed_object_graphs =
-            object_graph::parse_all_with_paired_roots(bytes, &paired_object_graph_roots);
         let mut parsed_value_blocks = value_block::parse(bytes);
+        let mut parsed_object_graphs = object_graph::parse_with_inventory(
+            bytes,
+            &paired_object_graph_roots,
+            &parsed_catalogs,
+            &parsed_value_blocks,
+        );
         filter_nested_inventory(
             &mut parsed_object_graphs,
             &mut parsed_value_blocks,
@@ -9326,25 +9330,23 @@ impl CatiaNative {
                     .map(std::borrow::ToOwned::to_owned);
             }
         }
+        let mut graphs_by_end = HashMap::new();
+        for graph in &object_graphs {
+            if let Some(end) = graph.byte_offset.checked_add(graph.byte_len) {
+                graphs_by_end.entry(end).or_insert(graph);
+            }
+        }
         let mut value_blocks = Vec::new();
         for block in parsed_value_blocks {
             let Some(catalog_pos) = block.pos.checked_add(block.total_len()).map(u64_from_index)
             else {
                 continue;
             };
-            let Some(catalog) = catalogs
-                .iter()
-                .find(|catalog| catalog.byte_offset == catalog_pos)
-            else {
+            let Some(&catalog) = catalogs_by_offset.get(&catalog_pos) else {
                 continue;
             };
             let block_pos = u64_from_index(block.pos);
-            let object_graph = object_graphs.iter().find(|graph| {
-                graph
-                    .byte_offset
-                    .checked_add(graph.byte_len)
-                    .is_some_and(|end| end == block_pos)
-            });
+            let object_graph = graphs_by_end.get(&block_pos).copied();
             let value = CatiaValueBlock::from_parts(block, catalog, object_graph);
             value_blocks.push(value);
         }

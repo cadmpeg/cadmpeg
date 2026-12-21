@@ -334,7 +334,7 @@ impl Scope {
 
     /// The value of `text` as a `kind`, in millimetres or radians.
     pub(super) fn eval(&self, text: &str, kind: Kind) -> Option<f64> {
-        let value = self.parse(text, 0, false)?.value;
+        let value = self.parse(text, 0, false, &mut Memo::new())?.value;
         let result = value.as_kind(kind);
         result.is_finite().then_some(result)
     }
@@ -359,13 +359,16 @@ impl Scope {
     /// pure number, with the dimension of its unit.
     pub(super) fn parameter_value(&self, name: &str) -> Option<(f64, Kind)> {
         let kind = self.parameters.get(name)?.kind;
-        let value = self.parameter(name, 0, false)?.value.as_kind(kind);
+        let value = self
+            .parameter(name, 0, false, &mut Memo::new())?
+            .value
+            .as_kind(kind);
         value.is_finite().then_some((value, kind))
     }
 
     pub(super) fn definition(&self, name: &str) -> Option<(f64, Kind, Option<Node<ParameterRef>>)> {
         let kind = self.parameters.get(name)?.kind;
-        let parsed = self.parameter(name, 0, true)?;
+        let parsed = self.parameter(name, 0, true, &mut Memo::new())?;
         let value = parsed.value.as_kind(kind);
         value
             .is_finite()
@@ -390,25 +393,38 @@ impl Scope {
         names
     }
 
-    fn parse(&self, text: &str, references: usize, project: bool) -> Option<Parsed> {
+    fn parse(
+        &self,
+        text: &str,
+        references: usize,
+        project: bool,
+        memo: &mut Memo,
+    ) -> Option<Parsed> {
         let tokens = tokens(text)?;
         let mut parser = Parser {
             scope: self,
             tokens: &tokens,
             at: 0,
             references,
+            memo,
             project,
         };
         let value = parser.sum(0)?;
         (parser.at == tokens.len()).then_some(value)
     }
 
-    fn parameter(&self, name: &str, references: usize, project: bool) -> Option<Parsed> {
+    fn parameter(
+        &self,
+        name: &str,
+        references: usize,
+        project: bool,
+        memo: &mut Memo,
+    ) -> Option<Parsed> {
         if references >= MAX_REFERENCES {
             return None;
         }
         let parameter = self.parameters.get(name)?;
-        let mut parsed = self.parse(&parameter.expression, references + 1, project)?;
+        let mut parsed = self.parse(&parameter.expression, references + 1, project, memo)?;
         if parsed.value.kind == Kind::Unitless && parameter.kind != Kind::Unitless {
             parsed.value.v *= parameter.scale;
             parsed.value.kind = parameter.kind;
@@ -437,7 +453,11 @@ impl Parameter {
     }
 }
 
+// A shared dependency reached deeper must still respect MAX_REFERENCES.
+type Memo = BTreeMap<(String, usize), Value>;
+
 struct Parser<'p> {
+    memo: &'p mut Memo,
     scope: &'p Scope,
     tokens: &'p [Token],
     at: usize,
@@ -630,7 +650,17 @@ impl Parser<'_> {
                             })
                         }
                         _ => {
-                            let value = self.scope.parameter(&name, self.references, false)?.value;
+                            let key = (name.clone(), self.references);
+                            let value = if let Some(value) = self.memo.get(&key) {
+                                *value
+                            } else {
+                                let value = self
+                                    .scope
+                                    .parameter(&name, self.references, false, self.memo)?
+                                    .value;
+                                self.memo.insert(key, value);
+                                value
+                            };
                             let parameter = self.scope.parameters.get(&name)?;
                             let node = (self.project
                                 && parameter.matches(value.kind)
@@ -836,6 +866,23 @@ mod tests {
         assert_eq!(scope.eval("1 $ 2", Kind::Length), None);
     }
 
+    #[test]
+    fn diamond_reuses_values_without_bypassing_depth_or_losing_projection() {
+        let mut params = vec![json!({"name":"p0","expr":"1","unit":"mm"})];
+        for i in 1..MAX_REFERENCES {
+            let prev = i - 1;
+            params.push(
+                json!({"name":format!("p{i}"),"expr":format!("p{prev} + p{prev}"),"unit":"mm"}),
+            );
+        }
+        let last = format!("p{}", MAX_REFERENCES - 1);
+        params.push(json!({"name":"deep","expr":format!("p0 + {last}"),"unit":"mm"}));
+        let scope = Scope::of(&params);
+        let (value, kind, node) = scope.definition(&last).unwrap();
+        assert_eq!((value, kind), (2.0_f64.powi(63), Kind::Length));
+        assert!(node.is_some());
+        assert_eq!(scope.parameter_value("deep"), None);
+    }
     #[test]
     fn parameters_name_their_references_and_take_their_unit() {
         let scope = scope();

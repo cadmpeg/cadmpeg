@@ -1180,6 +1180,10 @@ fn bounded_metadata_end(payload: &[u8], face: &DisplayFace, next: Option<&Displa
 }
 
 /// The nonzero face key `K` at `M+0x64` of table `index`, in either header form (spec §8).
+///
+/// The Boolean word `S` at `M+0x60` states no part of the join, so a table
+/// keeps its key under either value. A word outside the values of a Boolean
+/// cell states no supported metadata block, so the table carries no key.
 pub(crate) fn display_face_key(payload: &[u8], faces: &[DisplayFace], index: usize) -> Option<u32> {
     let face = faces.get(index)?;
     let start = face.metadata.start();
@@ -1189,7 +1193,7 @@ pub(crate) fn display_face_key(payload: &[u8], faces: &[DisplayFace], index: usi
     if key_end > bounded_metadata_end(payload, face, faces.get(index + 1)) {
         return None;
     }
-    if View::u32_le_at(payload, start + extended_meta::ONE) != Some(extended_meta::ONE_VALUE) {
+    if View::u32_le_at(payload, start + extended_meta::STATE)? > 1 {
         return None;
     }
     View::u32_le_at(payload, start + extended_meta::FACE_KEY).filter(|key| *key != 0)
@@ -1640,7 +1644,7 @@ fn find_mesh_surface_owner(
     let quantization_tolerance =
         coordinate_scale * f64::from(f32::EPSILON) * DISPLAY_QUANTIZATION_ULPS
             + EPS_DISPLAY_QUANTIZATION;
-    let mut owners = Vec::new();
+    let mut fitted_on_support = Vec::new();
     for (candidate_index, candidate) in candidates.iter().enumerate() {
         if !work.charge() {
             break;
@@ -1682,18 +1686,20 @@ fn find_mesh_surface_owner(
                 break;
             }
         }
-        if fits
-            && candidate
-                .trim
-                .as_ref()
-                .is_none_or(|trim| trim.contains_mesh(&samples, candidate.inverse, tolerance, work))
-        {
-            owners.push(candidate_index);
+        if fits {
+            fitted_on_support.push(candidate_index);
         }
     }
     if work.exhausted() {
         return Ok(MeshOwnerMatch::Unmatched);
     }
+    let owners = narrow_by_boundary(
+        &samples,
+        candidates,
+        &fitted_on_support,
+        quantization_tolerance,
+        work,
+    );
     match owners.as_slice() {
         [owner_idx] => Ok(MeshOwnerMatch::Matched {
             candidate_index: *owner_idx,
@@ -1797,12 +1803,14 @@ fn approximate_surface_owner(
     fits.sort_by(|left, right| left.1.total_cmp(&right.1));
     let best_deflection = fits[0].1;
     fits.retain(|(_, deflection)| *deflection <= best_deflection + quantization_tolerance);
-    fits.retain(|(index, _)| {
-        let candidate = &candidates[*index];
-        candidate.trim.as_ref().is_none_or(|trim| {
-            trim.contains_mesh(mesh, candidate.inverse, quantization_tolerance, work)
-        })
-    });
+    if fits.len() > 1 {
+        let tied = fits.iter().map(|(index, _)| *index).collect::<Vec<_>>();
+        let narrowed = narrow_by_boundary(mesh, candidates, &tied, quantization_tolerance, work);
+        let narrowed = narrowed
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
+        fits.retain(|(index, _)| narrowed.contains(index));
+    }
     let [(index, deflection), rest @ ..] = fits.as_slice() else {
         return Ok(None);
     };
@@ -1872,6 +1880,39 @@ fn approximate_trimmed_surface_owner(
         return Ok(None);
     };
     Ok(Some((*index, *deflection)))
+}
+
+/// The candidates whose stored bounded-face relation holds every mesh
+/// position, where that relation separates candidates a shared support leaves
+/// open.
+///
+/// A table is a cache of one support. A rebuild that moved the boundary of the
+/// face it belongs to leaves the cache outside that boundary, so a candidate
+/// that alone carries every position keeps it and the relation decides only
+/// among candidates the same support cannot separate (spec §8). The relation
+/// compares every distance with the display quantization tolerance: a stored
+/// face tolerance states how far the surface of the face may lie from a table
+/// position, and it extends no boundary.
+fn narrow_by_boundary(
+    mesh: &MeshSamples,
+    candidates: &[SurfaceCandidate<'_>],
+    fitted: &[usize],
+    quantization_tolerance: f64,
+    work: &WorkBudget,
+) -> Vec<usize> {
+    if fitted.len() < 2 {
+        return fitted.to_vec();
+    }
+    fitted
+        .iter()
+        .copied()
+        .filter(|index| {
+            let candidate = &candidates[*index];
+            candidate.trim.as_ref().is_none_or(|trim| {
+                trim.contains_mesh(mesh, candidate.inverse, quantization_tolerance, work)
+            })
+        })
+        .collect()
 }
 
 fn is_planar_surface(surface: &SolvedSurfaceGeometry) -> bool {
@@ -1964,7 +2005,8 @@ pub(crate) fn assign_persistent_owners(
 ///
 /// A key binds only when exactly one table and exactly one emitted face carry
 /// it, so a repeated key on either side binds nothing. A face of `stored`
-/// is no owner (see [`assign_unique_surface_owners`]).
+/// is no owner (see [`assign_unique_surface_owners`]). The key states the join
+/// on its own: the Boolean word at `M+0x60` takes no part in it (spec §8).
 pub(crate) fn assign_face_key_owners(
     ir: &mut CadIr,
     face_keys: &[(FaceId, u32)],

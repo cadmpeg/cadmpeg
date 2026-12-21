@@ -849,13 +849,7 @@ fn check_no_nested_aliases(pick: &Picked, at: &str, findings: &mut Vec<Finding>)
 /// scope that spans it, which a component definition with no scope of its own
 /// has (§5.1).
 fn state_scope<'a>(index: &DesignIndex<'a>, site: Site<'_>) -> Option<&'a str> {
-    let owner = site.owner?.as_str();
-    index.records.scopes.keys().copied().find(|definition| {
-        index
-            .records
-            .spanned_definitions(definition)
-            .contains(owner)
-    })
+    index.records.state_scope(site.owner?.as_str())
 }
 
 /// Whether the anchor of a pick with no context names a state of its scope

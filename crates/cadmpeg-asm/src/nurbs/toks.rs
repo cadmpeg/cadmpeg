@@ -751,6 +751,9 @@ impl SubtypeTable {
         open_stack: &mut Vec<Option<usize>>,
         record: &crate::sab::Record,
     ) {
+        if !record.tokens.has_subtype_open() {
+            return;
+        }
         open_stack.clear();
         for (pos, token) in record.tokens.iter().enumerate() {
             match token {
@@ -1707,5 +1710,52 @@ mod tests {
         }
         // Only the reachable neighborhood of probed entries was interned (`<< 2048`).
         assert!(sparse.global.len() < 32);
+    }
+
+    #[test]
+    fn subtype_table_matches_with_and_without_subtype_open_flag() {
+        let with_open = crate::sab::Record {
+            index: 0,
+            name: "plane-surface".to_owned(),
+            tokens: crate::sab::TokenSlice::from_vec(vec![
+                Token::SubtypeOpen,
+                ident("nested_def"),
+                Token::Long(7),
+                Token::SubtypeClose,
+            ]),
+            offset: 0,
+            len: 0,
+        };
+        let without_open_plain = crate::sab::Record {
+            index: 1,
+            name: "point".to_owned(),
+            tokens: crate::sab::TokenSlice::from_vec(vec![Token::Long(1), Token::Double(2.0)]),
+            offset: 10,
+            len: 0,
+        };
+        let without_open_ref = crate::sab::Record {
+            index: 2,
+            name: "body".to_owned(),
+            tokens: crate::sab::TokenSlice::from_vec(vec![Token::Ref(1), Token::SubtypeClose]),
+            offset: 20,
+            len: 0,
+        };
+        assert!(with_open.tokens.has_subtype_open());
+        assert!(!without_open_plain.tokens.has_subtype_open());
+        assert!(!without_open_ref.tokens.has_subtype_open());
+
+        let records = vec![with_open.clone(), without_open_plain, without_open_ref];
+        let table = super::SubtypeTable::from_records(&records);
+        let refs: Vec<&crate::sab::Record> = records.iter().collect();
+        let table_refs = super::SubtypeTable::from_record_refs(&refs);
+        let only_open = super::SubtypeTable::from_records(&[with_open]);
+
+        assert_eq!(table.defs.len(), 1);
+        assert_eq!(table_refs.defs.len(), only_open.defs.len());
+        assert_eq!(
+            table.span(0).expect("span").tokens(),
+            only_open.span(0).expect("span").tokens()
+        );
+        assert!(table.span(1).is_none());
     }
 }

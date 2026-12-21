@@ -243,21 +243,22 @@ fn retain_planar_dimension_constraints(
     for sketch in spatial_sketches {
         spatial_sketch_ids.insert(&sketch.id);
     }
-    let mut output = Vec::new();
-    for constraint in constraints {
-        let mut keep = true;
-        for placement in placements {
-            if crate::record_ids::neutral_sketch_id(placement) == constraint.sketch {
-                keep = !spatial_sketch_ids
-                    .contains(&crate::record_ids::neutral_spatial_sketch_id(placement));
-                break;
-            }
-        }
-        if keep {
-            output.push(constraint);
-        }
+    if spatial_sketch_ids.is_empty() {
+        return constraints;
     }
-    output
+    let mut spatial_by_planar = HashMap::new();
+    for placement in placements {
+        spatial_by_planar
+            .entry(crate::record_ids::neutral_sketch_id(placement))
+            .or_insert_with(|| {
+                spatial_sketch_ids
+                    .contains(&crate::record_ids::neutral_spatial_sketch_id(placement))
+            });
+    }
+    constraints
+        .into_iter()
+        .filter(|constraint| spatial_by_planar.get(&constraint.sketch) != Some(&true))
+        .collect()
 }
 
 fn project_all_dimension_constraints(
@@ -863,16 +864,10 @@ fn project_all_dimension_constraints(
             ))
         })();
         if let Some(result) = projected {
-            if let (Some(scope), Definition::Offset { pairs, .. }) =
+            if let (Some(scope), Definition::Offset { .. }) =
                 (native_stream(&group.id), &result.definition)
             {
-                // The IR offset states one side for all of its pairs.
-                if pairs
-                    .windows(2)
-                    .all(|pair| pair[0].source_reversed == pair[1].source_reversed)
-                {
-                    offset_group_companions.insert((scope, group.companion_record_index));
-                }
+                offset_group_companions.insert((scope, group.companion_record_index));
             }
             group_constraints.push(result);
         }
@@ -2694,13 +2689,11 @@ pub(crate) fn project_spatial_dimension_constraints(
         ..
     } = inputs;
 
+    let spatial_ids: HashSet<_> = spatial_sketches.iter().map(|sketch| &sketch.id).collect();
     let mut spatial_by_planar_id = HashMap::new();
     for placement in placements {
         let spatial_id = crate::record_ids::neutral_spatial_sketch_id(placement);
-        if spatial_sketches
-            .iter()
-            .any(|sketch| sketch.id == spatial_id)
-        {
+        if spatial_ids.contains(&spatial_id) {
             spatial_by_planar_id
                 .insert(crate::record_ids::neutral_sketch_id(placement), spatial_id);
         }

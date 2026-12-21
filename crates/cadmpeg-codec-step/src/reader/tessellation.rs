@@ -91,6 +91,7 @@ pub(super) fn decode(
         }
         typed.insert(id);
     }
+    let body_container_items = declared_items.clone();
     let mut representation_cache = BTreeMap::new();
     let product_representations = product_linked_representations(exchange);
     let product_representation_items =
@@ -214,6 +215,14 @@ pub(super) fn decode(
             )));
         }
     }
+    let mut surface_positions = None;
+    let exact_definitions = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|row| !row.bodies.is_empty())
+        .map(|row| row.id.clone())
+        .collect::<BTreeSet<_>>();
     for (&id, record) in exchange.records() {
         let Some(entity) = TriangulatedEntity::of(record) else {
             continue;
@@ -419,11 +428,18 @@ pub(super) fn decode(
         }
         if let Some(surface_step) = complex_triangulated_face_surface(record) {
             let surface_id = ids::data(kind!("surface"), surface_step);
-            if let Some(surface) = ir
-                .geometry
-                .surfaces
-                .iter_mut()
-                .find(|surface| surface.id.as_str() == surface_id.as_str())
+            let positions = surface_positions.get_or_insert_with(|| {
+                let mut index = BTreeMap::new();
+                for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
+                    index
+                        .entry(surface.id.as_str().to_owned())
+                        .or_insert(position);
+                }
+                index
+            });
+            if let Some(surface) = positions
+                .get(surface_id.as_str())
+                .and_then(|&position| ir.geometry.surfaces.get_mut(position))
             {
                 if surface.source_object.is_none() {
                     surface.source_object = Some(super::step_source_association(id));
@@ -473,28 +489,26 @@ pub(super) fn decode(
             .filter(|bodies| bodies.len() == 1)
             .and_then(|bodies| bodies.iter().next())
             .cloned();
-        let owner = body
-            .is_none()
-            .then(|| item_owners.get(&id))
-            .flatten()
+        let owner = item_owners
+            .get(&id)
             .filter(|owners| owners.len() == 1)
             .and_then(|owners| owners.iter().next())
             .cloned();
         // A mesh of one product that represents no one body displays the
         // product's exact bodies where the product has some, and is the
         // product's own geometry, a part stated as triangles, where it has none.
+        let body = if owner.is_some() && !body_container_items.contains(&id) {
+            None
+        } else {
+            body
+        };
         let of = match (body, owner) {
             (Some(body), _) => Meshed::Body {
                 body,
                 faces: Vec::new(),
             },
             (None, Some(definition)) => {
-                let exact = ir
-                    .model
-                    .product_definitions
-                    .iter()
-                    .find(|row| row.id == definition)
-                    .is_some_and(|row| !row.bodies.is_empty())
+                let exact = exact_definitions.contains(&definition)
                     || item_bodies.get(&id).is_some_and(|bodies| bodies.len() > 1);
                 if exact {
                     Meshed::Display { definition }

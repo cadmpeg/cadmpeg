@@ -30,15 +30,14 @@ pub(crate) fn decode_input<'a>(
     root: cadmpeg_core::decode::View<'a>,
 ) -> Result<Decoded, CodecError> {
     let design = cadmpeg_core::decode::DecodeArena::new();
-    let history = cadmpeg_core::decode::DecodeArena::new();
+    let scan_arena = cadmpeg_core::decode::DecodeArena::new();
     let mut buffers = crate::container::ProjectionBuffers {
         design: &design,
-        history: &history,
         breps: std::collections::BTreeMap::default(),
         solved: std::collections::BTreeMap::new(),
     };
     let scan = crate::f3z_observer::phase(crate::f3z_observer::F3zPhase::Scan, || {
-        ctx.with_arena(&history, |local| {
+        ctx.with_arena(&scan_arena, |local| {
             crate::container::scan_for_projection(local, root, &mut buffers)
         })
     })?;
@@ -53,7 +52,7 @@ pub(crate) fn decode_input<'a>(
     drop(buffers);
     drop(design);
     let decoded = crate::decode::finish_standalone(ctx, root.window(), prepared)?;
-    drop(history);
+    drop(scan_arena);
     Ok(decoded)
 }
 
@@ -66,7 +65,7 @@ pub(crate) fn decode_scanned(
         scan.kind,
         crate::container::F3dContainerKind::MultiDocument { .. }
     ) {
-        return decode(ctx, scan);
+        return decode_full(ctx, scan);
     }
     crate::decode::decode_scanned_single(ctx, scan)
 }
@@ -111,7 +110,23 @@ pub(crate) fn decode<'a>(
     ctx: &DecodeContext<'a>,
     scan: &ContainerScan<'a>,
 ) -> Result<Decoded, CodecError> {
-    let session = F3zSession::open_scanned(ctx, scan.fork())?;
+    decode_with_compact(ctx, scan, false)
+}
+
+pub(crate) fn decode_full<'a>(
+    ctx: &DecodeContext<'a>,
+    scan: &ContainerScan<'a>,
+) -> Result<Decoded, CodecError> {
+    decode_with_compact(ctx, scan, true)
+}
+
+fn decode_with_compact<'a>(
+    ctx: &DecodeContext<'a>,
+    scan: &ContainerScan<'a>,
+    full_native: bool,
+) -> Result<Decoded, CodecError> {
+    let mut session = F3zSession::open_scanned(ctx, scan.fork())?;
+    session.full_native = full_native;
     let mut members = if ctx.container_only() {
         std::collections::BTreeMap::new()
     } else {
@@ -211,6 +226,7 @@ fn compose_with_workers(
                 followed: &derives::Followed::default(),
                 root: None,
                 workers,
+                compact: !session.full_native,
             },
         );
     }
@@ -254,6 +270,7 @@ fn compose_with_workers(
             followed: &followed,
             root: Some((session, &walk)),
             workers,
+            compact: !session.full_native,
         },
     )
 }
@@ -293,7 +310,7 @@ fn inline_given_up_parts(
         let retained = cadmpeg_ir::source_fidelity::RetainedSourceRecord::from_bytes(
             stream.to_owned(),
             record.offset(),
-            cadmpeg_ir::source_fidelity::RetainedBytes::Inline { data },
+            cadmpeg_ir::source_fidelity::RetainedBytes::Inline { data: data.into() },
         )?
         .with_untyped(record.untyped().iter().copied());
         inlined.push((id.clone(), retained));
@@ -313,6 +330,7 @@ struct FinalizeReads<'a, 's> {
     followed: &'a derives::Followed,
     root: Option<(&'a F3zSession<'s>, &'a session::RootWalk)>,
     workers: usize,
+    compact: bool,
 }
 
 fn finalize_result(
@@ -328,6 +346,7 @@ fn finalize_result(
         followed,
         root,
         workers,
+        compact,
     } = reads;
     let merge::Stated {
         instance_scopes,
@@ -543,6 +562,7 @@ fn finalize_result(
         };
         let shared_picks_base = (!jobs.is_empty())
             .then(|| crate::design_v11::state_picks::SharedBaseGeometry::new(&ir.geometry));
+        let mut cleared = std::collections::BTreeSet::new();
         let mut commit_job = |ir_mut: &mut cadmpeg_ir::CadIr,
                               job: &MemberHistoryJob,
                               result: Result<crate::design_v11::states::PreparedScope, String>|
@@ -565,7 +585,7 @@ fn finalize_result(
                         body_tails: &[],
                         bound_move_faces: &projected.bound_move_faces,
                     };
-                    if let Some(base) = shared_picks_base.as_ref() {
+                    let resolved = if let Some(base) = shared_picks_base.as_ref() {
                         crate::design_v11::state_picks::resolve_with_base(
                             ir_mut,
                             base,
@@ -574,7 +594,7 @@ fn finalize_result(
                             &pick_inputs,
                             &mut projected.marks,
                             &mut body.losses,
-                        )?;
+                        )?
                     } else {
                         crate::design_v11::state_picks::resolve(
                             ir_mut,
@@ -583,8 +603,9 @@ fn finalize_result(
                             &pick_inputs,
                             &mut projected.marks,
                             &mut body.losses,
-                        )?;
-                    }
+                        )?
+                    };
+                    cleared.extend(resolved);
                 }
                 Err(error) => body
                     .losses
@@ -597,35 +618,59 @@ fn finalize_result(
         };
         let mut committed = 0;
         if workers > 1 && jobs.len() > 1 {
-            let outer_workers = (workers / 2).clamp(2, 8).min(jobs.len());
-            let inner_workers = (workers / outer_workers).max(1);
-            for wave in jobs.chunks(outer_workers) {
-                let wave_start = committed;
-                let forks = ctx.fork_each(outer_workers, wave, |local, job| {
-                    let result = run_job(local, &ir, job, inner_workers);
-                    if local.resource_refusal().is_some()
-                        || matches!(result, Err(CodecError::ResourceLimit(_)))
-                    {
-                        return None;
-                    }
-                    Some(result.map_err(|error| error.to_string()))
-                });
-                for (job, fork) in wave.iter().zip(forks) {
-                    if !ctx.commit_fork(&fork) {
-                        break;
-                    }
-                    commit_job(&mut ir, job, fork.value)?;
-                    committed += 1;
+            let sizes: std::collections::HashMap<&str, u64> = session
+                .scan
+                .entries
+                .iter()
+                .filter_map(|entry| Some((entry.name.as_str(), entry.storage.stored_size()?)))
+                .collect();
+            let order = lpt_job_order(jobs.len(), |idx| {
+                sizes.get(jobs[idx].path.as_str()).copied().unwrap_or(0)
+            });
+            let outer_workers = workers.min(jobs.len());
+            let inner_workers = if jobs.len() >= workers {
+                1
+            } else {
+                (workers / jobs.len()).max(1)
+            };
+            let forks = ctx.fork_each(outer_workers, &order, |local, &idx| {
+                let job = &jobs[idx];
+                let result = run_job(local, &ir, job, inner_workers);
+                if local.resource_refusal().is_some()
+                    || matches!(result, Err(CodecError::ResourceLimit(_)))
+                {
+                    return None;
                 }
-                if committed != wave_start + wave.len() {
+                Some(result.map_err(|error| error.to_string()))
+            });
+            let mut slots: Vec<Option<_>> = (0..jobs.len()).map(|_| None).collect();
+            for (fork, &idx) in forks.into_iter().zip(&order) {
+                slots[idx] = Some(fork);
+            }
+            for (job, slot) in jobs.iter().zip(&mut slots) {
+                let Some(fork) = slot.take() else {
+                    break;
+                };
+                if !ctx.commit_fork(&fork) {
                     break;
                 }
+                commit_job(&mut ir, job, fork.value)?;
+                committed += 1;
             }
         }
         for job in &jobs[committed..] {
             let result = run_job(ctx, &ir, job, workers).map_err(|error| error.to_string());
             commit_job(&mut ir, job, result)?;
         }
+        crate::design_v11::restate_incomplete(
+            &records,
+            &ir.design,
+            (&projected.incomplete, &mut projected.native_incomplete),
+            &cleared,
+            &mut body.losses,
+        );
+        crate::design_v11::restate_split_tool_faces(&ir.design, &mut body.losses);
+        crate::design_v11::restate_sketch_derivation_sources(&ir.design, &mut body.losses);
     }
     if projected.modeling_history_omitted {
         body.omit(Product::ModelingHistory);
@@ -639,6 +684,9 @@ fn finalize_result(
     crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     derives::apply(ctx, &mut ir, followed, &mut body.losses, &mut body.notes)?;
     crate::decode::release_projection_inputs(ctx, &mut ir);
+    if compact {
+        crate::decode::compact_source_backed_native(&mut ir, &mut source_fidelity);
+    }
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {
@@ -646,6 +694,24 @@ fn finalize_result(
         body,
         source_fidelity,
     })
+}
+
+fn lpt_job_order(count: usize, size: impl Fn(usize) -> u64) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..count).collect();
+    order.sort_by_key(|&idx| (std::cmp::Reverse(size(idx)), idx));
+    order
+}
+
+#[cfg(test)]
+mod lpt_tests {
+    use super::lpt_job_order;
+
+    #[test]
+    fn lpt_job_order_sorts_descending_with_index_tie_break() {
+        let sizes = [10_u64, 50, 50, 5, 100, 10];
+        let order = lpt_job_order(sizes.len(), |idx| sizes[idx]);
+        assert_eq!(order, vec![4, 1, 2, 0, 5, 3]);
+    }
 }
 
 #[cfg(test)]

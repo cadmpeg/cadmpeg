@@ -696,7 +696,7 @@ fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
     let history = three_state_history(true);
     let histories = std::slice::from_ref(&history);
     let states = crate::history_records::states::history_state_index(&history);
-    let mut cache = TouchCache::new();
+    let mut cache = TouchCache::default();
     let mut revisions = Revisions::new(&history);
     for _ in 0..2 {
         for (body, expected) in [(1, true), (2, false)] {
@@ -785,7 +785,7 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     let history = history();
     let histories = std::slice::from_ref(&history);
     let states = crate::history_records::states::history_state_index(&history);
-    let mut cache = TouchCache::new();
+    let mut cache = TouchCache::default();
     let mut revisions = Revisions::new(&history);
     let work = tail_work(histories);
     let initial = work.remaining();
@@ -1091,7 +1091,7 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
                 )
             })
             .collect::<HashMap<_, _>>();
-        let compact = crate::history_records::tail::compact(archive.clone().into_iter().collect());
+        let compact = crate::history_records::tail::compact(&archive.clone().into_iter().collect());
         for (left, a) in &archive {
             for (right, b) in &archive {
                 assert_eq!(
@@ -1211,7 +1211,7 @@ fn body_record_equality_ignores_the_leading_name_of_an_archived_record() {
             (1, before.clone()),
             (2, after.clone()),
         ]);
-        let records = crate::history_records::tail::compact(archive);
+        let records = crate::history_records::tail::compact(&archive);
         records[&1].same_content(&records[&2])
     };
 
@@ -1324,4 +1324,83 @@ fn sorted_rows_equal_matches_linear_filter_and_exact_work_charge() {
             .filter(|row| w_lin_ne.charge_by(1) && slots_diff.binary_search(&row.point).is_ok()));
     assert!(ne_linear);
     assert_eq!(w_fast_ne.remaining(), w_lin_ne.remaining());
+}
+
+#[test]
+fn a_feature_interval_owns_its_intermediate_body_changes() {
+    let history = three_state_history(true);
+    let output = [body(1)];
+    let first = FeatureId::mint("test:model:feature#first").unwrap();
+    let last = FeatureId::mint("test:model:feature#last").unwrap();
+    for (owner_history, expected) in [(0, 0), (1, 1)] {
+        let mut changes = vec![Change {
+            feature: &first,
+            ordinal: 1,
+            bodies: &output,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 59,
+            }),
+        }];
+        let covered = cover_interval(
+            Change {
+                feature: &last,
+                ordinal: 2,
+                bodies: &output,
+                placement: Some(PlacedState {
+                    history: 0,
+                    state_id: 64,
+                }),
+            },
+            &[PlacedState {
+                history: owner_history,
+                state_id: 61,
+            }],
+        );
+        assert_eq!(covered[0].placement.unwrap().state_id, 64);
+        changes.extend(covered);
+        assert_eq!(
+            super::collect(&changes, std::slice::from_ref(&history), None)
+                .tails
+                .len(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn gallop_partition_point_matches_std_across_gaps() {
+    let data: Vec<i64> = (0..128).map(|i| i * 3).collect();
+    for target in -5..400 {
+        assert_eq!(
+            super::gallop_partition_point(&data, |&v| v < target),
+            data.partition_point(|&v| v < target),
+            "target {target}"
+        );
+    }
+    assert_eq!(super::gallop_partition_point::<i64>(&[], |&v| v < 0), 0);
+}
+
+#[test]
+fn sorted_rows_equal_length_mismatch_charges_exact_work() {
+    let left = vec![(1, 10), (1, 11), (1, 12), (50, 99)];
+    let right = vec![(1, 10), (1, 11), (50, 99)];
+    let slots = vec![1, 50];
+    let w_fast = WorkBudget::new(100);
+    let w_lin = WorkBudget::new(100);
+    assert!(!super::sorted_rows_equal(
+        &left,
+        &right,
+        &slots,
+        |r| r.0,
+        &w_fast
+    ));
+    let mut lin_iter = right
+        .iter()
+        .filter(|r| w_lin.charge_by(1) && slots.binary_search(&r.0).is_ok());
+    let lin_left = left
+        .iter()
+        .filter(|r| w_lin.charge_by(1) && slots.binary_search(&r.0).is_ok());
+    assert!(lin_left.ne(&mut lin_iter));
+    assert_eq!(w_fast.remaining(), w_lin.remaining());
 }

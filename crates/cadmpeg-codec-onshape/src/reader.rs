@@ -9,6 +9,7 @@ mod design;
 pub(super) mod expression;
 pub(super) mod external;
 mod features;
+mod helix;
 mod history;
 mod intersection;
 mod operation;
@@ -109,6 +110,10 @@ fn mapping_loss_code(
     if features::is_custom(feature) {
         // A namespaced feature keeps its own reason whatever its feature type.
         OnshapeLossCode::HistoryNotSupported
+    } else if feature.get("featureType").and_then(Value::as_str) == Some("extrude")
+        && *cause == refusal::Cause::BodyFaceProfile
+    {
+        OnshapeLossCode::ExtrudeBodyFaceUnsupported
     } else if !region_budget_exhausted
         && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
         && features::value(feature, "bodyType") == Some("THIN")
@@ -156,6 +161,45 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
         ),
     );
 }
+
+// Keep the existing quote-delimited byte comparison, including across writes.
+// A token longer than every occurrence ID can be discarded immediately.
+struct OccurrenceCounts<'a> {
+    counts: std::collections::HashMap<&'a [u8], usize>,
+    longest: usize,
+    token: Vec<u8>,
+    skipped: bool,
+}
+
+impl std::io::Write for OccurrenceCounts<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        for chunk in bytes.split_inclusive(|byte| *byte == b'"') {
+            let part = chunk.strip_suffix(b"\"");
+            let fragment = part.unwrap_or(chunk);
+            if fragment.len() > self.longest - self.token.len() {
+                self.skipped = true;
+            }
+            if !self.skipped {
+                self.token.extend_from_slice(fragment);
+            }
+            if part.is_some() {
+                if !self.skipped {
+                    if let Some(count) = self.counts.get_mut(self.token.as_slice()) {
+                        *count += 1;
+                    }
+                }
+                self.token.clear();
+                self.skipped = false;
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 pub(super) fn part_studio_bodies(model: &mut Model) {
     use cadmpeg_ir::products::owner;
     let rows = &model.ir.model;
@@ -172,10 +216,14 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     }
     let owner_id = owner.map(|root| root.id.clone());
     let mut placed = std::collections::BTreeSet::new();
+    let mut owners = std::collections::HashMap::new();
+    for definition in &rows.product_definitions {
+        for id in &definition.occurrences {
+            owners.entry(id).or_insert(&definition.id);
+        }
+    }
     for occurrence in &rows.occurrences {
-        if cadmpeg_ir::products::owner(&rows.product_definitions, &occurrence.id)
-            .map(|root| &root.id)
-            != owner_id.as_ref()
+        if owners.get(&occurrence.id).copied() != owner_id.as_ref()
             || occurrence.transform != Some(cadmpeg_ir::transform::Transform::identity())
             || occurrence.suppressed == Some(true)
             || occurrence.visible == Some(false)
@@ -207,10 +255,21 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     {
         return;
     }
-    let Ok(text) = json::to_string(&model.ir) else {
-        return;
+    let counts: std::collections::HashMap<_, _> = rows
+        .occurrences
+        .iter()
+        .map(|o| (o.id.as_str().as_bytes(), 0usize))
+        .collect();
+    let mut counter = OccurrenceCounts {
+        longest: counts.keys().map(|key| key.len()).max().unwrap_or_default(),
+        counts,
+        token: Vec::new(),
+        skipped: false,
     };
-    let named = |id: &str| text.matches(&format!("\"{id}\"")).count();
+    if json::to_writer(&mut counter, &model.ir).is_err() {
+        return;
+    }
+    let named = |id: &str| counter.counts[id.as_bytes()];
     if rows
         .occurrences
         .iter()
@@ -278,7 +337,8 @@ pub(super) fn part_bodies(
     creators: &[usize],
     inputs: &topology::Inputs<'_>,
     model: &Model,
-) -> std::collections::BTreeMap<usize, cadmpeg_ir::ids::BodyId> {
+    final_state: usize,
+) -> std::collections::BTreeMap<usize, Vec<cadmpeg_ir::ids::BodyId>> {
     let mut named: std::collections::BTreeMap<&str, Vec<&cadmpeg_ir::ids::BodyId>> =
         std::collections::BTreeMap::new();
     for body in &model.ir.geometry.bodies {
@@ -286,32 +346,43 @@ pub(super) fn part_bodies(
             named.entry(name).or_default().push(&body.id);
         }
     }
-    let mut claims: std::collections::BTreeMap<usize, &cadmpeg_ir::ids::BodyId> =
-        std::collections::BTreeMap::new();
+    let last = inputs.parts(final_state).ok();
+    let mut claims = Vec::new();
     for &ordinal in creators {
         let (Ok(before), Ok(after)) = (inputs.parts(ordinal), inputs.parts(ordinal + 1)) else {
             continue;
         };
-        let made: Vec<&Option<String>> = after
-            .iter()
-            .filter(|(id, _)| !before.contains_key(*id))
-            .map(|(_, name)| name)
-            .collect();
-        let [Some(name)] = made.as_slice() else {
-            continue;
-        };
-        if after.values().filter(|n| n.as_ref() == Some(name)).count() != 1 {
-            continue;
-        }
-        if let Some([body]) = named.get(name.as_str()).map(Vec::as_slice) {
-            claims.insert(ordinal, body);
+        for (native, name) in after.iter().filter(|(id, _)| !before.contains_key(*id)) {
+            let evidence = last
+                .as_ref()
+                .and_then(|parts| parts.get(native).map(|name| (name, parts)));
+            let (name, state) = evidence.unwrap_or((name, &after));
+            let Some(name) = name else { continue };
+            if state.values().filter(|n| n.as_ref() == Some(name)).count() != 1 {
+                continue;
+            }
+            if let Some([body]) = named.get(name.as_str()).map(Vec::as_slice) {
+                claims.push((ordinal, *body, evidence.is_some()));
+            }
         }
     }
-    claims
-        .iter()
-        .filter(|(_, body)| claims.values().filter(|b| b == body).count() == 1)
-        .map(|(ordinal, body)| (*ordinal, (*body).clone()))
-        .collect()
+    let mut bound = std::collections::BTreeMap::<usize, Vec<_>>::new();
+    for &(ordinal, body, by_id) in &claims {
+        let preferred = claims
+            .iter()
+            .any(|(_, candidate, proven)| candidate == &body && *proven);
+        if by_id != preferred
+            || claims
+                .iter()
+                .filter(|(_, candidate, proven)| candidate == &body && *proven == preferred)
+                .count()
+                != 1
+        {
+            continue;
+        }
+        bound.entry(ordinal).or_default().push(body.clone());
+    }
+    bound
 }
 
 fn boolean_field(row: &Value, key: &str) -> Mapping<bool> {
@@ -747,16 +818,17 @@ fn studio_in(
     };
     let parts = model.ir.geometry.bodies.len();
     let part_bodies = if single_body.is_none() && parts > 1 && !creators.is_empty() {
-        let bound = part_bodies(&creators, &inputs, &model);
-        if bound.len() < parts {
+        let bound = part_bodies(&creators, &inputs, &model, features.len());
+        let bound_count: usize = bound.values().map(Vec::len).sum();
+        if bound_count < parts {
             report.push_coded(
-                "part names",
+                "part identities",
                 OnshapeLossCode::PartNotMatched,
                 format!(
-                    "{} of {} parts could not be matched by name to the feature that made \
+                    "{} of {} parts could not be matched by body id or name to the feature that made \
                      them; part identities and colours remain unbound",
                     parts
-                        .checked_sub(bound.len())
+                        .checked_sub(bound_count)
                         .ok_or_else(|| Error::Decode("part claim count exceeds bodies".into()))?,
                     parts
                 ),
@@ -781,7 +853,7 @@ fn studio_in(
         eid,
         &timeline_vars,
         &mut history,
-        &mut sources.ambiguous_variables,
+        &mut sources,
         report,
     );
     let mut assumed_sides = std::collections::BTreeSet::new();
@@ -1102,7 +1174,7 @@ fn studio_in(
         }
         source.outputs = single_body
             .iter()
-            .chain(part_bodies.get(&ordinal))
+            .chain(part_bodies.get(&ordinal).into_iter().flatten())
             .filter(|_| suppressed == Ok(false))
             .filter(|_| {
                 features::value(feature, "operationType") == Some("NEW")

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::{collect_documents, golden_files};
+use super::{collect_documents, parsed_goldens};
 
 const GIVE_UP_CODES: [&str; 2] = ["record.unreadable", "record.undecoded"];
 
@@ -24,11 +24,9 @@ const STEP_OMITTED: &str = "step:file:omitted#";
 fn every_give_up_names_a_record_the_document_does_not_hold() {
     let mut findings = Vec::new();
     let mut charges = 0_usize;
-    for path in golden_files() {
-        let text = std::fs::read_to_string(&path).expect("read golden");
-        let golden: Value = serde_json::from_str(&text).expect("parse golden");
+    for (path, golden) in parsed_goldens() {
         let mut roots = Vec::new();
-        collect_documents(&golden, &mut String::new(), &mut roots, &mut Vec::new());
+        collect_documents(golden, &mut String::new(), &mut roots, &mut Vec::new());
         for (pointer, ir) in roots {
             let report = pointer
                 .strip_suffix("/ir")

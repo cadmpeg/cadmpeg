@@ -8,9 +8,7 @@ use super::reference_geometry::{
     coordinate_systems, reference_axes, reference_planes, reference_points,
 };
 use crate::classification::{classify, FeatureClass};
-use crate::history::classify::{
-    feature_tree_node_role, principal_plane_in_history, HistoryMetadata,
-};
+use crate::history::classify::{principal_plane_in_history, HistoryMetadata, HistoryRoles};
 use crate::history::literals::{format_length_mm, parse_dimension_length_mm};
 use crate::history::project::{feature_ordinal, neutral_feature_id, source_ordered};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
@@ -484,6 +482,7 @@ impl<'a> Nodes<'a> {
     ) -> Result<Self, CodecError> {
         let mut nodes = Vec::new();
         for (history_index, history) in histories.iter().enumerate() {
+            let roles = HistoryRoles::new(&history.features);
             let metadata = HistoryMetadata::new(&history.features);
             let source_ordered = source_ordered(history);
             let mut by_source = HashMap::new();
@@ -498,7 +497,7 @@ impl<'a> Nodes<'a> {
                 }
                 let plane = planes.get(&feature.id);
                 let reference_plane = classify(feature) == Some(FeatureClass::ReferencePlane)
-                    && feature_tree_node_role(feature, &history.features).is_none();
+                    && roles.role(feature).is_none();
                 let distance = reference_plane
                     .then(|| plane_distance(feature, plane))
                     .flatten();

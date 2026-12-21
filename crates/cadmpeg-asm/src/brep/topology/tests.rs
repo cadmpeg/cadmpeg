@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{keep_faces_and_carriers, walk_reachable_topology, TopologyContext};
+use crate::brep::dense::{
+    DenseEmit, IdCache, ReachableBits, RecordTableView, VisitedMarks, R_COEDGE, R_FACE,
+};
 use crate::brep::records::WireMembers;
 use crate::brep::{AsmBrep, Carriers, DecodePurpose, FastMap, FastSet, Reachable};
 use crate::kernel_header::RefWidth;
@@ -76,6 +79,7 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
     const COEDGES: usize = 1 << 12;
     let shared = FACES;
     let first_coedge = FACES + 1;
+    let borrowed = FACES + COEDGES + 1;
     let mut records = (0..FACES)
         .map(|face| ref_record(face, "face", &[-1, -1, -1, -1, as_ref(shared), 7]))
         .collect::<Vec<_>>();
@@ -89,6 +93,11 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
         let fields = [-1, -1, -1, as_ref(next), -1, -1, -1, -1, as_ref(shared)];
         ref_record(first_coedge + coedge, "coedge", &fields)
     }));
+    records.push(ref_record(
+        borrowed,
+        "loop",
+        &[-1, -1, -1, -1, as_ref(first_coedge), 1],
+    ));
     let by_index = index_records(&records);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -97,13 +106,15 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
         &cadmpeg_core::decode::DecodePolicy::default(),
     )
     .expect("test decode context");
+    let view = RecordTableView::new(Some(&ctx), &records).expect("record table builds");
     let table = nurbs::toks::SubtypeTable::from_records(&records);
     let mut reach = Reachable {
         faces: (0..FACES).map(as_ref).collect(),
         ..Reachable::default()
     };
     let format = crate::asm_format!("f3d");
-    walk_reachable_topology(
+    let mut reach_bits = ReachableBits::from_reachable(&view, &reach);
+    super::walk_reachable_topology_dense(
         TopologyContext {
             ctx: &ctx,
             by_index: &by_index,
@@ -113,27 +124,78 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
             format,
         },
         &mut AsmBrep::default(),
+        &records,
+        &view,
         &mut Carriers::default(),
-        &mut reach,
+        &mut reach_bits,
     )
     .expect("shared loop is within resource limits");
+    reach_bits.sync_to_reachable(&view, &mut reach);
     assert_eq!(reach.loops, FastSet::from_iter([as_ref(shared)]));
     assert_eq!(reach.coedges.len(), COEDGES);
 
-    let owner = super::loop_chain(&records[0], &by_index, &reach.loops, format);
+    let mut visited = VisitedMarks::new(&view);
+    let mut id_cache = IdCache::new(format, &view);
+    let owner = super::loop_chain_dense(
+        0,
+        &records[0],
+        &records,
+        &view,
+        &reach_bits,
+        &mut visited,
+        &mut id_cache,
+    );
     assert_eq!(owner.len(), 1);
     let listed = (1..FACES)
-        .map(|face| super::loop_chain(&records[face], &by_index, &reach.loops, format).len())
+        .map(|face| {
+            super::loop_chain_dense(
+                face,
+                &records[face],
+                &records,
+                &view,
+                &reach_bits,
+                &mut visited,
+                &mut id_cache,
+            )
+            .len()
+        })
         .sum::<usize>();
     assert_eq!(listed, 0, "a loop owned by another face ends the chain");
-    let ring = super::ring_coedges(&records[shared], &by_index, &reach.coedges, format);
-    assert_eq!(ring.len(), COEDGES);
-    let borrowed = ref_record(
-        FACES + COEDGES + 1,
-        "loop",
-        &[-1, -1, -1, -1, as_ref(first_coedge), 1],
+    let ring = super::ring_coedges_dense(
+        shared,
+        &records[shared],
+        &records,
+        &view,
+        &reach_bits,
+        &mut visited,
+        &mut id_cache,
     );
-    assert!(super::ring_coedges(&borrowed, &by_index, &reach.coedges, format).is_empty());
+    assert_eq!(ring.len(), COEDGES);
+    let borrowed_pos = view
+        .pos_of(as_ref(borrowed))
+        .expect("borrowed loop is present in record table");
+    let first_coedge_pos = view
+        .pos_of(as_ref(first_coedge))
+        .expect("first coedge is present in record table");
+    assert!(reach_bits.has(first_coedge_pos, R_COEDGE));
+    assert_eq!(
+        view.ref_at(borrowed_pos, &records[borrowed_pos], 4),
+        Some(as_ref(first_coedge))
+    );
+    assert_ne!(
+        view.ref_at(first_coedge_pos, &records[first_coedge_pos], 8),
+        Some(as_ref(borrowed))
+    );
+    assert!(super::ring_coedges_dense(
+        borrowed_pos,
+        &records[borrowed_pos],
+        &records,
+        &view,
+        &reach_bits,
+        &mut visited,
+        &mut id_cache,
+    )
+    .is_empty());
 }
 
 #[test]
@@ -189,13 +251,29 @@ fn shells_sharing_one_subshell_face_chain_list_it_once_in_linear_time() {
         };
         ref_record(face, "face", &[-1, -1, -1, next, -1, 0])
     }));
-    let by_index = index_records(&records);
-    let subshells = super::subshell_ancestor_shells(&records, &by_index).unwrap();
-    let kept = (first_face..first_face + FACES).map(as_ref).collect();
+    let view = RecordTableView::new(None, &records).expect("record table builds");
+    let subshells = super::subshell_ancestor_shells_dense(&records, &view);
+    let mut reach = ReachableBits::new(&view, false);
+    for face in first_face..first_face + FACES {
+        if let Some(pos) = view.pos_of(as_ref(face)) {
+            reach.insert(pos, R_FACE);
+        }
+    }
     let format = crate::asm_format!("f3d");
+    let mut visited = VisitedMarks::new(&view);
+    let mut id_cache = IdCache::new(format, &view);
+    let mut dense = DenseEmit {
+        view: &view,
+        reach: &mut reach,
+        visited: &mut visited,
+        id_cache: &mut id_cache,
+    };
     let listed = records[..SHELLS]
         .iter()
-        .map(|shell| super::shell_faces(shell, &by_index, &subshells, &kept, format).len())
+        .enumerate()
+        .map(|(shell_pos, shell)| {
+            super::shell_faces_dense(shell_pos, shell, &records, &subshells, &mut dense).len()
+        })
         .collect::<Vec<_>>();
     assert_eq!(listed[0], FACES);
     assert!(listed[1..].iter().all(|&faces| faces == 0));
@@ -430,6 +508,95 @@ fn triple(bytes: &mut Vec<u8>, tag: u8, values: [f64; 3]) {
     }
 }
 
+fn push_bilinear_sum_spline(bytes: &mut Vec<u8>, width: RefWidth, tolerance: f64) {
+    ident(bytes, "spline");
+    bytes.extend_from_slice(&[0x0b, 0x0f]);
+    ident(bytes, "sum_spl_sur");
+    integer(bytes, 0x04, 23_100, width);
+    for direction in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+        ident(bytes, "straight");
+        triple(bytes, 0x13, [0.0; 3]);
+        triple(bytes, 0x14, direction);
+        bytes.extend_from_slice(&[0x0b, 0x0b]);
+    }
+    triple(bytes, 0x13, [0.0; 3]);
+    integer(bytes, 0x15, 0, width);
+    ident(bytes, "nubs");
+    for _ in 0..2 {
+        integer(bytes, 0x04, 1, width);
+    }
+    for _ in 0..4 {
+        integer(bytes, 0x15, 0, width);
+    }
+    for _ in 0..2 {
+        integer(bytes, 0x04, 2, width);
+    }
+    for _ in 0..2 {
+        for knot in [0.0, 1.0] {
+            double(bytes, knot);
+            integer(bytes, 0x04, 1, width);
+        }
+    }
+    for pole in [
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ] {
+        for coordinate in pole {
+            double(bytes, coordinate);
+        }
+    }
+    double(bytes, tolerance);
+    for _ in 0..6 {
+        integer(bytes, 0x04, 0, width);
+    }
+    bytes.extend_from_slice(&[0x0b, 0x10, 0x0b, 0x0b, 0x0b, 0x0b, 0x11]);
+}
+
+fn push_stub_spline(bytes: &mut Vec<u8>) {
+    ident(bytes, "spline");
+    bytes.extend_from_slice(&[0x0b, 0x0f]);
+    ident(bytes, "stub");
+    bytes.extend_from_slice(&[0x10, 0x11]);
+}
+
+fn push_ref_spline(bytes: &mut Vec<u8>, width: RefWidth, index: i64) {
+    ident(bytes, "spline");
+    bytes.push(0x0b);
+    bytes.push(0x0f);
+    ident(bytes, "ref");
+    integer(bytes, 0x04, index, width);
+    bytes.extend_from_slice(&[0x10, 0x11]);
+}
+
+fn push_solid_on_surface(bytes: &mut Vec<u8>, width: RefWidth, surface: i64) {
+    let face = surface + 1;
+    let shell = surface + 2;
+    let lump = surface + 3;
+    let body = surface + 4;
+    ident(bytes, "face");
+    for reference in [-1, -1, -1, -1, -1, shell, -1, surface] {
+        integer(bytes, 0x0c, reference, width);
+    }
+    bytes.push(0x11);
+    ident(bytes, "shell");
+    for reference in [-1, -1, -1, -1, -1, face, -1, lump] {
+        integer(bytes, 0x0c, reference, width);
+    }
+    bytes.push(0x11);
+    ident(bytes, "lump");
+    for reference in [-1, -1, -1, -1, shell, body] {
+        integer(bytes, 0x0c, reference, width);
+    }
+    bytes.push(0x11);
+    ident(bytes, "body");
+    for reference in [-1, -1, -1, lump] {
+        integer(bytes, 0x0c, reference, width);
+    }
+    bytes.push(0x11);
+}
+
 #[test]
 fn revision_sum_solved_cache_remains_a_nurbs_face_carrier() {
     let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
@@ -442,65 +609,8 @@ fn revision_sum_solved_cache_remains_a_nurbs_face_carrier() {
     for width in [RefWidth::Four, RefWidth::Eight] {
         for tolerance in [0.0, 0.125] {
             let mut bytes = Vec::new();
-            ident(&mut bytes, "spline");
-            bytes.extend_from_slice(&[0x0b, 0x0f]);
-            ident(&mut bytes, "sum_spl_sur");
-            integer(&mut bytes, 0x04, 23_100, width);
-            for direction in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-                ident(&mut bytes, "straight");
-                triple(&mut bytes, 0x13, [0.0; 3]);
-                triple(&mut bytes, 0x14, direction);
-                bytes.extend_from_slice(&[0x0b, 0x0b]);
-            }
-            triple(&mut bytes, 0x13, [0.0; 3]);
-            integer(&mut bytes, 0x15, 0, width);
-            ident(&mut bytes, "nubs");
-            for _ in 0..2 {
-                integer(&mut bytes, 0x04, 1, width);
-            }
-            for _ in 0..4 {
-                integer(&mut bytes, 0x15, 0, width);
-            }
-            for _ in 0..2 {
-                integer(&mut bytes, 0x04, 2, width);
-            }
-            for _ in 0..2 {
-                for knot in [0.0, 1.0] {
-                    double(&mut bytes, knot);
-                    integer(&mut bytes, 0x04, 1, width);
-                }
-            }
-            for pole in [
-                [0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [1.0, 1.0, 0.0],
-            ] {
-                for coordinate in pole {
-                    double(&mut bytes, coordinate);
-                }
-            }
-            double(&mut bytes, tolerance);
-            for _ in 0..6 {
-                integer(&mut bytes, 0x04, 0, width);
-            }
-            bytes.extend_from_slice(&[0x0b, 0x10, 0x0b, 0x0b, 0x0b, 0x0b, 0x11]);
-            ident(&mut bytes, "face");
-            for reference in [-1, -1, -1, -1, -1, 2, -1, 0] {
-                integer(&mut bytes, 0x0c, reference, width);
-            }
-            bytes.push(0x11);
-            for (name, references) in [
-                ("shell", &[-1, -1, -1, -1, -1, 1, -1, 3][..]),
-                ("lump", &[-1, -1, -1, -1, 2, 4][..]),
-                ("body", &[-1, -1, -1, 3][..]),
-            ] {
-                ident(&mut bytes, name);
-                for &reference in references {
-                    integer(&mut bytes, 0x0c, reference, width);
-                }
-                bytes.push(0x11);
-            }
+            push_bilinear_sum_spline(&mut bytes, width, tolerance);
+            push_solid_on_surface(&mut bytes, width, 0);
 
             let records = crate::test_support::sab::frame(&bytes, 0, bytes.len(), width).unwrap();
             let by_index = records
@@ -576,6 +686,99 @@ fn revision_sum_solved_cache_remains_a_nurbs_face_carrier() {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
             ));
         }
+    }
+}
+
+fn inspected_face(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    records: &[Record],
+    table: Option<&nurbs::toks::SubtypeTable>,
+) -> SurfaceGeometry {
+    let brep = ctx
+        .scratch(bytes.len(), |scratch| {
+            let format = crate::asm_format!("inventor");
+            match table {
+                Some(table) => crate::brep::inspect_with_source_table(
+                    scratch,
+                    records,
+                    bytes,
+                    (None, table),
+                    "stream",
+                    format,
+                ),
+                None => crate::brep::inspect_with_source(
+                    scratch, records, bytes, None, "stream", format,
+                ),
+            }
+        })
+        .expect("the inspection runs")
+        .expect("the inspection fits its allowance");
+    let [surface] = brep.surfaces.as_slice() else {
+        panic!("{} surfaces", brep.surfaces.len());
+    };
+    surface.geometry.clone()
+}
+
+fn is_nurbs(geometry: &SurfaceGeometry) -> bool {
+    matches!(
+        geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+    )
+}
+
+/// A face whose spline is only `{ref N}` takes definition `N` of the carrier
+/// stream. The same index in a slot-reordered live table, or in a live table
+/// that dropped the definition's record, names a different scope.
+#[test]
+fn a_subset_resolves_a_subtype_ref_against_the_stream_table() {
+    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &asm_decode_arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .expect("test decode context");
+    for width in [RefWidth::Four, RefWidth::Eight] {
+        let mut bytes = Vec::new();
+        push_stub_spline(&mut bytes);
+        push_bilinear_sum_spline(&mut bytes, width, 0.125);
+        push_ref_spline(&mut bytes, width, 1);
+        push_solid_on_surface(&mut bytes, width, 2);
+        let records = crate::test_support::sab::frame(&bytes, 0, bytes.len(), width).unwrap();
+        assert_eq!(records.len(), 7, "{width:?}");
+        let stream = nurbs::toks::SubtypeTable::from_records(&records);
+        let reordered = [
+            records[1].clone(),
+            records[0].clone(),
+            records[2].clone(),
+            records[3].clone(),
+            records[4].clone(),
+            records[5].clone(),
+            records[6].clone(),
+        ];
+        let swapped = inspected_face(&ctx, &bytes, &reordered, None);
+        assert!(
+            !is_nurbs(&swapped),
+            "{width:?} slot order yielded {swapped:?}"
+        );
+        let solved = inspected_face(&ctx, &bytes, &reordered, Some(&stream));
+        assert!(
+            is_nurbs(&solved),
+            "{width:?} stream table yielded {solved:?}"
+        );
+        let mut dropped = records.clone();
+        dropped.remove(1);
+        let missing = inspected_face(&ctx, &bytes, &dropped, None);
+        assert!(
+            !is_nurbs(&missing),
+            "{width:?} dropped definition yielded {missing:?}"
+        );
+        let recovered = inspected_face(&ctx, &bytes, &dropped, Some(&stream));
+        assert!(
+            is_nurbs(&recovered),
+            "{width:?} stream table yielded {recovered:?}"
+        );
     }
 }
 

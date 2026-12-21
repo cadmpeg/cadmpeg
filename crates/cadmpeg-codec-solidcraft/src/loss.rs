@@ -99,6 +99,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterPresentationFeatureOmitted,
     /// Component and occurrence records replace an assembly timeline marker.
     WriterAssemblyMarkerOmitted,
+    /// A weldment or body-export marker changes no body, and the target has no such item.
+    WriterProductMarkerOmitted,
     /// Occurrence transforms retain only the final captured position.
     WriterPositionHistoryBaked,
 }
@@ -145,6 +147,7 @@ impl SolidcraftLossCode {
         Self::WriterSketchTextOmitted,
         Self::WriterPresentationFeatureOmitted,
         Self::WriterAssemblyMarkerOmitted,
+        Self::WriterProductMarkerOmitted,
         Self::WriterPositionHistoryBaked,
     ];
 
@@ -190,6 +193,7 @@ impl SolidcraftLossCode {
             Self::WriterSketchTextOmitted => "writer.sketch-text-omitted",
             Self::WriterPresentationFeatureOmitted => "writer.presentation-feature-omitted",
             Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
+            Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
             Self::WriterPositionHistoryBaked => "writer.position-history-baked",
         }
     }
@@ -206,7 +210,8 @@ impl SolidcraftLossCode {
             | Self::SplitSideInferred
             | Self::WriterSpreadsheetLayoutOmitted
             | Self::WriterPresentationFeatureOmitted
-            | Self::WriterAssemblyMarkerOmitted => Severity::Info,
+            | Self::WriterAssemblyMarkerOmitted
+            | Self::WriterProductMarkerOmitted => Severity::Info,
             Self::SourceDialectUnverified
             | Self::ContainerDirectoryRecovered
             | Self::BlobReferenceMalformed
@@ -259,6 +264,7 @@ impl SolidcraftLossCode {
             | Self::WriterHistoryStepFallback
             | Self::WriterPresentationFeatureOmitted
             | Self::WriterAssemblyMarkerOmitted
+            | Self::WriterProductMarkerOmitted
             | Self::WriterPositionHistoryBaked => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved | Self::AssemblyOccurrenceUnplaced => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
@@ -375,6 +381,7 @@ mod tests {
                 "writer.sketch-text-omitted",
                 "writer.presentation-feature-omitted",
                 "writer.assembly-marker-omitted",
+                "writer.product-marker-omitted",
                 "writer.position-history-baked",
             ]
         );

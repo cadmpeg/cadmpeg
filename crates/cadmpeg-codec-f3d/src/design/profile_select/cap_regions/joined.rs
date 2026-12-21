@@ -2,8 +2,9 @@
 //! Certify a Join whose blind end is buried in existing material.
 
 use super::{
-    face_cap, oriented_loops, outlines_agree, parallel_plane, sample_regions, trimmed_selection,
-    unique_state, Agreement, Cap, ParallelPlane, Piece, PlaneFrame, PARALLEL_CAP,
+    face_cap_indexed, oriented_loops_indexed, outlines_agree, parallel_plane_indexed,
+    sample_regions, sole_indexed, trimmed_selection, unique_state_with_envelopes, Agreement, Cap,
+    HistoricalTopologyIndex, ParallelPlane, Piece, PlaneFrame, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
@@ -162,9 +163,10 @@ fn closed(topology: &AsmHistoricalTopology, body: i64) -> bool {
     let Some(faces) = body_faces(topology, body) else {
         return false;
     };
+    let index = HistoricalTopologyIndex::new(topology);
     let mut edges = HashMap::new();
     for face in faces {
-        let Some(loops) = oriented_loops(topology, face) else {
+        let Some(loops) = oriented_loops_indexed(&index, face) else {
             return false;
         };
         if loops.is_empty() {
@@ -182,6 +184,7 @@ fn same_edge_geometry(
     after: &AsmHistoricalTopology,
     edge: i64,
     tolerance: f64,
+    indexes: &[HistoricalTopologyIndex<'_>; 2],
     before_loops: &mut FaceLoopCache,
     after_loops: &mut FaceLoopCache,
 ) -> bool {
@@ -242,19 +245,19 @@ fn same_edge_geometry(
             u,
             v: normal.cross(u),
         };
-        let read = |topology: &AsmHistoricalTopology, cache: &mut FaceLoopCache| {
+        let read = |index: &HistoricalTopologyIndex<'_>, cache: &mut FaceLoopCache| {
             let loops = cache
                 .entry(relation.owner_ref)
-                .or_insert_with(|| oriented_loops(topology, relation.owner_ref))
+                .or_insert_with(|| oriented_loops_indexed(index, relation.owner_ref))
                 .as_ref()?;
             let mut matching = loops.iter().flatten().filter(|(id, _, _)| *id == edge);
             let &(_, from, to) = matching.next()?;
             if matching.next().is_some() {
                 return None;
             }
-            let (piece, measured) = super::edge_piece(
+            let (piece, measured) = super::edge_piece_indexed(
                 &frame,
-                topology,
+                index,
                 relation.owner_ref,
                 edge,
                 (from, to),
@@ -262,7 +265,10 @@ fn same_edge_geometry(
             )?;
             measured.is_none().then_some(piece)
         };
-        let (Some(a), Some(b)) = (read(before, before_loops), read(after, after_loops)) else {
+        let (Some(a), Some(b)) = (
+            read(&indexes[0], before_loops),
+            read(&indexes[1], after_loops),
+        ) else {
             return false;
         };
         return a.covered_by(&[&b], tolerance) && b.covered_by(&[&a], tolerance);
@@ -277,115 +283,143 @@ fn unchanged_faces_agree(
     body: i64,
     tolerance: f64,
 ) -> bool {
+    // Preserve duplicate rows and source order for exact geometry comparisons.
+    fn grouped<T>(rows: &[T], key: impl Fn(&T) -> i64) -> HashMap<i64, Vec<&T>> {
+        let mut groups = HashMap::<_, Vec<_>>::new();
+        for row in rows {
+            groups.entry(key(row)).or_default().push(row);
+        }
+        groups
+    }
     let Some(faces) = body_faces(before, body) else {
         return false;
     };
     let Some(result_faces) = body_faces(after, body) else {
         return false;
     };
-    if faces.iter().any(|face| {
-        !result_faces.contains(face) && !transition.topology.faces.deleted.contains(face)
-    }) || result_faces
-        .iter()
-        .any(|face| !faces.contains(face) && !transition.topology.faces.inserted.contains(face))
+    let set = |slots: &[i64]| slots.iter().copied().collect::<HashSet<_>>();
+    let deleted = set(&transition.topology.faces.deleted);
+    let inserted = set(&transition.topology.faces.inserted);
+    let updated = set(&transition.topology.faces.updated);
+    let remaining = set(&after.faces);
+    let original = faces.iter().copied().collect::<HashSet<_>>();
+    let result = result_faces.iter().copied().collect::<HashSet<_>>();
+    if original
+        .difference(&result)
+        .any(|face| !deleted.contains(face))
+        || result
+            .difference(&original)
+            .any(|face| !inserted.contains(face))
     {
         return false;
     }
-    let stable = |slot| {
-        !transition.records.updated.contains(&slot)
-            && !transition.records.inserted.contains(&slot)
-            && !transition.records.deleted.contains(&slot)
-    };
+    let records = &transition.records;
+    let changed = records
+        .updated
+        .iter()
+        .chain(&records.inserted)
+        .chain(&records.deleted)
+        .copied()
+        .collect::<HashSet<_>>();
+    let stable = |slot: i64| !changed.contains(&slot);
+    let indexes = [
+        HistoricalTopologyIndex::new(before),
+        HistoricalTopologyIndex::new(after),
+    ];
+    let face_surfaces =
+        [before, after].map(|topology| grouped(&topology.face_surfaces, |row| row.entity));
+    let surface_planes =
+        [before, after].map(|topology| grouped(&topology.surface_planes, |row| row.surface));
+    let surface_cylinders =
+        [before, after].map(|topology| grouped(&topology.surface_cylinders, |row| row.surface));
+    let face_envelopes =
+        [before, after].map(|topology| grouped(&topology.face_envelopes, |row| row.entity));
+    let vertex_points =
+        [before, after].map(|topology| grouped(&topology.vertex_points, |row| row.entity));
+    let point_positions =
+        [before, after].map(|topology| grouped(&topology.point_positions, |row| row.point));
     let mut before_loops = HashMap::new();
     let mut after_loops = HashMap::new();
     for face in faces {
-        if transition.topology.faces.deleted.contains(&face)
-            || transition.topology.faces.updated.contains(&face)
-        {
+        if deleted.contains(&face) || updated.contains(&face) {
             continue;
         }
-        if !after.faces.contains(&face) {
+        if !remaining.contains(&face) {
             return false;
         }
-        let Some(binding) = unique(before.face_surfaces.iter().filter(|row| row.entity == face))
+        let Some(binding) = unique(face_surfaces[0].get(&face).into_iter().flatten().copied())
         else {
             return false;
         };
         let plane = unique(
-            before
-                .surface_planes
-                .iter()
-                .filter(|row| row.surface == binding.carrier),
+            surface_planes[0]
+                .get(&binding.carrier)
+                .into_iter()
+                .flatten()
+                .copied(),
         );
         let cylinder = unique(
-            before
-                .surface_cylinders
-                .iter()
-                .filter(|row| row.surface == binding.carrier),
+            surface_cylinders[0]
+                .get(&binding.carrier)
+                .into_iter()
+                .flatten()
+                .copied(),
         );
         if (plane.is_none() && cylinder.is_none())
-            || before
-                .surface_planes
-                .iter()
-                .filter(|row| row.surface == binding.carrier)
-                .ne(after
-                    .surface_planes
-                    .iter()
-                    .filter(|row| row.surface == binding.carrier))
-            || before
-                .surface_cylinders
-                .iter()
-                .filter(|row| row.surface == binding.carrier)
-                .ne(after
-                    .surface_cylinders
-                    .iter()
-                    .filter(|row| row.surface == binding.carrier))
+            || surface_planes[0]
+                .get(&binding.carrier)
+                .into_iter()
+                .flatten()
+                .copied()
+                .ne(surface_planes[1]
+                    .get(&binding.carrier)
+                    .into_iter()
+                    .flatten()
+                    .copied())
+            || surface_cylinders[0]
+                .get(&binding.carrier)
+                .into_iter()
+                .flatten()
+                .copied()
+                .ne(surface_cylinders[1]
+                    .get(&binding.carrier)
+                    .into_iter()
+                    .flatten()
+                    .copied())
         {
             return false;
         }
         if !stable(binding.carrier)
-            || after
-                .face_surfaces
-                .iter()
-                .filter(|row| row.entity == face)
-                .ne(before.face_surfaces.iter().filter(|row| row.entity == face))
-            || after
-                .face_envelopes
-                .iter()
-                .filter(|row| row.entity == face)
-                .ne(before
-                    .face_envelopes
-                    .iter()
-                    .filter(|row| row.entity == face))
+            || face_surfaces[1]
+                .get(&face)
+                .into_iter()
+                .flatten()
+                .copied()
+                .ne(face_surfaces[0].get(&face).into_iter().flatten().copied())
+            || face_envelopes[1]
+                .get(&face)
+                .into_iter()
+                .flatten()
+                .copied()
+                .ne(face_envelopes[0].get(&face).into_iter().flatten().copied())
         {
             return false;
         }
-        let Some(loops) = unique(before.face_loops.iter().filter(|row| row.owner_ref == face))
-        else {
+        let Ok(Some(loops)) = sole_indexed(&indexes[0].face_loops, face) else {
             return false;
         };
-        for loop_id in &loops.member_refs {
+        for loop_id in loops {
             if !stable(*loop_id) {
                 return false;
             }
-            let Some(ring) = unique(
-                before
-                    .loop_coedges
-                    .iter()
-                    .filter(|row| row.owner_ref == *loop_id),
-            ) else {
+            let Ok(Some(ring)) = sole_indexed(&indexes[0].loop_coedges, *loop_id) else {
                 return false;
             };
-            for coedge in &ring.member_refs {
+            for coedge in ring {
                 if !stable(*coedge) {
                     return false;
                 }
-                let Some(step) = unique(
-                    before
-                        .coedge_topology
-                        .iter()
-                        .filter(|row| row.coedge == *coedge),
-                ) else {
+                let Ok(Some(step)) = sole_indexed(&indexes[0].coedge_by_id, *coedge) else {
                     return false;
                 };
                 if !stable(step.edge)
@@ -394,56 +428,44 @@ fn unchanged_faces_agree(
                         after,
                         step.edge,
                         tolerance,
+                        &indexes,
                         &mut before_loops,
                         &mut after_loops,
                     )
                 {
                     return false;
                 }
-                let Some(binding) = unique(
-                    before
-                        .edge_curves
-                        .iter()
-                        .filter(|row| row.entity == step.edge),
-                ) else {
+                let Ok(Some(Some(curve))) = sole_indexed(&indexes[0].edge_curves, step.edge) else {
                     return false;
                 };
-                if !binding.carrier.is_some_and(stable) {
+                if !stable(curve) {
                     return false;
                 }
-                let Some(edge) = unique(
-                    before
-                        .edge_vertices
-                        .iter()
-                        .filter(|row| row.edge == step.edge),
-                ) else {
+                let Ok(Some(edge)) = sole_indexed(&indexes[0].edge_vertices, step.edge) else {
                     return false;
                 };
                 for vertex in [edge.start_vertex, edge.end_vertex] {
-                    let Some(point) = unique(
-                        before
-                            .vertex_points
-                            .iter()
-                            .filter(|row| row.entity == vertex),
-                    ) else {
+                    let Some(point) =
+                        unique(vertex_points[0].get(&vertex).into_iter().flatten().copied())
+                    else {
                         return false;
                     };
-                    if before
-                        .vertex_points
-                        .iter()
-                        .filter(|row| row.entity == vertex)
-                        .ne(after
-                            .vertex_points
-                            .iter()
-                            .filter(|row| row.entity == vertex))
-                        || before
-                            .point_positions
-                            .iter()
-                            .filter(|row| row.point == point.carrier)
-                            .ne(after
-                                .point_positions
-                                .iter()
-                                .filter(|row| row.point == point.carrier))
+                    if vertex_points[0]
+                        .get(&vertex)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .ne(vertex_points[1].get(&vertex).into_iter().flatten().copied())
+                        || point_positions[0]
+                            .get(&point.carrier)
+                            .into_iter()
+                            .flatten()
+                            .copied()
+                            .ne(point_positions[1]
+                                .get(&point.carrier)
+                                .into_iter()
+                                .flatten()
+                                .copied())
                     {
                         return false;
                     }
@@ -454,14 +476,18 @@ fn unchanged_faces_agree(
     true
 }
 
-fn face_envelope(topology: &AsmHistoricalTopology, face: i64) -> Option<&AsmHistoricalEnvelope> {
+fn face_envelope<'a>(
+    topology: &'a AsmHistoricalTopology,
+    index: &HistoricalTopologyIndex<'_>,
+    face: i64,
+) -> Option<&'a AsmHistoricalEnvelope> {
     let bounds = unique(
         topology
             .face_envelopes
             .iter()
             .filter(|row| row.entity == face),
     )?;
-    let mut boundary: Vec<_> = oriented_loops(topology, face)?
+    let mut boundary: Vec<_> = oriented_loops_indexed(index, face)?
         .into_iter()
         .flatten()
         .map(|(edge, _, _)| edge)
@@ -502,9 +528,10 @@ fn filled(
     let Some(faces) = body_faces(topology, body) else {
         return false;
     };
+    let index = HistoricalTopologyIndex::new(topology);
     let mut edges = HashMap::new();
     for face in faces {
-        let Some(bounds) = face_envelope(topology, face) else {
+        let Some(bounds) = face_envelope(topology, &index, face) else {
             return false;
         };
         let Some(bounds) = Box3::of(frame, bounds) else {
@@ -516,7 +543,7 @@ fn filled(
         {
             return false;
         }
-        let Some(loops) = oriented_loops(topology, face) else {
+        let Some(loops) = oriented_loops_indexed(&index, face) else {
             return false;
         };
         if loops.is_empty() {
@@ -648,8 +675,9 @@ fn outside_agrees(
     ];
     let mut planes: Vec<PlaneEdges> = Vec::new();
     for (side, (topology, faces)) in sides.into_iter().enumerate() {
+        let topology_index = HistoricalTopologyIndex::new(topology);
         for face in faces {
-            let Some(bounds) = face_envelope(topology, *face) else {
+            let Some(bounds) = face_envelope(topology, &topology_index, *face) else {
                 return false;
             };
             let Some(envelope) = Box3::of(frame, bounds) else {
@@ -706,7 +734,7 @@ fn outside_agrees(
                 }
             };
             let target = &mut planes[index];
-            let Some(loops) = oriented_loops(topology, *face) else {
+            let Some(loops) = oriented_loops_indexed(&topology_index, *face) else {
                 return false;
             };
             for (edge, from, to) in loops.into_iter().flatten() {
@@ -749,9 +777,9 @@ fn outside_agrees(
                     {
                         return false;
                     }
-                    let Some((piece, measured)) = super::edge_piece(
+                    let Some((piece, measured)) = super::edge_piece_indexed(
                         &target.frame,
-                        topology,
+                        &topology_index,
                         *face,
                         edge,
                         (from, to),
@@ -848,11 +876,11 @@ pub(in crate::design::profile_select) fn candidate(
     let Some(span) = super::compact::blind_interval(sweep) else {
         return Ok(None);
     };
-    let Some((after, state)) = unique_state(resolution.histories, states.0) else {
+    let Some((after, state)) = unique_state_with_envelopes(resolution.histories, states.0) else {
         return Ok(None);
     };
     let after = &*after;
-    let Some((before, _)) = unique_state(resolution.histories, states.1) else {
+    let Some((before, _)) = unique_state_with_envelopes(resolution.histories, states.1) else {
         return Ok(None);
     };
     let before = &*before;
@@ -952,12 +980,13 @@ pub(in crate::design::profile_select) fn candidate(
     }
     let mut found = None;
     let mut attempted = false;
+    let index = HistoricalTopologyIndex::new(after);
     for face in &after_changed {
-        if !matches!(parallel_plane(after, *face, frame.normal), ParallelPlane::At(point) if (frame.height(point) - span.0).abs() <= tolerance)
+        if !matches!(parallel_plane_indexed(&index, *face, frame.normal), ParallelPlane::At(point) if (frame.height(point) - span.0).abs() <= tolerance)
         {
             continue;
         }
-        let Some(cap) = face_cap(&frame, after, *face, tolerance) else {
+        let Some(cap) = face_cap_indexed(&frame, &index, *face, tolerance) else {
             continue;
         };
         let Some((prism, outline)) = rectangle(&cap, span, tolerance) else {

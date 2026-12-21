@@ -15,7 +15,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, Face};
 use cadmpeg_ir::units::Tolerances;
-use std::sync::{atomic::AtomicU64, Arc};
+use std::sync::{
+    atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
+    Arc,
+};
 
 use super::prereqs::{
     append_related_record_headers, collect_related_indices, history_ref_width, ProductPrereqs,
@@ -461,30 +464,33 @@ fn decode_asm_history(
     budget: &mut BindingBudget<'_>,
     given_up: &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 ) -> Result<Option<AsmHistory>, CodecError> {
-    let bytes = scan.entry_bytes(&history_brep.name)?;
-    match crate::history::decode_with_budget(
-        ctx,
-        bytes,
+    scan.with_entry_bytes(
         &history_brep.name,
-        history_ref_width(history_brep),
-        budget,
-    ) {
-        Ok(history) => Ok(history),
-        Err(failure) => {
-            given_up.push(scan.give_up_entry_span(
-                ctx,
-                &history_brep.name,
-                HISTORY_PART,
-                failure.start..bytes.len(),
-                [cadmpeg_core::decode::ArenaClass::Design],
-                (
-                    cadmpeg_ir::unknown::part::Cause::Unreadable.of(&failure.error),
-                    failure.error,
-                ),
-            )?);
-            Ok(None)
-        }
-    }
+        |bytes| match crate::history::decode_with_budget_from(
+            ctx,
+            bytes,
+            &history_brep.name,
+            history_ref_width(history_brep),
+            history_brep.history_boundary.unwrap_or(0),
+            budget,
+        ) {
+            Ok(history) => Ok(history),
+            Err(failure) => {
+                given_up.push(scan.give_up_entry_span_bytes(
+                    ctx,
+                    (&history_brep.name, bytes),
+                    HISTORY_PART,
+                    failure.start..bytes.len(),
+                    [cadmpeg_core::decode::ArenaClass::Design],
+                    (
+                        cadmpeg_ir::unknown::part::Cause::Unreadable.of(&failure.error),
+                        failure.error,
+                    ),
+                )?);
+                Ok(None)
+            }
+        },
+    )
 }
 
 #[derive(Default)]
@@ -558,7 +564,13 @@ fn decode_histories(
     workers: usize,
     bindings: &[crate::records::bodies::DesignBodyBinding],
 ) -> Result<Histories, CodecError> {
-    const WINDOW: u64 = 64 * 1024 * 1024;
+    struct OuterGuard<'a>(&'a AtomicUsize);
+    impl Drop for OuterGuard<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Relaxed);
+        }
+    }
+    const WINDOW: u64 = 128 * 1024 * 1024;
     // Only a single-pair history-only result can supply a Derived Base snapshot.
     let snapshots = bindings
         .iter()
@@ -574,12 +586,9 @@ fn decode_histories(
         .iter()
         .rposition(|brep| brep.uncompressed_len <= WINDOW)
         .map_or(0, |last| last + 1);
-    let light_inner_workers = if end > 1 && workers > 1 {
-        (workers / workers.min(end)).max(1)
-    } else {
-        workers
-    };
     let heavy_inner_workers = (workers / 2).max(1);
+    let started_outer = AtomicUsize::new(0);
+    let active_outer = AtomicUsize::new(0);
     let mut order: Vec<usize> = (0..end).collect();
     order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
     let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
@@ -594,14 +603,20 @@ fn decode_histories(
         &order,
         |&index| breps[index].uncompressed_len,
         |local, &index| {
+            let started = started_outer.fetch_add(1, Relaxed) + 1;
+            let active = active_outer.fetch_add(1, Relaxed) + 1;
+            let _guard = OuterGuard(&active_outer);
+            let remaining = order.len() - started.min(order.len());
             let brep = &breps[index];
             let work = WorkBudget::drawing_from(&work_pool, budget.work);
             let mut retained = budget.retained;
             let mut run = Histories::default();
             let item_workers = if brep.uncompressed_len > (8 << 20) {
                 heavy_inner_workers
+            } else if active < workers && remaining < workers {
+                (workers / active).clamp(1, 4)
             } else {
-                light_inner_workers
+                1
             };
             let result = run.read_one(
                 local,
@@ -957,6 +972,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scan,
         placements.given_up,
     )?);
+    design.sketch_derivations = sketch_derivations;
     let RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
@@ -995,7 +1011,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.sketch_curve_identities = sketch_curve_identities;
     design.sketch_surfaces = sketch_surfaces;
     design.sketch_geometry_groups = sketch_geometry_groups;
-    design.sketch_derivations = sketch_derivations;
     losses.extend(sketch_losses);
     crate::design::decode::placement_construction::coils::bind(
         scan,
@@ -1428,28 +1443,38 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             let changes = producers
                 .iter()
                 .zip(&bound_outputs.placements)
-                .filter(|(producer, _)| {
+                .zip(&bound_outputs.intervals)
+                .filter(|((producer, _), _)| {
                     !crate::design::features::suppressed(producer.scope, &mut Vec::new())
                 })
-                .filter_map(|(producer, placement)| {
+                .filter_map(|((producer, placement), interval)| {
                     let scope = producer.scope;
                     let stream = crate::ids::native_stream(&scope.id)?;
-                    Some(crate::history::body_history_tail::Change {
+                    let ordinal = *ordinals.positions.get(&(stream, scope.record_index))?;
+                    let bodies = producer
+                        .results
+                        .as_deref()
+                        .or_else(|| bound_outputs.bodies.get(&scope.id).map(Vec::as_slice))?;
+                    let change = crate::history::body_history_tail::Change {
                         feature: &producer.id,
-                        ordinal: *ordinals.positions.get(&(stream, scope.record_index))?,
-                        bodies: producer
-                            .results
-                            .as_deref()
-                            .or_else(|| bound_outputs.bodies.get(&scope.id).map(Vec::as_slice))?,
+                        ordinal,
+                        bodies,
                         placement: *placement,
-                    })
+                    };
+                    Some(crate::history::body_history_tail::cover_interval(
+                        change, interval,
+                    ))
                 })
+                .flatten()
                 .collect::<Vec<_>>();
             let tails = crate::history::body_history_tail::collect(
                 &changes,
                 asm_histories_mut,
                 geometry.primary_brep,
             );
+            for history in asm_histories_mut.iter_mut() {
+                history.release_record_archive();
+            }
             Ok((
                 scope_histories,
                 edge_groups,
@@ -1525,9 +1550,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
     );
     design.body_history_tails = body_tails;
-    for history in &mut design.asm_histories {
-        history.release_record_archive();
-    }
     let (sketches, unprofiled, sketch_losses) = sketch_result?;
     losses.extend(shell_losses);
     let unprofiled_at = losses.len();
@@ -1970,10 +1992,13 @@ pub(super) fn bind_work_construction_inputs(
     crate::design::decode::operands::work_constructions::bind_work_point_input_carriers(
         scan,
         scopes,
-        inputs.headers,
-        inputs.recipes,
-        inputs.edge_operands,
-        inputs.sketch_points,
+        crate::design::decode::operands::work_constructions::WorkPointCarrierInputs {
+            headers: inputs.headers,
+            recipes: inputs.recipes,
+            edge_operands: inputs.edge_operands,
+            sketch_points: inputs.sketch_points,
+            types: inputs.types,
+        },
         &mut losses,
     )?;
     crate::design::decode::operands::edge_operands::bind_vertex_recipe_candidates(
@@ -1995,6 +2020,7 @@ pub(super) struct WorkConstructionInputs<'a> {
     pub(super) recipes: &'a [crate::records::recipes::ConstructionRecipe],
     pub(super) edge_operands: &'a [crate::records::topology::edge_identity::DesignEdgeOperand],
     pub(super) sketch_points: &'a [crate::records::sketch_geometry::SketchPoint],
+    pub(super) types: &'a [crate::records::entity_header::SegmentType],
     pub(super) tags: &'a [PersistentSubentityTag],
     pub(super) timelines: &'a [DesignFeatureTimeline],
     pub(super) histories: &'a [AsmHistory],
@@ -2553,6 +2579,12 @@ fn extend_related_design_records(
         &design.design_parameter_scopes,
         &design.asm_histories,
     ));
+    if cadmpeg_core::parallelism() > 1 && design.asm_histories.len() > 1 {
+        let histories = &design.asm_histories;
+        crate::scoped::ordered(histories.len(), |index| {
+            drop(histories[index].states_oldest_first());
+        });
+    }
     let (body_recipe_res, edge_res, owner_sources_res) = if cadmpeg_core::parallelism() > 1 {
         let scopes = &design.design_parameter_scopes;
         let recipes = &prereqs.construction_recipes;
@@ -2603,7 +2635,7 @@ fn extend_related_design_records(
                             scan,
                             scopes,
                             groups,
-                            headers,
+                            (headers, &prereqs.design_types),
                             recipes,
                             &mut edge_losses,
                         )?;
@@ -2659,7 +2691,7 @@ fn extend_related_design_records(
             scan,
             &design.design_parameter_scopes,
             &design.design_construction_operand_groups,
-            &design.design_record_headers,
+            (&design.design_record_headers, &prereqs.design_types),
             &prereqs.construction_recipes,
             &mut profile_losses,
         )?;
@@ -2801,6 +2833,19 @@ fn extend_related_design_records(
     design.asm_face_boundaries = face_boundaries;
     design.design_edge_treatment_vertex_operands = treatment_vertex_res?;
     let (face_operands, face_operand_losses, face_history_losses) = face_res?;
+    crate::history::sketch_derivations::resolve_sketch_derivation_sources(
+        ctx,
+        scan,
+        &mut design.sketch_derivations,
+        &crate::history::sketch_derivations::SourceResolutionInputs {
+            scopes: &design.design_parameter_scopes,
+            timelines,
+            headers: &design.design_record_headers,
+            recipes: &prereqs.construction_recipes,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+        },
+    )?;
     for history in &mut design.asm_histories {
         history.release_topologies();
     }
@@ -2833,6 +2878,7 @@ fn extend_related_design_records(
             recipes: &prereqs.construction_recipes,
             edge_operands: &design.design_edge_operands,
             sketch_points,
+            types: &prereqs.design_types,
             tags: geometry.persistent_subentity_tags,
             timelines,
             histories: &design.asm_histories,

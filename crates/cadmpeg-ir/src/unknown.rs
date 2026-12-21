@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Retained source records without a typed IR interpretation.
 
+use std::sync::Arc;
+
 use crate::ids::{Identity, UnknownId};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -42,9 +44,9 @@ pub struct NativeUnknownRecord {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum RawRetainedBytes {
     Inline {
-        #[serde(with = "crate::bytes")]
+        #[serde(with = "crate::source_fidelity::arc_bytes")]
         #[cfg_attr(feature = "schema", schemars(with = "String"))]
-        data: Vec<u8>,
+        data: Arc<[u8]>,
     },
     Digest {
         byte_len: u64,
@@ -117,6 +119,12 @@ impl UnknownRecord {
     /// Retains source bytes and derives their length and SHA-256 digest.
     #[must_use]
     pub fn retained(id: UnknownId, offset: u64, data: Vec<u8>, links: Vec<String>) -> Self {
+        Self::retained_arc(id, offset, data.into(), links)
+    }
+
+    /// Retains shared source bytes and derives their length and SHA-256 digest.
+    #[must_use]
+    pub fn retained_arc(id: UnknownId, offset: u64, data: Arc<[u8]>, links: Vec<String>) -> Self {
         Self {
             id,
             offset,
@@ -177,7 +185,7 @@ impl UnknownRecord {
 
     /// Retains source bytes. Their length and digest become functions of them.
     pub fn retain_data(&mut self, data: Vec<u8>) {
-        self.retention = RawRetainedBytes::Inline { data };
+        self.retention = RawRetainedBytes::Inline { data: data.into() };
     }
 
     /// Returns the related entity IDs.

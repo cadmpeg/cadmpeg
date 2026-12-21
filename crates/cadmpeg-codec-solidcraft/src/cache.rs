@@ -300,6 +300,13 @@ fn paint(geometry: &mut Topology, body: &ModelBody<'_>, appearances: Option<&Val
     let Some(looks) = appearances.get("faces").and_then(Value::as_array) else {
         return;
     };
+    let indices: BTreeMap<_, _> = body
+        .face_names
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, n)| (n.as_str(), i))
+        .collect();
     for look in looks {
         if look.get("body").and_then(Value::as_str) != body.name.as_deref() {
             continue;
@@ -310,7 +317,7 @@ fn paint(geometry: &mut Topology, body: &ModelBody<'_>, appearances: Option<&Val
         ) else {
             continue;
         };
-        let Some(index) = body.face_names.iter().position(|face| face == name) else {
+        let Some(index) = indices.get(name).copied() else {
             continue;
         };
         if let Some(face) = geometry.faces.get_mut(index) {

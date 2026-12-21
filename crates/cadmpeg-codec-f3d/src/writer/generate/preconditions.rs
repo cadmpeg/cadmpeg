@@ -1013,17 +1013,24 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
         .iter()
         .map(|curve| curve.record_index)
         .collect::<BTreeSet<_>>();
+    let mut registered_types = BTreeMap::<u64, Vec<&SegmentType>>::new();
+    for design_type in &native.design_types {
+        for &entity in design_type.entities.values() {
+            let types = registered_types.entry(entity).or_default();
+            if !types
+                .last()
+                .is_some_and(|last| std::ptr::eq(*last, design_type))
+            {
+                types.push(design_type);
+            }
+        }
+    }
     let registrations = |index: u32, matches: &dyn Fn(&SegmentType) -> bool| {
-        native
-            .design_types
-            .iter()
-            .filter(|design_type| {
-                design_type
-                    .entities
-                    .values()
-                    .any(|registered| *registered == u64::from(index))
-                    && matches(design_type)
-            })
+        registered_types
+            .get(&u64::from(index))
+            .into_iter()
+            .flatten()
+            .filter(|ty| matches(ty))
             .count()
     };
     let mut paired = BTreeMap::<u32, usize>::new();

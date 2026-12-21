@@ -52,20 +52,20 @@ pub(crate) enum DesignSolidPrimitive {
 /// Exact `Box` primitive construction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignBoxPrimitive {
-    /// Length along the source x-axis in source centimetres.
-    pub(crate) length: PositiveReal,
+    /// Signed length along the source x-axis in source centimetres.
+    pub(crate) length: NonZeroReal,
     /// Referenced length owner.
     pub(crate) length_record_index: u32,
     /// Byte offset of the evaluated length.
     pub(crate) length_offset: u64,
-    /// Width along the source y-axis in source centimetres.
-    pub(crate) width: PositiveReal,
+    /// Signed width along the source y-axis in source centimetres.
+    pub(crate) width: NonZeroReal,
     /// Referenced width owner.
     pub(crate) width_record_index: u32,
     /// Byte offset of the evaluated width.
     pub(crate) width_offset: u64,
-    /// Height along the source z-axis in source centimetres.
-    pub(crate) height: PositiveReal,
+    /// Signed height along the source z-axis in source centimetres.
+    pub(crate) height: NonZeroReal,
     /// Referenced height owner.
     pub(crate) height_record_index: u32,
     /// Byte offset of the evaluated height.

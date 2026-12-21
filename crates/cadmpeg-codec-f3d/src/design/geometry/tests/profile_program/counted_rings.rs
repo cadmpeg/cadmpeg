@@ -30,7 +30,10 @@ fn counted_selection(
             sketch,
             entities,
             &rings,
-            &std::collections::HashSet::new(),
+            (
+                &std::collections::HashSet::new(),
+                &std::collections::HashSet::new(),
+            ),
             PROFILE_PROGRAM_TOLERANCE,
             &ProfileGeometryWork::new(),
             ctx,
@@ -376,6 +379,78 @@ fn counted_named_selection_requires_assumption_permission() {
     assert!(selected.permits_named_assumption(true));
 }
 
+fn counted_selection_after(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    rings: &[Vec<(&SketchEntity, bool, [u32; 2])>],
+    later: &std::collections::HashSet<SketchEntityId>,
+) -> Option<super::super::super::MemberRingRegions> {
+    let rings = rings
+        .iter()
+        .map(|ring| {
+            ring.iter()
+                .map(|(entity, reversed, incidence)| {
+                    (
+                        SketchEntityUse {
+                            entity: entity.id().clone(),
+                            reversed: *reversed,
+                        },
+                        *incidence,
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::super::arrangement_regions_matching_counted_rings(
+            sketch,
+            entities,
+            &rings,
+            (&std::collections::HashSet::new(), later),
+            PROFILE_PROGRAM_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+}
+
+#[test]
+fn counted_ring_omits_a_curve_that_the_selection_predates() {
+    let id = SketchId::mint("synthetic:test:id#counted-later").unwrap();
+    let entities = vec![
+        line_entity(&id, "bottom", (0.0, 0.0), (5.0, 0.0)),
+        line_entity(&id, "chamfer", (5.0, 0.0), (6.0, 1.0)),
+        line_entity(&id, "right", (6.0, 1.0), (6.0, 2.0)),
+        line_entity(&id, "top", (6.0, 2.0), (0.0, 2.0)),
+        line_entity(&id, "left", (0.0, 2.0), (0.0, 0.0)),
+    ];
+    let sketch = sketch_with_loops(id, &[]);
+    let ring = || {
+        vec![
+            (&entities[0], false, [1, 1]),
+            (&entities[2], false, [1, 1]),
+            (&entities[3], false, [1, 1]),
+            (&entities[4], false, [1, 1]),
+        ]
+    };
+    assert!(counted_selection(&sketch, &entities, &[ring()]).is_none());
+    let later = std::collections::HashSet::from([entities[1].id().clone()]);
+    let selected = counted_selection_after(&sketch, &entities, &[ring()], &later).unwrap();
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = selected.regions.as_slice()
+    else {
+        panic!("one trimmed region: {:?}", selected.regions);
+    };
+    assert!(hole_boundaries.is_empty());
+    assert_eq!(outer_boundary.len(), 5);
+    assert!(outer_boundary
+        .iter()
+        .any(|use_| use_.entity == *entities[1].id()));
+}
+
 fn circle_entity(sketch: &SketchId, name: &str, center: (f64, f64), radius: f64) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
@@ -509,4 +584,189 @@ fn counted_coincident_mixed_direction_member_resolves() {
     let selected = counted_selection(&sketch, &entities, &[ring])
         .expect("mixed-direction coincident member resolves via names_entity");
     assert_eq!(selected.regions.len(), 1);
+}
+
+#[test]
+fn inscribed_circle_four_corners_with_tangent_roundoff_and_node_at_zero_resolve() {
+    // Four tangent lines around a circle whose bottom and right tangencies miss
+    // exact zero discriminant by a few ULPs, with the right tangency at angle 0.
+    let id = SketchId::mint("synthetic:test:id#inscribed-circle-corners").unwrap();
+    let r = 2.0_f64;
+    let eps = 4.0 * f64::EPSILON * r;
+    let entities = vec![
+        circle_entity(&id, "circle", (0.0, 0.0), r),
+        line_entity(&id, "top", (-4.0, r - eps), (4.0, r - eps)),
+        line_entity(&id, "bottom", (-4.0, -(r + eps)), (4.0, -(r + eps))),
+        line_entity(&id, "left", (-(r - eps), r - eps), (-(r - eps), -(r + eps))),
+        line_entity(&id, "right", (r + eps, r - eps), (r + eps, -(r + eps))),
+    ];
+    let sketch = sketch_with_loops(id, &[]);
+    let rings = vec![
+        vec![
+            (&entities[2], false, [2, 3]),
+            (&entities[3], false, [2, 2]),
+            (&entities[0], true, [2, 2]),
+        ],
+        vec![
+            (&entities[3], false, [1, 2]),
+            (&entities[0], true, [2, 2]),
+            (&entities[1], true, [2, 3]),
+        ],
+        vec![
+            (&entities[1], true, [2, 3]),
+            (&entities[4], true, [1, 2]),
+            (&entities[0], true, [1, 2]),
+        ],
+        vec![
+            (&entities[2], false, [2, 3]),
+            (&entities[4], true, [2, 2]),
+            (&entities[0], true, [2, 2]),
+        ],
+    ];
+    let selected = counted_selection(&sketch, &entities, &rings)
+        .expect("four corners around inscribed circle resolve");
+    assert_eq!(selected.regions.len(), 4);
+    assert!(!selected.assumptions.coincident_circle_piece);
+
+    // Reversing ring order and member order within a ring yields the same count.
+    let mut reordered = rings;
+    reordered.reverse();
+    for ring in &mut reordered {
+        ring.reverse();
+    }
+    let selected_reordered = counted_selection(&sketch, &entities, &reordered)
+        .expect("reordered corners around inscribed circle resolve");
+    assert_eq!(selected_reordered.regions.len(), 4);
+
+    // A genuine gap outside IEEE-754 roundoff must not invent a tangency.
+    let mut gapped = entities;
+    gapped[4] = line_entity(&sketch.id, "right", (r + 1.0e-3, r), (r + 1.0e-3, -r));
+    let bad_ring = vec![
+        (&gapped[1], true, [2, 3]),
+        (&gapped[4], true, [1, 2]),
+        (&gapped[0], true, [1, 2]),
+    ];
+    assert!(counted_selection(&sketch, &gapped, &[bad_ring]).is_none());
+}
+
+#[test]
+fn coincident_triangle_with_endpoint_roundoff_resolves_and_real_gap_stays_unresolved() {
+    let id = SketchId::mint("synthetic:test:id#coincident-roundoff-triangle").unwrap();
+    let eps = 8.0 * f64::EPSILON * 10.0;
+    let entities = vec![
+        line_entity(&id, "vert-a", (4.0, 10.0), (4.0, -5.0)),
+        line_entity(&id, "vert-b", (4.0, 10.0), (4.0, -5.0)),
+        line_entity(&id, "top", (0.0, 8.0), (4.0 - eps, 8.0)),
+        line_entity(&id, "hyp", (0.0, 8.0), (4.0, 4.0)),
+    ];
+    let sketch = sketch_with_loops(id, &[]);
+    let ring = vec![
+        (&entities[0], true, [2, 3]),
+        (&entities[1], true, [2, 3]),
+        (&entities[2], true, [1, 1]),
+        (&entities[3], false, [1, 1]),
+    ];
+    let selected = counted_selection(&sketch, &entities, &[ring])
+        .expect("coincident triangle with roundoff touch resolves");
+    assert_eq!(selected.regions.len(), 1);
+    assert!(selected.assumptions.coincident);
+
+    // Pulling the top line short by more than roundoff must leave it unresolved.
+    let mut gapped = entities;
+    gapped[2] = line_entity(&sketch.id, "top", (0.0, 8.0), (4.0 - 1.0e-3, 8.0));
+    let bad_ring = vec![
+        (&gapped[0], true, [2, 3]),
+        (&gapped[1], true, [2, 3]),
+        (&gapped[2], true, [1, 1]),
+        (&gapped[3], false, [1, 1]),
+    ];
+    assert!(counted_selection(&sketch, &gapped, &[bad_ring]).is_none());
+}
+
+#[test]
+fn concentric_annulus_with_wrapped_coincident_hole_circles_resolves() {
+    let id = SketchId::mint("synthetic:test:id#coincident-wrapped-hole").unwrap();
+    let entities = vec![
+        circle_entity(&id, "outer", (0.0, 0.0), 5.0),
+        circle_entity(&id, "hole-a", (0.0, 0.0), 3.0),
+        circle_entity(&id, "hole-b", (0.0, 0.0), 3.0),
+    ];
+    let sketch = sketch_with_loops(id, &[]);
+    let rings = vec![
+        vec![(&entities[0], false, [1, 1])],
+        vec![(&entities[1], true, [1, 1]), (&entities[2], true, [1, 1])],
+    ];
+    let selected = counted_selection(&sketch, &entities, &rings)
+        .expect("annulus with coincident wrapped hole circles resolves");
+    assert_eq!(selected.regions.len(), 1);
+    match &selected.regions[0] {
+        crate::design::profiles::SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        } => {
+            assert_eq!(outer_boundary.len(), 2);
+            assert!(outer_boundary
+                .iter()
+                .all(|use_| use_.entity == *entities[0].id()));
+            assert_eq!(hole_boundaries.len(), 1);
+            assert!(hole_boundaries[0]
+                .iter()
+                .all(|use_| use_.entity == *entities[1].id() || use_.entity == *entities[2].id()));
+        }
+        other @ crate::design::profiles::SketchProfileRegion::Loops { .. } => {
+            panic!("expected trimmed annulus region, got {other:?}")
+        }
+    }
+
+    // Mismatched hole radius must stay unresolved.
+    let mut bad = entities;
+    bad[2] = circle_entity(&sketch.id, "hole-b", (0.0, 0.0), 3.5);
+    let bad_rings = vec![
+        vec![(&bad[0], false, [1, 1])],
+        vec![(&bad[1], true, [1, 1]), (&bad[2], true, [1, 1])],
+    ];
+    assert!(counted_selection(&sketch, &bad, &bad_rings).is_none());
+}
+
+#[test]
+fn multi_region_twin_circle_pi_cancellation_resolves_with_assumption_flag() {
+    let id = SketchId::mint("synthetic:test:id#multi-region-twin-pi").unwrap();
+    let entities = vec![
+        circle_entity(&id, "circle-a", (0.0, 0.0), 5.0),
+        circle_entity(&id, "circle-b", (0.0, 0.0), 5.0),
+        line_entity(&id, "top", (-4.0, 3.0), (4.0, 3.0)),
+        line_entity(&id, "bottom", (-4.0, -3.0), (4.0, -3.0)),
+        line_entity(&id, "left", (-3.0, 3.0), (-3.0, -3.0)),
+        line_entity(&id, "right", (3.0, 3.0), (3.0, -3.0)),
+    ];
+    let sketch = sketch_with_loops(id, &[]);
+    let rings = vec![
+        // Left cap: twin circles use pieces 3/5 and 4/5 to cancel the assumed node at pi.
+        vec![
+            (&entities[2], true, [1, 2]),
+            (&entities[4], true, [1, 1]),
+            (&entities[0], false, [3, 5]),
+            (&entities[1], false, [3, 5]),
+            (&entities[3], false, [1, 2]),
+            (&entities[0], false, [4, 5]),
+            (&entities[1], false, [4, 5]),
+        ],
+        // Right cap: twin circles use piece 1/5 which does not touch pi.
+        vec![
+            (&entities[2], true, [2, 2]),
+            (&entities[0], false, [1, 5]),
+            (&entities[1], false, [1, 5]),
+            (&entities[5], false, [1, 1]),
+            (&entities[3], false, [2, 2]),
+        ],
+    ];
+    let selected = counted_selection(&sketch, &entities, &rings)
+        .expect("multi-region twin-circle pi cancellation resolves");
+    assert_eq!(selected.regions.len(), 2);
+    assert!(selected.assumptions.coincident_circle_piece);
+
+    // Dropping piece 4/5 leaves the assumed pi node unpaired and must be rejected.
+    let mut unpaired = rings;
+    unpaired[0].retain(|(entity, _, words)| !(entity.id() == entities[0].id() && *words == [4, 5]));
+    assert!(counted_selection(&sketch, &entities, &unpaired).is_none());
 }

@@ -7,10 +7,30 @@ use serde_json::{Map, Value};
 
 use super::refusal::{Reading, Refusal};
 
+mod script;
+
 const BYTES: usize = 1024 * 1024;
 const CACHE_BYTES: usize = 4 * BYTES;
+// resource-cap: MAX_PARTS = 2
+const MAX_PARTS: usize = 16;
 fn refused() -> Refusal {
     Refusal::form("the compressed query encoding is not supported yet")
+}
+
+/// Whether the stored query string states a query object, compressed or in plain text.
+pub(super) fn is_expression(string: &str) -> bool {
+    string.contains("qCompressed(") || script::is_script(string)
+}
+
+/// Whether the stored query is the plain-text form of a `DUMMY` query, the form of a built-in
+/// plane or datum operation.
+pub(super) fn is_plain_dummy(query: &Value) -> bool {
+    query
+        .get("queryString")
+        .and_then(Value::as_str)
+        .is_some_and(script::is_script)
+        && resolved(query)
+            .is_ok_and(|query| query.get("queryType").and_then(Value::as_str) == Some("DUMMY"))
 }
 
 pub(super) fn needs_deterministic_ids(query: &Value) -> bool {
@@ -33,12 +53,13 @@ pub(super) fn resolved_leaves(source: &Value) -> Reading<Vec<Value>> {
     let mut pending = vec![source.clone()];
     let mut leaves = Vec::new();
     while let Some(node) = pending.pop() {
-        let mut query = if node
-            .get("queryString")
-            .and_then(Value::as_str)
-            .is_some_and(|text| text.contains("qCompressed("))
-        {
-            let inner = resolved(&node)?;
+        let expanded = match node.get("queryString").and_then(Value::as_str) {
+            Some(text) if text.contains("qCompressed(") => Some(resolved(&node)?),
+            // A plain query that this reader cannot state stays a selection by its ids.
+            Some(text) if script::is_script(text) => resolved(&node).ok(),
+            _ => None,
+        };
+        let mut query = if let Some(inner) = expanded {
             let inner_obj = inner
                 .as_object()
                 .ok_or("dependency query is not an object")?;
@@ -112,6 +133,9 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
     if source.len() > BYTES {
         return Err("the compressed query exceeds the size limit".into());
     }
+    if script::is_script(source) {
+        return script::resolved(source);
+    }
     let source = source
         .trim()
         .strip_prefix("query=")
@@ -154,7 +178,7 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
         cached: 0,
         nodes: 0,
     };
-    let value = reader.value(0)?;
+    let (value, _) = reader.value(0)?;
     if !reader.rest.is_empty() {
         return Err(refused());
     }
@@ -223,24 +247,32 @@ impl Reader<'_> {
     }
 
     fn string(&mut self) -> Reading<String> {
-        let first = self.integer()?;
-        let second = if let Some(rest) = self.rest.strip_prefix('.') {
+        let mut sizes = vec![self.integer()?];
+        while let Some(rest) = self.rest.strip_prefix('.') {
+            if sizes.len() >= MAX_PARTS {
+                return Err(Refusal::form(
+                    "a compressed query string joins more fragments than the limit",
+                ));
+            }
             self.rest = rest;
-            Some(self.integer()?)
-        } else {
-            None
-        };
+            sizes.push(self.integer()?);
+        }
         self.rest = self.rest.strip_prefix('$').ok_or_else(refused)?;
-        let mut string = self.fragment(first)?;
-        if let Some(second) = second {
+        let mut parts = sizes.into_iter();
+        let mut string = self.fragment(parts.next().ok_or_else(refused)?)?;
+        let mut joined = false;
+        for size in parts {
+            joined = true;
             string.push('.');
-            string.push_str(&self.fragment(second)?);
+            string.push_str(&self.fragment(size)?);
+        }
+        if joined {
             string = self.intern(string)?;
         }
         Ok(string)
     }
 
-    fn value(&mut self, depth: usize) -> Reading<Value> {
+    fn value(&mut self, depth: usize) -> Reading<(Value, usize)> {
         self.nodes += 1;
         if depth > 64 || self.nodes > super::ROWS {
             return Err("the compressed query exceeds the nesting or row limit".into());
@@ -261,6 +293,9 @@ impl Reader<'_> {
             }
             return self.value(depth + 1);
         }
+        // Compact JSON containers add two delimiters, commas and one colon per field.
+        // All child sizes have already been charged against CACHE_BYTES.
+        let mut size = 2;
         let value = match tag {
             'S' => Value::String(self.string()?),
             'T' => Value::Bool(true),
@@ -269,18 +304,16 @@ impl Reader<'_> {
                 let index = self.count()?;
                 let size = self.values.get(index).ok_or_else(refused)?.1;
                 self.charge(size)?;
-                return self
-                    .values
-                    .get(index)
-                    .map(|(v, _)| v.clone())
-                    .ok_or_else(refused);
+                return self.values.get(index).cloned().ok_or_else(refused);
             }
             'D' => Value::from(self.integer()?),
             'A' => {
                 let count = self.count()?;
                 let mut array = Vec::new();
                 for _ in 0..count {
-                    array.push(self.value(depth + 1)?);
+                    let (child, bytes) = self.value(depth + 1)?;
+                    size += bytes + usize::from(!array.is_empty());
+                    array.push(child);
                 }
                 Value::Array(array)
             }
@@ -288,12 +321,12 @@ impl Reader<'_> {
                 let count = self.count()?;
                 let mut map = Map::new();
                 for _ in 0..count {
-                    let key = self
-                        .value(depth + 1)?
-                        .as_str()
-                        .ok_or_else(refused)?
-                        .to_owned();
-                    if map.insert(key, self.value(depth + 1)?).is_some() {
+                    let (Value::String(key), key_bytes) = self.value(depth + 1)? else {
+                        return Err(refused());
+                    };
+                    let (child, bytes) = self.value(depth + 1)?;
+                    size += key_bytes + 1 + bytes + usize::from(!map.is_empty());
+                    if map.insert(key, child).is_some() {
                         return Err("the compressed query repeats a field".into());
                     }
                 }
@@ -302,10 +335,12 @@ impl Reader<'_> {
             _ => return Err(refused()),
         };
         bounded_depth(&value, 0)?;
-        let size = json::to_vec(&value).map_err(|_| refused())?.len();
+        if !matches!(tag, 'A' | 'M') {
+            size = json::to_vec(&value).map_err(|_| refused())?.len();
+        }
         self.charge(size)?;
         self.values.push((value.clone(), size));
-        Ok(value)
+        Ok((value, size))
     }
 }
 fn bounded_depth(value: &Value, depth: usize) -> Reading<()> {

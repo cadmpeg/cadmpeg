@@ -745,14 +745,67 @@ pub fn inspect_with_source(
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let token_table = nurbs::toks::SubtypeTable::from_records(records)
         .with_save_format_version(header.and_then(|header| header.save_format_version));
+    inspect_with_source_table(
+        scratch,
+        records,
+        bytes,
+        (header, &token_table),
+        stream,
+        format,
+    )
+}
+
+/// [`inspect_with_source`] against a subtype table the caller built.
+///
+/// A history state materializes one revision of each entity slot. A `{ref N}`
+/// in those records indexes definition `N` of the carrier stream, whose
+/// definitions continue through records the state does not list.
+pub fn inspect_with_source_table(
+    scratch: &ScratchContext<'_>,
+    records: &[impl AsRef<Record>],
+    bytes: &[u8],
+    tables: (
+        Option<&crate::kernel_header::KernelHeader>,
+        &nurbs::toks::SubtypeTable,
+    ),
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     decode_graph(
         scratch,
         records,
-        (header, &token_table),
+        tables,
         stream,
         format,
         Purpose::Inspect(Some(bytes)),
         None,
+    )
+}
+
+/// [`inspect_with_source_table`] sharing the decoded carriers of one stream.
+///
+/// The history states of one carrier are record tables of that stream. A
+/// record that several tables hold decodes to the same carrier in each.
+/// `carriers` keeps each carrier the last table decoded or took, and the next
+/// table takes it where its context accepts that decode. The caller ends the
+/// table after the decode, including when the decode fails.
+pub fn inspect_with_source_carriers(
+    scratch: &ScratchContext<'_>,
+    records: &[impl AsRef<Record>],
+    bytes: &[u8],
+    header: Option<&crate::kernel_header::KernelHeader>,
+    carriers: &carriers::StreamCarriers<'_>,
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    decode_graph(
+        scratch,
+        records,
+        (header, carriers.table()),
+        stream,
+        format,
+        Purpose::Inspect(Some(bytes)),
+        Some(carriers),
     )
 }
 
@@ -769,8 +822,9 @@ fn decode_graph(
     shared: Option<&carriers::StreamCarriers<'_>>,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
+    let is_unit = matches!(purpose, Purpose::Unit(_));
     let mut out = AsmBrep {
-        order: matches!(purpose, Purpose::Unit(_)).then(Box::default),
+        order: is_unit.then(Box::default),
         ..AsmBrep::default()
     };
 
@@ -1040,22 +1094,53 @@ fn decode_graph(
     Ok(out)
 }
 
+#[derive(Default)]
+struct AttributeChains {
+    resolved: FastMap<i64, Option<AttributeTarget>>,
+    path: Vec<i64>,
+}
+
+impl AttributeChains {
+    fn resolve(
+        &mut self,
+        mut owner: i64,
+        mut step: impl FnMut(i64) -> Result<AttributeTarget, Option<i64>>,
+    ) -> Option<AttributeTarget> {
+        let target = loop {
+            if let Some(cached) = self.resolved.get(&owner) {
+                break cached.clone();
+            }
+            // An unfinished visit resolves to no target if the chain cycles.
+            self.resolved.insert(owner, None);
+            self.path.push(owner);
+            match step(owner) {
+                Ok(target) => break Some(target),
+                Err(Some(next)) => owner = next,
+                Err(None) => break None,
+            }
+        };
+        for index in self.path.drain(..) {
+            self.resolved.insert(index, target.clone());
+        }
+        target
+    }
+}
+
 fn inherited_attribute_target<S: std::hash::BuildHasher>(
-    mut owner: i64,
+    owner: i64,
     by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
     targets: &HashMap<i64, AttributeTarget, S>,
+    chains: &mut AttributeChains,
 ) -> Option<AttributeTarget> {
-    for _ in 0..=by_index.len() {
-        if let Some(target) = targets.get(&owner) {
-            return Some(target.clone());
-        }
-        let attribute = by_index.get(&owner)?;
-        if !attribute.name.ends_with("-attrib") {
-            return None;
-        }
-        owner = attribute_owner(attribute)?;
-    }
-    None
+    chains.resolve(owner, |index| {
+        targets.get(&index).cloned().ok_or_else(|| {
+            let attribute = by_index.get(&index)?;
+            if !attribute.name.ends_with("-attrib") {
+                return None;
+            }
+            attribute_owner(attribute)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -1098,7 +1183,7 @@ mod supplied_subtype_tests {
             &ctx,
             &records,
             &[],
-            crate::ids::IdFormat::from_literal("f3d"),
+            crate::asm_format!("f3d"),
             &table
         )
         .is_err());
@@ -1107,7 +1192,7 @@ mod supplied_subtype_tests {
             &records,
             &[],
             "history",
-            crate::ids::IdFormat::from_literal("f3d"),
+            crate::asm_format!("f3d"),
             super::DecodePurpose::History
         )
         .is_ok());

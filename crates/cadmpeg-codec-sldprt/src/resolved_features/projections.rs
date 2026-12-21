@@ -204,6 +204,16 @@ pub(crate) fn bind_parameter_scalars<'a>(
         neutral_owners.insert(&node.id, node.native_ref.as_str());
     }
     let native_features = crate::records::HistoryFeatures::new(histories);
+    let mut by_owner = HashMap::new();
+    for (index, parameter) in parameters.iter().enumerate() {
+        if let Some(&owner) = parameter
+            .owner
+            .as_ref()
+            .and_then(|owner| neutral_owners.get(owner))
+        {
+            by_owner.entry(owner).or_insert_with(Vec::new).push(index);
+        }
+    }
     for lane in lanes {
         let stated = if lane.scalars.iter().any(|scalar| scalar.value.is_none()) {
             super::parameter_classes::stated_parameters(lane, None)
@@ -213,6 +223,12 @@ pub(crate) fn bind_parameter_scalars<'a>(
         let mut length_scalars = HashSet::new();
         let mut angle_scalars = HashSet::new();
         let mut detached_scalars = HashSet::new();
+        let mut detached_by_id = HashMap::new();
+        for scalar in &lane.scalars {
+            detached_by_id
+                .entry(scalar.id.as_str())
+                .or_insert(scalar.operands.is_empty());
+        }
         for relation in &lane.relation_instances {
             let Some(id) = relation.parameter_scalar_ref() else {
                 continue;
@@ -223,20 +239,23 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 &mut length_scalars
             };
             family.insert(id);
-            let mut detached = false;
-            for scalar in &lane.scalars {
-                if scalar.id == id {
-                    detached = scalar.operands.is_empty();
-                    break;
-                }
-            }
-            if detached && !detached_scalars.contains(id) {
+            if detached_by_id.get(id) == Some(&true) {
                 detached_scalars.insert(id);
             }
         }
+        let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
         let mut names_by_id = HashMap::new();
         for name in &lane.names {
             names_by_id.insert(name.id.as_str(), name);
+        }
+        let mut by_name = HashMap::new();
+        for scalar in &lane.scalars {
+            if let Some(name) = names_by_id.get(scalar.name.as_str()) {
+                by_name
+                    .entry(name.value.as_str())
+                    .or_insert_with(Vec::new)
+                    .push(scalar);
+            }
         }
         let object_names = FeatureObjectNames::new(&lane.names);
         let mut starts = Vec::<(Option<u64>, &crate::records::Feature)>::new();
@@ -247,20 +266,19 @@ pub(crate) fn bind_parameter_scalars<'a>(
         starts.sort_by_key(|left| (left.0.is_none(), left.0));
         for (index, &(start, native_feature)) in starts.iter().enumerate() {
             let end = starts.get(index + 1).and_then(|next| next.0);
-            for parameter in parameters.iter_mut() {
-                let owner = parameter
-                    .owner
-                    .as_ref()
-                    .and_then(|owner| neutral_owners.get(owner))
-                    .copied();
-                if owner != Some(native_feature.id.as_str()) || parameter.native_ref.is_some() {
+            let Some(indices) = by_owner.get(native_feature.id.as_str()) else {
+                continue;
+            };
+            for &index in indices {
+                let parameter = &mut parameters[index];
+                if parameter.native_ref.is_some() {
                     continue;
                 }
                 let thin_unit = thin_revolve_scalar_unit(native_feature, &parameter.name);
                 let thin_value_only = |scalar: &crate::records::FeatureInputScalar| {
                     thin_unit.is_some()
                         && names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
-                            value_only_scalar_offset(&lane.native_payload, name)
+                            value_only_scalar_offset(&lane.native_payload, name, padded)
                                 == usize::try_from(scalar.offset).ok()
                         })
                         && match scalar.archive_class {
@@ -275,7 +293,10 @@ pub(crate) fn bind_parameter_scalars<'a>(
                         }
                 };
                 let mut scalars = Vec::new();
-                for scalar in &lane.scalars {
+                let Some(named) = by_name.get(parameter.name.as_str()) else {
+                    continue;
+                };
+                for &scalar in named {
                     let owned = match scalar.feature_ref.as_deref() {
                         Some(owner) => owner == native_feature.id,
                         None => {
@@ -288,7 +309,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     }
                     let name_matches = names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
                         name.value == parameter.name
-                            && (value_only_scalar_offset(&lane.native_payload, name)
+                            && (value_only_scalar_offset(&lane.native_payload, name, padded)
                                 != usize::try_from(scalar.offset).ok()
                                 || thin_value_only(scalar))
                     });
@@ -647,16 +668,20 @@ fn owned_driving_scalars<'a>(
 ) -> HashMap<ParameterId, Option<RelationDriver<'a>>> {
     let mut drivers = HashMap::<ParameterId, Option<RelationDriver<'a>>>::new();
     for lane in lanes {
+        let mut scalars = HashMap::new();
+        for scalar in &lane.scalars {
+            scalars
+                .entry(scalar.id.as_str())
+                .and_modify(|unique| *unique = None)
+                .or_insert(Some(scalar));
+        }
         for relation in &lane.relation_instances {
             let Some(Some(parameter)) = ownership.get(&relation.id) else {
                 continue;
             };
             let candidate = (|| {
                 let source = relation.parameter_scalar_ref()?;
-                let mut matches = lane.scalars.iter().filter(|scalar| scalar.id == source);
-                let (Some(scalar), None) = (matches.next(), matches.next()) else {
-                    return None;
-                };
+                let scalar = scalars.get(source).copied().flatten()?;
                 (scalar.role == FeatureInputScalarRole::Driving
                     && scalar.feature_ref.as_deref() == Some(relation.feature_ref.as_str())
                     && scalar.parent == lane.id
@@ -871,26 +896,6 @@ pub(crate) fn note_blend_edge_generators(
                 .map(cadmpeg_ir::ids::Identity::as_str))
             .unwrap_or(feature.id.as_str());
         let name = name.chars().take(160).collect::<String>();
-        if feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .is_some_and(|native| {
-                let mut owned = lanes
-                    .iter()
-                    .flat_map(|lane| &lane.edge_selections)
-                    .filter(|selection| selection.feature_ref == native)
-                    .peekable();
-                owned.peek().is_some() && owned.all(|selection| selection.mark_reference)
-            })
-        {
-            losses.push(
-                crate::loss::SldprtLossCode::FeatureBlendMarkReferencesAssumed.note(format!(
-                    "every edge vector of {name} lies inside a mark record; the record's edge \
-                     references are taken as the edges the feature blends"
-                )),
-            );
-        }
         let reasons = picks
             .into_iter()
             .flat_map(unstated_generators)
@@ -952,7 +957,8 @@ fn unstated_generators(picked: &cadmpeg_ir::design::selection::Picked) -> Vec<St
 
 /// The selections of `selections` that are operands of their feature: those
 /// outside a `moPMarkRecord_c`, whose own edge references are the record's.
-/// A feature with no selection outside a record keeps them all.
+/// In a feature with no selection outside a record, the record's references
+/// are the operands.
 pub(crate) fn operand_selections<'a>(
     selections: &[&'a FeatureInputEdgeSelection],
 ) -> Vec<&'a FeatureInputEdgeSelection> {
@@ -968,11 +974,37 @@ pub(crate) fn operand_selections<'a>(
     }
 }
 
+/// The edge references of the `moPMarkRecord_c` records of a chamfer whose
+/// edge list holds no edge vectors: its one vector outside the records is the
+/// edge of its end block, which repeats the path of one of the references of
+/// the records, and these name two or more edges by their `hops` and their
+/// path (`sldprt.md` §2.3). `None` for selections of another form.
+pub(crate) fn chamfer_record_edges<'a, H: PartialEq>(
+    selections: &[&'a FeatureInputEdgeSelection],
+    hops: impl Fn(&FeatureInputEdgeSelection) -> H,
+) -> Option<Vec<&'a FeatureInputEdgeSelection>> {
+    let (records, outside): (Vec<_>, Vec<_>) = selections
+        .iter()
+        .copied()
+        .partition(|selection| selection.mark_reference);
+    let ([end], [first, ..]) = (&outside[..], &records[..]) else {
+        return None;
+    };
+    let path = super::component_paths::compact_edge_path_value;
+    let end = path(end);
+    let repeats = records.iter().any(|record| path(record) == end);
+    let edge = |selection: &FeatureInputEdgeSelection| (hops(selection), path(selection));
+    let first = edge(first);
+    let several = records.iter().any(|record| edge(record) != first);
+    (repeats && several).then_some(records)
+}
+
 /// One radius of a variable fillet along the chain of its edges: the
 /// position, 0 at the start and 1 at the end, and the dimension that holds
 /// the radius.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RadiusStation {
+    pub(crate) vertex: Option<Vec<crate::records::FeatureInputComponentPathEntry>>,
     pub(crate) position: f64,
     pub(crate) dimension: String,
     pub(crate) radius: PositiveLength,
@@ -1033,7 +1065,7 @@ impl<'a> VariableFilletObjects<'a> {
             for feature in &history.features {
                 let id = feature.id.as_str();
                 if *first_history.entry(id).or_insert(history_index) == history_index
-                    && feature.kind.eq_ignore_ascii_case("VarFillet")
+                    && crate::history::project::modify::variable_fillet(feature)
                 {
                     fillets.entry(id).or_insert((history_index, feature));
                 }
@@ -1147,7 +1179,7 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
     let mut vertex_radii = HashMap::<[u8; 12], (PositiveLength, String)>::new();
     let mut control_names = HashSet::<String>::new();
     let mut non_vertex_control_names = HashSet::<String>::new();
-    let mut non_vertex_control_references = Vec::new();
+    let mut non_vertex_controls = Vec::new();
     for (lane, object_end) in objects.object_ends(history, feature_ref) {
         if only.is_some_and(|only| only.id != lane.id) {
             continue;
@@ -1182,10 +1214,10 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
                     }
                 }
                 (None, None) => {
-                    if !non_vertex_control_names.insert(name) {
+                    if !non_vertex_control_names.insert(name.clone()) {
                         return None;
                     }
-                    non_vertex_control_references.extend(references);
+                    non_vertex_controls.push((name, references));
                 }
                 _ => return None,
             }
@@ -1198,7 +1230,9 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
             || !parameter_names
                 .iter()
                 .all(|name| non_vertex_control_names.contains(name.as_str()))
-            || non_vertex_control_references.is_empty()
+            || non_vertex_controls
+                .iter()
+                .all(|(_, references)| references.is_empty())
         {
             return None;
         }
@@ -1225,7 +1259,10 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
         {
             return None;
         }
-        for reference in &non_vertex_control_references {
+        for reference in non_vertex_controls
+            .iter()
+            .flat_map(|(_, references)| references)
+        {
             let mut present = false;
             for selected in selections
                 .iter()
@@ -1239,6 +1276,11 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
             if !present {
                 return None;
             }
+        }
+        if let Some(groups) =
+            roster_endpoint_groups(selections, &non_vertex_controls, &ordered_parameters)
+        {
+            return Some(groups);
         }
         let mut selections = selections.to_vec();
         selections.sort_unstable_by_key(|left| left.ordinal);
@@ -1323,20 +1365,145 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
     Some(
         groups
             .into_iter()
-            .map(|(ends, selections)| RadiusSelectionGroup {
-                stations: ends
-                    .into_iter()
-                    .zip([0.0, 1.0])
-                    .map(|((radius, dimension), position)| RadiusStation {
-                        position,
-                        dimension: dimension.clone(),
-                        radius: *radius,
+            .map(|(ends, selections)| {
+                let vertices = selections
+                    .iter()
+                    .find(|selection| {
+                        selection
+                            .references
+                            .iter()
+                            .flatten()
+                            .any(|component| component.instance == Some(0x8083))
                     })
-                    .collect(),
-                selections,
+                    .into_iter()
+                    .flat_map(|selection| &selection.references)
+                    .filter(|reference| {
+                        reference
+                            .iter()
+                            .any(|component| component.instance == Some(0x8083))
+                    })
+                    .collect::<Vec<_>>();
+                RadiusSelectionGroup {
+                    stations: ends
+                        .into_iter()
+                        .zip([0.0, 1.0])
+                        .enumerate()
+                        .map(|(index, ((radius, dimension), position))| RadiusStation {
+                            vertex: vertices.get(index).map(|reference| (*reference).clone()),
+                            position,
+                            dimension: dimension.clone(),
+                            radius: *radius,
+                        })
+                        .collect(),
+                    selections,
+                }
             })
             .collect(),
     )
+}
+
+/// The groups of endpoint-less selected-edge vectors whose last two
+/// references are the endpoints: each of two controls omits one of them and
+/// states the radius of the one that it keeps.
+fn roster_endpoint_groups<'a>(
+    selections: &[&'a FeatureInputEdgeSelection],
+    controls: &[(
+        String,
+        Vec<Vec<crate::records::FeatureInputComponentPathEntry>>,
+    )],
+    parameters: &[(usize, String, PositiveLength)],
+) -> Option<Vec<RadiusSelectionGroup<'a>>> {
+    let mut groups = Vec::<([usize; 2], RadiusSelectionGroup<'a>)>::new();
+    let mut unassigned = Vec::new();
+    for &selection in selections {
+        let Some((ends, vertices)) = roster_endpoints(&selection.references, controls) else {
+            unassigned.push(selection);
+            continue;
+        };
+        if let Some((_, group)) = groups.iter_mut().find(|(candidate, _)| *candidate == ends) {
+            group.selections.push(selection);
+            continue;
+        }
+        let stations = ends
+            .into_iter()
+            .zip(vertices)
+            .zip([0.0, 1.0])
+            .map(|((control, vertex), position)| {
+                let name = &controls.get(control)?.0;
+                let (_, _, radius) = parameters.iter().find(|(_, other, _)| other == name)?;
+                Some(RadiusStation {
+                    vertex: Some(vertex.clone()),
+                    position,
+                    dimension: name.clone(),
+                    radius: *radius,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        groups.push((
+            ends,
+            RadiusSelectionGroup {
+                stations,
+                selections: vec![selection],
+            },
+        ));
+    }
+    if let [(_, group)] = groups.as_mut_slice() {
+        group.selections.append(&mut unassigned);
+    }
+    if groups.is_empty() || !unassigned.is_empty() {
+        return None;
+    }
+    Some(
+        groups
+            .into_iter()
+            .map(|(_, mut group)| {
+                group.selections.sort_unstable_by_key(|left| left.ordinal);
+                group
+            })
+            .collect(),
+    )
+}
+
+/// The indices of the controls of the two endpoints of `selected`, in endpoint
+/// order, with the endpoint references.
+fn roster_endpoints<'a>(
+    selected: &'a [Vec<crate::records::FeatureInputComponentPathEntry>],
+    controls: &[(
+        String,
+        Vec<Vec<crate::records::FeatureInputComponentPathEntry>>,
+    )],
+) -> Option<(
+    [usize; 2],
+    [&'a Vec<crate::records::FeatureInputComponentPathEntry>; 2],
+)> {
+    let [.., first, second] = selected else {
+        return None;
+    };
+    let unique = |references: &[Vec<crate::records::FeatureInputComponentPathEntry>]| {
+        references
+            .iter()
+            .enumerate()
+            .all(|(index, reference)| !references[..index].contains(reference))
+    };
+    if controls.len() != 2 || !unique(selected) {
+        return None;
+    }
+    // The control that omits an endpoint states the radius of the other.
+    let retaining = |omitted| {
+        let mut matching = controls.iter().enumerate().filter(|(_, (_, references))| {
+            references.len() + 1 == selected.len()
+                && unique(references)
+                && !references.contains(omitted)
+                && references
+                    .iter()
+                    .all(|reference| selected.contains(reference))
+        });
+        match (matching.next(), matching.next()) {
+            (Some((index, _)), None) => Some(index),
+            _ => None,
+        }
+    };
+    Some(([retaining(second)?, retaining(first)?], [first, second]))
 }
 
 /// The stations of a fillet whose dimensions are the radii of the two ends of
@@ -1350,6 +1517,7 @@ fn ordered_stations(radii: Vec<(usize, String, PositiveLength)>) -> Option<Vec<R
         .enumerate()
         .map(|(position, (_, dimension, radius))| {
             Some(RadiusStation {
+                vertex: None,
                 position: f64_from_index(position)?,
                 dimension,
                 radius,

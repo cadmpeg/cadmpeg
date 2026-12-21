@@ -11,14 +11,18 @@ fn linear_pattern_record(second: bool) -> operation::Operation {
             direction: Some(direction(1.0, 0.0, 0.0)),
             spacing: positive(6.0),
             count: 3,
+            count_parameter: None,
             symmetric: false,
             second: second.then(|| operation::LinearAxis {
                 direction: direction(0.0, 1.0, 0.0),
                 spacing: positive(4.0),
                 count: 2,
+                count_parameter: None,
                 symmetric: false,
+                whole_length: false,
             }),
             omitted: Vec::new(),
+            whole_length: false,
         },
     }
 }

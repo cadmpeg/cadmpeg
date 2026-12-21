@@ -298,7 +298,8 @@ pub(crate) fn bind_face_facts(
             .filter(|face| emitted_faces.contains_key(face.as_str()))
             .map(|face| face.as_str().to_owned());
     }
-    for (owner, values) in attrib::unique_payloads(std::mem::take(&mut entity_facts.face_payloads))
+    for (owner, values) in
+        attrib::distinct_payloads(std::mem::take(&mut entity_facts.face_payloads))
     {
         if let Some(face) = emitted_faces.get(id_face(owner).as_str()) {
             extras.native_face_identities.push(attrib::NativeIdentity {
@@ -323,7 +324,7 @@ pub(crate) fn bind_face_facts(
         let Some(face) = emitted_faces.get(id_face(atom.face_attr).as_str()) else {
             continue;
         };
-        if bound_faces.insert(atom.face_attr) {
+        if bound_faces.insert((atom.face_attr, identity.clone())) {
             extras.face_atoms.push(attrib::FaceAtom {
                 face: (*face).clone(),
                 identity,
@@ -339,7 +340,7 @@ pub(crate) fn bind_body_facts(
     extras: &mut HostExtras,
     entity_facts: &mut entity::Facts,
 ) {
-    let mut body_ids_by_attr = HashMap::<u32, Option<&str>>::new();
+    let mut body_ids_by_attr = HashMap::<u32, Option<&BodyId>>::new();
     for body in bodies {
         let Some(attr) = body
             .id
@@ -351,7 +352,7 @@ pub(crate) fn bind_body_facts(
         };
         match body_ids_by_attr.entry(attr) {
             std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(body.id.as_str()));
+                entry.insert(Some(&body.id));
             }
             std::collections::hash_map::Entry::Occupied(mut entry) => {
                 *entry.get_mut() = None;
@@ -361,10 +362,7 @@ pub(crate) fn bind_body_facts(
     for (owner, values) in attrib::unique_payloads(std::mem::take(&mut entity_facts.body_payloads))
     {
         if let Some(Some(id)) = body_ids_by_attr.get(&owner) {
-            let Some(body) = bodies.iter().find(|body| body.id.as_str() == *id) else {
-                continue;
-            };
-            let target = body.id.clone();
+            let target = (*id).clone();
             extras
                 .native_body_identities
                 .push(attrib::NativeIdentity { target, values });
@@ -373,7 +371,7 @@ pub(crate) fn bind_body_facts(
     for modifier in &mut extras.body_modifiers {
         modifier.target = if let Some(Some(id)) = body_ids_by_attr.get(&modifier.body_attr) {
             let mut target = String::new();
-            target.push_str(id);
+            target.push_str(id.as_str());
             Some(target)
         } else {
             None

@@ -192,7 +192,8 @@ class Fragments(unittest.TestCase):
 
                 def git(*args: str) -> None:
                     subprocess.run(
-                        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                         "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
                         check=True,
                         stdout=subprocess.DEVNULL,
                         env=isolated,

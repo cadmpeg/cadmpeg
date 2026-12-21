@@ -13,7 +13,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SolidOutput, Targets, Thickness,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Selection,
+    Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picks, Selection,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -146,6 +146,9 @@ impl Reader<'_> {
         let profile = profile(sketch, self.context, solid).ok()?;
         let (feature, name) = (self.feature.id.clone(), self.feature.name.clone());
         let found = profiles(self.out);
+        found
+            .picked
+            .push((feature.clone(), name.clone(), sketch.clone()));
         match profile.differences {
             Ok(differs) if !differs.is_empty() => found.differs.push((feature, name, differs)),
             Ok(_) => {}
@@ -164,6 +167,8 @@ pub(super) struct Profiles {
     /// The features whose sketch's closed regions the check did not compare
     /// with the stored profile, with their name and why.
     pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
+    /// The features that pick a sketch, with their name and the sketch.
+    pub(super) picked: Vec<(FeatureId, Option<String>, SketchId)>,
 }
 
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
@@ -231,6 +236,11 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             match context.sweep_paths.get(&reader.record.id) {
                 Some(SweepPath::Planar(ids)) => {
                     let picks = ids.iter().map(|id| {
+                        let id = context
+                            .merged
+                            .iter()
+                            .find(|(dropped, _)| dropped.id == *id)
+                            .map_or(id, |(_, kept)| kept);
                         context
                             .entities
                             .iter()
@@ -330,6 +340,34 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// A structural member (`moWeldMemberFeat_c`): a library profile swept along path segments.
+pub(super) fn member(mut reader: Reader<'_>) -> FeatureOperation {
+    let section = SweepSection::Profile(reader.unread_picks("the profile of a structural member"));
+    let path = reader.unread_picks("the path segments of a structural member");
+    reader
+        .unread("the profile placement, the trims and the merged segments of a structural member");
+    FeatureOperation::Sweep(Box::new(Sweep {
+        section,
+        path,
+        controls: SweepControls {
+            orientation: None,
+            twist: None,
+            scaling: None,
+        },
+        guides: Vec::new(),
+        extent: None,
+        placement: None,
+        limits: SpineLimits {
+            start: None,
+            end: None,
+        },
+        transition: None,
+        output: reader.swept(false),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
 /// What the loft readers state besides the lofts.
 #[derive(Default)]
 pub(super) struct LoftLosses {
@@ -339,6 +377,11 @@ pub(super) struct LoftLosses {
     order: Vec<(FeatureId, usize)>,
     /// The lofts that keep no guide curves, and why.
     guides: Vec<(FeatureId, String)>,
+    /// The lofts whose sections or guides read through an unconfirmed
+    /// component-source form.
+    short_forms: Vec<FeatureId>,
+    /// The lofts that name a guide sketch from a component-profile source.
+    guide_profiles: Vec<FeatureId>,
 }
 
 impl LoftLosses {
@@ -355,7 +398,22 @@ impl LoftLosses {
             SldprtLossCode::FeatureLoftGuidesUnresolved
                 .note(format!("{feature} keeps no guide curves: {reason}."))
         });
-        sections.chain(order).chain(guides).collect()
+        let short_forms = self.short_forms.iter().map(|feature| {
+            SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
+                "{feature} reads a section or a guide through a component source record at child prefix +41, a section tail or a guide tail of eight zero bytes, the component-reference tail, or the header-word source placement."
+            ))
+        });
+        let guide_profiles = self.guide_profiles.iter().map(|feature| {
+            SldprtLossCode::FeatureLoftGuideProfileAssumed.note(format!(
+                "{feature} names a loft guide from a component profile source."
+            ))
+        });
+        sections
+            .chain(order)
+            .chain(guides)
+            .chain(short_forms)
+            .chain(guide_profiles)
+            .collect()
     }
 }
 
@@ -368,6 +426,17 @@ fn section(profile: ProfileRef) -> Section {
         trim_support: None,
         spine_point: None,
     }
+}
+
+/// Whether `path` names a sketch. A feature result is not a guide curve.
+fn names_a_sketch<O: MemberOrder>(path: &Selection<O>) -> bool {
+    let Picks::Named(picks) = &path.picks else {
+        return false;
+    };
+    picks
+        .as_slice()
+        .iter()
+        .any(|pick| matches!(pick.target, PickTarget::Sketch(_)))
 }
 
 /// The sections and guides that the lanes of the loft store. A section that
@@ -385,6 +454,9 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
             return None;
         }
     };
+    if stored.short_form {
+        reader.out.lofts.short_forms.push(feature.clone());
+    }
     let mut sections = Vec::with_capacity(records.len());
     let mut unread = Vec::new();
     for (index, record) in records.iter().enumerate() {
@@ -415,16 +487,40 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
             .order
             .push((feature.clone(), sections.len()));
     }
-    let guides = match stored.guides {
-        Ok(count) => (0..count)
-            .map(|_| Guide {
-                path: reader.unread_picks("the guide curves of a loft"),
-                tangency: None,
-                influence: None,
-            })
-            .collect(),
+    let guides = match &stored.guides {
+        Ok(records) => {
+            let mut named_profile = false;
+            let guides = records
+                .iter()
+                .map(|record| {
+                    let path = match record {
+                        Some(Ok(sketch)) => match reader.chain(sketch) {
+                            Some(path) if names_a_sketch(&path) => {
+                                named_profile = true;
+                                path
+                            }
+                            _ => reader.unread_picks("the guide curves of a loft"),
+                        },
+                        Some(Err(_)) | None => reader.unread_picks("the guide curves of a loft"),
+                    };
+                    Guide {
+                        path,
+                        tangency: None,
+                        influence: None,
+                    }
+                })
+                .collect();
+            if named_profile {
+                reader.out.lofts.guide_profiles.push(feature);
+            }
+            guides
+        }
         Err(reason) => {
-            reader.out.lofts.guides.push((feature, reason.to_owned()));
+            reader
+                .out
+                .lofts
+                .guides
+                .push((feature, (*reason).to_owned()));
             Vec::new()
         }
     };

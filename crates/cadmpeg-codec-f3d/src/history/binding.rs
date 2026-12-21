@@ -154,96 +154,109 @@ pub(super) fn bind_with_views(
     binder.header = parsed_header.as_ref();
     let mut newer_index: Option<usize> = None;
     let mut current = IndexedTopology::default();
-    let mut newer_versions = FastMap::default();
+    let mut newer_versions = cadmpeg_asm::history::SlotVersions::new(0);
     let mut transitions = Vec::new();
     let mut failure = None;
-    let walked = cadmpeg_asm::history::try_walk_entity_versions_hashed::<FastBuildHasher>(
+    let mut walker = cadmpeg_asm::history::EntityVersionWalker::<FastBuildHasher>::new(
         views,
         active_count,
         archived_ids,
-        |ordinal, versions| {
-            stats.full_records += versions.len();
-            if let Some(index) = newer_index {
-                let changed: Slots = views[index]
-                    .changes
-                    .iter()
-                    .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
-                    .filter(|slot| {
-                        match (
-                            binder.live_record_at(*slot),
-                            versions
-                                .get(slot)
-                                .and_then(|revision| archive.get(*revision)),
-                        ) {
-                            (Some(current), Some(next)) => !std::ptr::eq(current, next),
-                            (None, None) => false,
-                            _ => true,
-                        }
-                    })
-                    .collect();
-                stats.steps += 1;
-                let (older_rows, newer_rows) = match binder.incremental(
-                    ctx,
-                    &mut current,
-                    &changed,
-                    versions,
-                    bytes,
-                    &mut stats,
-                ) {
-                    Ok(Some(rows)) => rows,
-                    Ok(None) => {
-                        return ControlFlow::Break(());
-                    }
-                    Err(error) => {
-                        failure = Some(error);
-                        return ControlFlow::Break(());
-                    }
-                };
-                let Some(mut transition) = transition_for_changes(
-                    states[ordinal].state_id,
-                    &older_rows,
-                    versions,
-                    states[index].state_id,
-                    &newer_rows,
-                    &newer_versions,
-                    &changed,
-                ) else {
-                    return ControlFlow::Break(());
-                };
-                transition.geometry_unchanged =
-                    transition_geometry::unchanged(&transition, versions, &newer_versions, archive);
-                transitions.push((index, transition));
-                for slot in &changed {
-                    if let Some(revision) = versions.get(slot) {
-                        newer_versions.insert(*slot, *revision);
-                    } else {
-                        newer_versions.remove(slot);
-                    }
-                }
-            } else {
-                let Some(init_ids) = binder.intern_slots(versions.keys().copied()) else {
-                    return ControlFlow::Break(());
-                };
-                if binder.update_ids(&init_ids, versions).is_none() {
-                    return ControlFlow::Break(());
-                }
-                binder.rebuild_units();
-                match binder.full(ctx, bytes, &mut stats) {
-                    Ok(Some(topology)) => current = topology.into(),
-                    Ok(None) => {
-                        return ControlFlow::Break(());
-                    }
-                    Err(error) => {
-                        failure = Some(error);
-                        return ControlFlow::Break(());
-                    }
-                }
-                newer_versions.clone_from(versions);
-            }
-            newer_index = Some(ordinal);
-            ControlFlow::Continue(())
-        },
     );
+    let mut broke = false;
+    while let Some(ordinal) = walker.next_step() {
+        let versions = walker.versions();
+        stats.full_records += versions.len();
+        if let Some(index) = newer_index {
+            let changed: Slots = views[index]
+                .changes
+                .iter()
+                .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
+                .filter(|slot| {
+                    match (
+                        binder.live_record_at(*slot),
+                        versions
+                            .get(*slot)
+                            .and_then(|revision| archive.get(revision)),
+                    ) {
+                        (Some(current), Some(next)) => !std::ptr::eq(current, next),
+                        (None, None) => false,
+                        _ => true,
+                    }
+                })
+                .collect();
+            stats.steps += 1;
+            let (older_rows, newer_rows) = match binder.incremental(
+                ctx,
+                &mut current,
+                &changed,
+                versions,
+                bytes,
+                &mut stats,
+            ) {
+                Ok(Some(rows)) => rows,
+                Ok(None) => {
+                    broke = true;
+                    break;
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    broke = true;
+                    break;
+                }
+            };
+            let Some(mut transition) = transition_for_changes(
+                states[ordinal].state_id,
+                &older_rows,
+                versions,
+                states[index].state_id,
+                &newer_rows,
+                &newer_versions,
+                &changed,
+            ) else {
+                broke = true;
+                break;
+            };
+            transition.geometry_unchanged =
+                transition_geometry::unchanged(&transition, versions, &newer_versions, archive);
+            transitions.push((index, transition));
+            for &slot in &changed {
+                if let Some(revision) = versions.get(slot) {
+                    newer_versions.insert(slot, revision);
+                } else {
+                    newer_versions.remove(slot);
+                }
+            }
+        } else {
+            let Some(init_ids) = binder.intern_slots(versions.keys()) else {
+                broke = true;
+                break;
+            };
+            if binder.update_ids(&init_ids, versions).is_none() {
+                broke = true;
+                break;
+            }
+            binder.rebuild_units();
+            match binder.full(ctx, bytes, &mut stats) {
+                Ok(Some(topology)) => current = topology.into(),
+                Ok(None) => {
+                    broke = true;
+                    break;
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    broke = true;
+                    break;
+                }
+            }
+            newer_versions = versions.clone();
+        }
+        newer_index = Some(ordinal);
+    }
+    let walked = if broke {
+        ControlFlow::Break(())
+    } else {
+        ControlFlow::Continue(walker.complete())
+    };
     drop(binder);
     if let Some(error) = failure {
         return Err(error);
@@ -253,7 +266,7 @@ pub(super) fn bind_with_views(
     }
     if let Some(ordinal) = newer_index {
         let topology = current.materialize();
-        let final_versions: BTreeMap<i64, i64> = newer_versions.into_iter().collect();
+        let final_versions: BTreeMap<i64, i64> = newer_versions.iter().collect();
         let Some(transition) = AsmHistoricalTransition::between(
             None,
             crate::history_records::AsmStateSnapshot {
@@ -799,7 +812,7 @@ impl Units {
         rebuilt: &MarkSet<SlotId>,
         mut next: FastMap<SlotId, BuiltFaceUnit>,
         transitions: &mut UnitTransitions,
-        dirty_new_anchors: &[(SlotId, SlotId)],
+        dirty_new_anchors: &FastSet<(SlotId, SlotId)>,
         post_dirty_pids: &mut Vec<PartId>,
     ) {
         post_dirty_pids.clear();
@@ -1339,9 +1352,14 @@ impl<'a> Live<'a> {
 
     fn valid_changes(&self, changed: &[SlotId], interner: &SlotInterner) -> bool {
         changed.iter().all(|&id| match self.table_get(id) {
-            Some(record) => record.tokens.iter().all(|token| {
-                !matches!(token, Token::Ref(reference) if *reference >= 0 && interner.get(*reference).is_none_or(|target| !self.contains(target)))
-            }),
+            Some(record) => {
+                if !record.tokens.has_ref() {
+                    return true;
+                }
+                record.tokens.iter().all(|token| {
+                    !matches!(token, Token::Ref(reference) if *reference >= 0 && interner.get(*reference).is_none_or(|target| !self.contains(target)))
+                })
+            }
             None => self.incoming.get(id.idx()).is_none_or(SmallList::is_empty),
         })
     }
@@ -1860,6 +1878,88 @@ struct ContainerUnit {
     kept_faces: Vec<i64>,
 }
 
+fn build_container_units(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    bodies: &[SlotId],
+    saved_limit: Option<i64>,
+    unit_scratch: &mut MarkSet<SlotId>,
+    pending_scratch: &mut Vec<SlotId>,
+) -> Vec<Option<ContainerUnit>> {
+    if bodies.len() >= 16 && cadmpeg_core::parallelism::available_helpers() >= 1 {
+        let slot_cap = interner.len();
+        let pool = std::sync::Mutex::new(Vec::<(MarkSet<SlotId>, Vec<SlotId>)>::new());
+        let built = cadmpeg_core::parallelism::Schedule::default().ordered(
+            bodies.len(),
+            |at| {
+                let body = bodies[at];
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    unit_scratch,
+                    pending_scratch,
+                ))
+            },
+            || Some(&pool),
+            |pool, at| {
+                let body = bodies[at];
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                let (mut unit, mut pending) = pool
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pop()
+                    .unwrap_or_else(|| (MarkSet::with_capacity(slot_cap), Vec::new()));
+                let res = Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    &mut unit,
+                    &mut pending,
+                ));
+                pool.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((unit, pending));
+                res
+            },
+        );
+        built.serial.into_iter().chain(built.parallel).collect()
+    } else {
+        bodies
+            .iter()
+            .map(|&body| {
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    unit_scratch,
+                    pending_scratch,
+                ))
+            })
+            .collect()
+    }
+}
+
 /// Container closure follows complete chains, but does not enter face loops.
 fn container_unit(
     live: &Live<'_>,
@@ -2131,10 +2231,17 @@ struct TransitionJob {
     changed: Slots,
 }
 
+impl SlotVersions for cadmpeg_asm::history::SlotVersions {
+    #[inline]
+    fn revision_of(&self, slot: i64) -> Option<i64> {
+        self.get(slot)
+    }
+}
+
 /// A slot may refer to an unchanged vertex outside the projected topology.
 /// Keep its revision at each edit, in walk order, for independent comparisons.
 struct StepVersions<'a> {
-    initial: &'a FastMap<i64, i64>,
+    initial: &'a cadmpeg_asm::history::SlotVersions,
     edits: &'a FastMap<i64, Vec<(usize, Option<i64>)>>,
     step: usize,
 }
@@ -2147,7 +2254,7 @@ impl SlotVersions for StepVersions<'_> {
                 return *revision;
             }
         }
-        self.initial.get(&slot).copied()
+        self.initial.get(slot)
     }
 }
 
@@ -2169,7 +2276,7 @@ enum Planned<'a> {
     /// Every step has a plan, and the plans together fit the work left.
     Fits {
         plans: Vec<ParallelStepPlan<'a>>,
-        initial_versions: FastMap<i64, i64>,
+        initial_versions: cadmpeg_asm::history::SlotVersions,
         stats: Statistics,
         total_work: usize,
     },
@@ -2188,6 +2295,224 @@ type PlanStep<'a> = Result<ParallelStepPlan<'a>, OverBudget>;
 /// Plans each step, and stops at the first step whose plan takes the total
 /// past the work left.
 fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
+    if states.len() >= 24 && env.active_count <= 20_000 && env.workers >= 2 {
+        if let Some(planned) = plan_steps_parallel(states, env) {
+            return planned;
+        }
+    }
+    plan_steps_serial(states, env)
+}
+
+fn advance_versions(versions: &mut cadmpeg_asm::history::SlotVersions, state: &DeltaStateView<'_>) {
+    for change in &state.changes {
+        match *change {
+            cadmpeg_asm::history::EntityChange::Update { old, new } => {
+                versions.insert(new, old);
+            }
+            cadmpeg_asm::history::EntityChange::Insert { new } => {
+                versions.remove(new);
+            }
+            cadmpeg_asm::history::EntityChange::Delete { old } => {
+                versions.insert(old, old);
+            }
+        }
+    }
+}
+
+/// Plans independent segments of a long history chain in parallel and
+/// concatenates their plans in exact ordinal order. Returns `None` to fall
+/// back to [`plan_steps_serial`] if planning fails or exceeds budget.
+fn plan_steps_parallel<'a>(
+    states: &[DeltaStateView<'_>],
+    env: &ParallelBindEnv<'a>,
+) -> Option<Planned<'a>> {
+    let mut walker = cadmpeg_asm::history::EntityVersionWalker::<FastBuildHasher>::new(
+        states,
+        env.active_count,
+        env.archived_ids,
+    );
+    let mut ordinals = Vec::with_capacity(states.len());
+    while let Some(ordinal) = walker.next_step() {
+        ordinals.push(ordinal);
+    }
+    if !walker.complete() || ordinals.len() < 24 {
+        return None;
+    }
+    let k = env.workers.min(ordinals.len() / 8).min(3);
+    if k < 2 {
+        return None;
+    }
+    let chunk = ordinals.len().div_ceil(k);
+    let mut seg_boundaries = Vec::with_capacity(k);
+    for seg_idx in 0..k {
+        let start = seg_idx * chunk;
+        if start >= ordinals.len() {
+            break;
+        }
+        let end = (start + chunk).min(ordinals.len());
+        seg_boundaries.push((start, end));
+    }
+    if seg_boundaries.len() < 2 {
+        return None;
+    }
+    let mut snap_walker = cadmpeg_asm::history::EntityVersionWalker::<FastBuildHasher>::new(
+        states,
+        env.active_count,
+        env.archived_ids,
+    );
+    let mut snapshots: Vec<(
+        usize,
+        usize,
+        Option<usize>,
+        cadmpeg_asm::history::SlotVersions,
+    )> = Vec::with_capacity(seg_boundaries.len());
+    let mut step_idx = 0_usize;
+    let mut next_seg = 0_usize;
+    let mut prev_ord = None;
+    let mut prev_versions = cadmpeg_asm::history::SlotVersions::new(0);
+    while let Some(ord) = snap_walker.next_step() {
+        if next_seg < seg_boundaries.len() && step_idx == seg_boundaries[next_seg].0 {
+            let init_v = if next_seg == 0 {
+                snap_walker.versions().clone()
+            } else {
+                prev_versions.clone()
+            };
+            snapshots.push((
+                seg_boundaries[next_seg].0,
+                seg_boundaries[next_seg].1,
+                prev_ord,
+                init_v,
+            ));
+            next_seg += 1;
+            if next_seg == seg_boundaries.len() {
+                break;
+            }
+        }
+        prev_ord = Some(ord);
+        if next_seg < seg_boundaries.len() && step_idx + 1 == seg_boundaries[next_seg].0 {
+            prev_versions = snap_walker.versions().clone();
+        }
+        step_idx += 1;
+    }
+    if snapshots.len() != seg_boundaries.len() {
+        return None;
+    }
+
+    let work_left = env.work.remaining();
+    let archive = env.archive;
+    let source_subtypes = env.source_subtypes;
+    let header = env.header;
+    let saved_limit = env.saved_limit;
+
+    let results = crate::scoped::ordered(snapshots.len(), |seg_idx| {
+        let (start, end, prev_ord, mut versions) = (
+            snapshots[seg_idx].0,
+            snapshots[seg_idx].1,
+            snapshots[seg_idx].2,
+            snapshots[seg_idx].3.clone(),
+        );
+        let local_work = WorkBudget::new(work_left);
+        let mut binder = Binder::new(archive, saved_limit, &local_work);
+        binder.source_subtypes = Some(source_subtypes);
+        binder.header = header;
+
+        let mut stats = Statistics::default();
+        let mut plans: Vec<ParallelStepPlan<'a>> = Vec::with_capacity(end - start);
+        let mut initial_versions = None;
+        let mut total_work = 0_usize;
+
+        let init_ids = binder.intern_slots(versions.keys())?;
+        binder.update_ids(&init_ids, &versions)?;
+        binder.rebuild_units();
+
+        let mut newer_index = prev_ord;
+        let mut start_pos = start;
+        if newer_index.is_none() {
+            let ordinal = ordinals[start];
+            stats.full_records += versions.len();
+            let cost = work_units(binder.live.len());
+            if cost > work_left {
+                return None;
+            }
+            initial_versions = Some(versions.clone());
+            plans.push(ParallelStepPlan::Initial {
+                ordinal,
+                records: binder.ordered_records(),
+            });
+            total_work += cost;
+            newer_index = Some(ordinal);
+            start_pos = start + 1;
+        }
+
+        for &ordinal in &ordinals[start_pos..end] {
+            let index = newer_index?;
+            advance_versions(&mut versions, &states[index]);
+            stats.full_records += versions.len();
+            let left = work_left.checked_sub(total_work)?;
+            let changed: Slots = states[index]
+                .changes
+                .iter()
+                .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
+                .filter(|slot| {
+                    match (
+                        binder.live_record_at(*slot),
+                        versions
+                            .get(*slot)
+                            .and_then(|revision| archive.get(revision)),
+                    ) {
+                        (Some(current), Some(next)) => !std::ptr::eq(current, next),
+                        (None, None) => false,
+                        _ => true,
+                    }
+                })
+                .collect();
+            stats.steps += 1;
+            let diff: Vec<(i64, Option<i64>)> = changed
+                .iter()
+                .map(|&slot| (slot, versions.get(slot)))
+                .collect();
+            match binder.plan_incremental_versions(ordinal, index, changed, &versions, diff, left) {
+                Some(Ok(plan)) => {
+                    let cost = plan.work_cost();
+                    if cost > left {
+                        return None;
+                    }
+                    total_work += cost;
+                    plans.push(plan);
+                }
+                Some(Err(OverBudget)) | None => return None,
+            }
+            newer_index = Some(ordinal);
+        }
+        Some((plans, initial_versions, stats, total_work))
+    });
+
+    let mut all_plans = Vec::with_capacity(ordinals.len());
+    let mut all_stats = Statistics::default();
+    let mut total_work = 0_usize;
+    let mut initial_versions = None;
+    for res in results {
+        let (plans, init_v, seg_stats, seg_work) = res?;
+        total_work = total_work.checked_add(seg_work)?;
+        if total_work > work_left {
+            return None;
+        }
+        if initial_versions.is_none() {
+            initial_versions = init_v;
+        }
+        all_stats.full_records += seg_stats.full_records;
+        all_stats.steps += seg_stats.steps;
+        all_plans.extend(plans);
+    }
+    Some(Planned::Fits {
+        plans: all_plans,
+        initial_versions: initial_versions?,
+        stats: all_stats,
+        total_work,
+    })
+}
+
+fn plan_steps_serial<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
     let ParallelBindEnv {
         archive,
         active_count,
@@ -2205,81 +2530,93 @@ fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> P
     binder.header = header;
 
     let mut plans: Vec<ParallelStepPlan<'_>> = Vec::with_capacity(states.len());
-    let mut initial_versions: FastMap<i64, i64> = FastMap::default();
+    let mut initial_versions = cadmpeg_asm::history::SlotVersions::new(0);
     let mut newer_index: Option<usize> = None;
     let work_left = work.remaining();
     let mut total_work = 0_usize;
     let mut over_budget = false;
 
-    let walked = cadmpeg_asm::history::try_walk_entity_versions_hashed::<FastBuildHasher>(
+    let mut walker = cadmpeg_asm::history::EntityVersionWalker::<FastBuildHasher>::new(
         states,
         active_count,
         archived_ids,
-        |ordinal, versions| {
-            stats.full_records += versions.len();
-            // What the plans so far leave of the work.
-            let left = work_left - total_work;
-            let cost = if let Some(index) = newer_index {
-                let changed: Slots = states[index]
-                    .changes
-                    .iter()
-                    .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
-                    .filter(|slot| {
-                        match (
-                            binder.live_record_at(*slot),
-                            versions
-                                .get(slot)
-                                .and_then(|revision| archive.get(*revision)),
-                        ) {
-                            (Some(current), Some(next)) => !std::ptr::eq(current, next),
-                            (None, None) => false,
-                            _ => true,
-                        }
-                    })
-                    .collect();
-                stats.steps += 1;
-                let diff: Vec<(i64, Option<i64>)> = changed
-                    .iter()
-                    .map(|&slot| (slot, versions.get(&slot).copied()))
-                    .collect();
-                match binder.plan_incremental(ordinal, index, changed, versions, diff, left) {
-                    Some(Ok(plan)) => {
-                        let cost = plan.work_cost();
-                        plans.push(plan);
-                        Some(cost)
+    );
+    let mut broke = false;
+    while let Some(ordinal) = walker.next_step() {
+        let versions = walker.versions();
+        stats.full_records += versions.len();
+        // What the plans so far leave of the work.
+        let left = work_left - total_work;
+        let cost = if let Some(index) = newer_index {
+            let changed: Slots = states[index]
+                .changes
+                .iter()
+                .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
+                .filter(|slot| {
+                    match (
+                        binder.live_record_at(*slot),
+                        versions
+                            .get(*slot)
+                            .and_then(|revision| archive.get(revision)),
+                    ) {
+                        (Some(current), Some(next)) => !std::ptr::eq(current, next),
+                        (None, None) => false,
+                        _ => true,
                     }
-                    Some(Err(OverBudget)) => None,
-                    None => return ControlFlow::Break(()),
-                }
-            } else {
-                let Some(init_ids) = binder.intern_slots(versions.keys().copied()) else {
-                    return ControlFlow::Break(());
-                };
-                if binder.update_ids(&init_ids, versions).is_none() {
-                    return ControlFlow::Break(());
-                }
-                binder.rebuild_units();
-                let cost = work_units(binder.live.len());
-                (cost <= left).then(|| {
-                    initial_versions.clone_from(versions);
-                    plans.push(ParallelStepPlan::Initial {
-                        ordinal,
-                        records: binder.ordered_records(),
-                    });
-                    cost
                 })
-            };
-            match cost.filter(|&cost| cost <= left) {
-                Some(cost) => total_work += cost,
+                .collect();
+            stats.steps += 1;
+            let diff: Vec<(i64, Option<i64>)> = changed
+                .iter()
+                .map(|&slot| (slot, versions.get(slot)))
+                .collect();
+            match binder.plan_incremental_versions(ordinal, index, changed, versions, diff, left) {
+                Some(Ok(plan)) => {
+                    let cost = plan.work_cost();
+                    plans.push(plan);
+                    Some(cost)
+                }
+                Some(Err(OverBudget)) => None,
                 None => {
-                    over_budget = true;
-                    return ControlFlow::Break(());
+                    broke = true;
+                    break;
                 }
             }
-            newer_index = Some(ordinal);
-            ControlFlow::Continue(())
-        },
-    );
+        } else {
+            let Some(init_ids) = binder.intern_slots(versions.keys()) else {
+                broke = true;
+                break;
+            };
+            if binder.update_ids(&init_ids, versions).is_none() {
+                broke = true;
+                break;
+            }
+            binder.rebuild_units();
+            let cost = work_units(binder.live.len());
+            (cost <= left).then(|| {
+                initial_versions = versions.clone();
+                plans.push(ParallelStepPlan::Initial {
+                    ordinal,
+                    records: binder.ordered_records(),
+                });
+                cost
+            })
+        };
+        match cost.filter(|&cost| cost <= left) {
+            Some(cost) => total_work += cost,
+            None => {
+                over_budget = true;
+                broke = true;
+                break;
+            }
+        }
+        newer_index = Some(ordinal);
+    }
+    let walked = if broke {
+        ControlFlow::Break(())
+    } else {
+        ControlFlow::Continue(walker.complete())
+    };
     drop(binder);
 
     if over_budget {
@@ -2307,6 +2644,7 @@ struct Fold<'s> {
     /// Per slot, the revision each step gives it, by step.
     edits: FastMap<i64, Vec<(usize, Option<i64>)>>,
     jobs: Vec<TransitionJob>,
+    step_base: usize,
     transitions: Vec<(usize, AsmHistoricalTransition)>,
     last_ordinal: Option<usize>,
     stats: Statistics,
@@ -2314,11 +2652,15 @@ struct Fold<'s> {
 
 impl Fold<'_> {
     /// Folds the outputs of `steps`, the forks of `plans`, and queues the
-    /// transitions they make. Returns the forks, which hold the charges.
+    /// transitions they make. Flushes queued jobs on each full replacement to
+    /// bound live snapshot memory. Returns the forks, which hold the charges.
     fn steps(
         &mut self,
         plans: Vec<ParallelStepPlan<'_>>,
         mut steps: Vec<StepFork>,
+        workers: usize,
+        initial_versions: &cadmpeg_asm::history::SlotVersions,
+        archive: &HistoricalRecordArchive,
     ) -> Option<Vec<StepFork>> {
         let states = self.states;
         for (plan, step) in plans.into_iter().zip(&mut steps) {
@@ -2327,11 +2669,12 @@ impl Fold<'_> {
             if let ParallelStepPlan::ReplaceFull { diff, .. }
             | ParallelStepPlan::Incremental { diff, .. } = &plan
             {
-                let step = self.jobs.len();
+                let step = self.step_base + self.jobs.len();
                 for &(slot, revision) in diff {
                     self.edits.entry(slot).or_default().push((step, revision));
                 }
             }
+            let mut flush_now = false;
             match (plan, output) {
                 (ParallelStepPlan::Initial { ordinal, .. }, ParallelStepOutput::Full(topology)) => {
                     self.current = (*topology).into();
@@ -2360,6 +2703,7 @@ impl Fold<'_> {
                         changed,
                     });
                     self.last_ordinal = Some(ordinal);
+                    flush_now = true;
                 }
                 (
                     ParallelStepPlan::Incremental {
@@ -2419,19 +2763,26 @@ impl Fold<'_> {
                 }
                 _ => return None,
             }
+            if flush_now {
+                self.transitions(workers, initial_versions, archive)?;
+            }
         }
         Some(steps)
     }
 
-    /// Computes the queued transitions on up to `workers` threads.
+    /// Computes the queued transitions on up to `workers` threads and drops them.
     fn transitions(
         &mut self,
         workers: usize,
-        initial_versions: &FastMap<i64, i64>,
+        initial_versions: &cadmpeg_asm::history::SlotVersions,
         archive: &HistoricalRecordArchive,
     ) -> Option<()> {
+        if self.jobs.is_empty() {
+            return Some(());
+        }
         let jobs = &self.jobs;
         let edits = &self.edits;
+        let step_base = self.step_base;
         let compute = |index: usize| {
             let job: &TransitionJob = &jobs[index];
             let versions = |step| StepVersions {
@@ -2439,8 +2790,8 @@ impl Fold<'_> {
                 edits,
                 step,
             };
-            let older = versions(index + 1);
-            let newer = versions(index);
+            let older = versions(step_base + index + 1);
+            let newer = versions(step_base + index);
             let mut transition = transition_for_changes(
                 job.older_state_id,
                 &job.topology,
@@ -2462,6 +2813,8 @@ impl Fold<'_> {
         for item in computed.serial.into_iter().chain(computed.parallel) {
             self.transitions.push(item?);
         }
+        self.step_base += self.jobs.len();
+        self.jobs.clear();
         Some(())
     }
 }
@@ -2556,11 +2909,12 @@ fn try_bind_parallel(
         current: IndexedTopology::default(),
         edits: FastMap::default(),
         jobs: Vec::with_capacity(plans.len()),
+        step_base: 0,
         transitions: Vec::with_capacity(plans.len()),
         last_ordinal: None,
         stats,
     };
-    let traces = fold.steps(plans, steps)?;
+    let traces = fold.steps(plans, steps, workers, &initial_versions, archive)?;
     fold.transitions(workers, &initial_versions, archive)?;
     let Fold {
         current,
@@ -2578,13 +2932,13 @@ fn try_bind_parallel(
                 newer_versions.insert(slot, revision);
             }
             None => {
-                newer_versions.remove(&slot);
+                newer_versions.remove(slot);
             }
         }
     }
     if let Some(ordinal) = last_ordinal {
         let topology = current.materialize();
-        let final_versions: BTreeMap<i64, i64> = newer_versions.into_iter().collect();
+        let final_versions: BTreeMap<i64, i64> = newer_versions.iter().collect();
         let transition = AsmHistoricalTransition::between(
             None,
             crate::history_records::AsmStateSnapshot {
@@ -2814,13 +3168,19 @@ enum ContainerOutcome {
     Multi,
 }
 
+enum InertClass {
+    Inert,
+    NeedsSubtypeAdmission,
+    Read,
+}
+
 struct PreparedIncremental {
     reason: Option<&'static str>,
     container: ContainerOutcome,
     fast_containers: bool,
 }
 
-struct Binder<'a> {
+struct Binder<'a, 'w> {
     interner: SlotInterner,
     live: Live<'a>,
     archive: &'a HistoricalRecordArchive,
@@ -2845,7 +3205,7 @@ struct Binder<'a> {
     definitions_len: usize,
     def_starts: FastMap<i64, (usize, usize)>,
     def_starts_valid: bool,
-    work: &'a WorkBudget,
+    work: &'w WorkBudget,
     face_scratch: FaceUnitScratch,
     container_unit_scratch: MarkSet<SlotId>,
     container_pending_scratch: Vec<SlotId>,
@@ -2866,20 +3226,21 @@ struct Binder<'a> {
     seen_faces_scratch: MarkSet<SlotId>,
     affected_bodies_scratch: MarkSet<SlotId>,
     old_inert_scratch: MarkSet<SlotId>,
+    inert_subtype_admit_scratch: Vec<SlotId>,
     old_container_covered_scratch: MarkSet<SlotId>,
     container_keys_scratch: MarkSet<SlotId>,
     old_changed_edges_scratch: MarkSet<SlotId>,
     unit_transitions: UnitTransitions,
     post_dirty_pids: Vec<PartId>,
-    dirty_new_anchors: Vec<(SlotId, SlotId)>,
+    dirty_new_anchors: FastSet<(SlotId, SlotId)>,
     wires_pending: Vec<SlotId>,
 }
 
-impl<'a> Binder<'a> {
+impl<'a, 'w> Binder<'a, 'w> {
     fn new(
         archive: &'a HistoricalRecordArchive,
         saved_limit: Option<i64>,
-        work: &'a WorkBudget,
+        work: &'w WorkBudget,
     ) -> Self {
         let mut record_count = 0_usize;
         let mut max_slot = 0_usize;
@@ -2952,12 +3313,13 @@ impl<'a> Binder<'a> {
             seen_faces_scratch: MarkSet::with_capacity(cap),
             affected_bodies_scratch: MarkSet::with_capacity(cap),
             old_inert_scratch: MarkSet::with_capacity(cap),
+            inert_subtype_admit_scratch: Vec::new(),
             old_container_covered_scratch: MarkSet::with_capacity(cap),
             container_keys_scratch: MarkSet::with_capacity(cap),
             old_changed_edges_scratch: MarkSet::with_capacity(cap),
             unit_transitions: UnitTransitions::default(),
             post_dirty_pids: Vec::new(),
-            dirty_new_anchors: Vec::new(),
+            dirty_new_anchors: FastSet::default(),
             wires_pending: Vec::new(),
         }
     }
@@ -3118,23 +3480,23 @@ impl<'a> Binder<'a> {
         self.unit_transitions.clear();
     }
 
-    fn definitions_changed_ids(&self, changed: &[SlotId], versions: &FastMap<i64, i64>) -> bool {
+    fn definitions_changed_ids<V: SlotVersions>(&self, changed: &[SlotId], versions: &V) -> bool {
         changed.iter().any(|&id| {
             let slot = self.interner.slot(id);
             self.definitions.contains_key(&slot)
                 || versions
-                    .get(&slot)
-                    .and_then(|r| self.revision_subtypes.get(r))
+                    .revision_of(slot)
+                    .and_then(|r| self.revision_subtypes.get(&r))
                     .is_some_and(|s| !s.definitions.is_empty())
         })
     }
 
     // A byte-equivalent restamp only changes the revision. Its incoming
     // links, subtype positions and attribute ownership are unchanged.
-    fn restamp_ids(&mut self, restamped: &[SlotId], versions: &FastMap<i64, i64>) -> Option<()> {
+    fn restamp_ids<V: SlotVersions>(&mut self, restamped: &[SlotId], versions: &V) -> Option<()> {
         for &id in restamped {
             let slot = self.interner.slot(id);
-            let rev = *versions.get(&slot)?;
+            let rev = versions.revision_of(slot)?;
             let next = self.archive.get(rev)?;
             if i64::try_from(next.index).ok() != Some(slot) {
                 return None;
@@ -3150,18 +3512,18 @@ impl<'a> Binder<'a> {
         self.update_ids(&ids, versions).map(|_| ())
     }
 
-    fn update_ids(&mut self, changed: &[SlotId], versions: &FastMap<i64, i64>) -> Option<bool> {
+    fn update_ids<V: SlotVersions>(&mut self, changed: &[SlotId], versions: &V) -> Option<bool> {
         let defs_changed = self.definitions_changed_ids(changed, versions);
         if defs_changed {
             self.subtype_table = None;
             for &id in changed {
                 let slot = self.interner.slot(id);
                 let new_defs = versions
-                    .get(&slot)
+                    .revision_of(slot)
                     .and_then(|revision| {
                         Some((
-                            self.archive.get(*revision)?,
-                            self.revision_subtypes.get(revision)?,
+                            self.archive.get(revision)?,
+                            self.revision_subtypes.get(&revision)?,
                         ))
                     })
                     .filter(|(_, meta)| !meta.definitions.is_empty())
@@ -3199,7 +3561,7 @@ impl<'a> Binder<'a> {
             self.remove_free_saved_edge(id);
             self.live.remove(id, &self.interner);
             let slot = self.interner.slot(id);
-            if let Some(&revision) = versions.get(&slot) {
+            if let Some(revision) = versions.revision_of(slot) {
                 let record = self.archive.get(revision)?;
                 if i64::try_from(record.index).ok() != Some(slot) {
                     return None;
@@ -3266,9 +3628,13 @@ impl<'a> Binder<'a> {
         self.def_starts_valid = true;
     }
 
-    fn resolution_changes_into(&mut self, changed: &[SlotId], versions: &FastMap<i64, i64>) {
+    /// Expands `changed` with every unchanged record whose subtype references
+    /// resolve differently after the change. When decoding against the fixed
+    /// archive-wide `source_subtypes` table, a definition edit or insertion
+    /// moves no other record's resolution, so changes stay local.
+    fn resolution_changes_into<V: SlotVersions>(&mut self, changed: &[SlotId], versions: &V) {
         self.expanded_scratch.clear();
-        if !self.definitions_changed_ids(changed, versions) {
+        if self.source_subtypes.is_some() || !self.definitions_changed_ids(changed, versions) {
             self.expanded_scratch.extend(changed.iter().copied());
             return;
         }
@@ -3276,8 +3642,8 @@ impl<'a> Binder<'a> {
             let slot = self.interner.slot(id);
             let old_count = self.definitions.get(&slot).map_or(0, Vec::len);
             let new_count = versions
-                .get(&slot)
-                .and_then(|r| self.revision_subtypes.get(r))
+                .revision_of(slot)
+                .and_then(|r| self.revision_subtypes.get(&r))
                 .map_or(0, |m| m.definitions.len());
             old_count == new_count
         });
@@ -3333,10 +3699,10 @@ impl<'a> Binder<'a> {
         self.ensure_slot_cap();
     }
 
-    fn resolution_changes_full_set(
+    fn resolution_changes_full_set<V: SlotVersions>(
         &self,
         changed: &[SlotId],
-        versions: &FastMap<i64, i64>,
+        versions: &V,
     ) -> Slots {
         let mut next: BTreeMap<i64, &[Option<usize>]> = self
             .live
@@ -3348,8 +3714,8 @@ impl<'a> Binder<'a> {
             let slot = self.interner.slot(id);
             next.remove(&slot);
             if let Some(meta) = versions
-                .get(&slot)
-                .and_then(|r| self.revision_subtypes.get(r))
+                .revision_of(slot)
+                .and_then(|r| self.revision_subtypes.get(&r))
             {
                 if !meta.references.is_empty() {
                     next.insert(slot, &*meta.references);
@@ -3367,8 +3733,8 @@ impl<'a> Binder<'a> {
             .map(|&id| {
                 let slot = self.interner.slot(id);
                 let count = versions
-                    .get(&slot)
-                    .and_then(|revision| self.revision_subtypes.get(revision))
+                    .revision_of(slot)
+                    .and_then(|revision| self.revision_subtypes.get(&revision))
                     .map_or(0, |meta| meta.definitions.len());
                 (slot, count)
             })
@@ -3471,8 +3837,15 @@ impl<'a> Binder<'a> {
             self.orphan_containers.insert(id);
         }
         let bodies = self.live.kind("body").to_vec();
-        for body in bodies {
-            let unit = self.build_container_unit(body);
+        let built = build_container_units(
+            &self.live,
+            &self.interner,
+            &bodies,
+            self.saved_limit,
+            &mut self.container_unit_scratch,
+            &mut self.container_pending_scratch,
+        );
+        for (body, unit) in bodies.into_iter().zip(built) {
             self.replace_container_diff(body, unit);
         }
         self.free_edges.clear();
@@ -3623,8 +3996,10 @@ impl<'a> Binder<'a> {
             .filter_map(|&s| self.interner.get(s))
             .collect();
         if ids.len() != revisions.len() {
-            return revisions.iter().all(|slot| {
-                let next = versions.get(slot).and_then(|id| self.archive.get(*id));
+            return revisions.iter().all(|&slot| {
+                let next = versions
+                    .revision_of(slot)
+                    .and_then(|id| self.archive.get(id));
                 next.is_none_or(|record| {
                     !matches!(
                         record.head(),
@@ -3636,14 +4011,16 @@ impl<'a> Binder<'a> {
         self.keeps_container_links_ids(&ids, versions)
     }
 
-    fn keeps_container_links_ids(
+    fn keeps_container_links_ids<V: SlotVersions>(
         &self,
         revisions: &[SlotId],
-        versions: &FastMap<i64, i64>,
+        versions: &V,
     ) -> bool {
         revisions.iter().all(|&id| {
             let slot = self.interner.slot(id);
-            let next = versions.get(&slot).and_then(|rev| self.archive.get(*rev));
+            let next = versions
+                .revision_of(slot)
+                .and_then(|rev| self.archive.get(rev));
             if self
                 .container_reverse
                 .get(id.idx())
@@ -3703,6 +4080,7 @@ impl<'a> Binder<'a> {
             return ContainerOutcome::Multi;
         }
         self.container_keys_scratch.clear();
+        let mut to_build = Vec::new();
         for i in 0..count {
             let body = self.affected_bodies_scratch.items()[i];
             if let Some(old) = self.containers.get(&body) {
@@ -3712,7 +4090,17 @@ impl<'a> Binder<'a> {
                     continue;
                 }
             }
-            let new_unit = self.build_container_unit(body);
+            to_build.push(body);
+        }
+        let built = build_container_units(
+            &self.live,
+            &self.interner,
+            &to_build,
+            self.saved_limit,
+            &mut self.container_unit_scratch,
+            &mut self.container_pending_scratch,
+        );
+        for (body, new_unit) in to_build.into_iter().zip(built) {
             if let Some(ref unit) = new_unit {
                 self.container_keys_scratch
                     .extend(unit.slots.iter().copied());
@@ -3803,10 +4191,10 @@ impl<'a> Binder<'a> {
     /// and wire (6) links alone. A subshell resolves its ancestor shell
     /// through owner chains, so while any subshell is live, every shell or
     /// subshell change counts.
-    fn wire_roots_changed_mark(
+    fn wire_roots_changed_mark<V: SlotVersions>(
         &self,
         changed: &MarkSet<SlotId>,
-        versions: &FastMap<i64, i64>,
+        versions: &V,
     ) -> bool {
         if self.wires.is_empty() {
             return false;
@@ -3820,8 +4208,8 @@ impl<'a> Binder<'a> {
             let slot = self.interner.slot(id);
             let old = self.live.table_get(id);
             let new = versions
-                .get(&slot)
-                .and_then(|revision| self.archive.get(*revision));
+                .revision_of(slot)
+                .and_then(|revision| self.archive.get(revision));
             let walks = |record: Option<&Record>| {
                 record.is_some_and(|record| {
                     record.head() == "subshell" || (subshells && record.head() == "shell")
@@ -3833,12 +4221,12 @@ impl<'a> Binder<'a> {
 
     /// Rows depend on record content, so a revision with identical content
     /// changes only the slot's version.
-    fn same_content_id(&self, id: SlotId, slot: i64, versions: &FastMap<i64, i64>) -> bool {
+    fn same_content_id<V: SlotVersions>(&self, id: SlotId, slot: i64, versions: &V) -> bool {
         match (
             self.live.table_get(id),
             versions
-                .get(&slot)
-                .and_then(|revision| self.archive.get(*revision)),
+                .revision_of(slot)
+                .and_then(|revision| self.archive.get(revision)),
         ) {
             (Some(current), Some(next)) => {
                 current.name == next.name && same_tokens(&current.tokens, &next.tokens)
@@ -3947,34 +4335,47 @@ impl<'a> Binder<'a> {
         }
     }
 
-    /// Whether no walk reads the record of `slot` after the change. Every
-    /// record's subtype references are admitted, so a record with one is
-    /// read.
-    fn new_inert_id(
+    /// How the decode treats an uncovered slot after the change.
+    fn new_inert_class<V: SlotVersions>(
         &self,
         id: SlotId,
-        versions: &FastMap<i64, i64>,
+        versions: &V,
         free_edges: &MarkSet<SlotId>,
         covered: impl Fn(SlotId) -> bool,
-    ) -> bool {
+    ) -> InertClass {
         let Some(record) = self.live.table_get(id) else {
-            return true;
+            return InertClass::Inert;
         };
         let covered =
             |id: SlotId| covered(id) || self.wires.contains(id) || free_edges.contains(id);
+        if covered(id) || !self.inert_id(record, covered) {
+            return InertClass::Read;
+        }
         let slot = self.interner.slot(id);
-        versions
-            .get(&slot)
-            .and_then(|revision| self.revision_subtypes.get(revision))
-            .is_none_or(|meta| meta.references.is_empty())
-            && !covered(id)
-            && self.inert_id(record, covered)
+        if versions
+            .revision_of(slot)
+            .and_then(|revision| self.revision_subtypes.get(&revision))
+            .is_some_and(|meta| !meta.references.is_empty())
+        {
+            InertClass::NeedsSubtypeAdmission
+        } else {
+            InertClass::Inert
+        }
     }
 
+    #[cfg(test)]
     fn prepare_incremental(
         &mut self,
         all: &Slots,
         versions: &FastMap<i64, i64>,
+    ) -> Option<PreparedIncremental> {
+        self.prepare_incremental_versions(all, versions)
+    }
+
+    fn prepare_incremental_versions<V: SlotVersions>(
+        &mut self,
+        all: &Slots,
+        versions: &V,
     ) -> Option<PreparedIncremental> {
         self.revisions_scratch.clear();
         self.restamped_scratch.clear();
@@ -4082,18 +4483,20 @@ impl<'a> Binder<'a> {
                 }
             }
             if let Some(new_unit) = new {
+                let mut by_anchor = FastMap::default();
+                if let Some(old_unit) = old {
+                    for &pid in &old_unit.parts {
+                        if let Some(part) = self.units.part(pid) {
+                            by_anchor.entry(part.anchor).or_insert(pid);
+                        }
+                    }
+                }
                 for built_part in &new_unit.parts {
                     if whole || sorted_meets_mark(&built_part.slots, &self.all_targets_scratch) {
-                        if let Some(old_pid) = old.and_then(|old_unit| {
-                            old_unit.parts.iter().copied().find(|&pid| {
-                                self.units
-                                    .part(pid)
-                                    .is_some_and(|p| p.anchor == built_part.anchor)
-                            })
-                        }) {
+                        if let Some(&old_pid) = by_anchor.get(&built_part.anchor) {
                             self.dirty_scratch.insert(old_pid);
                         } else {
-                            self.dirty_new_anchors.push((face, built_part.anchor));
+                            self.dirty_new_anchors.insert((face, built_part.anchor));
                         }
                     }
                 }
@@ -4129,16 +4532,32 @@ impl<'a> Binder<'a> {
                     .contains(id)
         };
         let free_edges = std::cell::OnceCell::new();
-        let old_covered = self.expanded_scratch.items().iter().all(|&id| {
-            covered(id)
-                || (self.old_inert_scratch.contains(id)
-                    && self.new_inert_id(
-                        id,
-                        versions,
-                        free_edges.get_or_init(|| self.free_edge_slots()),
-                        covered,
-                    ))
-        });
+        self.inert_subtype_admit_scratch.clear();
+        let mut old_covered = true;
+        for &id in self.expanded_scratch.items() {
+            if covered(id) {
+                continue;
+            }
+            if !self.old_inert_scratch.contains(id) {
+                old_covered = false;
+                break;
+            }
+            match self.new_inert_class(
+                id,
+                versions,
+                free_edges.get_or_init(|| self.free_edge_slots()),
+                covered,
+            ) {
+                InertClass::Inert => {}
+                InertClass::NeedsSubtypeAdmission => {
+                    self.inert_subtype_admit_scratch.push(id);
+                }
+                InertClass::Read => {
+                    old_covered = false;
+                    break;
+                }
+            }
+        }
         let mut old_edge_ownership: FastMap<SlotId, bool> = FastMap::default();
         if let Some(limit) = self.saved_limit {
             self.seen_faces_scratch.clear();
@@ -4442,6 +4861,7 @@ impl<'a> Binder<'a> {
 
     /// Compute the B-rep decode plan for one incremental step, updating all
     /// live/unit/container indices without reading `previous`.
+    #[cfg(test)]
     fn plan_incremental(
         &mut self,
         ordinal: usize,
@@ -4451,7 +4871,19 @@ impl<'a> Binder<'a> {
         diff: Vec<(i64, Option<i64>)>,
         left: usize,
     ) -> Option<PlanStep<'a>> {
-        let prepared = self.prepare_incremental(&all, versions)?;
+        self.plan_incremental_versions(ordinal, newer_ordinal, all, versions, diff, left)
+    }
+
+    fn plan_incremental_versions<V: SlotVersions>(
+        &mut self,
+        ordinal: usize,
+        newer_ordinal: usize,
+        all: Slots,
+        versions: &V,
+        diff: Vec<(i64, Option<i64>)>,
+        left: usize,
+    ) -> Option<PlanStep<'a>> {
+        let prepared = self.prepare_incremental_versions(&all, versions)?;
         if let Some(reason) = prepared.reason {
             return Some(self.replace_full_plan(ordinal, newer_ordinal, all, reason, diff, left));
         }
@@ -4460,7 +4892,12 @@ impl<'a> Binder<'a> {
             .items()
             .iter()
             .filter(|&&id| self.live.contains(id))
-            .count();
+            .count()
+            + self
+                .inert_subtype_admit_scratch
+                .iter()
+                .filter(|&&id| !self.input_scratch.contains(id) && self.live.contains(id))
+                .count();
         let container_cost = if prepared.fast_containers {
             0
         } else {
@@ -4485,7 +4922,7 @@ impl<'a> Binder<'a> {
         {
             return Some(Err(OverBudget));
         }
-        let input_records = sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        let input_records = self.input_and_admit_records();
         let container = match prepared.container {
             ContainerOutcome::None => ParallelContainerPlan::None,
             ContainerOutcome::Borrowed(body) => {
@@ -4598,6 +5035,31 @@ impl<'a> Binder<'a> {
         })
     }
 
+    /// Input records for an incremental decode, including uncovered inert
+    /// records whose subtype references must still be admitted.
+    fn input_and_admit_records(&self) -> Vec<&'a Record> {
+        if self.inert_subtype_admit_scratch.is_empty() {
+            return sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        }
+        let mut records: Vec<(i64, &'a Record)> = self
+            .input_scratch
+            .items()
+            .iter()
+            .chain(
+                self.inert_subtype_admit_scratch
+                    .iter()
+                    .filter(|&&id| !self.input_scratch.contains(id)),
+            )
+            .filter_map(|&id| {
+                self.live
+                    .table_get(id)
+                    .map(|record| (self.interner.slot(id), record))
+            })
+            .collect();
+        records.sort_unstable_by_key(|&(slot, _)| slot);
+        records.into_iter().map(|(_, record)| record).collect()
+    }
+
     /// Every live record, in slot order.
     fn ordered_records(&self) -> Vec<&'a Record> {
         if self.interner.has_overflow() {
@@ -4618,17 +5080,17 @@ impl<'a> Binder<'a> {
     }
 
     /// Replace keyed rows and return the two sides of this transition.
-    fn incremental(
+    fn incremental<V: SlotVersions>(
         &mut self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         previous: &mut IndexedTopology,
         changed: &Slots,
-        versions: &FastMap<i64, i64>,
+        versions: &V,
         bytes: &[u8],
         stats: &mut Statistics,
     ) -> Result<Option<(AsmHistoricalTopology, AsmHistoricalTopology)>, cadmpeg_core::CodecError>
     {
-        let Some(prepared) = self.prepare_incremental(changed, versions) else {
+        let Some(prepared) = self.prepare_incremental_versions(changed, versions) else {
             return Ok(None);
         };
         if let Some(reason) = prepared.reason {
@@ -4650,7 +5112,7 @@ impl<'a> Binder<'a> {
                     .with_save_format_version(version),
             );
         }
-        let input_records = sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        let input_records = self.input_and_admit_records();
         let Some(part) = decode_record_list(
             ctx,
             &input_records,

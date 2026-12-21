@@ -45,6 +45,30 @@ pub(crate) fn derived_base_snapshots(
 
     let work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
     let mut kinds = Vec::new();
+    if !scopes
+        .iter()
+        .any(|scope| scope.derived_base_source.is_some())
+    {
+        return Ok(());
+    }
+    let mut by_suffix = std::collections::HashMap::new();
+    for binding in bindings {
+        if let Some(stream) = crate::ids::native_stream(binding.id()) {
+            by_suffix
+                .entry((stream, binding.entity_suffix))
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(binding));
+        }
+    }
+    let mut by_blob = std::collections::HashMap::new();
+    for history in histories {
+        if let Some(blob) = super::face_resolution::historical_brep_source(&history.id) {
+            by_blob
+                .entry(blob)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(history));
+        }
+    }
     for scope in scopes {
         let Some(source) = scope.derived_base_source.as_ref() else {
             continue;
@@ -52,14 +76,7 @@ pub(crate) fn derived_base_snapshots(
         let Some(stream) = crate::ids::native_stream(&scope.id) else {
             continue;
         };
-        let unique_binding = |suffix| {
-            let mut matches = bindings.iter().filter(|binding| {
-                crate::ids::native_stream(binding.id()) == Some(stream)
-                    && binding.entity_suffix == suffix
-            });
-            let first = matches.next()?;
-            matches.next().is_none().then_some(first)
-        };
+        let unique_binding = |suffix| by_suffix.get(&(stream, suffix)).copied().flatten();
         let (Some(_), Some(result)) = (
             unique_binding(source.source_body.value),
             unique_binding(source.result_body.value),
@@ -72,15 +89,9 @@ pub(crate) fn derived_base_snapshots(
         let Some(blob) = result.blob_name().strip_prefix("BREP.") else {
             continue;
         };
-        let mut matching = histories.iter().filter(|history| {
-            super::face_resolution::historical_brep_source(&history.id) == Some(blob)
-        });
-        let Some(history) = matching.next() else {
+        let Some(&Some(history)) = by_blob.get(blob) else {
             continue;
         };
-        if matching.next().is_some() {
-            continue;
-        }
         let (Some(current), Some(previous)) =
             (scope.history_state_id(), scope.previous_history_state_id())
         else {
@@ -109,22 +120,23 @@ pub(crate) fn derived_base_snapshots(
         }) else {
             continue;
         };
-        let bytes = scan.entry_bytes(&facts.name)?;
         let feature = crate::record_ids::neutral_feature_id(scope);
         let read = kinds.len();
-        read_kinds(
-            ctx,
-            bytes,
-            history,
-            &[Want {
-                feature: &feature,
-                state: current,
-                slot,
-            }],
-            &mut kinds,
-            &work,
-            losses,
-        )?;
+        scan.with_entry_bytes(&facts.name, |bytes| {
+            read_kinds(
+                ctx,
+                bytes,
+                history,
+                &[Want {
+                    feature: &feature,
+                    state: current,
+                    slot,
+                }],
+                &mut kinds,
+                &work,
+                losses,
+            )
+        })?;
         if kinds.len() > read {
             if let Some(source) = &mut scope.derived_base_source {
                 source.snapshot = Some(DesignDerivedBaseSnapshot { body_slot: slot });

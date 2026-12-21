@@ -818,7 +818,7 @@ fn typed_component_paths_require_the_element_role_and_complete_tail() {
                         target, link_name, ..
                     } = reference
                     else {
-                        unreachable!()
+                        panic!("unexpected branch")
                     };
                     elements.extend(crate::test_support::typed_cross_document_reference(
                         target,

@@ -66,10 +66,14 @@ pub(crate) enum QueryView {
     /// Records of one arena, by id or by field value.
     ///
     /// Arena names are the dotted keys from `query counts --json`
-    /// (`<home>.<arena>` or `native.<codec>.<arena>`; a bare name means
-    /// the arena in its home). IDs match exactly, or as a unique suffix of the
-    /// JSON-string `id` field. With no IDs, prints the first record, or every
-    /// record that matches `--where`; `--head N` prints the first N.
+    /// (`<home>.<arena>` or `native.<codec>.<arena>`; a unique bare `<arena>`
+    /// resolves to its home, including `names` for `design.names`; ambiguous
+    /// bare names `features`, `parameters`, and `programs` require
+    /// `design.<name>` or `process.<name>`). IDs match exactly, or as a unique
+    /// suffix of the JSON-string `id` field. With no IDs, prints the first
+    /// record (with a stderr note when more exist), or every record that
+    /// matches `--where`; `--head N` prints the first N and `--all` prints every
+    /// record.
     /// `--where PATH=VALUE` keeps records whose field equals VALUE and applies
     /// before that limit. Repeat `--where` to require every predicate. `null`,
     /// `true`, `false`, and a finite JSON number are typed (`1` matches
@@ -87,12 +91,22 @@ pub(crate) enum QueryView {
     /// newline, and carriage return → `\\`, `\t`, `\n`, `\r`). No match
     /// prints the header and `(no matching records)` on standard error.
     /// Alias: `record` (also `get`).
-    #[command(visible_alias = "record", alias = "get")]
+    #[command(
+        visible_alias = "record",
+        alias = "get",
+        after_help = "Examples:\n  \
+          cadmpeg query item doc.json geometry.faces FACE_ID\n  \
+          cadmpeg query item doc.json --arena faces FACE_ID\n  \
+          cadmpeg query item doc.json --arena coedges --all\n  \
+          cadmpeg query item doc.json --arena design.features --where suppressed=true\n  \
+          cadmpeg query item --arena faces doc.json --head 5"
+    )]
     Item(ItemArgs),
     /// Count records in one arena by the value at `--by PATH`.
     ///
     /// Accepts a CADIR document, a native CAD file, or `-` for a JSON document
-    /// on standard input. A string, number, boolean, and JSON null are
+    /// on standard input. Arena names match `query item` (positional ARENA or
+    /// `--arena ARENA`). A string, number, boolean, and JSON null are
     /// separate groups. `1` and `1.0` share a number group. The string `"1"`
     /// does not. A missing field is `<missing>` (kind `missing`). An array is
     /// `<array>`. An object is `<object>`. A path step through an array reads
@@ -106,6 +120,10 @@ pub(crate) enum QueryView {
     /// `(no matching records)` on standard error. `--json` adds
     /// `total_records`, `matched_records`, and one `groups` entry per value
     /// with `value`, `kind`, and `count`.
+    #[command(after_help = "Examples:\n  \
+          cadmpeg query group doc.json geometry.coedges --by sense\n  \
+          cadmpeg query group doc.json --arena coedges --by sense\n  \
+          cadmpeg query group --arena design.features doc.json --by definition.operation.kind")]
     Group(GroupArgs),
     /// Fields of an entity type.
     ///
@@ -120,18 +138,20 @@ pub(crate) enum QueryView {
     /// decode sidecar, with no report envelope. It conflicts with `--json`.
     /// An arena filter and `schema file` refuse it.
     ///
-    /// Native arena records are per-document. `query schema file FILE ARENA`
-    /// infers each dotted path's presence, JSON type, an example, and a
-    /// `relation` column (`id` / `ref` / `refs`) from the records
-    /// (`name  3/4  string`). Unknown arena names
-    /// list every addressable arena and its entry count. Which arenas a
-    /// given document actually has also comes from `query counts FILE`.
+    /// Native arena records are per-document. `query schema file FILE [ARENA]`
+    /// (or `--arena ARENA`) infers each dotted path's presence, JSON type, an
+    /// example, and a `relation` column (`id` / `ref` / `refs`) from the
+    /// records (`name  3/4  string`). Unknown arena names list every
+    /// addressable arena and its entry count. Which arenas a given document
+    /// actually has also comes from `query counts FILE`.
     Schema(SchemaArgs),
     /// Walk identity references from start records.
     ///
     /// Accepts a CADIR document or a native CAD file. Arena names and ID selection match
-    /// `query item` (`<home>.<arena>` or `native.<codec>.<arena>`; suffix
-    /// IDs; `--head` when IDs are omitted). `--hops N` (default 1) is the
+    /// `query item` (positional ARENA or `--arena ARENA`; `<home>.<arena>`,
+    /// `native.<codec>.<arena>`, or a unique bare `<arena>`; suffix IDs;
+    /// `--head` when IDs are omitted; omitting IDs and `--head` starts from the
+    /// first record with a stderr note when more exist). `--hops N` (default 1) is the
     /// maximum edge length from a start; `0` emits only the starts.
     /// Default walk follows every string that equals another record's `id`
     /// in this document. The record's own `id` is not an outgoing edge.
@@ -146,6 +166,10 @@ pub(crate) enum QueryView {
     /// uses `ARENA#<index>` as its locator and cannot be selected by id.
     ///
     /// `--fields start,path,record.id` projects paths relative to each walk result.
+    #[command(after_help = "Examples:\n  \
+          cadmpeg query graph doc.json design.features ID --hops 1\n  \
+          cadmpeg query graph doc.json --arena faces ID --hops 2\n  \
+          cadmpeg query graph doc.json --arena geometry.bodies --head 5 --reverse")]
     Graph(GraphArgs),
     /// Join two arenas on named key paths.
     ///
@@ -159,6 +183,10 @@ pub(crate) enum QueryView {
     /// no WHERE, no three-way join.
     ///
     /// `--fields left.id,right.links` projects paths relative to each joined row.
+    #[command(after_help = "Examples:\n  \
+          cadmpeg query join doc.json model.occurrences model.product_definitions --left-key prototype --right-key id\n  \
+          cadmpeg query join doc.json occurrences product_definitions --left-key prototype --right-key id\n  \
+          cadmpeg query join left.json design.features native.rhino.unknowns --left-key native_ref --right-key name --right-file right.json")]
     Join(JoinArgs),
     /// One row per parameter.
     ///
@@ -353,29 +381,9 @@ struct ReportProbe {
     #[serde(default)]
     edit: Option<BTreeMap<String, SectionShape>>,
     /// Top-level sections this probe does not read, one shape per key.
-    #[serde(skip)]
+    #[serde(flatten)]
     other_sections: BTreeMap<String, SectionShape>,
 }
-
-/// Top-level report keys that [`ReportProbe`] reads, and the envelope keys.
-const READ_REPORT_KEYS: &[&str] = &[
-    "ir_version",
-    "command",
-    "generator",
-    "status",
-    "refusal",
-    "summary",
-    "decode_report",
-    "read_report",
-    "sidecar_stale",
-    "inputs",
-    "check_report",
-    "export",
-    "measure",
-    "dry_run",
-    "planned_outputs",
-    "edit",
-];
 
 /// The shape of one JSON value, read without materializing it.
 enum SectionShape {
@@ -1145,7 +1153,7 @@ fn classify_kind(sniff: &KindProbe, path: &Path) -> Result<ArtifactKind> {
         bail!(
             "{} is JSON but not a recognized artifact; query reads a command report \
              (top-level `command` and `status`), a decoded CADIR document \
-             (`ir_version` and `model`), or a .fidelity.json decode sidecar (`ir_sha256`)",
+             (`ir_version`), or a .fidelity.json decode sidecar (`ir_sha256`)",
             path.display()
         )
     };
@@ -1171,10 +1179,7 @@ fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
         ArtifactKind::Report => {
             let mut report: ReportProbe = json::from_slice(bytes)
                 .with_context(|| format!("parsing the command report {}", path.display()))?;
-            let mut sections: BTreeMap<String, SectionShape> = json::from_slice(bytes)
-                .with_context(|| format!("parsing the command report {}", path.display()))?;
-            sections.retain(|key, _| !READ_REPORT_KEYS.contains(&key.as_str()));
-            report.other_sections = sections;
+            report.other_sections.remove("ir_version");
             Ok(Artifact::Report(Box::new(report)))
         }
         ArtifactKind::Cadir => {

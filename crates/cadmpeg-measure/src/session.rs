@@ -330,8 +330,7 @@ impl<'ir> Measurer<'ir> {
         if sampled.is_empty() {
             return self.measure_rows(ctx, selection, rows, reads);
         }
-        let mut owners = Owners::new(self.input.ir);
-        owners.sampled = Some(&sampled);
+        let owners = self.owners.with_samples(&sampled);
         let prepared = Measurer {
             input: self.input,
             options: self.options.clone(),
@@ -470,8 +469,9 @@ impl<'ir> Measurer<'ir> {
         let mut face_rows: BTreeSet<&'ir str> = BTreeSet::new();
         if face_level {
             let all = selection.all_faces || selection.faces.is_empty();
+            let selected_ids: BTreeSet<_> = selection.faces.iter().collect();
             for face in &geometry.faces {
-                let selected = all || selection.faces.contains(&face.id);
+                let selected = all || selected_ids.contains(&face.id);
                 if selected && in_scope(self.owners.face_body(face)) {
                     face_rows.insert(face.id.as_str());
                 }
@@ -480,8 +480,9 @@ impl<'ir> Measurer<'ir> {
         let mut edge_rows: BTreeSet<&'ir str> = BTreeSet::new();
         if edge_level {
             let all = selection.all_edges || selection.edges.is_empty();
+            let selected_ids: BTreeSet<_> = selection.edges.iter().collect();
             for edge in &geometry.edges {
-                let selected = all || selection.edges.contains(&edge.id);
+                let selected = all || selected_ids.contains(&edge.id);
                 if selected && in_scope(self.owners.edge_body(edge.id.as_str())) {
                     edge_rows.insert(edge.id.as_str());
                 }
@@ -738,6 +739,11 @@ impl<'ir> Measurer<'ir> {
         };
 
         let all_edges = selection.all_edges || selection.edges.is_empty();
+        let selected_edges: BTreeSet<_> = selection
+            .edges
+            .iter()
+            .map(cadmpeg_ir::ids::EdgeId::as_str)
+            .collect();
         let selected_surfaces: BTreeSet<&str> = selection
             .surfaces
             .iter()
@@ -779,12 +785,7 @@ impl<'ir> Measurer<'ir> {
                         self.owners
                             .body_edges(body_id)
                             .filter(|id| {
-                                edge_rows.contains(id)
-                                    || (all_edges
-                                        || selection
-                                            .edges
-                                            .iter()
-                                            .any(|selected| selected.as_str() == *id))
+                                edge_rows.contains(id) || all_edges || selected_edges.contains(id)
                             })
                             .collect()
                     } else {
@@ -928,7 +929,7 @@ impl<'ir> Measurer<'ir> {
             let unused = SurfaceInput {
                 owners: &self.owners,
                 fidelity: self.input.fidelity,
-                faces: &self.input.ir.geometry.faces,
+
                 scope: Some(&empty_scope),
                 transform: &|body: &str| empty_composed.get(body).copied().flatten(),
                 placement: &|body: Option<&str>| {
@@ -987,7 +988,6 @@ impl<'ir> Measurer<'ir> {
             edge_body_override,
             reads,
         } = input;
-        let geometry = &self.input.ir.geometry;
         let placement_of = |body: Option<&str>| -> Outcome<Placement> {
             body.and_then(|body| placements.get(body))
                 .cloned()
@@ -997,7 +997,7 @@ impl<'ir> Measurer<'ir> {
         let surfaces = SurfaceInput {
             owners: &self.owners,
             fidelity: self.input.fidelity,
-            faces: &geometry.faces,
+
             scope: surface_scope,
             transform: &|body: &str| composed.get(body).copied().flatten(),
             placement: &placement_of,
@@ -1454,13 +1454,17 @@ impl<'ir> Measurer<'ir> {
                 });
             }
             if let Some(scope) = &scope {
-                let used = self.input.ir.geometry.faces.iter().any(|face| {
-                    face.surface == *surface
-                        && self
-                            .owners
+                let used = self
+                    .owners
+                    .surface_faces
+                    .get(surface.as_str())
+                    .into_iter()
+                    .flatten()
+                    .any(|face| {
+                        self.owners
                             .face_body(face)
                             .is_some_and(|body| scope.contains(body))
-                });
+                    });
                 if !used {
                     return Err(outside(surface.as_str()));
                 }
@@ -1827,15 +1831,25 @@ pub(super) fn face_weight(owners: &Owners<'_>, face: &Face) -> u64 {
 }
 
 fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
+    use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     let mut loop_coedge_count = 0_u64;
+    let mut inverted_coedge_count = 0_u64;
     for id in face.loops.stated() {
         if let Some(face_loop) = owners.loop_(id.as_str()) {
-            let count = u64::try_from(face_loop.coedges().len()).ok()?;
-            loop_coedge_count = loop_coedge_count.checked_add(count)?;
+            for coedge_id in face_loop.coedges() {
+                loop_coedge_count = loop_coedge_count.checked_add(1)?;
+                if owners
+                    .coedge(coedge_id.as_str())
+                    .is_some_and(|coedge| coedge.pcurves.is_empty())
+                {
+                    inverted_coedge_count = inverted_coedge_count.checked_add(1)?;
+                }
+            }
         }
     }
+    let inv_factor = 1_u64.checked_add(inverted_coedge_count.checked_mul(4)?)?;
     let Some(surface) = owners.surface(face.surface.as_str()) else {
         return Some(1);
     };
@@ -1850,7 +1864,7 @@ fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
                     )
                 });
             let base = if is_canal { 1_000_000_u64 } else { 500_000_u64 };
-            base.checked_add(loop_coedge_count)
+            base.checked_add(loop_coedge_count)?.checked_mul(inv_factor)
         }
         SurfaceGeometry::Solved(solved) => {
             let mut solved: &SolvedSurfaceGeometry = solved;
@@ -1867,9 +1881,15 @@ fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
                     let poles = u64::try_from(nurbs.u_count())
                         .ok()?
                         .checked_mul(u64::try_from(nurbs.v_count()).ok()?)?;
-                    10_000_u64
+                    let base = 10_000_u64
                         .checked_add(poles)?
-                        .checked_add(loop_coedge_count)
+                        .checked_add(loop_coedge_count)?;
+                    let carrier = if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
+                        base.checked_mul(8)?
+                    } else {
+                        base
+                    };
+                    carrier.checked_mul(inv_factor)
                 }
                 _ => Some(1),
             }
@@ -2055,5 +2075,37 @@ mod tests {
             let face = owners.face(id.as_str()).unwrap();
             assert_eq!(super::inverted_boundary_poles(&owners, face), 0);
         }
+    }
+
+    #[test]
+    fn face_weight_prioritizes_rational_and_inverted_nurbs_faces() {
+        let mut builder = Builder::new();
+        let poly_surf = builder.nurbs(
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            &[
+                vec![([0.0, 0.0, 0.0], 1.0), ([0.0, 2.0, 0.0], 1.0)],
+                vec![([2.0, 0.0, 0.0], 1.0), ([2.0, 2.0, 0.0], 1.0)],
+            ],
+        );
+        let rat_surf = builder.nurbs(
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            &[
+                vec![([0.0, 0.0, 0.0], 1.0), ([0.0, 2.0, 0.0], 2.0)],
+                vec![([2.0, 0.0, 0.0], 1.0), ([2.0, 2.0, 0.0], 1.0)],
+            ],
+        );
+        let inv_ring = ring(&mut builder, 0.0);
+        let poly_whole = builder.face(&poly_surf, Sense::Forward, &[], false);
+        let rat_whole = builder.face(&rat_surf, Sense::Forward, &[], false);
+        let rat_inv = builder.face(&rat_surf, Sense::Forward, &[inv_ring], false);
+        let ir = builder.finish(BodyKind::Sheet);
+        let owners = Owners::new(&ir);
+        let w_poly = super::face_weight(&owners, owners.face(poly_whole.as_str()).unwrap());
+        let w_rat = super::face_weight(&owners, owners.face(rat_whole.as_str()).unwrap());
+        let w_inv = super::face_weight(&owners, owners.face(rat_inv.as_str()).unwrap());
+        assert_eq!(w_rat, w_poly * 8);
+        assert!(w_inv > w_rat);
     }
 }

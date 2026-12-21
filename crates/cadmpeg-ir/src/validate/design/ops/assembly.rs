@@ -5,10 +5,12 @@ use crate::report::check::Ruled;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::picks::{self, Class};
-use super::{body, boolean_field, error, BooleanField, Site};
+use super::{body, error, Site};
 use crate::design::construction::FrameAxis;
 use crate::design::container::Container;
-use crate::design::feature::{Driver, Feature, FeatureOperation, OperationFamily};
+use crate::design::feature::{
+    boolean_field, BooleanField, Driver, Feature, FeatureOperation, OperationFamily,
+};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentPattern, ContextEffect, MirrorComponents, Namer, Place, PlaceSet,
     PlacementBase, RigidGroup,
@@ -35,18 +37,7 @@ use super::super::records::{members, DesignRecords, MemberKey};
 
 /// The definition whose `occurrences` lists an occurrence (§8.1).
 fn owner<'a>(index: &DesignRecords<'a>, occurrence: &str) -> Option<&'a str> {
-    index
-        .ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| {
-            definition
-                .occurrences
-                .iter()
-                .any(|o| o.as_str() == occurrence)
-        })
-        .map(|definition| definition.id.as_str())
+    index.occurrence_owner(occurrence)
 }
 
 /// An occurrence a feature names exists and is owned by a definition the
@@ -379,6 +370,9 @@ pub(super) fn check_connectors(
                 c.inputs.is_empty() && c.after.is_empty() && c.resolved.is_none()
             }
             JointConnector::Axis(c) => {
+                c.inputs.is_empty() && c.after.is_empty() && c.resolved.is_none()
+            }
+            JointConnector::Direction(c) => {
                 c.inputs.is_empty() && c.after.is_empty() && c.resolved.is_none()
             }
             JointConnector::Point(c) => {
@@ -1348,6 +1342,7 @@ fn check_coupling_connectors(site: Site<'_, '_>, joint: &Joint, findings: &mut V
         JointConnector::Frame(c) => c.inputs.is_empty(),
         JointConnector::Plane(c) => c.inputs.is_empty(),
         JointConnector::Axis(c) => c.inputs.is_empty(),
+        JointConnector::Direction(c) => c.inputs.is_empty(),
         JointConnector::Point(c) => c.inputs.is_empty(),
         JointConnector::Entity(_) => false,
     });

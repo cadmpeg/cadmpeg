@@ -364,6 +364,92 @@ fn two_chart_sample_rows_do_not_claim_fc05_circle_bodies() {
 }
 
 #[test]
+fn counted_two_chart_reads_a4_and_constant_replacements() {
+    let faces = BTreeSet::from([10, 11]);
+    let tail = [0x7c, 0x10, 0xda, 0xb5, 0x27, 0x64];
+    let mut row = vec![0xa4];
+    row.extend_from_slice(&tail);
+    row.extend_from_slice(&[0x18, 0x18, 0x18]);
+    let decoded = two_chart_pcurve_samples(&two_chart_body_payload(2, &row), Some(&faces));
+    let [record] = decoded.as_slice() else {
+        panic!("one counted fc 02 body with a4");
+    };
+    assert_eq!(
+        record.samples[0][0][0].to_bits(),
+        f64::from_be_bytes([0xbf, 0xc0, 0x7c, 0x10, 0xda, 0xb5, 0x27, 0x64]).to_bits()
+    );
+
+    // `02 <selector> <3 bytes>` replaces the low three bytes of pi.
+    let row = [0x02, 0x11, 0xbd, 0xe6, 0x08, 0x18, 0x18, 0x18];
+    let decoded = two_chart_pcurve_samples(&two_chart_body_payload(2, &row), Some(&faces));
+    let [record] = decoded.as_slice() else {
+        panic!("one counted fc 02 body with a constant replacement");
+    };
+    assert_eq!(
+        record.samples[0][0][0].to_bits(),
+        f64::from_be_bytes([0x40, 0x09, 0x21, 0xfb, 0x54, 0xbd, 0xe6, 0x08]).to_bits()
+    );
+
+    // Head `00` also reads the expanded angular selector and replaces one byte.
+    let row = [0x00, 0x15, 0x19, 0x18, 0x18, 0x18];
+    let decoded = two_chart_pcurve_samples(&two_chart_body_payload(2, &row), Some(&faces));
+    let [record] = decoded.as_slice() else {
+        panic!("one counted fc 02 body with a head-00 constant replacement");
+    };
+    assert_eq!(
+        record.samples[0][0][0].to_bits(),
+        f64::from_be_bytes([0xc0, 0x09, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x19]).to_bits()
+    );
+}
+
+#[test]
+fn named_angular_samples_prefer_angular_mode_with_an_angle_literal() {
+    let body = [0x11, 0x00, 0x14, 0x00, 0xe7, 0x0a];
+    let mut payload = b"crv_array\0\xe0\x01crv_id\0\x09\xe0\x02crv_pnt_arr\0\xf9\x03\x04".to_vec();
+    payload.extend_from_slice(&body);
+    payload.extend_from_slice(b"\xe0\x01crv_hdr_geom_ptr[0]\0\x0a\xe0\x01crv_hdr_geom_ptr[1]\0\x0b\xe0\x01next_crv_hdr_ptr[0]\0\x09\xe0\x01next_crv_hdr_ptr[1]\0\x09topol_ref_data\0");
+    let (records, angular_ids) = crate::decode::with_service_context(|ctx| {
+        crate::curve::two_chart_pcurve_samples_with_modes(
+            ctx,
+            &payload,
+            Some(&BTreeSet::from([10, 11])),
+            &mut Vec::new(),
+        )
+    })
+    .expect("angular named samples");
+    assert_eq!(angular_ids, BTreeSet::from([9]));
+    let [record] = records.as_slice() else {
+        panic!("one named angular sample record");
+    };
+    let expected = f64::from_bits((3.0 * std::f64::consts::FRAC_PI_2).to_bits() & !0xff);
+    assert_eq!(record.samples.len(), 3);
+    assert_eq!(record.samples[0][0][0], std::f64::consts::PI);
+    assert!(record
+        .samples
+        .iter()
+        .flatten()
+        .flatten()
+        .skip(1)
+        .all(|value| *value == expected));
+}
+
+#[test]
+fn counted_two_chart_ignores_the_enclosing_row_trailer() {
+    let faces = BTreeSet::from([10, 11]);
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[7, 0, 4, 1, 0xf6, 0xfc, 2]);
+    payload.extend_from_slice(&[0x18; 8]);
+    payload.extend_from_slice(&[0xc0, 0x45, 0x59, 0xc0, 0x45, 0x57, 0xc0]);
+    payload.extend_from_slice(&[10, 11, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3]);
+    let decoded = two_chart_pcurve_samples(&payload, Some(&faces));
+    let [record] = decoded.as_slice() else {
+        panic!("one counted fc 02 body with the seven-byte row trailer");
+    };
+    assert_eq!(record.samples.len(), 2);
+    assert_eq!(record.samples[0], [[0.0; 2]; 2]);
+}
+
+#[test]
 fn two_chart_replay_consumes_curve_local_scalar_forms() {
     let first = [0x32, 0, 0, 0, 0, 0, 0, 0];
     let second = [0x56, 0, 0, 0, 0, 0, 0];
@@ -671,6 +757,84 @@ fn decodes_a_uniquely_delimited_topology_suffix() {
             offset: 15,
         }]
     );
+}
+
+#[test]
+fn row_terminator_with_f2_marker_splits_consecutive_rows() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xf2,
+        0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].next_edges, [7, 7]);
+    assert_eq!(rows[1].next_edges, [8, 8]);
+}
+
+#[test]
+fn terminator_bytes_inside_a_parameter_body_do_not_split_a_row() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xe3, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5,
+        0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].faces, [10, 11].map(NonZeroU32::new));
+    assert_eq!(rows[0].next_edges, [7, 7]);
+    assert_eq!(rows[1].next_edges, [8, 8]);
+}
+
+#[test]
+fn preamble_before_a_row_survives_an_f2_terminator_in_its_body() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(b"PREAMBLE");
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xf2, 0xe3, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1,
+        0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].faces, [10, 11].map(NonZeroU32::new));
+}
+
+#[test]
+fn recovery_stops_before_a_following_row_prefix() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[9, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xf2, 0xe3]);
+    payload.extend_from_slice(&[0xab, 0xcd, 0xef, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[1].faces, [11, 12].map(NonZeroU32::new));
+    assert_eq!(rows[1].next_edges, [8, 8]);
 }
 
 #[test]
@@ -1701,4 +1865,123 @@ fn fc05_reads_the_banded_positive_dict_heads() {
         token.extend_from_slice(&bytes[2..]);
         assert_eq!(fc05_scalar(&token, 0), Some((value, 7)));
     }
+}
+
+#[test]
+fn complete_curve_row_linkage_accepts_extended_compact_links() {
+    use super::super::complete_curve_row_linkage;
+    // Saved Creo rows close with linkage links in the packed c0..df tier or
+    // the extended ea (3 bytes) and eb (4 bytes) forms after the row close.
+    assert!(complete_curve_row_linkage(&[
+        0x91, 0xc1, 0xeb, 0x6a, 0x8d, 0x69, 0x74
+    ]));
+    assert!(complete_curve_row_linkage(&[0xcb, 0xed, 0x2a]));
+    assert!(complete_curve_row_linkage(&[0xea, 0x83, 0x8e, 0xce]));
+    assert!(complete_curve_row_linkage(&[
+        0xf7, 0x15, 0xeb, 0x6a, 0x8d, 0x69, 0x8c
+    ]));
+    // Truncated extended links and control bytes are still rejected.
+    assert!(!complete_curve_row_linkage(&[0xeb, 0x6a, 0x8d, 0x69]));
+    assert!(!complete_curve_row_linkage(&[0xea, 0x83, 0x8e]));
+    assert!(!complete_curve_row_linkage(&[0xff]));
+    // The counted list keeps a standard compact count and takes extended links.
+    assert!(complete_curve_row_linkage(&[
+        0xf8, 0x02, 0xeb, 0x6a, 0x8d, 0x69, 0x74, 0xea, 0x83, 0x8e, 0xce
+    ]));
+    // An extended count is not a standard compact integer.
+    assert!(!complete_curve_row_linkage(&[
+        0xf8, 0xea, 0x01, 0x00, 0x00, 0x15
+    ]));
+}
+
+#[test]
+fn counted_two_chart_prefers_complete_angular_production_when_both_complete() {
+    let tail = [0x47, 0xae, 0x14, 0x7a, 0xe1, 0x48];
+    let mut first_row = vec![0x11, 0x4f];
+    first_row.extend_from_slice(&tail);
+    first_row.extend_from_slice(&[0x18, 0x18]);
+    let payload = two_chart_body_payload(2, &first_row);
+    let faces = BTreeSet::from([10, 11]);
+    let mut losses = Vec::new();
+    let (records, angular_ids) = crate::decode::with_service_context(|ctx| {
+        crate::curve::two_chart_pcurve_samples_with_modes(ctx, &payload, Some(&faces), &mut losses)
+    })
+    .expect("counted frame");
+    let [record] = records.as_slice() else {
+        panic!("one counted fc 02 frame");
+    };
+    assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
+    let expected = f64::from_be_bytes([
+        0x3f, 0xc1, tail[0], tail[1], tail[2], tail[3], tail[4], tail[5],
+    ]);
+    assert_eq!(record.samples.len(), 2);
+    assert_eq!(record.samples[0][0], [std::f64::consts::PI, expected]);
+    assert_eq!(record.samples[0][1], [0.0, 0.0]);
+    assert_eq!(record.samples[1], [[0.0; 2]; 2]);
+}
+
+#[test]
+fn counted_two_chart_tags_angular_frame_with_identical_legacy_slots() {
+    let faces = BTreeSet::from([10, 11]);
+    for (first_row, expected) in [
+        (
+            &[0x11, 0x18, 0x18, 0x18][..],
+            [[std::f64::consts::PI, 0.0], [0.0, 0.0]],
+        ),
+        (
+            &[0x11, 0x00, 0x0f, 0x00, 0x18, 0x18][..],
+            [[std::f64::consts::PI, 1.0], [0.0, 0.0]],
+        ),
+        (
+            &[0x11, 0xe7, 0x03][..],
+            [
+                [std::f64::consts::PI, std::f64::consts::PI],
+                [std::f64::consts::PI, std::f64::consts::PI],
+            ],
+        ),
+    ] {
+        let payload = two_chart_body_payload(2, first_row);
+        let mut losses = Vec::new();
+        let (records, angular_ids) = crate::decode::with_service_context(|ctx| {
+            crate::curve::two_chart_pcurve_samples_with_modes(
+                ctx,
+                &payload,
+                Some(&faces),
+                &mut losses,
+            )
+        })
+        .expect("counted frame");
+        let [record] = records.as_slice() else {
+            panic!("one counted fc 02 frame");
+        };
+        assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
+        assert_eq!(record.samples[0], expected);
+        assert_eq!(record.samples[1], [[0.0; 2]; 2]);
+    }
+}
+
+#[test]
+fn angular_legacy_compatibility_requires_identical_slots() {
+    let faces = BTreeSet::from([10, 11]);
+    let decode = |first_row: &[u8]| {
+        let payload = two_chart_body_payload(2, first_row);
+        let mut losses = Vec::new();
+        let (records, angular_ids, legacy_compatible_ids) =
+            crate::decode::with_service_context(|ctx| {
+                crate::curve::two_chart_pcurve_samples_with_modes_and_legacy(
+                    ctx,
+                    &payload,
+                    Some(&faces),
+                    &mut losses,
+                )
+            })
+            .expect("counted frame");
+        let [record] = records.as_slice() else {
+            panic!("one counted fc 02 frame");
+        };
+        assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
+        legacy_compatible_ids
+    };
+    assert_eq!(decode(&[0x11, 0x18, 0x18, 0x18]).len(), 1);
+    assert!(decode(&[0x14, 0x18, 0x18, 0x18]).is_empty());
 }

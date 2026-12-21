@@ -31,7 +31,10 @@ pub(crate) fn decode_edge_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    (headers, types): (
+        &[DesignRecordHeader],
+        &[crate::records::entity_header::SegmentType],
+    ),
     recipes: &[ConstructionRecipe],
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignEdgeOperand>, CodecError> {
@@ -55,6 +58,21 @@ pub(crate) fn decode_edge_operands(
         let key = (stream, group.scope_record_index, member.value);
         terminal_group_members.insert(key);
     }
+    for scope in scopes {
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        if let Some(direction) = scope
+            .rectangular_pattern_construction()
+            .and_then(|construction| construction.directions().last())
+        {
+            terminal_group_members.insert((
+                stream,
+                scope.record_index,
+                direction.selection_record_index,
+            ));
+        }
+    }
     let mut stream_offsets: HashMap<&str, Vec<u64>> = HashMap::new();
     for header in record_headers {
         if let Some(stream) = native_stream(&header.id) {
@@ -73,6 +91,14 @@ pub(crate) fn decode_edge_operands(
         .filter(|scope| has_edge_recipe_operands(&scope.kind()))
     {
         let mut member_indices = HashSet::new();
+        let datum_scope = matches!(
+            scope.kind(),
+            crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+        );
+        if datum_scope {
+            member_indices.extend(scope.reference_members().values().copied());
+        }
         for group in groups.iter().filter(|group| {
             native_stream(&group.id) == native_stream(&scope.id)
                 && group.scope_record_index == scope.record_index
@@ -102,6 +128,11 @@ pub(crate) fn decode_edge_operands(
                 member_indices.insert(input.record_index());
             }
         }
+        if let Some(construction) = scope.rectangular_pattern_construction() {
+            for direction in construction.directions() {
+                member_indices.insert(direction.selection_record_index);
+            }
+        }
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
@@ -111,7 +142,20 @@ pub(crate) fn decode_edge_operands(
         };
         let bytes = scan.entry_bytes(&entry.name)?;
         let records = scan.design_record_offsets(&entry.name)?;
+        let datum_types = datum_scope
+            .then(|| crate::design::decode::meta::stream_types_by_entity(types, &entry.name));
         for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
+            if datum_types.as_ref().is_some_and(|types| {
+                !types
+                    .get(&u64::from(record_index))
+                    .is_some_and(|(guid, _)| {
+                        guid.eq_ignore_ascii_case(
+                            crate::records::feature::path_features::pipe::RECIPE_GUID,
+                        )
+                    })
+            }) {
+                continue;
+            }
             if !member_indices.contains(&record_index) {
                 continue;
             }
@@ -315,7 +359,15 @@ pub(crate) fn has_edge_recipe_operands(
         )
     ) || matches!(
         kind,
-        Kind::EdgeFlange | Kind::Hem | Kind::WorkPoint | Kind::SurfaceUntrim
+        Kind::EdgeFlange
+            | Kind::Hem
+            | Kind::Hole
+            | Kind::RPattern
+            | Kind::RectangularPattern
+            | Kind::WorkPoint
+            | Kind::WorkPlane
+            | Kind::WorkAxis
+            | Kind::SurfaceUntrim
     )
 }
 
@@ -335,9 +387,20 @@ pub(crate) fn edge_recipe_terminal_delta(
     use crate::records::feature::scope::DesignFeatureKind as Kind;
     match design_feature_family(kind) {
         Some(DesignFeatureFamily::Sweep) => 7,
-        _ if matches!(kind, Kind::WorkPoint) => 5,
+        Some(DesignFeatureFamily::RectangularPattern) => 5,
+        _ if matches!(kind, Kind::WorkPoint | Kind::Hole) => 5,
         _ => 4,
     }
+}
+
+/// Whether `delta` is an admitted indexed-record distance from an edge-recipe
+/// primary record to its terminal record for `kind`.
+pub(crate) fn edge_recipe_terminal_delta_admitted(
+    kind: &crate::records::feature::scope::DesignFeatureKind,
+    delta: u32,
+) -> bool {
+    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    delta == edge_recipe_terminal_delta(kind) || (matches!(kind, Kind::WorkPlane) && delta == 5)
 }
 
 /// Decode persistent selection identities named by Fillet and Chamfer groups.

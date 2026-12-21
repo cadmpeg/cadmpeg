@@ -61,13 +61,27 @@ pub(crate) fn chain<'ir>(
     let model = &ir.model;
     let mut listed: Vec<&'ir Occurrence> = above.to_vec();
     listed.push(occurrence);
-    for (index, entry) in listed.iter().enumerate() {
-        if listed[..index].iter().any(|earlier| earlier.id == entry.id) {
+    let mut seen = BTreeSet::new();
+    for entry in &listed {
+        if !seen.insert(entry.id.as_str()) {
             return None;
         }
     }
+    let mut owners = fast_map_with_capacity(model.occurrences.len());
+    for definition in &model.product_definitions {
+        for child in &definition.occurrences {
+            owners.entry(child.as_str()).or_insert(definition);
+        }
+    }
+    let mut placements = fast_map_with_capacity(model.product_definitions.len());
+    for member in &model.occurrences {
+        placements
+            .entry(member.prototype.as_str())
+            .and_modify(|sole| *sole = None)
+            .or_insert(Some(member));
+    }
     for pair in listed.windows(2) {
-        let owner = cadmpeg_ir::products::owner(&model.product_definitions, &pair[1].id)?;
+        let owner = owners.get(pair[1].id.as_str())?;
         if owner.id != pair[0].prototype {
             return None;
         }
@@ -76,29 +90,19 @@ pub(crate) fn chain<'ir>(
     let mut chain = vec![first];
     let mut current = first;
     loop {
-        let owner = cadmpeg_ir::products::owner(&model.product_definitions, &current.id)?;
+        let owner = owners.get(current.id.as_str())?;
         if owner.is_root() {
             break;
         }
         if chain.len() > model.occurrences.len() {
             return None;
         }
-        current = cadmpeg_ir::products::sole_placement(&model.occurrences, &owner.id)?;
+        current = (*placements.get(owner.id.as_str())?)?;
         chain.push(current);
     }
     chain.reverse();
     chain.extend(listed.into_iter().skip(1));
     Some(chain)
-}
-
-/// The product definition an occurrence places, where the document holds it.
-fn definition<'ir>(
-    definitions: &'ir [ProductDefinition],
-    occurrence: &Occurrence,
-) -> Option<&'ir ProductDefinition> {
-    definitions.iter().find(|candidate| {
-        candidate.id == occurrence.prototype && !matches!(candidate.storage, Storage::External(_))
-    })
 }
 
 /// The transform of an occurrence; one that states none places it as is.
@@ -176,7 +180,11 @@ pub(crate) fn space<'ir>(
     }
     // The occurrences each definition owns, in its order.
     let mut owned: FastMap<&str, Vec<&'ir Occurrence>> = fast_map_with_capacity(definitions.len());
+    let mut local = fast_map_with_capacity(definitions.len());
     for definition in definitions {
+        if !matches!(definition.storage, Storage::External(_)) {
+            local.entry(definition.id.as_str()).or_insert(definition);
+        }
         owned.insert(
             definition.id.as_str(),
             definition
@@ -192,7 +200,8 @@ pub(crate) fn space<'ir>(
         .map(|id| by_id.get(id.as_str()).copied())
         .collect::<Option<Vec<_>>>()?;
     let name = occurrence.id.as_str();
-    let prototype = definition(definitions, occurrence);
+    let definition = |entry: &Occurrence| local.get(entry.prototype.as_str()).copied();
+    let prototype = definition(occurrence);
     let chain = chain(ir, &above, occurrence);
     let mut failure = FirstFailure::default();
     let mut world = None;
@@ -308,7 +317,7 @@ pub(crate) fn space<'ir>(
                     "an occurrence of the subtree has a transform that scales",
                 );
             }
-            let child_prototype = definition(definitions, child);
+            let child_prototype = definition(child);
             if child_prototype.is_none() {
                 failure.note(
                     UnavailableReason::PlacementPrototypeUnresolved,
@@ -353,21 +362,23 @@ pub(crate) fn space<'ir>(
         |placement: Option<Transform>| placement.filter(|_| placed).map(Transform::affine_rows);
     let descendants = members
         .iter()
-        .map(|member| DescendantMeasures {
-            occurrence: member.occurrence.id.as_str().to_owned(),
-            parent: member.parent.to_owned(),
-            prototype: definition(definitions, member.occurrence)
-                .map(|definition| definition.id.as_str().to_owned()),
-            transform: rows(member.placement),
-            bodies: definition(definitions, member.occurrence)
-                .map(|definition| {
-                    definition
-                        .bodies
-                        .iter()
-                        .map(|body| body.as_str().to_owned())
-                        .collect()
-                })
-                .unwrap_or_default(),
+        .map(|member| {
+            let prototype = definition(member.occurrence);
+            DescendantMeasures {
+                occurrence: member.occurrence.id.as_str().to_owned(),
+                parent: member.parent.to_owned(),
+                prototype: prototype.map(|definition| definition.id.as_str().to_owned()),
+                transform: rows(member.placement),
+                bodies: prototype
+                    .map(|definition| {
+                        definition
+                            .bodies
+                            .iter()
+                            .map(|body| body.as_str().to_owned())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            }
         })
         .collect();
     Some(Space {

@@ -112,6 +112,11 @@ pub(super) fn keep_faces_and_carriers_dense(
     reach: &mut ReachableBits,
     id_cache: &mut IdCache,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let mut sentinels: super::FastSet<_> = out
+        .mesh_surface_sentinels
+        .iter()
+        .filter_map(|s| usize::try_from(s.record_index).ok())
+        .collect();
     let TopologyContext {
         ctx,
         token_table,
@@ -160,7 +165,16 @@ pub(super) fn keep_faces_and_carriers_dense(
                 .is_some_and(|kind| kind.contains("blend"))
             {
                 if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
-                    procedural_surface_defs.insert(surf_ref, procedural?);
+                    let procedural = procedural?;
+                    if procedural.has_unprojected_native_fields()
+                        && !procedural_surface_defs.contains_key(&surf_ref)
+                    {
+                        count_kind(
+                            &mut out.stats.other_record_kinds,
+                            "procedural-surface-fields-unprojected",
+                        );
+                    }
+                    procedural_surface_defs.insert(surf_ref, procedural);
                 }
             }
             surface_geo
@@ -176,7 +190,16 @@ pub(super) fn keep_faces_and_carriers_dense(
                 let _depth = ctx.enter_nested("resolve ASM procedural surface reference")?;
             }
         } else if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
-            procedural_surface_defs.insert(surf_ref, procedural?);
+            let procedural = procedural?;
+            if procedural.has_unprojected_native_fields()
+                && !procedural_surface_defs.contains_key(&surf_ref)
+            {
+                count_kind(
+                    &mut out.stats.other_record_kinds,
+                    "procedural-surface-fields-unprojected",
+                );
+            }
+            procedural_surface_defs.insert(surf_ref, procedural);
         }
         if let Some(procedural) = procedural_surface_defs.get(&surf_ref) {
             if let Some(geometry) = analytic_procedural_surface(procedural.definition()) {
@@ -257,11 +280,7 @@ pub(super) fn keep_faces_and_carriers_dense(
             reach.mark_unknown_surface(surf_pos);
             reach.insert(surf_pos, R_UNDECODED_CARRIER);
             if surf_kind == RecordKind::MeshSurface && surf_rec.chunks().next().is_none() {
-                if !reach.neutral
-                    && !out.mesh_surface_sentinels.iter().any(|sentinel| {
-                        usize::try_from(sentinel.record_index).ok() == Some(surf_rec.index)
-                    })
-                {
+                if !reach.neutral && out.order.is_none() && sentinels.insert(surf_rec.index) {
                     out.mesh_surface_sentinels.push(MeshSurfaceSentinel {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
@@ -962,7 +981,7 @@ pub(super) fn collect_wire_topology_dense(
                         }
                     }
                 }
-                if let Some(side) = side.filter(|_| !reach.neutral) {
+                if let Some(side) = side.filter(|_| !reach.neutral && out.order.is_none()) {
                     out.wire_topologies.push(WireTopology {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
@@ -1648,80 +1667,6 @@ pub(super) fn keep_wire_edge(
     )?;
     reach_bits.sync_to_reachable(&view, reach);
     Ok(())
-}
-
-#[cfg(test)]
-pub(super) fn loop_chain(
-    face_rec: &Record,
-    by_index: &FastMap<i64, &Record>,
-    kept: &FastSet<i64>,
-    format: IdFormat,
-) -> Vec<LoopId> {
-    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
-    records_vec.sort_unstable_by_key(|r| r.index);
-    let Ok(view) = RecordTableView::new(None, &records_vec) else {
-        return Vec::new();
-    };
-    let mut reach = ReachableBits::new(&view, false);
-    for &idx in kept {
-        if let Some(p) = view.pos_of(idx) {
-            reach.insert(p, R_LOOP);
-        }
-    }
-    let Some(face_pos) = i64::try_from(face_rec.index)
-        .ok()
-        .and_then(|i| view.pos_of(i))
-    else {
-        return Vec::new();
-    };
-    let mut visited = VisitedMarks::new(&view);
-    let mut id_cache = IdCache::new(format, &view);
-    loop_chain_dense(
-        face_pos,
-        face_rec,
-        &records_vec,
-        &view,
-        &reach,
-        &mut visited,
-        &mut id_cache,
-    )
-}
-
-#[cfg(test)]
-pub(super) fn ring_coedges(
-    loop_rec: &Record,
-    by_index: &FastMap<i64, &Record>,
-    kept: &FastSet<i64>,
-    format: IdFormat,
-) -> Vec<CoedgeId> {
-    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
-    records_vec.sort_unstable_by_key(|r| r.index);
-    let Ok(view) = RecordTableView::new(None, &records_vec) else {
-        return Vec::new();
-    };
-    let mut reach = ReachableBits::new(&view, false);
-    for &idx in kept {
-        if let Some(p) = view.pos_of(idx) {
-            reach.insert(p, R_COEDGE);
-        }
-    }
-    let Some(loop_pos) = i64::try_from(loop_rec.index)
-        .ok()
-        .and_then(|i| view.pos_of(i))
-    else {
-        return Vec::new();
-    };
-    let mut visited = VisitedMarks::new(&view);
-    let mut id_cache = IdCache::new(format, &view);
-    ring_coedges_dense(
-        loop_pos,
-        loop_rec,
-        &records_vec,
-        &view,
-        &reach,
-        &mut visited,
-        &mut id_cache,
-    )
 }
 
 #[cfg(test)]

@@ -178,11 +178,13 @@ impl<'a> Points<'a> {
             located: HashMap::new(),
             minted: Vec::new(),
         };
-        let points = entities
+        let mut points = entities
             .iter()
             .filter(|entity| !out.origins.contains(entity.id()))
-            .filter_map(|entity| Some((*entity, position(entity)?)))
+            .enumerate()
+            .filter_map(|(index, entity)| Some((index, *entity, position(entity)?)))
             .collect::<Vec<_>>();
+        points.sort_unstable_by(|a, b| a.2.u.total_cmp(&b.2.u));
         for curve in entities {
             let Some(geometry) = curve
                 .geometry
@@ -195,19 +197,28 @@ impl<'a> Points<'a> {
                 let Some(at) = point.on(ctx, geometry)? else {
                     continue;
                 };
-                let ranked = points
-                    .iter()
-                    .filter(|(_, stored)| (stored.u - at.u).hypot(stored.v - at.v) <= linear)
-                    .filter_map(|(candidate, _)| {
-                        Some((incidence.standing(curve, candidate)?, candidate.id()))
-                    })
-                    .collect::<Vec<_>>();
-                let first = ranked.iter().map(|(standing, _)| *standing).min();
-                let hits = ranked
-                    .into_iter()
-                    .filter(|(standing, _)| Some(*standing) == first)
-                    .map(|(_, candidate)| candidate)
-                    .collect::<Vec<_>>();
+                let start = points.partition_point(|(_, _, stored)| stored.u - at.u < -linear);
+                let mut best = None;
+                let mut hits = Vec::new();
+                for &(index, candidate, stored) in &points[start..] {
+                    if stored.u - at.u > linear {
+                        break;
+                    }
+                    if (stored.u - at.u).hypot(stored.v - at.v) <= linear {
+                        let Some(rank) = incidence.standing(curve, candidate) else {
+                            continue;
+                        };
+                        if best.is_none_or(|old| rank < old) {
+                            best = Some(rank);
+                            hits.clear();
+                        }
+                        if best == Some(rank) {
+                            hits.push((index, candidate.id()));
+                        }
+                    }
+                }
+                hits.sort_unstable_by_key(|hit| hit.0);
+                let hits: Vec<_> = hits.into_iter().map(|(_, id)| id).collect();
                 match hits.as_slice() {
                     [] => {}
                     [hit] => {

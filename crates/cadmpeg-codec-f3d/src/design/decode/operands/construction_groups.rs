@@ -564,6 +564,8 @@ pub(super) fn parse_construction_operand_group_in_stream(
                             | DesignOperandRole::PROFILE
                             | DesignOperandRole::ROLE_0X12
                     )
+                } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move) {
+                    role == DesignOperandRole::BODIES_A
                 } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Shell) {
                     paired_class_tag == "262"
                         && header.class_tag.as_str() == "291"
@@ -597,9 +599,12 @@ pub(super) fn parse_construction_operand_group_in_stream(
                                 .eq([header.record_index, member])
                         })
                 };
+                // A Move body group keeps the flag block of its ordinary tail.
+                let move_tail =
+                    design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move);
                 if !(has_independent_tail
                     && repeats_ordinal
-                    && flags == [0, 0]
+                    && (flags == [0, 0] || move_tail)
                     && first_tail_target > header.record_index
                     && offsets.is_some_and(|offsets| {
                         is_following_empty_extrude_record(
@@ -1177,19 +1182,6 @@ pub(crate) fn decode_construction_operand_identities(
     Ok((out, untyped))
 }
 
-/// Collect one Design stream's lost-edge records in source byte order.
-pub(super) fn collect_stream_lost_edges<'a>(
-    lost_edges: &'a [LostEdgeReference],
-    stream: &str,
-) -> Vec<&'a LostEdgeReference> {
-    let mut edges = lost_edges
-        .iter()
-        .filter(|edge| native_stream(&edge.id) == Some(stream))
-        .collect::<Vec<_>>();
-    edges.sort_by_key(|edge| edge.record_byte_offset());
-    edges
-}
-
 /// Bind a contiguous unresolved-edge run to the construction group whose
 /// first identity wrapper terminates that run.
 ///
@@ -1202,6 +1194,15 @@ pub(crate) fn bind_lost_edge_groups(
     identities: &[DesignConstructionOperandIdentity],
     lost_edges: &[LostEdgeReference],
 ) {
+    let mut by_stream = std::collections::HashMap::new();
+    for edge in lost_edges {
+        if let Some(stream) = native_stream(&edge.id) {
+            by_stream.entry(stream).or_insert_with(Vec::new).push(edge);
+        }
+    }
+    for edges in by_stream.values_mut() {
+        edges.sort_by_key(|edge| edge.record_byte_offset());
+    }
     for group in groups {
         group.lost_edge_references.clear();
         let Some(stream) = native_stream(&group.id) else {
@@ -1223,7 +1224,9 @@ pub(crate) fn bind_lost_edge_groups(
         let wrapper_record_index = wrapper.record_index;
         let wrapper_byte_offset = wrapper.byte_offset;
         let wrapper_class_tag = wrapper.class_tag.as_str();
-        let stream_edges = collect_stream_lost_edges(lost_edges, stream);
+        let Some(stream_edges) = by_stream.get(stream) else {
+            continue;
+        };
         let mut terminal = None;
         let mut multiple_terminals = false;
         for (ordinal, edge) in stream_edges.iter().enumerate() {

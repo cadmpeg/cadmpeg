@@ -747,11 +747,8 @@ fn check_entity<S: Space>(
                         )),
                         Some(block) => {
                             let of_block = index
-                                .ir
-                                .design
                                 .sketch_entities
-                                .iter()
-                                .find(|e| e.id == *of)
+                                .get(of.as_str())
                                 .is_some_and(|e| e.sketch.as_str() == block);
                             if !of_block {
                                 refuse(crate::rule!(
@@ -1643,9 +1640,9 @@ fn check_pattern<S: Space>(
         SketchPatternLayout::Native(_) => {}
     }
     let mut placed = BTreeSet::new();
-    let mut indices = Vec::new();
+    let mut indices = BTreeSet::new();
     for instance in &pattern.instances {
-        if indices.contains(&&instance.index) {
+        if !indices.insert(&instance.index.0) {
             ops.refuse(
                 findings,
                 crate::rule!(
@@ -1655,7 +1652,6 @@ fn check_pattern<S: Space>(
                 ),
             );
         }
-        indices.push(&instance.index);
         if instance_in_counts(&pattern.layout, &instance.index) == Some(false) {
             ops.refuse(
                 findings,

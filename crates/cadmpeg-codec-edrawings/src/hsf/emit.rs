@@ -137,25 +137,44 @@ fn display_name(scene: &Scene<'_>, index: usize) -> String {
         .unwrap_or_else(|| node.segment.clone())
 }
 
-/// The component that lists node `index` in the active display state.
-fn listing<'a>(scene: &'a Scene<'_>, index: usize) -> Option<&'a Component> {
-    let state = scene.current_state.as_ref()?;
-    let node = scene.nodes.get(index)?;
-    let suffix = format!("/{}", node.segment);
+/// First active listing per node, including multi-segment suffix matches.
+fn listings<'a>(scene: &'a Scene<'_>) -> Vec<Option<&'a Component>> {
+    let mut by_segment = BTreeMap::new();
+    for component in &scene.components {
+        if Some(&component.state) != scene.current_state.as_ref() {
+            continue;
+        }
+        let mut path = component.path.as_str();
+        loop {
+            by_segment.entry(path).or_insert(component);
+            let Some((_, suffix)) = path.split_once('/') else {
+                break;
+            };
+            path = suffix;
+        }
+    }
     scene
-        .components
+        .nodes
         .iter()
-        .find(|c| &c.state == state && (c.path == node.segment || c.path.ends_with(&suffix)))
+        .map(|node| by_segment.get(node.segment.as_str()).copied())
+        .collect()
 }
 
 /// Visibility of tree node `index` in the active display state, and whether
 /// the value comes from an inference (`defaultvisibility=off` or a listed
 /// ancestor) and not from the listing of the node itself.
-fn visibility(scene: &Scene<'_>, index: usize) -> (Option<bool>, bool) {
+fn visibility(
+    scene: &Scene<'_>,
+    listed: &[Option<&Component>],
+    index: usize,
+) -> (Option<bool>, bool) {
     if scene.grammar.is_some_and(Grammar::solidworks_layout) {
-        return inherited_visibility(scene, index);
+        return inherited_visibility(scene, listed, index);
     }
-    (listing(scene, index).map(|c| c.visible), false)
+    (
+        listed.get(index).copied().flatten().map(|c| c.visible),
+        false,
+    )
 }
 
 /// Visibility under the rules of `SolidWorks` streams. A leaf follows its own
@@ -165,14 +184,18 @@ fn visibility(scene: &Scene<'_>, index: usize) -> (Option<bool>, bool) {
 /// when a listed ancestor holds the other value than the node's own listing.
 /// This order is one reading of the two that the observed files allow
 /// (EDR-14).
-fn inherited_visibility(scene: &Scene<'_>, index: usize) -> (Option<bool>, bool) {
+fn inherited_visibility(
+    scene: &Scene<'_>,
+    listed: &[Option<&Component>],
+    index: usize,
+) -> (Option<bool>, bool) {
     let Some(node) = scene.nodes.get(index) else {
         return (None, false);
     };
-    if let Some(component) = listing(scene, index) {
+    if let Some(component) = listed.get(index).copied().flatten() {
         // A listed ancestor with the other value contests the node's own listing; the
         // listing wins, and the choice is an inference (EDR-14).
-        let contested = ancestor_listing(scene, node.parent)
+        let contested = ancestor_listing(scene, listed, node.parent)
             .is_some_and(|ancestor| ancestor.visible != component.visible);
         return (Some(component.visible), contested);
     }
@@ -182,16 +205,20 @@ fn inherited_visibility(scene: &Scene<'_>, index: usize) -> (Option<bool>, bool)
     if node.hidden_by_default {
         return (Some(false), true);
     }
-    match ancestor_listing(scene, node.parent) {
+    match ancestor_listing(scene, listed, node.parent) {
         Some(component) => (Some(component.visible), true),
         None => (None, false),
     }
 }
 
 /// The listing of the nearest listed node from `cursor` up to the root.
-fn ancestor_listing<'s>(scene: &'s Scene<'_>, mut cursor: Option<usize>) -> Option<&'s Component> {
+fn ancestor_listing<'s>(
+    scene: &'s Scene<'_>,
+    listed: &[Option<&'s Component>],
+    mut cursor: Option<usize>,
+) -> Option<&'s Component> {
     while let Some(current) = cursor {
-        if let Some(component) = listing(scene, current) {
+        if let Some(component) = listed.get(current).copied().flatten() {
             return Some(component);
         }
         cursor = scene.nodes.get(current).and_then(|n| n.parent);
@@ -373,12 +400,11 @@ pub(super) fn emit(
             }
         }
     }
-    let first_instance_of_set = |set: usize| {
-        sets.of_instance
-            .iter()
-            .find(|(_, &slot)| slot == set)
-            .map(|(&node, _)| node)
-    };
+    let mut first_instances = BTreeMap::new();
+    for (&node, &set) in &sets.of_instance {
+        first_instances.entry(set).or_insert(node);
+    }
+    let first_instance_of_set = |set: usize| first_instances.get(&set).copied();
     let single_node = single
         .then(|| sets.of_instance.keys().next().copied())
         .flatten();
@@ -680,6 +706,7 @@ pub(super) fn emit(
     }
 
     let mut invalid_placements = Vec::new();
+    let listed = listings(scene);
     let mut inferred_visibility = Vec::new();
     let mut dropped_occurrences = Vec::new();
     for (index, node) in scene.nodes.iter().enumerate() {
@@ -710,7 +737,7 @@ pub(super) fn emit(
             Some(transform),
         );
         occurrence.name = Some(display_name(scene, index));
-        let (visible, inferred) = visibility(scene, index);
+        let (visible, inferred) = visibility(scene, &listed, index);
         occurrence.visible = visible;
         if inferred {
             inferred_visibility.push(display_name(scene, index));

@@ -3,7 +3,7 @@
 
 use super::lower::Lineage;
 use super::planes::fixed;
-use super::references::{resolve_edge, ResolvedEdge};
+use super::references::{edge_resolver, ResolvedEdge};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::{
@@ -70,6 +70,7 @@ fn edges<O: MemberOrder>(
     if picks.is_empty() {
         return Err(refuse("edge selection is empty"));
     }
+    let resolve_edge = edge_resolver(ir, lineage);
     picks
         .into_iter()
         .map(|pick| {
@@ -78,7 +79,7 @@ fn edges<O: MemberOrder>(
             {
                 return Err(refuse("edge selection context or domain is unsupported"));
             }
-            resolve_edge(ir, lineage, pick)
+            resolve_edge(pick)
         })
         .collect()
 }

@@ -84,8 +84,8 @@ pub(crate) enum XtLossCode {
     AssemblyInstanceUnplaced,
     /// An INSTANCE placement keeps a value under an assumption.
     AssemblyPlacementAssumed,
-    /// A root ASSEMBLY whose one INSTANCE places one BODY by the identity
-    /// reads as a root part that holds that body.
+    /// A root ASSEMBLY whose INSTANCEs each place a distinct BODY by the
+    /// identity reads as a root part that holds those bodies.
     AssemblyRootPartAssumed,
     /// A root ASSEMBLY whose one INSTANCE places its part by a TRANSFORM reads
     /// as the root occurrence of that part at that placement.
@@ -489,8 +489,8 @@ pub(crate) fn assembly_loss(issue: &AssemblyIssue) -> LossNote {
             offset, reading, ..
         } => match reading {
             RootReading::Part => XtLossCode::AssemblyRootPartAssumed.note(format!(
-                "root ASSEMBLY at stream byte {offset} places one BODY by the identity and reads \
-                 as a root part that holds that body"
+                "root ASSEMBLY at stream byte {offset} places its BODY(s) by the identity and reads \
+                 as a root part that holds them"
             )),
             RootReading::Placement => XtLossCode::AssemblyRootPlacementAssumed.note(format!(
                 "root ASSEMBLY at stream byte {offset} places one part by a TRANSFORM and reads \

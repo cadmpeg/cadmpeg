@@ -314,6 +314,7 @@ fn the_encoder_targets_each_usda_version_a_package_and_a_crate_layer() {
     );
 }
 
+mod colliders;
 mod derived_trims;
 mod intrinsics;
 mod layers;
@@ -323,6 +324,7 @@ mod physics;
 mod placed_trims;
 mod scene;
 mod seam_turns;
+mod solvers;
 mod sphere_caps;
 mod subsets;
 mod textures;

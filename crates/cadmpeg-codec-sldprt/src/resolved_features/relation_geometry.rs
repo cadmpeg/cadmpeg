@@ -21,10 +21,10 @@ use super::relation_loci::{
 use super::relation_records::{
     relation_uses_dynamic_operands, relation_uses_solver_points, CircleHandleDrivers,
 };
-use super::sketch_lists::curve_record_markers;
+use super::sketch_lists::record_markers;
 use super::transforms::{
-    feature_sketch_marker_transform, marker_entities, sketch_entity_locus_points,
-    MarkerEntityFilter, ProfileAxis, SketchLocusRole,
+    marker_entities, sketch_entity_locus_points, sketch_frame_marker_transform, MarkerEntityFilter,
+    ProfileAxis, SketchLocusRole,
 };
 use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
@@ -393,27 +393,21 @@ fn close_over_links<'a>(
     markers_by_id: &HashMap<&'a str, &'a SketchInputEntity>,
     referenced: &mut HashSet<&'a str>,
 ) {
-    loop {
-        let mut linked = Vec::new();
-        for marker in markers_by_id.values() {
-            let marker_referenced = referenced.contains(marker.id());
-            for link in marker.links() {
-                let adjacent = if marker_referenced {
-                    Some(link.entity_ref.as_str())
-                } else if referenced.contains(link.entity_ref.as_str()) {
-                    Some(marker.id())
-                } else {
-                    None
-                };
-                if let Some(id) = adjacent.filter(|id| !referenced.contains(id)) {
-                    linked.push(id);
-                }
+    let mut neighbors = HashMap::<&str, Vec<&str>>::new();
+    for marker in markers_by_id.values() {
+        for link in marker.links() {
+            let target = link.entity_ref.as_str();
+            neighbors.entry(marker.id()).or_default().push(target);
+            neighbors.entry(target).or_default().push(marker.id());
+        }
+    }
+    let mut pending = referenced.iter().copied().collect::<Vec<_>>();
+    while let Some(id) = pending.pop() {
+        for &other in neighbors.get(id).into_iter().flatten() {
+            if referenced.insert(other) {
+                pending.push(other);
             }
         }
-        if linked.is_empty() {
-            break;
-        }
-        referenced.extend(linked);
     }
 }
 
@@ -586,21 +580,41 @@ pub(crate) fn project_relation_point_geometry(
     let mut point_reach = referenced.clone();
     point_reach.extend(listed_relations);
     close_over_links(&markers_by_id, &mut point_reach);
+    let mut records = HashMap::new();
+    for sketch in sketches {
+        records.entry(&sketch.id).or_insert(sketch);
+    }
+    let mut points = HashMap::<String, HashSet<_>>::new();
+    let mut endpoints_seen = HashSet::new();
+    let mut native_refs = HashSet::new();
+    let mut by_sketch = HashMap::<_, Vec<usize>>::new();
+    let mut indexed = 0;
+    let mut native_indexed = 0;
     for lane in lanes {
         let lane_key = lane
             .id
             .rsplit_once('#')
             .map_or(lane.id.as_str(), |(_, key)| key);
+        for (index, entity) in entities.iter().enumerate().skip(indexed) {
+            by_sketch
+                .entry(entity.sketch.clone())
+                .or_default()
+                .push(index);
+            endpoints_seen.extend(entity.endpoint_refs.iter().cloned());
+            if matches!(
+                *entity.geometry.definition(),
+                SketchGeometryDefinition::Point { .. }
+            ) {
+                for key in entity.native_ref.iter().chain(&entity.geometry_ref) {
+                    points
+                        .entry(key.clone())
+                        .or_default()
+                        .insert(entity.sketch.clone());
+                }
+            }
+        }
         for marker in &lane.sketch_entities {
             let qualified_point = point_operands.contains(marker.id());
-            let has_existing_point = entities.iter().any(|entity| {
-                (entity.native_ref.as_deref() == Some(marker.id())
-                    || entity.geometry_ref.as_deref() == Some(marker.id()))
-                    && matches!(
-                        *entity.geometry.definition(),
-                        SketchGeometryDefinition::Point { .. }
-                    )
-            });
             if !point_reach.contains(marker.id())
                 || !(qualified_point
                     && matches!(
@@ -617,14 +631,7 @@ pub(crate) fn project_relation_point_geometry(
             {
                 continue;
             }
-            if has_existing_point
-                || entities.iter().any(|entity| {
-                    entity
-                        .endpoint_refs
-                        .iter()
-                        .any(|reference| reference == marker.id())
-                })
-            {
+            if points.contains_key(marker.id()) || endpoints_seen.contains(marker.id()) {
                 decisions.hold(marker.id());
                 continue;
             }
@@ -642,17 +649,11 @@ pub(crate) fn project_relation_point_geometry(
             if sketch.as_str().contains("sketch#compact:")
                 && index_from_u64(marker.offset())
                     .is_none_or(|offset| !marker_is_geometry_locus(&lane.native_payload, offset))
-                && !entities.iter().any(|entity| {
-                    entity
-                        .endpoint_refs
-                        .iter()
-                        .any(|reference| reference == marker.id())
-                })
             {
                 continue;
             }
             let main_reach = referenced.contains(marker.id());
-            let record = sketches.iter().find(|candidate| candidate.id == *sketch);
+            let record = records.get(sketch).copied();
             if let Some(owner) = record
                 .and_then(|record| record.native_ref.as_deref())
                 .filter(|owner| !main_reach && *owner != lane.id)
@@ -695,8 +696,7 @@ pub(crate) fn project_relation_point_geometry(
             let framed = frame_transforms
                 .entry(sketch)
                 .or_insert_with(|| {
-                    record
-                        .and_then(|sketch| feature_sketch_marker_transform(sketch, QUANTUM, nodes))
+                    record.and_then(|sketch| sketch_frame_marker_transform(sketch, QUANTUM))
                 })
                 .and_then(|transform| transform.apply(native))
                 .and_then(to_point);
@@ -731,9 +731,11 @@ pub(crate) fn project_relation_point_geometry(
                             > LINEAR_RESOLUTION_MM =>
                 {
                     let witnessed = |position: Point2| {
-                        entities
-                            .iter()
-                            .filter(|entity| entity.sketch == *sketch)
+                        by_sketch
+                            .get(sketch)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|&index| entities.get(index))
                             .flat_map(|entity| {
                                 sketch_entity_locus_points(entity).into_iter().flatten()
                             })
@@ -760,10 +762,18 @@ pub(crate) fn project_relation_point_geometry(
                         (false, true) => framed,
                         (both, _) => {
                             let witnesses = match (both, solid.is_empty()) {
-                                (true, false) => "a curve end or centre of the sketch, or a vertex or circular-edge centre of the solid, lies on each of them",
-                                (true, true) => "a curve end or centre of the sketch lies on each of them",
-                                (false, false) => "when the decoder places the sketch's relation points, no curve end or centre of the sketch and no vertex or circular-edge centre of the solid lies on either of them",
-                                (false, true) => "when the decoder places the sketch's relation points, no curve end or centre of the sketch lies on either of them, and the decode holds no solid vertex or circular edge to compare",
+                                (true, false) => {
+                                    "a curve end or centre of the sketch, or a vertex or circular-edge centre of the solid, lies on each of them"
+                                }
+                                (true, true) => {
+                                    "a curve end or centre of the sketch lies on each of them"
+                                }
+                                (false, false) => {
+                                    "when the decoder places the sketch's relation points, no curve end or centre of the sketch and no vertex or circular-edge centre of the solid lies on either of them"
+                                }
+                                (false, true) => {
+                                    "when the decoder places the sketch's relation points, no curve end or centre of the sketch lies on either of them, and the decode holds no solid vertex or circular edge to compare"
+                                }
                             };
                             decisions.charge(
                                 marker.id(),
@@ -817,6 +827,14 @@ pub(crate) fn project_relation_point_geometry(
             } else {
                 None
             };
+            points
+                .entry(marker.id().to_owned())
+                .or_default()
+                .insert(sketch_id.clone());
+            by_sketch
+                .entry(sketch_id.clone())
+                .or_default()
+                .push(entities.len());
             entities.push(
                 SketchEntity::new(id, sketch_id, geometry)
                     .with_construction(true)
@@ -825,6 +843,7 @@ pub(crate) fn project_relation_point_geometry(
             );
             decisions.hold(marker.id());
         }
+        indexed = entities.len();
         let mut markers_by_id = HashMap::new();
         let mut marker_roster = Vec::new();
         for marker in &lane.sketch_entities {
@@ -834,6 +853,13 @@ pub(crate) fn project_relation_point_geometry(
         let marker_roster =
             super::endpoints::coordinate_rosters::CoordinateRosters::new(marker_roster);
         for marker in &lane.sketch_entities {
+            native_refs.extend(
+                entities
+                    .iter()
+                    .skip(native_indexed)
+                    .filter_map(|entity| entity.native_ref.clone()),
+            );
+            native_indexed = entities.len();
             let marker_offset = usize::try_from(marker.offset()).ok();
             let undetailed_arc_line = marker.kind() == SketchInputKind::Arc
                 && marker_offset.is_some_and(|offset| {
@@ -867,9 +893,7 @@ pub(crate) fn project_relation_point_geometry(
                     || undetailed_arc_line
                     || self_linked_curve_handle
                     || linked_curve_handle)
-                || entities
-                    .iter()
-                    .any(|entity| entity.native_ref.as_deref() == Some(marker.id()))
+                || native_refs.contains(marker.id())
             {
                 continue;
             }
@@ -905,15 +929,9 @@ pub(crate) fn project_relation_point_geometry(
                     .filter(|endpoint| {
                         endpoint.feature_ref == marker.feature_ref
                             && endpoint.coordinates_m.is_some()
-                            && entities.iter().any(|entity| {
-                                entity.sketch == *sketch
-                                    && matches!(
-                                        *entity.geometry.definition(),
-                                        SketchGeometryDefinition::Point { .. }
-                                    )
-                                    && (entity.native_ref.as_deref() == Some(endpoint.id())
-                                        || entity.geometry_ref.as_deref() == Some(endpoint.id()))
-                            })
+                            && points
+                                .get(endpoint.id())
+                                .is_some_and(|owners| owners.contains(sketch))
                     })
                 {
                     endpoints.push(endpoint);
@@ -1285,7 +1303,7 @@ pub(crate) fn project_relation_solved_line_geometry(
                     sketches
                         .iter()
                         .find(|candidate| candidate.id == *sketch)
-                        .and_then(|sketch| feature_sketch_marker_transform(sketch, QUANTUM, nodes))
+                        .and_then(|sketch| sketch_frame_marker_transform(sketch, QUANTUM))
                         .and_then(|transform| transform.apply(native))
                 } else {
                     unique_position
@@ -1336,9 +1354,7 @@ pub(crate) fn project_relation_solved_line_geometry(
                         sketches
                             .iter()
                             .find(|candidate| candidate.id == *sketch)
-                            .and_then(|sketch| {
-                                feature_sketch_marker_transform(sketch, QUANTUM, nodes)
-                            })
+                            .and_then(|sketch| sketch_frame_marker_transform(sketch, QUANTUM))
                     })
                     .flatten();
                 let mut candidates = Vec::new();
@@ -1799,9 +1815,7 @@ pub(crate) fn project_relation_solved_point_geometry(
                         sketches
                             .iter()
                             .find(|candidate| candidate.id == **sketch)
-                            .and_then(|sketch| {
-                                feature_sketch_marker_transform(sketch, QUANTUM, nodes)
-                            })
+                            .and_then(|sketch| sketch_frame_marker_transform(sketch, QUANTUM))
                             .and_then(|transform| transform.apply(native))
                     } else {
                         unique_position
@@ -2809,12 +2823,12 @@ pub(crate) fn project_relation_bindings_with_cache(
             owned_ids = LaneIds::new(lane);
             &owned_ids
         };
-        let owned_curve_markers;
-        let curve_markers = if let Some(cached) = cached {
-            cached.curve_markers()
+        let owned_listed_markers;
+        let listed_markers = if let Some(cached) = cached {
+            cached.record_markers()
         } else {
-            owned_curve_markers = curve_record_markers(lane);
-            &owned_curve_markers
+            owned_listed_markers = record_markers(lane);
+            &owned_listed_markers
         };
         for relation in &lane.relation_instances {
             let existing = constraints_by_native_ref.get(relation.id.as_str()).copied();
@@ -2963,7 +2977,7 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
         }
         for marker in &lane.sketch_entities {
-            if curve_markers.contains(marker.id()) {
+            if listed_markers.contains(marker.id()) {
                 continue;
             }
             let existing = constraints_by_native_ref.get(marker.id()).copied();
@@ -3518,7 +3532,6 @@ mod relation_geometry_tests {
             suppressed: false,
             native_ref: "feature-native".into(),
             role: crate::design_read::nodes::Role::Sketch(Some(sketch.clone())),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
@@ -3702,7 +3715,6 @@ mod relation_geometry_tests {
             suppressed: false,
             native_ref: FEATURE.into(),
             role: crate::design_read::nodes::Role::Sketch(Some(sketch_id.clone())),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
@@ -4159,7 +4171,6 @@ mod relation_geometry_tests {
             suppressed: false,
             native_ref: FEATURE.into(),
             role: crate::design_read::nodes::Role::SpatialSketch(Some(sketch.id.clone())),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };

@@ -408,11 +408,11 @@ pub(crate) fn write_semantic_with_records(
     if !assigned.is_empty() {
         content_losses.push(
             crate::loss::SldprtLossCode::WriterConfigurationIdentityAssigned.note(format!(
-            "{} configuration name(s) or partition index(es) SLDPRT cannot store as stated are \
+                "{} configuration name(s) or partition index(es) SLDPRT cannot store as stated are \
              written as the writer assigned them: {}",
-            assigned.len(),
-            assigned.join("; ")
-        )),
+                assigned.len(),
+                assigned.join("; ")
+            )),
         );
     }
     let source_scan = source_image.map(|image| &image.scan);
@@ -628,14 +628,32 @@ pub(crate) fn write_semantic_with_records(
         }
     }
     if let Some(units) = units {
-        losses.push(crate::loss::SldprtLossCode::WriterUnitsMemberGenerated.note(
-            "the document's linear unit code is written as SW_UnitsLinear in a generated Units \
+        losses.push(
+            crate::loss::SldprtLossCode::WriterUnitsMemberGenerated.note(
+                "the document's linear unit code is written as SW_UnitsLinear in a generated Units \
              member, a member no SolidWorks file is known to hold; SolidWorks files state it as \
              SW_UnitsLinear of the default saved-property carrier",
-        ));
+            ),
+        );
         members.push(&mut sections, &mut unwritten, "Units".into(), units);
     }
-    if !ir.model.tessellations.is_empty() {
+    for mesh in &ir.model.tessellations {
+        if matches!(
+            mesh.of,
+            cadmpeg_ir::tessellation::Meshed::Presentation { .. }
+        ) {
+            losses.push(
+                crate::loss::SldprtLossCode::WriterPmiMeshOmitted
+                    .note(format!("PMI mesh '{}' was not written", mesh.id)),
+            );
+        }
+    }
+    if ir.model.tessellations.iter().any(|mesh| {
+        !matches!(
+            mesh.of,
+            cadmpeg_ir::tessellation::Meshed::Presentation { .. }
+        )
+    }) {
         if let Some(retained) =
             retained_display_sections(ir, source.map(|source| &source.decoded), source_scan)
         {
@@ -760,7 +778,10 @@ pub(crate) fn write_semantic_with_records(
         .flat_map(|native| &native.feature_input_lanes)
         .map(|lane| (lane.id.as_str(), lane))
         .collect::<HashMap<_, _>>();
-    for lane in native.iter().flat_map(|native| &native.feature_input_lanes) {
+    let lanes = native
+        .as_ref()
+        .map_or(&[][..], |native| native.feature_input_lanes.as_slice());
+    for lane in lanes {
         let section = lane_section(lane, annotations);
         let histories = native
             .as_ref()
@@ -773,6 +794,7 @@ pub(crate) fn write_semantic_with_records(
                 lane,
                 source_lanes.get(lane.id.as_str()).copied(),
                 histories,
+                lanes,
                 &renames,
                 ctx,
                 ir.tolerances.linear,
@@ -1058,8 +1080,7 @@ fn native_skeleton_losses(
 /// withheld records, respectively.
 /// `curves` is `Reported` unless `retained_brep` is true because
 /// `WriterSphereSeamCurvesOmitted` accounts for withheld degenerate sphere-seam curves.
-/// `tessellations` stays `Written`: every mesh is written, and
-/// `WriterTessellationMetadataOmitted` charges only fields of written meshes.
+/// `tessellations` is `Reported`: PMI meshes are omitted and named.
 fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let brep_carried = if retained_brep { Written } else { Omitted };
@@ -1083,7 +1104,7 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         product_definitions: Omitted,
         occurrences: Omitted,
         drawings: Omitted,
-        tessellations: Written,
+        tessellations: Reported,
         point_clouds: Omitted,
         appearances: Reported,
         appearance_bindings: Reported,
@@ -1545,6 +1566,12 @@ pub(crate) fn configuration_partitions(
     let mut configurations = configurations.iter().collect::<Vec<_>>();
     configurations.sort_by_key(|configuration| configuration.ordinal);
     let mut generated = Generated::default();
+    let body_ids = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .collect::<HashSet<_>>();
     for configuration in configurations {
         let stored = match configuration.bodies.as_deref() {
             Some(_) => None,
@@ -1560,7 +1587,7 @@ pub(crate) fn configuration_partitions(
             ))
         })?;
         let mut bodies = configuration.bodies.as_deref().unwrap_or_default().to_vec();
-        bodies.retain(|body| ir.geometry.bodies.iter().any(|row| row.id == *body));
+        bodies.retain(|body| body_ids.contains(body));
         match stored {
             Some(state) => {
                 stored_partition(
@@ -1722,10 +1749,13 @@ fn bodiless_partition(
 
 fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr, CodecError> {
     let selected = selected.iter().cloned().collect::<HashSet<_>>();
-    if let Some(id) = selected
+    let body_ids = ir
+        .geometry
+        .bodies
         .iter()
-        .find(|id| !ir.geometry.bodies.iter().any(|body| &body.id == *id))
-    {
+        .map(|body| &body.id)
+        .collect::<HashSet<_>>();
+    if let Some(id) = selected.iter().find(|id| !body_ids.contains(*id)) {
         return Err(CodecError::malformed(format_args!(
             "configuration references missing body {}",
             id.as_str()
@@ -2124,12 +2154,16 @@ fn patch_retained_swobjects_metadata(
     attributes.sort_by(|left, right| (&left.0, Reverse(left.1)).cmp(&(&right.0, Reverse(right.1))));
 
     let mut written = BTreeMap::<String, Vec<String>>::new();
+    let mut payloads = HashMap::new();
+    if !attributes.is_empty() {
+        payloads.reserve(sections.len());
+        for (name, payload) in sections.iter_mut() {
+            payloads.entry(name.as_str()).or_insert(payload);
+        }
+    }
     for (stream, offset, attribute) in attributes {
         let id = attribute.id.as_str();
-        let Some(payload) = sections
-            .iter_mut()
-            .find_map(|(candidate, payload)| (*candidate == stream).then_some(payload))
-        else {
+        let Some(payload) = payloads.get_mut(stream.as_str()) else {
             unwritten.record(id, Unwritten::OwnerUnavailable, Held::Nothing);
             continue;
         };
@@ -2523,11 +2557,12 @@ fn lane_section(lane: &crate::records::FeatureInputLane, annotations: &Annotatio
 /// same id in the decoded source, is the decoder's reading of its own bytes,
 /// so nothing in it is edited: it is written as stored, with the renamed
 /// object names spliced in. Every other lane is checked against its payload
-/// first.
+/// and the lanes `beside` it first.
 fn lane_payload(
     lane: &crate::records::FeatureInputLane,
     stored: Option<&crate::records::FeatureInputLane>,
     histories: &[crate::records::FeatureHistory],
+    beside: &[crate::records::FeatureInputLane],
     renames: &[patch::FeatureInputRename],
     ctx: &DecodeContext<'_>,
     linear: cadmpeg_ir::scalar::PositiveLength,
@@ -2537,7 +2572,7 @@ fn lane_payload(
         splice_renamed_names(lane, &mut payload, renames)?;
         return Ok(payload);
     }
-    resolved_feature_payload(lane, histories, renames, ctx, linear)
+    resolved_feature_payload(lane, histories, beside, renames, ctx, linear)
 }
 
 /// The bytes written for one feature-input lane.
@@ -2546,10 +2581,12 @@ fn lane_payload(
 /// lane is written as it stands. `renames` carries the write-side object-name
 /// changes that `synchronize_feature_input_names` derived from the neutral
 /// feature names; `splice_renamed_names` writes each one into the emitted
-/// payload. `linear` is the document's linear tolerance.
+/// payload. The sketches that the lanes `beside` represent own no detached
+/// run of `lane`. `linear` is the document's linear tolerance.
 fn resolved_feature_payload(
     lane: &crate::records::FeatureInputLane,
     histories: &[crate::records::FeatureHistory],
+    beside: &[crate::records::FeatureInputLane],
     renames: &[patch::FeatureInputRename],
     ctx: &DecodeContext<'_>,
     linear: cadmpeg_ir::scalar::PositiveLength,
@@ -2620,10 +2657,11 @@ fn resolved_feature_payload(
         &expected_lane.scalars,
         &expected_lane.classes,
     )?;
-    crate::resolved_features::bindings::bind_scalar_operands(
+    crate::resolved_features::bindings::bind_scalar_operands_beside(
         ctx,
         histories,
         std::slice::from_mut(&mut expected_lane),
+        beside,
         linear,
     )?;
     if !crate::resolved_features::scalars::scalar_indices_match(
@@ -3194,6 +3232,14 @@ fn retained_display_sections(
     let (Some(baseline), Some(scan)) = (baseline, scan) else {
         return None;
     };
+    if ir.model.tessellations.iter().any(|mesh| {
+        matches!(
+            mesh.of,
+            cadmpeg_ir::tessellation::Meshed::Presentation { .. }
+        )
+    }) {
+        return None;
+    }
     let mut original = baseline.ir.model.tessellations.iter().collect::<Vec<_>>();
     let mut current = ir.model.tessellations.iter().collect::<Vec<_>>();
     original.sort_by(|left, right| left.id.cmp(&right.id));
@@ -3310,12 +3356,12 @@ pub(crate) fn validate_feature_graph(
                         Some(None) => {
                             return Err(CodecError::Malformed(
                                 "feature parent source id names more than one feature".into(),
-                            ))
+                            ));
                         }
                         None => {
                             return Err(CodecError::Malformed(
                                 "feature references missing parent".into(),
-                            ))
+                            ));
                         }
                     }
                 }
@@ -3340,6 +3386,12 @@ fn tessellation_payload(
         .model
         .tessellations
         .iter()
+        .filter(|mesh| {
+            !matches!(
+                mesh.of,
+                cadmpeg_ir::tessellation::Meshed::Presentation { .. }
+            )
+        })
         .map(sequential_tessellation)
         .collect::<Result<Vec<_>, _>>()?;
     let mut omitted = Vec::new();

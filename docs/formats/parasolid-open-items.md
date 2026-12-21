@@ -171,20 +171,25 @@ branch point and the singularity with the chord.
 
 **Question.** Which field lists does a direct schema token
 `SCH_<modeller>_<schema>` state when its schema number has no established
-field lists, such as 12102, 16100, or 31001? Which field lists do the node
+field lists, such as pre-11004 schemas (`1012`, `3000`, `4035`, `4039`, `5041`,
+`5054`, `5059`, `7007`, `9003`, `9008`, `10004`), `12102`, `16004`, `16100`,
+`18007`, `19008`, or `31001`? Which field lists do the node
 type 176 of schema 26105 and the mesh and polyline types of schema 30000
 state?
 
 **Known.** `parasolid.md` §2, §2.1, and §2.2 give the base-11004,
 base-13006, schema-30100, schema-26105, and schema-30000 field lists. Schema
 32001 declares the same edits over base 13006 as schema 30100 for each type
-that both declare. A direct stream whose schema number is below 13006 frames
-to its terminator under the base-11004 lists, and one whose schema number is
-from 30100 to 32001 frames to its terminator under the schema-30100 lists. A
-schema-16100 stream frames to its terminator under the base-13006 lists with
-the schema-30100 LIST list. The schema-30100 ASSEMBLY list inserts pointers
-`mesh` 1006 and `polyline` 1008 after `point` and appends pointer
-`mesh_offset_data` 206. A direct schema-26105 stream that transmits several
+that both declare. A direct stream whose schema number is below 13006 and at
+least 11004 frames to its terminator under the base-11004 lists, and one whose
+schema number is from 30100 to 32001 frames to its terminator under the
+schema-30100 lists. Pre-11004 direct schemas and direct schemas `16004`,
+`18007` (including bare-binary streams), and `19008` have no established field
+lists; text and bare-binary readers stop before their node sequences and charge
+`kernel.schema-base-unestablished`, `source.text-stream-stopped`, or
+`source.bare-stream-unframed`. A schema-16100 stream frames to its terminator
+under the base-13006 lists with
+the schema-30100 LIST list. A direct schema-26105 stream that transmits several
 bodies starts with a type-176 node of u32 `n_entries`, u32
 `index_map_offset`, pointers `next_block` 176 and `reference` 1001, and a
 variable pointer array `entries` 1001. The entries name the BODY nodes of the
@@ -237,12 +242,13 @@ chord-rule parameters of the chart points, the TRIMMED_CURVE `parm_1` and
 parameter outside the chart's domain as a chart parameter plus whole periods
 of the domain width?
 
-**Known.** A TRIMMED_CURVE whose interval crosses the seam of a closed chart
-states one parameter past an end of the chart domain, and its stored point
-lies near the chart at that parameter less the domain width. The decoder
-reduces such a parameter by whole periods of the domain width and admits the
-wrapper when each stored point lies within `chordal_error` of the chart there
-and the wrapper spans at most one period. Other seam-crossing wrappers miss
+**Known.** A TRIMMED_CURVE whose interval crosses the seam of a closed
+non-periodic degree-1 polynomial chart states one parameter past an end of the
+chart domain, and its stored point lies near the chart at that parameter less
+the domain width. The decoder reduces such a parameter by whole periods of the
+domain width and admits the wrapper when the chart end poles coincide within
+`1e-8` m, each stored point lies within the larger of `chordal_error` and
+`1e-8` m of the chart there, and the wrapper spans at most one period. Other seam-crossing wrappers miss
 the chart at the reduced parameter by up to 3 % of the domain width, which is
 the parameter difference of the item "Native parameter of an `xyz3` chart
 point". The decoder does not admit those wrappers, and their edges keep an
@@ -382,3 +388,143 @@ application shows with the stored records.
 
 **Conflict.** `parasolid.md` §5.1 and §5.3 state an owner for these records
 that the `.sldprt` reading does not use.
+
+
+## Shell roles without reciprocal boundary chains
+
+**Question.** Which stored relation gives exterior and cavity roles when
+opposite-side FACE ownership is absent or incomplete?
+
+**Known.** Section 5.3 gives the roles that reciprocal face chains prove.
+The REGION type follows its optional frame pointer in the nine-field form.
+The seven- and eight-field forms place the type directly after the shell
+pointer. Each form gives the same solid and void region graph. A shell whose
+opposite-side chain does not resolve retains an unresolved role.
+
+**Need.** Transmit a hollow solid and the same solid with its cavity removed,
+under field lists with and without the REGION frame pointer. Compare REGION,
+SHELL, and both sides of FACE ownership where a boundary chain is incomplete.
+
+## 80-column line wrapping inside standalone transmit-file preambles
+
+**Question.** Can a standalone transmit-file preamble wrap a `KEY=value;` entry
+across an 80-column line break, and which characters mark continuation lines?
+
+**Known.** `parasolid.md` §3.1 states that preamble sections hold `KEY=value;`
+lines ending with LF or CR LF. Real standalone preambles wrap lines at 80
+characters, splitting keys and values (including `FORMAT=text`) across line
+breaks before the terminating `;`. The preamble reader in `xt/file.rs` splits on
+line terminators without joining wrapped lines, so wrapped entries trigger
+`header.metadata-noncanonical`, `header.format-undeclared`, or an `xt:unknown`
+dialect refusal.
+
+**Need.** Transmit one model in text form with long preamble values and compare
+line breaks inside `**PART1;` through `**PART3;` against the unwrapped
+`KEY=value;` pairs.
+
+## BLEND_SURF rail order when support contacts never both evaluate
+
+**Question.** Which serialized support forms the `s = 0` rail of a `BLEND_SURF`
+canal when the two support contacts never both evaluate at the spine stations
+nearest the face vertices?
+
+**Known.** `parasolid.md` §6.5 states that a construction without a solved cache
+orders its supports by the `s = 0` rail read at the spine parameters nearest the
+face vertices, and keeps serialized support order when those sections do not
+evaluate or disagree. The decoder charges `carrier.blend-section-order-assumed`
+or `geometry.carrier-assumed` when it falls back to serialized support order.
+
+**Need.** Construct a blend whose support contacts fail to evaluate at one end
+and transmit it with and without a solved surface cache. Compare the stored
+support order and `thumb_weight` values with the `s = 0` rail of the surface.
+
+## Trim parameters outside a non-periodic degree-1 intersection chart
+
+**Question.** Which curve does a `TRIMMED_CURVE` on a non-periodic degree-1
+intersection chart define when its stored `parm_1` or `parm_2` lies outside the
+chart's knot domain?
+
+**Known.** The decoder bounds such a wrapper by the chart span between the
+stored parameters, placing the stored `point_1` and `point_2` as end poles, and
+charges `intersection.chart-trim-bound-assumed` or `geometry.carrier-assumed`.
+The separate open item "Parameter of a closed chart outside its domain" covers
+seam-crossing wrappers on closed charts.
+
+**Need.** Save an open intersection curve trimmed past one chart domain end,
+transmitted as a partition and with its Deltas. Compare the `TRIMMED_CURVE`
+endpoints and parameters with the `ext11` chart points and native `t` lane.
+
+## Missing LIMIT record on an open intersection chart
+
+**Question.** Does an open intersection chart whose referenced `LIMIT` record is
+absent from the stream end at the chart endpoint, or at another point derived
+from topology or support surfaces?
+
+**Known.** `parasolid.md` §6.3 states that when a `LIMIT` reference does not
+resolve and no unique carrying `EDGE` supplies a matching endpoint, the host may
+read the chart endpoint as the missing curve end and charge
+`intersection.limit-absent-assumed` (or `geometry.carrier-assumed`).
+
+**Need.** Save a model containing an intersection whose `LIMIT` record is
+omitted or unresolvable, with its Deltas stream and incident edge vertices.
+Compare the chart endpoint with the exact vertex coordinates and `ext11` end.
+
+## FIN pcurve attachment when support evaluation fails at the ends
+
+**Question.** Does a `FIN`-carried `SP_CURVE` whose support surface does not
+evaluate at the pcurve ends still bound that coedge?
+
+**Known.** `parasolid.md` §5.3 attaches the pcurve by its `FIN` reference when
+its `SP_CURVE.surface` equals the owning `FACE.surface` in the same stream and
+support evaluation fails at the ends. The decoder charges
+`topology.fin-pcurve-incidence-assumed`.
+
+**Need.** Transmit a face with a tolerant edge whose `SP_CURVE` lies on a
+non-evaluable procedural support (such as a blend or nested offset). Verify
+whether the pcurve ends match the edge vertices on the kernel's evaluated
+surface.
+
+## Unpaired FIN forward link in a closed loop ring
+
+**Question.** When a `LOOP` ring contains a `FIN` whose `forward_fin` names no
+reciprocal `FIN` in the same loop, which ring order is authoritative: the
+closed `backward_fin` chain or the `forward_fin` links?
+
+**Known.** `parasolid.md` §5.3 follows the closed `backward_fin` ring, omits the
+unpaired `forward_fin` link, and charges `topology.fin-link-unpaired-assumed`.
+
+**Need.** Save and reopen a model containing a loop with a non-reciprocal
+`forward_fin` link and compare the kernel's traversed coedge order against the
+stored `forward_fin` and `backward_fin` pointers.
+
+## OFFSET_SURF primary scale and Deltas state_scalar
+
+**Question.** What do the primary `OFFSET_SURF` `scale:f64` field and the
+status-framed Deltas `state_scalar:f64` field encode?
+
+**Known.** `parasolid.md` §6.1 records that primary `OFFSET_SURF` (type 60)
+follows `offset_distance` with an internal-use `scale:f64` that may be null, and
+that the status-framed Deltas form continues with a finite `state_scalar:f64`
+(null sentinel `c2bc928f996e0000`) whose role is unassigned. The decoder ignores
+both values.
+
+**Need.** Save an offset face with positive, negative, and zero offset distances
+and flipped sense in both partition and Deltas streams. Compare `scale` and
+`state_scalar` across each variant.
+
+## HELIX_CU_FORM and HELIX_SU_FORM field semantics and carrier ownership
+
+**Question.** Which values does the `hand` byte take on `HELIX_CU_FORM` (163)
+and `HELIX_SU_FORM` (184), what do the two elements of `turns` measure, and how
+do these nodes attach to procedural carriers (`PE_CURVE` 130 / `PE_SURF` 120)?
+
+**Known.** `parasolid.md` §4.3 lists the schema-13006 fields: `HELIX_CU_FORM`
+stores vectors `axis_pt` and `axis_dir`, byte `hand`, interval `turns`, and
+reals `pitch`, `gap`, and `tol`; `HELIX_SU_FORM` stores vectors `axis_pt`,
+`axis_dir`, and `point`, byte `hand`, interval `turns`, and reals `pitch` and
+`tol`. Primary framing retains them with `topology.primary-family-unread` (or
+`geometry.family-not-transferred`) without projecting a neutral helix.
+
+**Need.** Save a right-hand and a left-hand helix curve and helical surface,
+changing `pitch` and turn count independently. Compare `hand`, `turns`, `pitch`,
+`gap`, `tol`, and owning `PE_CURVE`/`PE_SURF` references.

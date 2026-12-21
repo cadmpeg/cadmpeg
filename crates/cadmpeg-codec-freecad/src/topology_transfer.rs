@@ -153,14 +153,27 @@ pub(crate) fn transfer(
         &ir.geometry.coedges[starts.coedges..],
         losses,
     );
-    close_radial_rings(&mut ir.geometry.coedges);
-    let referenced_pcurves = referenced_pcurve_ids(&ir.geometry.coedges);
-    ir.geometry
-        .pcurves
-        .retain(|pcurve| referenced_pcurves.contains(&pcurve.id));
+    let coedges = &mut ir.geometry.coedges[starts.coedges..];
+    close_radial_rings(coedges);
+    let referenced_pcurves = referenced_pcurve_ids(coedges);
+    retain_suffix(&mut ir.geometry.pcurves, starts.pcurves, |pcurve| {
+        referenced_pcurves.contains(&pcurve.id)
+    });
     Ok(occurrences)
 }
 
+fn retain_suffix<T>(items: &mut Vec<T>, start: usize, mut keep: impl FnMut(&T) -> bool) {
+    let mut dest = start;
+    for i in start..items.len() {
+        if keep(&items[i]) {
+            if dest != i {
+                items.swap(dest, i);
+            }
+            dest += 1;
+        }
+    }
+    items.truncate(dest);
+}
 /// The lengths of the topology arenas whose ids a repeated shape listing can
 /// restate, before one payload is transferred.
 struct RepeatableStarts {
@@ -168,6 +181,7 @@ struct RepeatableStarts {
     shells: usize,
     faces: usize,
     loops: usize,
+    pcurves: usize,
     coedges: usize,
 }
 
@@ -178,6 +192,7 @@ impl RepeatableStarts {
             shells: ir.geometry.shells.len(),
             faces: ir.geometry.faces.len(),
             loops: ir.geometry.loops.len(),
+            pcurves: ir.geometry.pcurves.len(),
             coedges: ir.geometry.coedges.len(),
         }
     }
@@ -835,9 +850,14 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             .map_err(CodecError::malformed)?;
         if shape.kind() == TextShapeKind::Shell {
             let mut face_uses = Vec::new();
-            face_uses.extend(shape.children.iter().filter(|child| {
-                self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Face
-            }));
+            for child in shape
+                .children
+                .iter()
+                .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Face)
+            {
+                self.note_zero_area_face(child, transform)?;
+                face_uses.push(child);
+            }
             let components = self.face_components(ctx, &face_uses, transform)?;
             let mut shell_ids = Vec::new();
             for (component_index, component) in components.iter().enumerate() {
@@ -891,6 +911,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     orientation: TextOrientation::Forward,
                     location: 0.into(),
                 };
+                self.note_zero_area_face(&shape_use, transform)?;
                 if let Some(face) = self.append_face(
                     ir,
                     &shell_id,
@@ -1492,7 +1513,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             _ => {
                 return Err(CodecError::Malformed(
                     "non-polygon edge representation reached polygon transfer".into(),
-                ))
+                ));
             }
         };
         let id = Self::polygon_curve_id(edge, ordinal, false)?;
@@ -1766,6 +1787,96 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
         }
         Ok(id)
+    }
+
+    /// Charge the loss for a face that encloses no (u, v) area.
+    fn note_zero_area_face(
+        &mut self,
+        face_use: &TextShapeUse,
+        parent: Located,
+    ) -> Result<(), CodecError> {
+        let face_transform = self.compose(parent, self.location(face_use.location)?)?;
+        let face = self.shape(face_use.shape)?;
+        let TextTShapeGeometry::Face {
+            surface: Some(surface),
+            location,
+            ..
+        } = face.geometry
+        else {
+            return Ok(());
+        };
+        let surface_transform = self.compose(face_transform, self.location(location)?)?;
+        if self.encloses_no_area(face, face_transform, surface, surface_transform)? {
+            self.losses.push(FreecadLossCode::TopologyZeroAreaSeamFace.note(format!(
+                "payload {} face shape {} runs each boundary wire out and back along one seam edge on one parameter-space curve, so it encloses no (u, v) area: the face is kept as stored",
+                self.payload.id, face_use.shape,
+            )));
+        }
+        Ok(())
+    }
+
+    /// Whether each boundary wire of a face uses one edge forward and reversed,
+    /// and both uses read the same parameter-space curve on the face surface.
+    fn encloses_no_area(
+        &self,
+        face: &TextTShape,
+        face_transform: Located,
+        surface: crate::brep::TableRef<TextSurface>,
+        surface_transform: Located,
+    ) -> Result<bool, CodecError> {
+        let mut wires = 0_usize;
+        for wire_use in face
+            .children
+            .iter()
+            .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Wire)
+        {
+            if !is_boundary(wire_use.orientation) {
+                continue;
+            }
+            let wire_transform = self.compose(face_transform, self.location(wire_use.location)?)?;
+            let uses = self
+                .shape(wire_use.shape)?
+                .children
+                .iter()
+                .filter(|child| {
+                    self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Edge
+                        && is_boundary(child.orientation)
+                })
+                .collect::<Vec<_>>();
+            let [first, second] = uses.as_slice() else {
+                return Ok(false);
+            };
+            if first.shape != second.shape
+                || first.location != second.location
+                || is_reversed(first.orientation) == is_reversed(second.orientation)
+            {
+                return Ok(false);
+            }
+            let TextTShapeGeometry::Edge {
+                representations, ..
+            } = &self.tables.tshapes[first.shape - 1].geometry
+            else {
+                return Ok(false);
+            };
+            let edge_transform = self.compose(wire_transform, self.location(first.location)?)?;
+            let PcurveSelection::Selected(_, TextEdgeRepresentation::PcurvePair { curves, .. }) =
+                select_pcurve_representation(
+                    representations,
+                    &self.tables,
+                    &self.locations,
+                    edge_transform,
+                    surface.index(),
+                    surface_transform,
+                )?
+            else {
+                return Ok(false);
+            };
+            if self.tables.curve2ds[curves[0] - 1] != self.tables.curve2ds[curves[1] - 1] {
+                return Ok(false);
+            }
+            wires += 1;
+        }
+        Ok(wires > 0)
     }
 
     fn face_pcurve(
@@ -2142,8 +2253,12 @@ fn pcurve_loss(
     error: Option<&PcurveGeometryError>,
 ) -> LossNote {
     let message = match error {
-        Some(error) => format!("payload {payload_id} curve2ds index {curve_index} could not enter neutral geometry: {error}"),
-        None => format!("payload {payload_id} curve2ds index {curve_index} could not enter neutral geometry"),
+        Some(error) => format!(
+            "payload {payload_id} curve2ds index {curve_index} could not enter neutral geometry: {error}"
+        ),
+        None => format!(
+            "payload {payload_id} curve2ds index {curve_index} could not enter neutral geometry"
+        ),
     };
     FreecadLossCode::PcurveNotTransferred.note(message)
 }
@@ -2584,6 +2699,7 @@ fn retain_free_vertex_incidence(
     {
         return;
     }
+    let mut with_faces = None;
     let mut removed_shells = HashSet::default();
     for shell in &mut ir.geometry.shells[starts.shells..] {
         let before = shell.members.len();
@@ -2602,14 +2718,24 @@ fn retain_free_vertex_incidence(
         });
         if shell.members.len() != before
             && shell.members.is_empty()
-            && !ir.geometry.faces.iter().any(|face| face.shell == shell.id)
+            && !with_faces
+                .get_or_insert_with(|| {
+                    ir.geometry.faces[starts.faces..]
+                        .iter()
+                        .map(|face| &face.shell)
+                        .collect::<HashSet<_>>()
+                })
+                .contains(&shell.id)
         {
             removed_shells.insert(shell.id.clone());
         }
     }
-    ir.geometry
-        .shells
-        .retain(|shell| !removed_shells.contains(&shell.id));
+    if removed_shells.is_empty() {
+        return;
+    }
+    retain_suffix(&mut ir.geometry.shells, starts.shells, |shell| {
+        !removed_shells.contains(&shell.id)
+    });
     let mut removed_regions = HashSet::default();
     for region in &mut ir.geometry.regions[starts.regions..] {
         let before = region.stated_shells().count();
@@ -2618,9 +2744,11 @@ fn retain_free_vertex_incidence(
             removed_regions.insert(region.id.clone());
         }
     }
-    ir.geometry
-        .regions
-        .retain(|region| !removed_regions.contains(&region.id));
+    if !removed_regions.is_empty() {
+        retain_suffix(&mut ir.geometry.regions, starts.regions, |region| {
+            !removed_regions.contains(&region.id)
+        });
+    }
 }
 
 fn retain_wire_edges(coedges: &[Coedge], edges: &mut Vec<EdgeId>) {

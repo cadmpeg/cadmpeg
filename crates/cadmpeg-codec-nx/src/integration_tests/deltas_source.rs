@@ -184,7 +184,7 @@ fn coherent_schema_edits_preserving_declaration_digest_fail_source_comparison() 
                     field_definition["n_elements"] = json!(1);
                     field_definition["transmit"] = json!(false);
                 }
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
         });
         structurally_valid(&ir);
@@ -343,7 +343,9 @@ fn changed_retained_bytes_and_complete_to_stopped_edits_fail_comparison() {
     let mut edited_fidelity = fidelity.clone();
     replace_bytes(
         &mut edited_fidelity,
-        RetainedBytes::Inline { data: changed },
+        RetainedBytes::Inline {
+            data: changed.into(),
+        },
     );
     source_error(&ir, &edited_fidelity);
 
@@ -358,7 +360,9 @@ fn changed_retained_bytes_and_complete_to_stopped_edits_fail_comparison() {
     let mut edited_fidelity = fidelity;
     replace_bytes(
         &mut edited_fidelity,
-        RetainedBytes::Inline { data: changed },
+        RetainedBytes::Inline {
+            data: changed.into(),
+        },
     );
     source_error(&edited_ir, &edited_fidelity);
 }
@@ -380,7 +384,7 @@ fn stopped_owner_reports_prefix_scope_and_authenticates_the_residual_suffix() {
         .message
         .contains(&format!("offset {stop} (UnsupportedPacket)")));
     *bytes.last_mut().unwrap() ^= 1;
-    replace_bytes(&mut fidelity, RetainedBytes::Inline { data: bytes });
+    replace_bytes(&mut fidelity, RetainedBytes::Inline { data: bytes.into() });
     source_error(&ir, &fidelity);
 }
 
@@ -493,7 +497,7 @@ fn metadata_values_digests_identity_and_complete_record_sets_are_authenticated()
                         record["inflated_offset"].as_u64().unwrap()
                     ));
                 }
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
         });
         if change != "identity" {

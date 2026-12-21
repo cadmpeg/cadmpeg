@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face operand history candidates and transitions.
 
-use super::binding_histories::{visit_histories_parallel, BindingHistories};
+use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
 use super::cache::SnapshotCache;
 use super::edge_operand_history::keep_first_error;
@@ -284,7 +284,7 @@ pub(crate) fn bind_face_operand_history_candidates(
     let recipe_record_indices = recipes
         .iter()
         .filter_map(|recipe| Some((recipe.id.as_str(), recipe.record_index?.value)))
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     let lookup = StateLookup::new(histories.get());
     let scope_index = super::binding_histories::scope_index(scopes);
     let mut ids = crate::history_records::fast_map::FastSet::default();
@@ -292,8 +292,7 @@ pub(crate) fn bind_face_operand_history_candidates(
         .iter()
         .all(|operand| ids.insert(operand.id.as_str()));
     drop(ids);
-    let mut jobs = Vec::new();
-    for (position, operand) in operands.iter_mut().enumerate() {
+    for operand in operands.iter_mut() {
         operand.preceding_candidate_faces.clear();
         operand.changed_candidate_faces.clear();
         operand.historical_support_contexts.clear();
@@ -303,48 +302,56 @@ pub(crate) fn bind_face_operand_history_candidates(
         operand.resolved_face_slots.clear();
         operand.resolved_active_face = None;
         operand.recipe_face_bindings = None;
+    }
+    let resolve_job = |operand: &crate::records::topology::face::DesignFaceOperand| {
         let stream = crate::ids::native_stream(&operand.id);
-        let Some(&Some(scope)) = scope_index.get(&(stream, operand.scope_record_index)) else {
-            continue;
-        };
+        let scope = *scope_index.get(&(stream, operand.scope_record_index))?;
+        let scope = scope?;
         let bound = match scope_histories.get(&scope.id) {
-            Some(name) => {
-                let Some(index) = lookup.named(name) else {
-                    continue;
-                };
-                Some(index)
-            }
+            Some(name) => Some(lookup.named(name)?),
             None => None,
         };
-        let Some(state_id) = scope.history_state_id() else {
-            continue;
-        };
-        let Some(previous) = scope
+        let state_id = scope.history_state_id()?;
+        let previous = scope
             .previous_history_state_id()
-            .or_else(|| lookup.previous(bound, state_id))
-        else {
-            continue;
-        };
-        let Some((history_index, state_index, previous_index)) =
-            lookup.pair(bound, state_id, previous)
-        else {
-            continue;
-        };
-        jobs.push((
-            history_index,
-            previous_index,
-            (position, scope, state_index, operand),
-        ));
+            .or_else(|| lookup.previous(bound, state_id))?;
+        let (history_index, state_index, previous_index) =
+            lookup.pair(bound, state_id, previous)?;
+        Some((history_index, previous_index, scope, state_index))
+    };
+    let workers = cadmpeg_core::parallelism();
+    let resolved_jobs: Vec<_> = if workers > 1 && operands.len() >= 64 {
+        let chunk_size = (operands.len() / workers).clamp(16, 128);
+        let chunks: Vec<_> = operands.chunks(chunk_size).collect();
+        crate::scoped::ordered(chunks.len(), |ci| {
+            chunks[ci].iter().map(resolve_job).collect::<Vec<_>>()
+        })
+        .into_iter()
+        .flatten()
+        .collect()
+    } else {
+        operands.iter().map(resolve_job).collect()
+    };
+    let mut jobs = Vec::new();
+    for (position, (operand, resolved)) in operands.iter_mut().zip(resolved_jobs).enumerate() {
+        if let Some((history_index, previous_index, scope, state_index)) = resolved {
+            jobs.push((
+                history_index,
+                previous_index,
+                (position, scope, state_index, operand),
+            ));
+        }
     }
     let mut first_error = None;
     let mut withdrawals = super::fallback_face::Withdrawals::default();
-    let results = visit_histories_parallel(
+    let results = visit_histories_with_topology(
         histories.reborrow(),
         jobs,
         independent,
         |histories,
          history_index,
          previous_index,
+         topology,
          group,
          (first_error, withdrawals): &mut (Option<_>, super::fallback_face::Withdrawals)| {
             let Some(history) = histories.get(history_index) else {
@@ -354,9 +361,6 @@ pub(crate) fn bind_face_operand_history_candidates(
                 return;
             };
             let held = crate::history_records::HeldTopologies::new(histories);
-            let Some(topology) = held.topology(history, previous) else {
-                return;
-            };
             let mut caches = FaceOperandCaches::default();
             for (position, scope, state_index, operand) in group {
                 let Some(state) = history.states().get(state_index) else {
@@ -478,7 +482,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     operand: &mut crate::records::topology::face::DesignFaceOperand,
     transition: &FaceOperandTransition<'a>,
     operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-    recipe_record_indices: &HashMap<&str, i32>,
+    recipe_record_indices: &crate::history_records::fast_map::FastMap<&str, i32>,
     caches: &mut FaceOperandCaches<'a>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -497,14 +501,28 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         face_recipes,
     } = caches;
     let stream = crate::ids::native_stream(&operand.id);
+    let group_record = operand.group_record_index();
+    let matching = std::cell::OnceCell::new();
+    let matching_groups = || {
+        matching
+            .get_or_init(|| {
+                operand_groups
+                    .iter()
+                    .filter(|group| {
+                        crate::ids::native_stream(&group.id) == stream
+                            && group.scope_record_index == scope.record_index
+                            && Some(group.record_index) == group_record
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .iter()
+            .copied()
+    };
     let feature_family = crate::design::design_feature_family(&scope.kind());
     let (extrude_face_role, selected_start_group) =
         if feature_family == Some(crate::design::DesignFeatureFamily::Extrude) {
-            let mut extrude_face_groups = operand_groups.iter().filter(|group| {
-                crate::ids::native_stream(&group.id) == stream
-                    && group.scope_record_index == scope.record_index
-                    && Some(group.record_index) == operand.group_record_index()
-                    && group.extrude_face_role().is_some()
+            let mut extrude_face_groups = matching_groups().filter(|group| {
+                group.extrude_face_role().is_some()
                     && operand
                         .group_member_ordinal()
                         .and_then(|ordinal| usize::try_from(ordinal).ok())
@@ -551,6 +569,25 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     if reads_index {
         let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
         recipe_face = recipe_index.resolve(operand);
+        if recipe_face.is_none() {
+            match recipe_index.resolve_boundary_program(
+                operand,
+                &cadmpeg_core::decode::WorkBudget::new(
+                    super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK,
+                ),
+            ) {
+                Ok(face) => recipe_face = face,
+                Err(cadmpeg_core::decode::BudgetExhausted) => {
+                    withdrawals.losses.push(
+                        crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                            "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
+                            operand.id,
+                            super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK
+                        )),
+                    );
+                }
+            }
+        }
         if recipe_face.is_none()
             && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
             && is_profile_operand(operand, scope, operand_groups)
@@ -562,14 +599,19 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             recipe_face = stale_reference_face(operand, topology, recipe_index)?;
             reading = RecipeReading::StaleReference;
         }
-        if recipe_face.is_none() && has_extrude_face_group {
+        if recipe_face.is_none()
+            && (has_extrude_face_group
+                || scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace)
+        {
             recipe_face = recipe_index.resolve_every_name(operand);
             reading = RecipeReading::EveryName;
         }
     }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
-        operand.resolved_face_slots = recipe_face.into_iter().collect();
-        return Ok(());
+        if let Some(face) = recipe_face {
+            select_recipe_face(operand, face, reading, withdrawals);
+            return Ok(());
+        }
     }
     if let Some(recipe_record_index) = recipe_record_indices.get(operand.recipe_id.as_str()) {
         operand.candidate_faces =
@@ -642,19 +684,14 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         if feature_family != Some(crate::design::DesignFeatureFamily::Extrude) {
             return None;
         }
-        let group_record_index = operand.group_record_index()?;
-        let mut groups = operand_groups.iter().filter(|group| {
-                crate::ids::native_stream(&group.id) == stream
-                    && group.scope_record_index == scope.record_index
-                    && group.record_index == group_record_index
-                    && group.extrude_role().is_some_and(|role| {
-                        matches!(
-                            role,
-                            crate::records::topology::extrude_selection::DesignExtrudeOperandRole::Faces(_)
-                        )
-                    })
-                    && group.extrude_face_role().is_some()
-            });
+        let mut groups = matching_groups().filter(|group| {
+            group.extrude_role().is_some_and(|role| {
+                matches!(
+                    role,
+                    crate::records::topology::extrude_selection::DesignExtrudeOperandRole::Faces(_)
+                )
+            }) && group.extrude_face_role().is_some()
+        });
         groups.next()?;
         if groups.next().is_some() {
             return None;
@@ -749,12 +786,8 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             == Some(crate::design::DesignFeatureFamily::Shell)
             || operand
                 .group_record_index()
-                .is_some_and(|group_record_index| {
-                    let mut groups = operand_groups.iter().filter(|group| {
-                        crate::ids::native_stream(&group.id) == stream
-                            && group.scope_record_index == scope.record_index
-                            && group.record_index == group_record_index
-                    });
+                .is_some_and(|_| {
+let mut groups=matching_groups();
                     let Some(group) = groups.next() else {
                         return false;
                     };
@@ -776,6 +809,17 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             } else {
                 direct
             }
+        }
+        crate::records::feature::scope::DesignScopePayload::DeleteFace => {
+            crate::design::face_resolve::resolve_surface_delete_face_history_set(operand)
+                .or_else(|| {
+                    crate::design::face_resolve::resolve_bounded_face_history_candidates(operand)
+                        .filter(|slots| {
+                            !slots.is_empty()
+                                && slots.iter().all(|slot| changed_faces.contains(slot))
+                        })
+                })
+                .unwrap_or_default()
         }
         _ => {
             let direct =

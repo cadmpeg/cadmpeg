@@ -242,7 +242,7 @@ fn generated_f3d_rewrites_binaryfile4_nurbs_integer_fields() {
         panic!("procedural carrier with a solved cache")
     };
     let SolvedCurveGeometry::Nurbs(mut nurbs) = cache.clone() else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let mut control_points = nurbs.pole_rows().raw_points();
     control_points[1].z = 4.5;
@@ -427,9 +427,7 @@ fn decode_retains_generated_asm_history_graph() {
 #[test]
 fn generated_f3d_rewrites_fixed_delta_state_header() {
     let source = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated history decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut edited, _, fidelity) = decoded.into_parts();
     let histories = crate::test_support::history::with_state_children(&source, &edited);
     update_f3d_native(&mut edited, |native| {

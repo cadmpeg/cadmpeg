@@ -19,7 +19,7 @@ use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Fraction;
-use cadmpeg_ir::tessellation::TessellationId;
+use cadmpeg_ir::tessellation::{Meshed, TessellationId};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -98,10 +98,18 @@ pub(super) fn decode(
             .model
             .tessellations
             .iter()
-            .map(|item| item.id.as_str())
+            .map(|item| item.id.as_str().to_owned())
             .collect::<std::collections::BTreeSet<_>>(),
         callouts,
     };
+    let mesh_indices = ir
+        .model
+        .tessellations
+        .iter()
+        .enumerate()
+        .filter(|(_, mesh)| matches!(mesh.of, Meshed::Definition { .. }))
+        .map(|(i, mesh)| (mesh.id.clone(), i))
+        .collect::<HashMap<_, _>>();
     let occurrence_indices_by_id = ir
         .model
         .occurrences
@@ -192,6 +200,14 @@ pub(super) fn decode(
                 .get(target)
                 .is_some_and(super::pmi::is_supported_invisibility_target)
             {
+                continue;
+            }
+            let mesh_id = TessellationId::from(ids::tessellation(kind!("mesh"), target));
+            if let Some(&index) = mesh_indices.get(&mesh_id) {
+                let mesh = &mut ir.model.tessellations[index];
+                if let Meshed::Definition { visible, .. } = &mut mesh.of {
+                    *visible = Some(false);
+                }
                 continue;
             }
             let (body_ids, target_supported) =
@@ -1034,7 +1050,7 @@ struct EntityIds<'a> {
     pmi: BTreeSet<&'a str>,
     /// Each annotation occurrence and the callout it is part of.
     callouts: &'a BTreeMap<u64, u64>,
-    tessellations: BTreeSet<&'a str>,
+    tessellations: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -1176,7 +1192,9 @@ fn context_style_message(
     exchange: &Exchange,
 ) -> std::string::String {
     let details = ContextStyleDetails { ids, exchange };
-    format!("STYLED_ITEM #{style_id} has context-dependent style assignments {details}; no presentation context is selected by the neutral model; those source branches remain opaque")
+    format!(
+        "STYLED_ITEM #{style_id} has context-dependent style assignments {details}; no presentation context is selected by the neutral model; those source branches remain opaque"
+    )
 }
 
 struct ScalarStyleIds<'a>(&'a NonemptyGroup<(u64, Color)>);
@@ -1198,7 +1216,9 @@ fn scalar_conflict_message(
     target: &AppearanceTarget,
 ) -> std::string::String {
     let style_ids = ScalarStyleIds(candidates);
-    format!("independent styled items {style_ids} assign conflicting scalar colors to {target:?}; scalar color omitted and appearance bindings retain every assignment")
+    format!(
+        "independent styled items {style_ids} assign conflicting scalar colors to {target:?}; scalar color omitted and appearance bindings retain every assignment"
+    )
 }
 
 pub(super) fn styled_item_target(record: &RawRecord) -> Option<u64> {
@@ -1692,7 +1712,9 @@ fn surface_transparency(
         [(_, transparency)] => Ok(Some(*transparency)),
         _ => {
             let details = TransparencyDetails(&candidates);
-            let message = format!("surface style rendering #{id} has conflicting transparency properties ({details}); transparency omitted");
+            let message = format!(
+                "surface style rendering #{id} has conflicting transparency properties ({details}); transparency omitted"
+            );
             losses.push(StepLossCode::SurfaceTransparencyConflict.note(message));
             Ok(None)
         }

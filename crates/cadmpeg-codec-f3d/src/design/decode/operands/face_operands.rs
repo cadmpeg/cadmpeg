@@ -130,7 +130,12 @@ pub(crate) fn decode_face_operands(
     let mut split_face_frames = HashMap::new();
     let mut indexed_split_face_streams = HashSet::new();
     for scope in scopes.iter().filter(|scope| {
-        scope.kind() == crate::records::feature::scope::DesignFeatureKind::SplitFace
+        matches!(
+            scope.kind(),
+            crate::records::feature::scope::DesignFeatureKind::SplitFace
+                | crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+        )
     }) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
@@ -235,9 +240,10 @@ pub(crate) fn decode_face_operands(
             design_feature_family(&scope.kind()),
             Some(DesignFeatureFamily::Fillet | DesignFeatureFamily::Chamfer)
         );
-        let is_circular_pattern_seed = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::CircularPattern)
-            && group.role() == DesignOperandRole::BODIES_B;
+        let is_pattern_body_b_seed = matches!(
+            design_feature_family(&scope.kind()),
+            Some(DesignFeatureFamily::CircularPattern | DesignFeatureFamily::RectangularPattern)
+        ) && group.role() == DesignOperandRole::BODIES_B;
         let is_mirror_seed = design_feature_family(&scope.kind())
             == Some(DesignFeatureFamily::Mirror)
             && group.role() == DesignOperandRole::BODIES_B;
@@ -307,7 +313,7 @@ pub(crate) fn decode_face_operands(
             && !is_revolve_axis
             && !is_revolve_profile
             && !is_edge_treatment_support
-            && !is_circular_pattern_seed
+            && !is_pattern_body_b_seed
             && !is_mirror_seed
             && !is_mirror_plane
             && !is_pattern_face_seed
@@ -470,6 +476,8 @@ pub(crate) fn decode_face_operands(
             scope.kind(),
             crate::records::feature::scope::DesignFeatureKind::SplitFace
                 | crate::records::feature::scope::DesignFeatureKind::Hole
+                | crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
         ) || is_legacy_as_built_421
     }) {
         let Some(stream) = native_stream(&scope.id) else {
@@ -496,6 +504,12 @@ pub(crate) fn decode_face_operands(
                 scope.paired_class_tag.as_str(),
             )
             .is_some();
+        let datum_types = matches!(
+            scope.kind(),
+            crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+        )
+        .then(|| crate::design::decode::meta::stream_types_by_entity(types, &entry.name));
         for ordinal in (0..scope.reference_members().len())
             .filter(|ordinal| !legacy_as_built || matches!(*ordinal, 1 | 3))
         {
@@ -503,25 +517,33 @@ pub(crate) fn decode_face_operands(
             else {
                 continue;
             };
+            if datum_types.as_ref().is_some_and(|types| {
+                !types
+                    .get(&u64::from(record_index))
+                    .is_some_and(|(guid, _)| {
+                        guid.eq_ignore_ascii_case(
+                            crate::records::feature::path_features::pipe::RECIPE_GUID,
+                        )
+                    })
+            }) {
+                continue;
+            }
             if scope.kind() == crate::records::feature::scope::DesignFeatureKind::ReplaceFace
-                && groups.iter().any(|group| {
-                    native_stream(&group.id) == Some(stream)
-                        && group.scope_record_index == scope.record_index
-                        && group
-                            .members()
-                            .iter()
-                            .any(|member| member.value == record_index)
-                })
+                && grouped_members.contains(&(stream, scope.record_index, record_index))
             {
                 continue;
             }
             if !seen.insert((stream, scope.record_index, record_index)) {
                 continue;
             }
-            let registered_frame = (scope.kind()
-                == crate::records::feature::scope::DesignFeatureKind::SplitFace)
-                .then(|| split_face_frames.get(&(stream, record_index)))
-                .flatten();
+            let registered_frame = matches!(
+                scope.kind(),
+                crate::records::feature::scope::DesignFeatureKind::SplitFace
+                    | crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                    | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+            )
+            .then(|| split_face_frames.get(&(stream, record_index)))
+            .flatten();
             let header = registered_frame
                 .map(|frame| &frame.header)
                 .or_else(|| header_index.get(&(stream, record_index)).copied());

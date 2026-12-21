@@ -28,6 +28,7 @@ mod eligible_index;
 mod face_references;
 mod loop_ring;
 mod pcurve_emission;
+mod semicircle;
 mod shell_references;
 mod split_shells;
 
@@ -1679,4 +1680,141 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             == crate::loss::CreoLossCode::RevolutionBoundaryIntervalUnresolved.kind()
             && loss.message.contains("13")));
     }
+}
+
+#[test]
+fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
+    let mut scan = crate::test_support::empty_container_scan();
+    for id in [10_u32, 11] {
+        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+            id,
+            kind: crate::surface::SurfaceKind::Cylinder,
+            feature_id: 0,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::Code00,
+            next_surface: 0,
+            offset: 0,
+        });
+    }
+    let large = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+    )
+    .expect("large cylinder");
+    let small = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+        Point3::new(2.5, 8.0, -1.5),
+        Vector3::new(0.0, -1.0, 0.0),
+        Vector3::new(-1.0, 0.0, 0.0),
+        1.2,
+    )
+    .expect("small cylinder");
+    let samples = (0..24)
+        .map(|index| {
+            let u = std::f64::consts::PI * (1.0 - f64::from(index) / 23.0);
+            let x = 2.5 - 1.2 * u.cos();
+            let z = -1.5 - 1.2 * u.sin();
+            let y = -(100.0 - x * x).sqrt();
+            [[y.atan2(x), z], [u, 8.0 - y]]
+        })
+        .collect::<Vec<_>>();
+    scan.curves
+        .two_chart_pcurves
+        .push(crate::curve::TwoChartPcurveSamples {
+            curve_id: 7,
+            faces: [10, 11],
+            samples,
+            offset: 0,
+        });
+    scan.curves
+        .topology_rows
+        .push(crate::curve::CurveTopologyRow {
+            id: 7,
+            type_byte: 0,
+            feature_id: 0,
+            directions: [0x01, 0xf6],
+            faces: [std::num::NonZeroU32::new(10), std::num::NonZeroU32::new(11)],
+            next_edges: [0, 0],
+            offset: 0,
+        });
+    for (side, face_id) in [
+        (crate::topology::Side::Zero, 10_u32),
+        (crate::topology::Side::One, 11),
+    ] {
+        scan.topology.half_edges.push(crate::topology::HalfEdge {
+            id: crate::topology::HalfEdgeId { curve_id: 7, side },
+            face_id: std::num::NonZeroU32::new(face_id),
+            next: None,
+        });
+    }
+    for (vertex_id, side) in [
+        (1_u32, crate::topology::Side::Zero),
+        (2, crate::topology::Side::One),
+    ] {
+        scan.topology.vertices.push(
+            crate::topology::TopologicalVertex::new_for_test(
+                vertex_id,
+                vec![crate::topology::HalfEdgeId { curve_id: 7, side }],
+            )
+            .expect("valid vertex fixture"),
+        );
+    }
+    scan.topology.half_edge_vertex_incidence = [
+        (crate::topology::Side::Zero, 1_u32, 2_u32),
+        (crate::topology::Side::One, 2, 1),
+    ]
+    .into_iter()
+    .map(
+        |(side, start, end)| crate::topology::HalfEdgeVertexIncidence {
+            half_edge: crate::topology::HalfEdgeId { curve_id: 7, side },
+            start_vertex_id: std::num::NonZeroU32::new(start).expect("one-based vertex fixture"),
+            end_vertex_id: Some(std::num::NonZeroU32::new(end).expect("one-based vertex fixture")),
+        },
+    )
+    .collect();
+    let surface = |id: u32, geometry: SolvedSurfaceGeometry| Surface {
+        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+        geometry: SurfaceGeometry::Solved(geometry),
+        source_object: None,
+    };
+    let mut ir = CadIr::empty();
+    ir.geometry
+        .surfaces
+        .push(surface(10, SolvedSurfaceGeometry::Cylinder(large)));
+    ir.geometry
+        .surfaces
+        .push(surface(11, SolvedSurfaceGeometry::Cylinder(small)));
+    let losses = vec![
+        crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
+            .note("Curve 7 chart on face 10 has samples outside its analytic candidate; its sampled path remains native".to_string()),
+        crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
+            .note("Curve 7 chart on face 11 has samples outside its analytic candidate; its sampled path remains native".to_string()),
+    ];
+    let mut losses = losses;
+    crate::decode::with_service_context(|ctx| {
+        transfer_native_brep(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            NativeBrepCurveEvidence {
+                derived_intersections: &BTreeSet::new(),
+                nurbs_endpoints: &BTreeSet::new(),
+            },
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer paired cylinder curve");
+    assert!(ir.geometry.curves.iter().any(|curve| {
+        curve.id.as_str() == "creo:visibgeom:curve#7"
+            && matches!(
+                curve.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
+            )
+    }));
+    assert!(losses.iter().all(|loss| {
+        loss.code != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
+    }));
 }

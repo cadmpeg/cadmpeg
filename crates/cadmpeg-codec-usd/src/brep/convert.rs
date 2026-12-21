@@ -1036,8 +1036,15 @@ fn face_box(
     let full = [0.0, std::f64::consts::TAU];
     let latitude = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
     let missing = || format!("face {face} has no parameter range");
-    let (band, mut turns) =
-        torus_band::tube_band(brep, face, surface, converted, tolerance, turns)?;
+    let (band, mut turns) = torus_band::tube_band(
+        brep,
+        face,
+        surface,
+        converted,
+        tolerance,
+        turns,
+        exact_loops.as_deref(),
+    )?;
     let v_torus = if band.is_none() {
         exact_loops
             .as_deref()
@@ -1964,15 +1971,26 @@ fn on_edge(
     curve: &NurbsCurveRecord<3>,
     range: [f64; 2],
     tolerance: f64,
+    cached_seeds: Option<&std::sync::OnceLock<Option<super::nurbs::OwnedSeeds<3>>>>,
 ) -> bool {
-    let Some(part) = segment(curve, range[0], range[1]).or_else(|| Some(curve.clone())) else {
-        return false;
+    let build_seeds = || {
+        let part = segment(curve, range[0], range[1]).or_else(|| Some(curve.clone()))?;
+        let edge = helper(&part)?;
+        edge.into_owned_seeds()
     };
-    let Some(edge) = helper(&part) else {
-        return false;
-    };
-    let Some(seeds) = edge.seeds() else {
-        return false;
+    let owned_slot;
+    let seeds = match cached_seeds {
+        Some(lock) => match lock.get_or_init(build_seeds).as_ref() {
+            Some(seeds) => seeds,
+            None => return false,
+        },
+        None => {
+            owned_slot = build_seeds();
+            match owned_slot.as_ref() {
+                Some(seeds) => seeds,
+                None => return false,
+            }
+        }
     };
     let (Some(low), Some(high)) = (
         pcurve.knots.get(pcurve.order - 1),
@@ -2399,12 +2417,25 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     // Pcurves after the first that has no exact image are not read, so
     // they are not traced.
     let first_missing = std::sync::atomic::AtomicUsize::new(usize::MAX);
+    let edge_seeds: Vec<std::sync::OnceLock<Option<super::nurbs::OwnedSeeds<3>>>> =
+        (0..out.edges.len())
+            .map(|_| std::sync::OnceLock::new())
+            .collect();
     let pcurve = |oriented: usize| {
         if oriented > first_missing.load(std::sync::atomic::Ordering::Relaxed) {
             return None;
         }
-        let mapped = owners[oriented]
-            .and_then(|face| oriented_pcurve(brep, &out, &maps, &turns, tolerance, oriented, face));
+        let mapped = owners[oriented].and_then(|face| {
+            oriented_pcurve(
+                brep,
+                &out,
+                &maps,
+                &turns,
+                tolerance,
+                (oriented, face),
+                &edge_seeds,
+            )
+        });
         if mapped.is_none() {
             first_missing.fetch_min(oriented, std::sync::atomic::Ordering::Relaxed);
         }
@@ -2641,8 +2672,8 @@ fn oriented_pcurve(
     maps: &[((Catalog, usize), [ParamMap; 2])],
     turns: &[[f64; 2]],
     tolerance: f64,
-    index: usize,
-    face: usize,
+    (index, face): (usize, usize),
+    edge_seeds: &[std::sync::OnceLock<Option<super::nurbs::OwnedSeeds<3>>>],
 ) -> Option<NurbsCurveRecord<2>> {
     let oriented = brep.oriented_edges.get(index)?;
     let (carrier, surface_maps) = maps.get(face)?;
@@ -2701,7 +2732,14 @@ fn oriented_pcurve(
         None => {
             let guide = mapped_pcurve(&curve, surface_maps, tolerance)?;
             let surface = out.nurbs_surfaces.get(face)?;
-            if on_edge(surface, &guide, edge_curve, range, out.tolerance) {
+            if on_edge(
+                surface,
+                &guide,
+                edge_curve,
+                range,
+                out.tolerance,
+                edge_seeds.get(oriented.edge),
+            ) {
                 return Some(guide);
             }
             projected_nurbs_pcurve(
@@ -2943,15 +2981,14 @@ fn wind(brep: &mut Brep) {
             let Some(record) = brep.loops.get(*loop_index) else {
                 continue;
             };
-            let edges: Vec<usize> = record
+            let mut edges: Vec<usize> = record
                 .oriented_edges
                 .iter()
                 .filter_map(|oriented| brep.oriented_edges.get(*oriented).map(|record| record.edge))
                 .collect();
-            let seams_only = !edges.is_empty()
-                && edges
-                    .iter()
-                    .all(|edge| edges.iter().filter(|other| *other == edge).count() == 2);
+            edges.sort_unstable();
+            let seams_only =
+                !edges.is_empty() && edges.chunk_by(|a, b| a == b).all(|group| group.len() == 2);
             if !seams_only {
                 continue;
             }

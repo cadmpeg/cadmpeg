@@ -897,12 +897,17 @@ impl Emitter {
         }
         self.materialize_all_deferred();
         let all = self.non_finite.iter().map(|(index, _)| *index);
-        let unanswered = self
-            .non_finite
-            .iter()
-            .filter(|(_, answered)| !*answered)
-            .map(|(index, _)| *index);
-        let reported = cascade(&self.arena, &self.lines, unanswered).dropped;
+        // A separate reporting cascade is needed only for mixed seeds.
+        let report_all = self.non_finite.iter().all(|(_, answered)| !*answered);
+        let reported = (!report_all && self.non_finite.iter().any(|(_, answered)| !*answered))
+            .then(|| {
+                let unanswered = self
+                    .non_finite
+                    .iter()
+                    .filter(|(_, answered)| !*answered)
+                    .map(|(index, _)| *index);
+                cascade(&self.arena, &self.lines, unanswered).dropped
+            });
         let Cascade { dropped, kept } = cascade(&self.arena, &self.lines, all);
         self.non_finite.clear();
         for (index, line) in kept {
@@ -920,7 +925,7 @@ impl Emitter {
             let Some(tally) = self.remove(index) else {
                 continue;
             };
-            if reported.contains(&index) {
+            if report_all || reported.as_ref().is_some_and(|set| set.contains(&index)) {
                 out.push(DroppedInstance {
                     name: Ref(cadmpeg_core::decode::u64_from_index(index) + 1),
                     tally,
@@ -937,6 +942,9 @@ impl Emitter {
     /// emitted before it, so one pass from the last instance back sees every
     /// reference to an instance before it reaches that instance.
     fn prune_discarded(&mut self) {
+        if self.discarded.is_empty() {
+            return;
+        }
         let mut discarded = vec![false; self.lines.len()];
         for range in std::mem::take(&mut self.discarded) {
             for flag in &mut discarded[range] {
@@ -1013,63 +1021,30 @@ impl Emitter {
         let chunk_len = (self.lines.len() / target_chunks)
             .clamp(FORMAT_CHUNK_MIN_LINES, FORMAT_CHUNK_MAX_LINES);
         let chunks: Vec<&[Line]> = self.lines.chunks(chunk_len).collect();
-        let wave_size = target_chunks;
-
-        for wave in chunks.chunks(wave_size) {
-            let next_idx = std::sync::atomic::AtomicUsize::new(0);
-            let worker_count = workers.min(wave.len());
-            let mut ordered: Vec<Option<Vec<u8>>> = (0..wave.len()).map(|_| None).collect();
-            let worker_outputs = std::thread::scope(|scope| {
-                let mut handles = Vec::with_capacity(worker_count);
-                for _ in 1..worker_count {
-                    handles.push(scope.spawn(|| {
-                        let mut local = Vec::new();
-                        loop {
-                            let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            if idx >= wave.len() {
-                                break;
-                            }
-                            let mut buf = Vec::with_capacity(wave[idx].len() * 64);
-                            format_line_slice(wave[idx], arena_bytes, deferred, &mut buf);
-                            local.push((idx, buf));
-                        }
-                        local
-                    }));
-                }
-                let mut main_local = Vec::new();
-                loop {
-                    let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if idx >= wave.len() {
-                        break;
-                    }
-                    let mut buf = Vec::with_capacity(wave[idx].len() * 64);
-                    format_line_slice(wave[idx], arena_bytes, deferred, &mut buf);
-                    main_local.push((idx, buf));
-                }
-                let mut all = vec![main_local];
-                for handle in handles {
-                    if let Ok(part) = handle.join() {
-                        all.push(part);
-                    }
-                }
-                all
-            });
-            for part in worker_outputs {
-                for (idx, buf) in part {
-                    ordered[idx] = Some(buf);
-                }
-            }
-            for (idx, slot) in ordered.into_iter().enumerate() {
-                if let Some(buf) = slot {
-                    out.write_all(&buf)?;
+        let mut outcome: std::io::Result<()> = Ok(());
+        cadmpeg_core::parallelism::stream(
+            chunks.len(),
+            workers.min(chunks.len()),
+            cadmpeg_core::parallelism::Window {
+                items: 2 * workers,
+                weight: 32 << 20,
+            },
+            |idx| {
+                let mut buf = Vec::with_capacity(chunks[idx].len() * 64);
+                format_line_slice(chunks[idx], arena_bytes, deferred, &mut buf);
+                buf
+            },
+            Vec::len,
+            |_idx, buf| {
+                if let Err(err) = out.write_all(&buf) {
+                    outcome = Err(err);
+                    false
                 } else {
-                    let mut fallback = Vec::with_capacity(wave[idx].len() * 64);
-                    format_line_slice(wave[idx], arena_bytes, deferred, &mut fallback);
-                    out.write_all(&fallback)?;
+                    true
                 }
-            }
-        }
-        Ok(())
+            },
+        );
+        outcome
     }
 
     #[cfg(test)]

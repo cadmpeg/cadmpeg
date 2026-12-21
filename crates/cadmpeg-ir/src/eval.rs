@@ -79,7 +79,7 @@ mod surface_local;
 pub use spine_rolling_ball::with_section_memo;
 pub use spine_rolling_ball::{
     exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point,
-    spine_rolling_ball_domain, surface_intersection_point_near,
+    spine_rolling_ball_domain, support_geometry, surface_intersection_point_near, SectionSupport,
 };
 mod sweep_law;
 #[cfg(test)]
@@ -524,15 +524,20 @@ pub fn nurbs_surface_parameter_segment_chord_bound_with_budget(
         let [last_u, last_v] = last.coordinates();
         let mut splits = vec![0.0, 1.0];
 
-        for patch in &patches {
-            let [u_lower, u_upper] = patch.u_domain.finite_endpoints();
-            let [v_lower, v_upper] = patch.v_domain.finite_endpoints();
-            for (boundary, start, end) in [
-                (u_lower, first_u, last_u),
-                (u_upper, first_u, last_u),
-                (v_lower, first_v, last_v),
-                (v_upper, first_v, last_v),
-            ] {
+        let Some(first_patch) = patches.first() else {
+            return Ok(None);
+        };
+        let columns =
+            patches.partition_point(|patch| patch.u_domain.lower() == first_patch.u_domain.lower());
+        let u = patches
+            .iter()
+            .step_by(columns)
+            .map(|patch| (patch.u_domain.finite_endpoints(), first_u, last_u));
+        let v = patches[..columns]
+            .iter()
+            .map(|patch| (patch.v_domain.finite_endpoints(), first_v, last_v));
+        for (boundaries, start, end) in u.chain(v) {
+            for boundary in boundaries {
                 if start.get().min(end.get()) < boundary.get()
                     && boundary.get() < start.get().max(end.get())
                 {
@@ -565,7 +570,10 @@ pub fn nurbs_surface_parameter_segment_chord_bound_with_budget(
                 return Ok(None);
             };
 
-            let Some(patch) = patches.iter().find(|patch| {
+            let row = patches.partition_point(|patch| patch.u_domain.upper() < midpoint.u);
+            let column =
+                patches[..columns].partition_point(|patch| patch.v_domain.upper() < midpoint.v);
+            let Some(patch) = patches[row..].get(column).filter(|patch| {
                 patch.u_domain.lower() <= midpoint.u
                     && midpoint.u <= patch.u_domain.upper()
                     && patch.v_domain.lower() <= midpoint.v
@@ -4459,18 +4467,10 @@ fn construction_curve_parameter(
     let line_interval = if let Some(carrier_interval) = carrier_interval {
         carrier_interval
     } else {
-        let mut ranges = index
-            .ir()
-            .geometry
-            .edges
-            .iter()
-            .filter(|edge| edge.curve() == Some(directrix))
-            .filter_map(crate::topology::Edge::param_range);
-        let interval = ranges.next().ok_or(no_value)?;
-        if ranges.any(|range| range != interval) {
-            return Err(no_value);
-        }
-        interval.finite_components()
+        index
+            .agreed_edge_range(directrix.as_str())
+            .ok_or(no_value)?
+            .finite_components()
     };
     let [curve_start, curve_end] = line_interval;
     let curve_width = positive_width(curve_start, curve_end)?;
@@ -6111,9 +6111,12 @@ fn rolling_ball_jet_transverse_point(
         return Err(no_value);
     }
     let span = stations
-        .windows(2)
-        .position(|pair| t >= pair[0].knot.get() && t <= pair[1].knot.get())
-        .ok_or(no_value)?;
+        .partition_point(|station| station.knot.get() < t)
+        .max(1)
+        - 1;
+    if span + 1 >= stations.len() {
+        return Err(no_value);
+    }
     let interval =
         IncreasingParameterInterval::between(stations[span].knot, stations[span + 1].knot)
             .ok_or(no_value)?;
@@ -7822,12 +7825,18 @@ fn cacheless_constant_rolling_ball_section(
     }
     let first = variable_blend_contact_track(admission, index, &native.sides[0], v)?;
     let second = variable_blend_contact_track(admission, index, &native.sides[1], v)?;
-    let center = model_curve_point_by_id(admission, index, &native.slice, v)
-        .map_err(|failure| failure.map(|_| ()))?;
-    let center_tangent = model_curve_differential_by_id(admission, index, &native.slice, v)
-        .map_err(|failure| failure.map(|_| ()))
-        .and_then(|differential| differential.tangent)
-        .map(FiniteVector3::get);
+    let (center, center_tangent) =
+        match model_curve_differential_by_id(admission, index, &native.slice, v) {
+            Ok(differential) => (
+                differential.point,
+                differential.tangent.map(FiniteVector3::get),
+            ),
+            Err(failure) => (
+                model_curve_point_by_id(admission, index, &native.slice, v)
+                    .map_err(|failure| failure.map(|_| ()))?,
+                Err(failure.map(|_| ())),
+            ),
+        };
     if let Some(refusal) = refusal_of(&center_tangent) {
         return Err(refusal.into());
     }
@@ -9977,91 +9986,4 @@ fn surface_jet<'ctx, 'arena: 'ctx>(
 mod numerical_range_tests;
 
 #[cfg(test)]
-mod rolling_ball_pinch_tests {
-    use super::{rolling_ball_jet_point, EvaluationFailure};
-    use crate::geometry::blends::{
-        RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation, RollingBallJetStations,
-    };
-    use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use crate::math::{Point3, Vector3};
-
-    fn zero_derivative() -> RollingBallJetDerivative {
-        RollingBallJetDerivative {
-            first_limit: Vector3::new(0.0, 0.0, 0.0),
-            second_limit: Vector3::new(0.0, 0.0, 0.0),
-            center: Vector3::new(0.0, 0.0, 0.0),
-            angle: 0.0,
-        }
-    }
-
-    fn station_at(knot: f64, radius: f64, angle: f64) -> RollingBallJetStation {
-        let (sin_a, cos_a) = angle.sin_cos();
-        RollingBallJetStation {
-            knot,
-            multiplicity: 6,
-            site: RollingBallJetSite {
-                first_limit: Point3::new(radius, 0.0, knot),
-                second_limit: Point3::new(radius * cos_a, radius * sin_a, knot),
-                center: Point3::new(0.0, 0.0, knot),
-                angle,
-                first_derivative: zero_derivative(),
-                second_derivative: zero_derivative(),
-            },
-        }
-    }
-
-    #[test]
-    fn rolling_ball_jet_admits_sub_tolerance_station_radius_jitter_and_pinched_end() {
-        const TEST_TOL: f64 = 1e-4;
-        let base_r = 3.0;
-        let jittered_r = base_r * (1.0 + 2.0e-6);
-        let pinched = ProceduralSurfaceDefinition::RollingBallJet(
-            RollingBallJetStations::try_new(
-                5,
-                vec![
-                    station_at(0.0, base_r, 0.0),
-                    station_at(10.0, jittered_r, std::f64::consts::FRAC_PI_2),
-                ],
-            )
-            .expect("admitted rolling-ball stations"),
-        );
-
-        let at_pinch = rolling_ball_jet_point(&pinched, 0.0, 0.5)
-            .expect("exact pinch point")
-            .get();
-        assert!(at_pinch.distance(Point3::new(base_r, 0.0, 0.0)) < TEST_TOL);
-
-        // Near-zero Hermite parameter where interpolated angle is non-zero but <= 1e-12.
-        let near_pinch = rolling_ball_jet_point(&pinched, 1.0e-4, 0.5)
-            .expect("near-pinch point")
-            .get();
-        assert!(near_pinch.distance(Point3::new(base_r, 0.0, 0.0)) < TEST_TOL);
-
-        let mid = rolling_ball_jet_point(&pinched, 10.0, 0.5)
-            .expect("open-end midpoint")
-            .get();
-        let expected_xy = base_r * std::f64::consts::FRAC_1_SQRT_2;
-        assert!((mid.x - expected_xy).abs() < TEST_TOL);
-        assert!((mid.y - expected_xy).abs() < TEST_TOL);
-    }
-
-    #[test]
-    fn rolling_ball_jet_still_rejects_large_station_radius_disagreement() {
-        let base_r = 3.0;
-        let bad_r = base_r * (1.0 + 5.0e-5);
-        let mismatched = ProceduralSurfaceDefinition::RollingBallJet(
-            RollingBallJetStations::try_new(
-                5,
-                vec![
-                    station_at(0.0, base_r, std::f64::consts::FRAC_PI_2),
-                    station_at(10.0, bad_r, std::f64::consts::FRAC_PI_2),
-                ],
-            )
-            .expect("stations with distinct per-station radii"),
-        );
-        assert_eq!(
-            rolling_ball_jet_point(&mismatched, 5.0, 0.5),
-            Err(EvaluationFailure::NoValue)
-        );
-    }
-}
+mod rolling_ball_pinch_tests;

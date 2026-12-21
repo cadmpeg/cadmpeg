@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::container::{Container, EntryContent};
 use crate::layout::assembly_placement_prefix::MAGIC_VALUE;
 use crate::native::om::ObjectRecord;
+use crate::om::compact::CompactIndexAtom;
 
 const ENTRY_NAME: &str = "/Root/UG_PART/UG_PART";
 const ID_PREFIX: &str = "nx:assembly:placement#";
@@ -130,7 +131,16 @@ fn matrix_atom(view: &mut View<'_>) -> Option<f64> {
         }
         0x40..=0x5f | 0xc0..=0xdf => {
             let [first, second, third, fourth] = view.array::<4>()?;
-            let bytes = [first - 0x10, second, third, fourth, 0, 0, 0, 0];
+            let bytes = [
+                first - 0x10,
+                second,
+                third,
+                third,
+                third,
+                third,
+                third,
+                fourth,
+            ];
             // endian-exception: reconstructed-scalar
             f64::from_be_bytes(bytes) / 4.0
         }
@@ -169,6 +179,17 @@ fn text_frame<'a>(view: &mut View<'a>) -> Option<&'a str> {
     std::str::from_utf8(bytes).ok()
 }
 
+/// Nullable compact index of the placement trailer: `ff`, one byte in
+/// `00..7f`, or `80..fe, low:u8`.
+fn trailer_index(view: &mut View<'_>) -> Option<()> {
+    let unread = view.unread();
+    let width = match *unread.first()? {
+        0xff => 1,
+        _ => usize::from(CompactIndexAtom::read(unread)?.byte_len()),
+    };
+    view.skip(width)
+}
+
 /// Canonical payload object index: `f0, value:u8` or `f1, value:u16 BE`.
 fn object_index(view: &mut View<'_>) -> Option<u32> {
     match view.u8()? {
@@ -196,9 +217,10 @@ fn parse_frame(mut view: View<'_>) -> Option<ParsedFrame<'_>> {
         }
     }
     let weight = matrix_atom(&mut view).filter(|weight| *weight > 0.0)?;
-    view.u8()?;
+    trailer_index(&mut view)?;
     let part_reference = object_index(&mut view)?;
-    view.skip(2)?;
+    trailer_index(&mut view)?;
+    view.u8()?;
     let label = text_frame(&mut view)?;
     let identity = text_frame(&mut view).filter(|identity| !identity.is_empty())?;
     Some(ParsedFrame {

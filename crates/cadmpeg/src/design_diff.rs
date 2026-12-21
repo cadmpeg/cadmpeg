@@ -561,6 +561,7 @@ enum Fact {
 
 #[derive(Default)]
 struct Accum {
+    seen_subjects: BTreeMap<InconclusiveReason, BTreeSet<String>>,
     facts: BTreeSet<Fact>,
     reasons: BTreeMap<InconclusiveReason, Vec<String>>,
     matched_params: Vec<MatchedParameter>,
@@ -586,9 +587,10 @@ impl Accum {
         reason: InconclusiveReason,
         subjects: impl IntoIterator<Item = String>,
     ) {
+        let seen = self.seen_subjects.entry(reason).or_default();
         let held = self.reasons.entry(reason).or_default();
         for subject in subjects {
-            if !held.contains(&subject) {
+            if seen.insert(subject.clone()) {
                 held.push(subject);
             }
         }
@@ -670,10 +672,11 @@ fn dump_inventory(
     names: &mut Vec<String>,
     features: &mut Vec<FeatureSide>,
 ) {
+    let mut seen: BTreeSet<_> = names.iter().cloned().collect();
     for scope in scopes {
         for parameter in &scope.parameters {
             let name = parameter.name().to_owned();
-            if !names.contains(&name) {
+            if seen.insert(name.clone()) {
                 names.push(name);
             }
         }

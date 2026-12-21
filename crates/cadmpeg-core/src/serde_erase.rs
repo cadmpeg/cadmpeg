@@ -1052,6 +1052,10 @@ impl Serialize for ErasedValue<'_> {
 /// Serializes an erased value via `serde_json::json!` using a single
 /// monomorphization (`ErasedValue`) inside `cadmpeg-core`.
 #[doc(hidden)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "single monomorphized serde_json::json! adapter behind cadmpeg_core::json!"
+)]
 pub fn json_value_from_erased(value: &dyn ErasedSerialize) -> serde_json::Value {
     crate::__serde_json::json!(ErasedValue(value))
 }
@@ -2525,6 +2529,17 @@ pub fn from_json_slice<T: de::DeserializeOwned>(slice: &[u8]) -> Result<T, serde
 /// `serde_json`'s `StrRead` deserializer.
 pub mod json {
     use serde::{de::DeserializeOwned, Serialize};
+
+    /// Streams compact JSON without allocating a document-sized byte vector.
+    pub fn to_writer<T: ?Sized + Serialize>(
+        writer: &mut dyn std::io::Write,
+        value: &T,
+    ) -> serde_json::Result<()> {
+        let mut serializer = serde_json::Serializer::new(writer);
+        let body: &dyn Fn(super::SerAdapter<'_>) -> Result<(), super::SerError> =
+            &|adapter| value.serialize(adapter);
+        super::serialize_with(&mut serializer, body)
+    }
 
     /// Serializes `value` into a [`serde_json::Value`] via [`super::to_json_value`].
     pub fn to_value<T: Serialize>(value: T) -> serde_json::Result<serde_json::Value> {

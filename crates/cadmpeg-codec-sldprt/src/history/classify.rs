@@ -7,6 +7,7 @@ use crate::classification::{
 };
 use crate::records::{Feature, FeatureContent};
 use cadmpeg_ir::design::options::BooleanOp;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use crate::history::literals::parse_dimension_length_mm;
@@ -74,14 +75,87 @@ impl<'a> HistoryMetadata<'a> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn feature_tree_node_role(
     feature: &Feature,
     history_features: &[Feature],
 ) -> Option<TreeNodeRole> {
-    reserved_feature_tree_node_role(feature, history_features)
-        .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
-        .or_else(|| equation_container_role(feature))
-        .or_else(|| mate_reference_role(feature, history_features))
+    HistoryRoles::new(history_features).role(feature)
+}
+
+pub(crate) struct HistoryRoles<'a> {
+    features: &'a [Feature],
+    layout: OnceCell<Option<FeatureManagerLayout>>,
+}
+
+impl<'a> HistoryRoles<'a> {
+    pub(crate) fn new(features: &'a [Feature]) -> Self {
+        Self {
+            features,
+            layout: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn role(&self, feature: &Feature) -> Option<TreeNodeRole> {
+        let history_features = self.features;
+        reserved_feature_tree_node_role(feature, self)
+            .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
+            .or_else(|| scene_type_role(feature))
+            .or_else(|| equation_container_role(feature))
+            .or_else(|| cut_list_quantity_role(feature, history_features))
+            .or_else(|| mate_reference_role(feature, history_features))
+    }
+
+    pub(crate) fn scene_role_is_assumed(&self, feature: &Feature) -> bool {
+        scene_type_role(feature).is_some()
+            && reserved_feature_tree_node_role(feature, self).is_none()
+    }
+}
+
+/// Whether only the type token of `feature` gives it a light role: no reserved
+/// source id and no bound class states one.
+#[cfg(test)]
+pub(crate) fn scene_role_is_assumed(feature: &Feature, history_features: &[Feature]) -> bool {
+    HistoryRoles::new(history_features).scene_role_is_assumed(feature)
+}
+
+/// The light role that the type token of a classless, empty record names.
+fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
+    if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {
+        return None;
+    }
+    let token = feature.kind.trim_end_matches(|c: char| c.is_ascii_digit());
+    match token {
+        "Ambient" | "AmbientLight" | "Umgebung" => Some(TreeNodeRole::AmbientLight),
+        "Directional" | "DirectionalLight" | "DirectionLight" | "Gerichtet" => {
+            Some(TreeNodeRole::DirectionalLight)
+        }
+        "Point" | "PointLight" | "Punkt" => Some(TreeNodeRole::PointLight),
+        "Spot" | "SpotLight" => Some(TreeNodeRole::SpotLight),
+        _ => None,
+    }
+}
+
+/// Keywords element of the count that a cut-list item holds.
+const CUT_LIST_QUANTITY_ELEMENT: &str = "Quantity";
+
+/// The count node nested in a cut-list item: a `Quantity` element whose tree
+/// parent is a cut-list item. It holds a count as text and models nothing.
+fn cut_list_quantity_role(feature: &Feature, history_features: &[Feature]) -> Option<TreeNodeRole> {
+    if !feature
+        .xml_tag
+        .eq_ignore_ascii_case(CUT_LIST_QUANTITY_ELEMENT)
+        || feature.input_class.is_some()
+    {
+        return None;
+    }
+    let parent = feature.tree_parent_record_id()?;
+    history_features
+        .iter()
+        .find(|candidate| candidate.id == parent)
+        .and_then(|parent| native_object_class(parent.input_class.as_deref()?).tree_node())
+        .filter(|role| *role == TreeNodeRole::CutListItem)
+        .map(|_| TreeNodeRole::CutListQuantity)
 }
 
 /// Keywords type token of the node that opens a mate-reference group.
@@ -139,12 +213,15 @@ fn equation_container_role(feature: &Feature) -> Option<TreeNodeRole> {
 
 fn reserved_feature_tree_node_role(
     feature: &Feature,
-    history_features: &[Feature],
+    roles: &HistoryRoles<'_>,
 ) -> Option<TreeNodeRole> {
     if !classless_builtin_node(feature) {
         return None;
     }
-    let layout = feature_manager_layout(history_features)?;
+    let history_features = roles.features;
+    let layout = (*roles
+        .layout
+        .get_or_init(|| feature_manager_layout(history_features)))?;
     let source = feature.source_id?.value();
     match (layout, feature.xml_tag.as_str(), source) {
         (FeatureManagerLayout::Current, tag, Some(1)) if tag.eq_ignore_ascii_case("Feature") => {
@@ -494,6 +571,19 @@ pub(crate) fn principal_plane_in_history(
         }
     }
 
+    // Only idless plane candidates can match the fallback triplet.
+    if !history_features.iter().any(|record| {
+        record.id == feature.id
+            && record.source_id.is_none()
+            && record.tree_parent.is_none()
+            && record.parameters.is_empty()
+            && record
+                .input_class
+                .as_deref()
+                .is_none_or(|class| native_object_class(class) == NativeClassKind::ReferencePlane)
+    }) {
+        return None;
+    }
     let mut source_features = history_features.iter().collect::<Vec<_>>();
     source_features.sort_by_key(|feature| feature.source_ordinal());
     let mut triplets = source_features.windows(4).filter_map(|records| {

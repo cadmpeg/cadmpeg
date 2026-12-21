@@ -370,21 +370,33 @@ impl<'ir> Uses<'ir> {
             }
             face_records.insert(face.id.as_str(), records);
         }
+        let mut regions_by_body = BTreeMap::<_, Vec<_>>::new();
+        for region in &geometry.regions {
+            regions_by_body
+                .entry(&region.body)
+                .or_default()
+                .push(&region.id);
+        }
+        let mut shells_by_region = BTreeMap::<_, Vec<_>>::new();
+        for shell in &geometry.shells {
+            shells_by_region
+                .entry(&shell.region)
+                .or_default()
+                .push(shell);
+        }
+        let mut faces_by_shell = BTreeMap::<_, Vec<_>>::new();
+        for face in &geometry.faces {
+            faces_by_shell.entry(&face.shell).or_default().push(face);
+        }
         for body in &geometry.bodies {
             let mut records = vec![body.id.as_str()];
-            let regions = geometry
-                .regions
-                .iter()
-                .filter(|region| region.body == body.id)
-                .collect::<Vec<_>>();
-            records.extend(regions.iter().map(|region| region.id.as_str()));
-            for shell in geometry
-                .shells
-                .iter()
-                .filter(|shell| regions.iter().any(|region| region.id == shell.region))
+            let regions = regions_by_body.get(&body.id).into_iter().flatten().copied();
+            records.extend(regions.clone().map(cadmpeg_ir::ids::RegionId::as_str));
+            for shell in
+                regions.flat_map(|region| shells_by_region.get(region).into_iter().flatten())
             {
                 records.push(shell.id.as_str());
-                for face in geometry.faces.iter().filter(|face| face.shell == shell.id) {
+                for face in faces_by_shell.get(&shell.id).into_iter().flatten() {
                     records.extend(face_records.get(face.id.as_str()).into_iter().flatten());
                 }
                 for member in &shell.members {

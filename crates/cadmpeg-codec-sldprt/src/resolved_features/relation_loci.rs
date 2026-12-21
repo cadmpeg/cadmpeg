@@ -3478,9 +3478,9 @@ fn qualified_point_loci<'a>(
     marker_id: &str,
     loci_by_marker: &'a HashMap<String, Vec<SketchLocus>>,
 ) -> Option<&'a [SketchLocus]> {
-    loci_by_marker.iter().find_map(|(key, loci)| {
-        (key.strip_suffix(":qualified-point") == Some(marker_id)).then_some(loci.as_slice())
-    })
+    loci_by_marker
+        .get(&format!("{marker_id}:qualified-point"))
+        .map(Vec::as_slice)
 }
 
 pub(super) fn marker_point_locus(
@@ -4666,7 +4666,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
             };
             let candidates =
                 if let Some(sketch) = sketches.iter().find(|candidate| candidate.id == **sketch) {
-                    marker_transforms_with_frame_fallback(candidates, sketch, QUANTUM, nodes)
+                    marker_transforms_with_frame_fallback(candidates, sketch, QUANTUM)
                 } else {
                     candidates
                 };

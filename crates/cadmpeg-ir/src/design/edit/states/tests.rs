@@ -462,3 +462,51 @@ fn reach_and_extent_parts_match_reference_with_orphans_and_partial_subsets() {
     let (empty_records, _) = ir.extent_parts(&def, &empty_current).unwrap();
     assert!(ids(&empty_records).is_empty());
 }
+
+#[test]
+fn demand_driven_reach_matches_full_string_reach_for_small_body_subset() {
+    let base = crate::examples::unit_cube().unwrap().geometry;
+    let base_body = base.bodies[0].id.as_str().to_owned();
+    let mut combined = base.clone();
+    // Append 5 extra copies so selecting 1 body out of 6 satisfies `1 * 4 < 6`
+    // and exercises the demand-driven BFS path.
+    for copy_idx in 1..=5_usize {
+        let tag = format!("-c{copy_idx}");
+        let clone = renamed(&base, |id| Some(format!("{id}{tag}")));
+        combined.bodies.extend(clone.bodies);
+        combined.regions.extend(clone.regions);
+        combined.shells.extend(clone.shells);
+        combined.faces.extend(clone.faces);
+        combined.loops.extend(clone.loops);
+        combined.coedges.extend(clone.coedges);
+        combined.edges.extend(clone.edges);
+        combined.vertices.extend(clone.vertices);
+        combined.points.extend(clone.points);
+        combined.surfaces.extend(clone.surfaces);
+        combined.curves.extend(clone.curves);
+        combined.subds.extend(clone.subds);
+        combined.pcurves.extend(clone.pcurves);
+        combined
+            .procedural_surfaces
+            .extend(clone.procedural_surfaces);
+        combined.procedural_curves.extend(clone.procedural_curves);
+    }
+    assert_eq!(combined.bodies.len(), 6);
+    let selected = vec![BodyId::mint(base_body).unwrap()];
+    let expected = string_reach(&combined, &selected);
+    let reach = reach_in_blocks(&combined, &selected, 2).unwrap();
+    let actual: BTreeSet<String> = reach.held_ids().into_iter().map(str::to_owned).collect();
+    assert!(!reach.whole);
+    assert_eq!(actual, expected);
+
+    // Also test a subset that does NOT take demand-driven BFS (`2 * 4 >= 6`).
+    let two = vec![combined.bodies[0].id.clone(), combined.bodies[2].id.clone()];
+    let expected_two = string_reach(&combined, &two);
+    let reach_two = reach_in_blocks(&combined, &two, 2).unwrap();
+    let actual_two: BTreeSet<String> = reach_two
+        .held_ids()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(actual_two, expected_two);
+}

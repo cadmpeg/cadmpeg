@@ -37,6 +37,7 @@ pub(super) struct SourceUnitCarriers {
     sections: Vec<Section>,
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
+    body_prefix: (usize, bool),
 }
 
 impl SourceUnitCarriers {
@@ -51,6 +52,7 @@ impl SourceUnitCarriers {
             sections: Vec::new(),
             parameters: Vec::new(),
             features: Vec::new(),
+            body_prefix: (0, false),
         }
     }
 
@@ -101,7 +103,32 @@ impl SourceUnitCarriers {
     }
 
     pub(super) fn features_mut(&mut self) -> &mut [FeatureRecord] {
+        self.body_prefix = (0, false);
         &mut self.features
+    }
+
+    pub(super) fn prior_body(&self) -> bool {
+        let (checked, found) = self.body_prefix;
+        found
+            || super::feature_history::draft::preceding_features_establish_body(
+                &self.features[checked..],
+            )
+    }
+
+    pub(super) fn apply_feature_outputs(
+        &mut self,
+        start: usize,
+        outputs: Vec<Option<Vec<cadmpeg_ir::ids::BodyId>>>,
+    ) {
+        if start < self.body_prefix.0 {
+            self.body_prefix = (0, false);
+        }
+        for (feature, outputs) in self.features[start..].iter_mut().zip(outputs) {
+            if let Some(outputs) = outputs {
+                feature.outputs = outputs;
+            }
+        }
+        self.body_prefix = (self.features.len(), self.prior_body());
     }
 
     /// The features of the records, and the sketch feature of each section.
@@ -356,13 +383,15 @@ impl SourceUnitCarriers {
         if let (Some(scale), EdgeCarrier::Bounded(curve_id, interval)) =
             (self.length_scale_mm, &mut edge.carrier)
         {
-            let curve = ir
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == *curve_id);
+            let curve = self.curves.get(curve_id).or_else(|| {
+                ir.geometry
+                    .curves
+                    .iter()
+                    .find(|curve| curve.id == *curve_id)
+                    .map(|curve| &curve.geometry)
+            });
             let parameter_scale = curve
-                .and_then(|curve| self.curve_geometry(curve).solved())
+                .and_then(CurveGeometry::solved)
                 .map(|geometry| {
                     crate::decode::build::units::curve_parameter_scale(ctx, geometry, scale)
                 })
@@ -401,13 +430,15 @@ impl SourceUnitCarriers {
         mut coedge: Coedge,
     ) -> Result<(), CodecError> {
         if let (Some(scale), Some(use_curve)) = (self.length_scale_mm, &mut coedge.use_curve) {
-            let curve = ir
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == use_curve.curve);
+            let curve = self.curves.get(&use_curve.curve).or_else(|| {
+                ir.geometry
+                    .curves
+                    .iter()
+                    .find(|curve| curve.id == use_curve.curve)
+                    .map(|curve| &curve.geometry)
+            });
             let parameter_scale = curve
-                .and_then(|curve| self.curve_geometry(curve).solved())
+                .and_then(CurveGeometry::solved)
                 .map(|geometry| {
                     crate::decode::build::units::curve_parameter_scale(ctx, geometry, scale)
                 })

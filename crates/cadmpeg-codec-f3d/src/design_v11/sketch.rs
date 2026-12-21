@@ -146,7 +146,7 @@ pub(super) fn outside(
                 placement: None,
                 component: None,
                 driven_by: None,
-                native_ref: None,
+                native_ref: native.and_then(|id| native_record_id(id.to_owned())),
             },
         };
         let native = member
@@ -466,7 +466,7 @@ pub(super) struct Incidence {
 /// The derivation record that made a point or curve record (§6.1).
 struct Derived {
     mode: DerivationMode,
-    /// The selection record of the picked model entities.
+    /// The selection record of the picked model entities, or its resolved member record.
     source: u32,
     piece: Option<u32>,
 }
@@ -516,7 +516,12 @@ impl Incidence {
                     .entry((*id).to_owned())
                     .or_insert_with(|| Derived {
                         mode: mode.clone(),
-                        source: derivation.source_reference,
+                        source: derivation
+                            .resolved_source
+                            .as_ref()
+                            .map_or(derivation.source_reference, |resolved| {
+                                resolved.member_record_index
+                            }),
                         piece: shared.then(|| u32::try_from(piece).ok()).flatten(),
                     });
             }
@@ -860,9 +865,14 @@ fn restate(
                 constraint.id
             )));
         }
-        let companion = matches!(relation, SketchRelation::Radial { .. })
-            .then(|| relations::companion(&constraint.definition, &points))
-            .flatten();
+        let companion = relations::offset_companion(&constraint.definition, &relation)
+            .map(|relation| ("/opposite-offset", relation))
+            .or_else(|| {
+                matches!(relation, SketchRelation::Radial { .. })
+                    .then(|| relations::companion(&constraint.definition, &points))
+                    .flatten()
+                    .map(|relation| ("/equal", relation))
+            });
         out.constraints.push(SketchConstraint {
             id: constraint.id.clone(),
             sketch: record.id.clone(),
@@ -873,11 +883,11 @@ fn restate(
             source_settings: NativeOptions::new(),
             native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
-        if let Some(relation) = companion {
+        if let Some((tail, relation)) = companion {
             out.constraints.push(SketchConstraint {
                 id: SketchConstraintId::from(
                     Identity::from(constraint.id.clone())
-                        .with_key_tail(&IdentityKeyTail::percent_encode("/equal")),
+                        .with_key_tail(&IdentityKeyTail::percent_encode(tail)),
                 ),
                 sketch: record.id.clone(),
                 relation,
@@ -911,6 +921,7 @@ fn restate(
             mode: None,
             resolved_in: BTreeMap::new(),
         })),
+        origin: record.origin,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -951,6 +962,81 @@ impl DerivedEntities {
             )));
         }
     }
+}
+
+/// Update or withdraw `design.sketch-derivation-source-native` notes after
+/// `state_picks::resolve` binds derivation sources to stored entering states.
+pub(crate) fn restate_derivation_sources(
+    design: &cadmpeg_ir::document::Design,
+    losses: &mut Vec<LossNote>,
+) {
+    let code = F3dLossCode::DesignSketchDerivationSourceNative.kind();
+    if !losses.iter().any(|loss| loss.code == code) {
+        return;
+    }
+    let unresolved_pick = |pick: &cadmpeg_ir::design::selection::Picked| {
+        pick.resolved.is_none()
+            && matches!(
+                pick.target,
+                cadmpeg_ir::design::selection::PickTarget::Native { .. }
+            )
+    };
+    let is_unresolved = |derivation: &Derivation| match &derivation.source.picks {
+        Picks::Unread => true,
+        Picks::Named(members) => members.as_slice().iter().any(unresolved_pick),
+        Picks::Rule {
+            resolved: Some(members),
+            ..
+        } => members.as_slice().iter().any(unresolved_pick),
+        Picks::Rule { resolved: None, .. } => true,
+    };
+    let mut unresolved_by_sketch: HashMap<&str, (usize, String)> = HashMap::new();
+    for entity in &design.sketch_entities {
+        if let EntityDefinition::Defined { form, .. } = &entity.definition {
+            if let EntityForm::Derived(derivation) = form.as_ref() {
+                if is_unresolved(derivation) {
+                    unresolved_by_sketch
+                        .entry(entity.sketch.as_str())
+                        .and_modify(|(count, _)| *count += 1)
+                        .or_insert_with(|| (1, entity.id.to_string()));
+                }
+            }
+        }
+    }
+    for entity in &design.spatial_sketch_entities {
+        if let EntityDefinition::Defined { form, .. } = &entity.definition {
+            if let EntityForm::Derived(derivation) = form.as_ref() {
+                if is_unresolved(derivation) {
+                    unresolved_by_sketch
+                        .entry(entity.sketch.as_str())
+                        .and_modify(|(count, _)| *count += 1)
+                        .or_insert_with(|| (1, entity.id.to_string()));
+                }
+            }
+        }
+    }
+    let mut updated = Vec::with_capacity(losses.len());
+    for loss in std::mem::take(losses) {
+        if loss.code != code {
+            updated.push(loss);
+            continue;
+        }
+        let sketch = loss
+            .message
+            .split_once("derived entities of sketch ")
+            .and_then(|(_, rest)| rest.split_once(", first "))
+            .map(|(sketch, _)| sketch);
+        let Some(sketch) = sketch else {
+            updated.push(loss);
+            continue;
+        };
+        if let Some((count, first)) = unresolved_by_sketch.get(sketch) {
+            updated.push(F3dLossCode::DesignSketchDerivationSourceNative.note(format!(
+                "{count} derived entities of sketch {sketch}, first {first}, state the selection record of their derivation as a native source; the picked model entities are not resolved"
+            )));
+        }
+    }
+    *losses = updated;
 }
 
 fn frame(stored: &sketches::SketchFrame) -> Option<FrameValue> {

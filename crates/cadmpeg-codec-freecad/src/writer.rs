@@ -147,10 +147,14 @@ fn write_seekable(
     }
     let mut omitted_members = resolution.omitted_members().clone();
     omitted_members.extend(written.members);
+    let entry_names = entries
+        .iter()
+        .map(super::native::EntryFacts::name)
+        .collect::<HashSet<_>>();
     for span in &physical_ledger {
         if let ArchiveSpanRole::CompressedPayload(name) = &span.role {
             if name != "Document.xml"
-                && !entries.iter().any(|entry| entry.name() == name)
+                && !entry_names.contains(name.as_str())
                 && omitted_members.insert(name.clone())
             {
                 omitted.push(UNREAD_PAYLOAD, span.id.clone());
@@ -658,12 +662,16 @@ fn fall_back(
     failed: BTreeSet<String>,
 ) -> bool {
     let mut substituted = false;
+    for property in writable.iter_mut() {
+        if failed.contains(&property.id) {
+            if let Some(record) = stored.get(&property.id) {
+                *property = record.clone();
+            }
+        }
+    }
     for id in failed {
         match stored.remove(&id) {
-            Some(record) => {
-                for property in writable.iter_mut().filter(|property| property.id == id) {
-                    *property = record.clone();
-                }
+            Some(_) => {
                 substituted = true;
             }
             None => {
@@ -1171,13 +1179,14 @@ fn serialize_property(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
 ) -> Result<String, CodecError> {
-    validate_property_wrapper(ctx, property)?;
+    let wrapped = format!("<Root>{}</Root>", property.xml.text());
+    let parsed = parse_retained(ctx, &wrapped, RETAINED_PROPERTY)?;
+    validate_property_wrapper(&parsed, property)?;
     if matches!(property.body, PropertyBody::Unreadable(_)) {
         return Ok(property.xml.text().to_owned());
     }
     let mut replacement = property.xml.text().to_owned();
-    let wrapped = format!("<Root>{}</Root>", property.xml.text());
-    let parsed = parse_retained(ctx, &wrapped, RETAINED_PROPERTY)?;
+
     let source_ranges = parsed
         .root_element()
         .first_element_child()
@@ -1223,11 +1232,9 @@ fn serialize_property(
 }
 
 fn validate_property_wrapper(
-    ctx: &DecodeContext<'_>,
+    parsed: &roxmltree::Document<'_>,
     property: &PropertyRecord,
 ) -> Result<(), CodecError> {
-    let wrapped = format!("<Root>{}</Root>", property.xml.text());
-    let parsed = parse_retained(ctx, &wrapped, RETAINED_PROPERTY)?;
     let element = parsed
         .root_element()
         .first_element_child()

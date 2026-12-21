@@ -1322,7 +1322,7 @@ pub(crate) fn ap242_dimension_kinds_emit_concrete_schema_entities() {
             PmiId::mint(format!("test:pmi:dimension#{ordinal}")).expect("identity grammar");
         annotation.name = Some(format!("dimension {ordinal}"));
         let PmiDefinition::Dimension(relation) = &mut annotation.definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         if kind == DimensionKind::Location {
             relation.first_side = std::num::NonZeroU32::new(1);
@@ -1425,7 +1425,7 @@ pub(crate) fn common_datum_compartment_round_trips_as_one_precedence() {
         .find(|annotation| matches!(annotation.definition, PmiDefinition::DatumSystem { .. }))
         .expect("datum system");
     let PmiDefinition::DatumSystem { references } = &mut system.definition else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let modifiers = references.as_slice()[0].modifiers.clone();
     *references = vec![

@@ -11,6 +11,7 @@ use cadmpeg_ir::topology::Coedge;
 use cadmpeg_ir::units::FiniteVector3;
 
 use super::pcurve::Span;
+use crate::canonical::column::PcurveSpanPower;
 use crate::canonical::curve::CurveChart;
 use crate::canonical::surface::{Chart, Partials};
 use crate::context::Eval;
@@ -126,6 +127,8 @@ pub(crate) struct Piece<'ir> {
     /// Cached unshifted samples keyed by `t.to_bits()` for inverted NURBS /
     /// extrusion curve pieces shared across area and flux quadratures.
     sample_cache: Mutex<FastMap<u64, Sample>>,
+    /// Cached power-basis span coefficients for a NURBS pcurve piece.
+    pcurve_power: Mutex<Option<PcurveSpanPower>>,
 }
 
 /// Unshifted samples a piece keeps.
@@ -148,6 +151,12 @@ impl Clone for Piece<'_> {
             held: self.held,
             knot_crossings: self.knot_crossings.clone(),
             sample_cache: Mutex::new(self.samples().clone()),
+            pcurve_power: Mutex::new(
+                *self
+                    .pcurve_power
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
+            ),
         }
     }
 }
@@ -157,24 +166,33 @@ impl Clone for Piece<'_> {
 /// the lower coordinate; a pair whose coordinates span more than a period
 /// may hide further crossings, which only leaves their kinks to the
 /// quadrature's subdivision.
-fn bracketed(values: &[f64], period: Option<f64>, a: f64, b: f64) -> Vec<f64> {
+fn bracketed(
+    values: &[f64],
+    period: Option<f64>,
+    a: f64,
+    b: f64,
+) -> impl Iterator<Item = f64> + '_ {
     let low = if a < b { a } else { b };
-    values
-        .iter()
-        .filter_map(|&value| {
-            let value = match period {
-                Some(period) if period > 0.0 => {
-                    let mut shifted = value + ((low - value) / period).ceil() * period;
-                    if shifted <= low {
-                        shifted += period;
-                    }
-                    shifted
+    let values = if period.is_none() {
+        let start = values.partition_point(|&v| v <= low);
+        let rest = &values[start..];
+        &rest[..rest.partition_point(|&v| v < a.max(b))]
+    } else {
+        values
+    };
+    values.iter().filter_map(move |&value| {
+        let value = match period {
+            Some(period) if period > 0.0 => {
+                let mut shifted = value + ((low - value) / period).ceil() * period;
+                if shifted <= low {
+                    shifted += period;
                 }
-                _ => value,
-            };
-            ((a < value && value < b) || (b < value && value < a)).then_some(value)
-        })
-        .collect()
+                shifted
+            }
+            _ => value,
+        };
+        ((a < value && value < b) || (b < value && value < a)).then_some(value)
+    })
 }
 
 impl<'ir> Piece<'ir> {
@@ -199,6 +217,7 @@ impl<'ir> Piece<'ir> {
             held: [None, None],
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            pcurve_power: Mutex::new(None),
         }
     }
 
@@ -226,6 +245,7 @@ impl<'ir> Piece<'ir> {
             held: [None, None],
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            pcurve_power: Mutex::new(None),
         }
     }
 
@@ -405,6 +425,7 @@ impl<'ir> Piece<'ir> {
             held,
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            pcurve_power: Mutex::new(None),
         })))
     }
 
@@ -563,7 +584,12 @@ impl<'ir> Piece<'ir> {
                 swept: 0.0,
             }),
             Source::Pcurve { span, .. } => {
-                let (uv, duv) = span.uv_duv(eval, t)?;
+                let mut cache = self
+                    .pcurve_power
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let (uv, duv) = span.uv_duv_cached(eval, t, &mut cache)?;
+                drop(cache);
                 let uv = self.pcurve_uv(uv, t);
                 Ok(Sample {
                     uv: [uv[0] + self.shift[0], uv[1] + self.shift[1]],
@@ -704,7 +730,13 @@ impl<'ir> Piece<'ir> {
         match &self.source {
             Source::Segment { from, to, .. } => Ok(self.segment_uv(*from, *to, t)),
             Source::Pcurve { span, .. } => {
-                let uv = self.pcurve_uv(span.uv(eval, t)?, t);
+                let mut cache = self
+                    .pcurve_power
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let uv = span.uv_cached(eval, t, &mut cache)?;
+                drop(cache);
+                let uv = self.pcurve_uv(uv, t);
                 Ok([uv[0] + self.shift[0], uv[1] + self.shift[1]])
             }
             Source::Curve(curve) => {
@@ -808,13 +840,13 @@ impl<'ir> Piece<'ir> {
         scan.sort_by(f64::total_cmp);
         scan.dedup();
         let mut samples = Vec::with_capacity(scan.len());
+        let mut references = fast_map();
+        for (t, uv) in &self.reference {
+            references.entry(t.to_bits()).or_insert(uv[axis]);
+        }
         for t in scan {
-            let value = if let Some((_, uv)) = self
-                .reference
-                .iter()
-                .find(|(ref_t, _)| ref_t.to_bits() == t.to_bits())
-            {
-                uv[axis] + self.shift[axis]
+            let value = if let Some(&coordinate) = references.get(&t.to_bits()) {
+                coordinate + self.shift[axis]
             } else {
                 self.uv(eval, chart, t)?[axis]
             };
@@ -914,18 +946,22 @@ impl<'ir> Piece<'ir> {
                 points.push((t1, end));
             }
         }
-        let mut index = 0;
-        while index + 1 < points.len() {
-            let (ta, a) = points[index];
-            let (tb, b) = points[index + 1];
+        if points.len() < 2 {
+            return Ok(points);
+        }
+        let mut pending = points.split_off(1);
+        pending.reverse();
+        while let Some((tb, b)) = pending.pop() {
+            let (ta, a) = points[points.len() - 1];
             let middle_t = ta.midpoint(tb);
             let middle = self.uv(eval, chart, middle_t)?;
             let chord = [a[0].midpoint(b[0]), a[1].midpoint(b[1])];
             let off = (middle[0] - chord[0]).hypot(middle[1] - chord[1]);
-            if off > deviation && points.len() < MAX_NESTING_SAMPLES_PER_PIECE {
-                points.insert(index + 1, (middle_t, middle));
+            if off > deviation && points.len() + pending.len() + 1 < MAX_NESTING_SAMPLES_PER_PIECE {
+                pending.push((tb, b));
+                pending.push((middle_t, middle));
             } else {
-                index += 1;
+                points.push((tb, b));
             }
         }
         Ok(points)

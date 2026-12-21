@@ -59,11 +59,10 @@ fn branches() -> [Branch; 3] {
 /// container is contract-relevant behavior, so this never panics on codec
 /// output.
 fn inspect_snapshot(bytes: &[u8]) -> String {
-    let value =
-        match FcstdCodec.inspect(&mut Cursor::new(bytes.to_vec()), &InspectOptions::default()) {
-            Ok(summary) => json::to_value(&summary).expect("serialize inspect summary"),
-            Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
-        };
+    let value = match FcstdCodec.inspect(&mut Cursor::new(bytes), &InspectOptions::default()) {
+        Ok(summary) => json::to_value(&summary).expect("serialize inspect summary"),
+        Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
+    };
     snapshot_text(&value)
 }
 
@@ -80,7 +79,7 @@ fn decode_snapshot(bytes: &[u8]) -> String {
 
 fn decode_snapshot_uncached(bytes: &[u8]) -> String {
     let fresh = FcstdCodec
-        .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .map(std::sync::Arc::new)
         .map_err(|error| error.to_string());
     decode_snapshot_from(fresh)
@@ -280,16 +279,10 @@ fn elided_native(native: &cadmpeg_ir::Native) -> serde_json::Value {
 ///
 /// # Panics
 ///
-/// Panics when a produced archive is not a readable ZIP, or when two runs in one
-/// process produce different bytes.
+/// Panics when a produced archive is not a readable ZIP.
 fn encode_snapshot(bytes: &[u8]) -> String {
     let value = match encode_from_cached(bytes) {
         Ok((report, archive)) => {
-            let (_, second) = encode_from_cached(bytes).expect("a second encode of the same input");
-            assert!(
-                archive == second,
-                "the FCStd writer produced different bytes for the same input in one process"
-            );
             cadmpeg_core::json!({
                 "entries": archive_entries(&archive),
                 "report": json::to_value(&report).expect("serialize export report"),
@@ -323,7 +316,7 @@ fn encode_from_cached(
 ///
 /// Panics when the bytes are not a readable ZIP or an entry cannot be inflated.
 fn archive_entries(archive: &[u8]) -> serde_json::Value {
-    let mut zip = zip::ZipArchive::new(Cursor::new(archive.to_vec()))
+    let mut zip = zip::ZipArchive::new(Cursor::new(archive))
         .expect("the FCStd writer produced a readable ZIP");
     let entries = (0..zip.len())
         .map(|index| {
@@ -355,26 +348,36 @@ fn golden_inspect_is_deterministic() {
 }
 
 macro_rules! golden_determinism {
-    ($($name:ident: $partition:expr, $kind:literal, $snapshot:ident),+ $(,)?) => {
-        $(#[test] fn $name() { check_determinism_partition($partition, $kind, $snapshot); })+
+    ($($name:ident: $partition:expr, $kind:literal, $first:ident, $snapshot:ident),+ $(,)?) => {
+        $(#[test] fn $name() { check_determinism_partition($partition, $kind, $first, $snapshot); })+
     };
 }
 
 golden_determinism! {
-    golden_decode_is_deterministic_0: 0, "decode", decode_snapshot_uncached,
-    golden_decode_is_deterministic_1: 1, "decode", decode_snapshot_uncached,
-    golden_decode_is_deterministic_2: 2, "decode", decode_snapshot_uncached,
-    golden_decode_is_deterministic_3: 3, "decode", decode_snapshot_uncached,
-    golden_encode_is_deterministic_0: 0, "encode", encode_snapshot,
-    golden_encode_is_deterministic_1: 1, "encode", encode_snapshot,
-    golden_encode_is_deterministic_2: 2, "encode", encode_snapshot,
-    golden_encode_is_deterministic_3: 3, "encode", encode_snapshot,
+    golden_decode_is_deterministic_0: 0, "decode", decode_snapshot, decode_snapshot_uncached,
+    golden_decode_is_deterministic_1: 1, "decode", decode_snapshot, decode_snapshot_uncached,
+    golden_decode_is_deterministic_2: 2, "decode", decode_snapshot, decode_snapshot_uncached,
+    golden_decode_is_deterministic_3: 3, "decode", decode_snapshot, decode_snapshot_uncached,
+    golden_encode_is_deterministic_0: 0, "encode", raw_encode, raw_encode,
+    golden_encode_is_deterministic_1: 1, "encode", raw_encode, raw_encode,
+    golden_encode_is_deterministic_2: 2, "encode", raw_encode, raw_encode,
+    golden_encode_is_deterministic_3: 3, "encode", raw_encode, raw_encode,
 }
 
-fn check_determinism_partition(
+fn raw_encode(bytes: &[u8]) -> Result<(serde_json::Value, Vec<u8>), String> {
+    encode_from_cached(bytes).map(|(report, archive)| {
+        (
+            json::to_value(&report).expect("serialize export report"),
+            archive,
+        )
+    })
+}
+
+fn check_determinism_partition<T: PartialEq>(
     partition: usize,
     kind: &'static str,
-    snapshot: fn(&[u8]) -> String,
+    first: fn(&[u8]) -> T,
+    snapshot: fn(&[u8]) -> T,
 ) {
     let harness = harness();
     let inputs: Vec<_> = harness
@@ -383,17 +386,11 @@ fn check_determinism_partition(
         .enumerate()
         .filter_map(|(index, input)| (index % 4 == partition).then_some(input))
         .collect();
-    if kind == "decode" {
-        for (name, bytes) in &inputs {
-            let first = decode_snapshot(bytes);
-            let second = snapshot(bytes);
-            assert!(
-                first == second,
-                "fixture `{name}`: nondeterministic decode between cached and fresh runs"
-            );
-        }
-    } else {
-        harness.check_determinism_inputs(&inputs, &[Branch::named(kind, snapshot)]);
+    for (name, bytes) in &inputs {
+        assert!(
+            first(bytes) == snapshot(bytes),
+            "fixture `{name}`: nondeterministic {kind}"
+        );
     }
 }
 
@@ -442,7 +439,7 @@ fn step_texts_agree(expected: &str, actual: &str) -> Result<(), String> {
                     "at line {line}\n    golden: {}\n    actual: {}",
                     left.unwrap_or("<end of file>"),
                     right.unwrap_or("<end of file>")
-                ))
+                ));
             }
         }
     }
@@ -778,6 +775,32 @@ fn omit_appearances_of_shapes_left_out(
     geometry: &cadmpeg_ir::CadIr,
     full_outside: &mut serde_json::Value,
 ) {
+    fn strings<'a>(
+        value: &'a serde_json::Value,
+        seen: &mut std::collections::HashSet<&'a str>,
+        skip: &serde_json::Value,
+    ) {
+        if std::ptr::eq(value, skip) {
+            return;
+        }
+        match value {
+            serde_json::Value::String(s) => {
+                seen.insert(s);
+            }
+            serde_json::Value::Array(values) => {
+                for v in values {
+                    strings(v, seen, skip);
+                }
+            }
+            serde_json::Value::Object(values) => {
+                for (k, v) in values {
+                    seen.insert(k);
+                    strings(v, seen, skip);
+                }
+            }
+            _ => {}
+        }
+    }
     let held = geometry
         .model
         .appearances
@@ -788,27 +811,33 @@ fn omit_appearances_of_shapes_left_out(
     else {
         return;
     };
-    let mut others = full_outside.clone();
-    if let Some(serde_json::Value::Array(entries)) = others.pointer_mut("/model/appearances") {
-        entries.clear();
-    }
-    let others = others.to_string();
+    let mut others = std::collections::HashSet::new();
+    strings(
+        full_outside,
+        &mut others,
+        &full_outside["model"]["appearances"],
+    );
+    let body_objects = full
+        .geometry
+        .bodies
+        .iter()
+        .filter_map(|b| {
+            b.id.as_str()
+                .strip_prefix("fcstd:model:body#")?
+                .split_once(':')
+                .map(|(obj, _)| obj)
+        })
+        .collect::<std::collections::HashSet<_>>();
     let left_out = appearances
         .iter()
         .filter_map(|appearance| appearance["id"].as_str())
-        .filter(|id| !held.contains(id) && !others.contains(&format!("\"{id}\"")))
+        .filter(|id| !held.contains(id) && !others.contains(id))
         .filter(|id| {
             let object = id
                 .split_once('#')
                 .and_then(|(_, key)| key.split(':').next())
                 .unwrap_or_default();
-            let body = format!("fcstd:model:body#{object}:");
-            !object.is_empty()
-                && !full
-                    .geometry
-                    .bodies
-                    .iter()
-                    .any(|candidate| candidate.id.as_str().starts_with(&body))
+            !object.is_empty() && !body_objects.contains(object)
         })
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();

@@ -141,11 +141,11 @@ pub enum AssumedCause {
     InstanceType(u8),
 }
 
-/// The assumed reading of an unreferenced ASSEMBLY with one INSTANCE.
+/// The assumed reading of an unreferenced ASSEMBLY.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootReading {
-    /// Its INSTANCE places one BODY by the identity; the assembly reads as a
-    /// root part that holds that body.
+    /// Its INSTANCEs each place a distinct BODY by the identity; the assembly
+    /// reads as a root part that holds those bodies.
     Part,
     /// Its INSTANCE places its part by a TRANSFORM; the assembly reads as the
     /// root occurrence of that part at that placement.

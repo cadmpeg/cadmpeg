@@ -114,11 +114,13 @@ pub(super) fn retain_noncanonical_face_sources(
 fn topology_commit_error(context: &str, error: &DraftError) -> Result<String, CodecError> {
     match error {
         DraftError::Resource(limit) => Err(CodecError::ResourceLimit(*limit)),
-DraftError::Admission(message) => Ok(message.to_owned()),
-DraftError::IdentityCollision(identity) => Ok(format!("{context} conflicts with decoded topology: identity collision at '{identity}': {error}")),
-        _ => {
-            Ok(format!("{context} conflicts with decoded topology: {error}"))
-        }
+        DraftError::Admission(message) => Ok(message.to_owned()),
+        DraftError::IdentityCollision(identity) => Ok(format!(
+            "{context} conflicts with decoded topology: identity collision at '{identity}': {error}"
+        )),
+        _ => Ok(format!(
+            "{context} conflicts with decoded topology: {error}"
+        )),
     }
 }
 
@@ -912,6 +914,10 @@ pub(super) fn decode(
     if let Some(note) = pcurve_admission_note(&admissions) {
         result.losses.push(note);
     }
+    // Resolve source geometry before committing generated topology.
+    let document = commit_session.document();
+    let index = ModelIndex::new_model_only(document);
+    let mut geometric_sets = Vec::new();
     for (id, record) in exchange.entities("GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION") {
         let omitted = geometric_set_omissions(record, exchange, carrier_index);
         if !omitted.is_empty() {
@@ -923,8 +929,6 @@ pub(super) fn decode(
             losses.push(StepLossCode::DecodeWarning.note(note));
         }
         let built = {
-            let document = commit_session.document();
-            let index = ModelIndex::new_model_only(document);
             build_geometric_set(
                 id,
                 record,
@@ -932,13 +936,16 @@ pub(super) fn decode(
                     exchange,
                     carrier_index,
                     index: &index,
-                    surfaces: &document.geometry.surfaces,
                     tolerance: document.tolerances.linear.get(),
                     ctx,
                 },
                 &mut losses,
             )?
         };
+        geometric_sets.push((id, record, built));
+    }
+    drop(index);
+    for (id, record, built) in geometric_sets {
         let Some(mut built) = built else {
             if mark_standalone_geometric_set(
                 id,
@@ -1811,7 +1818,6 @@ fn build_geometric_set(
         exchange,
         carrier_index,
         index,
-        surfaces,
         tolerance,
         ctx,
     } = sources;
@@ -1913,9 +1919,8 @@ fn build_geometric_set(
                     CurveBoundedFace::Bare => {
                         // A set member that is a bare surface is a face with
                         // no loop; on an unbounded surface it is partial.
-                        let geometry = surfaces
-                            .iter()
-                            .find(|record| record.id == surface)
+                        let geometry = index
+                            .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
                             .map(|record| &record.geometry);
                         let (face_loops, unbounded) =
                             cadmpeg_ir::topology::FaceLoops::unspecified_on(Vec::new(), geometry);
@@ -2006,8 +2011,6 @@ struct GeometricSetSources<'a, 'b> {
     exchange: &'a Exchange,
     carrier_index: &'a CarrierIndex,
     index: &'a ModelIndex<'b>,
-    /// The surfaces of the document the set's faces lie on.
-    surfaces: &'a [Surface],
     tolerance: f64,
     ctx: &'a DecodeContext<'a>,
 }
@@ -5020,7 +5023,7 @@ fn pcurve_locus_witness(
         ) {
             Ok(point) => point,
             Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
-                return Err(limit.into())
+                return Err(limit.into());
             }
             Err(_) => return Ok(false),
         };

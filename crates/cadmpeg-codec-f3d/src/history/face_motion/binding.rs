@@ -486,30 +486,17 @@ fn face_changes(
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<FaceChanges> {
-    let mut states = Vec::new();
-    let mut next = state.state_id;
-    while next != previous_state_id {
-        if states.contains(&next) {
-            return None;
-        }
-        states.push(next);
-        let mut matching = history.states().iter().filter(|row| row.state_id == next);
-        let row = matching.next()?;
-        if matching.next().is_some() {
-            return None;
-        }
-        next = row.transition.as_ref()?.previous_state_id?;
-    }
     let mut changes = FaceChanges::updated(&BTreeSet::new());
-    for state_id in &states {
-        let mut matching = history
-            .states()
-            .iter()
-            .filter(|member| member.state_id == *state_id);
-        let (Some(member), None) = (matching.next(), matching.next()) else {
-            return None;
-        };
-        let faces = &member.transition.as_ref()?.topology.faces;
+    let mut next = state.state_id;
+    if next == previous_state_id {
+        return Some(changes);
+    }
+    let mut states = crate::history_records::states::history_state_index(history);
+    while next != previous_state_id {
+        // Removing the row also rejects cycles.
+        let transition = states.remove(&next)??.transition.as_ref()?;
+        next = transition.previous_state_id?;
+        let faces = &transition.topology.faces;
         changes.updated.extend(faces.updated.iter().copied());
         changes.deleted.extend(faces.deleted.iter().copied());
         changes.inserted.extend(faces.inserted.iter().copied());

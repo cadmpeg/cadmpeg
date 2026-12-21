@@ -31,7 +31,7 @@ const MIN_OVERLAP_FRACTION_TOLERANCE: f64 = 1.0e-6;
 
 /// Normalized `[0, 1]` coverage gap tolerance when checking that fragments and
 /// counted members mutually cover each other.
-const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
+pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
 enum RingCurveEntry {
     Analytic(ProfileBoundarySegment),
@@ -57,6 +57,29 @@ pub(super) fn ring_holds(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, true)
+}
+
+pub(super) fn ring_holds_without_circle_seams(
+    ring: &ArrangementRing,
+    members: &[(SketchEntityUse, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, false)
+}
+
+fn ring_holds_with_seams(
+    ring: &ArrangementRing,
+    members: &[(SketchEntityUse, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+    use_circle_seams: bool,
 ) -> Result<bool, CodecError> {
     let has_coincident = ring
         .fragments
@@ -135,8 +158,19 @@ pub(super) fn ring_holds(
                             &mut circle_seams,
                         );
                     if !coincident_pair {
+                        let mut found = false;
                         if let Some(points) = analytic_segment_intersections(left, right) {
-                            cuts.extend(points.into_iter().flatten());
+                            for point in points.into_iter().flatten() {
+                                cuts.push(point);
+                                found = true;
+                            }
+                        }
+                        if !found {
+                            if let Some(point) =
+                                super::segment_roundoff_touch_point(left, right, tolerance)
+                            {
+                                cuts.push(point);
+                            }
                         }
                     }
                 }
@@ -162,7 +196,8 @@ pub(super) fn ring_holds(
         else {
             return Ok(false);
         };
-        if usize::try_from(*count).ok() != Some(curve_piece_list.pieces.len())
+        if use_circle_seams
+            && usize::try_from(*count).ok() != Some(curve_piece_list.pieces.len())
             && !circle_seams.is_empty()
         {
             cuts.extend(circle_seams);
@@ -292,7 +327,7 @@ pub(super) fn ring_holds(
                     continue;
                 }
             }
-            if let Some((f_span, m_span)) = coincident_interval_overlap(
+            for overlap in coincident_interval_overlap(
                 frag_entity,
                 [f_lo, f_hi],
                 curves[mem_curve_idx],
@@ -300,8 +335,8 @@ pub(super) fn ring_holds(
                 tolerance,
                 ctx,
             )? {
-                frag_covered[frag_index].push(f_span);
-                member_covered[mem_index].push(m_span);
+                frag_covered[frag_index].push(overlap.0);
+                member_covered[mem_index].push(overlap.1);
             }
         }
     }
@@ -410,21 +445,21 @@ fn collect_coincident_cuts(
 
 type SpanOverlap = ([f64; 2], [f64; 2]);
 
-fn coincident_interval_overlap(
+pub(super) fn coincident_interval_overlap(
     frag_entity: &SketchEntity,
     [f_lo, f_hi]: [f64; 2],
     mem_entity: &SketchEntity,
     [m_lo, m_hi]: [f64; 2],
     tolerance: f64,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<SpanOverlap>, CodecError> {
+) -> Result<Vec<SpanOverlap>, CodecError> {
     let (Some(f0), Some(f1), Some(m0), Some(m1)) = (
         sketch_geometry_point(&frag_entity.geometry, f_lo, ctx)?,
         sketch_geometry_point(&frag_entity.geometry, f_hi, ctx)?,
         sketch_geometry_point(&mem_entity.geometry, m_lo, ctx)?,
         sketch_geometry_point(&mem_entity.geometry, m_hi, ctx)?,
     ) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     match (&frag_entity.geometry, &mem_entity.geometry) {
         (
@@ -433,19 +468,19 @@ fn coincident_interval_overlap(
         ) => {
             let len = point_distance(f0, f1);
             if len <= tolerance {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             let line_dist = |p: Point2| {
                 ((p.u - f0.u) * (f1.v - f0.v) - (p.v - f0.v) * (f1.u - f0.u)).abs() / len
             };
             if line_dist(m0) > 2.0 * tolerance || line_dist(m1) > 2.0 * tolerance {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             let (Some(t0), Some(t1)) = (
                 line_projection_parameter(f0, f1, m0),
                 line_projection_parameter(f0, f1, m1),
             ) else {
-                return Ok(None);
+                return Ok(Vec::new());
             };
             let (t_lo, t_hi) = (t0.get().min(t1.get()), t0.get().max(t1.get()));
             let span = t_hi - t_lo;
@@ -453,10 +488,10 @@ fn coincident_interval_overlap(
             let o_hi = t_hi.min(1.0);
             if span <= MIN_PARAMETER_SPAN_TOLERANCE || o_hi - o_lo <= MIN_OVERLAP_FRACTION_TOLERANCE
             {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             let m_span = [(o_lo - t_lo) / span, (o_hi - t_lo) / span];
-            Ok(Some(([o_lo, o_hi], m_span)))
+            Ok(vec![([o_lo, o_hi], m_span)])
         }
         (
             SketchGeometry::Curve(
@@ -477,33 +512,32 @@ fn coincident_interval_overlap(
             if point_distance(center.get(), oc.get()) > tolerance
                 || (radius.get() - or.get()).abs() > tolerance
             {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             let c = center.get();
             let d_f = (f_hi - f_lo).abs();
             let d_m = (m_hi - m_lo).abs();
             if d_f <= MIN_PARAMETER_SPAN_TOLERANCE || d_m <= MIN_PARAMETER_SPAN_TOLERANCE {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             let phi0 = (f0.v - c.v).atan2(f0.u - c.u).rem_euclid(TAU);
             let theta0 = (m0.v - c.v).atan2(m0.u - c.u).rem_euclid(TAU);
-            let mut best: Option<([f64; 2], [f64; 2])> = None;
-            let mut best_len = 0.0;
+            let min_overlap = MIN_OVERLAP_FRACTION_TOLERANCE * d_f.min(d_m);
+            let mut overlaps = Vec::new();
             for shift in [-TAU, 0.0, TAU] {
                 let s0 = theta0 + shift;
                 let s1 = s0 + d_m;
                 let o_lo = s0.max(phi0);
                 let o_hi = s1.min(phi0 + d_f);
                 let o_len = o_hi - o_lo;
-                if o_len > best_len && o_len > MIN_OVERLAP_FRACTION_TOLERANCE * d_f.min(d_m) {
-                    best_len = o_len;
-                    best = Some((
+                if o_len > min_overlap {
+                    overlaps.push((
                         [(o_lo - phi0) / d_f, (o_hi - phi0) / d_f],
                         [(o_lo - s0) / d_m, (o_hi - s0) / d_m],
                     ));
                 }
             }
-            Ok(best)
+            Ok(overlaps)
         }
         (
             SketchGeometry::Curve(PlanarCurve::Nurbs(frag_curve)),
@@ -512,12 +546,12 @@ fn coincident_interval_overlap(
             let (Some(fs), Some(ms)) =
                 (NurbsSpans::build(frag_curve), NurbsSpans::build(mem_curve))
             else {
-                return Ok(None);
+                return Ok(Vec::new());
             };
             let f_span = (f_hi - f_lo).abs();
             let m_span = (m_hi - m_lo).abs();
             if f_span <= MIN_PARAMETER_SPAN_TOLERANCE || m_span <= MIN_PARAMETER_SPAN_TOLERANCE {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             let mut f_params = Vec::new();
             let mut m_params = Vec::new();
@@ -553,20 +587,20 @@ fn coincident_interval_overlap(
             }
             f_params.sort_by(f64::total_cmp);
             let (Some(&fo_lo), Some(&fo_hi)) = (f_params.first(), f_params.last()) else {
-                return Ok(None);
+                return Ok(Vec::new());
             };
             if fo_hi - fo_lo <= MIN_OVERLAP_FRACTION_TOLERANCE * f_span {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             let (Some(p_lo), Some(p_hi), Some(p_mid)) = (
                 sketch_geometry_point(&frag_entity.geometry, fo_lo, ctx)?,
                 sketch_geometry_point(&frag_entity.geometry, fo_hi, ctx)?,
                 sketch_geometry_point(&frag_entity.geometry, 0.5 * (fo_lo + fo_hi), ctx)?,
             ) else {
-                return Ok(None);
+                return Ok(Vec::new());
             };
             if !point_on_nurbs_segment(&ms, [m_lo, m_hi], p_mid, 2.0 * tolerance) {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             if point_distance(p_lo, m0) <= 2.0 * tolerance {
                 m_params.push(m_lo);
@@ -598,20 +632,20 @@ fn coincident_interval_overlap(
             }
             m_params.sort_by(f64::total_cmp);
             let (Some(&mo_lo), Some(&mo_hi)) = (m_params.first(), m_params.last()) else {
-                return Ok(None);
+                return Ok(Vec::new());
             };
             if mo_hi - mo_lo <= MIN_OVERLAP_FRACTION_TOLERANCE * m_span {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             let f_norm = [(fo_lo - f_lo) / f_span, (fo_hi - f_lo) / f_span];
             let m_norm = [(mo_lo - m_lo) / m_span, (mo_hi - m_lo) / m_span];
-            Ok(Some((f_norm, m_norm)))
+            Ok(vec![(f_norm, m_norm)])
         }
-        _ => Ok(None),
+        _ => Ok(Vec::new()),
     }
 }
 
-fn unit_interval_covered(spans: &[[f64; 2]], eps: f64) -> bool {
+pub(super) fn unit_interval_covered(spans: &[[f64; 2]], eps: f64) -> bool {
     if spans.is_empty() {
         return false;
     }
@@ -682,10 +716,16 @@ fn curve_pieces(
             [] => vec![[0.0, TAU]],
             [first, ..] => {
                 let mut pieces = Vec::new();
-                if let Some(last) = angles.last() {
-                    pieces.push([*last, first + TAU]);
+                if let Some(last) = angles.last().copied() {
+                    if *first <= parameter_tolerance {
+                        // A node at angle 0 starts the first piece.
+                        pieces.extend(angles.windows(2).map(|pair| [pair[0], pair[1]]));
+                        pieces.push([last, TAU]);
+                    } else {
+                        pieces.push([last, first + TAU]);
+                        pieces.extend(angles.windows(2).map(|pair| [pair[0], pair[1]]));
+                    }
                 }
-                pieces.extend(angles.windows(2).map(|pair| [pair[0], pair[1]]));
                 pieces
             }
         };

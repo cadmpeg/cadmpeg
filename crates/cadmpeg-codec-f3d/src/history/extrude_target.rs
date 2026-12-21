@@ -2,7 +2,7 @@
 //! Reconcile planar Extrude termination recipes with their stored caps.
 
 use crate::design::sketches::{Sketch, SketchFrame};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::design::face_resolve::FaceSelection;
 use cadmpeg_core::CodecError;
@@ -259,27 +259,20 @@ fn changed_faces(
             previous.state_id,
             Some(&history.id),
         )?;
+        let states = crate::history_records::states::history_state_index(history);
         chain
             .states
             .iter()
             .rev()
-            .map(|state_id| {
-                let mut matching = history
-                    .states()
-                    .iter()
-                    .filter(|state| state.state_id == *state_id);
-                match (matching.next(), matching.next()) {
-                    (Some(state), None) => state.transition.as_ref(),
-                    _ => None,
-                }
-            })
+            .map(|id| states.get(id).copied().flatten()?.transition.as_ref())
             .collect::<Option<Vec<_>>>()?
     };
     let mut changed = Vec::new();
+    let mut seen = HashSet::new();
     for transition in transitions {
         let faces = &transition.topology.faces;
         for slot in faces.inserted.iter().chain(&faces.updated) {
-            if !changed.contains(slot) {
+            if seen.insert(*slot) {
                 changed.push(*slot);
             }
         }

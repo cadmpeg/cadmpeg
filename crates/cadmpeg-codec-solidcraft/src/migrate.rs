@@ -211,37 +211,36 @@ fn second_follows_first(value: &mut Value) {
     }
 }
 
+#[derive(Default)]
+struct FeatureIndex {
+    ids: std::collections::BTreeSet<u64>,
+    seeds: std::collections::BTreeMap<String, u64>,
+    names: std::collections::BTreeMap<String, u64>,
+}
 /// The id of the feature that `name` names: an id written as a number, then
 /// a case-insensitive name.
-fn find_feature(features: &[(u64, String, String)], name: &str) -> Option<u64> {
+fn find_feature(features: &FeatureIndex, name: &str) -> Option<u64> {
     name.parse::<u64>()
         .ok()
-        .and_then(|id| features.iter().find(|(known, ..)| *known == id))
-        .or_else(|| {
-            features
-                .iter()
-                .find(|(_, known, _)| known.eq_ignore_ascii_case(name))
-        })
-        .map(|(id, ..)| *id)
+        .filter(|id| features.ids.contains(id))
+        .or_else(|| features.names.get(&name.to_ascii_lowercase()).copied())
 }
 
 /// The feature that a pattern seed named: an exact name on a feature that
 /// is not a sketch or a construction plane, else [`find_feature`]; nothing is
 /// id 0, which no feature has.
-fn resolve_seed(features: &[(u64, String, String)], name: &str) -> u64 {
+fn resolve_seed(features: &FeatureIndex, name: &str) -> u64 {
     features
-        .iter()
-        .find(|(_, known, kind)| {
-            known == name && !matches!(kind.as_str(), "sketch" | "construction_plane")
-        })
-        .map(|(id, ..)| *id)
+        .seeds
+        .get(name)
+        .copied()
         .or_else(|| find_feature(features, name))
         .unwrap_or(0)
 }
 
 /// Rewrites every construction plane reference by name in `value` to carry
 /// the feature's id. A revolve's axis has the same shape and names an axis.
-fn rewrite_planes(value: &mut Value, features: &[(u64, String, String)], skip_axis: bool) {
+fn rewrite_planes(value: &mut Value, features: &FeatureIndex, skip_axis: bool) {
     match value {
         Value::Object(object) => {
             if object.get("type").and_then(Value::as_str) == Some("construction") {
@@ -268,7 +267,8 @@ fn rewrite_planes(value: &mut Value, features: &[(u64, String, String)], skip_ax
 /// Format 40: the seeds of a pattern or mirror, and a construction plane
 /// reference, are feature ids; an older design names them.
 fn feature_ids(value: &mut Value) {
-    let known: Vec<(u64, String, String)> = value
+    let mut known = FeatureIndex::default();
+    for (id, name, kind) in value
         .get("features")
         .and_then(Value::as_array)
         .into_iter()
@@ -277,10 +277,16 @@ fn feature_ids(value: &mut Value) {
             Some((
                 feature.get("id")?.as_u64()?,
                 feature.get("name")?.as_str()?.to_owned(),
-                feature.get("type")?.as_str()?.to_owned(),
+                feature.get("type")?.as_str()?,
             ))
         })
-        .collect();
+    {
+        known.ids.insert(id);
+        known.names.entry(name.to_ascii_lowercase()).or_insert(id);
+        if !matches!(kind, "sketch" | "construction_plane") {
+            known.seeds.entry(name).or_insert(id);
+        }
+    }
     for feature in features(value) {
         let kind = feature
             .get("type")

@@ -187,7 +187,9 @@ fn fixture_native_envelope_context(
         cadmpeg_ir::RetainedSourceRecord::from_bytes(
             "fixture-native-envelope",
             0,
-            cadmpeg_ir::source_fidelity::RetainedBytes::Inline { data: source },
+            cadmpeg_ir::source_fidelity::RetainedBytes::Inline {
+                data: source.into(),
+            },
         )
         .expect("authored source image extent"),
     )?;
@@ -390,6 +392,7 @@ pub(crate) mod mirror;
 pub(crate) mod native;
 pub(crate) mod nist;
 pub(crate) mod parasolid;
+pub(crate) mod plane_records;
 pub(crate) mod pmi;
 pub(crate) mod sketch_records;
 pub(crate) mod swift;

@@ -562,15 +562,15 @@ pub(crate) fn registered_asset_settings(
 /// One live Design record selected by the primary index and resolved through
 /// its segment-local class tag.
 #[derive(Clone)]
-pub(in crate::design::decode) struct DesignPrimaryFrame<'a> {
-    pub(super) entity_id: u64,
+pub(crate) struct DesignPrimaryFrame<'a> {
+    pub(crate) entity_id: u64,
     pub(super) class_tag: crate::records::references::DesignClassTag,
     pub(super) start: usize,
     /// End of the primary class-member sequence: the secondary nested header,
     /// or `end` when the record has none.
     pub(super) member_end: usize,
     pub(super) end: usize,
-    pub(super) design_type: &'a SegmentTypeData,
+    pub(crate) design_type: &'a SegmentTypeData,
 }
 
 pub(super) fn dynamic_type<'a>(
@@ -822,7 +822,7 @@ pub(super) fn unambiguous_design_primary_frames<'a>(
     Ok(filter_unambiguous_design_primary_frames(frames, meta))
 }
 
-pub(super) fn scan_unambiguous_design_primary_frames<'a>(
+pub(crate) fn scan_unambiguous_design_primary_frames<'a>(
     scan: &ContainerScan,
     bulk_entry_name: &str,
     meta: &'a crate::metastream::MetaStream,
@@ -1193,6 +1193,26 @@ fn is_complete_origin(roles: &FastMap<u64, OriginRole>, first: u64) -> bool {
     })
 }
 
+/// The six ordered origin entities starting at `first`.
+fn origin_run_entries(first: u64) -> Option<HashMap<u64, OriginEntity>> {
+    let mut entries = HashMap::with_capacity(6);
+    for (offset, entity) in [
+        OriginEntity::Axis(0),
+        OriginEntity::Axis(1),
+        OriginEntity::Axis(2),
+        OriginEntity::Plane(0),
+        OriginEntity::Plane(1),
+        OriginEntity::Plane(2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let offset = u64::try_from(offset).ok()?;
+        entries.insert(first.checked_add(offset)?, entity);
+    }
+    Some(entries)
+}
+
 /// The entities of the origin of a stream that stores one component.
 pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
     let Some(entry) = stream
@@ -1209,17 +1229,79 @@ pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, O
         roles
             .keys()
             .filter(|first| is_complete_origin(roles, **first))
-            .flat_map(|first| {
-                (*first..).zip([
-                    OriginEntity::Axis(0),
-                    OriginEntity::Axis(1),
-                    OriginEntity::Axis(2),
-                    OriginEntity::Plane(0),
-                    OriginEntity::Plane(1),
-                    OriginEntity::Plane(2),
-                ])
-            })
+            .filter_map(|first| origin_run_entries(*first))
+            .flatten()
             .collect()
+    })
+}
+
+/// The origin entities of each component in a multi-component stream, keyed by
+/// the lowercased component context UUID. Requires every component naming space
+/// in `spaces` and every complete origin run in `types` to match in count and
+/// strictly interleave (`component_i < origin_i` and `origin_i + 5 < component_{i+1}`),
+/// with distinct component indices and context UUIDs.
+pub(crate) fn component_origins(
+    types: &[SegmentType],
+    stream: &str,
+    spaces: &[DesignComponentNamingSpace],
+) -> HashMap<String, HashMap<u64, OriginEntity>> {
+    let Some(entry) = stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+    else {
+        return HashMap::new();
+    };
+    with_origin_summary(types, &entry, |summary| {
+        if summary.components <= 1 || summary.complete_runs != summary.components {
+            return HashMap::new();
+        }
+        let mut stream_spaces = spaces
+            .iter()
+            .filter(|space| native_stream(&space.id) == Some(stream))
+            .collect::<Vec<_>>();
+        if stream_spaces.len() != summary.components {
+            return HashMap::new();
+        }
+        stream_spaces.sort_by_key(|space| space.component_record_index);
+        if stream_spaces
+            .windows(2)
+            .any(|pair| pair[0].component_record_index >= pair[1].component_record_index)
+        {
+            return HashMap::new();
+        }
+        let mut runs = summary
+            .roles
+            .keys()
+            .copied()
+            .filter(|first| is_complete_origin(&summary.roles, *first))
+            .collect::<Vec<_>>();
+        runs.sort_unstable();
+        if runs.len() != stream_spaces.len() {
+            return HashMap::new();
+        }
+        let mut by_component = HashMap::with_capacity(stream_spaces.len());
+        for (index, (space, first)) in stream_spaces.iter().zip(runs).enumerate() {
+            if space.component_record_index >= first {
+                return HashMap::new();
+            }
+            let Some(last) = first.checked_add(5) else {
+                return HashMap::new();
+            };
+            if stream_spaces
+                .get(index + 1)
+                .is_some_and(|next| last >= next.component_record_index)
+            {
+                return HashMap::new();
+            }
+            let Some(entries) = origin_run_entries(first) else {
+                return HashMap::new();
+            };
+            let uuid = space.context_uuid.as_str().to_ascii_lowercase();
+            if uuid.is_empty() || by_component.insert(uuid, entries).is_some() {
+                return HashMap::new();
+            }
+        }
+        by_component
     })
 }
 
@@ -1529,7 +1611,7 @@ pub(crate) fn decode_feature_timelines(
     for entry in scan.entries.iter().filter(|entry| {
         super::sheet_metal_settings::is_settings_stream(scan, entry, ContainerRole::Metastream)
     }) {
-        let meta = crate::metastream::parse(scan.entry_bytes(&entry.name)?, &entry.name)?;
+        let meta = scan.parsed_metastream(&entry.name)?;
         if !scan.is_design_stream(entry, ContainerRole::Metastream)
             && !super::sheet_metal_settings::has_supported_settings(&meta)
         {

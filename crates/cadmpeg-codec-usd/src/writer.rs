@@ -10,10 +10,11 @@
 //! occurrence places is written once, with its bodies and the occurrences it
 //! owns, under the abstract `Prototypes` prim, and each placement references
 //! it. A definition that no occurrence places, other than the root, is
-//! written there with no reference. Bodies become geometry prims: tessellations as
-//! `Mesh` prims; for a body with faces and no tessellation, each untrimmed
-//! face on a NURBS surface as a `NurbsPatch` prim and the other faces as one
-//! `Mesh` prim; and wire edges as one `NurbsCurves` prim. A placement whose content is one geometry prim of a
+//! written there with no reference. Definition meshes become `Mesh` prims.
+//! A body's untrimmed faces on NURBS surfaces become `NurbsPatch` prims,
+//! its other faces become a `Mesh` prim, and its wire edges become one
+//! `NurbsCurves` prim. A body display mesh is written as fallback data when
+//! the body has an exact B-rep. A placement whose content is one geometry prim of a
 //! body with no name or the placement's name is written as that prim; a body
 //! of another name keeps its name on its own prim under the placement. Appearances become materials with a
 //! `UsdPreviewSurface` shader and a `MaterialX` surface shader in a `Looks`
@@ -364,8 +365,9 @@ impl Default for Placement<'_> {
 enum Geometry<'ir> {
     /// The exact B-rep of a body.
     Brep(Box<brep_array::BrepPrim>),
+    /// Display data linked to an exact B-rep.
     Mesh(&'ir Tessellation),
-    /// The mesh of faces of a body with no tessellation, and the triangles
+    /// The mesh of faces of a body, and the triangles
     /// of each face.
     Meshed(
         Option<Box<Tessellation>>,
@@ -513,6 +515,10 @@ struct Writer<'ir> {
     bindings: BTreeMap<String, String>,
     /// Faces whose bound material a written prim carries.
     face_bindings: BTreeSet<String>,
+    /// Body display meshes written as B-rep fallback data.
+    written_display_meshes: BTreeSet<String>,
+    /// Body display meshes in arena order.
+    body_tessellations: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>>,
     /// Definitions placed more than once or, other than the root, by nothing,
     /// with their prototype prim names.
     shared: BTreeMap<ProductDefinitionId, String>,
@@ -530,7 +536,7 @@ struct Writer<'ir> {
     target_paths: BTreeMap<String, String>,
     /// Physics schemas and properties of each occurrence and body.
     physics: physics::Plan,
-    /// Meshes the faces of bodies with no tessellation.
+    /// Meshes the faces of bodies.
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
     /// The display tessellation limits of each body, once computed.
     mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
@@ -538,16 +544,24 @@ struct Writer<'ir> {
     index: cadmpeg_ir::index::ModelIndex<'ir>,
     /// The arena position of each region, shell, face, and edge.
     positions: BTreeMap<&'ir str, usize>,
-    /// The tessellations of each body, in arena order.
-    body_tessellations: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>>,
     /// The mesh bodies of each definition that states product structure, in
     /// arena order.
     definition_meshes: BTreeMap<&'ir ProductDefinitionId, Vec<&'ir Tessellation>>,
+    /// Preformatted mesh property blocks queued ahead of emission.
+    preformatted_meshes: std::collections::HashMap<
+        &'ir cadmpeg_ir::tessellation::TessellationId,
+        text::Finished,
+        cadmpeg_ir::index::FastBuildHasher,
+    >,
     /// Definitions that place a part, directly or through other definitions.
     above_parts: BTreeSet<ProductDefinitionId>,
     /// The members a package holds beside the root layer, or `None` for a
     /// layer that no package holds.
     package: Option<Vec<Member>>,
+    asset_indices: FastMap<&'ir cadmpeg_ir::assets::AssetId, usize>,
+    member_indices: FastMap<u64, Vec<usize>>,
+    member_names: BTreeSet<String>,
+    member_ordinals: BTreeMap<String, usize>,
     /// The source of the files that external assets name.
     assets: Option<&'ir dyn cadmpeg_core::decode::Companions>,
     /// Millimetres per scene unit.
@@ -726,6 +740,16 @@ impl<'ir> Writer<'ir> {
             occurrences,
             occurrence_bindings,
             face_bindings: BTreeSet::new(),
+            written_display_meshes: BTreeSet::new(),
+            body_tessellations: {
+                let mut out: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>> = BTreeMap::new();
+                for mesh in &ir.model.tessellations {
+                    if let Some(body) = mesh.of.body() {
+                        out.entry(body).or_default().push(mesh);
+                    }
+                }
+                out
+            },
             shared,
             owned,
             stack: Vec::new(),
@@ -735,18 +759,16 @@ impl<'ir> Writer<'ir> {
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
             physics: physics::Plan::new(ir, millimetres_per_unit),
-            index: cadmpeg_ir::index::ModelIndex::new_model_only(ir),
-            positions: positions(ir),
-            body_tessellations: {
-                let mut out: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>> = BTreeMap::new();
-                for tessellation in &ir.model.tessellations {
-                    if let Some(body) = tessellation.of.body() {
-                        out.entry(body).or_default().push(tessellation);
-                    }
-                }
-                out
+            index: {
+                let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                index.warm_geometry();
+                index
             },
+            positions: positions(ir),
             definition_meshes,
+            preformatted_meshes: std::collections::HashMap::with_hasher(
+                cadmpeg_ir::index::FastBuildHasher::default(),
+            ),
             mesh_options: BTreeMap::new(),
             tessellator: cadmpeg_tessellate::Tessellator::new(
                 ir,
@@ -755,6 +777,17 @@ impl<'ir> Writer<'ir> {
             .within(cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx)),
             above_parts,
             package: None,
+            asset_indices: ir
+                .model
+                .assets
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, a)| (&a.id, i))
+                .collect(),
+            member_indices: FastMap::default(),
+            member_names: BTreeSet::new(),
+            member_ordinals: BTreeMap::new(),
             assets: None,
             millimetres_per_unit,
             metres_per_unit: metres,
@@ -763,16 +796,6 @@ impl<'ir> Writer<'ir> {
             exact_brep: scene.exact_brep,
             materialx: scene.materialx,
         }
-    }
-
-    /// [`brep::mesh_options`] of `body`, computed once per body.
-    fn mesh_options(&mut self, body: &Body) -> cadmpeg_tessellate::Options {
-        if let Some(options) = self.mesh_options.get(&body.id) {
-            return *options;
-        }
-        let options = brep::mesh_options(&self.index, body);
-        self.mesh_options.insert(body.id.clone(), options);
-        options
     }
 
     /// The placement of a root prim: the turn to the layer's up axis.
@@ -804,6 +827,10 @@ impl<'ir> Writer<'ir> {
     /// a prim. Every prim writes a record of the document; the layer
     /// metadata is the writer's own.
     fn layer(&mut self) -> (String, Vec<Value>, bool) {
+        self.layer_with_workers(cadmpeg_core::parallelism())
+    }
+
+    fn layer_with_workers(&mut self, workers: usize) -> (String, Vec<Value>, bool) {
         // A root definition the source names, or one that owns bodies beside
         // stating structure, is written as the root prim; an unnamed one is
         // the layer itself, and its occurrences are the root prims.
@@ -954,8 +981,14 @@ impl<'ir> Writer<'ir> {
             }
         };
         if !self.shared.is_empty() {
-            self.prototypes();
+            self.prototypes_with_workers(workers);
         }
+        self.positions.clear();
+        self.body_tessellations.clear();
+        self.definition_meshes.clear();
+        self.mesh_options.clear();
+        self.tessellator =
+            cadmpeg_tessellate::Tessellator::new(self.ir, cadmpeg_tessellate::Options::default());
         let finished = std::mem::take(&mut self.out).finish();
         self.unwritten.rounded_points = finished.rounded;
         self.unwritten.past_range_values = finished.values;
@@ -1309,7 +1342,13 @@ impl<'ir> Writer<'ir> {
                 placement.properties.push(relationship);
             }
         }
-        if root.is_none() && children.is_empty() && !shared {
+        if root.is_none()
+            && children.is_empty()
+            && !shared
+            && !self
+                .physics
+                .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
+        {
             match (bodies.as_slice(), meshes.as_slice()) {
                 ([body], []) => {
                     if !has_binding
@@ -1378,6 +1417,12 @@ impl<'ir> Writer<'ir> {
         }
         self.bodies(&bodies, &mut child_names, &Placement::default(), None);
         self.definition_mesh_prims(&meshes, &mut child_names);
+        if !shared {
+            let primitives = self
+                .physics
+                .primitives(Some(&occurrence.id), Some(&occurrence.prototype));
+            self.primitive_prims(&primitives, &mut child_names);
+        }
         for child in children {
             self.occurrence(child, &mut child_names, None, &path);
         }
@@ -1395,6 +1440,9 @@ impl<'ir> Writer<'ir> {
     fn is_leaf(&self, occurrence: &Occurrence) -> bool {
         self.children(occurrence).is_empty()
             && !self.shared.contains_key(&occurrence.prototype)
+            && !self
+                .physics
+                .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
             && self
                 .definitions
                 .get(&occurrence.prototype)
@@ -1440,7 +1488,8 @@ impl<'ir> Writer<'ir> {
             Meshed::Definition { definition, .. } => {
                 !self.definition_meshes.contains_key(definition)
             }
-            Meshed::Display { .. } | Meshed::Presentation { .. } | Meshed::Unresolved => true,
+            Meshed::Display { .. } | Meshed::Presentation { .. } => false,
+            Meshed::Unresolved => true,
         }
     }
 
@@ -1527,6 +1576,31 @@ impl<'ir> Writer<'ir> {
         self.out.line(")");
     }
 
+    /// Writes the prims of primitive colliders, with the guide purpose.
+    fn primitive_prims(&mut self, primitives: &[physics::Primitive], names: &mut Names) {
+        for primitive in primitives {
+            let name = names.unique("Collider");
+            let placement = Placement {
+                transform: Some(&primitive.prim.transform),
+                scale: primitive.prim.scale,
+                properties: primitive.physics.1.clone(),
+                ..Placement::default()
+            };
+            self.prim_head(
+                &format!("def {}", primitive.prim.type_name),
+                &name,
+                &primitive.physics.0,
+            );
+            self.out.open();
+            for line in &primitive.prim.properties {
+                self.out.line(line);
+            }
+            self.out.line("uniform token purpose = \"guide\"");
+            self.placement(&placement);
+            self.out.close();
+        }
+    }
+
     /// Writes the visibility and transform ops of a placement.
     fn placement(&mut self, placement: &Placement<'_>) {
         if placement.hidden {
@@ -1587,14 +1661,6 @@ impl<'ir> Writer<'ir> {
         text::identifier(body.and_then(|body| body.name.as_deref()).unwrap_or("Body"))
     }
 
-    /// The tessellations of a body.
-    fn tessellations(&self, body: &BodyId) -> Vec<&'ir Tessellation> {
-        self.body_tessellations
-            .get(body)
-            .cloned()
-            .unwrap_or_default()
-    }
-
     /// The geometry prims of a body. Records no prim carries are counted
     /// here, once per written body.
     fn geometry(&mut self, body: &'ir Body) -> Vec<Geometry<'ir>> {
@@ -1613,6 +1679,11 @@ impl<'ir> Writer<'ir> {
                 self.unwritten.pole_breps.extend(prepared.pole_breps);
                 self.unwritten.unmeshed.extend(prepared.unmeshed);
                 self.unwritten.tessellated_bodies += usize::from(prepared.tessellated);
+                self.written_display_meshes
+                    .extend(prepared.prims.iter().filter_map(|prim| match prim {
+                        Geometry::Mesh(mesh) => Some(mesh.id.to_string()),
+                        _ => None,
+                    }));
                 prepared.prims
             }
             None => Vec::new(),
@@ -1627,67 +1698,7 @@ impl<'ir> Writer<'ir> {
     /// Whether the one loop of `face` runs along the boundary of the domain
     /// of its surface `nurbs`: each pcurve is a segment on one side.
     fn whole_domain(&self, face: &cadmpeg_ir::topology::Face, nurbs: &NurbsSurface) -> bool {
-        let Some(
-            FaceBoundary::Unspecified([loop_id])
-            | FaceBoundary::Classified {
-                outer: loop_id,
-                inner: [],
-            },
-        ) = face.loops.boundary()
-        else {
-            return false;
-        };
-        let Some(loop_) = self
-            .index
-            .loops(loop_id.as_str(), cadmpeg_ir::index::StandardIndex)
-        else {
-            return false;
-        };
-        let bounds = |knots: &[f64], degree: u32, count: usize| {
-            let degree = usize::try_from(degree).ok()?;
-            Some([*knots.get(degree)?, *knots.get(count)?])
-        };
-        let (Some(u), Some(v)) = (
-            bounds(
-                nurbs.u_knots().as_slice(),
-                nurbs.u_degree(),
-                nurbs.u_count(),
-            ),
-            bounds(
-                nurbs.v_knots().as_slice(),
-                nurbs.v_degree(),
-                nurbs.v_count(),
-            ),
-        ) else {
-            return false;
-        };
-        !loop_.coedges().is_empty()
-            && loop_.coedges().iter().all(|coedge| {
-                let Some(pcurve) = self
-                    .index
-                    .coedges(coedge.as_str(), cadmpeg_ir::index::StandardIndex)
-                    .and_then(|coedge| coedge.pcurves.first())
-                    .and_then(|use_| {
-                        self.index
-                            .pcurves(use_.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
-                    })
-                else {
-                    return false;
-                };
-                let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs: pcurve } =
-                    &pcurve.geometry
-                else {
-                    return false;
-                };
-                let points = pcurve.control_points();
-                let [first, last] = [points.first(), points.last()];
-                let (Some(first), Some(last)) = (first, last) else {
-                    return false;
-                };
-                let (a, b) = (first.get(), last.get());
-                let on = |value: f64, range: [f64; 2]| value == range[0] || value == range[1];
-                points.len() == 2 && ((a.u == b.u && on(a.u, u)) || (a.v == b.v && on(a.v, v)))
-            })
+        whole_domain_of(&self.index, face, nurbs)
     }
 
     /// Writes the bodies of one prim or the layer in their given order.
@@ -1833,39 +1844,6 @@ impl<'ir> Writer<'ir> {
         }
     }
 
-    /// The faces of a body with their surfaces.
-    fn body_faces(
-        &self,
-        body: &Body,
-    ) -> Vec<(
-        &'ir cadmpeg_ir::topology::Face,
-        Option<&'ir cadmpeg_ir::geometry::Surface>,
-    )> {
-        let query = cadmpeg_ir::index::StandardIndex;
-        let mut out = Vec::new();
-        let lists = self.index.child_lists();
-        for region in self.ordered(
-            lists.stated_body_regions(&body.id).iter().copied(),
-            |region| region.id.as_str(),
-        ) {
-            for shell in self.ordered(
-                region
-                    .stated_shells()
-                    .filter_map(|shell| self.index.shells(shell.as_str(), query)),
-                |shell| shell.id.as_str(),
-            ) {
-                for face in self.ordered(
-                    lists.stated_shell_faces(&shell.id).iter().copied(),
-                    |face| face.id.as_str(),
-                ) {
-                    let surface = self.index.surfaces(face.surface.as_str(), query);
-                    out.push((face, surface));
-                }
-            }
-        }
-        out
-    }
-
     /// `records` in model arena order, without repeats. Each record is one
     /// of the arena, so each has a position.
     fn ordered<T>(
@@ -1873,14 +1851,123 @@ impl<'ir> Writer<'ir> {
         records: impl Iterator<Item = &'ir T>,
         id: impl Fn(&T) -> &str,
     ) -> Vec<&'ir T> {
-        let mut out: Vec<(usize, &'ir T)> = records
-            .filter_map(|record| Some((*self.positions.get(id(record))?, record)))
-            .collect();
-        out.sort_by_key(|(position, _)| *position);
-        out.dedup_by_key(|(position, _)| *position);
-        out.into_iter().map(|(_, record)| record).collect()
+        ordered_records(&self.positions, records, id)
     }
+}
 
+pub(super) fn whole_domain_of(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    face: &cadmpeg_ir::topology::Face,
+    nurbs: &NurbsSurface,
+) -> bool {
+    let Some(
+        FaceBoundary::Unspecified([loop_id])
+        | FaceBoundary::Classified {
+            outer: loop_id,
+            inner: [],
+        },
+    ) = face.loops.boundary()
+    else {
+        return false;
+    };
+    let Some(loop_) = index.loops(loop_id.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return false;
+    };
+    let bounds = |knots: &[f64], degree: u32, count: usize| {
+        let degree = usize::try_from(degree).ok()?;
+        Some([*knots.get(degree)?, *knots.get(count)?])
+    };
+    let (Some(u), Some(v)) = (
+        bounds(
+            nurbs.u_knots().as_slice(),
+            nurbs.u_degree(),
+            nurbs.u_count(),
+        ),
+        bounds(
+            nurbs.v_knots().as_slice(),
+            nurbs.v_degree(),
+            nurbs.v_count(),
+        ),
+    ) else {
+        return false;
+    };
+    !loop_.coedges().is_empty()
+        && loop_.coedges().iter().all(|coedge| {
+            let Some(pcurve) = index
+                .coedges(coedge.as_str(), cadmpeg_ir::index::StandardIndex)
+                .and_then(|coedge| coedge.pcurves.first())
+                .and_then(|use_| {
+                    index.pcurves(use_.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
+                })
+            else {
+                return false;
+            };
+            let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs: pcurve } =
+                &pcurve.geometry
+            else {
+                return false;
+            };
+            let points = pcurve.control_points();
+            let [first, last] = [points.first(), points.last()];
+            let (Some(first), Some(last)) = (first, last) else {
+                return false;
+            };
+            let (a, b) = (first.get(), last.get());
+            let on = |value: f64, range: [f64; 2]| value == range[0] || value == range[1];
+            points.len() == 2 && ((a.u == b.u && on(a.u, u)) || (a.v == b.v && on(a.v, v)))
+        })
+}
+
+pub(super) fn body_faces_of<'ir>(
+    index: &cadmpeg_ir::index::ModelIndex<'ir>,
+    positions: &BTreeMap<&'ir str, usize>,
+    body: &Body,
+) -> Vec<(
+    &'ir cadmpeg_ir::topology::Face,
+    Option<&'ir cadmpeg_ir::geometry::Surface>,
+)> {
+    let query = cadmpeg_ir::index::StandardIndex;
+    let mut out = Vec::new();
+    let lists = index.child_lists();
+    for region in ordered_records(
+        positions,
+        lists.stated_body_regions(&body.id).iter().copied(),
+        |region| region.id.as_str(),
+    ) {
+        for shell in ordered_records(
+            positions,
+            region
+                .stated_shells()
+                .filter_map(|shell| index.shells(shell.as_str(), query)),
+            |shell| shell.id.as_str(),
+        ) {
+            for face in ordered_records(
+                positions,
+                lists.stated_shell_faces(&shell.id).iter().copied(),
+                |face| face.id.as_str(),
+            ) {
+                let surface = index.surfaces(face.surface.as_str(), query);
+                out.push((face, surface));
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn ordered_records<'ir, T>(
+    positions: &BTreeMap<&'ir str, usize>,
+    records: impl Iterator<Item = &'ir T>,
+    id: impl Fn(&T) -> &str,
+) -> Vec<&'ir T> {
+    let mut out: Vec<(usize, &'ir T)> = records
+        .filter_map(|record| Some((*positions.get(id(record))?, record)))
+        .collect();
+    out.sort_by_key(|(position, _)| *position);
+    out.dedup_by_key(|(position, _)| *position);
+    out.into_iter().map(|(_, record)| record).collect()
+}
+
+impl<'ir> Writer<'ir> {
     fn color_primvars(&mut self, color: Option<Color>) {
         let Some(color) = color else {
             return;
@@ -1976,6 +2063,8 @@ impl<'ir> Writer<'ir> {
         let (faces, properties) = derived.unwrap_or_default();
         if let Some(properties) = properties {
             self.out.append(*properties);
+        } else if let Some(properties) = self.preformatted_meshes.remove(tessellation_id) {
+            self.out.append(properties);
         } else if let Some(tessellation) = tessellation {
             mesh_properties(&mut self.out, self.millimetres_per_unit, tessellation);
         }
@@ -2087,7 +2176,7 @@ impl<'ir> Writer<'ir> {
             let Some(face) = group.face.as_ref().filter(|_| own.is_none()) else {
                 continue;
             };
-            if let Some(path) = self.binding_path(&face.to_string()) {
+            if let Some(path) = self.face_binding_path(face) {
                 face_materials.entry(path).or_default().extend(
                     group
                         .triangles
@@ -2432,7 +2521,10 @@ impl<'ir> Writer<'ir> {
     }
 
     /// The abstract `Prototypes` prim with the shared definitions.
-    fn prototypes(&mut self) {
+    fn prototypes_with_workers(&mut self, workers: usize) {
+        const PROTOTYPE_WAVE: usize = 64;
+        const PREFORMAT_MESH_LIMIT: usize = 50_000;
+        const PREFORMAT_WAVE_WEIGHT: usize = 256_000;
         self.out.blank();
         self.out.name_next(PROTOTYPES);
         self.out.line(&format!("class {}", quoted(PROTOTYPES)));
@@ -2442,39 +2534,146 @@ impl<'ir> Writer<'ir> {
             .iter()
             .map(|(id, name)| (id.clone(), name.clone()))
             .collect();
-        for (id, name) in shared {
-            let Some(definition) = self.definitions.get(&id).copied() else {
-                continue;
-            };
-            let bodies = self.definition_bodies(definition);
-            let occurrences = self.owned_occurrences(definition);
-            let meshes = self.definition_meshes(&definition.id);
-            let mut names = Names::default();
-            // A body named other than its prototype keeps its name on its
-            // own prim inside the prototype prim.
-            match (bodies.as_slice(), occurrences.as_slice(), meshes.as_slice()) {
-                ([body], [], []) if named_as(body, &name) => {
-                    self.bodies(&bodies, &mut names, &Placement::default(), Some(&name));
-                    continue;
+        let holding = self.out.holds_arrays();
+        let base_depth = self.out.current_depth();
+        for wave in shared.chunks(PROTOTYPE_WAVE) {
+            if workers > 1 && !holding {
+                let mut jobs: Vec<(usize, &'ir Tessellation)> = Vec::new();
+                let mut wave_weight = 0_usize;
+                let mut push_job = |depth: usize, tess: &'ir Tessellation| {
+                    if let Some(weight) = tess.vertex_count().checked_add(tess.triangle_count()) {
+                        if weight <= PREFORMAT_MESH_LIMIT
+                            && wave_weight
+                                .checked_add(weight)
+                                .is_some_and(|w| w <= PREFORMAT_WAVE_WEIGHT)
+                        {
+                            wave_weight += weight;
+                            jobs.push((depth, tess));
+                        }
+                    }
+                };
+                for (id, name) in wave {
+                    let Some(definition) = self.definitions.get(id).copied() else {
+                        continue;
+                    };
+                    let bodies = self.definition_bodies(definition);
+                    let occurrences = self.owned_occurrences(definition);
+                    let meshes = self.definition_meshes(&definition.id);
+                    let primitives = self.physics.has_primitives(None, Some(id));
+                    let single_mesh = !primitives
+                        && matches!(meshes.as_slice(), [m] if bodies.is_empty() && occurrences.is_empty() && mesh_named_as(m, name));
+                    if single_mesh {
+                        if let Some(&mesh) = meshes.first() {
+                            push_job(base_depth, mesh);
+                        }
+                        continue;
+                    }
+                    let single_body_depth = if !primitives
+                        && matches!(bodies.as_slice(), [b] if occurrences.is_empty() && meshes.is_empty() && named_as(b, name))
+                    {
+                        base_depth
+                    } else {
+                        base_depth + 1
+                    };
+                    for body in &bodies {
+                        if let Some(tesses) = self.body_tessellations.get(&body.id) {
+                            let d = if body.transform.is_none() && tesses.len() == 1 {
+                                single_body_depth
+                            } else {
+                                single_body_depth + 1
+                            };
+                            for &t in tesses {
+                                push_job(d, t);
+                            }
+                        }
+                    }
+                    for &m in &meshes {
+                        push_job(base_depth + 1, m);
+                    }
                 }
-                ([], [], [mesh]) if mesh_named_as(mesh, &name) => {
-                    self.mesh(mesh, &name, None, &Placement::default(), None, None);
-                    continue;
+                if jobs.len() >= 2 {
+                    type MeshSlot<'m> = std::sync::Mutex<
+                        Option<Vec<(&'m cadmpeg_ir::tessellation::TessellationId, text::Finished)>>,
+                    >;
+                    let mm = self.millimetres_per_unit;
+                    let chunk_size = jobs.len().div_ceil(workers).max(1);
+                    let chunks: Vec<_> = jobs.chunks(chunk_size).collect();
+                    let next = std::sync::atomic::AtomicUsize::new(0);
+                    let results: Vec<MeshSlot<'ir>> = (0..chunks.len())
+                        .map(|_| std::sync::Mutex::new(None))
+                        .collect();
+                    let run = || loop {
+                        let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(chunk) = chunks.get(ci) else {
+                            break;
+                        };
+                        let mut out = Vec::with_capacity(chunk.len());
+                        for &(depth, tess) in *chunk {
+                            if let Some(finished) =
+                                text::Emitter::properties_at_depth(depth, false, |em| {
+                                    mesh_properties(em, mm, tess);
+                                })
+                            {
+                                out.push((&tess.id, finished));
+                            }
+                        }
+                        if let Ok(mut guard) = results[ci].lock() {
+                            *guard = Some(out);
+                        }
+                    };
+                    if chunks.len() > 1 {
+                        cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
+                    } else {
+                        run();
+                    }
+                    for cell in results {
+                        if let Some(items) = cell.into_inner().ok().flatten() {
+                            for (id, finished) in items {
+                                self.preformatted_meshes.entry(id).or_insert(finished);
+                            }
+                        }
+                    }
                 }
-                _ => {}
             }
-            self.out.name_next(&name);
-            self.out.line(&format!("def Xform {}", quoted(&name)));
-            self.out.open();
-            self.stack.extend([PROTOTYPES.to_owned(), name.clone()]);
-            self.bodies(&bodies, &mut names, &Placement::default(), None);
-            self.definition_mesh_prims(&meshes, &mut names);
-            for occurrence in occurrences {
-                self.occurrence(occurrence, &mut names, None, &[]);
+            for (id, name) in wave {
+                let Some(definition) = self.definitions.get(id).copied() else {
+                    continue;
+                };
+                let bodies = self.definition_bodies(definition);
+                let occurrences = self.owned_occurrences(definition);
+                let meshes = self.definition_meshes(&definition.id);
+                let mut names = Names::default();
+                let primitives = self.physics.has_primitives(None, Some(id));
+                // A body named other than its prototype keeps its name on its
+                // own prim inside the prototype prim.
+                match (bodies.as_slice(), occurrences.as_slice(), meshes.as_slice()) {
+                    _ if primitives => {}
+                    ([body], [], []) if named_as(body, name) => {
+                        self.bodies(&bodies, &mut names, &Placement::default(), Some(name));
+                        continue;
+                    }
+                    ([], [], [mesh]) if mesh_named_as(mesh, name) => {
+                        self.mesh(mesh, name, None, &Placement::default(), None, None);
+                        continue;
+                    }
+                    _ => {}
+                }
+                self.out.name_next(name);
+                self.out.line(&format!("def Xform {}", quoted(name)));
+                self.out.open();
+                self.stack.extend([PROTOTYPES.to_owned(), name.clone()]);
+                self.bodies(&bodies, &mut names, &Placement::default(), None);
+                self.definition_mesh_prims(&meshes, &mut names);
+                let primitives = self.physics.primitives(None, Some(id));
+                self.primitive_prims(&primitives, &mut names);
+                for occurrence in occurrences {
+                    self.occurrence(occurrence, &mut names, None, &[]);
+                }
+                self.stack.pop();
+                self.stack.pop();
+                self.out.close();
             }
-            self.stack.pop();
-            self.stack.pop();
-            self.out.close();
+            self.preformatted_meshes.clear();
         }
         self.out.close();
     }
@@ -2525,6 +2724,34 @@ impl<'ir> Writer<'ir> {
                 self.unwritten.body_physics.join(", ")
             )));
         }
+        let primitives = self.physics.unwritten_primitives();
+        if !primitives.is_empty() {
+            losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
+                "{} primitive colliders have no target prim that can hold them and were not \
+                 written: {}",
+                primitives.len(),
+                primitives
+                    .iter()
+                    .map(|id| id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        for mesh in &self.ir.model.tessellations {
+            match mesh.of {
+                Meshed::Body { .. } if self.written_display_meshes.contains(mesh.id.as_str()) => {}
+                Meshed::Body { .. } | Meshed::Display { .. } | Meshed::Presentation { .. } => {
+                    losses.push(
+                        UsdLossCode::ExportDisplayMeshNotWritten
+                            .note(format!("display mesh '{}' was not written", mesh.id)),
+                    );
+                }
+                Meshed::Unresolved => losses.push(UsdLossCode::ExportMeshRoleUnresolved.note(
+                    format!("mesh '{}' was written with an unresolved role", mesh.id),
+                )),
+                Meshed::Definition { .. } => {}
+            }
+        }
         let unwritten = &self.unwritten;
         let model = &self.ir.model;
         let geometry = &self.ir.geometry;
@@ -2573,7 +2800,7 @@ impl<'ir> Writer<'ir> {
         }
         if !unwritten.unmeshed.is_empty() {
             losses.push(UsdLossCode::ExportFaceNotWritten.note(format!(
-                "{} faces of bodies with no tessellation do not mesh and were not written: {}",
+                "{} faces do not mesh and were not written: {}",
                 unwritten.unmeshed.len(),
                 unwritten.unmeshed.join("; ")
             )));
@@ -2856,9 +3083,6 @@ fn grow(bounds: Option<([f32; 3], [f32; 3])>, point: [f32; 3]) -> ([f32; 3], [f3
     (min, max)
 }
 
-#[cfg(test)]
-mod tests;
-
 /// The prim name of a mesh: a mesh body's name, else `Mesh`.
 fn mesh_name(tessellation: &Tessellation) -> String {
     match &tessellation.of {
@@ -2910,4 +3134,58 @@ fn positions(ir: &CadIr) -> BTreeMap<&str, usize> {
         out.insert(edge.id.as_str(), position);
     }
     out
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod prototype_parity_tests {
+    use super::Writer;
+    use crate::test_support::decode;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use std::fmt::Write as _;
+
+    #[test]
+    fn usd_parallel_prototypes_byte_identical() {
+        let mut defs = String::from("#usda 1.0\n(\n    defaultPrim = \"Root\"\n)\n");
+        defs.push_str("class \"Prototypes\"\n{\n");
+        for idx in 0..8_usize {
+            writeln!(
+                defs,
+                "    def Mesh \"Part{idx}\"\n    {{\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, {idx}), (1, 0, {idx}), (0, 1, {idx})]\n        uniform token subdivisionScheme = \"none\"\n    }}"
+            )
+            .unwrap();
+        }
+        defs.push_str("}\ndef Xform \"Root\"\n{\n");
+        for idx in 0..8_usize {
+            writeln!(
+                defs,
+                "    def Xform \"A{idx}\" (references = </Prototypes/Part{idx}>)\n    {{\n    }}\n    def Xform \"B{idx}\" (references = </Prototypes/Part{idx}>)\n    {{\n    }}"
+            )
+            .unwrap();
+        }
+        defs.push_str("}\n");
+        let source = decode(&defs);
+        let ir = source.ir();
+
+        let render = |workers: usize| {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let ctx =
+                DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Design);
+            let mut writer = Writer::new(
+                &ctx,
+                ir,
+                "1.0",
+                cadmpeg_ir::codec::write::SceneOptions::default(),
+                1.0,
+            );
+            writer.layer_with_workers(workers).0
+        };
+
+        let serial = render(1);
+        let parallel = render(8);
+        assert_eq!(serial, parallel);
+    }
 }

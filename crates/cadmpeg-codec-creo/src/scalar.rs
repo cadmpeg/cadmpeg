@@ -727,7 +727,9 @@ pub(crate) fn decode_named_local_system_coordinate(
 /// Prefix `0x28` supplies IEEE bytes one through seven after an implicit
 /// positive subunit high byte. DICT prefixes `0x5b..=0xa3` encode the first
 /// two IEEE bytes as `0x3f75 + prefix`; their six-byte payload supplies the
-/// remaining bytes.
+/// remaining bytes. Prefix `0x0f` is the frame-slot unit literal `1.0`, and
+/// lattice prefixes `0x19..=0x4a` that no generic form assigns take the
+/// frame-slot lattice image of §9.1, as the inline radius suffix does.
 pub(crate) fn decode_named_surface_radius(
     data: &[u8],
     offset: usize,
@@ -736,9 +738,21 @@ pub(crate) fn decode_named_surface_radius(
     if data.get(offset) == Some(&0x28) {
         return ieee8(data, offset, 0x3f);
     }
+    if data.get(offset) == Some(&0x2d) {
+        return ieee8(data, offset, 0x40);
+    }
+    if data.get(offset) == Some(&0x0f) {
+        return Some((1.0, offset + 1));
+    }
     let head = *data.get(offset)?;
     if GENERIC_LANE_OPENERS.contains(&head) {
         return decode_in_lane(data, offset, cache);
+    }
+    if (0x19..=0x4a).contains(&head) {
+        let mut view = View::over_retained(data);
+        view.seek(offset)?;
+        let value = crate::assembly::frame_scalar(view.u8()?, &mut view)?;
+        return value.is_finite().then_some((value, view.read_len()));
     }
     if matches!(head, 0x5b..=0xa3) {
         return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
@@ -2688,7 +2702,7 @@ pub(crate) enum StatefulScalarKind {
 fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(body);
     view.seek(cursor)?;
-    let constant = |tag| match tag {
+    let old_constant = |tag| match tag {
         0x0e => Some(0.5_f64),
         0x0f => Some(1.0),
         0x10 => Some(-1.0),
@@ -2697,11 +2711,33 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
         0x13 => Some(std::f64::consts::TAU),
         _ => None,
     };
+    let expanded_constant = |tag| match tag {
+        0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
+        0x0e => Some(0.5_f64),
+        0x0f => Some(1.0),
+        0x10 => Some(-1.0),
+        0x11 => Some(std::f64::consts::PI),
+        0x12 => Some(std::f64::consts::FRAC_PI_2),
+        0x13 => Some(std::f64::consts::TAU),
+        0x14 => Some(3.0 * std::f64::consts::FRAC_PI_2),
+        0x15 => Some(-std::f64::consts::PI),
+        0x16 => Some(-std::f64::consts::FRAC_PI_2),
+        0x18 => Some(0.0),
+        _ => None,
+    };
     let value = match view.u8()? {
         0x00 => {
-            let base = constant(view.u8()?)?;
+            let base = old_constant(view.u8()?)?;
             let mut raw = base.to_be_bytes();
             raw[7] = view.u8()?;
+            be_f64(raw)
+        }
+        head @ 0x01..=0x02 => {
+            let base = expanded_constant(view.u8()?)?;
+            let mut raw = base.to_be_bytes();
+            let tail_len = usize::from(head) + 1;
+            raw.get_mut(8 - tail_len..)?
+                .copy_from_slice(view.take(tail_len)?);
             be_f64(raw)
         }
         tag @ (0x1b | 0x34) => be_f64([
@@ -2714,10 +2750,90 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
             0,
             0,
         ]),
-        tag @ (0x11 | 0x13) => constant(tag)?,
+        tag @ (0x11 | 0x13) => old_constant(tag)?,
         _ => return None,
     };
     Some((value, view.read_len()))
+}
+
+/// Decode a grouped lattice scalar `19..4a`: leading byte and form from
+/// `(head - base) / 5` and `% 5`. Form 3 carries the same eight-byte shape as
+/// form 0 in the observed pcurve streams.
+fn grouped_lattice_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
+    let head = *data.get(offset)?;
+    if !(0x19..=0x4a).contains(&head) {
+        return None;
+    }
+    let (base, first_lead) = if head < 0x32 {
+        (0x19_u8, 0x3c_u8)
+    } else {
+        (0x32_u8, 0xbc_u8)
+    };
+    let rank = head - base;
+    let lead = first_lead.checked_add(rank / 5)?;
+    let mut raw = [0_u8; 8];
+    raw[0] = lead;
+    let (end, fill) = match rank % 5 {
+        0 => {
+            raw[1..].copy_from_slice(data.get(offset + 1..offset + 8)?);
+            (offset + 8, None)
+        }
+        1 => {
+            let tail = data.get(offset + 1..offset + 3)?;
+            raw[1] = tail[0];
+            (offset + 3, Some(tail[1]))
+        }
+        2 => {
+            let tail = data.get(offset + 1..offset + 3)?;
+            raw[1..3].copy_from_slice(tail);
+            (offset + 3, None)
+        }
+        3 => {
+            raw[1..4].copy_from_slice(data.get(offset + 1..offset + 4)?);
+            (offset + 4, None)
+        }
+        4 => {
+            raw[1..7].copy_from_slice(data.get(offset + 1..offset + 7)?);
+            (offset + 7, None)
+        }
+        _ => return None,
+    };
+    if let Some(fill) = fill {
+        raw[2..].fill(fill);
+    }
+    let value = be_f64(raw);
+    value.is_finite().then_some((value, end))
+}
+
+/// One expanded constant-replacement literal in a two-chart scalar stream:
+/// heads `00..=02` select a constant and replace their `n + 1` low bytes.
+pub(crate) fn two_chart_constant_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
+    let mut view = View::over_retained(body);
+    view.seek(cursor)?;
+    let head = view.u8()?;
+    if head > 0x02 {
+        return None;
+    }
+    let base = match view.u8()? {
+        0x04 => f64::from_bits(0x3fef_ffff_ffff_ffff),
+        0x0e => 0.5,
+        0x0f => 1.0,
+        0x10 => -1.0,
+        0x11 => std::f64::consts::PI,
+        0x12 => std::f64::consts::FRAC_PI_2,
+        0x13 => std::f64::consts::TAU,
+        0x14 => 3.0 * std::f64::consts::FRAC_PI_2,
+        0x15 => -std::f64::consts::PI,
+        0x16 => -std::f64::consts::FRAC_PI_2,
+        0x18 => 0.0,
+        _ => return None,
+    };
+    let mut raw = base.to_be_bytes();
+    let tail_len = usize::from(head) + 1;
+    raw.get_mut(8 - tail_len..)?
+        .copy_from_slice(view.take(tail_len)?);
+    let value = be_f64(raw);
+    value.is_finite().then_some((value, view.read_len()))
 }
 
 pub(crate) fn decode_cylinder_rotation_prefix(
@@ -2771,6 +2887,9 @@ fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> 
 /// A tiny-magnitude literal of the stateful plane lane: a surface-row
 /// near-zero form or the eight-byte `3c` form.
 fn plane_tiny_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
+    if body.get(cursor) == Some(&0x04) {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), cursor + 1));
+    }
     if body.get(cursor) == Some(&0x3c) {
         return ieee8(body, cursor, 0xbe);
     }
@@ -2785,8 +2904,20 @@ pub(crate) fn decode_stateful_scalar_run(
     kind: StatefulScalarKind,
 ) -> Option<(f64, usize, usize)> {
     let token = *body.get(cursor)?;
+    if matches!(
+        kind,
+        StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+    ) && token == 0xed
+    {
+        let (value, end) = decode_section_full_width_scalar(body, cursor)?;
+        return value.is_finite().then_some((value, 1, end));
+    }
     if matches!(kind, StatefulScalarKind::CylinderRotation) && matches!(token, 0x19 | 0x32) {
         let (value, end) = ieee8(body, cursor, if token == 0x19 { 0x3c } else { 0xbc })?;
+        return value.is_finite().then_some((value, 1, end));
+    }
+    if matches!(kind, StatefulScalarKind::CylinderRotation) && token == 0x41 {
+        let (value, end) = ieee8(body, cursor, 0xbf)?;
         return value.is_finite().then_some((value, 1, end));
     }
     if matches!(
@@ -2797,6 +2928,11 @@ pub(crate) fn decode_stateful_scalar_run(
     ) {
         if let Some((value, end)) = rotation_pcurve_literal(body, cursor) {
             return Some((value, 1, end));
+        }
+    }
+    if matches!(kind, StatefulScalarKind::CylinderRotation) {
+        if let Some((value, end)) = surface_row_tiny_literal(body, cursor) {
+            return value.is_finite().then_some((value, 1, end));
         }
     }
     if matches!(
@@ -2844,8 +2980,22 @@ pub(crate) fn decode_stateful_scalar_run(
         0x0f => (1.0, 1, cursor + 1),
         0x10 => (-1.0, 1, cursor + 1),
         _ => {
-            let (value, next) = decode_tabulated_cylinder_first_coordinate(body, cursor, cache)?;
-            (value, 1, next)
+            let dict = matches!(
+                kind,
+                StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+            )
+            .then(|| {
+                let head = dict_head(*body.get(cursor)?)?;
+                ieee7_dict(body, cursor, head)
+            })
+            .flatten();
+            if let Some((value, next)) = dict {
+                (value, 1, next)
+            } else {
+                let (value, next) = decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
+                    .or_else(|| grouped_lattice_literal(body, cursor))?;
+                (value, 1, next)
+            }
         }
     };
     (run.0.is_finite() && run.2 > cursor && run.2 <= body.len()).then_some(run)

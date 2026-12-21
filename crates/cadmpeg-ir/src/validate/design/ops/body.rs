@@ -482,8 +482,9 @@ pub(super) fn check_indices(
         })
     );
     let expected = coordinates(index, layout, true);
-    for (at, index) in indices.iter().enumerate() {
-        if indices[..at].contains(index) {
+    let mut seen = BTreeSet::new();
+    for index in indices {
+        if !seen.insert(&index.0) {
             error(
                 findings,
                 site.entity,

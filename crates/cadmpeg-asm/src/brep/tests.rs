@@ -287,7 +287,7 @@ fn constant_circular_plane_plane_blend_reduces_to_tangent_cylinder() {
         spine: Some(spine), ..
     } = &mut definition
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     spine
         .try_map_control_points(|index, point| {
@@ -358,7 +358,7 @@ fn constant_circular_plane_cylinder_blend_reduces_to_tangent_torus() {
     let nurbs::proc_surface::DecodedProceduralSurfaceDefinition::Blend { supports, .. } =
         &mut definition
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     supports[0] = Some(plane(
         Point3::new(0.0, 0.0, -1.0),
@@ -718,18 +718,21 @@ fn nested_attributes_inherit_their_topology_owner() {
     let targets = HashMap::from([(3, expected.clone())]);
 
     assert_eq!(
-        inherited_attribute_target(7, &records, &targets),
+        inherited_attribute_target(7, &records, &targets, &mut Default::default()),
         Some(expected.clone())
     );
     assert_eq!(
-        inherited_attribute_target(8, &records, &targets),
+        inherited_attribute_target(8, &records, &targets, &mut Default::default()),
         Some(expected)
     );
 
     let cycle_left = current_attribute(9, 10);
     let cycle_right = legacy_attribute(10, 9);
     let cycle = super::FastMap::from_iter([(9, &cycle_left), (10, &cycle_right)]);
-    assert_eq!(inherited_attribute_target(9, &cycle, &targets), None);
+    assert_eq!(
+        inherited_attribute_target(9, &cycle, &targets, &mut Default::default()),
+        None
+    );
 }
 
 #[test]

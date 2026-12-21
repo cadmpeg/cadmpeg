@@ -2783,15 +2783,6 @@ impl SupportParameterMap {
     }
 }
 
-/// Whether the curve `id` of `ir` is a line.
-fn is_line_curve(ir: &CadIr, id: &cadmpeg_ir::ids::CurveId) -> bool {
-    ir.geometry
-        .curves
-        .iter()
-        .find(|curve| &curve.id == id)
-        .is_some_and(|curve| line_geometry(&curve.geometry))
-}
-
 const fn line_geometry(geometry: &cadmpeg_ir::geometry::CurveGeometry) -> bool {
     matches!(
         geometry,
@@ -2799,50 +2790,6 @@ const fn line_geometry(geometry: &cadmpeg_ir::geometry::CurveGeometry) -> bool {
             cadmpeg_ir::geometry::SolvedCurveGeometry::Line(_)
         )
     )
-}
-
-/// The construction of the procedural `surface` in `ir`.
-fn procedural_definition<'a>(
-    ir: &'a CadIr,
-    surface: &SurfaceGeometry,
-) -> Option<&'a ProceduralSurfaceDefinition> {
-    let SurfaceGeometry::Procedural { construction, .. } = surface else {
-        return None;
-    };
-    ir.geometry
-        .procedural_surfaces
-        .iter()
-        .find(|procedural| &procedural.id == construction)
-        .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
-}
-
-/// Whether `surface` is a linear sweep of `ir` with a line section.
-///
-/// A linear-sweep support states its sweep parameter as a length in metres.
-/// Its section parameter is a length in metres on a line section and is
-/// unchanged on every other section. Returns `None` when `surface` is not a
-/// linear sweep of `ir`.
-pub(crate) fn linear_sweep_line_section(ir: &CadIr, surface: &SurfaceGeometry) -> Option<bool> {
-    let ProceduralSurfaceDefinition::LinearSweep(sweep) = procedural_definition(ir, surface)?
-    else {
-        return None;
-    };
-    Some(is_line_curve(ir, sweep.directrix()))
-}
-
-/// Whether `surface` is an axis revolution of `ir` with a line profile.
-///
-/// A `SPUN_SURF` pcurve states `u` as the profile curve parameter and `v` as
-/// the revolution angle in radians. The profile parameter is a length in
-/// metres on a line profile and is unchanged on every other profile. Returns
-/// `None` when `surface` is not an axis revolution of `ir`.
-pub(crate) fn axis_revolution_line_profile(ir: &CadIr, surface: &SurfaceGeometry) -> Option<bool> {
-    let ProceduralSurfaceDefinition::AxisRevolution(revolution) =
-        procedural_definition(ir, surface)?
-    else {
-        return None;
-    };
-    Some(is_line_curve(ir, revolution.directrix()))
 }
 
 /// Offset links followed from an offset support to the surface whose
@@ -2858,7 +2805,8 @@ const MAX_OFFSET_SUPPORT_DEPTH: usize = 8;
 /// swept, or spun support states it only in the record header, which
 /// `reversed` carries. A spun support's model parameters transpose its
 /// serialized parameters, which reverses `∂u × ∂v`.
-pub(crate) fn offset_distance_factor(ir: &CadIr, support: &SurfaceId, reversed: bool) -> f64 {
+/// Convert a serialized offset sign to the neutral support normal.
+pub fn offset_distance_factor(ir: &CadIr, support: &SurfaceId, reversed: bool) -> f64 {
     let definition = |construction: &cadmpeg_ir::ids::ProceduralSurfaceId| {
         ir.geometry
             .procedural_surfaces
@@ -3028,6 +2976,19 @@ pub(super) fn support_parameter_map_with_index(
                 .is_some_and(|curve| line_geometry(&curve.geometry))
         },
     )
+}
+
+/// The model parameters of the serialized parameters `uv` on the surface
+/// `surface` of the model that `index` reads. Absent when the support has no
+/// established parameter map, such as a blend.
+pub fn model_support_parameters(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    uv: [f64; 2],
+) -> Option<FinitePoint2> {
+    let surface = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let [u, v] = support_parameter_map_with_index(index, &surface.geometry)?.model(uv);
+    FinitePoint2::new(Point2::new(u, v))
 }
 
 /// Convert serialized parameters on the support `surface` to its model

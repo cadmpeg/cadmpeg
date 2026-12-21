@@ -122,6 +122,8 @@ impl SketchScope<'_> {
     /// The relations of the sketch record `body`. `origin` is the entity of
     /// the origin point, where the sketch holds one.
     pub(super) fn relations(&self, body: &Value, origin: Option<&SketchEntityId>) -> Relations {
+        let known_curves: std::collections::BTreeSet<_> =
+            self.loci.curves.values().cloned().collect();
         let mut relations = Relations::default();
         for curve in body
             .get("curves")
@@ -135,7 +137,7 @@ impl SketchScope<'_> {
                 continue;
             };
             let entity = make::entity_id(&format!("{}:{name}", self.key));
-            if self.loci.curves.values().any(|known| *known == entity) {
+            if known_curves.contains(&entity) {
                 self.push(
                     &mut relations,
                     &format!("fixed:{name}"),

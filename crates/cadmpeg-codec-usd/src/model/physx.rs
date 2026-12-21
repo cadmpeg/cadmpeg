@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Physics scenes and the settings of the carried `PhysX` schemas (spec
-//! §16.7, §16.8).
+//! Physics scenes and the settings of the carried solver schemas (spec
+//! §16.7, §16.8, §16.9).
 //!
 //! Settings are collected during the traversal and resolved after it, when
 //! the joints and occurrences that their relationships name exist. Values
@@ -16,13 +16,11 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::schema::physx::{Dim, Freedom, Holder, Read};
 use crate::stage::Prim;
 
-/// The solver that the `PhysX` schemas configure.
-const SOLVER: &str = "physx";
-
 /// Settings read during the traversal.
 #[derive(Debug)]
 pub(super) struct PendingSettings {
     path: String,
+    solver: &'static str,
     schema: String,
     /// `None` where the settings' holder is a joint with no design joint
     /// feature.
@@ -35,7 +33,7 @@ pub(super) fn is_scene_type(type_name: Option<&str>) -> bool {
     type_name == Some("PhysicsScene")
 }
 
-/// The joint freedom of a `UsdPhysics` joint type, for `PhysX` attributes
+/// The joint freedom of a `UsdPhysics` joint type, for solver attributes
 /// whose unit depends on it.
 pub(super) fn joint_freedom(kind: crate::schema::physics::JointType) -> Freedom {
     use crate::schema::physics::JointType;
@@ -51,7 +49,7 @@ pub(super) fn joint_freedom(kind: crate::schema::physics::JointType) -> Freedom 
 }
 
 impl super::Builder<'_, '_, '_, '_> {
-    /// Reads the carried `PhysX` schemas of `prim` for holders `holders` as
+    /// Reads the carried solver schemas of `prim` for holders `holders` as
     /// settings of `target`. With no target, the values are reported as not
     /// transferred.
     pub(super) fn physx(
@@ -61,12 +59,21 @@ impl super::Builder<'_, '_, '_, '_> {
         target: Option<&SolverTarget>,
         freedom: Option<Freedom>,
     ) {
-        for schema in prim.api_schemas() {
+        let authored = prim.api_schemas();
+        for schema in crate::schema::physx::applied(prim) {
             let (base, _) = crate::schema::physx::split(schema);
             if !crate::schema::physx::holder(base).is_some_and(|holder| holders.contains(&holder)) {
                 continue;
             }
+            let Some(solver) = crate::schema::physx::solver(base) else {
+                continue;
+            };
             let values = crate::schema::physx::read(prim, schema, freedom, &mut self.issues);
+            // A built-in schema with no authored property states nothing of
+            // its own.
+            if values.is_empty() && !authored.contains(schema) {
+                continue;
+            }
             for name in crate::schema::physx::uncarried(prim, schema) {
                 self.tallies
                     .solver_properties
@@ -74,6 +81,7 @@ impl super::Builder<'_, '_, '_, '_> {
             }
             self.pending_physx.push(PendingSettings {
                 path: prim.path.clone(),
+                solver,
                 schema: schema.to_owned(),
                 target: target.cloned(),
                 values,
@@ -81,7 +89,7 @@ impl super::Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// Adds the physics scene of `prim` and its `PhysX` settings.
+    /// Adds the physics scene of `prim` and its solver settings.
     pub(super) fn scene(&mut self, prim: &Prim<'_>) -> Result<(), cadmpeg_core::CodecError> {
         let data = crate::schema::physics::scene(prim, &mut self.issues);
         let id = crate::ids::physics_scene(&prim.path);
@@ -122,9 +130,12 @@ impl super::Builder<'_, '_, '_, '_> {
 
     /// The record that a relationship target names: for a joint, its design
     /// joint feature.
-    fn physx_target(&self, path: &str) -> Option<SolverTarget> {
+    fn physx_target(
+        &self,
+        path: &str,
+        occurrences: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+    ) -> Option<SolverTarget> {
         let prim = self.stage.find(path)?;
-        let model = &self.ir.model;
         if prim
             .type_name()
             .and_then(crate::schema::physics::JointType::of)
@@ -138,15 +149,20 @@ impl super::Builder<'_, '_, '_, '_> {
                 });
         }
         let occurrence = crate::ids::occurrence(path);
-        model
-            .occurrences
-            .iter()
-            .any(|record| record.id == occurrence)
+        occurrences
+            .contains(&occurrence)
             .then_some(SolverTarget::Occurrence { occurrence })
     }
 
     /// Adds the settings read during the traversal.
     pub(super) fn finish_physx(&mut self) -> Result<(), cadmpeg_core::CodecError> {
+        let occurrences = self
+            .ir
+            .model
+            .occurrences
+            .iter()
+            .map(|o| o.id.clone())
+            .collect();
         for pending in std::mem::take(&mut self.pending_physx) {
             let Some(target) = pending.target else {
                 // A schema applied with no authored property is lost as the
@@ -194,7 +210,7 @@ impl super::Builder<'_, '_, '_, '_> {
                     }
                     Read::Targets(paths) => paths
                         .iter()
-                        .map(|path| self.physx_target(path))
+                        .map(|path| self.physx_target(path, &occurrences))
                         .collect::<Option<Vec<_>>>()
                         .map(|targets| SolverValue::Targets {
                             targets: targets.into_iter().map(Into::into).collect(),
@@ -212,7 +228,7 @@ impl super::Builder<'_, '_, '_, '_> {
             }
             self.ir.model.solver_settings.push(SolverSettings {
                 id: crate::ids::solver_settings(&pending.path, &pending.schema),
-                solver: SOLVER.to_owned(),
+                solver: pending.solver.to_owned(),
                 schema: pending.schema,
                 target: target.into(),
                 values,

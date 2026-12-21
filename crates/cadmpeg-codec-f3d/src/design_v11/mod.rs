@@ -70,6 +70,7 @@ pub(crate) mod states;
 mod stored;
 mod surfaces;
 mod sweep;
+mod tessellate;
 #[cfg(test)]
 mod tests;
 mod thread;
@@ -105,7 +106,7 @@ use crate::records::feature::scope_joint::ScopeJoint;
 /// What the decode of a single Fusion document keeps for its design.
 pub(crate) struct Sources<'a> {
     /// The stored records of the document.
-    pub(crate) records: &'a Records,
+    pub(crate) records: &'a mut Records,
     /// The sketches of the document.
     pub(crate) sketches: &'a crate::design::sketches::Sketches,
     /// Parameters already read while decoding this document.
@@ -155,6 +156,30 @@ pub(crate) struct Projected {
     /// the decode's demand does not read them.
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
+    /// The features that lack a complete definition for an unread or
+    /// unstated operand or a missing operation.
+    pub(crate) incomplete: BTreeSet<FeatureId>,
+    /// The features whose operation states operand fields in native terms
+    /// alone and that no pick resolution has cleared yet.
+    pub(crate) native_incomplete: BTreeSet<FeatureId>,
+}
+
+/// Restate `feature.definition-incomplete` in `losses` once pick resolution
+/// has stated every native operand field of the features in `cleared`, and
+/// remove them from `native_incomplete`. A feature in `incomplete` stays
+/// incomplete.
+pub(crate) use body::restate_split_tool_faces;
+pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
+pub(crate) fn restate_incomplete(
+    records: &Records,
+    design: &cadmpeg_ir::document::Design,
+    (incomplete, native_incomplete): (&BTreeSet<FeatureId>, &mut BTreeSet<FeatureId>),
+    cleared: &BTreeSet<FeatureId>,
+    losses: &mut Vec<LossNote>,
+) {
+    native_incomplete.retain(|feature| !cleared.contains(feature));
+    let remaining = native_incomplete.union(incomplete).cloned().collect();
+    gaps::restate_definition_incomplete(records, design, &remaining, losses);
 }
 
 /// Project the design of a decoded Fusion document into `ir.design`, and push
@@ -197,18 +222,28 @@ pub(crate) fn project_with_states(
         retain_member_scopes,
         member_scope_histories,
     } = reads;
-    let sources = document.as_ref();
+    let (src_records, src_sketches, src_parameters, src_body_tails) = match document {
+        Some(sources) => (
+            Some(sources.records),
+            Some(sources.sketches),
+            Some(sources.parameters),
+            Some(sources.body_tails),
+        ),
+        None => (None, None, None, None),
+    };
+    let merged_document = src_records.is_none();
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
+    let mut native_incomplete = BTreeSet::new();
     if depth < DecodeDepth::Design {
         return Ok(Projected::default());
     }
-    let merged;
-    let records = match (sources, ir.native.namespace("f3d")) {
-        (Some(sources), _) => sources.records,
+    let mut merged;
+    let records = match (src_records, ir.native.namespace("f3d")) {
+        (Some(records), _) => records,
         (None, Some(namespace)) => {
             merged = Records::load(ctx, namespace)?;
-            &merged
+            &mut merged
         }
         (None, None) => return Ok(Projected::default()),
     };
@@ -225,8 +260,8 @@ pub(crate) fn project_with_states(
     );
     joint::motion_suppression(&mut stored, &records.design_joint_motions, losses);
     let merged;
-    let sketches = match sources {
-        Some(sources) => sources.sketches,
+    let sketches = match src_sketches {
+        Some(sketches) => sketches,
         // The decode of each document raises the losses of this read.
         None if !history => {
             merged = crate::design::sketches::Sketches::default();
@@ -263,8 +298,8 @@ pub(crate) fn project_with_states(
     // Archive composition has qualified the native identities and reads its
     // merged records. A single document reuses its earlier parameter read.
     let merged_parameters;
-    let stated = match sources {
-        Some(sources) => sources.parameters,
+    let stated = match src_parameters {
+        Some(parameters) => parameters,
         None => {
             merged_parameters = crate::design::parameters::read(
                 &crate::design::parameters::Inputs {
@@ -551,9 +586,8 @@ pub(crate) fn project_with_states(
         &ir.design.features,
     );
     // A merged native namespace has no single archive that supplies `records`.
-    let merged_document = sources.is_none();
-    if let Some(document) = document {
-        index.body_tails = document.body_tails?;
+    if let Some(body_tails) = src_body_tails {
+        index.body_tails = body_tails?;
     }
     let body_tails = index.body_tails.clone();
     let inserted = merged_document.then(|| combine_tools::Inserted {
@@ -677,6 +711,7 @@ pub(crate) fn project_with_states(
             },
         );
         read.tolerances = ir.tolerances;
+        read.order = Some(read::FeatureOrder::new(&projected.containers));
         read.unordered_sketches.extend(
             scope_sketches
                 .records
@@ -705,6 +740,7 @@ pub(crate) fn project_with_states(
         )?;
         marks.extend(body_projected.marks);
         incomplete.extend(body_projected.incomplete);
+        native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
         sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
@@ -797,7 +833,11 @@ pub(crate) fn project_with_states(
     ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
     thread::unowned(&ir.design.features, scope_records, losses);
     native_values::project(&mut ir.design.features, &ir.design.parameters, losses);
-    gaps::report(records, &stored, &ir.design, &incomplete, losses);
+    let reported = incomplete
+        .union(&native_incomplete)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    gaps::report(records, &stored, &ir.design, &reported, losses);
     for (definition, prefix, bodiless, range) in unwalked {
         if retain_member_scopes
             && member_scopes
@@ -831,10 +871,26 @@ pub(crate) fn project_with_states(
             states_omitted = records.stored_histories;
         }
         (Some(root), Some(walk)) => {
+            drop(tails);
+            drop_pre_state_records(records);
+            let mut tails = state_tails(records, Some(walk.scope_histories));
+            if let Some(histories) = member_scope_histories {
+                for scope in &records.design_parameter_scopes {
+                    if let Some(history) = histories.get(&scope.id) {
+                        if let Some(tail) =
+                            crate::ids::native_stream(&scope.id).and_then(|stream| {
+                                tails.get_mut(&(stream, u64::from(scope.record_index)))
+                            })
+                        {
+                            tail.history = Some(history);
+                        }
+                    }
+                }
+            }
             let projection = states::project(ctx, ir, records, walk, &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
-            state_picks::resolve(
+            let cleared = state_picks::resolve(
                 ir,
                 records,
                 &root.definition,
@@ -846,6 +902,15 @@ pub(crate) fn project_with_states(
                 &mut marks,
                 losses,
             )?;
+            restate_incomplete(
+                records,
+                &ir.design,
+                (&incomplete, &mut native_incomplete),
+                &cleared,
+                losses,
+            );
+            body::restate_split_tool_faces(&ir.design, losses);
+            sketch::restate_derivation_sources(&ir.design, losses);
             extrude::resolve_symmetric_measures(
                 ir,
                 records,
@@ -873,7 +938,51 @@ pub(crate) fn project_with_states(
         bound_move_faces,
         states_omitted,
         modeling_history_omitted,
+        incomplete,
+        native_incomplete,
     })
+}
+
+/// Releases `Records` arenas that neither `states::project`,
+/// `state_picks::resolve`, `restate_incomplete`, nor
+/// `extrude::resolve_symmetric_measures` read.
+fn drop_pre_state_records(records: &mut Records) {
+    records.design_feature_timelines = Vec::new();
+    records.design_new_components = Vec::new();
+    records.design_timeline_groups = Vec::new();
+    records.design_types = Vec::new();
+    records.design_parameter_owners = Vec::new();
+    records.design_parameters = Vec::new();
+    records.design_dimension_annotation_frames = Vec::new();
+    records.design_dimension_presentation_frames = Vec::new();
+    records.design_face_source_groups = Vec::new();
+    records.design_profile_curve_selections = Vec::new();
+    records.design_fillet_radius_groups = Vec::new();
+    records.design_surface_trim_operations = Vec::new();
+    records.design_placement_constructions = Vec::new();
+    records.design_sketch_placements = Vec::new();
+    records.sketch_curve_identities = Vec::new();
+    records.sketch_points = Vec::new();
+    records.sketch_texts = Vec::new();
+    records.sketch_surfaces = Vec::new();
+    records.sketch_relations = Vec::new();
+    records.design_parameter_companions = Vec::new();
+    records.design_dimension_locus_groups = Vec::new();
+    records.design_dimension_recipe_records = Vec::new();
+    records.design_sheet_metal_settings = Vec::new();
+    records.design_joint_motions = Vec::new();
+    records.design_canvas_images = Vec::new();
+    records.design_decal_images = Vec::new();
+    records.design_mesh_features = Vec::new();
+    records.design_component_occurrences = Vec::new();
+    records.design_component_naming_spaces = Vec::new();
+    records.xref_references = Vec::new();
+    records.body_visibilities = Vec::new();
+    records.design_dimension_locus_pairs =
+        crate::records::dimension_locus_arenas::DesignDimensionLocusPairs::default();
+    records.design_dimension_null_locus_pairs =
+        crate::records::dimension_locus_arenas::DesignDimensionNullLocusPairs::default();
+    records.design_configurations = Vec::new();
 }
 
 /// Marks scopes whose final span contains bodies with no projected state.

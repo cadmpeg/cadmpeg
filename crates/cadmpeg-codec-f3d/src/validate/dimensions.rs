@@ -31,10 +31,7 @@ pub(super) fn validate_dimension_recipe_records<'a>(
                     parameter.kind() == records::parameters::DesignParameterKind::Dimension
                 })
         });
-        let recipe = native
-            .construction_recipes
-            .iter()
-            .find(|recipe| recipe.id == record.recipe_id);
+        let recipe = ctx.recipes_by_id.get(record.recipe_id.as_str()).copied();
         let companion_order_matches = companion.is_some_and(|companion| {
             usize::try_from(record.recipe_ordinal)
                 .ok()

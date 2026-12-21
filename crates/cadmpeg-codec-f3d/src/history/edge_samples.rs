@@ -3,11 +3,29 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
+#[cfg(test)]
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
+#[cfg(test)]
 use cadmpeg_ir::math::Point3;
 
+#[cfg(test)]
 pub(super) fn historical_edge_samples(
     brep: &cadmpeg_asm::brep::AsmBrep,
+) -> Result<Vec<crate::history_records::AsmHistoricalEdgeSample>, cadmpeg_core::decode::ResourceLimit>
+{
+    historical_edge_samples_with_mode(brep, true)
+}
+
+pub(super) fn historical_edge_samples_compact(
+    brep: &cadmpeg_asm::brep::AsmBrep,
+) -> Result<Vec<crate::history_records::AsmHistoricalEdgeSample>, cadmpeg_core::decode::ResourceLimit>
+{
+    historical_edge_samples_with_mode(brep, false)
+}
+
+fn historical_edge_samples_with_mode(
+    brep: &cadmpeg_asm::brep::AsmBrep,
+    include_bounds_and_carrier: bool,
 ) -> Result<Vec<crate::history_records::AsmHistoricalEdgeSample>, cadmpeg_core::decode::ResourceLimit>
 {
     let curves = brep
@@ -49,8 +67,21 @@ pub(super) fn historical_edge_samples(
         ))?
         .and_then(|tangent| cadmpeg_ir::units::UnitVector3::normalized_by_reciprocal(tangent.get()))
         .map(|tangent| *tangent.as_raw());
-        let bounds = sampled_bounds(geometry, start, end)?;
-        let carrier = carrier(geometry, start, end);
+        let (bounds, carrier) = if include_bounds_and_carrier {
+            #[cfg(test)]
+            {
+                (
+                    sampled_bounds(geometry, start, end)?,
+                    carrier(geometry, start, end),
+                )
+            }
+            #[cfg(not(test))]
+            {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
         samples.push(crate::history_records::AsmHistoricalEdgeSample {
             edge: edge_ref,
             interior: interior.get(),
@@ -116,6 +147,7 @@ fn helix_sample(
     }))
 }
 
+#[cfg(test)]
 fn carrier(
     geometry: &SolvedCurveGeometry,
     start: f64,
@@ -128,6 +160,7 @@ fn carrier(
     })
 }
 
+#[cfg(test)]
 fn sampled_bounds(
     geometry: &SolvedCurveGeometry,
     start: f64,
@@ -305,7 +338,9 @@ mod tests {
         assert_eq!(
             samples[0].carrier,
             Some(HistoricalEdgeCarrier {
-                curve: HistoricalEdgeCurve::Nurbs(nurbs),
+                curve: HistoricalEdgeCurve::Nurbs(
+                    crate::history_records::SharedHistoricalNurbsCurve(std::sync::Arc::new(nurbs)),
+                ),
                 range: ParameterInterval::new([0.25, 0.75]).unwrap(),
             })
         );
@@ -386,5 +421,46 @@ mod tests {
             assert!(samples[0].bounds.is_none());
             assert!(samples[0].carrier.is_none());
         }
+    }
+
+    #[test]
+    fn compact_edge_samples_keep_interior_and_tangent_and_omit_bounds_and_carrier() {
+        use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};
+        use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+
+        let curve = CurveId::mint("f3d:test:curve#1").unwrap();
+        let mut edge = Edge {
+            id: EdgeId::mint("f3d:test:edge#1").unwrap(),
+            carrier: EdgeCarrier::new(Some(curve.clone()), None).unwrap(),
+            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                VertexId::mint("f3d:test:vertex#1").unwrap(),
+                VertexId::mint("f3d:test:vertex#2").unwrap(),
+            )),
+            tolerance: None,
+        };
+        edge.set_param_range(Some(
+            cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
+        ));
+        let brep = cadmpeg_asm::brep::AsmBrep {
+            curves: vec![cadmpeg_ir::geometry::Curve {
+                id: curve,
+                geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(peaked_curve()),
+                parameter_range: None,
+                source_object: None,
+            }],
+            edges: vec![edge],
+            ..Default::default()
+        };
+        let full = historical_edge_samples(&brep).unwrap();
+        let compact = historical_edge_samples_compact(&brep).unwrap();
+        assert_eq!(full.len(), 1);
+        assert_eq!(compact.len(), 1);
+        assert!(full[0].bounds.is_some());
+        assert!(full[0].carrier.is_some());
+        assert_eq!(compact[0].edge, full[0].edge);
+        assert_eq!(compact[0].interior, full[0].interior);
+        assert_eq!(compact[0].tangent, full[0].tangent);
+        assert!(compact[0].bounds.is_none());
+        assert!(compact[0].carrier.is_none());
     }
 }

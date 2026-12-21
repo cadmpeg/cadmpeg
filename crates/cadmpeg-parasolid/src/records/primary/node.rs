@@ -384,8 +384,23 @@ impl<'r> Node<'r> {
         }
     }
 
-    /// A view over the named variable field when it holds `data_type`, and
-    /// its element count.
+    /// A schema-checked numeric lane with the declared byte length.
+    pub(crate) fn numeric_lane_range(
+        &self,
+        name: &str,
+        data_type: DataType,
+    ) -> Option<Range<usize>> {
+        let width = match data_type {
+            DataType::Real => 8,
+            DataType::Short => 2,
+            _ => return None,
+        };
+        let count = usize::try_from(self.record.variable_length?).ok()?;
+        let range = self.variable_range(name, data_type)?;
+        (self.source.get(range.clone())?.len() == count.checked_mul(width)?).then_some(range)
+    }
+
+    /// A view over a typed variable field and its element count.
     fn variable(&self, name: &str, data_type: DataType) -> Option<(View<'r>, usize)> {
         let count = usize::try_from(self.record.variable_length?).ok()?;
         let range = self.variable_range(name, data_type)?;
@@ -461,7 +476,7 @@ impl<'r> Node<'r> {
 
     /// The values of a fixed real array of `N` elements.
     #[must_use]
-    pub(crate) fn real_array<const N: usize>(&self, name: &str) -> Option<[f64; N]> {
+    pub fn real_array<const N: usize>(&self, name: &str) -> Option<[f64; N]> {
         let mut view = self.fixed::<N>(name, DataType::Real)?;
         let mut out = [0.0; N];
         for value in &mut out {

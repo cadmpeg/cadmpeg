@@ -46,7 +46,7 @@ Need: The omission rules and the source encodings for each hole standard family.
 
 Conflict: Opposite hands and alternate depth references change the construction.
 
-Note: Required unresolved construction facts retain the hole as Native with `history.not-supported`.
+Note: A `Tapped` standard value without `hand` reads as right-handed, an omitted `modeled` or `cosmetic` field reads as `false`, and a blind hole with no `tipAngleStyle`, `tipAngle` or `tipAngleV2` row reads as a 118 degree drill point with the depth measured to the shoulder. A blind tapped hole without `tappedDepth` reads as a thread over the whole hole depth. Each reading charges `history.hole-default-assumed`. A `Clearance` standard needs no hand. Other required unresolved construction facts retain the hole as Native with `history.not-supported`.
 
 ## ONSHAPE-006 — Negative revolve quantities
 
@@ -82,7 +82,7 @@ Need: Build an asymmetric profile and a path with bends in two planes. Save each
 
 Conflict: Different frame rules can rotate an asymmetric section about the path tangent.
 
-Note: The decoder maps the plain form to a sweep operation.
+Note: The decoder maps the plain form to a sweep operation. Values of `profileControl` other than `NONE` and `keepProfileOrientation: true` keep the feature native with `sweep.not-supported`.
 
 ## ONSHAPE-008 — Offset plane direction and alignment controls
 
@@ -100,19 +100,19 @@ Note: A true normal or alignment control retains the feature as Native with `pla
 
 Question: Which stored fields establish the oriented support frame of an `OFFSET` cPlane on a planar face?
 
-Known: The `entities` query carries a deterministic face id. The rollback face stores `orientation` as `true` or `false` and a `PLANE` surface with `origin` in metres and a `normal` vector. A face sketch stores its attachment sense and in-plane axis in its `plane.normal` and `plane.x` fields. Coplanarity relates that attachment to the surface. The cPlane offset is a signed length.
+Known: The `entities` query carries a deterministic face id. The rollback face stores `orientation` as `true` or `false` and a `PLANE` surface with `origin` in metres and a `normal` vector. A face sketch stores its attachment sense and in-plane axis in its `plane.normal` and `plane.x` fields. Coplanarity relates that attachment to the surface. The cPlane offset is a signed length. A sketch's stored `plane.x` retains its in-plane rotation relative to the datum plane, so it is not the datum plane's own in-plane axis; the decoder assumes that it is.
 
 Need: Build offset planes on planar faces with each orientation value, attach asymmetric sketches, and save with positive and negative offsets. Compare rollback surface normals, orientation values, sketch attachment matrices and final geometry.
 
 Conflict: Reversing the support normal changes the offset side. The surface normal and orientation value leave the in-plane axis unresolved.
 
-Note: A face-supported offset plane retains its feature as Native with `plane.not-supported` until its attachment frame is proved.
+Note: A face-supported offset plane resolves its origin and normal when a sketch on the plane stores an attachment whose normal, taken as the support normal, places the plane at the signed offset from the face. The decoder takes the stored x axis of that sketch as the in-plane axis and charges `plane.in-plane-axis-assumed`. Otherwise the feature stays Native with `plane.not-supported`. A `CURVE_POINT` plane at the end of a helix uses the same sketch x-axis assumption and charges `onshape/plane.in-plane-axis-assumed`.
 
 ## ONSHAPE-040 — Face sketch attachment sense against face orientation
 
 Question: Does the sign of the `sketchMatrix` normal of a face sketch follow the rollback face `orientation` value?
 
-Known: The `sketchMatrix` normal is collinear with the face surface normal and its sign is stored. The face `orientation` value is stored as `true` or `false`. The decoder takes the stored matrix normal as the attachment sense for either orientation value.
+Known: The `sketchMatrix` normal is collinear with the face surface normal and its sign is stored. The face `orientation` value is stored as `true` or `false`. The decoder takes the stored matrix normal as the attachment sense for either orientation value. Body-face extrusions (`extrude.face-orientation-assumed`) and Part Studio rollback evaluations (`history.evaluation-face-sense-assumed`) assume that `orientation: false` reverses the surface normal and `orientation: true` keeps it.
 
 Need: Place sketches on faces whose `orientation` is `false` and on faces whose surface normal points into the solid. Compare the matrix normal sign with the surface normal and the orientation value.
 
@@ -185,17 +185,19 @@ Note: The decoder keeps both features as dependencies when the named feature is 
 
 Question: How do unresolved REST lookup paths select table entries for V2 and V3 hole definitions?
 
-Known: The hole feature stores `isV2` and `holeVersion`. The standard library selects versioned rows such as `styleV2`, `endStyleV2`, `holeDiameterV2`, `holeDiameterV3`, `tapDrillDiameterV2` and `tapDrillDiameterV3`. ANSI and ISO tables carry separate lookup paths for clearance, threaded and thread-class controls. A path selects an entry from a standard and style.
+Known: The hole feature stores `isV2` and `holeVersion`. The standard library selects versioned rows such as `styleV2`, `endStyleV2`, `holeDiameterV2`, `holeDiameterV3`, `tapDrillDiameterV2` and `tapDrillDiameterV3`. ANSI and ISO tables carry separate lookup paths for clearance, threaded and thread-class controls. A path selects an entry from a standard and style. A V3 marker with V2 rows uses the V2 dimensions; a V3 dimension row keeps the operation unresolved with `hole.version-unsupported`.
 
 Need: The lookup path encoding and table entries for paths that omit resolved dimensions, and the geometry semantics of V3-specific rows.
 
 ## ONSHAPE-032 — Face selection witnesses
 
-Question: Which analytic frame or surface from a rollback face can accompany its deterministic id in a design selection?
+Question: Which reference direction and trim domain of a rollback face can accompany its deterministic id in a design selection?
 
-Known: A feature input selection can name a rollback face by its deterministic id. In the rollback body details, a planar face's surface has an origin and a normal in metres and model coordinates. The face's loops name edges of the same rollback body.
+Known: A feature input selection can name a rollback face by its deterministic id. In the rollback body details, a face surface has a type, an origin in metres and model coordinates, and, for a plane, a normal. A cylinder surface has a radius. The selection carries the origin and the unit plane normal as its witness point and direction. The face's loops name edges of the same rollback body.
 
-Need: The public contract for the face surface and trim domains on the rollback body-details response and their frames in a Part Studio.
+Need: Save a cylindrical face and compare its rollback surface fields to establish the cylinder axis field. Establish the reference direction of a plane or cylinder, the cone, sphere and torus fields, and the face trim domains on the rollback body-details response, with their frames in a Part Studio.
+
+Note: The decoder assumes that `axis` gives the cylinder direction and charges `topology.cylinder-axis-assumed`. A cylinder surface without `axis` charges `topology.cylinder-axis-missing` and omits the witness direction. Other surface types omit the witness with no loss.
 
 ## ONSHAPE-033 — Centered pattern counts
 
@@ -228,3 +230,59 @@ Need: Create text with flat capital letters and ascenders. Change its font, heig
 Conflict: Font ascent and cap height can differ.
 
 Note: The decoder reads ascent in metres as cap height, the baseline vector in the text advance direction, and the font name as the IR font identifier. It charges `sketch.text-assumed`.
+
+## ONSHAPE-4065 — Sweep scale interpolation law
+
+Question: How does a `sweep` feature with `hasScale: true` interpolate the cross-section scale from the start of the path to `scaleFactor`?
+
+Known: `sweep` stores Boolean `hasScale` and numeric `scaleFactor` with no stored interpolation-law enum (`onshape.md` §4).
+
+Need: Build a sweep along a straight line with `hasScale: true` and `scaleFactor` equal to `2`, and compare intermediate cross-section radii in the final STEP body at one-quarter, one-half, and three-quarters along the path.
+
+Note: Typed design sweeps with `hasScale: true` assume a linear ramp from `1.0` to `scaleFactor` and charge `sweep.scale-interpolation-assumed`.
+
+## ONSHAPE-4065A — Variable fillet omitted end radius and cross-section defaults
+
+Question: When a variable fillet `vertexSettings` entry names only one endpoint of a selected edge, does the unnamed endpoint take the feature `radius`, and does an omitted `crossSection` on a constant fillet always select `CIRCULAR`?
+
+Known: `fillet` stores `radius`, optional `crossSection`, and (when `isVariable: true`) `vertexSettings` items pairing a `vertex` query with `vertexRadius` (`onshape.md` §4).
+
+Need: Save a variable fillet where one edge has only one vertex item and a distinct feature `radius`, and a constant fillet with `crossSection` omitted; compare final blend radii and cross-section shapes against explicit controls.
+
+Note: The decoder assumes `radius` for an unnamed edge end (`history.fillet-end-radius-assumed`) and `CIRCULAR` for an omitted `crossSection` (`history.fillet-cross-section-assumed`).
+
+## ONSHAPE-4065B — Helix frame on a cylindrical face
+
+Question: Which stored fields establish the advance direction and zero-angle reference of a `helix` defined on a cylindrical face without `axisType`?
+
+Known: A `helix` record with no `axisType` and an `entities` query selecting a cylindrical face stores `helixType: "TURNS"`, `revolutions`, an unused `helicalPitch`, `oppositeDirection`, `startAngle`, and `handedness` (`onshape.md` §4). The face stores its cylinder `origin`, `axis`, and `radius`, with no reference direction.
+
+Need: Build helices on vertical and tilted cylindrical faces with `startAngle` equal to `0` and non-zero, and with `oppositeDirection` toggled. Compare the helix start point and tangent in the exported STEP body against the stored face `axis` and world axes.
+
+Note: The decoder advances along the stored face axis across the axial extent of its boundary edges, takes zero angle from the cross product of the least-magnitude world axis with the face axis, and charges `history.helix-face-frame-assumed`.
+
+## ONSHAPE-4065C — Directed sketch region inference and tied-loop selection
+
+Question: Which stored query fields resolve ambiguous circle-angle `ORDER` crossings, partial boundary edge lists, whole-loop edge picks, and tied line nets without relying on geometric inference?
+
+Known: `onshape.md` §4 documents canonical circle-angle `ORDER` crossing selection (`sketch.region-crossing-order-assumed`), three geometric closures for partial boundaries or whole-loop picks (`sketch.region-boundary-inferred`), and the Euler-count whole-sketch rule for tied line nets under `qSketchRegion(sketch, true)` (`sketch.region-tied-loops-assumed`). None of these forms stores an explicit face-to-deterministic-ID mapping in the query text.
+
+Need: Save sketches exercising each form with non-symmetric adjacent regions and changed sketch-entity order. Compare deterministic IDs and selected regions in rollback body details against the query payloads.
+
+## ONSHAPE-4065D — Unsupported solid, surface, and shell control conventions
+
+Question: Which sign, material-side, containment, and frame conventions govern `draft`, `rib`, `enclose`, non-default `shell`, `fill`, `boundarySurface`, and `ruledSurface` features?
+
+Known: `onshape.md` §4 records the parameter lists retained natively for `draft` (`draft.form-unsupported`: angle sign and pull-side convention), `rib` (`rib.form-unsupported`: merge scope and wall-side convention), `enclose` (`enclose.cells-unresolved`: cell containment selection), `shell` (`shell.not-supported`: `isHollow` and `oppositeDirection: true`), `fill` (`surface.fill-boundary-unresolved`: traversal and support-side conditions), `boundarySurface` (`surface.boundary-network-unsupported`: u/v profile network), and `ruledSurface` (`surface.ruled-frame-unsupported`: station frames, corner treatment, and vertex overrides).
+
+Need: Save minimal single-feature parts toggling each sign, side, cell, or continuity control separately, with before/after rollback states and final STEP exports.
+
+## ONSHAPE-4065E — Rollback reference-direction convention
+
+Question: Do rollback `PLANE` and `CYLINDER` surfaces and `CIRCLE` edges carry a reference direction outside `normal`/`axis`, or is the frame defined purely by an undocumented canonical basis?
+
+Known: Rollback body-detail responses store `origin` and `normal` for `PLANE`, and `origin`, `axis`, and `radius` for `CYLINDER` and `CIRCLE`, with no stored in-plane or zero-angle reference vector (`onshape.md` §4, `Part Studio rollback evaluations`).
+
+Need: Save a part with planar faces, cylinders, and circular edges rotated to align with each world axis, and compare rollback surface/curve records and exported STEP axis placements.
+
+Note: Rollback evaluations synthesize the reference direction as the axis crossed with world `+X` (or `+Y` when `|axis.x| >= 0.9`) and charge `history.evaluation-reference-direction-assumed`.

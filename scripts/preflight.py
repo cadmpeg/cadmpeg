@@ -23,7 +23,8 @@ Usage: scripts/preflight.py [--upstream REF] [--rev REV] [--no-fetch]
                             [--run-layout] [--only NAME ...]
 With no ``--rev`` it checks the working tree, including uncommitted and
 untracked files. With ``--rev`` it checks that commit; checks that run
-programs over the tree are skipped.
+programs over the working tree run when ``--rev`` matches a clean ``HEAD``
+checkout and skip otherwise.
 """
 
 from __future__ import annotations
@@ -72,6 +73,8 @@ class Context:
         self.options = options or Options()
         self.check = ""
         self._paths: list[str] | None = None
+        self._rev_mismatch: str | None = None
+        self._rev_mismatch_checked = False
 
     # Results.
     def result(self, status: str, summary: str, *details: str) -> Result:
@@ -107,6 +110,29 @@ class Context:
     @property
     def worktree(self) -> bool:
         return self.rev is None
+
+    def rev_mismatch(self) -> str | None:
+        """Why the working tree does not match the revision under test, or None."""
+        if not self._rev_mismatch_checked:
+            if self.worktree:
+                self._rev_mismatch = None
+            else:
+                rev_id = self.git("rev-parse", "--verify", f"{self.rev}^{{commit}}")
+                head_id = self.git("rev-parse", "--verify", "HEAD^{commit}")
+                if rev_id.returncode != 0 or head_id.returncode != 0:
+                    self._rev_mismatch = f"could not compare --rev {self.rev} to HEAD"
+                elif rev_id.stdout.strip() != head_id.stdout.strip():
+                    self._rev_mismatch = f"--rev {self.rev} differs from HEAD"
+                else:
+                    status = self.git("status", "--porcelain")
+                    if status.returncode != 0:
+                        self._rev_mismatch = "could not inspect working tree status"
+                    elif status.stdout:
+                        self._rev_mismatch = "working tree has uncommitted changes"
+                    else:
+                        self._rev_mismatch = None
+            self._rev_mismatch_checked = True
+        return self._rev_mismatch
 
     # Content.
     def changed_paths(self) -> list[str]:

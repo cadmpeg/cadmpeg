@@ -30,21 +30,17 @@ fn position(point: cadmpeg_ir::units::FinitePoint2) -> [f64; 2] {
 }
 
 #[derive(Default)]
-struct Points(Vec<[f64; 2]>, bool);
+struct Points(Vec<[f64; 2]>, BTreeMap<[u64; 2], usize>);
 
 impl Points {
     fn add(&mut self, point: [f64; 2]) -> usize {
-        if let Some(index) =
-            self.0.iter().enumerate().find_map(|(i, existing)| {
-                (i >= usize::from(self.1) && *existing == point).then_some(i)
-            })
-        {
-            index
-        } else {
+        // Finite coordinates compare equal across the two signed zero encodings.
+        let key = point.map(|v| if v == 0.0 { 0 } else { v.to_bits() });
+        *self.1.entry(key).or_insert_with(|| {
             let index = self.0.len();
             self.0.push(point);
             index
-        }
+        })
     }
 
     fn weld(
@@ -191,6 +187,7 @@ pub(super) struct SketchEntityMap(pub(super) BTreeMap<SketchEntityId, EntityIndi
 
 #[derive(Default)]
 pub(super) struct EntityIndices {
+    source: usize,
     pub(super) curve: Option<usize>,
     pub(super) curve_id: Option<String>,
     pub(super) point: Option<usize>,
@@ -200,8 +197,8 @@ pub(super) struct EntityIndices {
 }
 
 struct Construct<'a> {
-    ir: &'a CadIr,
-    names: &'a super::expr::Names,
+    source: &'a SketchSource<'a>,
+    lineage: &'a super::lower::Lineage,
     map: &'a SketchEntityMap,
     curves: &'a [Value],
     points: &'a [[f64; 2]],
@@ -471,8 +468,12 @@ fn snap_line_ends_onto_rounds(
     }
 }
 
-fn planar_of<'a>(ir: &'a CadIr, id: &SketchEntityId) -> Option<&'a PlanarCurve> {
-    let entity = ir.design.sketch_entities.iter().find(|e| &e.id == id)?;
+fn planar_of<'a>(
+    ir: &'a CadIr,
+    map: &SketchEntityMap,
+    id: &SketchEntityId,
+) -> Option<&'a PlanarCurve> {
+    let entity = ir.design.sketch_entities.get(map.0.get(id)?.source)?;
     match &entity.definition {
         EntityDefinition::Free(curve) => Some(curve),
         EntityDefinition::Defined { .. } => None,
@@ -507,7 +508,7 @@ fn dist_end(
         let at = match operand {
             Operand::Frame(PrincipalEntity::Origin) => [0.0, 0.0],
             Operand::Entity(id) => {
-                let PlanarCurve::Point(point) = planar_of(ir, id)? else {
+                let PlanarCurve::Point(point) = planar_of(ir, map, id)? else {
                     return None;
                 };
                 position(*point)
@@ -520,7 +521,7 @@ fn dist_end(
         return None;
     };
     let index = map.curve(operand)?;
-    match planar_of(ir, id)? {
+    match planar_of(ir, map, id)? {
         PlanarCurve::Line { start, end } => Some(DistEnd::Line {
             index,
             a: position(*start),
@@ -594,16 +595,22 @@ fn operands_are(
 
 fn lines_already_parallel(
     ir: &CadIr,
+    index: &SketchIndex,
     sketch: &SketchId,
     left: &SketchEntityId,
     right: &SketchEntityId,
 ) -> bool {
     let mut horizontal = BTreeSet::new();
     let mut vertical = BTreeSet::new();
-    let mut perpendicular = Vec::new();
-    for entry in ir.design.sketch_constraints.iter().filter(|entry| {
-        &entry.sketch == sketch && !matches!(entry.active, Some(Dimension::Literal(false)))
-    }) {
+    let mut perpendicular = BTreeMap::new();
+    for entry in index
+        .constraints
+        .get(sketch)
+        .into_iter()
+        .flatten()
+        .map(|&i| &ir.design.sketch_constraints[i])
+        .filter(|entry| !matches!(entry.active, Some(Dimension::Literal(false))))
+    {
         match &entry.relation {
             SketchRelation::Parallel { a, b } if operands_are(a, b, left, right) => return true,
             SketchRelation::Horizontal { a, b: None } => {
@@ -618,7 +625,14 @@ fn lines_already_parallel(
             }
             SketchRelation::Perpendicular { a, b } => {
                 if let (Some(a), Some(b)) = (line_entity(a), line_entity(b)) {
-                    perpendicular.push((a.clone(), b.clone()));
+                    perpendicular
+                        .entry(a)
+                        .or_insert_with(BTreeSet::new)
+                        .insert(b);
+                    perpendicular
+                        .entry(b)
+                        .or_insert_with(BTreeSet::new)
+                        .insert(a);
                 }
             }
             _ => {}
@@ -630,22 +644,11 @@ fn lines_already_parallel(
     if vertical.contains(left) && vertical.contains(right) {
         return true;
     }
-    perpendicular.iter().any(|(a, b)| {
-        let third = if a == left {
-            Some(b)
-        } else if b == left {
-            Some(a)
-        } else {
-            None
-        };
-        third.is_some_and(|third| {
-            third != left
-                && third != right
-                && perpendicular
-                    .iter()
-                    .any(|(c, d)| (c == right && d == third) || (d == right && c == third))
-        })
-    })
+    let (Some(a), Some(b)) = (perpendicular.get(left), perpendicular.get(right)) else {
+        return false;
+    };
+    a.intersection(b)
+        .any(|&third| third != left && third != right)
 }
 
 fn unit_direction(from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {
@@ -663,8 +666,8 @@ fn unit_direction(from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {
 /// A parallel constraint is added only when the sketch does not already
 /// keep the lines parallel.
 fn line_line_distance(
-    ir: &CadIr,
-    names: &super::expr::Names,
+    source: &SketchSource<'_>,
+    lineage: &super::lower::Lineage,
     map: &SketchEntityMap,
     origin: usize,
     sketch: &SketchId,
@@ -694,7 +697,10 @@ fn line_line_distance(
             a: other_from,
             b: other_to,
         }),
-    ) = (dist_end(ir, map, origin, a), dist_end(ir, map, origin, b))
+    ) = (
+        dist_end(source.ir, map, origin, a),
+        dist_end(source.ir, map, origin, b),
+    )
     else {
         return Ok(None);
     };
@@ -714,7 +720,13 @@ fn line_line_distance(
     if !sine.is_finite() || sine > PARALLEL_LINE_SIN_TOLERANCE {
         return Err(refuse("distance has unsupported operands"));
     }
-    let (number, binding) = scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+    let (number, binding) = scalar(
+        source,
+        lineage,
+        value,
+        cadmpeg_ir::scalar::Length::get,
+        " mm",
+    )?;
     let Some(gap) = line_to_center(other_from, other_to, from) else {
         return Err(refuse("distance has unsupported operands"));
     };
@@ -735,7 +747,7 @@ fn line_line_distance(
         distance["param"] = json!(param);
     }
     let mut records = Vec::new();
-    if !lines_already_parallel(ir, sketch, left, right) {
+    if !lines_already_parallel(source.ir, source.index(), sketch, left, right) {
         records.push(json!({"type": "parallel", "a": first, "b": second}));
     }
     records.push(distance);
@@ -743,8 +755,8 @@ fn line_line_distance(
 }
 
 fn distance_record(
-    ir: &CadIr,
-    names: &super::expr::Names,
+    source: &SketchSource<'_>,
+    lineage: &super::lower::Lineage,
     map: &SketchEntityMap,
     origin: usize,
     ends: (&Operand<Planar>, &Operand<Planar>),
@@ -759,8 +771,17 @@ fn distance_record(
         Some(DistanceAxis::Vertical) => "distance_y",
         Some(DistanceAxis::Along(_)) => return Err(refuse("has an unsupported distance axis")),
     };
-    let (number, binding) = scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
-    let record = match (dist_end(ir, map, origin, a), dist_end(ir, map, origin, b)) {
+    let (number, binding) = scalar(
+        source,
+        lineage,
+        value,
+        cadmpeg_ir::scalar::Length::get,
+        " mm",
+    )?;
+    let record = match (
+        dist_end(source.ir, map, origin, a),
+        dist_end(source.ir, map, origin, b),
+    ) {
         (Some(DistEnd::Point { index: p, .. }), Some(DistEnd::Point { index: q, .. }))
             if !doubled =>
         {
@@ -937,37 +958,80 @@ fn push_named(constraints: &mut Vec<Value>, mut value: Value) {
     constraints.push(value);
 }
 
-fn configured_value(ir: &CadIr, id: &ParameterId) -> Option<ParameterValue> {
-    let parameter = ir
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| &parameter.id == id)?;
-    let configuration = ir
-        .design
-        .scopes
-        .iter()
-        .find(|scope| scope.definition == parameter.scope)?
-        .active_configuration
-        .as_ref();
-    ir.configured_parameters(&parameter.scope, configuration)
-        .ok()?
-        .remove(id)?
-        .value
+#[derive(Default)]
+struct SketchIndex {
+    entities: BTreeMap<SketchId, Vec<usize>>,
+    constraints: BTreeMap<SketchId, Vec<usize>>,
+    values: std::cell::OnceCell<BTreeMap<ParameterId, ParameterValue>>,
+    text: std::cell::OnceCell<Result<TextReferences, CodecError>>,
+}
+
+/// Indexes are valid only for this immutable borrow, independent of lineage reuse.
+pub(super) struct SketchSource<'a> {
+    ir: &'a CadIr,
+    index: std::cell::OnceCell<SketchIndex>,
+}
+impl<'a> SketchSource<'a> {
+    pub(super) fn new(ir: &'a CadIr) -> Self {
+        Self {
+            ir,
+            index: std::cell::OnceCell::new(),
+        }
+    }
+    fn index(&self) -> &SketchIndex {
+        let ir = self.ir;
+        self.index.get_or_init(|| {
+            let mut index = SketchIndex::default();
+            for (i, e) in ir.design.sketch_entities.iter().enumerate() {
+                index.entities.entry(e.sketch.clone()).or_default().push(i);
+            }
+            for (i, c) in ir.design.sketch_constraints.iter().enumerate() {
+                index
+                    .constraints
+                    .entry(c.sketch.clone())
+                    .or_default()
+                    .push(i);
+            }
+            index
+        })
+    }
+}
+fn configured_value(source: &SketchSource<'_>, id: &ParameterId) -> Option<ParameterValue> {
+    let ir = source.ir;
+    source
+        .index()
+        .values
+        .get_or_init(|| {
+            let mut values = BTreeMap::new();
+            for scope in &ir.design.scopes {
+                if let Ok(params) =
+                    ir.configured_parameters(&scope.definition, scope.active_configuration.as_ref())
+                {
+                    for (id, param) in params {
+                        if let Some(value) = param.value {
+                            values.entry(id).or_insert(value);
+                        }
+                    }
+                }
+            }
+            values
+        })
+        .get(id)
+        .cloned()
 }
 
 fn scalar<T: Copy>(
-    ir: &CadIr,
-    names: &super::expr::Names,
+    source: &SketchSource<'_>,
+    lineage: &super::lower::Lineage,
     value: &Dimension<T>,
     get: impl Fn(T) -> f64,
     unit: &str,
 ) -> Result<(f64, Option<String>), CodecError> {
-    let expression = super::expr::dimension(Some(value), names, &get, unit)?;
+    let expression = super::expr::dimension(Some(value), &lineage.parameters, &get, unit)?;
     match value {
         Dimension::Literal(value) => Ok((get(*value), None)),
         Dimension::Parameter(id) => {
-            let Some(ParameterValue::Number(value)) = configured_value(ir, id) else {
+            let Some(ParameterValue::Number(value)) = configured_value(source, id) else {
                 return Err(refuse("dimension has no cached value"));
             };
             Ok((value.get(), Some(expression)))
@@ -979,8 +1043,8 @@ fn scalar<T: Copy>(
 }
 
 fn constraint(
-    ir: &CadIr,
-    names: &super::expr::Names,
+    source: &SketchSource<'_>,
+    lineage: &super::lower::Lineage,
     map: &SketchEntityMap,
     origin: usize,
     relation: &SketchRelation<Planar>,
@@ -1046,8 +1110,8 @@ fn constraint(
             value,
         } => {
             let (record, binding) = distance_record(
-                ir,
-                names,
+                source,
+                lineage,
                 map,
                 origin,
                 (a, b),
@@ -1062,8 +1126,13 @@ fn constraint(
             sector,
             value,
         } => {
-            let (number, binding) =
-                scalar(ir, names, value, cadmpeg_ir::scalar::Angle::get, " rad")?;
+            let (number, binding) = scalar(
+                source,
+                lineage,
+                value,
+                cadmpeg_ir::scalar::Angle::get,
+                " rad",
+            )?;
             if let Some((line, angle, identity)) =
                 axis_line_angle(map, a, b, sector.as_ref(), number)
             {
@@ -1084,12 +1153,17 @@ fn constraint(
                 return Err(refuse("length has an unsupported curve"));
             };
             let Some(DistEnd::Line { index, .. }) =
-                dist_end(ir, map, origin, &Operand::Entity(id.clone()))
+                dist_end(source.ir, map, origin, &Operand::Entity(id.clone()))
             else {
                 return Err(refuse("length has an unsupported curve"));
             };
-            let (number, binding) =
-                scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+            let (number, binding) = scalar(
+                source,
+                lineage,
+                value,
+                cadmpeg_ir::scalar::Length::get,
+                " mm",
+            )?;
             param = binding;
             json!({"type":"length","l":index,"value":number})
         }
@@ -1099,8 +1173,13 @@ fn constraint(
                 RadialMeasure::Diameter => "diameter",
                 _ => return Err(refuse("has an unsupported radial measure")),
             };
-            let (number, binding) =
-                scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+            let (number, binding) = scalar(
+                source,
+                lineage,
+                value,
+                cadmpeg_ir::scalar::Length::get,
+                " mm",
+            )?;
             param = binding;
             json!({"type":kind,"c":curve(&Operand::Entity(of.clone()))?,"value":number})
         }
@@ -1207,47 +1286,63 @@ fn text_links(label: &SketchText<Planar>) -> BTreeSet<&str> {
     links
 }
 
-impl OmittedText<'_> {
-    // A sketch feature and a whole-sketch pick share the same tagged value.
-    // Only the latter occurs as the target of a pick.
-    fn check(&self, value: &Value) -> Result<(), CodecError> {
+#[derive(Default)]
+struct TextReferences {
+    ids: BTreeSet<String>,
+    roles: BTreeMap<String, BTreeSet<String>>,
+    targets: BTreeSet<String>,
+}
+impl TextReferences {
+    fn collect(&mut self, value: &Value, role_owner: Option<&str>) {
         match value {
-            Value::String(id)
-                if self.links.contains_key(id.as_str()) || self.anchors.contains(id.as_str()) =>
-            {
-                Err(refuse(&format!("references sketch text {id}")))
-            }
-            Value::Array(items) => items.iter().try_for_each(|item| self.check(item)),
-            Value::Object(fields) => {
-                if self
-                    .whole_sketch
-                    .as_ref()
-                    .is_some_and(|pick| fields.get("target") == Some(pick))
-                {
-                    return Err(refuse("whole-sketch pick includes omitted text"));
+            Value::String(id) => {
+                if let Some(owner) = role_owner {
+                    self.roles
+                        .entry(id.clone())
+                        .or_default()
+                        .insert(owner.to_owned());
+                } else {
+                    self.ids.insert(id.clone());
                 }
-                fields
-                    .iter()
-                    .filter(|(field, _)| *field != "source_settings")
-                    .try_for_each(|(_, item)| self.check(item))
             }
-            _ => Ok(()),
+            Value::Array(items) => {
+                for item in items {
+                    self.collect(item, role_owner);
+                }
+            }
+            Value::Object(fields) => {
+                if let Some(target) = fields.get("target") {
+                    self.targets.insert(target.to_string());
+                }
+                for (key, item) in fields {
+                    if key != "source_settings" {
+                        self.collect(item, role_owner);
+                    }
+                }
+            }
+            _ => {}
         }
     }
-
-    fn inspect(&self, value: impl serde::Serialize) -> Result<(), CodecError> {
+    fn inspect(&mut self, value: impl serde::Serialize) -> Result<(), CodecError> {
         let record = cadmpeg_core::serde_erase::json::to_value(value)
             .map_err(|_| refuse("cannot check sketch text references"))?;
-        self.check(&record)
+        self.collect(&record, None);
+        Ok(())
     }
 }
-
 fn check_text_references<'a>(
     ir: &'a CadIr,
     id: &SketchId,
     text: &mut OmittedText<'a>,
+    index: &SketchIndex,
 ) -> Result<(), CodecError> {
-    for entity in ir.design.sketch_entities.iter().filter(|e| &e.sketch == id) {
+    for entity in index
+        .entities
+        .get(id)
+        .into_iter()
+        .flatten()
+        .map(|&i| &ir.design.sketch_entities[i])
+    {
         if let [role] = entity.roles.as_slice() {
             if role.role == DefiningRole::Anchor
                 && matches!(
@@ -1262,10 +1357,37 @@ fn check_text_references<'a>(
             }
         }
     }
-    for entity in &ir.design.sketch_entities {
-        if !text.anchors.contains(entity.id.as_str()) {
-            text.inspect(&entity.roles)?;
+    let refs = index
+        .text
+        .get_or_init(|| collect_references(ir))
+        .as_ref()
+        .map_err(|_| refuse("cannot check sketch text references"))?;
+    for &id in text.links.keys().chain(&text.anchors) {
+        if refs.ids.contains(id)
+            || refs.roles.get(id).is_some_and(|owners| {
+                owners
+                    .iter()
+                    .any(|owner| !text.anchors.contains(owner.as_str()))
+            })
+        {
+            return Err(refuse(&format!("references sketch text {id}")));
         }
+    }
+    if text
+        .whole_sketch
+        .as_ref()
+        .is_some_and(|pick| refs.targets.contains(&pick.to_string()))
+    {
+        return Err(refuse("whole-sketch pick includes omitted text"));
+    }
+    Ok(())
+}
+fn collect_references(ir: &CadIr) -> Result<TextReferences, CodecError> {
+    let mut text = TextReferences::default();
+    for entity in &ir.design.sketch_entities {
+        let roles = cadmpeg_core::serde_erase::json::to_value(&entity.roles)
+            .map_err(|_| refuse("cannot check sketch text references"))?;
+        text.collect(&roles, Some(entity.id.as_str()));
         text.inspect(&entity.native_options)?;
         if let EntityDefinition::Defined { form, .. } = &entity.definition {
             match form.as_ref() {
@@ -1310,7 +1432,7 @@ fn check_text_references<'a>(
     for publication in &ir.design.publications {
         text.inspect(&publication.target)?;
     }
-    Ok(())
+    Ok(text)
 }
 
 fn principal_plane(
@@ -1406,7 +1528,7 @@ pub(super) fn sketch_plane_frame(
 }
 
 pub(super) fn record(
-    ir: &CadIr,
+    source: &SketchSource<'_>,
     id: &SketchId,
     feature_id: u64,
     name: &str,
@@ -1414,7 +1536,14 @@ pub(super) fn record(
     non_root_component: bool,
     lineage: &super::lower::Lineage,
 ) -> Result<(Value, SketchEntityMap), CodecError> {
-    let names = &lineage.parameters;
+    let ir = source.ir;
+    let index = source.index();
+    let members = index
+        .entities
+        .get(id)
+        .into_iter()
+        .flatten()
+        .map(|&i| (i, &ir.design.sketch_entities[i]));
     let sketch = ir
         .design
         .sketches
@@ -1475,11 +1604,11 @@ pub(super) fn record(
         plane_ref =
             Some(principal_origin_plane(plane).ok_or_else(|| refuse("has an unresolved plane"))?);
     }
-    let mut points = Points(vec![[0.0, 0.0]], true);
+    let mut points = Points(vec![[0.0, 0.0]], BTreeMap::new());
     let mut curves = Vec::new();
     let mut entities = SketchEntityMap::default();
     let mut text = OmittedText::default();
-    for entity in ir.design.sketch_entities.iter().filter(|e| e.sketch == *id) {
+    for (source, entity) in members.clone() {
         let geometry = match &entity.definition {
             EntityDefinition::Free(geometry) => geometry,
             EntityDefinition::Defined { form, solved } => {
@@ -1516,6 +1645,7 @@ pub(super) fn record(
             end = spline_end;
         }
         let indices = EntityIndices {
+            source,
             curve: Some(curve_index),
             curve_id: Some(curve_id.clone()),
             point: None,
@@ -1530,10 +1660,10 @@ pub(super) fn record(
         curves.push(item);
     }
     if !text.links.is_empty() {
-        check_text_references(ir, id, &mut text)?;
+        check_text_references(ir, id, &mut text, index)?;
     }
     let mut claimed = BTreeSet::new();
-    for entity in ir.design.sketch_entities.iter().filter(|e| e.sketch == *id) {
+    for (source, entity) in members.clone() {
         let EntityDefinition::Free(PlanarCurve::Point(position_value)) = &entity.definition else {
             continue;
         };
@@ -1593,6 +1723,7 @@ pub(super) fn record(
         entities.0.insert(
             entity.id.clone(),
             EntityIndices {
+                source,
                 point: Some(point),
                 ..EntityIndices::default()
             },
@@ -1603,11 +1734,12 @@ pub(super) fn record(
     let mut offsets = Vec::new();
     let mut outputs = BTreeMap::new();
     let mut relations = Vec::new();
-    for (index, entry) in ir
-        .design
-        .sketch_constraints
-        .iter()
-        .filter(|c| c.sketch == *id)
+    for (index, entry) in index
+        .constraints
+        .get(id)
+        .into_iter()
+        .flatten()
+        .map(|&i| &ir.design.sketch_constraints[i])
         .enumerate()
     {
         match &entry.active {
@@ -1660,8 +1792,8 @@ pub(super) fn record(
     let mut welds = BTreeMap::new();
     let offsets = offset::lower_all(
         &Construct {
-            ir,
-            names,
+            source,
+            lineage,
             map: &entities,
             curves: &curves,
             points: &points.0,
@@ -1676,8 +1808,8 @@ pub(super) fn record(
     for relation in relations {
         if let SketchRelation::Pattern(pattern) = relation {
             let ctx = Construct {
-                ir,
-                names,
+                source,
+                lineage,
                 map: &entities,
                 curves: &curves,
                 points: &points.0,
@@ -1749,14 +1881,15 @@ pub(super) fn record(
             }
             continue;
         }
-        if let Some(records) = line_line_distance(ir, names, &entities, origin_index, id, relation)?
+        if let Some(records) =
+            line_line_distance(source, lineage, &entities, origin_index, id, relation)?
         {
             for record in records {
                 push_named(&mut constraints, record);
             }
             continue;
         }
-        if let Some(mut value) = constraint(ir, names, &entities, origin_index, relation)? {
+        if let Some(mut value) = constraint(source, lineage, &entities, origin_index, relation)? {
             value["id"] = json!(format!("k{}", constraints.len() + 1));
             constraints.push(value);
         }
@@ -1861,7 +1994,7 @@ mod tests {
 
     fn write_sketch(ir: &CadIr, key: &str) -> Result<Value, CodecError> {
         Ok(record(
-            ir,
+            &SketchSource::new(ir),
             &cadmpeg_test_support::design::sketch_id(key),
             1,
             key,
@@ -2061,7 +2194,7 @@ mod tests {
         let mut lineage = super::super::lower::Lineage::default();
         lineage.parameters.insert(width, "w".to_owned());
         let value = record(
-            &ir,
+            &SketchSource::new(&ir),
             &design::sketch_id("Sketch"),
             1,
             "Sketch",
@@ -2170,7 +2303,7 @@ mod tests {
         lineage.parameters.insert(width.clone(), "w".to_owned());
         let lower = |ir: &CadIr| {
             record(
-                ir,
+                &SketchSource::new(ir),
                 &design::sketch_id("Sketch"),
                 1,
                 "Sketch",
@@ -2705,7 +2838,7 @@ mod tests {
         assert_eq!(kind["center"], "origin");
         assert_eq!(kind["count"], 4);
         let SketchRelation::Pattern(pattern) = &mut ir.design.sketch_constraints[0].relation else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         pattern.instances[0].suppressed = Some(true);
         refused(&ir);
@@ -2760,7 +2893,7 @@ mod tests {
             circle([0.0, 0.0], 1.0),
         ]);
         let SketchRelation::Offset(offset) = &mut ir.design.sketch_constraints[0].relation else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         offset.distance = Dimension::Literal(Length::new(1.0e9).unwrap());
         refused(&ir);

@@ -155,15 +155,22 @@ pub(super) fn parse(archive: &[u8]) -> Archive {
         match end.filter(|end| *end > start) {
             Some(end) => parsed.gtols.push(gtol_display(
                 start..end,
-                &named,
-                &paths,
-                &texts,
-                &references,
+                in_span(&named, start, end, |v| v.offset),
+                in_span(&paths, start, end, |v| v.offset),
+                in_span(&texts, start, end, |v| v.offset),
+                in_span(&references, start, end, |v| v.offset),
             )),
             None => parsed.unbounded.push(start),
         }
     }
     parsed
+}
+
+// Each reader emits records in archive offset order.
+fn in_span<T>(items: &[T], start: usize, end: usize, offset: impl Fn(&T) -> usize) -> &[T] {
+    let first = items.partition_point(|item| offset(item) < start);
+    let last = items.partition_point(|item| offset(item) < end);
+    items.get(first..last).unwrap_or_default()
 }
 
 fn gtol_display(
@@ -173,30 +180,19 @@ fn gtol_display(
     texts: &[Text],
     references: &[IdentityReference],
 ) -> GtolDisplay {
-    let inside = |offset: usize| span.contains(&offset);
-    let name = named
-        .iter()
-        .find(|object| inside(object.offset))
-        .map(|object| object.name.clone());
-    let texts = texts
-        .iter()
-        .filter(|text| inside(text.offset))
-        .collect::<Vec<_>>();
+    let name = named.first().map(|object| object.name.clone());
+    let texts = texts.iter().collect::<Vec<_>>();
     let characteristics = texts
         .iter()
         .filter_map(|text| characteristic(&text.value))
         .map(str::to_owned)
         .collect();
-    let (faces, document) = face_attachment(
-        references
-            .iter()
-            .filter(|reference| inside(reference.offset)),
-    );
+    let (faces, document) = face_attachment(references.iter());
     GtolDisplay {
         offset: span.start,
         name,
         characteristics,
-        path: display_path(paths.iter().filter(|path| inside(path.offset))),
+        path: display_path(paths.iter()),
         faces,
         document,
         rows: frame_rows(&texts),
@@ -683,20 +679,25 @@ fn apply_datum_systems(
     projected: &mut Vec<PmiAnnotation>,
     systems: Vec<(PmiId, Vec<DatumReference>)>,
 ) -> Result<(), CodecError> {
+    let mut positions = HashMap::new();
+    for (index, annotation) in projected.iter().enumerate() {
+        positions.entry(annotation.id.clone()).or_insert(index);
+    }
     for (tolerance, references) in systems {
         let system = PmiId::mint(format!("{}:datum-system", tolerance.as_str()))
             .map_err(|_| CodecError::malformed("invalid SWIFT datum-system ID"))?;
-        if projected.iter().any(|annotation| annotation.id == system) {
+        if positions.contains_key(&system) {
             continue;
         }
-        let Some(PmiDefinition::GeometricTolerance { datum_system, .. }) = projected
-            .iter_mut()
-            .find(|annotation| annotation.id == tolerance)
+        let Some(PmiDefinition::GeometricTolerance { datum_system, .. }) = positions
+            .get(&tolerance)
+            .and_then(|&index| projected.get_mut(index))
             .map(|annotation| &mut annotation.definition)
         else {
             continue;
         };
         *datum_system = Some(system.clone());
+        positions.insert(system.clone(), projected.len());
         projected.push(PmiAnnotation {
             unstated: None,
             id: system,
@@ -998,9 +999,13 @@ impl<'a> SemanticIndex<'a> {
         display: &GtolDisplay,
         depicted: &[PmiId],
     ) -> Vec<(PmiId, Vec<DatumReference>)> {
+        let mut by_id = HashMap::new();
+        for tolerance in &self.tolerances {
+            by_id.entry(tolerance.id).or_insert(tolerance);
+        }
         let tolerances = depicted
             .iter()
-            .filter_map(|id| self.tolerances.iter().find(|tolerance| tolerance.id == id))
+            .filter_map(|id| by_id.get(id).copied())
             .collect::<Vec<_>>();
         let Some(pairs) = pair_rows(&display.rows, &tolerances) else {
             return Vec::new();

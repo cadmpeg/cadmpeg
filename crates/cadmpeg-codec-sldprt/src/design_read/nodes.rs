@@ -14,9 +14,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, OrthogonalPlaneFrame};
 
 use crate::classification::{classify, FeatureClass};
-use crate::history::classify::{
-    feature_tree_node_role, principal_plane_in_history, HistoryMetadata,
-};
+use crate::history::classify::{principal_plane_in_history, HistoryMetadata, HistoryRoles};
 use crate::history::literals::parse_vector3;
 use crate::history::project::{
     neutral_feature_id,
@@ -39,10 +37,6 @@ pub(crate) struct Node {
     /// The id of the record.
     pub(crate) native_ref: String,
     pub(crate) role: Role,
-    /// The principal plane that the component record of the node's profile
-    /// names, where the marker pairs of its sketch are coordinates in that
-    /// plane's frame.
-    pub(crate) component: Option<PrincipalPlane>,
     /// The features that the record's reference properties name.
     pub(crate) references: Vec<FeatureId>,
     /// The sketch feature that binds a sketch, which a sketch feature that
@@ -175,6 +169,7 @@ pub(crate) fn read(
             .collect();
         let metadata = HistoryMetadata::new(&history.features);
         let lookup = Lookup {
+            roles: HistoryRoles::new(&history.features),
             history,
             datums,
             lanes,
@@ -214,7 +209,6 @@ pub(crate) fn read(
                 suppressed: feature.suppressed,
                 native_ref: feature.id.clone(),
                 role,
-                component: None,
                 references,
                 repeats: None,
             });
@@ -225,6 +219,7 @@ pub(crate) fn read(
 
 /// The records of one history, by the keys that a record names another by.
 struct Lookup<'a> {
+    roles: HistoryRoles<'a>,
     history: &'a FeatureHistory,
     datums: &'a Datums,
     lanes: &'a [FeatureInputLane],
@@ -238,7 +233,7 @@ impl Lookup<'_> {
         if matches!(
             feature.input_class.as_deref(),
             Some("moBaseBody_c" | "moPlanarSurface_c")
-        ) || feature_tree_node_role(feature, &self.history.features).is_some()
+        ) || self.roles.role(feature).is_some()
         {
             return Ok(Role::Other);
         }

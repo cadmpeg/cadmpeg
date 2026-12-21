@@ -3527,18 +3527,20 @@ impl RowReadings {
             .all(|boundary_types| {
                 let packed = self.kept(&self.packed, boundary_types);
                 let compact = self.kept(&self.compact, boundary_types);
-                self.frames
-                    .iter()
-                    .map(|frame| Some(frame.start))
-                    .chain(std::iter::once(None))
-                    .all(|region| {
-                        let count = |rows: &[SurfaceRow]| {
-                            rows.iter()
-                                .filter(|row| self.frame_of(row) == region)
-                                .count()
-                        };
-                        count(&packed) >= count(&compact)
-                    })
+                let mut available = BTreeMap::new();
+                for row in &packed {
+                    *available.entry(self.frame_of(row)).or_insert(0usize) += 1;
+                }
+                compact.iter().all(|row| {
+                    let Some(count) = available.get_mut(&self.frame_of(row)) else {
+                        return false;
+                    };
+                    if *count == 0 {
+                        return false;
+                    }
+                    *count -= 1;
+                    true
+                })
             })
     }
 }
@@ -3694,9 +3696,13 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
     }
     result.retain(|row| id_counts.get(&row.id) == Some(&1));
     let mut prototype_parameter_spans = Vec::new();
+    let mut prototype_parameter_gap_spans = Vec::new();
     for frame in named_prototype_frames(payload) {
         for parameter in frame.parameters {
             prototype_parameter_spans.push((parameter.value_offset, parameter.value_end));
+            if parameter.filter_end > parameter.value_end {
+                prototype_parameter_gap_spans.push((parameter.value_offset, parameter.filter_end));
+            }
         }
     }
     result.retain(|row| {
@@ -3704,6 +3710,37 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
             .iter()
             .any(|(start, end)| row.offset >= *start && row.offset < *end)
     });
+    // A truncated prototype field can be followed by bytes before the next
+    // named field that match a row header by accident. Retire those candidates
+    // only when the containing counted frame would otherwise be overfull (which
+    // makes framed_rows discard the whole frame); a normal frame keeps them.
+    if !prototype_parameter_gap_spans.is_empty() {
+        let mut retire = vec![false; result.len()];
+        for frame in &frames {
+            let inside = result
+                .iter()
+                .filter(|row| row.offset >= frame.start && row.offset < frame.end)
+                .count();
+            if inside <= frame.count {
+                continue;
+            }
+            for (index, row) in result.iter().enumerate() {
+                if row.offset >= frame.start
+                    && row.offset < frame.end
+                    && prototype_parameter_gap_spans
+                        .iter()
+                        .any(|(start, end)| row.offset >= *start && row.offset < *end)
+                {
+                    retire[index] = true;
+                }
+            }
+        }
+        result = result
+            .into_iter()
+            .zip(retire)
+            .filter_map(|(row, retire)| (!retire).then_some(row))
+            .collect();
+    }
     result
 }
 
@@ -3812,8 +3849,8 @@ fn parsed_named_surface_value(
         return Some(Ok(SurfaceNamedValue::Empty));
     }
     let radius_field = matches!(name, "radius" | "radius1" | "radius2");
-    let parameter_bound_field = matches!(name, "par_v_0" | "par_v_1");
-    let scalar_field = radius_field || parameter_bound_field || name == "half_angle";
+    let scalar_field =
+        radius_field || matches!(name, "par_v_0" | "par_v_1") || name == "half_angle";
     let compact_integer_field = matches!(
         name,
         "id" | "type"
@@ -4017,15 +4054,35 @@ fn parsed_named_surface_value(
         }
         return None;
     }
+    if let Some((values, _)) = named_scalar_sequence(name, body, cache) {
+        return Some(Ok(SurfaceNamedValue::ScalarSequence(values)));
+    }
+    let (value, end) = compact_int(body, 0);
+    if !scalar_field && end == body.len() && end != 0 {
+        Some(Ok(SurfaceNamedValue::CompactInt(value)))
+    } else {
+        None
+    }
+}
+
+/// Decode the leading scalar-token sequence of a named prototype field body.
+///
+/// A structural control byte ends the sequence. A control byte inside a
+/// scalar token payload belongs to that scalar and is consumed with it.
+fn named_scalar_sequence(
+    name: &str,
+    body: &[u8],
+    cache: &scalar::ScalarCache,
+) -> Option<(Vec<f64>, usize)> {
+    let radius_field = matches!(name, "radius" | "radius1" | "radius2");
+    let parameter_bound_field = matches!(name, "par_v_0" | "par_v_1");
     let mut values = Vec::new();
     let mut cursor = 0;
     while cursor < body.len() {
         if matches!(body[cursor], 0xe0..=0xe3 | 0xf1 | 0xf7 | 0xfb) {
             break;
         }
-        let decoded = if matches!(name, "radius" | "radius1" | "radius2")
-            && matches!(body[cursor], 0x0d | 0x0e)
-        {
+        let decoded = if radius_field && matches!(body[cursor], 0x0d | 0x0e) {
             Some((if body[cursor] == 0x0d { 0.25 } else { 0.5 }, cursor + 1))
         } else if name == "half_angle" {
             scalar::decode_positive_dict(body, cursor)
@@ -4044,15 +4101,7 @@ fn parsed_named_surface_value(
         values.push(value);
         cursor = next;
     }
-    if !values.is_empty() {
-        return Some(Ok(SurfaceNamedValue::ScalarSequence(values)));
-    }
-    let (value, end) = compact_int(body, 0);
-    if !scalar_field && end == body.len() && end != 0 {
-        Some(Ok(SurfaceNamedValue::CompactInt(value)))
-    } else {
-        None
-    }
+    (!values.is_empty()).then_some((values, cursor))
 }
 
 #[derive(Debug)]
@@ -4061,6 +4110,28 @@ struct NamedPrototypeParameterRange<'a> {
     offset: usize,
     value_offset: usize,
     value_end: usize,
+    /// End of this prototype field's byte region when it is cut at a compound
+    /// close: the bytes before the next named field are still prototype data,
+    /// but only retired when a counted frame would otherwise be overfull.
+    filter_end: usize,
+}
+
+/// The start of the next named-record header at or after `from`, before `end`.
+fn next_named_record_header(payload: &[u8], from: usize, end: usize) -> Option<usize> {
+    let limit = end.min(payload.len());
+    let mut cursor = from;
+    while cursor < limit {
+        let offset = payload
+            .get(cursor..limit)?
+            .iter()
+            .position(|byte| *byte == psb::token::NAMED_RECORD)?;
+        let at = cursor + offset;
+        if named_record_length(payload, at).is_some_and(|length| at + length <= limit) {
+            return Some(at);
+        }
+        cursor = at + 1;
+    }
+    None
 }
 
 #[derive(Debug)]
@@ -4094,7 +4165,13 @@ impl std::fmt::Display for LossyPrototypeName<'_> {
 }
 
 fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    named_prototype_frames_cached(&scalar::ScalarCache::from_section_checked(payload), payload)
+}
+
+fn named_prototype_frames_cached<'a>(
+    cache: &scalar::ScalarCache,
+    payload: &'a [u8],
+) -> Vec<NamedPrototypeFrame<'a>> {
     let mut frames = Vec::new();
     let mut search = 0;
     let mut record_terminators = [
@@ -4160,7 +4237,7 @@ fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
                         &family,
                         name,
                         &payload[value_offset..record_end],
-                        &cache,
+                        cache,
                     ) {
                         owned_scalar_end = value_offset + length;
                     }
@@ -4182,28 +4259,73 @@ fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
             let mut value_end = named
                 .get(position + 1)
                 .map_or(record_end, |(next, _)| *next);
+            let field_end = value_end;
+            let mut truncated_at_close = false;
+            let scalar_body = payload.get(value_offset) == Some(&psb::token::SCALAR_BODY);
             if let Some(length) = named_vector_scalar_body_len(
                 &family,
                 name,
                 &payload[value_offset..record_end],
-                &cache,
+                cache,
             ) {
                 value_end = value_offset + length;
-            } else if let Some(compound_close) = psb::tokens(&payload[value_offset..value_end])
-                .find(|token| token.kind == psb::TokenKind::CompoundClose)
-            {
-                value_end = value_offset + compound_close.offset;
+            } else if !scalar_body {
+                let scalar_sequence = matches!(
+                    name,
+                    "radius" | "radius1" | "radius2" | "par_v_0" | "par_v_1" | "half_angle"
+                )
+                .then(|| named_scalar_sequence(name, &payload[value_offset..value_end], cache))
+                .flatten();
+                if let Some((_, length)) = scalar_sequence {
+                    let scalar_end = value_offset + length;
+                    value_end = scalar_end;
+                    if scalar_end < field_end {
+                        if let Some(compound_close) = psb::tokens(&payload[scalar_end..field_end])
+                            .find(|token| token.kind == psb::TokenKind::CompoundClose)
+                        {
+                            value_end = scalar_end + compound_close.offset;
+                            truncated_at_close = true;
+                        } else {
+                            value_end = field_end;
+                        }
+                    }
+                } else if let Some(compound_close) = psb::tokens(&payload[value_offset..value_end])
+                    .find(|token| token.kind == psb::TokenKind::CompoundClose)
+                {
+                    value_end = value_offset + compound_close.offset;
+                    truncated_at_close = true;
+                }
             }
-            if payload.get(value_offset) == Some(&psb::token::SCALAR_BODY) {
+            if scalar_body {
+                if name == "local_sys" {
+                    if let Some(length) =
+                        bounded_local_system_body_len(&payload[value_offset..value_end], cache)
+                    {
+                        let end = value_offset + length;
+                        let remaining = &payload[end..value_end];
+                        if remaining.is_empty()
+                            || remaining.first() == Some(&psb::token::COMPOUND_CLOSE)
+                            || prototype_block_close(remaining) == Some(0)
+                        {
+                            value_end = end;
+                        }
+                    }
+                }
                 if let Some(close) = prototype_block_close(&payload[value_offset..value_end]) {
                     value_end = value_offset + close;
                 }
             }
+            let filter_end = if truncated_at_close {
+                next_named_record_header(payload, value_end, record_end).unwrap_or(value_end)
+            } else {
+                value_end
+            };
             parameters.push(NamedPrototypeParameterRange {
                 name,
                 offset: token_offset,
                 value_offset,
                 value_end,
+                filter_end,
             });
         }
         frames.push(NamedPrototypeFrame {
@@ -4218,13 +4340,36 @@ fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
 }
 
 /// The start of a terminal `f1 f7 <nonzero reference>` prototype block close
-/// in a field body.
+/// in a field body, optionally followed by a compound close.
 fn prototype_block_close(body: &[u8]) -> Option<usize> {
-    (0..body.len()).rev().find(|&start| {
-        body.get(start..start + 2) == Some(&[0xf1, psb::token::ENTITY_REF])
-            && psb::reference_id(body, start + 2)
-                .is_ok_and(|(reference, end)| reference != 0 && end == body.len())
+    let trimmed = body
+        .strip_suffix(&[psb::token::COMPOUND_CLOSE])
+        .unwrap_or(body);
+    (0..trimmed.len()).rev().find(|&start| {
+        trimmed.get(start..start + 2) == Some(&[0xf1, psb::token::ENTITY_REF])
+            && psb::reference_id(trimmed, start + 2)
+                .is_ok_and(|(reference, end)| reference != 0 && end == trimmed.len())
     })
+}
+
+/// The byte length of a named bounded `f9` `local_sys` scalar body up to its
+/// last declared slot, without requiring the end of `body`.
+fn bounded_local_system_body_len(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
+    (body.first() == Some(&psb::token::SCALAR_BODY)).then_some(())?;
+    let (dimensions, dimensions_end) = compact_int(body, 1);
+    let (count, values_start) = compact_int(body, dimensions_end);
+    (dimensions_end > 1 && values_start > dimensions_end).then_some(())?;
+    let slot_count = usize::try_from(dimensions)
+        .ok()?
+        .checked_mul(usize::try_from(count).ok()?)?;
+    let mut refusal = ScalarBodyRefusal::default();
+    let (_, consumed) = sequential_named_local_system_prefix(
+        &body[values_start..],
+        slot_count,
+        cache,
+        &mut refusal,
+    )?;
+    Some(values_start + consumed)
 }
 
 /// Decode bounded named surface-prototype parameter records.
@@ -4262,7 +4407,7 @@ fn named_prototype_records_for_family(
 ) -> Result<Vec<SurfacePrototypeRecord>, CodecError> {
     let cache = scalar::ScalarCache::from_section_checked(payload);
     let mut records = Vec::new();
-    for frame in named_prototype_frames(payload) {
+    for frame in named_prototype_frames_cached(&cache, payload) {
         if family.is_some_and(|family| *family != frame.family) {
             continue;
         }
@@ -4321,6 +4466,9 @@ fn decode_row_scalar(
     offset: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
+    if kind == SurfaceKind::Plane && body.get(offset) == Some(&0x04) {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), offset + 1));
+    }
     if kind == SurfaceKind::TorusOrSphere {
         scalar::decode_in_torus_row_lane(body, offset, cache)
     } else {
@@ -6055,7 +6203,22 @@ pub(crate) fn parameter_records_for_rows(
     rows: &[SurfaceRow],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    parameter_records_for_rows_cached(
+        ctx,
+        &scalar::ScalarCache::from_section_checked(payload),
+        payload,
+        rows,
+        losses,
+    )
+}
+
+pub(crate) fn parameter_records_for_rows_cached(
+    ctx: &DecodeContext<'_>,
+    cache: &scalar::ScalarCache,
+    payload: &[u8],
+    rows: &[SurfaceRow],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
     let bounds = complete_surface_array_bounds_for_rows(payload, rows);
     let mut headers = Vec::<(SurfaceRow, usize)>::new();
     for row in rows {
@@ -6093,7 +6256,7 @@ pub(crate) fn parameter_records_for_rows(
             SurfaceBodyBoundary::SectionEnd
         };
         let named_boundary = (row.kind == SurfaceKind::Fillet)
-            .then(|| named_record_boundary(row.kind, &payload[*body_start..body_end], &cache))
+            .then(|| named_record_boundary(row.kind, &payload[*body_start..body_end], cache))
             .flatten();
         let (fillet_carrier, fillet_body_end) = if row.kind == SurfaceKind::Fillet {
             if let Some(relative) = named_boundary {
@@ -6122,17 +6285,17 @@ pub(crate) fn parameter_records_for_rows(
         } else if let Some(prototype) =
             associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
         {
-            positional_spline_replay_body_end(payload, prototype, *body_start, body_end, &cache)?
+            positional_spline_replay_body_end(payload, prototype, *body_start, body_end, cache)?
         } else {
             None
         };
         let inline = if fillet_body_end.is_none() && positional_spline_close.is_none() {
-            inline_surface_body(ctx, row.kind, &payload[*body_start..body_end], &cache)?
+            inline_surface_body(ctx, row.kind, &payload[*body_start..body_end], cache)?
         } else {
             None
         };
         let refused_rotation_inline = row.kind == SurfaceKind::Cylinder
-            && revolution::has_inline_rotation_prefix(&payload[*body_start..body_end], &cache)
+            && revolution::has_inline_rotation_prefix(&payload[*body_start..body_end], cache)
             && !inline.is_some_and(|layout| {
                 layout.rotation_cylinder
                     || (matches!(layout.carrier, Some(InlineSurfaceCarrier::Cylinder { .. }))
@@ -6140,7 +6303,7 @@ pub(crate) fn parameter_records_for_rows(
                             || layout.matrix_frame
                             || !revolution::has_invalid_inline_angular_domain(
                                 &payload[*body_start..body_end],
-                                &cache,
+                                cache,
                             )))
             });
         if let Some(close) = fillet_body_end {
@@ -6157,7 +6320,7 @@ pub(crate) fn parameter_records_for_rows(
                 boundary = SurfaceBodyBoundary::CompoundClose;
             } else if matches!(layout.carrier, Some(InlineSurfaceCarrier::RuledArcZ(_))) {
                 if let Some(relative) =
-                    named_record_boundary(row.kind, &payload[*body_start..body_end], &cache)
+                    named_record_boundary(row.kind, &payload[*body_start..body_end], cache)
                 {
                     body_end = body_start + relative;
                     boundary = SurfaceBodyBoundary::NamedRecord;
@@ -6168,21 +6331,21 @@ pub(crate) fn parameter_records_for_rows(
                 ctx,
                 row.kind,
                 &payload[*body_start..body_end],
-                &cache,
+                cache,
                 losses,
             )? {
                 body_end = body_start + relative;
                 boundary = SurfaceBodyBoundary::CompoundClose;
             }
             if let Some(relative) =
-                named_record_boundary(row.kind, &payload[*body_start..body_end], &cache)
+                named_record_boundary(row.kind, &payload[*body_start..body_end], cache)
             {
                 body_end = body_start + relative;
                 boundary = SurfaceBodyBoundary::NamedRecord;
             }
         }
         let body = payload[*body_start..body_end].to_vec();
-        let scalar_tokens = scalar_tokens(row.kind, &body, &cache);
+        let scalar_tokens = scalar_tokens(row.kind, &body, cache);
         let opaque_spans = opaque_spans(&body, &scalar_tokens);
         let scalar_frames = scalar_frames(&scalar_tokens);
         let mut record = SurfaceParameterRecord {
@@ -6220,13 +6383,13 @@ pub(crate) fn parameter_records_for_rows(
                             rows,
                             &prototypes,
                             &bounds,
-                            &cache,
+                            cache,
                         )
                     })
                     .flatten();
                 let revolution_named = (!complete_rotation)
                     .then(|| {
-                        revolution::named_frame(row, &record, rows, &prototypes, &bounds, &cache)
+                        revolution::named_frame(row, &record, rows, &prototypes, &bounds, cache)
                     })
                     .flatten();
                 // Both productions read the same frame: the matrix reader
@@ -6274,9 +6437,9 @@ pub(crate) fn parameter_records_for_rows(
                     }
                     _ => cylinder_frame_readers::decode_positional_cylinder_frame(
                         &record.body,
-                        &cache,
+                        cache,
                     )
-                    .or_else(|| record.type24_round_frame(&cache)),
+                    .or_else(|| record.type24_round_frame(cache)),
                 };
                 let split_bounds = if refused {
                     None
@@ -6295,21 +6458,21 @@ pub(crate) fn parameter_records_for_rows(
             SurfaceKind::Cone => match inline_carrier {
                 Some(InlineSurfaceCarrier::Cone(frame)) => Some(InlineSurfaceCarrier::Cone(frame)),
                 _ if inline.is_some() => None,
-                _ => decode_positional_cone_frame(&record.body, &cache)
+                _ => decode_positional_cone_frame(&record.body, cache)
                     .map(InlineSurfaceCarrier::Cone),
             },
             SurfaceKind::TorusOrSphere => match inline_carrier {
                 Some(InlineSurfaceCarrier::Torus(frame)) => {
                     Some(InlineSurfaceCarrier::Torus(frame))
                 }
-                _ => decode_positional_torus_frame(&record.body, &cache)
+                _ => decode_positional_torus_frame(&record.body, cache)
                     .map(InlineSurfaceCarrier::Torus),
             },
             SurfaceKind::Extrusion(variant) => match inline_carrier {
                 Some(InlineSurfaceCarrier::RuledArcZ(frame)) => {
                     Some(InlineSurfaceCarrier::RuledArcZ(frame))
                 }
-                _ => decode_tabulated_cylinder_frame(&record.body, &cache)
+                _ => decode_tabulated_cylinder_frame(&record.body, cache)
                     .map(|(frame, _)| InlineSurfaceCarrier::Tabulated { variant, frame }),
             },
             SurfaceKind::Plane | SurfaceKind::Spline | SurfaceKind::Fillet => None,
@@ -6346,13 +6509,29 @@ pub(crate) fn contour_records(
     contour_records_with_losses(ctx, payload, &mut Vec::new())
 }
 
+#[cfg(test)]
 pub(crate) fn contour_records_for_rows(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     rows: &[SurfaceRow],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<SurfaceContourRecord>, CodecError> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    contour_records_for_rows_cached(
+        ctx,
+        &scalar::ScalarCache::from_section_checked(payload),
+        payload,
+        rows,
+        losses,
+    )
+}
+
+pub(crate) fn contour_records_for_rows_cached(
+    ctx: &DecodeContext<'_>,
+    cache: &scalar::ScalarCache,
+    payload: &[u8],
+    rows: &[SurfaceRow],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Vec<SurfaceContourRecord>, CodecError> {
     let mut frames = Vec::new();
     for frame in surface_array_frames(payload) {
         frames.push(frame);
@@ -6377,14 +6556,14 @@ pub(crate) fn contour_records_for_rows(
         let positional_spline_close = if let Some(prototype) =
             associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
         {
-            positional_spline_replay_body_end(payload, prototype, body_start, row_end, &cache)?
+            positional_spline_replay_body_end(payload, prototype, body_start, row_end, cache)?
         } else {
             None
         };
         let contour_start = if let Some(close) = positional_spline_close {
             close.checked_add(1)
         } else if let Some(layout) =
-            inline_surface_body(ctx, row.kind, &payload[body_start..row_end], &cache)?
+            inline_surface_body(ctx, row.kind, &payload[body_start..row_end], cache)?
         {
             let Some(contour_start) = layout
                 .terminal_close
@@ -6399,7 +6578,7 @@ pub(crate) fn contour_records_for_rows(
                 ctx,
                 row.kind,
                 &payload[body_start..row_end],
-                &cache,
+                cache,
                 losses,
             )?
             .map(|relative| body_start + relative) else {
@@ -6421,8 +6600,7 @@ pub(crate) fn contour_records_for_rows(
         let Some(contour_start) = contour_start else {
             continue;
         };
-        let Some(chain) =
-            parse_surface_contour_chain(payload, contour_start, row_end, row, &cache)?
+        let Some(chain) = parse_surface_contour_chain(payload, contour_start, row_end, row, cache)?
         else {
             continue;
         };
@@ -6912,10 +7090,37 @@ pub(crate) fn prototype_cone_frame(record: &SurfacePrototypeRecord) -> Option<Po
     let [half_angle] = angles.as_slice() else {
         return None;
     };
-    decode_support_apex_cone_frame(
+    let half_angle = ApexConeHalfAngle::new(*half_angle)?;
+    if let Some(frame) = decode_support_apex_cone_frame(
         &local_system.body[3..],
-        ApexConeHalfAngle::new(*half_angle)?,
+        half_angle,
         &scalar::ScalarCache::default(),
+    ) {
+        return Some(frame);
+    }
+    let SurfaceNamedValue::ScalarArray(array) = &local_system.value else {
+        return None;
+    };
+    (array.dimensions() == 4 && array.count() == 3).then_some(())?;
+    let values: &[Option<f64>; 12] = array.values().try_into().ok()?;
+    let mut slots = [0.0; 12];
+    for (slot, value) in slots.iter_mut().zip(values) {
+        *slot = (*value)?;
+    }
+    let reference = crate::vecmath::normalize([slots[0], slots[3], slots[6]])?;
+    let transverse = crate::vecmath::normalize([slots[1], slots[4], slots[7]])?;
+    let axis = crate::vecmath::normalize([slots[2], slots[5], slots[8]])?;
+    let dot = crate::vecmath::dot;
+    (dot(reference, transverse).abs() <= EPS_SURFACE_AGREEMENT
+        && dot(reference, axis).abs() <= EPS_SURFACE_AGREEMENT
+        && dot(transverse, axis).abs() <= EPS_SURFACE_AGREEMENT
+        && dot(crate::vecmath::cross(reference, transverse), axis) >= 1.0 - EPS_SURFACE_AGREEMENT)
+        .then_some(())?;
+    PositionalConeFrame::new(
+        [slots[9], slots[10], slots[11]],
+        axis,
+        reference,
+        half_angle,
     )
 }
 
@@ -7702,10 +7907,14 @@ fn envelope_scalar_slots(
 
 /// The angular literal an envelope token selects.
 fn envelope_angle(token: u8) -> Option<f64> {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
     match token {
-        0x11 => Some(std::f64::consts::PI),
-        0x12 => Some(std::f64::consts::FRAC_PI_2),
-        0x13 => Some(std::f64::consts::TAU),
+        0x11 => Some(PI),
+        0x12 => Some(FRAC_PI_2),
+        0x13 => Some(TAU),
+        0x14 => Some(3.0 * FRAC_PI_2),
+        0x15 => Some(-PI),
+        0x16 => Some(-FRAC_PI_2),
         _ => None,
     }
 }
@@ -7849,7 +8058,13 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
     let mut slots = Vec::new();
     let mut cursor = 0;
     while cursor < body.len() && slots.len() < count {
-        if body[cursor] == 0x0e {
+        if body[cursor] == 0x04 {
+            slots.push((
+                Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
+                &body[cursor..=cursor],
+            ));
+            cursor += 1;
+        } else if body[cursor] == 0x0e {
             slots.push((Some(0.5), &body[cursor..=cursor]));
             cursor += 1;
         } else if body[cursor] == 0x18 && cursor + 1 == body.len() {
@@ -7873,12 +8088,44 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
     })
 }
 
+fn plane_envelope_angular_scalar_slots_with_tokens_and_end<'a>(
+    body: &'a [u8],
+    count: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<ScalarTokenTable<'a>> {
+    let mut slots = Vec::new();
+    let mut cursor = 0;
+    let mut previous = None;
+    while cursor < body.len() && slots.len() < count {
+        let start = cursor;
+        let (value, repeat, next) = scalar::sweep::run(body, cursor, previous, cache)?;
+        if !value.is_finite() || slots.len().checked_add(repeat)? > count {
+            return None;
+        }
+        let raw = body.get(start..next)?;
+        for _ in 0..repeat {
+            slots.push((Some(value), raw));
+        }
+        previous = Some(value);
+        cursor = next;
+    }
+    (slots.len() == count).then_some(ScalarTokenTable {
+        slots,
+        consumed: cursor,
+    })
+}
+
 fn complete_plane_envelope_slots<'a>(
     body: &'a [u8],
     count: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<ScalarTokenTable<'a>> {
-    let slots = plane_envelope_stateful_scalar_slots_with_tokens_and_end(body, count, cache)?;
+    let slots = plane_envelope_stateful_scalar_slots_with_tokens_and_end(body, count, cache)
+        .or_else(|| {
+            (count == 10).then(|| {
+                plane_envelope_angular_scalar_slots_with_tokens_and_end(body, count, cache)
+            })?
+        })?;
     // The helper states every other condition. This is the caller's own: the
     // envelope owns the whole body, so a table that stops short of its end
     // leaves bytes no slot accounts for.
@@ -8034,6 +8281,20 @@ fn sequential_named_local_system_slots(
     cache: &scalar::ScalarCache,
     refusal: &mut ScalarBodyRefusal,
 ) -> Option<Vec<Option<f64>>> {
+    let (slots, cursor) = sequential_named_local_system_prefix(body, count, cache, refusal)?;
+    if cursor != body.len() {
+        refusal.state(trailing_scalar_body_refusal(body, count, cursor));
+        return None;
+    }
+    Some(slots)
+}
+
+fn sequential_named_local_system_prefix(
+    body: &[u8],
+    count: usize,
+    cache: &scalar::ScalarCache,
+    refusal: &mut ScalarBodyRefusal,
+) -> Option<(Vec<Option<f64>>, usize)> {
     let mut slots = Vec::new();
     let mut cursor = 0;
     while cursor < body.len() && slots.len() < count {
@@ -8106,11 +8367,7 @@ fn sequential_named_local_system_slots(
         refusal.state(scalar_body_refusal(body, count, slots.len(), body.len()));
         return None;
     }
-    if cursor != body.len() {
-        refusal.state(trailing_scalar_body_refusal(body, count, cursor));
-        return None;
-    }
-    Some(slots)
+    Some((slots, cursor))
 }
 
 pub(crate) struct PlaneFrame {
@@ -8483,6 +8740,24 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
     parameters: &[SurfaceParameterRecord],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<PlaneLocalSystem>, CodecError> {
+    plane_local_systems_for_rows_with_parameters_cached(
+        ctx,
+        &scalar::ScalarCache::from_section_checked(payload),
+        payload,
+        rows,
+        parameters,
+        losses,
+    )
+}
+
+pub(crate) fn plane_local_systems_for_rows_with_parameters_cached(
+    ctx: &DecodeContext<'_>,
+    cache: &scalar::ScalarCache,
+    payload: &[u8],
+    rows: &[SurfaceRow],
+    parameters: &[SurfaceParameterRecord],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Vec<PlaneLocalSystem>, CodecError> {
     struct Candidate<'a> {
         scanner_owned: bool,
         fallback_owned: bool,
@@ -8502,7 +8777,6 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
         None,
     }
 
-    let cache = scalar::ScalarCache::from_section_checked(payload);
     let headers = rows
         .iter()
         .enumerate()
@@ -8539,7 +8813,7 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
                 payload,
                 chunk_start,
                 row_end,
-                &cache,
+                cache,
                 losses,
             )?;
             let Some(chunk_end) = chunk_end else {
@@ -8549,7 +8823,7 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
                 continue;
             }
             let body = &payload[chunk_start..chunk_end];
-            let reading = plane_local_system_reading(ctx, body, &cache, losses)?;
+            let reading = plane_local_system_reading(ctx, body, cache, losses)?;
             let refusal = match reading {
                 PlaneLocalSystemReading::Refused(reason) => Some(reason),
                 PlaneLocalSystemReading::Frame(..) | PlaneLocalSystemReading::Unread => None,
@@ -8563,7 +8837,7 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
                     .unwrap_or_default(),
                 body.strip_suffix(&[0xe1]).unwrap_or(body),
                 (row.id, chunk_start),
-                &cache,
+                cache,
                 losses,
             );
             let mut angular_loss = if losses.len() > losses_before_arbitration {
@@ -8577,7 +8851,7 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
             let layout = decoded.as_ref().map(|(_, layout)| *layout);
             let frame_body = body.strip_suffix(&[0xe1]).unwrap_or(body);
             if decoded.is_none()
-                && scalar::sheet_frames::plane(frame_body, &cache)
+                && scalar::sheet_frames::plane(frame_body, cache)
                     .is_some_and(|frame| frame.is_err())
             {
                 angular_loss = AngularLoss::Recorded;
@@ -8792,6 +9066,7 @@ fn copied_plane_envelope_tokens(slots: &ScalarTokenTable<'_>) -> Vec<Vec<u8>> {
     tokens
 }
 
+#[cfg(test)]
 pub(crate) fn plane_envelopes_for_rows(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -8799,8 +9074,25 @@ pub(crate) fn plane_envelopes_for_rows(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     include: impl Fn(&SurfaceRow) -> bool,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
+    plane_envelopes_for_rows_cached(
+        ctx,
+        &scalar::ScalarCache::from_section_checked(payload),
+        payload,
+        all_rows,
+        losses,
+        include,
+    )
+}
+
+pub(crate) fn plane_envelopes_for_rows_cached(
+    ctx: &DecodeContext<'_>,
+    cache: &scalar::ScalarCache,
+    payload: &[u8],
+    all_rows: &[SurfaceRow],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    include: impl Fn(&SurfaceRow) -> bool,
+) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
     const NAMED_OUTLINE: &[u8] = b"outline\0\xf9\x02\x03";
-    let cache = scalar::ScalarCache::from_section_checked(payload);
     let headers = all_rows
         .iter()
         .enumerate()
@@ -8819,17 +9111,17 @@ pub(crate) fn plane_envelopes_for_rows(
             continue;
         };
         let Some(body_end) =
-            surface_body_compound_close(ctx, SurfaceKind::Plane, body, &cache, losses)?
+            surface_body_compound_close(ctx, SurfaceKind::Plane, body, cache, losses)?
                 .map(|relative| body_start + relative)
         else {
             continue;
         };
         let body = &payload[body_start..body_end];
         let (envelope, corner_coordinate_equal, slots) = if body.first() == Some(&0x0e) {
-            let slots = match complete_plane_envelope_slots(&body[1..], 9, &cache) {
+            let slots = match complete_plane_envelope_slots(&body[1..], 9, cache) {
                 Some(slots) => Some(slots),
                 None => {
-                    complete_plane_envelope_slots_with_final_positive_dict(&body[1..], 8, &cache)
+                    complete_plane_envelope_slots_with_final_positive_dict(&body[1..], 8, cache)
                 }
             };
             let Some(slots) = slots else {
@@ -8854,7 +9146,7 @@ pub(crate) fn plane_envelopes_for_rows(
                 ],
                 slots,
             )
-        } else if let Some(slots) = complete_plane_compact_scalar_suffix(body, &cache) {
+        } else if let Some(slots) = complete_plane_compact_scalar_suffix(body, cache) {
             (
                 PlaneEnvelope::Compact {
                     prefix: [slots.slots[0].0, slots.slots[1].0, slots.slots[2].0],
@@ -8871,7 +9163,7 @@ pub(crate) fn plane_envelopes_for_rows(
                 slots,
             )
         } else {
-            let slots = complete_standard_plane_envelope_slots(body, &cache);
+            let slots = complete_standard_plane_envelope_slots(body, cache);
             let Some(slots) = slots else {
                 losses.push(crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.note(format!(
                     "Plane {} envelope at byte {} has no complete admitted scalar frame; its bytes remain native",
@@ -8937,14 +9229,11 @@ pub(crate) fn plane_envelopes_for_rows(
             continue;
         };
         let scalar_start = outline + NAMED_OUTLINE.len();
-        let field_end = named_record_boundary(
-            SurfaceKind::Plane,
-            &payload[scalar_start..named_end],
-            &cache,
-        )
-        .map_or(named_end, |relative| scalar_start + relative);
+        let field_end =
+            named_record_boundary(SurfaceKind::Plane, &payload[scalar_start..named_end], cache)
+                .map_or(named_end, |relative| scalar_start + relative);
         let Some(slots) =
-            scalar_slots_with_tokens_and_end(&payload[scalar_start..field_end], 6, &cache)
+            scalar_slots_with_tokens_and_end(&payload[scalar_start..field_end], 6, cache)
         else {
             continue;
         };

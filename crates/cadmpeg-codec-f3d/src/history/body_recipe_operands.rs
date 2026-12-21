@@ -2,7 +2,7 @@
 //! Bind body-recipe operands to preceding history bodies.
 
 use super::binding_histories::{
-    history_state_indexes, scope_index as build_scope_index, visit_histories_parallel,
+    history_state_indexes, scope_index as build_scope_index, visit_histories_with_topology,
     BindingHistories,
 };
 use super::body_closures::{bodies_touching, stable_ref};
@@ -36,8 +36,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             .and_modify(|recipe| *recipe = None)
             .or_insert(Some(recipe));
     }
-    let mut jobs = Vec::new();
-    for (position, operand) in operands.iter_mut().enumerate() {
+    for operand in operands.iter_mut() {
         for reference in operand.reference_bindings_mut() {
             reference.preceding_candidate_faces.clear();
             reference.preceding_body_slots.clear();
@@ -46,21 +45,48 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         operand.resolved_body_state_id = None;
         operand.resolved_body_slot = None;
         operand.resolved_body_face_slots.clear();
-        if let Some((history, state, previous)) =
-            body_recipe_operand_state_indexes(operand, &scopes_by_key, histories.get())
-        {
-            jobs.push((history, previous, (position, state)));
-        }
     }
+    let workers = cadmpeg_core::parallelism();
+    let jobs: Vec<_> = if workers > 1 && operands.len() >= 32 {
+        let hist_slice = histories.get();
+        let chunk_size = (operands.len() / workers).clamp(8, 64);
+        let chunks = operands.chunks(chunk_size).collect::<Vec<_>>();
+        crate::scoped::ordered(chunks.len(), |ci| {
+            let base = ci * chunk_size;
+            chunks[ci]
+                .iter()
+                .enumerate()
+                .filter_map(|(offset, operand)| {
+                    let (history, state, previous) =
+                        body_recipe_operand_state_indexes(operand, &scopes_by_key, hist_slice)?;
+                    Some((history, previous, (base + offset, state)))
+                })
+                .collect::<Vec<_>>()
+        })
+        .into_iter()
+        .flatten()
+        .collect()
+    } else {
+        operands
+            .iter()
+            .enumerate()
+            .filter_map(|(position, operand)| {
+                let (history, state, previous) =
+                    body_recipe_operand_state_indexes(operand, &scopes_by_key, histories.get())?;
+                Some((history, previous, (position, state)))
+            })
+            .collect()
+    };
     {
         let snapshot: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand] = operands;
-        let batches = visit_histories_parallel(
+        let batches = visit_histories_with_topology(
             histories.reborrow(),
             jobs,
             true,
             |histories,
              history_index,
              previous_index,
+             topology,
              group,
              updates: &mut Vec<(
                 usize,
@@ -72,13 +98,10 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 let Some(previous) = history.states().get(previous_index) else {
                     return;
                 };
-                let Some(topology) = history.topology(previous) else {
-                    return;
-                };
                 let Some(source) = historical_brep_source(&previous.id) else {
                     return;
                 };
-                let design_links = build_design_link_index(&topology);
+                let design_links = build_design_link_index(topology);
                 let mut bound_operands = Vec::new();
                 for (position, state_index) in group {
                     let (Some(operand), Some(state)) =
@@ -91,7 +114,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                         continue;
                     }
                     let mut updated = operand.clone();
-                    bind_body_recipe_operand_preceding_faces(&mut updated, &topology, source);
+                    bind_body_recipe_operand_preceding_faces(&mut updated, topology, source);
                     bound_operands.push((position, updated));
                 }
                 let face_slots = bound_operands
@@ -113,7 +136,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                     None
                 } else {
                     bodies_touching(
-                        &topology,
+                        topology,
                         &face_slots.iter().map(Vec::as_slice).collect::<Vec<_>>(),
                     )
                 }
@@ -154,7 +177,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                     }
                     if let Some(body_slot) = operand.resolved_body_slot {
                         if let Some(faces) = complete_bodies
-                            .get_or_insert_with(|| CompleteBodyIndex::new(&topology))
+                            .get_or_insert_with(|| CompleteBodyIndex::new(topology))
                             .faces(body_slot)
                         {
                             operand.resolved_body_state_id = Some(previous.state_id);
@@ -223,21 +246,23 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             jobs.push((history, previous, (position, body_slot)));
         }
     }
-    let face_batches = visit_histories_parallel(
+    let face_batches = visit_histories_with_topology(
         histories.reborrow(),
         jobs,
         true,
-        |histories, history_index, previous_index, group, out: &mut Vec<(usize, i64, Vec<i64>)>| {
+        |histories,
+         history_index,
+         previous_index,
+         topology,
+         group,
+         out: &mut Vec<(usize, i64, Vec<i64>)>| {
             let Some(history) = histories.get(history_index) else {
                 return;
             };
             let Some(previous) = history.states().get(previous_index) else {
                 return;
             };
-            let Some(topology) = history.topology(previous) else {
-                return;
-            };
-            let complete_bodies = CompleteBodyIndex::new(&topology);
+            let complete_bodies = CompleteBodyIndex::new(topology);
             for (position, body_slot) in group {
                 if let Some(faces) = complete_bodies.faces(body_slot) {
                     out.push((position, previous.state_id, faces));
@@ -251,11 +276,6 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 operand.resolved_body_state_id = Some(state_id);
                 operand.resolved_body_face_slots = faces;
             }
-        }
-    }
-    if let BindingHistories::Shared(shared) = histories {
-        for history in shared {
-            history.clear_topologies();
         }
     }
     Ok(())
@@ -313,8 +333,9 @@ fn bind_body_recipe_operand_preceding_faces(
     }
 }
 
-/// Resolve the operand's unique face and body from its references'
-/// preceding faces and bodies, when they exist.
+/// Resolve the operand's unique face and body from the intersection of its
+/// references' non-empty preceding body sets when no reference carries an
+/// unmapped face in the preceding state.
 fn resolve_body_recipe_operand_preceding_body(
     operand: &mut crate::records::topology::body_recipe::DesignBodyRecipeOperand,
 ) {
@@ -323,22 +344,23 @@ fn resolve_body_recipe_operand_preceding_body(
             operand.resolved_face_slot = stable_ref(face.as_str());
         }
     }
-    let Some(first) = operand.references().first() else {
-        return;
-    };
-    if first.preceding_body_slots.is_empty()
-        || operand
-            .references()
-            .iter()
-            .any(|reference| reference.preceding_body_slots.is_empty())
-    {
+    if operand.references().iter().any(|reference| {
+        !reference.preceding_candidate_faces.is_empty() && reference.preceding_body_slots.is_empty()
+    }) {
         return;
     }
+    let mut populated = operand
+        .references()
+        .iter()
+        .filter(|reference| !reference.preceding_body_slots.is_empty());
+    let Some(first) = populated.next() else {
+        return;
+    };
     let mut intersection = BTreeSet::new();
     for body in &first.preceding_body_slots {
         intersection.insert(*body);
     }
-    for reference in &operand.references()[1..] {
+    for reference in populated {
         intersection.retain(|body| reference.preceding_body_slots.contains(body));
     }
     if intersection.len() == 1 {

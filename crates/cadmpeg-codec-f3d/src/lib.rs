@@ -179,14 +179,14 @@ impl CodecBackend for F3dCodec {
         repro::redactions(ir)
     }
 
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
         ir: &CadIr,
-        _source: Option<&cadmpeg_ir::SourceFidelity>,
+        source: Option<&cadmpeg_ir::SourceFidelity>,
     ) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
-        validate::validate_native(ctx, ir)
+        validate::validate_native_with_source(ctx, ir, source)
     }
 
     fn detect_impl(
@@ -251,8 +251,8 @@ impl EncoderBackend for F3dCodec {
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
     type Target = Catalog;
-    const TARGET: Catalog =
-        Catalog::new(dialect::TARGETS, Some(0)).with_replay_rows(dialect::REPLAY_ROWS);
+    const TARGET: Catalog = cadmpeg_ir::write_catalog!(dialect::TARGETS, Some(0))
+        .with_replay_rows(dialect::REPLAY_ROWS);
 
     fn plan_resolved(
         &self,

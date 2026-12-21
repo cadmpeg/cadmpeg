@@ -158,7 +158,7 @@ fn inherited_writer_keeps_the_carrier_and_names_every_saved_property_edit() {
                 edited = row.id.as_str().to_owned();
                 row.values = vec![Some(AttributeValue::float(1.0).unwrap())];
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         drop(ir);
         let (bytes, losses) = crate::test_support::write_with_unwritten_attributes(

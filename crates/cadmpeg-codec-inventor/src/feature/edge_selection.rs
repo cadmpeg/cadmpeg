@@ -32,11 +32,35 @@ pub(super) struct EdgeInventory {
     pub(super) generated_sources: Option<HashMap<u32, SourceNames>>,
     pub(super) generated_sources_complete: bool,
     pub(super) historical: HashMap<(String, u32), historical::SelectedEdge>,
+    /// The edges that the state before the feature holds for a selector, by
+    /// segment token and selector source index.
+    pub(super) input_state: std::cell::RefCell<HashMap<(String, u32), historical::SelectedEdge>>,
+    /// The direct edge selectors of the segment.
+    pub(super) selectors: Vec<historical::StoredSelector>,
+    /// The carrier whose construction history holds the state before the edge
+    /// treatments that select matched edges.
+    pub(super) state_join: Option<StateJoin>,
     /// The generator array of the selector of each historical edge.
     pub(super) historical_generators: HashMap<(String, u32), Vec<u32>>,
     /// Why the joins have no archive records, when they have none.
     pub(super) unavailable: Option<Unavailable>,
     pub(super) faces: HashMap<(String, u32), super::face_selection::SelectedFace>,
+    /// Joined selectors whose matched owners include a matching attribute
+    /// whose qualifier is not zero.
+    pub(super) match_qualifier_assumed: usize,
+    /// Joined selectors whose generated name rests on a sweep tail outside
+    /// the verified form.
+    pub(super) sweep_tail_assumed: usize,
+}
+
+/// A carrier whose construction history holds the state before an edge
+/// treatment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StateJoin {
+    /// Segment token of the `PmDc` features.
+    pub(super) token: String,
+    /// Schema of the carrier.
+    pub(super) schema: u32,
 }
 
 /// Why the edge-naming and stored-edge joins have no archive records.
@@ -252,7 +276,7 @@ pub(super) fn generated_family<'a>(record: &'a Record, fields: &[&'a Token]) -> 
     }
 }
 
-const SELECTOR_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d53);
+pub(crate) const SELECTOR_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d53);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Selector {
@@ -319,8 +343,11 @@ pub(super) const fn class_chain_matched_schema(schema: u32) -> bool {
     legacy_schema(schema) || schema == 43
 }
 
-/// A matching attribute with its qualifier. Qualifier 0 identifies an edge and
-/// qualifier 1 identifies a face.
+/// A matching attribute with its qualifier. The qualifier is not read for
+/// matching: an edge join reads the matching attributes of edge owners and
+/// ignores owners of another kind, and a face join reads those of face owners
+/// whatever the value and refuses an owner of another kind. A join through a
+/// value outside the owner kind's usual value is charged as an assumption.
 pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u32, i64, i64)> {
     let fields = values(record);
     let (owner, source, key, qualifier) = if class_chain_matched_schema(schema) {
@@ -361,12 +388,10 @@ pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u3
     ))
 }
 
-fn matched(record: &Record, schema: u32) -> Option<(u32, u32, i64)> {
-    let (source, key, owner, qualifier) = matched_qualified(record, schema)?;
-    (qualifier == 0).then_some((source, key, owner))
-}
-
-fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
+/// The generated name of a naming attribute, and whether the name rests on a
+/// sweep tail outside the verified form: a role outside 10 and 18, or
+/// trailing integers other than seven zeros.
+fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool)> {
     if legacy_schema(schema) && (schema != 41 || !custom(record)) {
         return legacy_generated(record, schema);
     }
@@ -379,18 +404,17 @@ fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
     else {
         return None;
     };
-    if *owner < 0
-        || *associative_id < 0
-        || !match family.as_str() {
-            "INV_NMX_GEN_TAG" => tail.is_empty() && matches!(role, 2 | 10 | 18),
-            "INV_NMX_SWEEPGENERATED_TAG" => {
-                tail.len() == 7
-                    && tail.iter().all(|token| matches!(token, Token::Long(0)))
-                    && matches!(role, 10 | 18)
-            }
-            _ => false,
+    let (admitted, tail_assumed) = match family.as_str() {
+        "INV_NMX_GEN_TAG" => (tail.is_empty() && matches!(role, 2 | 10 | 18), false),
+        "INV_NMX_SWEEPGENERATED_TAG" => {
+            let verified = matches!(role, 10 | 18)
+                && tail.len() == 7
+                && tail.iter().all(|token| matches!(token, Token::Long(0)));
+            (matches!(role, 10 | 18 | 4106), !verified)
         }
-    {
+        _ => (false, false),
+    };
+    if *owner < 0 || *associative_id < 0 || !admitted {
         return None;
     }
     Some((
@@ -401,13 +425,15 @@ fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
             associative_id: *associative_id,
             role: *role,
         },
+        tail_assumed,
     ))
 }
 
 /// A generated edge name of a schema-38, 40, 41, or 42 carrier. A name with one
 /// source pair carries the same generator, associative identifier, and role
-/// as the `ATTRIB_CUSTOM` name of a schema-44 carrier.
-fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
+/// as the `ATTRIB_CUSTOM` name of a schema-44 carrier. The returned flag
+/// states that the name rests on a sweep tail outside the verified form.
+fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool)> {
     let family = legacy_family(record)?;
     let fields = values(record);
     let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), Token::Long(stored_schema), Token::Long(1), Token::Long(generator), Token::Long(-1), Token::Long(associative_id), Token::Long(0), Token::Long(role), tail @ ..] =
@@ -418,14 +444,15 @@ fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
     if *owner < 0 || *associative_id < 0 || *stored_schema != i64::from(schema) {
         return None;
     }
-    let admitted = match family {
-        "NMx_Generated_Brep_tag" => tail.is_empty() && matches!(role, 2 | 10 | 18),
+    let (admitted, tail_assumed) = match family {
+        "NMx_Generated_Brep_tag" => (tail.is_empty() && matches!(role, 2 | 10 | 18), false),
         "NMx_Sweep_Generated_Brep_tag" => {
-            tail.len() == 7
-                && tail.iter().all(|token| matches!(token, Token::Long(0)))
-                && matches!(role, 10 | 18)
+            let verified = matches!(role, 10 | 18)
+                && tail.len() == 7
+                && tail.iter().all(|token| matches!(token, Token::Long(0)));
+            (matches!(role, 10 | 18 | 4106), !verified)
         }
-        _ => false,
+        _ => (false, false),
     };
     if !admitted {
         return None;
@@ -438,6 +465,7 @@ fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
             associative_id: *associative_id,
             role: *role,
         },
+        tail_assumed,
     ))
 }
 
@@ -447,43 +475,68 @@ fn is_edge(record: &Record) -> bool {
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "edge"))
 }
 
+/// The generated-name join of one segment: the name of each selector, the
+/// number of joined selectors whose matched owners include a matching
+/// attribute whose qualifier is not zero, and the number whose name rests on
+/// a sweep tail outside the verified form.
 fn names(
     records: &[Record],
     selectors: &[Selector],
     schema: u32,
-) -> HashMap<u32, Option<EdgeName>> {
+) -> (HashMap<u32, Option<EdgeName>>, usize, usize) {
     let edges: HashSet<_> = records
         .iter()
         .filter(|record| is_edge(record))
         .filter_map(|record| i64::try_from(record.index).ok())
         .collect();
-    let mut matches: HashMap<(u32, u32), HashSet<i64>> = HashMap::new();
+    let mut matches: HashMap<(u32, u32), HashMap<i64, bool>> = HashMap::new();
     let mut generated_names: HashMap<i64, HashSet<EdgeName>> = HashMap::new();
+    let mut tail_assumed_owners: HashSet<i64> = HashSet::new();
     for record in records {
-        if let Some((source, key, owner)) = matched(record, schema) {
+        if let Some((source, key, owner, qualifier)) = matched_qualified(record, schema) {
             if edges.contains(&owner) {
-                matches.entry((source, key)).or_default().insert(owner);
+                matches
+                    .entry((source, key))
+                    .or_default()
+                    .entry(owner)
+                    .and_modify(|assumed| *assumed |= qualifier != 0)
+                    .or_insert(qualifier != 0);
             }
         }
-        if let Some((owner, name)) = generated(record, schema) {
+        if let Some((owner, name, tail_assumed)) = generated(record, schema) {
             generated_names.entry(owner).or_default().insert(name);
+            if tail_assumed {
+                tail_assumed_owners.insert(owner);
+            }
         }
     }
-    unique_index(selectors.iter().filter_map(|selector| {
+    let mut match_qualifier_assumed = 0usize;
+    let mut sweep_tail_assumed = 0usize;
+    let joined = unique_index(selectors.iter().filter_map(|selector| {
         let owners = matches.get(&(selector.source, selector.key))?;
         let mut candidates = HashSet::new();
-        for owner in owners {
+        let mut qualifier_assumed = false;
+        let mut tail_assumed = false;
+        for (owner, assumed) in owners {
             let names = generated_names.get(owner)?;
             if names.len() != 1 {
                 return None;
             }
+            qualifier_assumed |= *assumed;
+            tail_assumed |= tail_assumed_owners.contains(owner);
             candidates.extend(names.iter().cloned());
         }
         let mut candidates = candidates.into_iter();
         let name = candidates.next()?;
-        (name.generator == selector.generator && candidates.next().is_none())
-            .then_some((selector.source, name))
-    }))
+        if name.generator == selector.generator && candidates.next().is_none() {
+            match_qualifier_assumed += usize::from(qualifier_assumed);
+            sweep_tail_assumed += usize::from(tail_assumed);
+            Some((selector.source, name))
+        } else {
+            None
+        }
+    }));
+    (joined, match_qualifier_assumed, sweep_tail_assumed)
 }
 
 /// Whether `EdgeInventory` collects corner `generated_sources` for a carrier
@@ -683,6 +736,11 @@ pub(super) fn inventory(
             ..EdgeInventory::default()
         });
     };
+    let state_join = archive_complete.then(|| StateJoin {
+        token: token.clone(),
+        schema: carrier.schema,
+    });
+    let state_selectors = stored_selectors.clone();
     let historical: HashMap<_, _> = if archive_complete {
         historical::selected(ctx, &records, &stored_selectors, carrier.schema)?
             .into_iter()
@@ -717,12 +775,15 @@ pub(super) fn inventory(
             generated_sources_complete,
             historical,
             historical_generators,
+            selectors: state_selectors,
+            state_join,
             unavailable,
             faces,
             ..EdgeInventory::default()
         });
     }
-    let names = names(&records, &selectors, carrier.schema);
+    let (names, match_qualifier_assumed, sweep_tail_assumed) =
+        names(&records, &selectors, carrier.schema);
     let geometry = if sample_geometry {
         geometry::selected(&records, &selectors, &names, carrier.schema)
             .into_iter()
@@ -737,103 +798,18 @@ pub(super) fn inventory(
             .map(|(source, name)| ((token.clone(), source), name))
             .collect(),
         geometry,
+        selectors: state_selectors,
+        state_join,
         generated_sources,
         generated_sources_complete,
         historical,
         historical_generators,
+        input_state: std::cell::RefCell::default(),
         unavailable,
         faces,
+        match_qualifier_assumed,
+        sweep_tail_assumed,
     })
-}
-
-fn sketch_entity(
-    inventory: &super::FeatureInventory,
-    sketches: &crate::sketch::SketchInventory,
-    feature: &PmDcFeature,
-    name: &EdgeName,
-) -> Option<cadmpeg_ir::design::ids::SketchEntityId> {
-    let token = feature.identity.segment_token.as_str();
-    let mut labels = inventory.labels.iter().filter(|label| {
-        label.identity.segment_token.as_str() == token
-            && label.header.owner.record_ordinal() == Some(feature.identity.record_ordinal)
-    });
-    let label = labels.next()?;
-    if labels.next().is_some() {
-        return None;
-    }
-    let sketch_keys: HashSet<_> = sketches
-        .sketches
-        .iter()
-        .filter(|sketch| sketch.identity.segment_token.as_str() == token)
-        .map(|sketch| sketch.identity.record_ordinal)
-        .collect();
-    let sketch = match super::FeatureFamily::from_class_id(label.class_id())? {
-        super::FeatureFamily::Extrusion => {
-            let [participant] = label.participants.references() else {
-                return None;
-            };
-            participant.record_ordinal()?
-        }
-        super::FeatureFamily::Plate => {
-            let mut candidates = inventory
-                .labels
-                .iter()
-                .filter(|label| label.identity.segment_token.as_str() == token)
-                .filter_map(|label| {
-                    let [sketch, plate] = label.participants.references() else {
-                        return None;
-                    };
-                    let sketch = sketch.record_ordinal()?;
-                    (plate.record_ordinal() == Some(feature.identity.record_ordinal)
-                        && sketch_keys.contains(&sketch))
-                    .then_some(sketch)
-                });
-            let sketch = candidates.next()?;
-            if candidates.next().is_some() {
-                return None;
-            }
-            sketch
-        }
-        _ => return None,
-    };
-    if !sketch_keys.contains(&sketch) {
-        return None;
-    }
-    let entity_type = if name.role == 18 { 1 } else { 2 };
-    let entities = unique_index(
-        sketches
-            .entities
-            .iter()
-            .filter(|entity| entity.identity.segment_token.as_str() == token)
-            .map(|entity| (entity.identity.record_ordinal, entity)),
-    );
-    let mut candidates = inventory
-        .entity_style_links
-        .iter()
-        .filter(|link| {
-            link.identity.segment_token.as_str() == token
-                && i64::from(link.associative_id) == name.associative_id
-                && link.entity_type == entity_type
-        })
-        .filter_map(|link| {
-            let entity = entities
-                .get(&link.header.owner.record_ordinal()?)?
-                .as_ref()?;
-            (entity.sketch.record_ordinal() == Some(sketch)).then_some(*entity)
-        });
-    let entity = candidates.next()?;
-    if candidates.next().is_some() {
-        return None;
-    }
-    if (name.role == 18)
-        != matches!(
-            entity.kind,
-            crate::sketch::PmDcSketchEntityKind::Point { .. }
-        )
-    {
-        return None;
-    }
-    crate::sketch::entity_id(entity)
 }
 
 /// `consumed` maps a bend or corner record that a projected contour flange
@@ -853,6 +829,86 @@ pub(super) fn generated_names(
             feature,
         )
     }));
+    let labels = unique_index(inventory.labels.iter().filter_map(|label| {
+        Some((
+            (
+                label.identity.segment_token.as_str(),
+                label.header.owner.record_ordinal()?,
+            ),
+            label,
+        ))
+    }));
+    let sketch_keys: HashSet<_> = sketches
+        .sketches
+        .iter()
+        .map(|s| (s.identity.segment_token.as_str(), s.identity.record_ordinal))
+        .collect();
+    let plates = unique_index(inventory.labels.iter().filter_map(|label| {
+        let [sketch, plate] = label.participants.references() else {
+            return None;
+        };
+        let token = label.identity.segment_token.as_str();
+        let sketch = sketch.record_ordinal()?;
+        let plate = plate.record_ordinal()?;
+        sketch_keys
+            .contains(&(token, sketch))
+            .then_some(((token, plate), sketch))
+    }));
+    let entities = unique_index(sketches.entities.iter().map(|entity| {
+        (
+            (
+                entity.identity.segment_token.as_str(),
+                entity.identity.record_ordinal,
+            ),
+            entity,
+        )
+    }));
+    let links = unique_index(inventory.entity_style_links.iter().filter_map(|link| {
+        let token = link.identity.segment_token.as_str();
+        let entity = entities
+            .get(&(token, link.header.owner.record_ordinal()?))?
+            .as_ref()?;
+        Some((
+            (
+                token,
+                entity.sketch.record_ordinal()?,
+                i64::from(link.associative_id),
+                link.entity_type,
+            ),
+            *entity,
+        ))
+    }));
+    let sketch_entity = |feature: &PmDcFeature, name: &EdgeName| {
+        let token = feature.identity.segment_token.as_str();
+        let key = (token, feature.identity.record_ordinal);
+        let label = labels.get(&key)?.as_ref()?;
+        let sketch = match super::FeatureFamily::from_class_id(label.class_id())? {
+            super::FeatureFamily::Extrusion => {
+                let [participant] = label.participants.references() else {
+                    return None;
+                };
+                participant.record_ordinal()?
+            }
+            super::FeatureFamily::Plate => *plates.get(&key)?.as_ref()?,
+            _ => return None,
+        };
+        if !sketch_keys.contains(&(token, sketch)) {
+            return None;
+        }
+        let entity_type = if name.role == 18 { 1 } else { 2 };
+        let entity = links
+            .get(&(token, sketch, name.associative_id, entity_type))?
+            .as_ref()?;
+        if (name.role == 18)
+            != matches!(
+                entity.kind,
+                crate::sketch::PmDcSketchEntityKind::Point { .. }
+            )
+        {
+            return None;
+        }
+        crate::sketch::entity_id(entity)
+    };
     inventory
         .edge_inputs
         .names
@@ -862,7 +918,7 @@ pub(super) fn generated_names(
             let feature: &PmDcFeature =
                 features.get(&(token.as_str(), name.generator))?.as_ref()?;
             history.placement(feature.identity.record_ordinal)?;
-            let entity = sketch_entity(inventory, sketches, feature, name)?;
+            let entity = sketch_entity(feature, name)?;
             let feature = match consumed.get(&(token.clone(), feature.identity.record_ordinal)) {
                 Some(contour) => contour.clone(),
                 None => super::history_feature_id(&feature.identity).ok()?,
@@ -1027,11 +1083,22 @@ pub(crate) fn native_losses(
     let mut losses = empty_item_losses(inventory, nodes);
     losses.extend(empty_set_losses(inventory, operations));
     losses.extend(historical::native_losses(operations));
-    losses.extend(historical::input_state_losses(operations));
+    losses.extend(historical::pieces_losses(inventory, operations));
     losses.extend(historical::ambiguous_owner_losses(inventory, operations));
-    losses.extend(historical::generator_losses(inventory, operations));
-    losses.extend(historical::secondary_losses(inventory, operations));
     losses.extend(historical::fitted_losses(inventory, operations));
+    losses.extend(historical::qualifier_losses(inventory, operations));
+    if inventory.edge_inputs.match_qualifier_assumed > 0 {
+        losses.push(crate::loss::InventorLossCode::FeatureEdgeMatchQualifierAssumed.note(format!(
+            "{} generated edge name join(s) read a matching attribute whose last integer is not zero; the join assumes that the qualifier does not change the matched edge.",
+            inventory.edge_inputs.match_qualifier_assumed
+        )));
+    }
+    if inventory.edge_inputs.sweep_tail_assumed > 0 {
+        losses.push(crate::loss::InventorLossCode::FeatureEdgeSweepTailAssumed.note(format!(
+            "{} generated edge name join(s) rest on a sweep generated name whose role or trailing integers differ from the verified form; the join assumes that they do not change the named edge.",
+            inventory.edge_inputs.sweep_tail_assumed
+        )));
+    }
     losses
 }
 

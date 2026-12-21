@@ -465,16 +465,18 @@ fn configured_terminal_position(
     let states = ir
         .configured_feature_states(scope, config)
         .map_err(edit_error)?;
+    let features: BTreeMap<_, _> = ir
+        .design
+        .features
+        .iter()
+        .rev()
+        .map(|f| (&f.id, f))
+        .collect();
     for entry in timeline.iter().rev() {
         if entry.rolled_back {
             continue;
         }
-        let Some(feature) = ir
-            .design
-            .features
-            .iter()
-            .find(|candidate| candidate.id == entry.feature)
-        else {
+        let Some(feature) = features.get(&entry.feature) else {
             continue;
         };
         let state = states.get(&entry.feature);
@@ -785,22 +787,13 @@ fn install_state(ir: &mut CadIr, state: &ResolvedState) {
         });
         definition.instance_bodies.clear();
     }
-    for (body, owner) in state.owners() {
-        if instances.contains(body) || !present.contains(body) {
-            continue;
-        }
-        let Some(definition) = ir
-            .model
-            .product_definitions
-            .iter_mut()
-            .find(|definition| &definition.id == owner)
-        else {
-            continue;
-        };
-        if !definition.bodies.contains(body) {
-            definition.bodies.push(body.clone());
-        }
-    }
+    install_bodies(
+        ir,
+        state
+            .owners()
+            .iter()
+            .filter(|(body, _)| !instances.contains(*body) && present.contains(*body)),
+    );
     install_instance_bodies(ir, assignments, |_| true);
     install_members(ir, state.members());
     apply_poses(ir, state.poses());
@@ -816,18 +809,18 @@ fn install_scope(ir: &mut CadIr, scope: &ProductDefinitionId, state: &ResolvedSt
         .collect();
     let instances = instance_bodies(state);
     merge_topology(&mut ir.geometry, state.records());
-    let mut names = ir.design.names.entries().clone();
+    let mut names = std::mem::take(&mut ir.design.names).into_entries();
     names.extend(state.names().clone());
     ir.design.names = names.into();
-    for body in &state.records().bodies {
-        if instances.contains(&body.id) {
-            continue;
-        }
-        let Some(owner) = state.owners().get(&body.id) else {
-            continue;
-        };
-        assign_body(ir, &body.id, owner);
-    }
+    install_bodies(
+        ir,
+        state
+            .records()
+            .bodies
+            .iter()
+            .filter(|body| !instances.contains(&body.id))
+            .filter_map(|body| Some((&body.id, state.owners().get(&body.id)?))),
+    );
     for definition in &mut ir.model.product_definitions {
         if spanned.contains(definition.id.as_str()) {
             definition.instance_bodies.clear();
@@ -872,35 +865,59 @@ fn merge_topology(geometry: &mut Topology, incoming: &Topology) {
 }
 
 fn merge_arena<T: Clone + ArenaRecord>(arena: &mut Vec<T>, incoming: &[T]) {
+    if incoming.is_empty() {
+        return;
+    }
+    let mut positions = std::collections::HashMap::with_capacity(arena.len());
+    for (index, record) in arena.iter().enumerate() {
+        positions
+            .entry(record.record_identity().to_owned())
+            .or_insert(index);
+    }
     for record in incoming {
-        let index = arena
-            .iter()
-            .position(|held| held.record_identity() == record.record_identity());
-        match index {
-            Some(index) => arena[index] = record.clone(),
-            None => arena.push(record.clone()),
+        let index = *positions
+            .entry(record.record_identity().to_owned())
+            .or_insert(arena.len());
+        if index == arena.len() {
+            arena.push(record.clone());
+        } else {
+            arena[index] = record.clone();
         }
     }
 }
 
-fn assign_body(ir: &mut CadIr, body: &BodyId, owner: &ProductDefinitionId) {
-    let Some(owner_at) = ir
-        .model
-        .product_definitions
+fn install_bodies<'a>(
+    ir: &mut CadIr,
+    assignments: impl Iterator<Item = (&'a BodyId, &'a ProductDefinitionId)>,
+) {
+    let assignments: Vec<_> = assignments.collect();
+    let owners: BTreeMap<_, _> = assignments.iter().copied().collect();
+    let definitions = &mut ir.model.product_definitions;
+    let positions: BTreeMap<_, _> = definitions
         .iter()
-        .position(|definition| &definition.id == owner)
-    else {
-        return;
-    };
-    for definition in &mut ir.model.product_definitions {
-        if &definition.id == owner {
-            continue;
-        }
-        definition.bodies.retain(|listed| listed != body);
+        .enumerate()
+        .rev()
+        .map(|(at, d)| (d.id.clone(), at))
+        .collect();
+    let mut listed = BTreeSet::new();
+    for (at, definition) in definitions.iter_mut().enumerate() {
+        definition.bodies.retain(|body| {
+            let Some(&owner) = owners.get(body).and_then(|id| positions.get(*id)) else {
+                return true;
+            };
+            if owner != at {
+                return false;
+            }
+            listed.insert(body.clone());
+            true
+        });
     }
-    let listed = &mut ir.model.product_definitions[owner_at].bodies;
-    if !listed.contains(body) {
-        listed.push(body.clone());
+    for (body, owner) in assignments {
+        if let Some(&at) = positions.get(owner) {
+            if listed.insert(body.clone()) {
+                definitions[at].bodies.push(body.clone());
+            }
+        }
     }
 }
 
@@ -909,16 +926,18 @@ fn install_instance_bodies(
     assignments: Vec<InstanceAssignment>,
     keep: impl Fn(&ProductDefinitionId) -> bool,
 ) {
+    let mut definitions: BTreeMap<_, _> = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .rev()
+        .map(|d| (d.id.clone(), d))
+        .collect();
     for assignment in assignments {
         if !keep(&assignment.owner) {
             continue;
         }
-        let Some(definition) = ir
-            .model
-            .product_definitions
-            .iter_mut()
-            .find(|definition| definition.id == assignment.owner)
-        else {
+        let Some(definition) = definitions.get_mut(&assignment.owner) else {
             continue;
         };
         definition
@@ -931,24 +950,34 @@ fn install_instance_bodies(
 }
 
 fn install_members(ir: &mut CadIr, members: &BTreeMap<OccurrenceId, ProductDefinitionId>) {
-    for (occurrence, owner) in members {
-        let Some(owner_at) = ir
-            .model
-            .product_definitions
-            .iter()
-            .position(|definition| &definition.id == owner)
-        else {
-            continue;
-        };
-        for definition in &mut ir.model.product_definitions {
-            if &definition.id == owner {
-                continue;
+    if members.is_empty() {
+        return;
+    }
+    let definitions = &mut ir.model.product_definitions;
+    let positions: BTreeMap<_, _> = definitions
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(at, d)| (d.id.clone(), at))
+        .collect();
+    let mut listed = BTreeSet::new();
+    for (at, definition) in definitions.iter_mut().enumerate() {
+        definition.occurrences.retain(|id| {
+            let Some(&owner) = members.get(id).and_then(|owner| positions.get(owner)) else {
+                return true;
+            };
+            if owner != at {
+                return false;
             }
-            definition.occurrences.retain(|listed| listed != occurrence);
-        }
-        let listed = &mut ir.model.product_definitions[owner_at].occurrences;
-        if !listed.contains(occurrence) {
-            listed.push(occurrence.clone());
+            listed.insert(id.clone());
+            true
+        });
+    }
+    for (id, owner) in members {
+        if let Some(&at) = positions.get(owner) {
+            if !listed.contains(id) {
+                definitions[at].occurrences.push(id.clone());
+            }
         }
     }
 }
@@ -961,13 +990,15 @@ fn materialize_occurrences(
     let states = ir
         .configured_occurrence_states(scope, config)
         .map_err(edit_error)?;
+    let mut occurrences: BTreeMap<_, _> = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .rev()
+        .map(|o| (o.id.clone(), o))
+        .collect();
     for (id, state) in states {
-        let Some(occurrence) = ir
-            .model
-            .occurrences
-            .iter_mut()
-            .find(|occurrence| occurrence.id == id)
-        else {
+        let Some(occurrence) = occurrences.get_mut(&id) else {
             continue;
         };
         occurrence.transform = state.transform;
@@ -1004,9 +1035,15 @@ struct InstanceAssignment {
 }
 
 fn instance_assignments(ir: &CadIr, state: &ResolvedState) -> Vec<InstanceAssignment> {
+    let mut owners = BTreeMap::new();
+    for definition in &ir.model.product_definitions {
+        for id in &definition.occurrences {
+            owners.entry(id).or_insert(&definition.id);
+        }
+    }
     let mut assignments = Vec::new();
     for (path, bodies) in state.instance_bodies() {
-        let Some(owner) = instance_owner(ir, state, path) else {
+        let Some(owner) = instance_owner(&owners, state, path) else {
             continue;
         };
         assignments.push(InstanceAssignment {
@@ -1019,21 +1056,30 @@ fn instance_assignments(ir: &CadIr, state: &ResolvedState) -> Vec<InstanceAssign
 }
 
 fn instance_owner(
-    ir: &CadIr,
+    owners: &BTreeMap<&OccurrenceId, &ProductDefinitionId>,
     state: &ResolvedState,
     path: &OccurrencePath,
 ) -> Option<ProductDefinitionId> {
     let step = path.0.first()?;
     match &step.occurrence {
-        StepRef::Occurrence(id) => state.members().get(id).cloned().or_else(|| {
-            cadmpeg_ir::products::owner(&ir.model.product_definitions, id)
-                .map(|definition| definition.id.clone())
-        }),
+        StepRef::Occurrence(id) => state
+            .members()
+            .get(id)
+            .cloned()
+            .or_else(|| owners.get(id).copied().cloned()),
         StepRef::Native(_) => None,
     }
 }
 
 fn apply_poses(ir: &mut CadIr, poses: &BTreeMap<OccurrencePath, Transform>) {
+    let mut occurrences: BTreeMap<_, _> = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .rev()
+        .map(|o| (o.id.clone(), o))
+        .collect();
+    let mut overrides = BTreeMap::new();
     for (path, transform) in poses {
         let Some((first, rest)) = path.0.split_first() else {
             continue;
@@ -1041,12 +1087,7 @@ fn apply_poses(ir: &mut CadIr, poses: &BTreeMap<OccurrencePath, Transform>) {
         let StepRef::Occurrence(id) = &first.occurrence else {
             continue;
         };
-        let Some(occurrence) = ir
-            .model
-            .occurrences
-            .iter_mut()
-            .find(|occurrence| &occurrence.id == id)
-        else {
+        let Some(occurrence) = occurrences.get_mut(id) else {
             continue;
         };
         if rest.is_empty() {
@@ -1054,13 +1095,19 @@ fn apply_poses(ir: &mut CadIr, poses: &BTreeMap<OccurrencePath, Transform>) {
             continue;
         }
         let nested = OccurrencePath(rest.to_vec());
-        if let Some(entry) = occurrence
-            .overrides
-            .iter_mut()
-            .find(|entry| entry.path == nested)
-        {
-            entry.transform = Some(*transform);
+        let positions = overrides.entry(id).or_insert_with(|| {
+            occurrence
+                .overrides
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(at, e)| (e.path.clone(), at))
+                .collect::<BTreeMap<_, _>>()
+        });
+        if let Some(&at) = positions.get(&nested) {
+            occurrence.overrides[at].transform = Some(*transform);
         } else {
+            positions.insert(nested.clone(), occurrence.overrides.len());
             occurrence.overrides.push(NestedOverride {
                 path: nested,
                 transform: Some(*transform),

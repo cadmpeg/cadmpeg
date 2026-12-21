@@ -15,11 +15,12 @@ mod swept;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::swept::{makes_body, Context};
+use super::profile_check::Difference;
+use super::swept::{changes_body, Context};
 use super::typed::listed;
 use crate::loss::SldprtLossCode;
 use crate::records;
@@ -37,29 +38,203 @@ pub(super) struct Out {
     sweep_options: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
+    /// The chamfers whose two distances come from the record order.
+    chamfer_orders: Vec<FeatureId>,
+    /// The chamfers whose edges are the edge references of their mark
+    /// records.
+    chamfer_record_edges: Vec<FeatureId>,
     /// Records whose lane disagrees with a history attribute.
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
+    /// The parameters a fillet bound as its conic ratio.
+    pub(super) conic_ratio: Vec<ParameterId>,
+    /// The fillets that name no `D1` among several dimensions.
+    fillet_radii: Vec<FeatureId>,
     /// The operands that a feature's record states and the operation does
     /// not.
     unread: Vec<(FeatureId, &'static str)>,
     /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
-    hole_starts: Vec<FeatureId>,
+    /// The holes whose start face a face reference of the placement sketch
+    /// names, where the decoder cannot measure that face against the
+    /// placement.
+    unmeasured_hole_starts: Vec<FeatureId>,
+    /// The holes whose start face the datum plane that the placement sketch
+    /// names supplies.
+    datum_hole_starts: Vec<FeatureId>,
+    /// The holes whose start face the plane of the placement sketch supplies.
+    plane_starts: Vec<FeatureId>,
+    /// The holes whose start face the one face of the stored body that holds
+    /// every point of a 3D position sketch supplies.
+    point_starts: Vec<FeatureId>,
+    /// The holes whose own faces in the stored solid pass through some but
+    /// not all of their position-sketch points.
+    hole_positions: Vec<FeatureId>,
+    /// The patterns whose seeds the hops of their copy faces name.
+    face_named_seeds: Vec<FeatureId>,
+    /// The linear and mirror patterns whose seeds no copy face names, so the
+    /// copy identities name them.
+    copied_seeds: Vec<FeatureId>,
+    /// The patterns whose copy faces name a producer that no single earlier
+    /// history record carries, so the roster omits that entry.
+    partly_named_seeds: Vec<FeatureId>,
+    /// The circular patterns whose stored copies contradict the axis that
+    /// their objects state.
+    contradicted_axes: Vec<FeatureId>,
+    placed_axes: Vec<FeatureId>,
+    unstated_axes: Vec<FeatureId>,
+    /// The scales whose center word `0` is read as the centroid.
+    centroid_centers: Vec<FeatureId>,
+    /// The scales whose center word `1` is read as the model origin.
+    origin_centers: Vec<FeatureId>,
     /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
+    /// The planar surfaces whose boundary the two defining component paths of
+    /// their interval supply.
+    planar_boundaries: Vec<FeatureId>,
 }
 
 impl Out {
+    /// The sketches that an extrude or a revolve picks, with the feature and
+    /// name of each pick.
+    pub(super) fn picked_sketches(&self) -> Vec<(FeatureId, Option<String>, SketchId)> {
+        self.extrudes
+            .profiles
+            .picked
+            .iter()
+            .chain(self.revolves.profiles.picked.iter())
+            .cloned()
+            .collect()
+    }
+
+    /// The extrudes whose `Sketch` pick's closed regions differ from the
+    /// stored profile loops, with their name and how they differ.
+    pub(super) fn extrude_profiles_differ(
+        &self,
+    ) -> Vec<(FeatureId, Option<String>, Vec<Difference>)> {
+        self.extrudes.profiles.differs.clone()
+    }
+
     pub(super) fn notes(&self) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
         notes.extend(self.extrudes.notes());
         notes.extend(self.revolves.notes());
         notes.extend(self.lofts.notes());
-        for feature in &self.hole_starts {
+        for feature in &self.unmeasured_hole_starts {
             notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
-                "{feature}: the sole placement-sketch surface selection supplies the hole start face"
+                "{feature}: the decoder cannot measure the face that a face reference of the \
+                 placement sketch names against the placement, so that face supplies the hole \
+                 start face"
+            )));
+        }
+        for feature in &self.datum_hole_starts {
+            notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
+                "{feature}: the datum plane that the placement sketch names supplies the hole \
+                 start face"
+            )));
+        }
+        for feature in &self.plane_starts {
+            notes.push(SldprtLossCode::DesignHoleStartPlaneFace.note(format!(
+                "{feature}: the placement sketch states no surface selection and no walked face, so \
+                 the one face of the stored body on the plane of that sketch, which no feature \
+                 after the hole made, supplies the start"
+            )));
+        }
+        for feature in &self.point_starts {
+            notes.push(SldprtLossCode::DesignHoleStartPointFace.note(format!(
+                "{feature}: the 3D position sketch of the hole states no placement plane, so the \
+                 one planar face of the stored body that holds every point of that sketch supplies \
+                 the start"
+            )));
+        }
+        for feature in &self.hole_positions {
+            notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
+                "{feature}: no face that the hole made passes through some points of its \
+                 position sketch; every point stays a position (EV-252)"
+            )));
+        }
+        if !self.fillet_radii.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignFilletRadiusFromRemaining.note(format!(
+                    "fillets that name no `D1` among their dimensions: the one dimension that is \
+                     not the conic ratio states the radius: {}",
+                    listed(
+                        self.fillet_radii
+                            .iter()
+                            .map(|feature| feature.as_str().to_owned())
+                    )
+                )),
+            );
+        }
+        for feature in &self.face_named_seeds {
+            notes.push(
+                SldprtLossCode::DesignPatternSeedsFromCopyFaces.note(format!(
+                    "{feature}: no seed list and no seed of the record names the seeds, so the \
+                 producers of the copy faces name them; a copy face can name a feature that is \
+                 not a seed (DI-41)"
+                )),
+            );
+        }
+        for feature in &self.copied_seeds {
+            notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
+                "{feature}: no copy face names a seed, so the copy identities name the seeds; \
+                 the roster can lack seeds and can name features that are not seeds (DI-41)"
+            )));
+        }
+        for feature in &self.partly_named_seeds {
+            notes.push(SldprtLossCode::DesignPatternSeedsPartlyNamed.note(format!(
+                "{feature}: a copy face names a producer that no single earlier history record \
+                 carries; the roster omits that entry (DI-41)"
+            )));
+        }
+        for feature in &self.unstated_axes {
+            notes.push(SldprtLossCode::DesignPatternAxisFromCopies.note(format!(
+                "{feature}: the objects of the circular pattern state no axis; the axis runs \
+                 through the centre about which the copies in the stored solid stand, directed \
+                 so that a right-hand turn carries the seed towards its first copy"
+            )));
+        }
+        for feature in &self.placed_axes {
+            notes.push(SldprtLossCode::DesignPatternAxisFromCopies.note(format!(
+                "{feature}: the copies in the stored solid do not stand about the axis that the \
+                 objects of the circular pattern state; the axis keeps its reference and its \
+                 direction and runs through the centre about which the copies stand, and the \
+                 stored point and direction stay native options"
+            )));
+        }
+        for feature in &self.contradicted_axes {
+            notes.push(SldprtLossCode::DesignPatternAxisContradicted.note(format!(
+                "{feature}: the copies in the stored solid do not stand about the axis that the \
+                 objects of the circular pattern state; the axis keeps its reference, and the \
+                 stored point and direction stay native options"
+            )));
+        }
+        for feature in &self.planar_boundaries {
+            notes.push(
+                SldprtLossCode::DesignPlanarBoundaryDefiningPaths.note(format!(
+                    "{feature}: the interval stores no edge selection, so its two defining \
+                     component paths supply the boundary of the planar surface; no stored result \
+                     tests that pair"
+                )),
+            );
+        }
+        if !self.centroid_centers.is_empty() {
+            let features = self.centroid_centers.iter();
+            notes.push(SldprtLossCode::DesignScaleCenterAssumed.note(format!(
+                "{} scales store center word 0, which is read as the centroid of the scaled \
+                 bodies; the reading is assumed until stored parts settle it (EV-249): {}",
+                self.centroid_centers.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.origin_centers.is_empty() {
+            let features = self.origin_centers.iter();
+            notes.push(SldprtLossCode::DesignScaleCenterAssumed.note(format!(
+                "{} scales store center word 1, which is read as the model origin; the reading \
+                 is assumed until stored parts settle it (EV-249): {}",
+                self.origin_centers.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
         if !self.sweep_options.is_empty() {
@@ -89,6 +264,30 @@ impl Out {
             )),
             );
         }
+        if !self.chamfer_orders.is_empty() {
+            let features = self.chamfer_orders.iter();
+            notes.push(
+                SldprtLossCode::FeatureChamferDistanceOrderAssumed.note(format!(
+                    "{} chamfers of two distances whose dimension names give no order take the \
+                 record order as the first and the second distance: {}",
+                    self.chamfer_orders.len(),
+                    listed(features.map(|feature| feature.as_str().to_owned()))
+                )),
+            );
+        }
+        if !self.chamfer_record_edges.is_empty() {
+            let features = self.chamfer_record_edges.iter();
+            notes.push(
+                SldprtLossCode::FeatureChamferRecordEdgesAssumed.note(format!(
+                    "{} chamfers hold one edge vector outside their mark records, which \
+                 repeats a reference of the records; the edge references of the records \
+                 are taken as the edges that the chamfer blends, and can name further \
+                 edges that it does not blend: {}",
+                    self.chamfer_record_edges.len(),
+                    listed(features.map(|feature| feature.as_str().to_owned()))
+                )),
+            );
+        }
         if !self.native.is_empty() {
             let features = self.native.iter();
             notes.push(SldprtLossCode::DesignOperandNative.note(format!(
@@ -116,6 +315,22 @@ impl Out {
                 Some((_, features)) => features.push(feature),
                 None => operands.push((operand, vec![feature])),
             }
+        }
+        for (operand, features) in &operands {
+            let code = match *operand {
+                "the seeds of a pattern" => SldprtLossCode::DesignPatternSeedsUnread,
+                "the axis of a circular pattern" => SldprtLossCode::DesignPatternAxisUnread,
+                "the count of a pattern" => SldprtLossCode::DesignPatternCountUnread,
+                "the angle of a circular pattern" => SldprtLossCode::DesignPatternAngleUnread,
+                "the spacing interpretation of a circular pattern" => {
+                    SldprtLossCode::DesignPatternSpacingNative
+                }
+                _ => continue,
+            };
+            notes.push(code.note(format!(
+                "{operand}: {}",
+                listed(features.iter().map(|feature| feature.as_str().to_owned()))
+            )));
         }
         if !operands.is_empty() {
             let operands = operands
@@ -153,6 +368,12 @@ impl Reader<'_> {
         if self.out.unread.last() != Some(&unread) {
             self.out.unread.push(unread);
         }
+    }
+
+    /// State that a fillet names no `D1` among several dimensions, so the one
+    /// dimension that is not the conic ratio supplies the radius.
+    fn radius_from_remaining(&mut self) {
+        self.out.fillet_radii.push(self.feature.id.clone());
     }
 
     fn configuration_conflict(&mut self) {
@@ -204,11 +425,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut body = false;
     for feature in features {
         let before = body;
-        body |= makes_body(feature)
-            && context
-                .read
-                .record(feature)
-                .is_none_or(|record| record.input_class.as_deref() != Some("moSketchBitmap_c"));
+        body |= changes_body(feature, context.read);
         if matches!(
             &feature.definition.operation,
             FeatureOperation::Native { .. }
@@ -299,10 +516,17 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Hole => Some(hole::hole(reader)),
         OperationFamily::Thread => Some(hole::thread(reader)),
         OperationFamily::Pattern => Some(pattern::read(reader)),
+        OperationFamily::BoundaryFill => Some(surface::boundary_fill(reader)),
         OperationFamily::Extend => Some(surface::extend(reader)),
         OperationFamily::ImplicitSweep => Some(surface::ruled(reader)),
         OperationFamily::Knit => Some(surface::knit(reader)),
         OperationFamily::Offset => Some(surface::offset(reader)),
+        OperationFamily::Patch
+            if reader.record.input_class.as_deref()
+                == Some(super::operation::PLANAR_SURFACE_CLASS) =>
+        {
+            Some(surface::planar(reader))
+        }
         OperationFamily::Patch => Some(surface::patch(reader)),
         OperationFamily::Thicken => Some(surface::thicken(reader)),
         OperationFamily::Curve => Some(surface::curve(reader)),
@@ -310,6 +534,11 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Revolve => Some(revolve::revolve(reader)),
         OperationFamily::Loft => Some(swept::loft(reader)),
         OperationFamily::Rib => Some(swept::rib(reader)),
+        OperationFamily::Sweep
+            if reader.record.input_class.as_deref() == Some("moWeldMemberFeat_c") =>
+        {
+            Some(swept::member(reader))
+        }
         OperationFamily::Sweep => Some(swept::sweep(reader)),
         _ => None,
     }
@@ -318,6 +547,39 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
 #[cfg(test)]
 mod tests {
     use super::{Out, SldprtLossCode};
+
+    #[test]
+    fn missing_pattern_operands_have_distinct_loss_codes() {
+        for (operand, code) in [
+            (
+                "the seeds of a pattern",
+                SldprtLossCode::DesignPatternSeedsUnread,
+            ),
+            (
+                "the axis of a circular pattern",
+                SldprtLossCode::DesignPatternAxisUnread,
+            ),
+            (
+                "the count of a pattern",
+                SldprtLossCode::DesignPatternCountUnread,
+            ),
+            (
+                "the angle of a circular pattern",
+                SldprtLossCode::DesignPatternAngleUnread,
+            ),
+            (
+                "the spacing interpretation of a circular pattern",
+                SldprtLossCode::DesignPatternSpacingNative,
+            ),
+        ] {
+            let mut out = Out::default();
+            out.unread.push((
+                "sldprt:model:feature#1:1".to_owned().try_into().unwrap(),
+                operand,
+            ));
+            assert!(out.notes().iter().any(|note| note.code == code.kind()));
+        }
+    }
 
     #[test]
     fn unresolved_extrude_profile_has_a_specific_loss() {

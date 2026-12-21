@@ -125,7 +125,8 @@ impl<'a> Index<'a> {
                 self.scope(stream, selection.work_plane_scope_record_index)
             }
             DesignWorkPointInputCarrier::EdgeRecipe { .. }
-            | DesignWorkPointInputCarrier::VertexRecipe { .. } => None,
+            | DesignWorkPointInputCarrier::VertexRecipe { .. }
+            | DesignWorkPointInputCarrier::OriginPlane { .. } => None,
         }
     }
 }
@@ -205,6 +206,7 @@ pub(super) fn read(
         &native.design_component_naming_spaces,
         &native.asm_histories,
     );
+    let producers = crate::history::body_producers::BodyProducerIndex::new(native, &history);
     let entities = sketches
         .entities
         .iter()
@@ -248,7 +250,7 @@ pub(super) fn read(
             consumed.extend(index.scope(stream, *unfold));
         }
         if takes_bodies(&scope.kind()) {
-            let bodies = crate::history::body_producers::read(native, &history, scope);
+            let bodies = producers.read(native, &history, scope);
             consumed.extend(bodies.into_iter().filter_map(feature));
         }
         let profiles = scope

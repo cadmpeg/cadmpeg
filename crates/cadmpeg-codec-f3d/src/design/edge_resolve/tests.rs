@@ -744,8 +744,8 @@ fn alternate_patch_operand() -> (
     operand.recipe_references[1].candidate_faces =
         vec![cadmpeg_ir::ids::FaceId::mint("f3d:test:face#91").expect("identity grammar")];
     operand.surface_patch_recipe_structure = Some(DesignSurfacePatchRecipeStructure {
-        clauses: [([1, 2], [0, 3]), ([4, 1], [5, 0])].map(|(faces, edges)| {
-            DesignSurfacePatchRecipeClause {
+        clauses: [([1, 2], [0, 3]), ([4, 1], [5, 0])].map(
+            |(faces, edges): ([u32; 2], [u32; 2])| DesignSurfacePatchRecipeClause {
                 fields: vec![
                     vec![i32::try_from(faces[0]).unwrap()],
                     vec![i32::try_from(faces[1]).unwrap()],
@@ -754,11 +754,11 @@ fn alternate_patch_operand() -> (
                     vec![i32::try_from(edges[1]).unwrap()],
                     vec![0, 0],
                 ],
-                face_reference_ordinals: faces,
+                face_reference_ordinals: faces.to_vec(),
                 edge_reference_ordinals: edges,
                 entries: Vec::new(),
-            }
-        }),
+            },
+        ),
     });
     let boundary = crate::records::topology::historical_context::AsmFaceBoundary {
         id: "f3d:test:asm-face-boundary#7:91".into(),
@@ -795,7 +795,7 @@ fn grouped_surface_patch_alternate_intersects_the_exact_face_boundary() {
         expected,
     );
     let structure = operand.surface_patch_recipe_structure.as_mut().unwrap();
-    structure.clauses[0].face_reference_ordinals = [1, 1];
+    structure.clauses[0].face_reference_ordinals = vec![1, 1];
     structure.clauses[0].edge_reference_ordinals = [0, 0];
     assert_eq!(
         surface_patch_grouped_recipe_edges(&[&operand], &[boundary]),
@@ -968,6 +968,116 @@ fn primary_terminal_support_references_resolve_one_shared_edge() {
         "changed_shared_edge_slots": []
     }))
     .expect("historical edge recipe reference context")];
+    assert_eq!(resolved_edge_operand(&operand), None);
+}
+
+#[test]
+fn primary_side_changed_reference_edges_resolve_one_deleted_edge() {
+    use crate::records::topology::edge_recipe::{
+        DesignEdgeRecipeSelectorClause, DesignEdgeRecipeSelectorContext, DesignEdgeRecipeStructure,
+        DesignTopologyRecipeSide,
+    };
+
+    let side = |header_value, scalars: &[i32]| DesignTopologyRecipeSide {
+        header_value,
+        scalars: scalars.to_vec(),
+        payload_prefix: vec![0],
+        entries: Vec::new(),
+    };
+    let context = |reference_ordinal: u32, changed: &[i64]| {
+        json::from_value(cadmpeg_core::json!({
+            "reference_ordinal": reference_ordinal,
+            "result_faces": [],
+            "result_shared_edge_slots": [],
+            "preceding_faces": [format!("f3d:brep:entity#{}", 100 + reference_ordinal)],
+            "shared_edge_slots": [],
+            "changed_shared_edge_slots": [],
+            "changed_reference_edge_slots": changed,
+        }))
+        .expect("historical edge recipe reference context")
+    };
+    let selector = |incidence: &[i64], triplets: Option<([i64; 2], [i64; 2])>| {
+        let clauses = triplets
+            .map(|(left, right)| {
+                let entry = json::from_value(cadmpeg_core::json!({
+                    "selector": 0,
+                    "boundary_edge_count": 4,
+                    "topology_triplets": [
+                        {
+                            "vertex_ordinal": 0,
+                            "middle": 1,
+                            "outer": 1,
+                            "incident_edge_ordinal": 0,
+                            "incident_side": "following"
+                        },
+                        {
+                            "vertex_ordinal": 1,
+                            "middle": 2,
+                            "outer": 2,
+                            "incident_edge_ordinal": 1,
+                            "incident_side": "following"
+                        }
+                    ]
+                }))
+                .expect("selector clause entry");
+                vec![Some(DesignEdgeRecipeSelectorClause {
+                    entry,
+                    triplet_edge_slots: [left.to_vec(), right.to_vec()],
+                })]
+            })
+            .unwrap_or_default();
+        DesignEdgeRecipeSelectorContext {
+            selector: 0,
+            clauses,
+            incidence_matching_edge_slots: incidence.to_vec(),
+            boundary_count_matching_edge_slots: Vec::new(),
+        }
+    };
+
+    let mut operand = recipe_edge_operand(10, &[], &[]);
+    operand.recipe_structure = Some(DesignEdgeRecipeStructure {
+        root: 2,
+        sides: vec![side(2, &[0, 1]), side(1, &[0, 3])],
+    });
+    operand.recipe_reference_contexts = vec![
+        context(0, &[10, 11, 20]),
+        context(1, &[11, 12, 20]),
+        context(2, &[12, 30]),
+    ];
+    operand.transition_deleted_edge_slots = vec![11, 12, 30];
+
+    // Edge 20 is shared by sides[0] refs 0 and 1 but not deleted; only 11 is deleted.
+    assert_eq!(resolved_edge_operand(&operand), Some(11));
+
+    // When the unique shared edge is absent from transition deletions, stay unresolved.
+    operand.transition_deleted_edge_slots = vec![12, 30];
+    assert_eq!(resolved_edge_operand(&operand), None);
+
+    // When transition deletions are empty, stay unresolved.
+    operand.transition_deleted_edge_slots.clear();
+    assert_eq!(resolved_edge_operand(&operand), None);
+
+    // When two deleted edges are shared, incidence or clause-triplet evidence may narrow to one.
+    operand.transition_deleted_edge_slots = vec![11, 20];
+    assert_eq!(resolved_edge_operand(&operand), None);
+
+    operand.recipe_selectors = vec![selector(&[11, 99], None)];
+    assert_eq!(resolved_edge_operand(&operand), Some(11));
+
+    operand.recipe_selectors = vec![selector(&[], Some(([20, 99], [20, 88])))];
+    assert_eq!(resolved_edge_operand(&operand), Some(20));
+
+    // Conflicting incidence and clause-triplet narrowing stays unresolved.
+    operand.recipe_selectors = vec![selector(&[11, 99], Some(([20, 99], [20, 88])))];
+    assert_eq!(resolved_edge_operand(&operand), None);
+
+    // Mismatched reference_ordinal or non-two-ordinal primary side stays unresolved.
+    operand.recipe_selectors.clear();
+    operand.recipe_reference_contexts[1] = context(5, &[11, 12]);
+    assert_eq!(resolved_edge_operand(&operand), None);
+
+    operand.recipe_reference_contexts[1] = context(1, &[11, 12]);
+    operand.recipe_structure.as_mut().unwrap().sides[0] = side(1, &[0, 2, 3]);
     assert_eq!(resolved_edge_operand(&operand), None);
 }
 

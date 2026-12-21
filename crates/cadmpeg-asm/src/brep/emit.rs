@@ -25,11 +25,12 @@ use crate::nurbs::proc_surface::{
     EmbeddedLawFormula, EmbeddedLawSurface, EmbeddedLoft, EmbeddedLoftLayout, EmbeddedLoftPath,
     EmbeddedLoftPathLayout, EmbeddedLoftProfileMember, EmbeddedLoftSectionEntry,
     EmbeddedNetSurface, EmbeddedOffsetLayout, EmbeddedRevisionCompoundLoft,
-    EmbeddedRevisionG2Blend, EmbeddedRollingBall, EmbeddedScaledCompoundLoft,
-    EmbeddedScaledCompoundLoftBranch, EmbeddedScaledCompoundLoftShape, EmbeddedSkinSurface,
-    EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface, EmbeddedSweepSurfaceLayout,
-    EmbeddedVariableBlend, EmbeddedVertexBlend, EmbeddedVertexBlendBoundaryGeometry,
-    LegacySweepLayout, LoftProfileData, ProceduralSurfaceCache, SweepLawOrFormula,
+    EmbeddedRevisionG2Blend, EmbeddedRevisionSkin, EmbeddedRevisionSkinEntry, EmbeddedRollingBall,
+    EmbeddedScaledCompoundLoft, EmbeddedScaledCompoundLoftBranch, EmbeddedScaledCompoundLoftShape,
+    EmbeddedSkinSurface, EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface,
+    EmbeddedSweepSurfaceLayout, EmbeddedVariableBlend, EmbeddedVertexBlend,
+    EmbeddedVertexBlendBoundaryGeometry, LegacySweepLayout, LoftProfileData,
+    ProceduralSurfaceCache, SweepLawOrFormula,
 };
 use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{Record, Token};
@@ -158,7 +159,7 @@ use super::dense::{
 use super::geometry::{
     coedge_pcurve_ref, collect_carrier, double_at, pcurve_inline_tail_flags, pcurve_uv_offset,
     record_reversed, reverse_curve_geometry, scale_point, straight_parameter_scale,
-    tolerant_coedge_extension, vertex_point_ref,
+    tolerant_coedge_extension, vertex_point_ref, ExtensionTail,
 };
 use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
@@ -422,6 +423,9 @@ fn emit_carrier_surface_dense(
             }
             DecodedProceduralSurfaceDefinition::Skin(embedded) => {
                 emit_skin_surface(out, i, embedded, format)?
+            }
+            DecodedProceduralSurfaceDefinition::RevisionSkin(embedded) => {
+                emit_revision_skin(out, i, embedded, format)
             }
             DecodedProceduralSurfaceDefinition::Net(embedded) => {
                 emit_net_surface(out, i, embedded, format)?
@@ -1948,6 +1952,108 @@ fn emit_skin_surface(
         )
         .map_err(cadmpeg_core::CodecError::malformed)?,
     ))
+}
+
+fn emit_revision_skin(
+    out: &mut AsmBrep,
+    i: i64,
+    embedded: Box<EmbeddedRevisionSkin>,
+    format: IdFormat,
+) -> ProceduralSurfaceDefinition {
+    let embedded = *embedded;
+    let entries = embedded
+        .entries
+        .into_iter()
+        .enumerate()
+        .map(|(entry_index, entry)| emit_revision_skin_entry(out, i, format, entry_index, entry))
+        .collect();
+    ProceduralSurfaceDefinition::RevisionSkin {
+        construction: Box::new(
+            cadmpeg_ir::geometry::skin_surfaces::RevisionSkinConstruction {
+                revision: embedded.revision,
+                flags: embedded.flags,
+                entries,
+                closing: embedded.closing,
+                cache: embedded.cache,
+                discontinuities: embedded.discontinuities,
+                tail_flag: embedded.tail_flag,
+            },
+        ),
+    }
+}
+
+fn emit_revision_skin_entry(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    entry_index: usize,
+    entry: EmbeddedRevisionSkinEntry,
+) -> cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry {
+    let mut members = Vec::new();
+    for (member_index, member) in entry.members.into_iter().enumerate() {
+        let curve = brep_id!(
+            format,
+            CurveId,
+            "procedural_surface",
+            brep_key!(i, ":rskin:", entry_index, ":member:", member_index)
+        );
+        out.curves.push(Curve {
+            parameter_range: None,
+            id: curve.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
+            source_object: None,
+        });
+        members.push(cadmpeg_ir::geometry::skin_surfaces::RevisionSkinMember {
+            type_code: member.type_code,
+            curve,
+            endpoints: member.endpoints,
+            first_flag: member.first_flag,
+            asm_extension: member.asm_extension,
+            subdata: member.subdata,
+            vector: member.vector,
+        });
+    }
+    let path = entry.path.map(|curve| {
+        let id = brep_id!(
+            format,
+            CurveId,
+            "procedural_surface",
+            brep_key!(i, ":rskin:", entry_index, ":path")
+        );
+        out.curves.push(Curve {
+            parameter_range: None,
+            id: id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            source_object: None,
+        });
+        id
+    });
+    let mut auxiliaries = Vec::new();
+    for (aux_index, curve) in entry.auxiliaries.into_iter().enumerate() {
+        let id = brep_id!(
+            format,
+            CurveId,
+            "procedural_surface",
+            brep_key!(i, ":rskin:", entry_index, ":aux:", aux_index)
+        );
+        out.curves.push(Curve {
+            parameter_range: None,
+            id: id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            source_object: None,
+        });
+        auxiliaries.push(id);
+    }
+    cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry {
+        scalars: entry.scalars,
+        members,
+        path,
+        path_endpoints: entry.path_endpoints,
+        auxiliaries,
+        flag: entry.flag,
+        vector: entry.vector,
+        scalar: entry.scalar,
+    }
 }
 
 fn emit_net_surface(
@@ -4592,7 +4698,7 @@ pub(super) fn emit_vertices_dense(
                                 "vertex leading tolerance must be finite",
                             ));
                         };
-                        if reach.neutral {
+                        if reach.neutral || out.order.is_some() {
                             continue;
                         }
                         out.tolerant_vertex_tails.push(TolerantVertexTail {
@@ -4623,7 +4729,7 @@ pub(super) fn emit_vertices_dense(
                         });
                     }
                 }
-                if reach.neutral {
+                if reach.neutral || out.order.is_some() {
                     continue;
                 }
                 if let (Some(owning_edge), Some(endpoint_index)) = (
@@ -4803,7 +4909,7 @@ pub(super) fn emit_edges_dense(
             tolerance,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if reach.neutral {
+        if reach.neutral || out.order.is_some() {
             continue;
         }
         if let Some((entity_revision, trailing_field)) = tolerant_tail {
@@ -4905,24 +5011,53 @@ pub(super) fn emit_coedges_dense(
                 view.chunk(pos, r, parameter_start + 1),
             ) {
                 (Some(Token::Double(start)), Some(Token::Double(end))) => {
-                    let extension = match save_format_major {
-                        Some(major) if major > 219 => tolerant_coedge_extension(r),
-                        Some(215..=219) => match view.chunk(pos, r, 13) {
-                            Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
-                                target: (*target >= 0).then_some(*target),
-                            }),
-                            _ => None,
-                        },
-                        Some(_) => Some(TolerantCoedgeExtension::None {}),
-                        None => None,
-                    };
                     let parameter_range = cadmpeg_ir::units::FiniteVector::new([*start, *end])
                         .ok_or_else(|| {
                             cadmpeg_core::CodecError::malformed(format_args!(
                                 "tolerant coedge parameter interval must be finite"
                             ))
                         })?;
-                    extension.map(|extension| (parameter_range, extension))
+                    let extension = match save_format_major {
+                        Some(218..=224) => tolerant_coedge_extension(
+                            r,
+                            parameter_start + 2,
+                            ExtensionTail::RecordEnd,
+                        ),
+                        Some(major) if major > 224 => tolerant_coedge_extension(
+                            r,
+                            parameter_start + 2,
+                            ExtensionTail::LongZero,
+                        ),
+                        Some(214 | 216..=217) => match view.chunk(pos, r, parameter_start + 2) {
+                            Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
+                                target: (*target >= 0).then_some(*target),
+                            }),
+                            None => Some(TolerantCoedgeExtension::None {}),
+                            Some(_) => None,
+                        },
+                        Some(213 | 215) => {
+                            count_kind(
+                                &mut out.stats.other_record_kinds,
+                                super::stats::TCOEDGE_EXTENSION_UNSETTLED,
+                            );
+                            Some(TolerantCoedgeExtension::None {})
+                        }
+                        Some(_) => Some(TolerantCoedgeExtension::None {}),
+                        None => None,
+                    };
+                    // A record whose extension fields are not read keeps its
+                    // parsed interval and reports the unread tail.
+                    let row = match extension {
+                        Some(extension) => (parameter_range, extension),
+                        None => {
+                            count_kind(
+                                &mut out.stats.other_record_kinds,
+                                super::stats::TCOEDGE_EXTENSION_TAIL_UNREAD,
+                            );
+                            (parameter_range, TolerantCoedgeExtension::None {})
+                        }
+                    };
+                    Some(row)
                 }
                 _ => None,
             }
@@ -5007,7 +5142,7 @@ pub(super) fn emit_coedges_dense(
             use_curve,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if reach.neutral {
+        if reach.neutral || out.order.is_some() {
             continue;
         }
         if let Some((parameter_range, extension)) = tolerant {
@@ -5150,6 +5285,9 @@ pub(super) fn emit_faces_dense(
             tolerance: None,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
+        if out.order.is_some() {
+            continue;
+        }
         let containment = match (view.chunk(pos, r, 9), view.chunk(pos, r, 10)) {
             (Some(Token::True), Some(Token::True)) => Some(FaceContainment::In),
             (Some(Token::True), Some(Token::False)) => Some(FaceContainment::Out),
@@ -5370,7 +5508,9 @@ pub(super) fn emit_containers_dense(
                     reach.insert(t_pos, R_KEPT_TRANSFORM);
                 }
                 let transform_record = transform_pos.map(|tp| records[tp].as_ref());
-                if let Some(transform) = transform_record.filter(|_| !reach.neutral) {
+                if let Some(transform) =
+                    transform_record.filter(|_| !reach.neutral && out.order.is_none())
+                {
                     let mut flags = transform.tokens.iter().filter_map(|token| match token {
                         Token::True => Some(true),
                         Token::False => Some(false),
@@ -5510,23 +5650,34 @@ pub(super) fn emit_attributes_dense(
         Vec::new()
     };
 
+    let face_edge_only = out.order.is_some();
     for pos in 0..records.len() {
         let canon = view.canon_pos(pos);
         let host = match view.kinds[pos] {
-            RecordKind::Body if reach.has(canon, R_EMITTED_BODY) => Some(AttrHostKind::Body),
-            RecordKind::Shell if reach.has(canon, R_EMITTED_SHELL) => Some(AttrHostKind::Shell),
-            RecordKind::RegionOrLump if region_body_pos.contains_key(&canon) => {
+            RecordKind::Body if !face_edge_only && reach.has(canon, R_EMITTED_BODY) => {
+                Some(AttrHostKind::Body)
+            }
+            RecordKind::Shell if !face_edge_only && reach.has(canon, R_EMITTED_SHELL) => {
+                Some(AttrHostKind::Shell)
+            }
+            RecordKind::RegionOrLump if !face_edge_only && region_body_pos.contains_key(&canon) => {
                 Some(AttrHostKind::RegionBody)
             }
             RecordKind::Face if reach.has(canon, R_FACE) => Some(AttrHostKind::Face),
-            RecordKind::Loop if reach.has(canon, R_LOOP) => Some(AttrHostKind::Loop),
-            RecordKind::Coedge | RecordKind::TCoedge if reach.has(canon, R_COEDGE) => {
+            RecordKind::Loop if !face_edge_only && reach.has(canon, R_LOOP) => {
+                Some(AttrHostKind::Loop)
+            }
+            RecordKind::Coedge | RecordKind::TCoedge
+                if !face_edge_only && reach.has(canon, R_COEDGE) =>
+            {
                 Some(AttrHostKind::Coedge)
             }
             RecordKind::Edge | RecordKind::TEdge if reach.has(canon, R_EDGE) => {
                 Some(AttrHostKind::Edge)
             }
-            RecordKind::Vertex | RecordKind::TVertex if reach.has(canon, R_VERTEX) => {
+            RecordKind::Vertex | RecordKind::TVertex
+                if !face_edge_only && reach.has(canon, R_VERTEX) =>
+            {
                 Some(AttrHostKind::Vertex)
             }
             _ => None,
@@ -5573,6 +5724,7 @@ pub(super) fn emit_attributes_dense(
         return Ok(());
     }
 
+    let mut chains = super::AttributeChains::default();
     for &pos in &view.attribs {
         let canon = view.canon_pos(pos);
         if reach.has(canon, R_EMITTED_ATTR) {
@@ -5580,27 +5732,20 @@ pub(super) fn emit_attributes_dense(
         }
         let record = records[pos].as_ref();
         out.mark(super::units::Pass::InheritedAttributes, record.index);
-        let Some(mut owner) = attribute_owner(record) else {
+        let Some(owner) = attribute_owner(record) else {
             continue;
         };
-        let mut target = None;
-        for _ in 0..=records.len() {
-            let Some(o_pos) = view.pos_of(owner) else {
-                break;
-            };
-            if let Some(host_kind) = host_kinds[o_pos] {
-                target =
-                    build_attr_target(host_kind, o_pos, owner, region_body_pos, view, id_cache);
-                break;
+        let target = chains.resolve(owner, |owner| {
+            let pos = view.pos_of(owner).ok_or(None)?;
+            if let Some(kind) = host_kinds[pos] {
+                return build_attr_target(kind, pos, owner, region_body_pos, view, id_cache)
+                    .ok_or(None);
             }
-            if (view.flags[o_pos] & FLAG_ENDS_WITH_ATTRIB) == 0 {
-                break;
+            if view.flags[pos] & FLAG_ENDS_WITH_ATTRIB == 0 {
+                return Err(None);
             }
-            let Some(next) = attribute_owner(records[o_pos].as_ref()) else {
-                break;
-            };
-            owner = next;
-        }
+            Err(attribute_owner(records[pos].as_ref()))
+        });
         if let Some(target) = target {
             reach.insert(canon, R_EMITTED_ATTR);
             out.attributes.push(source_attribute_inner(
@@ -5707,6 +5852,7 @@ pub fn emit_attributes(
         }
     }
 
+    let mut chains = super::AttributeChains::default();
     for record in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::InheritedAttributes, record.index);
         let index = i64::try_from(record.index).map_err(|_| {
@@ -5715,9 +5861,9 @@ pub fn emit_attributes(
         if !record.name.ends_with("-attrib") || emitted_attributes.contains(&index) {
             continue;
         }
-        if let Some(target) = attribute_owner(record)
-            .and_then(|owner| inherited_attribute_target(owner, by_index, &attribute_targets))
-        {
+        if let Some(target) = attribute_owner(record).and_then(|owner| {
+            inherited_attribute_target(owner, by_index, &attribute_targets, &mut chains)
+        }) {
             emitted_attributes.insert(index);
             out.attributes
                 .push(source_attribute_inner(record, target, None, format)?);

@@ -305,6 +305,8 @@ pub(crate) fn resolve<'a>(
                         previous,
                         ctx,
                     )?;
+                    let edges =
+                        super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
                     resolved.groups.push((group, edges));
                 }
             }
@@ -320,6 +322,8 @@ pub(crate) fn resolve<'a>(
                         ),
                         ctx,
                     )?;
+                    let edges =
+                        super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
                     resolved.groups.push((group, edges));
                 }
             }
@@ -334,6 +338,8 @@ pub(crate) fn resolve<'a>(
                         previous,
                         ctx,
                     )?;
+                    let edges =
+                        super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
                     resolved.groups.push((group, edges));
                 }
             }
@@ -353,7 +359,7 @@ fn treatment<'a>(
     let sources = index.sources;
     let feature = crate::record_ids::neutral_feature_id(scope);
     let mut notes = Vec::new();
-    let (fillet, sets) = match scope.payload() {
+    let (fillet, mut sets) = match scope.payload() {
         DesignScopePayload::Fillet(stored) => {
             let rounds = treatment_sets::rounds(stored, records)
                 .into_iter()
@@ -431,7 +437,21 @@ fn treatment<'a>(
         }
         _ => return Ok(None),
     };
-    losses.append(&mut notes);
+    for set in &mut sets {
+        if let Some(group) = set.group {
+            set.edges = super::mark_side_neighbor_selection(
+                group,
+                sources.operands,
+                std::mem::replace(&mut set.edges, GroupEdges::Unread),
+                &mut notes,
+            );
+        }
+    }
+    for note in notes {
+        if !losses.contains(&note) {
+            losses.push(note);
+        }
+    }
     Ok(Some(Treatment {
         scope,
         feature,
@@ -482,11 +502,41 @@ pub(crate) fn bind(
         identities,
         equal_radius_blend_groups,
     } = *inputs;
+    if groups.is_empty() {
+        return;
+    }
+    let mut by_scope = HashMap::new();
+    for scope in scopes {
+        by_scope
+            .entry((native_stream(&scope.id), scope.record_index))
+            .or_insert(scope);
+    }
+    let mut operand_index = HashMap::new();
+    for operand in operands {
+        operand_index
+            .entry((
+                native_stream(&operand.id),
+                operand.scope_record_index,
+                operand.record_index(),
+            ))
+            .or_insert(operand);
+    }
+    let mut identity_index = HashMap::new();
+    for identity in identities {
+        identity_index
+            .entry((
+                native_stream(&identity.id),
+                identity.scope_record_index,
+                identity.group_record_index,
+                identity.record_index(),
+            ))
+            .or_insert(identity);
+    }
+    let operands = &operand_index;
+    let identities = &identity_index;
     for group in groups {
         let stream = native_stream(&group.id);
-        let scope = scopes.iter().find(|scope| {
-            native_stream(&scope.id) == stream && scope.record_index == group.scope_record_index
-        });
+        let scope = by_scope.get(&(stream, group.scope_record_index)).copied();
         let is_treatment = scope.is_some_and(|scope| {
             matches!(
                 scope.payload(),
@@ -502,11 +552,41 @@ pub(crate) fn bind(
             }) => {
                 let members = members(group, operands, identities);
                 let whole = unresolved.is_empty();
-                let assumed = if whole && equal_radius_blend_groups.contains(&group.id) {
-                    blend_member_slots(&members, slots)
+                let has_member_conflict = group.members().iter().any(|member| {
+                    matches!(
+                        (
+                            find_group_operand(group, member.value, operands)
+                                .and_then(super::resolved_edge_operand),
+                            find_group_identity(group, member.value, identities)
+                                .and_then(|identity| identity.resolved_edge_slot),
+                        ),
+                        (Some(recipe), Some(identity)) if recipe != identity
+                    )
+                });
+                let peeled = if !has_member_conflict && members.iter().any(Option::is_none) {
+                    let group_operands = group
+                        .members()
+                        .iter()
+                        .map(|member| find_group_operand(group, member.value, operands))
+                        .collect::<Option<Vec<_>>>();
+                    group_operands
+                        .and_then(|matched| super::primary_side_peeled_edges(&matched))
+                        .filter(|peeled| {
+                            peeled.iter().flatten().all(|slot| slots.contains(slot))
+                                && members
+                                    .iter()
+                                    .zip(peeled)
+                                    .all(|(own, found)| own.is_none_or(|slot| *found == Some(slot)))
+                        })
                 } else {
                     None
                 };
+                let assumed =
+                    if peeled.is_none() && whole && equal_radius_blend_groups.contains(&group.id) {
+                        blend_member_slots(&members, slots)
+                    } else {
+                        None
+                    };
                 if assumed.is_some() {
                     losses.push(crate::loss::F3dLossCode::FeatureFilletMemberEdgeOrderAssumed.note(
                         format!(
@@ -516,7 +596,9 @@ pub(crate) fn bind(
                     ));
                 }
                 let member_order_assumed = assumed.is_some();
-                let member_slots = assumed.unwrap_or_else(|| member_slots(&members, slots, whole));
+                let member_slots = peeled
+                    .or(assumed)
+                    .unwrap_or_else(|| member_slots(&members, slots, whole));
                 let member_evidence =
                     member_evidence(group, *state_id, &member_slots, whole, operands, identities);
                 group.selected = Some(DesignGroupSelection {
@@ -553,6 +635,7 @@ pub(crate) fn bind(
                                 .iter()
                                 .any(|state| state.state_id == state_id)
                     })
+                    .take(2)
                     .count();
                 if matching_histories != 1 {
                     continue;
@@ -576,37 +659,39 @@ pub(crate) fn bind(
     }
 }
 
+type OperandIndex<'a> = HashMap<(Option<&'a str>, u32, u32), &'a DesignEdgeOperand>;
+type IdentityIndex<'a> = HashMap<(Option<&'a str>, u32, u32, u32), &'a DesignEdgeIdentityOperand>;
 fn find_group_operand<'a>(
     group: &DesignConstructionOperandGroup,
     member_value: u32,
-    operands: &'a [DesignEdgeOperand],
+    operands: &OperandIndex<'a>,
 ) -> Option<&'a DesignEdgeOperand> {
     let stream = native_stream(&group.id);
-    operands.iter().find(|operand| {
-        native_stream(&operand.id) == stream
-            && operand.scope_record_index == group.scope_record_index
-            && operand.record_index() == member_value
-    })
+    operands
+        .get(&(stream, group.scope_record_index, member_value))
+        .copied()
 }
 
 fn find_group_identity<'a>(
     group: &DesignConstructionOperandGroup,
     member_value: u32,
-    identities: &'a [DesignEdgeIdentityOperand],
+    identities: &IdentityIndex<'a>,
 ) -> Option<&'a DesignEdgeIdentityOperand> {
     let stream = native_stream(&group.id);
-    identities.iter().find(|identity| {
-        native_stream(&identity.id) == stream
-            && identity.scope_record_index == group.scope_record_index
-            && identity.group_record_index == group.record_index
-            && identity.record_index() == member_value
-    })
+    identities
+        .get(&(
+            stream,
+            group.scope_record_index,
+            group.record_index,
+            member_value,
+        ))
+        .copied()
 }
 
 fn has_edge_evidence_members(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
 ) -> bool {
     !group.lost_edge_references.is_empty()
         || group.members().iter().any(|member| {
@@ -617,7 +702,7 @@ fn has_edge_evidence_members(
 
 fn fallback_recipe_state_id(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
+    operands: &OperandIndex<'_>,
 ) -> Option<i64> {
     let mut states = group
         .members()
@@ -633,8 +718,8 @@ fn member_evidence(
     state_id: i64,
     member_slots: &[Option<i64>],
     whole: bool,
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
 ) -> Vec<Option<DesignMemberEvidence>> {
     let mut seen_slots = HashSet::new();
     let mut out = Vec::with_capacity(group.members().len());
@@ -735,25 +820,15 @@ fn member_evidence(
 /// The edge that the operand records of each member state alone.
 fn members(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
 ) -> Vec<Option<i64>> {
-    let stream = native_stream(&group.id);
     group
         .members()
         .iter()
         .map(|member| {
-            let operand = operands.iter().find(|operand| {
-                native_stream(&operand.id) == stream
-                    && operand.scope_record_index == group.scope_record_index
-                    && operand.record_index() == member.value
-            });
-            let identity = identities.iter().find(|identity| {
-                native_stream(&identity.id) == stream
-                    && identity.scope_record_index == group.scope_record_index
-                    && identity.group_record_index == group.record_index
-                    && identity.record_index() == member.value
-            });
+            let operand = find_group_operand(group, member.value, operands);
+            let identity = find_group_identity(group, member.value, identities);
             let stated = [
                 operand.and_then(resolved_edge_operand),
                 identity.and_then(|identity| identity.resolved_edge_slot),

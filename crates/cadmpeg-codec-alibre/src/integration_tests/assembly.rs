@@ -449,9 +449,7 @@ fn two_parts_are_placed_side_by_side() {
 fn the_anchored_component_is_grounded() {
     let result = decode_assembly(ASM_TWO);
     let ir = result.ir();
-    let [scope] = ir.design.scopes.as_slice() else {
-        panic!("one design scope, found {:?}", ir.design.scopes);
-    };
+    let scope = root_scope(ir);
     let root = ir
         .model
         .product_definitions
@@ -468,7 +466,13 @@ fn the_anchored_component_is_grounded() {
     assert_eq!(grounded, [&named(ir, "asm_box<1>").id]);
     assert_eq!(scope.occurrences.len(), root.occurrences.len());
     let none = decode_assembly(ASM_REPEAT);
-    assert!(none.ir().design.scopes.is_empty());
+    assert!(!none.ir().design.scopes.iter().any(|scope| {
+        none.ir()
+            .model
+            .product_definitions
+            .iter()
+            .any(|definition| definition.is_root() && definition.id == scope.definition)
+    }));
 }
 
 #[test]
@@ -792,9 +796,7 @@ fn rotated_occurrences_carry_the_world_transform_of_the_api() {
     assert_world(ir, "asm_cylinder<1>", ROTATED_CYLINDER_1);
     assert_world(ir, "asm_box<2>", ROTATED_BOX_2);
     // The anchored box is grounded where its rotated frame places it.
-    let [scope] = ir.design.scopes.as_slice() else {
-        panic!("one design scope, found {:?}", ir.design.scopes);
-    };
+    let scope = root_scope(ir);
     let box_1 = named(ir, "asm_box<1>");
     assert_eq!(scope.occurrences[&box_1.id].grounded, Some(true));
     assert!(box_1.transform.is_some());
@@ -822,9 +824,7 @@ fn the_rotated_assembly_matches_the_step_export() {
 
 /// The flexible state that the design scope states of an occurrence.
 fn flexible_of(ir: &CadIr, occurrence: &Occurrence) -> Option<bool> {
-    let [scope] = ir.design.scopes.as_slice() else {
-        panic!("one design scope, found {:?}", ir.design.scopes);
-    };
+    let scope = root_scope(ir);
     scope.occurrences[&occurrence.id].flexible
 }
 
@@ -895,4 +895,132 @@ fn a_hidden_nested_member_hides_its_nested_occurrence() {
     // The subassembly itself and the other nested occurrences state nothing.
     let plain = decode_assembly(TOP_FLEX);
     assert!(named(plain.ir(), "sub3<1>").overrides.is_empty());
+}
+
+#[test]
+fn component_members_are_retained_in_native_inclusions() {
+    let result = decode_assembly(ASM_TWO);
+    assert_valid(&result, "asm_two");
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyMemberGuidUnmapped),
+        0
+    );
+    let records = &result.ir().native.namespace("alibre").unwrap().arenas()
+        [&cadmpeg_core::nonblank_literal!("inclusions")];
+    assert_eq!(records.len(), 2);
+    for record in records {
+        let fields = record.fields().unwrap();
+        let members = fields["members"].as_array().unwrap();
+        assert_eq!(members.len(), 1);
+        assert!(members[0]["guid"].as_str().is_some());
+        assert!(members[0]["target"].is_null());
+    }
+}
+
+pub(super) fn root_scope(ir: &CadIr) -> &cadmpeg_ir::design::scope::DesignScope {
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .unwrap();
+    ir.design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == root.id)
+        .unwrap()
+}
+
+#[test]
+fn corpus_component_designs_equal_their_standalone_decodes() {
+    fn scope(value: &mut serde_json::Value, key: &str, root: &str, definition: &str) {
+        match value {
+            serde_json::Value::String(text) => {
+                if text == root {
+                    *text = definition.to_owned();
+                } else if let Some(scoped) = crate::merge::scoped(key, text) {
+                    *text = scoped;
+                }
+            }
+            serde_json::Value::Array(rows) => {
+                for row in rows {
+                    scope(row, key, root, definition);
+                }
+            }
+            serde_json::Value::Object(fields) => {
+                let source = std::mem::take(fields);
+                for (name, mut row) in source {
+                    scope(&mut row, key, root, definition);
+                    let name = if name == root {
+                        definition.to_owned()
+                    } else {
+                        crate::merge::scoped(key, &name).unwrap_or(name)
+                    };
+                    fields.insert(name, row);
+                }
+            }
+            _ => {}
+        }
+    }
+    let files = Files::corpus();
+    let mut standalone = std::collections::HashMap::new();
+    for (name, bytes) in assembly_specimens() {
+        let result = decode_with(bytes, &files);
+        assert_valid(&result, name);
+        assert_eq!(
+            count_loss(&result, AlibreLossCode::AssemblyMemberDesignUnmerged),
+            0
+        );
+        let actual = cadmpeg_core::serde_erase::json::to_value(&result.ir().design).unwrap();
+        // Codec names are no entity identities: a merged design keeps
+        // `alibre:guid` and `alibre:LF` as the standalone decode states them.
+        let text = actual.to_string();
+        for codec_name in ["guid", "LF"] {
+            assert!(
+                !text.contains(&format!("@{codec_name}\"")),
+                "{name}: scoped codec name {codec_name}"
+            );
+        }
+        let mut counts = std::collections::HashMap::new();
+        for (arena, rows) in actual.as_object().unwrap() {
+            if let Some(rows) = rows.as_array() {
+                for row in rows {
+                    *counts.entry((arena, row)).or_insert(0usize) += 1;
+                }
+            }
+        }
+        for definition in &result.ir().model.product_definitions {
+            let Storage::File { document, .. } = &definition.storage else {
+                continue;
+            };
+            if definition.is_root() {
+                continue;
+            }
+            let path = document.path.as_ref().unwrap().as_str();
+            let (path, bytes) = files.0.iter().find(|(file, _)| *file == path).unwrap();
+            let alone = standalone
+                .entry(*path)
+                .or_insert_with(|| decode_with(bytes, &files));
+            let root = alone
+                .ir()
+                .model
+                .product_definitions
+                .iter()
+                .find(|row| row.is_root())
+                .unwrap();
+            let key = definition.id.as_str().split_once('#').unwrap().1;
+            let mut expected =
+                cadmpeg_core::serde_erase::json::to_value(&alone.ir().design).unwrap();
+            scope(&mut expected, key, root.id.as_str(), definition.id.as_str());
+            for (arena, rows) in expected.as_object().unwrap() {
+                for row in rows.as_array().unwrap() {
+                    assert_eq!(
+                        counts.get(&(arena, row)).copied().unwrap_or_default(),
+                        1,
+                        "{name}: {path}: {arena}: {row}"
+                    );
+                }
+            }
+        }
+    }
 }

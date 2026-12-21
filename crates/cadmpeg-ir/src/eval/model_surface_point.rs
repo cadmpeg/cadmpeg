@@ -2,10 +2,10 @@
 //! Model surface point evaluation across stored and procedural carriers.
 
 use super::admission::{self, EvaluationRefusal};
-use super::cacheless_constant_rolling_ball_first_order;
-use super::cacheless_constant_rolling_ball_point;
+use super::cacheless_constant_rolling_ball_section;
 use super::cacheless_law_sweep_point;
 use super::cacheless_variable_blend_point;
+use super::constant_rolling_ball_first_order;
 use super::model_axis_revolution_jet;
 use super::model_axis_revolution_point;
 use super::model_linear_sweep_jet;
@@ -171,32 +171,30 @@ pub(super) fn model_surface_point_by_id_inner<'ir>(
         })
     }
 
-    /// A stored cache's point and unit normal. The point is evaluated alone;
-    /// the normal is that of the cache's first partials.
+    /// A stored cache's point and unit normal from the same first partials.
     fn cache_evaluation(
         admission: admission::EvaluationAdmission<'_, '_>,
         geometry: &SurfaceGeometry,
         u: f64,
         v: f64,
     ) -> Option<SurfaceEvaluation> {
-        let point = match crate::eval::decode::surface_point(admission, geometry, u, v) {
-            Ok(point) => Ok(point),
-            Err(EvaluationFailure::NonFinite(point)) => Err(point),
+        let (point, first) = match surface_first_order(admission, geometry, u, v) {
+            Ok(order) => (Ok(order.point), order.first),
+            Err(EvaluationFailure::NonFinite(point)) => {
+                (Err(point), Err(EvaluationFailure::NonFinite(())))
+            }
             Err(EvaluationFailure::NoValue) => return None,
             Err(EvaluationFailure::ResourceLimit(limit)) => return Some(refused(limit)),
             Err(EvaluationFailure::WorkExhausted) => {
                 return Some(refused(EvaluationRefusal::WorkExhausted))
             }
         };
-        let oriented_normal = surface_first_order(admission, geometry, u, v)
-            .map_err(|failure| failure.map(|_| ()))
-            .and_then(|order| {
-                let [du, dv] = order.first?;
-                du.get()
-                    .cross(dv.get())
-                    .unit()
-                    .ok_or(EvaluationFailure::NoValue)
-            });
+        let oriented_normal = first.and_then(|[du, dv]| {
+            du.get()
+                .cross(dv.get())
+                .unit()
+                .ok_or(EvaluationFailure::NoValue)
+        });
         if let Some(refusal) = refusal_of(&oriented_normal) {
             return Some(refused(refusal));
         }
@@ -452,35 +450,39 @@ pub(super) fn model_surface_point_by_id_inner<'ir>(
             }
             Some(ProceduralSurfaceDefinition::Blend(definition_payload)) => {
                 if let Some(native) = definition_payload.native() {
-                    match cacheless_constant_rolling_ball_point(
+                    match cacheless_constant_rolling_ball_section(
                         admission,
                         index,
                         definition_payload,
                         u,
                         v,
-                    ) {
+                    )
+                    .and_then(|section| {
+                        let point = super::minor_circular_arc_point(
+                            section.center,
+                            section.first.point(),
+                            section.second.point(),
+                            section.radius,
+                            u,
+                        )?;
+                        Ok((section, point))
+                    }) {
                         Err(EvaluationFailure::ResourceLimit(limit)) => Some(refused(limit)),
                         Err(EvaluationFailure::WorkExhausted) => {
                             Some(refused(EvaluationRefusal::WorkExhausted))
                         }
-                        Ok(point) => Some(SurfaceEvaluation {
+                        Ok((section, point)) => Some(SurfaceEvaluation {
                             point: evaluated(point),
                             oriented_normal: if normal {
-                                cacheless_constant_rolling_ball_first_order(
-                                    admission,
-                                    index,
-                                    definition_payload,
-                                    u,
-                                    v,
-                                )
-                                .map_err(|failure| failure.map(|_| ()))
-                                .and_then(|order| {
-                                    let [du, dv] = order.first?;
-                                    du.get()
-                                        .cross(dv.get())
-                                        .unit()
-                                        .ok_or(EvaluationFailure::NoValue)
-                                })
+                                constant_rolling_ball_first_order(&section, u)
+                                    .map_err(|failure| failure.map(|_| ()))
+                                    .and_then(|order| {
+                                        let [du, dv] = order.first?;
+                                        du.get()
+                                            .cross(dv.get())
+                                            .unit()
+                                            .ok_or(EvaluationFailure::NoValue)
+                                    })
                             } else {
                                 Err(EvaluationFailure::NoValue)
                             },
@@ -514,11 +516,7 @@ pub(super) fn model_surface_point_by_id_inner<'ir>(
                 evaluate(admission, index, support, u, v, normal, None)
             }
             Some(ProceduralSurfaceDefinition::Replica { source, transform }) => {
-                let mut evaluation = evaluate(admission, index, source, u, v, normal, None)?;
-                if evaluation.refusal.is_some() {
-                    return Some(evaluation);
-                }
-                if normal {
+                let placed_normal = if normal {
                     let placed_normal = model_surface_jet_by_id(
                         admission,
                         index,
@@ -538,6 +536,23 @@ pub(super) fn model_surface_point_by_id_inner<'ir>(
                     if let Some(refusal) = refusal_of(&placed_normal) {
                         return Some(refused(refusal));
                     }
+                    placed_normal
+                } else {
+                    Err(EvaluationFailure::NoValue)
+                };
+                let mut evaluation = evaluate(
+                    admission,
+                    index,
+                    source,
+                    u,
+                    v,
+                    normal && placed_normal.is_err(),
+                    None,
+                )?;
+                if evaluation.refusal.is_some() {
+                    return Some(evaluation);
+                }
+                if normal {
                     evaluation.oriented_normal = placed_normal.or_else(|placed_failure| {
                         evaluation
                             .oriented_normal

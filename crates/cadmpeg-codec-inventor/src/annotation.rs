@@ -38,7 +38,10 @@ use crate::feature::{
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
-use names::{edge_name, generated_name, BodyNames, EntityKind, NameFamily, EDGE_NAME};
+use names::{
+    edge_name, edge_sketch_name, generated_name, BodyNames, EntityKind, NameFamily, EDGE_NAME,
+    EDGE_SKETCH_NAME, EDGE_SKETCH_NAME_ALT,
+};
 use records::{
     datum_feature, edge_selector, face_selector, frame_row, geometry_link, naming_table, owner,
     relation, relation_intent_offset, tolerance_feature, tolerance_owner, trailing_reference,
@@ -743,8 +746,16 @@ fn selector_target(scope: &Scope<'_, '_, '_>, selector: &Selector) -> Option<Pmi
             face: FaceId::mint(face).ok()?,
         });
     }
-    let record = *table.get(&selector.key)?;
-    let faces = edge_name(scope.segment.record(record, EDGE_NAME)?).ok()??;
+    let ordinal = *table.get(&selector.key)?;
+    let record = scope.segment.records.get(&ordinal)?;
+    if record.type_id == EDGE_SKETCH_NAME || record.type_id == EDGE_SKETCH_NAME_ALT {
+        let name = edge_sketch_name(record.payload).ok()?;
+        let edge = scope.names.select(&name.generated(), EntityKind::Edge)?;
+        return Some(PmiTarget::Edge {
+            edge: EdgeId::mint(edge).ok()?,
+        });
+    }
+    let faces = edge_name(scope.segment.record(ordinal, EDGE_NAME)?).ok()??;
     let first = name_entity(scope, table, faces[0], EntityKind::Face)?;
     let second = name_entity(scope, table, faces[1], EntityKind::Face)?;
     let edge = scope.names.shared_edge(first, second)?;
@@ -815,6 +826,12 @@ fn feature_faces(
         return Vec::new();
     };
     let mut faces = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut novel = |target: &PmiTarget| match target {
+        PmiTarget::Face { face } => seen.insert((true, face.as_str().to_owned())),
+        PmiTarget::Edge { edge } => seen.insert((false, edge.as_str().to_owned())),
+        _ => true,
+    };
     if let Some(collection) = parsed.face_collection {
         match scope.selections.collections.get(&collection) {
             Some(items) => {
@@ -822,7 +839,7 @@ fn feature_faces(
                     match face_item_faces(scope, *item) {
                         Some(item_faces) => {
                             for face in item_faces {
-                                if !faces.contains(&face) {
+                                if novel(&face) {
                                     faces.push(face);
                                 }
                             }
@@ -837,7 +854,7 @@ fn feature_faces(
     if parent.is_none() {
         for member in &parsed.members {
             for face in feature_faces(scope, *member, Some(feature), outcome) {
-                if !faces.contains(&face) {
+                if novel(&face) {
                     faces.push(face);
                 }
             }

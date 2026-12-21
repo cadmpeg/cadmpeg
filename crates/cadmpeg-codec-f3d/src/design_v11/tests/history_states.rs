@@ -311,6 +311,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
             name: None,
             visible: None,
             frame: crate::design::test_support::sketch_frame(),
+            origin: None,
             profiles: Vec::new(),
             native_ref: Some(placement.id.clone()),
         }],
@@ -330,7 +331,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         crate::record_ids::neutral_feature_id(&item),
         crate::record_ids::neutral_feature_id(&owner),
     ];
-    let records = super::super::records::Records {
+    let mut records = super::super::records::Records {
         design_parameter_scopes: vec![scope(STREAM, DesignFeatureKind::Extrude, 1), item, owner],
         design_feature_timelines: vec![timeline(STREAM, 0, &[1]), timeline(member, 0, &[10])],
         design_sketch_placements: vec![placement],
@@ -338,7 +339,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
     };
     let sources = super::super::Sources {
         body_tails: Ok(Vec::new()),
-        records: &records,
+        records: &mut records,
         sketches: &sketches,
         parameters: &[],
     };

@@ -179,6 +179,10 @@ fn signature_text(signature: &str) -> String {
 type SketchRecords = (Vec<SketchEntity<Planar>>, Vec<SketchConstraint<Planar>>);
 
 struct Projection<'a> {
+    parameter_by_name: BTreeMap<&'a str, usize>,
+    owners: BTreeMap<usize, usize>,
+    diameters: std::collections::BTreeSet<usize>,
+    annotations: BTreeMap<usize, Vec<&'a crate::history::DimensionAnnotation>>,
     history: &'a History,
     features: Vec<FeatureId>,
     parameters: Vec<ParameterId>,
@@ -286,6 +290,7 @@ impl Projection<'_> {
                 resolved: Some(frame_value(&sketch.frame)?),
                 ..empty_construction()
             })),
+            origin: None,
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,
@@ -430,8 +435,27 @@ impl Projection<'_> {
         let all_read = self.history.first_unread.is_none_or(|first| first > at);
         let new_body = all_read && initial_solid(&self.history.features[..at]);
         let output = || SolidOutput {
-            body: None,
+            body: self
+                .history
+                .solid_outputs
+                .contains(&feature.record)
+                .then_some(BodyForm::Solid),
             boolean: new_body.then_some(Boolean::NewBody),
+        };
+        let solid_output = |cut: Option<bool>| SolidOutput {
+            boolean: match cut {
+                Some(true) if all_read => Some(Boolean::Apply {
+                    op: cadmpeg_ir::design::options::BooleanOp::Cut,
+                    targets: Some(cadmpeg_ir::design::options::Targets::All),
+                }),
+                Some(false) if new_body => Some(Boolean::NewBody),
+                Some(false) if all_read => Some(Boolean::Apply {
+                    op: cadmpeg_ir::design::options::BooleanOp::Join,
+                    targets: Some(cadmpeg_ir::design::options::Targets::All),
+                }),
+                _ => None,
+            },
+            ..output()
         };
         Ok(match &feature.operation {
             Operation::Origin(position) => {
@@ -481,6 +505,7 @@ impl Projection<'_> {
                     .ok_or_else(|| invalid("a sketch state has no sketch identity"))?,
             ),
             Operation::Extrude {
+                cut,
                 sketch,
                 end,
                 reversed,
@@ -499,7 +524,11 @@ impl Projection<'_> {
                 fit: None,
                 outside: None,
                 sheet_cut: None,
-                output: output(),
+                output: if cut.is_some() {
+                    solid_output(*cut)
+                } else {
+                    output()
+                },
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             })),
@@ -759,16 +788,33 @@ impl Projection<'_> {
                 section: SweepSection::Profile(self.sketch_pick(*profile)?),
                 path: named(
                     path.iter()
-                        .map(|sketch| {
-                            self.sketches
+                        .map(|sketch| match &self.history.features[*sketch].operation {
+                            Operation::SpatialSketch(spatial) => spatial
+                                .entities
+                                .iter()
+                                .filter(|(_, curve)| {
+                                    matches!(curve, crate::history::SpatialCurve::Line { .. })
+                                })
+                                .map(|(record, _)| {
+                                    Ok(PickTarget::SpatialSketchEntity(mint(
+                                        "spatial-sketch-entity",
+                                        record,
+                                    )?))
+                                })
+                                .collect::<Result<Vec<_>, CodecError>>(),
+                            _ => self
+                                .sketches
                                 .get(sketch)
                                 .cloned()
-                                .map(PickTarget::Sketch)
+                                .map(|id| vec![PickTarget::Sketch(id)])
                                 .ok_or_else(|| {
                                     invalid("an operation names a state that holds no sketch")
-                                })
+                                }),
                         })
-                        .collect::<Result<Vec<_>, CodecError>>()?,
+                        .collect::<Result<Vec<_>, CodecError>>()?
+                        .into_iter()
+                        .flatten()
+                        .collect(),
                 )?,
                 controls: SweepControls {
                     orientation: None,
@@ -806,10 +852,7 @@ impl Projection<'_> {
 
     /// The index of the parameter with this name.
     fn parameter_named(&self, name: &str) -> Option<usize> {
-        self.history
-            .parameters
-            .iter()
-            .position(|parameter| parameter.name == name)
+        self.parameter_by_name.get(name).copied()
     }
 
     /// The expression of a parameter that states an equation of another
@@ -977,7 +1020,12 @@ impl Projection<'_> {
         }))
     }
 
-    fn parameter(&self, at: usize, parameter: &Parameter) -> Result<DesignParameter, CodecError> {
+    fn parameter(
+        &self,
+        at: usize,
+        parameter: &Parameter,
+        equation: Option<Expression>,
+    ) -> Result<DesignParameter, CodecError> {
         let (kind, symbol) = match parameter.kind {
             ParameterKind::Length => (ValueKind::Quantity(Quantity::LENGTH), Some(UnitSymbol::Mm)),
             ParameterKind::Angle => (ValueKind::Quantity(Quantity::ANGLE), Some(UnitSymbol::Rad)),
@@ -995,7 +1043,7 @@ impl Projection<'_> {
         let literal_unit = unit.clone().unwrap_or_else(|| Unit(Vec::new()));
         let value = FiniteReal::new(parameter.value)
             .ok_or_else(|| invalid("a parameter value is not finite"))?;
-        let definition = match self.equation(at, parameter) {
+        let definition = match equation {
             Some(expression) => expression,
             None => match NonNegativeReal::new(parameter.value) {
                 Some(number) => Expression::Neutral(Neutral(Node::Number {
@@ -1015,19 +1063,35 @@ impl Projection<'_> {
             },
         };
         let owner = self
-            .history
-            .features
-            .iter()
-            .position(|feature| uses(&feature.operation, at))
-            .map(|feature| ParameterOwner::Feature(self.features[feature].clone()));
-        let diameter = self.history.features.iter().any(|feature| {
-            matches!(feature.operation, Operation::Hole { diameter, head, .. } if diameter == at || head.is_some_and(|(diameter, _)| diameter == at))
-        });
+            .owners
+            .get(&at)
+            .map(|&feature| ParameterOwner::Feature(self.features[feature].clone()));
+        let diameter = self.diameters.contains(&at);
         let mut source_settings = NativeOptions::new();
         if let Some(guid) = parameter.guid.as_deref().and_then(NonBlankString::new) {
             source_settings.insert(
                 cadmpeg_ir::codec_name!("alibre:guid"),
                 NativeOption::Text(Dimension::Literal(guid)),
+            );
+        }
+        let annotations = self
+            .annotations
+            .get(&at)
+            .into_iter()
+            .flatten()
+            .map(|annotation| {
+                let mut values = vec![NativeOption::Frame(frame_value(&annotation.plane)?)];
+                for point in annotation.points {
+                    values.push(NativeOption::Point(point3([point[0], point[1], 0.0])?));
+                }
+                Ok(NativeOption::List(values))
+            })
+            .collect::<Result<Vec<_>, CodecError>>()?;
+        let mut native_options = NativeOptions::new();
+        if !annotations.is_empty() {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("alibre:dimension-placements"),
+                NativeOption::List(annotations),
             );
         }
         Ok(DesignParameter {
@@ -1047,7 +1111,7 @@ impl Projection<'_> {
             tolerance: None,
             decimals: None,
             comment: None,
-            native_options: BTreeMap::new(),
+            native_options,
             source_settings,
             native_ref: None,
         })
@@ -1067,32 +1131,49 @@ fn initial_solid(features: &[HistoryFeature]) -> bool {
     })
 }
 
-fn uses(operation: &Operation, parameter: usize) -> bool {
-    let end = |end: &End| matches!(end, End::Blind(at) if *at == parameter);
+fn parameter_uses(operation: &Operation, mut add: impl FnMut(usize, bool)) {
     match operation {
-        Operation::OffsetPlane { offset, .. } => *offset == parameter,
-        Operation::Extrude { end: e, .. } => end(e),
-        Operation::Revolve { angle, .. } => *angle == parameter,
+        Operation::OffsetPlane { offset, .. } => add(*offset, false),
+        Operation::Extrude {
+            end: End::Blind(at),
+            ..
+        } => add(*at, false),
+        Operation::Revolve { angle, .. } => add(*angle, false),
         Operation::Fillet {
             radius, end_radius, ..
-        } => *radius == parameter || *end_radius == Some(parameter),
+        } => {
+            add(*radius, false);
+            if let Some(at) = end_radius {
+                add(*at, false);
+            }
+        }
         Operation::Chamfer {
             first,
             second,
             angle,
             ..
-        } => *first == parameter || *second == Some(parameter) || *angle == Some(parameter),
+        } => {
+            add(*first, false);
+            for at in second.iter().chain(angle) {
+                add(*at, false);
+            }
+        }
         Operation::Hole {
             diameter,
             head,
-            end: e,
+            end,
             ..
         } => {
-            *diameter == parameter
-                || head.is_some_and(|(diameter, depth)| diameter == parameter || depth == parameter)
-                || end(e)
+            add(*diameter, true);
+            if let Some((diameter, depth)) = head {
+                add(*diameter, true);
+                add(*depth, false);
+            }
+            if let End::Blind(at) = end {
+                add(*at, false);
+            }
         }
-        _ => false,
+        _ => {}
     }
 }
 
@@ -1142,19 +1223,41 @@ pub(crate) fn project(
             }
         }
     }
-    if history
-        .features
-        .iter()
-        .any(|feature| matches!(feature.operation, Operation::Extrude { .. }))
-    {
-        notes.push(AlibreLossCode::HistoryDirectionFlagAssumed.note(
-            "the logical of a blind end condition is read as the reversal of the sketch normal",
-        ));
-    }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
-        "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        if history.length_unit.is_some() {
+            "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped"
+        } else {
+            "document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped"
+        },
     ));
+    let mut owners = BTreeMap::new();
+    let mut diameters = std::collections::BTreeSet::new();
+    for (index, feature) in history.features.iter().enumerate() {
+        parameter_uses(&feature.operation, |at, diameter| {
+            owners.entry(at).or_insert(index);
+            if diameter {
+                diameters.insert(at);
+            }
+        });
+    }
+    let mut annotations = BTreeMap::new();
+    for annotation in &history.dimension_annotations {
+        annotations
+            .entry(annotation.parameter)
+            .or_insert_with(Vec::new)
+            .push(annotation);
+    }
     let mut projection = Projection {
+        parameter_by_name: history
+            .parameters
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(at, p)| (p.name.as_str(), at))
+            .collect(),
+        owners,
+        diameters,
+        annotations,
         history,
         features: Vec::new(),
         parameters: Vec::new(),
@@ -1336,11 +1439,11 @@ pub(crate) fn project(
         });
     }
     for (at, parameter) in history.parameters.iter().enumerate() {
-        parameters.push(projection.parameter(at, parameter)?);
-    }
-    for (at, parameter) in history.parameters.iter().enumerate() {
+        let translated = projection.equation(at, parameter);
+        let unmapped = translated.is_none();
+        parameters.push(projection.parameter(at, parameter, translated)?);
         if let Some(equation) = &parameter.equation {
-            if projection.equation(at, parameter).is_none() {
+            if unmapped {
                 notes.push(AlibreLossCode::HistoryParameterEquationUnmapped.note(format!(
                     "parameter {} states the equation {equation:?}, which is not translated; the parameter keeps its value",
                     parameter.name
@@ -1365,7 +1468,32 @@ pub(crate) fn project(
         .filter(|candidate| candidate.id == *definition)
         .flat_map(|candidate| candidate.bodies.iter().cloned())
         .collect();
+    if let Some(length) = history.length_unit {
+        if let Some(product) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|p| p.id == *definition)
+        {
+            product.units = Some(cadmpeg_ir::design::units::UnitSystem {
+                length,
+                angle: None,
+                mass: None,
+                time: None,
+            });
+        }
+    }
     losses.append(&mut notes);
+    if let Some(kind) = history.document_kind() {
+        if let Some(root) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|candidate| candidate.id == *definition)
+        {
+            root.kind.get_or_insert(kind);
+        }
+    }
     ir.design.spatial_sketches.extend(spatial_sketches);
     ir.design.spatial_sketch_entities.extend(spatial_entities);
     ir.design.sketches.extend(sketches);

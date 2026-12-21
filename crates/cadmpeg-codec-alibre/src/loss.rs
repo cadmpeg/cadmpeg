@@ -26,6 +26,8 @@ pub(crate) enum AlibreLossCode {
     GeometryFramedWithoutCarriers,
     /// A face rests on a procedural surface construction without a decoded carrier.
     GeometryProceduralSurfaceUntyped,
+    /// A blend construction has native fields with no neutral projection.
+    GeometryProceduralSurfaceFieldsUnprojected,
     /// A coedge names a pcurve record with no decodable 2D carrier.
     GeometryPcurveUndecoded,
     /// A helix curve record stores the zero vector as its axis; the axis is
@@ -74,6 +76,7 @@ pub(crate) enum AlibreLossCode {
     HistoryChamferSettingsUnmapped,
     /// A sweep holds attributes, or a path condition, that the history does not map.
     HistorySweepSettingsUnmapped,
+    HistoryBodyFormUnresolved,
     /// A sweep profile or path names a record without a decoded sketch state.
     HistorySweepSketchUnresolved,
     /// An end condition holds a logical that the history reads as the reversal of the sketch normal.
@@ -88,7 +91,7 @@ pub(crate) enum AlibreLossCode {
     HistoryHolePositionUnresolved,
     /// The `STEP_DATA` stream holds no Alibre feature history.
     HistoryStreamUnread,
-    /// The document profile and presentation records of the stream carry no decoded content in the IR.
+    /// The document profile pairs other than `subType`, and the presentation records of the stream, carry no decoded content in the IR.
     HistoryPresentationUnmapped,
     /// A parameter states an equation that the history does not translate, and keeps its value.
     HistoryParameterEquationUnmapped,
@@ -127,11 +130,11 @@ pub(crate) enum AlibreLossCode {
     AssemblyUnitUnverified,
     /// The origin datums of the assembly are missing or are not the standard frame at the origin.
     AssemblyDatumsUnread,
-    /// A component states document tolerances that differ from those of the assembly, which keeps its own.
+    /// A component states a tighter document tolerance than the assembly, which states the largest of its components.
     AssemblyMemberToleranceUnmerged,
     /// An assembly constraint states a joint that the decode cannot place: an operand names no frame that the decode establishes, or the solved placements do not hold the value of the mate.
     AssemblyConstraintUnresolved,
-    /// An assembly constraint states attributes that its joint does not carry.
+    /// An assembly constraint states a field that differs from the value of its mate class, which its joint does not carry.
     AssemblyConstraintFieldUnmapped,
 }
 }
@@ -143,6 +146,9 @@ impl AlibreLossCode {
             Self::ContainerNoncanonical => "container.noncanonical",
             Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
             Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
+            Self::GeometryProceduralSurfaceFieldsUnprojected => {
+                "geometry.procedural-surface-fields-unprojected"
+            }
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::HeaderScaleUnverified => "header.scale-unverified",
@@ -168,6 +174,7 @@ impl AlibreLossCode {
             Self::HistoryLoftSettingsUnmapped => "history.loft-settings-unmapped",
             Self::HistoryChamferSettingsUnmapped => "history.chamfer-settings-unmapped",
             Self::HistorySweepSketchUnresolved => "history.sweep-sketch-unresolved",
+            Self::HistoryBodyFormUnresolved => "history.body-form-unresolved",
             Self::HistorySweepSettingsUnmapped => "history.sweep-settings-unmapped",
             Self::HistoryDirectionFlagAssumed => "history.direction-flag-assumed",
             Self::HistoryVariableFilletDirectionAssumed => {
@@ -208,6 +215,7 @@ impl AlibreLossCode {
             Self::GeometryFramedWithoutCarriers | Self::HeaderScaleUnverified => Severity::Blocking,
             Self::ContainerNoncanonical
             | Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryPcurveUndecoded
             | Self::GeometryHelixAxisAssumed
             | Self::HeaderToleranceUnresolved
@@ -232,6 +240,7 @@ impl AlibreLossCode {
             | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
             | Self::HistorySweepSketchUnresolved
+            | Self::HistoryBodyFormUnresolved
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
@@ -268,6 +277,7 @@ impl AlibreLossCode {
         match self {
             Self::GeometryFramedWithoutCarriers
             | Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryPcurveUndecoded
             | Self::HeaderToleranceUnresolved
             | Self::VertexToleranceUnresolved
@@ -298,6 +308,7 @@ impl AlibreLossCode {
             | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
             | Self::HistorySweepSketchUnresolved
+            | Self::HistoryBodyFormUnresolved
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
@@ -357,6 +368,7 @@ mod tests {
                 "container.noncanonical",
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
+                "geometry.procedural-surface-fields-unprojected",
                 "geometry.pcurve-undecoded",
                 "geometry.helix-axis-assumed",
                 "header.scale-unverified",
@@ -382,6 +394,7 @@ mod tests {
                 "history.loft-settings-unmapped",
                 "history.chamfer-settings-unmapped",
                 "history.sweep-settings-unmapped",
+                "history.body-form-unresolved",
                 "history.sweep-sketch-unresolved",
                 "history.direction-flag-assumed",
                 "history.variable-fillet-direction-assumed",

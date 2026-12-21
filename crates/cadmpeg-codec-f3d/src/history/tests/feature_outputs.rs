@@ -234,7 +234,7 @@ fn split_output_chains_require_unique_bound_acyclic_states() {
             4 => {
                 changed.states_mut()[1].next_ref = Some(0);
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(!resolves(&changed, 3, 0), "{mutation}");
     }
@@ -663,6 +663,7 @@ fn stored_body_scope_keeps_equal_state_without_a_stored_body_proof_unbound() {
     assert!(feature.outputs.is_empty());
 }
 
+mod ordinal_selectors;
 mod stored_results;
 mod unbound_states;
 

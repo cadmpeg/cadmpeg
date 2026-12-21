@@ -720,10 +720,10 @@ fn with_turn(cached: f64, bound: bool) -> CadIr {
     let mut curve = equation_curve("t * 10[mm]");
     if bound {
         let FeatureOperation::Curve(curve) = &mut curve else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let CurveDefinition::Equation { frame, .. } = &mut curve.definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         frame.after.push(PostStep::Rotate {
             axis: FrameAxis::Z,

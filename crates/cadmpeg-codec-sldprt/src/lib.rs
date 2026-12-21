@@ -113,6 +113,7 @@ mod pmi;
 mod records;
 mod resolved_features;
 mod rollback;
+pub mod scrub;
 mod swift;
 mod tessellation;
 mod writer;
@@ -495,7 +496,7 @@ impl Written {
 }
 
 impl CodecBackend for SldprtCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
@@ -567,7 +568,7 @@ impl EncoderBackend for SldprtCodec {
     const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
     const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));
+    const TARGET: Catalog = cadmpeg_ir::write_catalog!(dialect::TARGETS, Some(0));
 
     fn plan_resolved(
         &self,
@@ -622,7 +623,7 @@ mod tests {
 
     #[test]
     fn source_record_join_borrows_the_retained_source_image() {
-        let payload = vec![0x5a; 4096];
+        let payload: std::sync::Arc<[u8]> = std::sync::Arc::from(vec![0x5a; 4096]);
         let payload_ptr = payload.as_ptr();
         let mut fidelity = cadmpeg_ir::SourceFidelity::new(
             cadmpeg_ir::hash::digest::Sha256Digest::digest(&payload),

@@ -158,6 +158,7 @@ fn fixture_with_pieces(
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles,
         native_ref: None,
     };
@@ -881,7 +882,7 @@ fn disjoint_loops_select_only_witnessed_loop_independent_of_curve_order() {
                             cadmpeg_core::convert::truncate_f64_to_i64(end.get().v.round())
                                 .unwrap(),
                         ),
-                        _ => unreachable!(),
+                        _ => panic!("unexpected branch"),
                     }
                 })
                 .collect::<Vec<_>>(),
@@ -998,6 +999,7 @@ fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_paral
         name: None,
         visible: None,
         frame,
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
