@@ -242,59 +242,123 @@ fn local_nurbs_surface_foot(
     let mut uv = project_uv(seed.u, seed.v);
     let mut prev_dist_sq = f64::INFINITY;
     let mut prev_grad_sq = f64::INFINITY;
+    let mut use_second = false;
+    let mut force_second = false;
+    let mut prev_move_norm = f64::INFINITY;
     for iter in 0..MAX_LOCAL_FOOT_STEPS {
-        let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(
-                ctx, nurbs, uv.0, uv.1, span_hint,
-            ),
-        )?
-        else {
-            return Ok(None);
+        let near_settled = prev_move_norm < 1.0e-4;
+        let want_second = use_second && (!near_settled || force_second);
+        force_second = false;
+        let (mut p, mut du, mut dv, mut second) = if want_second {
+            let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::nurbs_surface_foot_jet_with_hint(
+                    ctx, nurbs, uv.0, uv.1, span_hint,
+                ),
+            )?
+            else {
+                return Ok(None);
+            };
+            (
+                jet.point.get(),
+                jet.du.get(),
+                jet.dv.get(),
+                jet.second
+                    .map(|s| s.map(cadmpeg_ir::units::FiniteVector3::get)),
+            )
+        } else {
+            let Some(partials) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::nurbs_surface_partials_with_hint(
+                    ctx, nurbs, uv.0, uv.1, span_hint,
+                ),
+            )?
+            else {
+                return Ok(None);
+            };
+            (
+                partials.point.get(),
+                partials.du.get(),
+                partials.dv.get(),
+                None,
+            )
         };
-        let p = jet.point.get();
-        let du = jet.du.get();
-        let dv = jet.dv.get();
-        let normal = du.cross(dv);
-        let length = normal.norm();
+        let mut normal = du.cross(dv);
+        let mut length = normal.norm();
         if !(length > 0.0 && length.is_finite()) {
             return Ok(None);
         }
-        let r = p.vector_from(point);
-        let dist_sq = r.dot(r);
-        let gu = du.dot(r);
-        let gv = dv.dot(r);
-        let grad_sq = gu * gu + gv * gv;
+        let mut r = p.vector_from(point);
+        let mut dist_sq = r.dot(r);
+        let mut gu = du.dot(r);
+        let mut gv = dv.dot(r);
+        let mut grad_sq = gu * gu + gv * gv;
         if iter > 0 && dist_sq > prev_dist_sq * 1.01 + 1.0e-18 && grad_sq > prev_grad_sq * 16.0 {
             return Ok(None);
         }
-        prev_dist_sq = prev_dist_sq.min(dist_sq);
-        prev_grad_sq = grad_sq;
-        let duu = jet.duu.get();
-        let duv = jet.duv.get();
-        let dvv = jet.dvv.get();
-        let huu = du.dot(du) + r.dot(duu);
-        let huv = du.dot(dv) + r.dot(duv);
-        let hvv = dv.dot(dv) + r.dot(dvv);
-        let h_det = huu * hvv - huv * huv;
-        let (mut step_u, mut step_v) =
-            if huu > 0.0 && hvv > 0.0 && h_det.is_finite() && h_det > 1.0e-24 * (huu * hvv) {
-                (
-                    -(hvv * gu - huv * gv) / h_det,
-                    -(huu * gv - huv * gu) / h_det,
-                )
-            } else {
-                let juu = du.dot(du);
-                let juv = du.dot(dv);
-                let jvv = dv.dot(dv);
-                let j_det = juu * jvv - juv * juv;
-                if !(j_det > 0.0 && j_det.is_finite()) {
+        let mut juu = du.dot(du);
+        let mut juv = du.dot(dv);
+        let mut jvv = dv.dot(dv);
+        let off_surface = dist_sq > 1.0e-8 * (juu + jvv);
+        let gn_stalled = iter > 0 && !want_second && grad_sq > 0.25 * prev_grad_sq;
+        if !want_second && (off_surface || gn_stalled) {
+            use_second = true;
+            if iter == 0 || gn_stalled {
+                let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
+                    cadmpeg_ir::eval::nurbs_surface_foot_jet_with_hint(
+                        ctx, nurbs, uv.0, uv.1, span_hint,
+                    ),
+                )?
+                else {
+                    return Ok(None);
+                };
+                p = jet.point.get();
+                du = jet.du.get();
+                dv = jet.dv.get();
+                second = jet
+                    .second
+                    .map(|s| s.map(cadmpeg_ir::units::FiniteVector3::get));
+                normal = du.cross(dv);
+                length = normal.norm();
+                if !(length > 0.0 && length.is_finite()) {
                     return Ok(None);
                 }
-                (
-                    -(jvv * gu - juv * gv) / j_det,
-                    -(juu * gv - juv * gu) / j_det,
-                )
-            };
+                r = p.vector_from(point);
+                dist_sq = r.dot(r);
+                gu = du.dot(r);
+                gv = dv.dot(r);
+                grad_sq = gu * gu + gv * gv;
+                juu = du.dot(du);
+                juv = du.dot(dv);
+                jvv = dv.dot(dv);
+                force_second = gn_stalled;
+            }
+        }
+        prev_dist_sq = prev_dist_sq.min(dist_sq);
+        prev_grad_sq = grad_sq;
+        let (huu, huv, hvv) = match second {
+            Some([duu, duv, dvv]) => (juu + r.dot(duu), juv + r.dot(duv), jvv + r.dot(dvv)),
+            None => (juu, juv, jvv),
+        };
+        let h_det = huu * hvv - huv * huv;
+        let (mut step_u, mut step_v) = if second.is_some()
+            && huu > 0.0
+            && hvv > 0.0
+            && h_det.is_finite()
+            && h_det > 1.0e-24 * (huu * hvv)
+        {
+            (
+                -(hvv * gu - huv * gv) / h_det,
+                -(huu * gv - huv * gu) / h_det,
+            )
+        } else {
+            let j_det = juu * jvv - juv * juv;
+            if !(j_det > 0.0 && j_det.is_finite()) {
+                return Ok(None);
+            }
+            (
+                -(jvv * gu - juv * gv) / j_det,
+                -(juu * gv - juv * gu) / j_det,
+            )
+        };
         if !(step_u.is_finite() && step_v.is_finite()) {
             return Ok(None);
         }
@@ -309,7 +373,7 @@ fn local_nurbs_surface_foot(
             step_v = 0.0;
         } else if clamped_u {
             step_u = 0.0;
-            let denom = if hvv > 0.0 { hvv } else { dv.dot(dv) };
+            let denom = if hvv > 0.0 { hvv } else { jvv };
             step_v = if denom > 0.0 && denom.is_finite() {
                 -gv / denom
             } else {
@@ -317,7 +381,7 @@ fn local_nurbs_surface_foot(
             };
         } else if clamped_v {
             step_v = 0.0;
-            let denom = if huu > 0.0 { huu } else { du.dot(du) };
+            let denom = if huu > 0.0 { huu } else { juu };
             step_u = if denom > 0.0 && denom.is_finite() {
                 -gu / denom
             } else {
@@ -343,6 +407,7 @@ fn local_nurbs_surface_foot(
                 cadmpeg_ir::math::Point2::new(uv.0, uv.1),
             )));
         }
+        prev_move_norm = move_norm;
         uv = next;
     }
     Ok(None)

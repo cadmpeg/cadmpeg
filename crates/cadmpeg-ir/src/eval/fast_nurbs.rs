@@ -76,6 +76,10 @@ const SETTLED: f64 = f64::from_bits((1023 - 20) << 52);
 /// `2^-40` relative bound.
 const ACCEPTANCE_UNIT: f64 = f64::from_bits((1023 - 13) << 52);
 
+/// Factor relaxing the `2^-40` relative bound to `2^-13` (~`1.2e-4`) for
+/// approximate second partials used only to form a Newton Hessian.
+const SECOND_SANITY_FACTOR: f64 = f64::from_bits((1023 - 27) << 52);
+
 /// The point of a surface evaluation, its first partials along `u` and `v`
 /// and its second partials along `uu`, `uv` and `vv`, as indices into the
 /// sums of one contraction.
@@ -1136,15 +1140,39 @@ pub(super) fn surface_point_lanes_hinted(
 }
 
 #[inline]
+pub(super) fn surface_first_lanes_hinted(
+    surface: &NurbsSurface,
+    at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
+    charged: bool,
+) -> Option<SurfaceFirstLanes> {
+    if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
+        surface_first_with_support::<CUBIC_SUPPORT>(surface, at, span_hints, charged)
+    } else {
+        surface_first_with_support::<INLINE_SUPPORT>(surface, at, span_hints, charged)
+    }
+}
+
+#[inline]
 pub(super) fn surface_first_lanes(
     surface: &NurbsSurface,
     at: [f64; 2],
     charged: bool,
 ) -> Option<SurfaceFirstLanes> {
+    surface_first_lanes_hinted(surface, at, None, charged)
+}
+
+#[inline]
+pub(super) fn surface_foot_jet_lanes_hinted(
+    surface: &NurbsSurface,
+    at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
+    charged: bool,
+) -> Option<SurfaceJetLanes> {
     if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        surface_first_with_support::<CUBIC_SUPPORT>(surface, at, None, charged)
+        surface_foot_jet_with_support::<CUBIC_SUPPORT>(surface, at, span_hints, charged)
     } else {
-        surface_first_with_support::<INLINE_SUPPORT>(surface, at, None, charged)
+        surface_foot_jet_with_support::<INLINE_SUPPORT>(surface, at, span_hints, charged)
     }
 }
 
@@ -1227,6 +1255,28 @@ fn surface_first_with_support<const N: usize>(
         }
         NurbsPoleGrid::Rational { rows } => {
             grid_lanes::<_, true, 1, 3, 2, N, false, SurfaceFirstLanes>(rows, &bases, charged, None)
+        }
+    }
+}
+
+fn surface_foot_jet_with_support<const N: usize>(
+    surface: &NurbsSurface,
+    at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
+    charged: bool,
+) -> Option<SurfaceJetLanes> {
+    let mut bases = [AxisBasis::<N>::EMPTY; 2];
+    surface_bases::<2, N>(surface, at, &mut bases, span_hints, charged)?;
+    match surface.pole_grid() {
+        NurbsPoleGrid::Polynomial { rows } => {
+            grid_lanes_with::<_, false, 2, 6, 3, N, false, true, SurfaceJetLanes>(
+                rows, &bases, charged, None,
+            )
+        }
+        NurbsPoleGrid::Rational { rows } => {
+            grid_lanes_with::<_, true, 2, 6, 3, N, false, true, SurfaceJetLanes>(
+                rows, &bases, charged, None,
+            )
         }
     }
 }
@@ -1425,6 +1475,28 @@ fn grid_lanes<
     charged: bool,
     basis_out: Option<&mut Option<FastBasisPair>>,
 ) -> Option<Out> {
+    grid_lanes_with::<P, RATIONAL, ORDER, S, L, N, WANT_CACHE, false, Out>(
+        rows, bases, charged, basis_out,
+    )
+}
+
+#[inline]
+fn grid_lanes_with<
+    P: GridPole,
+    const RATIONAL: bool,
+    const ORDER: usize,
+    const S: usize,
+    const L: usize,
+    const N: usize,
+    const WANT_CACHE: bool,
+    const RELAXED_SECOND: bool,
+    Out: GridOutput,
+>(
+    rows: &[Vec<P>],
+    bases: &[AxisBasis<N>; 2],
+    charged: bool,
+    basis_out: Option<&mut Option<FastBasisPair>>,
+) -> Option<Out> {
     let (sums, reference) = contract::<P, RATIONAL, S, L, N>(rows, bases)?;
     if !sums[POINT].sum[3].is_normal() {
         return None;
@@ -1494,19 +1566,26 @@ fn grid_lanes<
     } else {
         None
     };
+    let second_acceptance = if RELAXED_SECOND {
+        acceptance * SECOND_SANITY_FACTOR
+    } else {
+        acceptance
+    };
     let second = match (ORDER >= 2, &first) {
-        (true, Some(_)) => partials.accepted([DUU, DUV, DVV], acceptance).map(|lanes| {
-            let work = if charged {
-                u_basis.curvature_work()
-                    + v_basis.curvature_work()
-                    + sum_work(DUU)
-                    + sum_work(DUV)
-                    + sum_work(DVV)
-            } else {
-                0
-            };
-            (lanes, work)
-        }),
+        (true, Some(_)) => partials
+            .accepted([DUU, DUV, DVV], second_acceptance)
+            .map(|lanes| {
+                let work = if charged {
+                    u_basis.curvature_work()
+                        + v_basis.curvature_work()
+                        + sum_work(DUU)
+                        + sum_work(DUV)
+                        + sum_work(DVV)
+                } else {
+                    0
+                };
+                (lanes, work)
+            }),
         _ => None,
     };
     let point_cache = if WANT_CACHE && ORDER == 0 && N == CUBIC_SUPPORT {
