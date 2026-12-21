@@ -15744,7 +15744,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The 572-byte form stores a finite 16-value f64 matrix at offset 77 for Boolean operations, and the 578-byte form stores the same matrix"
 size = 128
-note = "The block begins at primary indexed scope offset 77. Its final row is `(0, 0, 0, 1)`; the 572-byte form carries Boolean operations and the 578-byte form carries new body."
+note = "The block begins at primary indexed scope offset 77. Its final row is `(0, 0, 0, 1)`."
 
 [[record.field]]
 name = "matrix"
@@ -62395,7 +62395,7 @@ source = "spec"
 anchor = "The section-shape word is 15 bytes after the position word"
 
 [[record]]
-name = "coil_matrix_new_body_section"
+name = "coil_matrix_578_section"
 kind = "byte"
 section = "3.1"
 anchor = "The matrix forms store the section position"
