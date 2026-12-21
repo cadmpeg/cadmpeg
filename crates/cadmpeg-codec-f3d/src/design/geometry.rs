@@ -2685,6 +2685,7 @@ fn match_member_rings(
     let mut joined_rings = 0usize;
     let mut crossing_runs = false;
     let mut coincident = false;
+    let mut coincident_circle_piece = false;
     let mut identity_unique = true;
     for (ring_index, members) in rings.iter().enumerate() {
         let mut found = None;
@@ -2752,12 +2753,36 @@ fn match_member_rings(
                 }
                 if *joined || (counted.is_some() && ring.shared_fragments() != 0) {
                     let program = geometric!(counted.and_then(|counted| counted.get(ring_index)));
-                    let holds = counted_incidence::ring_holds(
+                    let mut holds = counted_incidence::ring_holds(
                         ring, program, entities, tolerance, work, ctx,
                     )?;
+                    let mut used_twin_pi = false;
+                    if !holds && counted_coincident {
+                        holds = counted_incidence::ring_holds_without_circle_seams(
+                            ring, program, entities, tolerance, work, ctx,
+                        )?;
+                        if !holds {
+                            let named = program
+                                .iter()
+                                .map(|(use_, _)| &use_.entity)
+                                .collect::<HashSet<_>>();
+                            let selected = entities
+                                .iter()
+                                .filter(|entity| named.contains(entity.id()))
+                                .cloned()
+                                .collect::<Vec<_>>();
+                            if member_loop_union::validate_twin_circle_coincident(
+                                ring, &selected, program, tolerance, work, ctx,
+                            )? {
+                                holds = true;
+                                used_twin_pi = true;
+                            }
+                        }
+                    }
                     if !holds {
                         continue;
                     }
+                    coincident_circle_piece |= used_twin_pi;
                 }
                 if found.is_some() {
                     return Ok(None);
@@ -2819,6 +2844,7 @@ fn match_member_rings(
         assumptions: MemberRingAssumptions {
             coincident,
             island_absence,
+            coincident_circle_piece,
         },
         joined_rings,
     }))
@@ -2860,6 +2886,9 @@ pub(super) struct MemberRingAssumptions {
     /// Whether a curve outside the arrangement can lie inside a selected
     /// face, so that its region assumes that the curve makes no island in it.
     pub(super) island_absence: bool,
+    /// Whether a coincident twin circle took an assumed node at angle pi
+    /// that canceled across adjacent pieces.
+    pub(super) coincident_circle_piece: bool,
 }
 
 impl MemberRingRegions {
@@ -3190,8 +3219,17 @@ fn arrangement_intersection_nodes(
                     {
                         continue;
                     }
+                    let mut found = false;
                     if let Some(points) = analytic_segment_intersections(left_seg, right_seg) {
                         for point in points.into_iter().flatten() {
+                            arrangement_node(&mut nodes, point, tolerance);
+                            found = true;
+                        }
+                    }
+                    if !found {
+                        if let Some(point) =
+                            segment_roundoff_touch_point(left_seg, right_seg, tolerance)
+                        {
                             arrangement_node(&mut nodes, point, tolerance);
                         }
                     }
@@ -5008,6 +5046,88 @@ pub(super) fn collinear_line_segments(
         return None;
     }
     Some(length.min(c_along.max(d_along)) - 0.0_f64.max(c_along.min(d_along)))
+}
+
+/// Angular tolerance in radians for treating an arc span as a full circle.
+const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
+
+/// ULP multiplier for IEEE-754 rounding tolerance in segment touch recovery.
+const ROUNDOFF_TOUCH_ULP_FACTOR: f64 = 128.0;
+
+/// Return a single touch point when two analytic segments miss exact
+/// intersection only by IEEE-754 rounding noise (capped at `tolerance`):
+/// either a line–arc/circle tangency with a slightly negative discriminant, or
+/// a non-collinear line–line endpoint landing just off the other segment.
+pub(super) fn segment_roundoff_touch_point(
+    left: &ProfileBoundarySegment,
+    right: &ProfileBoundarySegment,
+    tolerance: f64,
+) -> Option<Point2> {
+    if !tolerance.is_finite() || tolerance <= 0.0 {
+        return None;
+    }
+    match (left, right) {
+        (ProfileBoundarySegment::Line { start, end }, arc @ ProfileBoundarySegment::Arc { .. })
+        | (arc @ ProfileBoundarySegment::Arc { .. }, ProfileBoundarySegment::Line { start, end }) =>
+        {
+            let ProfileBoundarySegment::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } = arc
+            else {
+                return None;
+            };
+            let r = radius.get();
+            let dx = end.u - start.u;
+            let dy = end.v - start.v;
+            let len_sq = dx * dx + dy * dy;
+            if len_sq == 0.0 || !len_sq.is_finite() {
+                return None;
+            }
+            let scale = [r, center.u, center.v, start.u, start.v, end.u, end.v]
+                .into_iter()
+                .map(f64::abs)
+                .fold(1.0_f64, f64::max);
+            let eps = (ROUNDOFF_TOUCH_ULP_FACTOR * f64::EPSILON * scale).min(tolerance);
+            let t = ((center.u - start.u) * dx + (center.v - start.v) * dy) / len_sq;
+            if !(0.0..=1.0).contains(&t) {
+                return None;
+            }
+            let point = Point2::new(start.u + t * dx, start.v + t * dy);
+            if (point_distance(point, *center) - r).abs() > eps {
+                return None;
+            }
+            let full_turn = (*end_angle - *start_angle).abs()
+                >= std::f64::consts::TAU - FULL_CIRCLE_SPAN_TOLERANCE;
+            if !full_turn {
+                let angle = (point.v - center.v).atan2(point.u - center.u);
+                directed_angle_parameter(angle, *start_angle, *end_angle)?;
+            }
+            Some(point)
+        }
+        (
+            ProfileBoundarySegment::Line { start: a, end: b },
+            ProfileBoundarySegment::Line { start: c, end: d },
+        ) => {
+            if collinear_line_segments(left, right, tolerance).is_some() {
+                return None;
+            }
+            let scale = [a.u, a.v, b.u, b.v, c.u, c.v, d.u, d.v]
+                .into_iter()
+                .map(f64::abs)
+                .fold(1.0_f64, f64::max);
+            let eps = (ROUNDOFF_TOUCH_ULP_FACTOR * f64::EPSILON * scale).min(tolerance);
+            for (pt, s0, s1) in [(*a, *c, *d), (*b, *c, *d), (*c, *a, *b), (*d, *a, *b)] {
+                if point_segment_distance(pt, (s0, s1)) <= eps {
+                    return Some(pt);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn analytic_segment_intersections(
