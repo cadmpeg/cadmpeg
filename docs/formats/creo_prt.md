@@ -2334,7 +2334,9 @@ when the stateful production cannot consume its ten slots. A leading `e4`
 therefore admits a literal positive unit. A four-unit stateful domain prefix
 also admits the literal production; this includes four initial `0f` bytes.
 When the stateful envelope conflicts with an available local frame, a literal
-envelope that agrees with that frame supplies the coordinates. For an
+envelope that agrees with that frame supplies the coordinates. A bare `04`
+literal in either production is `3f ef ff ff ff ff ff ff`, the largest double
+below one. For an
 axis-aligned frame, both corner coordinates on its normal axis equal the
 frame origin coordinate. For an inclined frame, the four mapped UV corners
 have the stored XYZ bounding-box extrema. An envelope without a complete
