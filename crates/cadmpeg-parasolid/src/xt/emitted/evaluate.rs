@@ -181,6 +181,12 @@ pub fn nurbs_surface_partials(
 const MAX_LOCAL_FOOT_STEPS: usize = 16;
 /// Model-space step tolerance for seeded NURBS surface foot convergence, mm.
 const LOCAL_FOOT_STEP_TOLERANCE_MM: f64 = 1.0e-13;
+/// Squared residual-to-tangent-scale ratio above which seeded NURBS surface
+/// foot projection switches to Hessian steps.
+const LOCAL_FOOT_OFF_SURFACE_RATIO_SQ: f64 = 1.0e-8;
+/// Model-space move magnitude below which seeded NURBS surface foot
+/// projection returns to first-order Gauss-Newton steps, mm.
+const LOCAL_FOOT_SETTLED_MOVE_MM: f64 = 1.0e-4;
 
 fn local_nurbs_surface_foot(
     ctx: &DecodeContext<'_>,
@@ -246,7 +252,7 @@ fn local_nurbs_surface_foot(
     let mut force_second = false;
     let mut prev_move_norm = f64::INFINITY;
     for iter in 0..MAX_LOCAL_FOOT_STEPS {
-        let near_settled = prev_move_norm < 1.0e-4;
+        let near_settled = prev_move_norm < LOCAL_FOOT_SETTLED_MOVE_MM;
         let want_second = use_second && (!near_settled || force_second);
         force_second = false;
         let (mut p, mut du, mut dv, mut second) = if want_second {
@@ -297,7 +303,7 @@ fn local_nurbs_surface_foot(
         let mut juu = du.dot(du);
         let mut juv = du.dot(dv);
         let mut jvv = dv.dot(dv);
-        let off_surface = dist_sq > 1.0e-8 * (juu + jvv);
+        let off_surface = dist_sq > LOCAL_FOOT_OFF_SURFACE_RATIO_SQ * (juu + jvv);
         let gn_stalled = iter > 0 && !want_second && grad_sq > 0.25 * prev_grad_sq;
         if !want_second && (off_surface || gn_stalled) {
             use_second = true;
