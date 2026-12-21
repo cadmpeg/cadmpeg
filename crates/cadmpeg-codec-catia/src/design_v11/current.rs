@@ -84,6 +84,22 @@ pub(super) fn assign(ir: &mut CadIr) {
     if joins.is_empty() {
         return;
     }
+    let design_objects = ir
+        .native
+        .namespace("catia")
+        .and_then(|namespace| {
+            namespace
+                .arenas()
+                .iter()
+                .find(|(name, _)| name.as_str() == "design_objects")
+                .map(|(_, records)| {
+                    records
+                        .iter()
+                        .map(|record| record.id().to_owned())
+                        .collect::<BTreeSet<_>>()
+                })
+        })
+        .unwrap_or_default();
     let mut current = Vec::new();
     for (body, members) in joins {
         let Some(container) = ir
@@ -97,7 +113,8 @@ pub(super) fn assign(ir: &mut CadIr) {
         let Some(at) = current_position(container) else {
             continue;
         };
-        let native_ref = body_native_ref(graph_offset, entity_of(body.as_str()));
+        let native_ref = body_native_ref(graph_offset, entity_of(body.as_str()))
+            .filter(|id| design_objects.contains(id.as_str()));
         current.push(CurrentState {
             at,
             bodies: members,
