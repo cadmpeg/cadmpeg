@@ -121,8 +121,7 @@ pub(super) fn assign(ir: &mut CadIr, owners: &[Option<u32>]) {
         let Some(at) = current_position(container, result) else {
             continue;
         };
-        let native_ref = body_native_ref(graph_offset, entity_of(body.as_str()))
-            .filter(|id| design_objects.contains(id.as_str()));
+        let native_ref = body_native_ref(graph_offset, entity_of(body.as_str()), &design_objects);
         current.push(CurrentState {
             at,
             bodies: members,
@@ -137,7 +136,7 @@ pub(super) fn assign(ir: &mut CadIr, owners: &[Option<u32>]) {
             bodies: members,
             poses: BTreeMap::new(),
             status: EvaluationStatus::Current,
-            native_ref: body_native_ref(graph_offset, entity_of(feature.as_str())),
+            native_ref: body_native_ref(graph_offset, entity_of(feature.as_str()), &design_objects),
         });
     }
     if current.is_empty() {
@@ -549,8 +548,18 @@ fn entity_of(id: &str) -> Option<u32> {
     id.rsplit_once('-')?.1.parse().ok()
 }
 
-fn body_native_ref(graph_offset: u64, entity_id: Option<u32>) -> Option<Identity> {
-    Identity::new(crate::native::design_object_id(graph_offset, entity_id?)).ok()
+/// The design object of `entity_id`, only when the native design objects
+/// hold it.
+fn body_native_ref(
+    graph_offset: u64,
+    entity_id: Option<u32>,
+    design_objects: &BTreeSet<String>,
+) -> Option<Identity> {
+    let id = crate::native::design_object_id(graph_offset, entity_id?);
+    if !design_objects.contains(&id) {
+        return None;
+    }
+    Identity::new(id).ok()
 }
 
 #[cfg(test)]
