@@ -218,7 +218,7 @@ fn charge_kept_relations(kept: &[String], losses: &mut Vec<LossNote>) {
             "Typed-reference dimension frame {frame} stores members other than the relation of its parameter; the relation of the companion reading is kept."
         )));
     }
-    let rest = kept.len().saturating_sub(TYPED_MEMBER_NOTES);
+    let rest = kept.get(TYPED_MEMBER_NOTES..).map_or(0, <[_]>::len);
     if rest != 0 {
         losses.push(crate::loss::F3dLossCode::DimensionTypedMemberAssumed.note(format!(
             "{rest} further typed-reference dimension frame(s) store members other than the relation of their parameter; the relation of the companion reading is kept."

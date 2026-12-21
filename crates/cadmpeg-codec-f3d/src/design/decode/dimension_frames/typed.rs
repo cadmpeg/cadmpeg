@@ -259,7 +259,7 @@ fn charge_paired_flags(flagged: &[&str], losses: &mut Vec<LossNote>) {
             "Typed-reference dimension frame {id} stores paired flag byte 1, whose meaning is not read."
         )));
     }
-    let rest = flagged.len().saturating_sub(PAIRED_FLAG_NOTES);
+    let rest = flagged.get(PAIRED_FLAG_NOTES..).map_or(0, <[_]>::len);
     if rest != 0 {
         losses.push(F3dLossCode::DimensionPairedFlagUnread.note(format!(
             "{rest} further typed-reference dimension frame(s) store paired flag byte 1, whose meaning is not read."
