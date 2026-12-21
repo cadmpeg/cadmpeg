@@ -1005,7 +1005,7 @@ fn edge_height_is_bounded(
 /// from its start plane along its direction, or on both sides of the profile
 /// plane for a symmetric extent. `None` for a start, direction or
 /// side that is not a blind distance without draft.
-fn extent_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
+pub(super) fn extent_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     let start = match travel.start {
         TravelStart::ProfilePlane => 0.0,
         TravelStart::Offset(offset) => offset,
