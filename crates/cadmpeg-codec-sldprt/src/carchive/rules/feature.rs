@@ -8,6 +8,9 @@ pub(crate) mod base_body;
 pub(crate) mod bend_data;
 mod blend;
 mod bounding_box;
+pub(crate) mod dome;
+pub(crate) mod loft;
+pub(crate) mod pmark_close;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 mod cut_list_material;
@@ -1334,32 +1337,6 @@ pub(crate) const PROFILE_OWNERS: &[&str] = &[
     "moRevCut_c",
 ];
 
-/// `PLNDATA` = the four plane-data classes + `CONSTRAINTPLN` + `REFPLN`.
-pub(crate) const PLNDATA: &[&str] = &[
-    "moDefaultRefPlnData_c",
-    "moFaceRefPlnData_c",
-    "moAbsoluteRefPlnData_c",
-    "moFixedRefPlnData_c",
-    "moConstraintCoincPlaneRefplaneData_c",
-    "moConstraintMidPlaneRefplaneData_c",
-    "moConstraintCoincLinePerpPlaneRefplaneData_c",
-    "moConstraintCoincTwoLinesRefplaneData_c",
-    "moConstraintCoincCurveRefplaneData_c",
-    "moConstraintCoincLineParallelPlaneRefplaneData_c",
-    "moConstraintCoincLineAtAnglePlaneRefplaneData_c",
-    "moConstraintCoincTwoPointsPerpPlnRefplaneData_c",
-    "moConstraintCoincLinePerpLineRefplaneData_c",
-    "moConstraintPerpPlnTanOneCylinderRefplaneData_c",
-    "moConstraintTanCylAtAnglePlaneRefplaneData_c",
-    "moConstraintCoincLineTanOneCylinderRefplaneData_c",
-    "moConstraintCoincPointPerpTwoPlnsRefplaneData_c",
-    "moPerLinePtRefPlnData_c",
-    "moLinePtRefPlnData_c",
-    "moFacePtRefPlnData_c",
-    "moRefAtAngleData_c",
-    "moRefThreePtsData_c",
-];
-
 /// Three i32 -12345.
 pub(crate) const M12345: [u8; 12] = [
     0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
@@ -1574,6 +1551,7 @@ fn block_owner(class: &str) -> Option<String> {
         || matches!(
             class,
             "moDetailCabinet_c"
+                | "moMirrorStock_c"
                 | "moHoleWzd_c"
                 | "moMirrorPattern_c"
                 | "moMirrorSolid_c"
@@ -1619,7 +1597,7 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         let kid = block_kid(reader, owner.as_ref())?;
         let plane = kid.obj_class() == Some("moRefPlane_c");
         kids.push(kid);
-        if plane && isclass(reader, reader.p, PLNDATA)? {
+        if plane && ref_plane::plndata_at(reader, reader.p)? {
             reader.ptr(None)?;
         }
         while class == "moFoldUpDownSketchFolder_c"
@@ -2205,6 +2183,9 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             && reader.eq(reader.p + 14, &[1, 0, 0, 0])
         {
             (14, false)
+        } else if loft::body_list_head_at(reader, reader.p) {
+            // Ten zero bytes and u32 `1`, then u32 `1` and the bodies.
+            (loft::BODY_LIST_HEAD_ZEROS, false)
         } else if !reader.eq(reader.p + 18, &[1, 0, 0, 0])
             && reader.zeros(reader.p, BODY_HEAD_SHORT_ZEROS + 18)
         {
@@ -2220,6 +2201,9 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         }
         if !short {
             reader.expect_bytes(&[1, 0, 0, 0], "")?;
+        }
+        if count == loft::BODY_LIST_HEAD_ZEROS && reader.eq(reader.p, &[1, 0, 0, 0]) {
+            padding = loft::head_bodies(reader)?;
         }
     }
     let mut head = V::map([
@@ -5362,6 +5346,8 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
         let tail_word = if r.eq(r.p, &[1, 0, 0, 0]) && r.zeros(r.p + 4, 10) && objat(r, r.p + 14) {
             // u32 `1` and ten zero bytes in place of the fourteen.
             r.u32()?
+        } else if let Some(close) = pmark_close::counted(r)? {
+            return Ok(close);
         } else if ver_or(r, u32::MAX) < PMARK_LONG_CLOSE_VERSION {
             let short_end = r.p + PMARK_SHORT_CLOSE_ZEROS;
             if !(short_end == r.len() || objat(r, short_end))
@@ -8095,8 +8081,13 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
     let mut dims = Vec::new();
     displays(reader, &mut dims)?;
     let cf = reader.ptr(Some(&["moCompFeature_c"]))?;
-    reader.skip(33);
-    reader.ptr(Some(&["moCompEdge_c"]))?;
+    if let Some(lead) = bend_data::null_feature_lead(reader, &cf)? {
+        // No feature component: the bend's display objects follow the lead.
+        reader.skip(lead);
+    } else {
+        reader.skip(33);
+        reader.ptr(Some(&["moCompEdge_c"]))?;
+    }
     displays(reader, &mut dims)?;
     if reader.p + 8 <= reader.len()
         && reader.eq(reader.p, &[0x00, 0x00, 0x80, 0x00, 0x08, 0x00, 0x00, 0x00])
@@ -8147,7 +8138,11 @@ pub(crate) fn framed_tail_from(
     frame_reach: usize,
 ) -> Res<()> {
     let mut objects = false;
-    let owner = reader.st.block_owner.take();
+    let owner = reader
+        .st
+        .block_owner
+        .take()
+        .filter(|owner| bend_data::bounds_tail(reader, owner));
     let end = loop {
         if let Some(z) = (0..=FRAMED_BLOB_LEAD).find(|&z| {
             reader.zeros(reader.p, z)
@@ -9328,132 +9323,6 @@ fn attribute_parameter_at(r: &Reader<'_>, at: usize) -> bool {
             .is_some_and(|c| c.ends_with("Parameter_c"))
 }
 
-/// The most bytes a loft's block spans between its objects.
-const LOFT_FRAME_REACH: usize = 32768;
-
-/// The classes a loft's block holds among its values.
-const LOFT_MEMBERS: &[&str] = &[
-    "moGeneralCurveRef_w",
-    "moCompEntGroup_c",
-    "moContourChooser_c",
-    "moWireContact_c",
-    "moLoftSynchRef_c",
-    "moCompProfile_c",
-    "moCompEdge_c",
-    "moCompFace_c",
-];
-
-/// The u32 `1` and u16 `1` before a loft cut's units.
-const LOFT_CUT_UNITS_LEAD: [u8; 6] = [1, 0, 0, 0, 1, 0];
-
-/// `moBlend_c`, `moBlendCut_c`: a loft or a loft cut: a feature, a body head,
-/// the profile ids, a closing id, the option words (a loft cut's units), a
-/// mark record, the profile curves, the wire contact pairs and a block that
-/// ends at the next named object. The block is open item EV-10.
-pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
-    let class = r.last_class().map_or_else(String::new, |c| c.to_string());
-    let mut n = feature(r, &class)?;
-    let head = bodyhead(r, &class)?;
-    let (profiles, closing) = if isclass(r, r.p, PMARK)? {
-        (V::None, 0)
-    } else {
-        let profiles = loft_ids(r)?;
-        let closing = r.u32()?;
-        r.expect_zeros(8, "loft zeros after the profile ids")?;
-        if r.eq(r.p, &LOFT_CUT_UNITS_LEAD) {
-            // A loft cut's u32 `1` and u16 `1`, then its per-body units.
-            r.skip(LOFT_CUT_UNITS_LEAD.len());
-            units(r)?;
-        } else {
-            r.expect_bytes(&LOFT_OPTIONS, "loft options")?;
-        }
-        (profiles, closing)
-    };
-    let mark = r.ptr(Some(PMARK))?;
-    r.u32()?;
-    let k = r.u16()?;
-    let mut curves = Vec::new();
-    for _ in 0..k {
-        curves.push(V::from(r.ptr(None)?));
-    }
-    let c = r.u16()?;
-    let mut contacts = Vec::new();
-    for _ in 0..c {
-        let contact = r.ptr(Some(&["moWireContact_c"]))?;
-        let curve = r.ptr(None)?;
-        contacts.push(V::List(vec![V::from(contact), V::from(curve)]));
-    }
-    let at = r.p;
-    let mut parts = Vec::new();
-    framed_members(r, &mut parts, LOFT_MEMBERS, LOFT_FRAME_REACH, false)?;
-    let block = r.slice(at, r.p - at).to_vec();
-    n.set("head", head);
-    n.set("profiles", profiles);
-    n.set("closing", V::from(closing));
-    n.set("mark", V::from(mark));
-    n.set("curves", V::from(curves));
-    n.set("contacts", V::from(contacts));
-    n.set("parts", V::from(parts));
-    n.set("block", V::Bytes(block));
-    Ok(n)
-}
-
-/// The bytes after a loft's closing id and zero bytes: u32 `1` and the
-/// option words.
-const LOFT_OPTIONS: [u8; 30] = [
-    1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
-];
-/// The most profile ids a loft holds.
-const LOFT_PROFILES: u32 = 1024;
-
-/// A loft's u32 profile count and that many u32 profile ids.
-fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
-    let n = r.u32()?;
-    if n > LOFT_PROFILES {
-        return Err(bad(format!("loft profile count {n}")));
-    }
-    let mut ids = Vec::new();
-    for _ in 0..n {
-        ids.push(V::from(r.u32()?));
-    }
-    Ok(V::from(ids))
-}
-
-/// `moDome_c`, `moPPGordonFeature_c`: a feature, 58 bytes, a mark record
-/// and a block that ends at the next named object.
-pub(crate) fn dome(r: &mut Reader<'_>, class: &str) -> Res<V> {
-    let mut n = feature(r, class)?;
-    let lead = r.slice(r.p, DOME_LEAD).to_vec();
-    if !isclass(r, r.p + DOME_LEAD, PMARK)? {
-        return Err(bad(format!(
-            "{class}: no mark record at +{}",
-            r.p + DOME_LEAD
-        )));
-    }
-    r.skip(DOME_LEAD);
-    let mark = r.ptr(Some(PMARK))?;
-    let mut parts = Vec::new();
-    let (before_frame, reach): (&[&str], usize) = if class == "moPPGordonFeature_c" {
-        (&["moCompFace_c"], GORDON_FRAME_REACH)
-    } else if class == "moDome_c" {
-        // The dome's faces.
-        (&["suObList"], FRAME_REACH)
-    } else {
-        (&[], FRAME_REACH)
-    };
-    framed_tail_from(
-        r,
-        &mut parts,
-        &format!("{class}: no next object"),
-        before_frame,
-        reach,
-    )?;
-    n.set("lead", V::Bytes(lead));
-    n.set("mark", V::from(mark));
-    n.set("parts", V::from(parts));
-    Ok(n)
-}
-
 /// `moAPattern_c`: a fill pattern: a feature, its body head and its mark
 /// record, then a block that ends at the next named object.
 pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
@@ -9569,10 +9438,6 @@ pub(crate) fn fill_rings_at(r: &Reader<'_>, at: usize) -> bool {
         && r.pf64(first + 29).is_ok_and(|weight| weight == 1.0)
         && r.zeros(first + FILL_POINT_BYTES - 1, 1)
 }
-
-/// The bytes between a dome's or Gordon surface's feature block and its
-/// mark record.
-const DOME_LEAD: usize = 58;
 
 /// How far after a deleted body its body selector can start.
 const DELETE_BODY_SELECTOR_REACH: usize = 64;

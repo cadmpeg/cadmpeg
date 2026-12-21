@@ -534,7 +534,7 @@ fn unreached_edge_on_a_walked_curve_falls_back() {
 }
 
 #[test]
-fn unreached_record_with_a_subtype_reference_falls_back() {
+fn unreached_record_with_a_subtype_reference_stays_incremental_and_admits() {
     let mut a = fixture();
     a.get_mut(&11).unwrap().tokens = vec![
         Token::SubtypeOpen,
@@ -557,7 +557,89 @@ fn unreached_record_with_a_subtype_reference_falls_back() {
         ),
     );
     let stats = compare_step(&a, &b, &Slots::from([40]), None);
-    assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    assert_eq!(stats.decoded_records, a.len() + 1);
+}
+
+#[test]
+fn unreached_record_with_cyclic_or_deep_subtype_reference_hits_nesting_limit() {
+    let mut a = fixture();
+    a.get_mut(&11).unwrap().tokens = vec![
+        Token::SubtypeOpen,
+        Token::Ident("example".into()),
+        Token::SubtypeOpen,
+        Token::Ident("ref".into()),
+        Token::Long(1),
+        Token::SubtypeClose,
+        Token::SubtypeClose,
+    ]
+    .into();
+    a.insert(
+        40,
+        record(
+            40,
+            "unused",
+            vec![
+                Token::SubtypeOpen,
+                Token::Ident("inner".into()),
+                Token::SubtypeClose,
+            ],
+        ),
+    );
+    let mut b = a.clone();
+    b.insert(
+        41,
+        record(
+            41,
+            "unused",
+            vec![
+                Token::SubtypeOpen,
+                Token::Ident("ref".into()),
+                Token::Long(0),
+                Token::SubtypeClose,
+            ],
+        ),
+    );
+    let bytes: Vec<u8> = Vec::new();
+    let mut archive: HistoricalRecordArchive = a
+        .iter()
+        .map(|(&slot, record)| (slot, record.clone()))
+        .collect();
+    let versions_a: crate::history_records::fast_map::FastMap<i64, i64> =
+        a.keys().map(|&slot| (slot, slot)).collect();
+    let mut versions_b = crate::history_records::fast_map::FastMap::default();
+    for (&slot, rec) in &b {
+        let rev = if slot == 41 { 1041 } else { slot };
+        archive.insert(rev, rec.clone());
+        versions_b.insert(slot, rev);
+    }
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_recursion_depth = 1;
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    let mut stats = Statistics::default();
+    binder
+        .update(&a.keys().copied().collect(), &versions_a)
+        .unwrap();
+    binder.rebuild_units();
+    let full_previous = binder.full(&ctx, &bytes, &mut stats).unwrap().unwrap();
+    let mut previous = super::IndexedTopology::from(full_previous);
+    let err = binder
+        .incremental(
+            &ctx,
+            &mut previous,
+            &Slots::from([41]),
+            &versions_b,
+            &bytes,
+            &mut stats,
+        )
+        .expect_err("incremental path must reject subtype nesting overflow");
+    assert!(
+        err.to_string().contains("RecursionDepth"),
+        "unexpected error: {err}"
+    );
 }
 
 #[test]
@@ -582,7 +664,7 @@ fn point_of_a_free_saved_edge_falls_back() {
 }
 
 #[test]
-fn changed_definition_with_uncovered_reference_falls_back() {
+fn changed_definition_with_uncovered_reference_stays_incremental_and_admits() {
     let mut a = fixture();
     a.insert(
         40,
@@ -611,7 +693,8 @@ fn changed_definition_with_uncovered_reference_falls_back() {
     ]
     .into();
     let stats = compare_step(&a, &b, &Slots::from([11]), None);
-    assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    assert!(stats.decoded_records > a.len());
 }
 
 #[test]
@@ -1555,4 +1638,59 @@ fn binder_update_ids_btreemap_maintains_sorted_definition_slots_and_counts() {
         .expect("remove defs");
     assert_eq!(binder.definitions_len, 1);
     assert_eq!(binder.definitions.keys().copied().collect::<Vec<_>>(), [17]);
+}
+
+#[test]
+fn build_container_units_matches_serial_container_unit() {
+    let mut records = BTreeMap::new();
+    let mut versions = crate::history_records::fast_map::FastMap::default();
+    let mut body_slots = Vec::new();
+    for i in 0_i64..20 {
+        let body = 1 + i * 10;
+        let lump = body + 1;
+        let shell = body + 2;
+        records.insert(body, refs(body, "body", &[(0, lump)]));
+        records.insert(lump, refs(lump, "lump", &[(3, shell), (5, body)]));
+        records.insert(shell, refs(shell, "shell", &[(7, lump)]));
+        versions.insert(body, body);
+        versions.insert(lump, lump);
+        versions.insert(shell, shell);
+        body_slots.push(body);
+    }
+    let archive: crate::history_records::archive::HistoricalRecordArchive =
+        records.into_iter().collect();
+    let all_slots: Slots = versions.keys().copied().collect();
+    let budget = cadmpeg_core::decode::WorkBudget::new(4096);
+    let mut binder = super::Binder::new(&archive, None, &budget);
+    binder.update(&all_slots, &versions).expect("init");
+    let bodies: Vec<super::SlotId> = body_slots
+        .iter()
+        .map(|&slot| binder.interner.get(slot).expect("interned body"))
+        .collect();
+    let mut u_scratch = super::MarkSet::with_capacity(binder.interner.len());
+    let mut p_scratch = Vec::new();
+    let built = super::build_container_units(
+        &binder.live,
+        &binder.interner,
+        &bodies,
+        binder.saved_limit,
+        &mut u_scratch,
+        &mut p_scratch,
+    );
+    assert_eq!(built.len(), bodies.len());
+    for (&body, unit) in bodies.iter().zip(&built) {
+        let expected = super::container_unit(
+            &binder.live,
+            &binder.interner,
+            body,
+            binder.saved_limit,
+            &mut u_scratch,
+            &mut p_scratch,
+        );
+        let actual = unit.as_ref().expect("container unit");
+        assert_eq!(actual.slots, expected.slots);
+        assert_eq!(actual.shells, expected.shells);
+        assert_eq!(actual.row_slots, expected.row_slots);
+        assert_eq!(actual.kept_faces, expected.kept_faces);
+    }
 }
