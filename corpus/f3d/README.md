@@ -229,15 +229,6 @@ Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origi
 | `symmetric_surface_revolve.f3d` | Closed rectangle at `x = 5..10 mm`, `z = 0..10 mm` | 1 surface body | `706.85835` | 4 (cylinders at radii `5` and `10 mm`, plus two planar annular faces) |
 | `open_profile_surface_revolve.f3d` | Open line from `(10, 0, 0)` to `(10, 0, 10) mm` via `createOpenProfile` | 1 surface body | `314.15927` | 1 cylindrical face |
 
-### Guide-rail sweeps
-
-Built through the Fusion API in Fusion `2706.1.17`. A circle of radius `3 mm` on `XY` is swept `30 mm` along the `Z` axis with one guide rail in the `XZ` plane that leaves the axis.
-
-| File | Profile scaling | Extent | Volume (mm³) | Bounding box (mm) |
-| --- | --- | --- | ---: | --- |
-| `sweep_rail_stretch.f3d` | Stretch | Perpendicular to path | `1454.3933` | `(−6.022, −3, 0)..(6.022, 3, 30)` |
-| `sweep_rail_full_extent.f3d` | Scale | Full extents | `2554.565` | `(−6.022, −6.022, 0)..(6.022, 6.022, 30)` |
-
 ### Surface loft
 
 Built through the Fusion API in Fusion `2706.1.17`. `Sketch1` has a circle of radius `10 mm` on the `XY` plane, and `Sketch2` has a circle of radius `6 mm` on a plane offset `20 mm` from `XY`. `Loft1` is a new-body Loft of the two profiles with `isSolid = false`.
@@ -246,6 +237,15 @@ Built through the Fusion API in Fusion `2706.1.17`. `Sketch1` has a circle of ra
 | --- | --- | ---: | ---: | ---: | --- |
 | `reverse_normal_loft_control.f3d` | `Loft1` only | 1 surface body | `0` | `1025.2187` | 1 cone face |
 | `reverse_normal_loft.f3d` | `Loft1`, then `Reverse Normal` of the Loft body | 1 surface body | `0` | `1025.2187` | 1 cone face |
+
+### Guide-rail sweeps
+
+Built through the Fusion API in Fusion `2706.1.17`. A circle of radius `3 mm` on `XY` is swept `30 mm` along the `Z` axis with one guide rail in the `XZ` plane that leaves the axis.
+
+| File | Profile scaling | Extent | Volume (mm³) | Bounding box (mm) |
+| --- | --- | --- | ---: | --- |
+| `sweep_rail_stretch.f3d` | Stretch | Perpendicular to path | `1454.3933` | `(−6.022, −3, 0)..(6.022, 3, 30)` |
+| `sweep_rail_full_extent.f3d` | Scale | Full extents | `2554.565` | `(−6.022, −6.022, 0)..(6.022, 6.022, 30)` |
 
 ### Reverse Normal
 
