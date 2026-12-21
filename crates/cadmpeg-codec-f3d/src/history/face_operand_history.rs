@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face operand history candidates and transitions.
 
-use super::binding_histories::{visit_histories_parallel, BindingHistories};
+use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
 use super::cache::SnapshotCache;
 use super::edge_operand_history::keep_first_error;
@@ -344,13 +344,14 @@ pub(crate) fn bind_face_operand_history_candidates(
     }
     let mut first_error = None;
     let mut withdrawals = super::fallback_face::Withdrawals::default();
-    let results = visit_histories_parallel(
+    let results = visit_histories_with_topology(
         histories.reborrow(),
         jobs,
         independent,
         |histories,
          history_index,
          previous_index,
+         topology,
          group,
          (first_error, withdrawals): &mut (Option<_>, super::fallback_face::Withdrawals)| {
             let Some(history) = histories.get(history_index) else {
@@ -360,9 +361,6 @@ pub(crate) fn bind_face_operand_history_candidates(
                 return;
             };
             let held = crate::history_records::HeldTopologies::new(histories);
-            let Some(topology) = held.topology(history, previous) else {
-                return;
-            };
             let mut caches = FaceOperandCaches::default();
             for (position, scope, state_index, operand) in group {
                 let Some(state) = history.states().get(state_index) else {

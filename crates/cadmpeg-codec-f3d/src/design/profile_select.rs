@@ -1908,12 +1908,12 @@ fn historical_face_profile_selection(
     let Some((history, state)) = states.next() else {
         return Ok(None);
     };
-    let Some(topology) = history.topology(state) else {
-        return Ok(None);
-    };
     if states.next().is_some() {
         return Ok(None);
     }
+    let Some(topology) = history.topology(state) else {
+        return Ok(None);
+    };
     let Some(stream) = groups.first().and_then(|group| native_stream(&group.id)) else {
         return Ok(None);
     };

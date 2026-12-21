@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge operand history candidates, transitions, and active edge operands.
 
-use super::binding_histories::{visit_histories_parallel, BindingHistories};
+use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
 use super::face_boundaries::{
     collect_reference_edge_sets, edge_changes_across_state_chain, edge_recipe_reference_context_by,
@@ -212,13 +212,14 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     }
     let mut face_boundaries = FaceBoundaryArena::default();
     let results =
-        visit_histories_parallel(
+        visit_histories_with_topology(
             histories,
             jobs,
             independent,
             |histories,
              history_index,
              previous_index,
+             topology,
              group,
              (first_error, face_boundaries, inferred): &mut (
                 Option<_>,
@@ -232,9 +233,6 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
                     return;
                 };
                 let held = crate::history_records::HeldTopologies::new(histories);
-                let Some(topology) = held.topology(history, previous) else {
-                    return;
-                };
                 let mut caches = EdgeOperandCaches::default();
                 for (position, scope, state_index, operand) in group {
                     let Some(state) = history.states().get(state_index) else {

@@ -1781,6 +1781,21 @@ fn unique_state(
     Some((history.topology(state)?, state))
 }
 
+fn unique_state_with_envelopes(
+    histories: &[AsmHistory],
+    state_id: i64,
+) -> Option<(std::sync::Arc<AsmHistoricalTopology>, &AsmDeltaState)> {
+    let mut states = histories
+        .iter()
+        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
+        .filter(|(_, state)| state.state_id == state_id);
+    let (history, state) = states.next()?;
+    if states.next().is_some() {
+        return None;
+    }
+    Some((history.topology_with_envelopes(state)?, state))
+}
+
 #[derive(Clone, Copy)]
 enum OneOrMany<T> {
     One(T),
