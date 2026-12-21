@@ -37,6 +37,7 @@ use super::StateRecords;
 mod live;
 
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastSet<T> = std::collections::HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 /// No row, position or node.
 const NONE: usize = usize::MAX;
@@ -187,6 +188,12 @@ impl SmallAdj {
     }
 }
 
+/// Threshold of affected nodes scanned by a scoped `unlink` re-walk
+/// before falling back to a full epoch-bump traversal from `seeds`.
+const SCOPED_UNLINK_NODE_THRESHOLD: usize = 4096;
+/// Threshold of live unlink targets handled by the scoped re-walk.
+const SCOPED_UNLINK_TARGET_THRESHOLD: usize = 256;
+
 /// The ids of the graphs of a walk, and, of the last decoded graph, the ids
 /// each one depends on, as [`Brep::retain_bodies`] links them.
 #[derive(Default)]
@@ -195,13 +202,20 @@ struct Graph {
     nodes: FastMap<Box<str>, u32>,
     /// The nodes each node depends on, once for each row that links them.
     out: Vec<SmallAdj>,
+    /// Reverse adjacency mirroring `out`, used to re-seed surviving nodes
+    /// during scoped `unlink` reach updates.
+    rev: Vec<SmallAdj>,
     /// Epoch-stamped reachability marks (`visit_marks[node] == visit_epoch`).
     visit_marks: Vec<u32>,
     visit_epoch: u32,
+    /// Epoch-stamped marks for nodes inside the current scoped `unlink` cone.
+    dead_marks: Vec<u32>,
+    dead_epoch: u32,
     last_seeds: Vec<usize>,
     has_last_reach: bool,
     unlinked_from_visited: bool,
-    linked_from_visited: Vec<u32>,
+    unlinked_targets: Vec<u32>,
+    linked_from_visited: Vec<Link>,
     /// Per-node entity arena index (`0..12`), `UNUSED_ARENA`, or `MULTI_ARENA`.
     key_arena: Vec<u8>,
     /// Per-node key multiplicity in `key_arena[node]`.
@@ -222,7 +236,9 @@ impl Graph {
             .ok_or_else(|| CodecError::malformed("an F3D retention graph holds too many ids"))?;
         self.nodes.insert(id.into(), at);
         self.out.push(SmallAdj::default());
+        self.rev.push(SmallAdj::default());
         self.visit_marks.push(0);
+        self.dead_marks.push(0);
         self.key_arena.push(UNUSED_ARENA);
         self.key_counts.push(0);
         Ok(node)
@@ -237,12 +253,13 @@ impl Graph {
             let src = index_from_u32(source);
             let dst = index_from_u32(target);
             self.out[src].push(target);
+            self.rev[dst].push(source);
             if self.has_last_reach
                 && !self.unlinked_from_visited
                 && self.visit_marks[src] == self.visit_epoch
                 && self.visit_marks[dst] != self.visit_epoch
             {
-                self.linked_from_visited.push(target);
+                self.linked_from_visited.push((source, target));
             }
         }
     }
@@ -250,13 +267,20 @@ impl Graph {
     fn unlink(&mut self, edges: &[Link]) {
         for &(source, target) in edges {
             let src = index_from_u32(source);
+            let dst = index_from_u32(target);
             if self.has_last_reach
                 && !self.unlinked_from_visited
                 && self.visit_marks[src] == self.visit_epoch
             {
-                self.unlinked_from_visited = true;
+                if self.unlinked_targets.len() < SCOPED_UNLINK_TARGET_THRESHOLD {
+                    self.unlinked_targets.push(target);
+                } else {
+                    self.unlinked_from_visited = true;
+                    self.unlinked_targets.clear();
+                }
             }
             self.out[src].swap_remove_value(target);
+            self.rev[dst].swap_remove_value(source);
         }
     }
 
@@ -331,30 +355,123 @@ impl Graph {
     fn reach(&mut self, seeds: &[usize]) -> bool {
         if self.has_last_reach && !self.unlinked_from_visited && self.last_seeds.as_slice() == seeds
         {
-            if self.linked_from_visited.is_empty() {
-                return true;
+            if self.unlinked_targets.is_empty() {
+                if self.linked_from_visited.is_empty() {
+                    return true;
+                }
+                let epoch = self.visit_epoch;
+                let mut pending = Vec::new();
+                for (_, target) in self.linked_from_visited.drain(..) {
+                    let node = index_from_u32(target);
+                    if self.visit_marks[node] != epoch {
+                        self.visit_marks[node] = epoch;
+                        pending.push(node);
+                    }
+                }
+                if pending.is_empty() {
+                    return true;
+                }
+                while let Some(node) = pending.pop() {
+                    for adjacent in self.out[node].iter().map(index_from_u32) {
+                        if self.visit_marks[adjacent] != epoch {
+                            self.visit_marks[adjacent] = epoch;
+                            pending.push(adjacent);
+                        }
+                    }
+                }
+                return false;
             }
+
+            // Scoped unlink re-walk: collect the cone of currently-visited nodes
+            // reachable from `unlinked_targets` and re-seed only surviving entries.
             let epoch = self.visit_epoch;
-            let mut pending = Vec::new();
-            for target in self.linked_from_visited.drain(..) {
+            let dead_epoch = match self.dead_epoch.checked_add(1) {
+                Some(next) => next,
+                None => {
+                    self.dead_marks.fill(0);
+                    1
+                }
+            };
+            self.dead_epoch = dead_epoch;
+            let max_affected = SCOPED_UNLINK_NODE_THRESHOLD.min(self.out.len() / 4 + 16);
+            let mut maybe_dead = Vec::new();
+            let mut stack = Vec::new();
+            let mut overflowed = false;
+            for target in self.unlinked_targets.drain(..) {
                 let node = index_from_u32(target);
-                if self.visit_marks[node] != epoch {
-                    self.visit_marks[node] = epoch;
-                    pending.push(node);
+                if self.visit_marks[node] == epoch && self.dead_marks[node] != dead_epoch {
+                    self.dead_marks[node] = dead_epoch;
+                    maybe_dead.push(node);
+                    stack.push(node);
                 }
             }
-            if pending.is_empty() {
-                return true;
-            }
-            while let Some(node) = pending.pop() {
+            while let Some(node) = stack.pop() {
+                if maybe_dead.len() > max_affected {
+                    overflowed = true;
+                    break;
+                }
                 for adjacent in self.out[node].iter().map(index_from_u32) {
-                    if self.visit_marks[adjacent] != epoch {
-                        self.visit_marks[adjacent] = epoch;
-                        pending.push(adjacent);
+                    if self.visit_marks[adjacent] == epoch
+                        && self.dead_marks[adjacent] != dead_epoch
+                    {
+                        self.dead_marks[adjacent] = dead_epoch;
+                        maybe_dead.push(adjacent);
+                        stack.push(adjacent);
                     }
                 }
             }
-            return false;
+            if !overflowed {
+                if maybe_dead.is_empty() && self.linked_from_visited.is_empty() {
+                    return true;
+                }
+                for &node in &maybe_dead {
+                    self.visit_marks[node] = 0;
+                }
+                let seed_set =
+                    (seeds.len() > 16).then(|| seeds.iter().copied().collect::<FastSet<_>>());
+                let is_seed = |node: usize| match &seed_set {
+                    Some(set) => set.contains(&node),
+                    None => seeds.contains(&node),
+                };
+                let mut reseed = Vec::new();
+                for &node in &maybe_dead {
+                    let alive = is_seed(node)
+                        || self.rev[node]
+                            .iter()
+                            .any(|parent| self.visit_marks[index_from_u32(parent)] == epoch);
+                    if alive {
+                        self.visit_marks[node] = epoch;
+                        reseed.push(node);
+                    }
+                }
+                let mut added_outside = false;
+                for (source, target) in self.linked_from_visited.drain(..) {
+                    let src = index_from_u32(source);
+                    let dst = index_from_u32(target);
+                    if self.visit_marks[src] == epoch && self.visit_marks[dst] != epoch {
+                        if self.dead_marks[dst] != dead_epoch {
+                            added_outside = true;
+                        }
+                        self.visit_marks[dst] = epoch;
+                        reseed.push(dst);
+                    }
+                }
+                while let Some(node) = reseed.pop() {
+                    for adjacent in self.out[node].iter().map(index_from_u32) {
+                        if self.visit_marks[adjacent] != epoch {
+                            if self.dead_marks[adjacent] != dead_epoch {
+                                added_outside = true;
+                            }
+                            self.visit_marks[adjacent] = epoch;
+                            reseed.push(adjacent);
+                        }
+                    }
+                }
+                let all_revived = maybe_dead
+                    .iter()
+                    .all(|&node| self.visit_marks[node] == epoch);
+                return all_revived && !added_outside;
+            }
         }
 
         let epoch = match self.visit_epoch.checked_add(1) {
@@ -368,6 +485,7 @@ impl Graph {
         self.last_seeds.clear();
         self.last_seeds.extend_from_slice(seeds);
         self.unlinked_from_visited = false;
+        self.unlinked_targets.clear();
         self.linked_from_visited.clear();
         self.has_last_reach = true;
 
@@ -1678,7 +1796,7 @@ impl Patch {
             .body_native_keys
             .iter()
             .map(|native| native.body.as_str())
-            .collect::<std::collections::HashSet<_>>();
+            .collect::<FastSet<_>>();
         let mut seeds = Vec::new();
         for body in selected.iter().map(BodyId::as_str).chain(
             asm.bodies
@@ -1998,19 +2116,17 @@ impl Patch {
         let owners_0 = if proc_surfaces.is_empty() {
             Vec::new()
         } else {
-            let keys: std::collections::HashSet<usize> =
-                proc_surfaces.iter().map(|(key, _, _)| *key).collect();
+            let keys: FastSet<usize> = proc_surfaces.iter().map(|(key, _, _)| *key).collect();
             owned(&keys, &self.arenas.surfaces, &kept.surfaces)
         };
         let owners_1 = if proc_curves.is_empty() {
             Vec::new()
         } else {
-            let keys: std::collections::HashSet<usize> =
-                proc_curves.iter().map(|(key, _, _)| *key).collect();
+            let keys: FastSet<usize> = proc_curves.iter().map(|(key, _, _)| *key).collect();
             owned(&keys, &self.arenas.curves, &kept.curves)
         };
         // A subset curve changes the parameters of the records on it.
-        let mut subsets = std::collections::HashSet::<usize>::new();
+        let mut subsets = FastSet::<usize>::default();
         for (key, row, here) in proc_curves {
             let subset = if here {
                 self.arenas.procedural_curves.subsets[row]
@@ -2174,7 +2290,7 @@ fn changed(arena: &Arena, matches: &MatchOrigins, kept: &Kept) -> Vec<(usize, us
 }
 
 /// Sorted kept positions whose key is one of `keys`.
-fn owned(keys: &std::collections::HashSet<usize>, arena: &Arena, kept: &Kept) -> Vec<usize> {
+fn owned(keys: &FastSet<usize>, arena: &Arena, kept: &Kept) -> Vec<usize> {
     let mut forced = Vec::new();
     if !keys.is_empty() {
         for (at, row) in kept.iter_rows(arena).enumerate() {
@@ -2261,4 +2377,84 @@ pub(super) fn verify(
         procedural_surfaces,
         procedural_curves
     );
+}
+
+#[cfg(test)]
+mod graph_reach_tests {
+    use super::*;
+
+    fn brute_reach(graph: &Graph, seeds: &[usize]) -> Vec<bool> {
+        let mut seen = vec![false; graph.out.len()];
+        let mut stack = Vec::new();
+        for &s in seeds {
+            if !seen[s] {
+                seen[s] = true;
+                stack.push(s);
+            }
+        }
+        while let Some(u) = stack.pop() {
+            for v in graph.out[u].iter().map(index_from_u32) {
+                if !seen[v] {
+                    seen[v] = true;
+                    stack.push(v);
+                }
+            }
+        }
+        seen
+    }
+
+    fn assert_matches_brute(graph: &mut Graph, seeds: &[usize]) {
+        let unchanged = graph.reach(seeds);
+        let expected = brute_reach(graph, seeds);
+        let actual: Vec<bool> = (0..graph.out.len()).map(|i| graph.is_visited(i)).collect();
+        assert_eq!(actual, expected, "scoped reach diverged from brute BFS");
+        let _ = unchanged;
+    }
+
+    #[test]
+    fn graph_scoped_unlink_matches_full_reach_across_multi_body_edits() {
+        let mut g = Graph::default();
+        let n: Vec<usize> = (0..12)
+            .map(|i| g.node(&format!("n{i}")).expect("node"))
+            .collect();
+        let l =
+            |a: usize, b: usize| -> Link { (id_from_index(a).unwrap(), id_from_index(b).unwrap()) };
+
+        // Two bodies: seed n0 -> n1 -> n2 -> n3, diamond n0 -> n4 -> n2,
+        // and seed n5 -> n6 -> n7 -> n6 (cycle) plus detached n8 -> n9.
+        g.link(&[
+            l(n[0], n[1]),
+            l(n[1], n[2]),
+            l(n[2], n[3]),
+            l(n[0], n[4]),
+            l(n[4], n[2]),
+            l(n[5], n[6]),
+            l(n[6], n[7]),
+            l(n[7], n[6]),
+            l(n[8], n[9]),
+        ]);
+        let seeds = [n[0], n[5]];
+        assert_matches_brute(&mut g, &seeds);
+
+        // Cut n1 -> n2; n2 and n3 survive through diamond n0 -> n4 -> n2.
+        g.unlink(&[l(n[1], n[2])]);
+        assert_matches_brute(&mut g, &seeds);
+
+        // Cut n4 -> n2; now n2 and n3 become unreachable.
+        g.unlink(&[l(n[4], n[2])]);
+        assert_matches_brute(&mut g, &seeds);
+
+        // Cut n5 -> n6; cycle n6 <-> n7 must both become unreachable.
+        g.unlink(&[l(n[5], n[6])]);
+        assert_matches_brute(&mut g, &seeds);
+
+        // Combined link from a node that simultaneously dies + unlink.
+        g.link(&[l(n[1], n[10]), l(n[10], n[11])]);
+        g.unlink(&[l(n[0], n[1])]);
+        assert_matches_brute(&mut g, &seeds);
+
+        // Re-link n0 -> n1; brings n1, n10, n11 back.
+        g.link(&[l(n[0], n[1])]);
+        assert_matches_brute(&mut g, &seeds);
+    }
 }

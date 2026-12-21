@@ -1774,3 +1774,126 @@ fn decode_graph_purpose_parity_model_neutral_state_unit_history() {
     assert!(state.annotation_records.is_empty());
     assert!(history.withheld.is_empty());
 }
+
+#[test]
+fn decode_graph_with_workers_matches_serial_on_large_single_unit() {
+    use crate::sab::{Record, Token};
+    let face_count = 1200_usize;
+    let mut records = Vec::with_capacity(face_count * 2 + 2);
+    // Record 0: shell, Record 1: plane, then 1200 loops + 1200 faces (>2048 records).
+    records.push(Record {
+        index: 0,
+        name: "shell".into(),
+        offset: 0,
+        len: 0,
+        tokens: vec![
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Ref(-1),
+            Token::Ref(2),
+            Token::Ref(-1),
+            Token::Ref(-1),
+        ]
+        .into(),
+    });
+    records.push(Record {
+        index: 1,
+        name: "plane".into(),
+        offset: 0,
+        len: 0,
+        tokens: vec![
+            Token::Long(-1),
+            Token::Position([0.0, 0.0, 0.0]),
+            Token::Vector3([0.0, 0.0, 1.0]),
+            Token::Vector3([1.0, 0.0, 0.0]),
+        ]
+        .into(),
+    });
+    for i in 0..face_count {
+        let face_idx = 2 + i * 2;
+        let next_face = if i + 1 < face_count {
+            i64::try_from(face_idx + 2).unwrap_or(-1)
+        } else {
+            -1
+        };
+        let point_idx = face_idx + 1;
+        let face_i64 = i64::try_from(face_idx).unwrap_or(0);
+        let point_i64 = i64::try_from(point_idx).unwrap_or(0);
+        records.push(Record {
+            index: face_idx,
+            name: "face".into(),
+            offset: 0,
+            len: 0,
+            tokens: vec![
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(next_face),
+                Token::Ref(-1),
+                Token::Ref(0),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Ident("forward".into()),
+                Token::Ref(point_i64),
+            ]
+            .into(),
+        });
+        records.push(Record {
+            index: point_idx,
+            name: "point".into(),
+            offset: 0,
+            len: 0,
+            tokens: vec![
+                Token::Long(-1),
+                Token::Position([f64::from(u32::try_from(i).unwrap_or(0)), 0.0, 0.0]),
+                Token::Ref(face_i64),
+            ]
+            .into(),
+        });
+    }
+    let table = crate::nurbs::toks::SubtypeTable::from_records(&records);
+    let rows: Vec<&Record> = records.iter().collect();
+
+    let arena_ser = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx_ser, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena_ser,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("context builds");
+    let ser = super::decode_graph_with_workers(
+        &ctx_ser,
+        &rows,
+        (None, &table),
+        ("test", FORMAT, super::Purpose::Unit(&[]), 1),
+        None,
+    )
+    .expect("serial decode");
+
+    let arena_par = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx_par, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena_par,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("context builds");
+    let par = super::decode_graph_with_workers(
+        &ctx_par,
+        &rows,
+        (None, &table),
+        ("test", FORMAT, super::Purpose::Unit(&[]), 4),
+        None,
+    )
+    .expect("parallel decode");
+
+    assert_eq!(ser.faces.len(), face_count);
+    assert_eq!(ser.faces, par.faces);
+    assert_eq!(ser.surfaces, par.surfaces);
+    assert_eq!(ser.shells, par.shells);
+    assert_eq!(ser.face_sidedness, par.face_sidedness);
+    assert_eq!(ser.face_native_keys, par.face_native_keys);
+    assert_eq!(ser.unbounded_faces, par.unbounded_faces);
+    let ser_json = serde_json::to_string(&ser).expect("ser json");
+    let par_json = serde_json::to_string(&par).expect("par json");
+    assert_eq!(ser_json, par_json);
+}

@@ -136,26 +136,17 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
 
     let mut visited = VisitedMarks::new(&view);
     let mut id_cache = IdCache::new(format, &view);
-    let owner = super::loop_chain_dense(
-        0,
-        &records[0],
-        &records,
-        &view,
-        &reach_bits,
-        &mut visited,
-        &mut id_cache,
-    );
+    let owner = super::loop_chain_dense_ro(0, &records[0], &records, &view, &reach_bits, &id_cache);
     assert_eq!(owner.len(), 1);
     let listed = (1..FACES)
         .map(|face| {
-            super::loop_chain_dense(
+            super::loop_chain_dense_ro(
                 face,
                 &records[face],
                 &records,
                 &view,
                 &reach_bits,
-                &mut visited,
-                &mut id_cache,
+                &id_cache,
             )
             .len()
         })

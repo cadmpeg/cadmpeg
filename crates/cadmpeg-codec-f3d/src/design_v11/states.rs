@@ -2073,7 +2073,8 @@ impl<'r> Reader<'r, '_> {
         wants: &[Vec<Option<Want>>],
         current: &ResolvedStateView<'_>,
     ) -> Result<Vec<Result<Walk, String>>, CodecError> {
-        const WINDOW: u64 = 64 << 20;
+        const WINDOW: u64 = 24 << 20;
+        const HEAVY_WEIGHT: u64 = 12 << 20;
         struct Attempt {
             walk: Result<Walk, String>,
             items: Vec<usize>,
@@ -2187,14 +2188,7 @@ impl<'r> Reader<'r, '_> {
         };
         let mut out = Vec::with_capacity(histories.len());
         let mut reach = Reach::default();
-        // A trailing stream larger than the light window needs the
-        // committed prefix's exact reach. Otherwise a shortened timeline
-        // can force a second walk of the entire stream.
-        let parallel = histories
-            .iter()
-            .rposition(|history| u64_from_index(history.blob.len()) <= WINDOW)
-            .map_or(0, |last| last + 1);
-        let workers = self.workers.min(parallel);
+        let workers = self.workers.min(histories.len());
         if workers > 1 {
             struct OuterGuard<'a>(&'a AtomicUsize);
             impl Drop for OuterGuard<'_> {
@@ -2203,117 +2197,113 @@ impl<'r> Reader<'r, '_> {
                 }
             }
             let outer_workers = self.workers;
-            let heavy_inner_workers = (outer_workers / 2).max(1);
             let active_outer = AtomicUsize::new(0);
-            let indices = (0..parallel).collect::<Vec<_>>();
-            let options = ForkOptions {
+            let want_counts = (0..histories.len())
+                .map(|index| wants.iter().filter(|w| w[index].is_some()).count())
+                .collect::<Vec<_>>();
+            let blob_lens = histories
+                .iter()
+                .map(|history| history.blob.len())
+                .collect::<Vec<_>>();
+            let order = lpt_history_order(&blob_lens, &want_counts);
+            let schedule = ForkOptions {
                 workers,
                 max_inflight_weight: Some(WINDOW),
             }
-            .with_heavy_weight(8 << 20);
-            let mut wave_ends = vec![workers.min(parallel)];
-            let step = (4 * workers).clamp(16, 64);
-            let mut next = workers;
-            while next < parallel {
-                next = (next + step).min(parallel);
-                wave_ends.push(next);
+            .with_heavy_weight(HEAVY_WEIGHT);
+            let shared = AtomicUsize::new(reach.0);
+            let work = reader.work.remaining();
+            let revisions = revision_work.remaining();
+            let state_pool = Arc::new(AtomicWorkPool::new(work, workers));
+            let revision_pool = Arc::new(AtomicWorkPool::new(revisions, workers));
+            let forks = self.ctx.fork_each_with(
+                schedule,
+                &order,
+                |&index| u64_from_index(blob_lens[index]),
+                |ctx, &index| {
+                    active_outer.fetch_add(1, Relaxed);
+                    let _guard = OuterGuard(&active_outer);
+                    let reader = stored_states::StateReader::with_budget(
+                        ir.tolerances,
+                        WorkBudget::drawing_from(&state_pool, work),
+                    );
+                    let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
+                    let active = active_outer.load(Relaxed).max(1);
+                    let item_workers = if u64_from_index(blob_lens[index]) >= HEAVY_WEIGHT {
+                        outer_workers
+                    } else if active < outer_workers && histories.len() < outer_workers {
+                        (outer_workers / active).clamp(1, 4)
+                    } else {
+                        1
+                    };
+                    let result = read(
+                        ctx,
+                        &reader,
+                        &revision,
+                        index,
+                        Reach(shared.load(Relaxed)),
+                        Some(&shared),
+                        item_workers,
+                    )
+                    .ok()?;
+                    if reader.work.exhausted() || revision.exhausted() {
+                        return None;
+                    }
+                    if !result.cancelled {
+                        shared.fetch_min(result.stop, Relaxed);
+                    }
+                    Some((index, result, reader.work.consumed(), revision.consumed()))
+                },
+            );
+            let mut by_index = Vec::with_capacity(histories.len());
+            by_index.resize_with(histories.len(), || None);
+            for fork in forks {
+                let index = fork.value.0;
+                by_index[index] = Some(fork);
             }
-            'waves: for end in wave_ends {
-                let end = end.min(parallel);
-                let start = out.len();
-                if end <= start {
+            for slot in &mut by_index {
+                let index = out.len();
+                let Some(fork) = slot.take() else {
+                    break;
+                };
+                let (_, attempt, state, revision) = &fork.value;
+                let head = heads[index].map(|state| Want {
+                    state,
+                    consumed: BTreeSet::new(),
+                });
+                let projected = owners[index].is_some() || !consumed[index].unconsumed().is_empty();
+                // The item indices identify the exact prefix of this history's target sequence.
+                if attempt.cancelled
+                    || attempt.items != reach.targets(head.as_ref(), wants, index, projected).1
+                {
+                    let fallback_workers = if u64_from_index(blob_lens[index]) >= HEAVY_WEIGHT {
+                        self.workers
+                    } else {
+                        1
+                    };
+                    let rerun = read(
+                        self.ctx,
+                        &reader,
+                        &revision_work,
+                        index,
+                        Reach(reach.0),
+                        None,
+                        fallback_workers,
+                    )?;
+                    reach.0 = reach.0.min(rerun.stop);
+                    out.push(rerun.walk);
                     continue;
                 }
-                let shared = AtomicUsize::new(reach.0);
-                let work = reader.work.remaining();
-                let revisions = revision_work.remaining();
-                let state_pool = Arc::new(AtomicWorkPool::new(work, workers));
-                let revision_pool = Arc::new(AtomicWorkPool::new(revisions, workers));
-                let forks = self.ctx.fork_each_with(
-                    options,
-                    &indices[start..end],
-                    |&index| u64_from_index(histories[index].blob.len()),
-                    |ctx, &index| {
-                        active_outer.fetch_add(1, Relaxed);
-                        let _guard = OuterGuard(&active_outer);
-                        let reader = stored_states::StateReader::with_budget(
-                            ir.tolerances,
-                            WorkBudget::drawing_from(&state_pool, work),
-                        );
-                        let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
-                        let active = active_outer.load(Relaxed).max(1);
-                        let item_workers = if histories[index].blob.len() > (8 << 20) {
-                            heavy_inner_workers
-                        } else if active < outer_workers && end - start < outer_workers {
-                            (outer_workers / active).clamp(1, 4)
-                        } else {
-                            1
-                        };
-                        let result = read(
-                            ctx,
-                            &reader,
-                            &revision,
-                            index,
-                            Reach(shared.load(Relaxed)),
-                            Some(&shared),
-                            item_workers,
-                        )
-                        .ok()?;
-                        if reader.work.exhausted() || revision.exhausted() {
-                            return None;
-                        }
-                        if !result.cancelled {
-                            shared.fetch_min(result.stop, Relaxed);
-                        }
-                        Some((result, reader.work.consumed(), revision.consumed()))
-                    },
-                );
-                let complete = forks.len() == end - start;
-                for fork in forks {
-                    let index = out.len();
-                    let (attempt, state, revision) = &fork.value;
-                    let head = heads[index].map(|state| Want {
-                        state,
-                        consumed: BTreeSet::new(),
-                    });
-                    let projected =
-                        owners[index].is_some() || !consumed[index].unconsumed().is_empty();
-                    // The item indices identify the exact prefix of this history's target sequence.
-                    if attempt.cancelled
-                        || attempt.items != reach.targets(head.as_ref(), wants, index, projected).1
-                    {
-                        let fallback_workers = if histories[index].blob.len() > (8 << 20) {
-                            self.workers
-                        } else {
-                            1
-                        };
-                        let rerun = read(
-                            self.ctx,
-                            &reader,
-                            &revision_work,
-                            index,
-                            Reach(reach.0),
-                            None,
-                            fallback_workers,
-                        )?;
-                        reach.0 = reach.0.min(rerun.stop);
-                        out.push(rerun.walk);
-                        continue;
-                    }
-                    if *state > reader.work.remaining()
-                        || *revision > revision_work.remaining()
-                        || !self.ctx.commit_fork(&fork)
-                    {
-                        break 'waves;
-                    }
-                    reader.work.charge_by(*state);
-                    revision_work.charge_by(*revision);
-                    reach.0 = reach.0.min(attempt.stop);
-                    out.push(fork.value.0.walk);
-                }
-                if !complete {
+                if *state > reader.work.remaining()
+                    || *revision > revision_work.remaining()
+                    || !self.ctx.commit_fork(&fork)
+                {
                     break;
                 }
+                reader.work.charge_by(*state);
+                revision_work.charge_by(*revision);
+                reach.0 = reach.0.min(attempt.stop);
+                out.push(fork.value.1.walk);
             }
         }
         for index in out.len()..histories.len() {
@@ -2843,6 +2833,42 @@ impl StepStop for CarryStop<'_, '_, '_> {
             }
         }
         false
+    }
+}
+
+/// Returns history indices ordered by descending estimated work
+/// `blob_len * (1 + want_count.min(64) / 8)`, breaking ties by original index.
+fn lpt_history_order(blob_lens: &[usize], want_counts: &[usize]) -> Vec<usize> {
+    let weight = |index: usize| -> (bool, std::cmp::Reverse<u64>) {
+        let bytes = u64_from_index(blob_lens[index]);
+        let factor = 1_u64 + u64_from_index(want_counts[index].min(64)) / 8;
+        match bytes.checked_mul(factor) {
+            Some(total) => (true, std::cmp::Reverse(total)),
+            None => (false, std::cmp::Reverse(0)),
+        }
+    };
+    let mut order = (0..blob_lens.len()).collect::<Vec<_>>();
+    order.sort_by_key(|&index| (weight(index), index));
+    order
+}
+
+#[cfg(test)]
+mod lpt_order_tests {
+    use super::lpt_history_order;
+
+    #[test]
+    fn lpt_order_sorts_by_scaled_weight_and_breaks_ties_by_index() {
+        let lens = [100, 100, 50, 200, 100];
+        let wants = [0, 64, 16, 0, 16];
+        // Weights: [100*1=100, 100*9=900, 50*3=150, 200*1=200, 100*3=300]
+        assert_eq!(lpt_history_order(&lens, &wants), vec![1, 4, 3, 2, 0]);
+        // Equal weights preserve original archive index order.
+        assert_eq!(
+            lpt_history_order(&[100, 100, 100], &[0, 7, 3]),
+            vec![0, 1, 2]
+        );
+        // want_count caps at 64 (factor 9).
+        assert_eq!(lpt_history_order(&[10, 10], &[64, 200]), vec![0, 1]);
     }
 }
 

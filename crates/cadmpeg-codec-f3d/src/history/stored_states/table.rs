@@ -3,8 +3,6 @@
 //! the table of the last decoded state by the slots that the boards of the
 //! states walked since then change.
 
-use std::collections::BTreeSet;
-
 use cadmpeg_asm::brep::units::TableDelta;
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 
@@ -70,6 +68,32 @@ impl VersionMap for SlotVersions {
     }
 }
 
+#[inline]
+fn sorted_contains(vec: &[i64], value: i64) -> bool {
+    vec.binary_search(&value).is_ok()
+}
+
+#[inline]
+fn sorted_insert(vec: &mut Vec<i64>, value: i64) {
+    if let Err(pos) = vec.binary_search(&value) {
+        vec.insert(pos, value);
+    }
+}
+
+#[inline]
+fn sorted_remove(vec: &mut Vec<i64>, value: i64) {
+    if let Ok(pos) = vec.binary_search(&value) {
+        vec.remove(pos);
+    }
+}
+
+fn sorted_sort_dedup(vec: &mut Vec<i64>) {
+    if vec.len() > 1 {
+        vec.sort_unstable();
+        vec.dedup();
+    }
+}
+
 /// The record table of the last state a read decoded, in slot order, and
 /// what makes it incomplete.
 #[derive(Default)]
@@ -79,18 +103,18 @@ pub(super) struct RecordTable<'a> {
     /// of that slot, in slot order.
     records: Vec<&'a Record>,
     /// The slots of the table whose revision the archive does not hold, or
-    /// holds as a record of another slot.
-    unread: BTreeSet<i64>,
+    /// holds as a record of another slot, kept sorted.
+    unread: Vec<i64>,
     /// The references of `records` to each slot.
     referrers: FastMap<i64, usize>,
     /// The references of `records` to slots the table does not hold.
     dangling: usize,
     /// The slots that the boards of the states walked since the table was
     /// last patched change, or `None` before the first table.
-    changed: Option<BTreeSet<i64>>,
+    changed: Option<Vec<i64>>,
     /// The slots changed since the last complete table returned by
     /// `records_and_changes`, or `None` before the first complete table.
-    unreported: Option<BTreeSet<i64>>,
+    unreported: Option<Vec<i64>>,
     /// Reusable sorted buffer of changed slots for [`TableDelta::Changed`].
     delta_buf: Vec<i64>,
     /// Reusable record buffer for patching `records` in place.
@@ -132,16 +156,16 @@ impl<'a> RecordTable<'a> {
         versions: &V,
         archive: &'a HistoricalRecordArchive,
     ) -> Option<(&[&'a Record], TableDelta<'_>)> {
-        match self.changed.replace(BTreeSet::new()) {
+        match self.changed.replace(Vec::new()) {
             None => {
                 self.referrers.reserve(versions.len());
                 let slots = versions.sorted_slots();
                 self.patch(&slots, versions, archive);
             }
-            Some(changed) => {
-                let slots = changed.into_iter().collect::<Vec<_>>();
+            Some(mut slots) => {
+                sorted_sort_dedup(&mut slots);
                 if let Some(unreported) = &mut self.unreported {
-                    unreported.extend(slots.iter().copied());
+                    unreported.extend_from_slice(&slots);
                 }
                 self.patch(&slots, versions, archive);
             }
@@ -151,12 +175,13 @@ impl<'a> RecordTable<'a> {
         }
         let delta = match &mut self.unreported {
             None => {
-                self.unreported = Some(BTreeSet::new());
+                self.unreported = Some(Vec::new());
                 TableDelta::Full
             }
             Some(unreported) => {
+                sorted_sort_dedup(unreported);
                 self.delta_buf.clear();
-                self.delta_buf.extend(unreported.iter().copied());
+                self.delta_buf.extend_from_slice(unreported);
                 unreported.clear();
                 TableDelta::Changed {
                     slots: &self.delta_buf,
@@ -186,7 +211,7 @@ impl<'a> RecordTable<'a> {
         let was_live = slots
             .iter()
             .zip(&held)
-            .map(|(slot, held)| held.is_ok() || self.unread.contains(slot))
+            .map(|(slot, held)| held.is_ok() || sorted_contains(&self.unread, *slot))
             .collect::<Vec<_>>();
         // A slot outside `slots` holds the same revision before and after.
         let live_before = |target: i64| match slots.binary_search(&target) {
@@ -212,7 +237,7 @@ impl<'a> RecordTable<'a> {
         let mut removed = Vec::new();
         let mut placed = Vec::new();
         for (slot, held) in slots.iter().zip(held) {
-            self.unread.remove(slot);
+            sorted_remove(&mut self.unread, *slot);
             let record = versions.get_revision(*slot).map(|revision| {
                 archive
                     .get(revision)
@@ -231,12 +256,12 @@ impl<'a> RecordTable<'a> {
                 (Ok(position), other) => {
                     removed.push(position);
                     if matches!(other, Some(None)) {
-                        self.unread.insert(*slot);
+                        sorted_insert(&mut self.unread, *slot);
                     }
                 }
                 (Err(_), Some(Some(record))) => placed.push(record),
                 (Err(_), Some(None)) => {
-                    self.unread.insert(*slot);
+                    sorted_insert(&mut self.unread, *slot);
                 }
                 (Err(_), None) => {}
             }

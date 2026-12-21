@@ -191,6 +191,69 @@ impl AsmBrep {
             order.at(key(pass, index), &lens);
         }
     }
+
+    /// Closes the currently open row-order run at the current arena lengths.
+    pub(crate) fn flush_order(&mut self) {
+        if self.order.is_none() {
+            return;
+        }
+        let lens = lens(self);
+        if let Some(order) = self.order.as_deref_mut() {
+            let current = order.key;
+            order.at(current, &lens);
+        }
+    }
+
+    /// Appends every arena and row-order run emitted by a contiguous chunk in
+    /// order, shifting each chunk run's `start` offset to the merged base.
+    pub(crate) fn append_chunk_brep(&mut self, mut chunk: AsmBrep) {
+        chunk.flush_order();
+        let bases = lens(self);
+        macro_rules! extend_arenas {
+            ($($arena:ident),*) => {
+                $(
+                    if !chunk.$arena.is_empty() {
+                        if self.$arena.is_empty() {
+                            self.$arena = std::mem::take(&mut chunk.$arena);
+                        } else {
+                            self.$arena.append(&mut chunk.$arena);
+                        }
+                    }
+                )*
+            };
+        }
+        asm_arenas!(extend_arenas);
+        for (kind, count) in chunk.stats.other_record_kinds {
+            *self.stats.other_record_kinds.entry(kind).or_default() += count;
+        }
+        let new_lens = lens(self);
+        if let (Some(dst), Some(src)) = (self.order.as_deref_mut(), chunk.order) {
+            if src.broken {
+                dst.broken = true;
+            }
+            for ((dst_runs, src_runs), &base) in dst.runs.iter_mut().zip(src.runs).zip(&bases) {
+                if src_runs.is_empty() {
+                    continue;
+                }
+                let Ok(base_u32) = u32::try_from(base) else {
+                    dst.broken = true;
+                    continue;
+                };
+                dst_runs.reserve(src_runs.len());
+                for mut run in src_runs {
+                    match run.start.checked_add(base_u32) {
+                        Some(start) => {
+                            run.start = start;
+                            dst_runs.push(run);
+                        }
+                        None => dst.broken = true,
+                    }
+                }
+            }
+            dst.lens = new_lens;
+            dst.key = src.key;
+        }
+    }
 }
 
 /// A contiguous stretch of rows in the tail (`prefix_len..`) of an arena
@@ -2039,21 +2102,25 @@ impl StreamUnits {
         let mut units = Vec::with_capacity(members.len());
         let members = members.into_iter().collect::<Vec<_>>();
         let table = source.carriers.table();
-        let decode = |local: &DecodeContext<'_>,
-                      positions: &[usize],
-                      carriers: &super::carriers::StreamCarriers<'_>| {
+        let decode_with = |local: &DecodeContext<'_>,
+                           positions: &[usize],
+                           carriers: &super::carriers::StreamCarriers<'_>,
+                           inner_workers: usize| {
             let rows = positions
                 .iter()
                 .map(|&at| records[at].as_ref())
                 .collect::<Vec<_>>();
             local.record_trace(|| {
-                super::decode_graph(
+                super::decode_graph_with_workers(
                     local,
                     &rows,
                     (source.header, table),
-                    source.stream,
-                    source.format,
-                    Purpose::Unit(source.bytes),
+                    (
+                        source.stream,
+                        source.format,
+                        Purpose::Unit(source.bytes),
+                        inner_workers,
+                    ),
                     Some(carriers),
                 )
             })
@@ -2064,8 +2131,16 @@ impl StreamUnits {
             None => max_workers,
         }
         .max(1);
+        let max_member_len = members
+            .iter()
+            .map(|(_, positions)| positions.len())
+            .max()
+            .unwrap_or(0);
+        let has_dominant_member =
+            max_member_len >= 2048 && max_member_len * 2 >= dirty_positions.len();
         let mut pending = Vec::new();
-        if workers > 1 && members.len() >= 2 && dirty_positions.len() >= 512 {
+        if workers > 1 && members.len() >= 2 && dirty_positions.len() >= 512 && !has_dominant_member
+        {
             // Bound the number of private subtype reach tables even when
             // the stream holds many disconnected single-record units.
             let chunks = members
@@ -2076,7 +2151,7 @@ impl StreamUnits {
                 chunk
                     .iter()
                     .map(|(_, positions)| {
-                        let (graph, trace) = decode(local, positions, &carriers);
+                        let (graph, trace) = decode_with(local, positions, &carriers, 1);
                         Some((graph.ok()?, trace))
                     })
                     .collect::<Option<Vec<_>>>()
@@ -2105,9 +2180,14 @@ impl StreamUnits {
                 next_label += 1;
                 next_label - 1
             });
+            let inner_workers = if has_dominant_member && positions.len() >= 2048 {
+                workers
+            } else {
+                1
+            };
             let (graph, trace) = match pending.next() {
                 Some((graph, trace)) => (Ok(graph), trace),
-                None => decode(ctx, &positions, source.carriers),
+                None => decode_with(ctx, &positions, source.carriers, inner_workers),
             };
             let mut graph = graph?;
             if ctx.resource_refusal().is_some() {

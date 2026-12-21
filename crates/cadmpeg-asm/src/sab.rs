@@ -1464,46 +1464,157 @@ fn frame_impl(
     }
 }
 
-fn frame_impl_wide<const WIDE: bool>(
+const PARALLEL_FRAME_MIN_BYTES: usize = 512 * 1024;
+const PARALLEL_FRAME_CHUNK_BYTES: usize = 256 * 1024;
+
+/// Advance past a single binary token payload starting at `pos` without
+/// decoding strings, floats, or allocating tokens.
+#[inline]
+fn skip_token<const WIDE: bool>(bytes: &[u8], mut pos: usize) -> Option<(u8, usize)> {
+    let int_bytes = if WIDE { 8 } else { 4 };
+    let mut tag = *bytes.get(pos)?;
+    if tag == 0x00 {
+        pos = skip_untagged_naming_block(bytes, pos)?;
+        tag = *bytes.get(pos)?;
+    }
+    let p = pos + 1;
+    let next = match tag {
+        0x02 => p.checked_add(1)?,
+        0x03 => p.checked_add(2)?,
+        0x04 | 0x0c | 0x15 => p.checked_add(int_bytes)?,
+        0x05 => p.checked_add(4)?,
+        0x06 | 0x17 => p.checked_add(8)?,
+        0x07 | 0x0d | 0x0e => {
+            let len = usize::from(*bytes.get(p)?);
+            p.checked_add(1)?.checked_add(len)?
+        }
+        0x08 => {
+            let len = usize::from(View::u16_le_at(bytes, p)?);
+            p.checked_add(2)?.checked_add(len)?
+        }
+        0x09 | 0x12 => {
+            let ref_width = if WIDE {
+                RefWidth::Eight
+            } else {
+                RefWidth::Four
+            };
+            let len = usize::try_from(int_le_at(bytes, p, ref_width)?).ok()?;
+            p.checked_add(int_bytes)?.checked_add(len)?
+        }
+        0x0a | 0x0b | 0x0f | 0x10 | 0x11 => p,
+        0x13 | 0x14 => p.checked_add(24)?,
+        0x16 => p.checked_add(16)?,
+        _ => return None,
+    };
+    if next > bytes.len() {
+        return None;
+    }
+    Some((tag, next))
+}
+
+/// Partition `bytes[start..limit]` into exact top-level record byte ranges,
+/// stopping before any `delta_state` history boundary. Returns `None` if any
+/// record is malformed or truncated so framing falls back to the serial path.
+fn scan_record_boundaries<const WIDE: bool>(
+    bytes: &[u8],
+    start: usize,
+    limit: usize,
+    target_chunks: usize,
+) -> Option<(usize, Vec<(usize, usize)>)> {
+    let span = limit - start;
+    let step = span.div_ceil(target_chunks).max(PARALLEL_FRAME_CHUNK_BYTES);
+    let mut ranges = Vec::with_capacity(target_chunks);
+    let mut chunk_start = start;
+    let mut next_cut = start.checked_add(step).unwrap_or(limit).min(limit);
+    let mut pos = start;
+    let mut effective_limit = limit;
+
+    while pos < limit {
+        let rec_start = pos;
+        let mut depth = 0_usize;
+        let mut name_done = false;
+        let mut first_part = true;
+        let mut is_delta = false;
+        let mut saw_name = false;
+
+        loop {
+            if pos == limit && depth == 0 && saw_name {
+                break;
+            }
+            let tok_pos = pos;
+            let (tag, next) = skip_token::<WIDE>(bytes, pos)?;
+            pos = next;
+            match tag {
+                0x11 if depth == 0 => break,
+                0x11 => return None,
+                0x0f => {
+                    depth += 1;
+                    name_done = true;
+                    first_part = false;
+                }
+                0x10 => {
+                    depth = depth.checked_sub(1)?;
+                    first_part = false;
+                }
+                0x0e if !name_done => {
+                    saw_name = true;
+                    first_part = false;
+                }
+                0x0d if !name_done => {
+                    saw_name = true;
+                    name_done = true;
+                    if first_part {
+                        let p = if bytes[tok_pos] == 0x00 {
+                            skip_untagged_naming_block(bytes, tok_pos)?
+                        } else {
+                            tok_pos
+                        };
+                        let len = usize::from(*bytes.get(p + 1)?);
+                        let end = p + 2 + len;
+                        if bytes.get(p + 2..end) == Some(b"delta_state") {
+                            is_delta = true;
+                            break;
+                        }
+                    }
+                    first_part = false;
+                }
+                _ => {
+                    name_done = true;
+                    first_part = false;
+                }
+            }
+        }
+
+        if is_delta {
+            effective_limit = rec_start;
+            break;
+        }
+        if pos >= next_cut && pos < limit && pos > chunk_start {
+            ranges.push((chunk_start, pos));
+            chunk_start = pos;
+            next_cut = pos.checked_add(step).unwrap_or(limit).min(limit);
+        }
+    }
+
+    if chunk_start < effective_limit {
+        ranges.push((chunk_start, effective_limit));
+    }
+    Some((effective_limit, ranges))
+}
+
+fn frame_chunk_wide<const WIDE: bool>(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     start: usize,
     limit: usize,
-    declared_entities: Option<u64>,
     mode: FrameMode,
-) -> Result<Vec<Record>, StreamFailure> {
+    admitted_entities: &mut u64,
+) -> Result<(Vec<Record>, usize), StreamFailure> {
     let FrameMode {
         eof_terminates_final_record,
         intern_names,
     } = mode;
-    let Some(bytes) = bytes.get(..limit) else {
-        return Err(StreamError {
-            format: StreamFormat::Binary,
-            offset: start,
-            reason: format!(
-                "record stream declares its end at byte {limit}, but the stream holds {} bytes",
-                bytes.len()
-            ),
-        }
-        .into());
-    };
-    if start > limit {
-        return Err(StreamError {
-            format: StreamFormat::Binary,
-            offset: start,
-            reason: format!("record stream starts at byte {start} after its end at byte {limit}"),
-        }
-        .into());
-    }
-    let mut admitted_entities = 0;
-    if let Some(count) = declared_entities {
-        ctx.admit_entities(count, &mut admitted_entities, "admit SAT header entities")
-            .map_err(StreamFailure::from_operation)?;
-    }
     let mut records = Vec::new();
-    if let Some(count) = declared_entities.and_then(|c| usize::try_from(c).ok()) {
-        records.reserve(count.min((limit - start) / 2));
-    }
     let mut pos = start;
     let mut index = 0usize;
     let mut names = NameTable {
@@ -1517,6 +1628,7 @@ fn frame_impl_wide<const WIDE: bool>(
     let mut pending: Vec<PendingRecord> = Vec::with_capacity(256);
     let mut embedded_history_parts: Vec<&str> = Vec::new();
     let mut max_guards = Vec::new();
+    let mut max_depth = 0usize;
     while pos < limit {
         let rec_start = pos;
         name_parts.clear();
@@ -1587,6 +1699,9 @@ fn frame_impl_wide<const WIDE: bool>(
                 Lexed::Value(Token::SubtypeOpen) => {
                     payload_start = false;
                     depth += 1;
+                    if depth > max_depth {
+                        max_depth = depth;
+                    }
                     if depth > max_guards.len() {
                         let guard = ctx
                             .enter_nested("frame SAB subtype")
@@ -1626,13 +1741,9 @@ fn frame_impl_wide<const WIDE: bool>(
         });
 
         let population = cadmpeg_core::decode::u64_from_index(index + 1);
-        if population > admitted_entities {
-            ctx.admit_entities(
-                population,
-                &mut admitted_entities,
-                "admit SAB native record",
-            )
-            .map_err(StreamFailure::from_operation)?;
+        if population > *admitted_entities {
+            ctx.admit_entities(population, admitted_entities, "admit SAB native record")
+                .map_err(StreamFailure::from_operation)?;
         }
         let byte_len = pos - rec_start;
         if tokens.is_empty() {
@@ -1686,6 +1797,111 @@ fn frame_impl_wide<const WIDE: bool>(
     }
     flush_slab(&mut slab_buf, &mut pending, &mut records);
 
+    Ok((records, max_depth))
+}
+
+fn frame_impl_wide<const WIDE: bool>(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    start: usize,
+    limit: usize,
+    declared_entities: Option<u64>,
+    mode: FrameMode,
+) -> Result<Vec<Record>, StreamFailure> {
+    let FrameMode {
+        eof_terminates_final_record,
+        intern_names,
+    } = mode;
+    let Some(bytes) = bytes.get(..limit) else {
+        return Err(StreamError {
+            format: StreamFormat::Binary,
+            offset: start,
+            reason: format!(
+                "record stream declares its end at byte {limit}, but the stream holds {} bytes",
+                bytes.len()
+            ),
+        }
+        .into());
+    };
+    if start > limit {
+        return Err(StreamError {
+            format: StreamFormat::Binary,
+            offset: start,
+            reason: format!("record stream starts at byte {start} after its end at byte {limit}"),
+        }
+        .into());
+    }
+    let mut admitted_entities = 0;
+    if let Some(count) = declared_entities {
+        ctx.admit_entities(count, &mut admitted_entities, "admit SAT header entities")
+            .map_err(StreamFailure::from_operation)?;
+    }
+
+    if !intern_names && eof_terminates_final_record && limit - start >= PARALLEL_FRAME_MIN_BYTES {
+        let helpers = cadmpeg_core::parallelism::available_helpers();
+        if let Some(workers) = (helpers >= 1).then(|| helpers.checked_add(1)).flatten() {
+            if let Some((effective_limit, ranges)) =
+                scan_record_boundaries::<WIDE>(bytes, start, limit, workers)
+            {
+                if ranges.len() >= 2 {
+                    let forks = ctx.fork_each(workers, &ranges, |local, &(c_start, c_end)| {
+                        let mut local_admitted = admitted_entities;
+                        frame_chunk_wide::<WIDE>(
+                            local,
+                            bytes,
+                            c_start,
+                            c_end,
+                            FrameMode {
+                                eof_terminates_final_record: c_end == effective_limit,
+                                intern_names: false,
+                            },
+                            &mut local_admitted,
+                        )
+                        .ok()
+                    });
+                    if forks.len() == ranges.len() {
+                        let total_records: usize =
+                            forks.iter().map(|fork| fork.value.0.len()).sum();
+                        let max_depth: usize =
+                            forks.iter().map(|fork| fork.value.1).max().unwrap_or(0);
+                        let mut max_guards = Vec::with_capacity(max_depth);
+                        for _ in 0..max_depth {
+                            let guard = ctx
+                                .enter_nested("frame SAB subtype")
+                                .map_err(StreamFailure::from_operation)?;
+                            max_guards.push(guard);
+                        }
+                        let total_u64 = cadmpeg_core::decode::u64_from_index(total_records);
+                        if total_u64 > admitted_entities {
+                            ctx.admit_entities(
+                                total_u64,
+                                &mut admitted_entities,
+                                "admit SAB native record",
+                            )
+                            .map_err(StreamFailure::from_operation)?;
+                        }
+                        let mut records = Vec::with_capacity(total_records);
+                        let mut base_index = 0_usize;
+                        for fork in forks {
+                            let (mut chunk, _) = fork.value;
+                            let count = chunk.len();
+                            if base_index > 0 {
+                                for record in &mut chunk {
+                                    record.index += base_index;
+                                }
+                            }
+                            records.append(&mut chunk);
+                            base_index += count;
+                        }
+                        return Ok(records);
+                    }
+                }
+            }
+        }
+    }
+
+    let (records, _) =
+        frame_chunk_wide::<WIDE>(ctx, bytes, start, limit, mode, &mut admitted_entities)?;
     Ok(records)
 }
 
@@ -3383,5 +3599,84 @@ mod tests {
         assert!(framed[1].tokens.has_flat_chunks());
         assert!(!framed[1].tokens.has_ref());
         assert_eq!(framed[1].chunk(0), Some(&Token::Long(10)));
+    }
+
+    #[test]
+    fn frame_history_parallel_matches_serial_and_refuses_identically() {
+        let mut bytes = Vec::with_capacity(700 * 1024);
+        let mut count = 0_usize;
+        while bytes.len() < 600 * 1024 {
+            // Alternate plain records and records with a nested subtype scope.
+            bytes.extend_from_slice(b"\x0d\x04face\x04");
+            bytes.extend_from_slice(&(i32::try_from(count).unwrap_or(0)).to_le_bytes());
+            if count.is_multiple_of(7) {
+                bytes.extend_from_slice(b"\x0f\x0f\x0d\x01s\x10\x10");
+            }
+            bytes.extend_from_slice(b"\x07\x05hello\x11");
+            count += 1;
+        }
+        let body_end = bytes.len();
+        bytes.extend_from_slice(b"\x0d\x0bdelta_state\x04\x01\x00\x00\x00\x11");
+
+        let arena_par = DecodeArena::new();
+        let (ctx_par, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena_par, &DecodePolicy::service())
+                .expect("stream fits policy");
+        let par = frame_history_stream(&ctx_par, &bytes, 0, bytes.len(), RefWidth::Four, None)
+            .expect("parallel frame_history succeeds");
+
+        let arena_ser = DecodeArena::new();
+        let (ctx_ser, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena_ser, &DecodePolicy::service())
+                .expect("stream fits policy");
+        let mut admitted = 0_u64;
+        let (ser, _) = super::frame_chunk_wide::<false>(
+            &ctx_ser,
+            &bytes,
+            0,
+            bytes.len(),
+            super::FrameMode {
+                eof_terminates_final_record: true,
+                intern_names: false,
+            },
+            &mut admitted,
+        )
+        .expect("serial frame_chunk_wide succeeds");
+
+        assert_eq!(par.len(), count);
+        assert_eq!(ser.len(), count);
+        assert_eq!(par.last().map(|r| r.offset + r.len), Some(body_end));
+        for (a, b) in par.iter().zip(&ser) {
+            assert_eq!(a.index, b.index);
+            assert_eq!(a.name, b.name);
+            assert_eq!(a.offset, b.offset);
+            assert_eq!(a.len, b.len);
+            assert_eq!(a.tokens.as_slice(), b.tokens.as_slice());
+        }
+
+        // Entity and recursion limits refuse identically to serial framing.
+        let arena_ent = DecodeArena::new();
+        let mut policy_ent = DecodePolicy::service();
+        policy_ent.limits.max_entities = 10;
+        let (ctx_ent, _) = DecodeContext::from_root_bytes(&bytes, &arena_ent, &policy_ent)
+            .expect("stream fits input limit");
+        let err_ent = frame_history_stream(&ctx_ent, &bytes, 0, bytes.len(), RefWidth::Four, None)
+            .expect_err("entity cap must refuse");
+        let StreamFailure::Resource(limit_ent) = err_ent else {
+            panic!("expected entity resource refusal, got {err_ent:?}");
+        };
+        assert_eq!(limit_ent.dimension, ResourceDimension::Entities);
+
+        let arena_dep = DecodeArena::new();
+        let mut policy_dep = DecodePolicy::service();
+        policy_dep.limits.max_recursion_depth = 1;
+        let (ctx_dep, _) = DecodeContext::from_root_bytes(&bytes, &arena_dep, &policy_dep)
+            .expect("stream fits input limit");
+        let err_dep = frame_history_stream(&ctx_dep, &bytes, 0, bytes.len(), RefWidth::Four, None)
+            .expect_err("depth cap must refuse");
+        let StreamFailure::Resource(limit_dep) = err_dep else {
+            panic!("expected depth resource refusal, got {err_dep:?}");
+        };
+        assert_eq!(limit_dep.dimension, ResourceDimension::RecursionDepth);
     }
 }

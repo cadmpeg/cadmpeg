@@ -421,11 +421,7 @@ impl StateReader {
             patch: std::cell::RefCell::default(),
             prior: std::cell::RefCell::default(),
             sequence: std::cell::Cell::new(0),
-            unit_workers: if max_workers > 1 {
-                (max_workers / 2).max(1)
-            } else {
-                1
-            },
+            unit_workers: max_workers.max(1),
             #[cfg(test)]
             last: std::cell::RefCell::default(),
             #[cfg(test)]
@@ -2003,7 +1999,7 @@ impl Ambiguous {
 
 fn parallel_wave_plan(active_count: i64, max_workers: usize) -> (usize, Option<usize>) {
     let active_records = usize::try_from(active_count).ok();
-    let mem_budget: usize = 576 << 20;
+    let mem_budget: usize = 256 << 20;
     let wave_width =
         active_records
             .and_then(|n| n.checked_mul(4096))
@@ -2029,7 +2025,7 @@ mod wave_plan_tests {
         assert_eq!(w200, 0);
 
         let (w50, min50) = parallel_wave_plan(50_000, 16);
-        assert_eq!(w50, 2);
+        assert_eq!(w50, 1);
         assert_eq!(min50, Some(24));
 
         let (w1, _) = parallel_wave_plan(10_000, 1);

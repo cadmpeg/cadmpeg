@@ -778,6 +778,36 @@ impl IdCache {
         minted
     }
 
+    /// Pre-populate cached identities for every record marked with any bit in
+    /// `reach` so parallel emission can share `Arc<str>` handles with `&self`.
+    pub(super) fn prefill_reachable(&mut self, view: &RecordTableView, reach: &ReachableBits) {
+        for (pos, &index) in view.indices.iter().enumerate() {
+            let canon = view.canon_pos(pos);
+            if reach.bits(canon) != 0 && self.by_pos[canon].is_none() {
+                self.by_pos[canon] = Some(self.mint(index));
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn for_pos_ro(&self, canon_pos: usize, index: i64) -> Identity {
+        if let Some(existing) = &self.by_pos[canon_pos] {
+            return existing.clone();
+        }
+        self.mint(index)
+    }
+
+    #[inline]
+    pub(super) fn for_index_ro(&self, lookup: &RecordLookup, index: i64) -> Identity {
+        if let Some(pos) = lookup.pos_of(index) {
+            return self.for_pos_ro(pos, index);
+        }
+        if let Some(existing) = self.overflow.get(&index) {
+            return existing.clone();
+        }
+        self.mint(index)
+    }
+
     #[inline]
     pub(super) fn for_index(&mut self, lookup: &RecordLookup, index: i64) -> Identity {
         if let Some(pos) = lookup.pos_of(index) {

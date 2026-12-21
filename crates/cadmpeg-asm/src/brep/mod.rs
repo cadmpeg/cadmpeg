@@ -81,8 +81,8 @@ use self::records::{
 };
 use self::topology::{
     classify_edge_curve_senses_dense, collect_wire_topology_dense, decode_analytic_carriers_dense,
-    keep_faces_and_carriers_dense, subshell_ancestor_shells_dense, walk_reachable_topology_dense,
-    TopologyContext,
+    keep_faces_and_carriers_dense_with_workers, subshell_ancestor_shells_dense,
+    walk_reachable_topology_dense_with_workers, DenseWalkState, TopologyContext,
 };
 /// The decoded ASM B-rep graph plus loss accounting. Every field is a fact
 /// of the ASM stream, independent of the format that references the stream.
@@ -821,6 +821,20 @@ fn decode_graph(
     purpose: Purpose<'_>,
     shared: Option<&carriers::StreamCarriers<'_>>,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    let rows: Vec<&Record> = records.iter().map(AsRef::as_ref).collect();
+    decode_graph_with_workers(ctx, &rows, tables, (stream, format, purpose, 1), shared)
+}
+
+fn decode_graph_with_workers(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[&Record],
+    tables: (
+        Option<&crate::kernel_header::KernelHeader>,
+        &nurbs::toks::SubtypeTable,
+    ),
+    (stream, format, purpose, workers): (&str, IdFormat, Purpose<'_>, usize),
+    shared: Option<&carriers::StreamCarriers<'_>>,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
     let mut out = AsmBrep {
         order: matches!(purpose, Purpose::Unit(_)).then(Box::default),
@@ -881,22 +895,25 @@ fn decode_graph(
         purpose: topology,
         format,
     };
-    keep_faces_and_carriers_dense(
+    let mut walk_state = DenseWalkState {
+        view: &view,
+        carriers: &mut carriers,
+        reach: &mut reach_bits,
+    };
+    keep_faces_and_carriers_dense_with_workers(
         topology_context,
         &mut out,
         records,
-        &view,
-        &mut carriers,
-        &mut reach_bits,
+        &mut walk_state,
         &mut id_cache,
+        workers,
     )?;
-    walk_reachable_topology_dense(
+    walk_reachable_topology_dense_with_workers(
         topology_context,
         &mut out,
         records,
-        &view,
-        &mut carriers,
-        &mut reach_bits,
+        &mut walk_state,
+        workers,
     )?;
     let subshell_shells = subshell_ancestor_shells_dense(records, &view);
     let wire = {
@@ -947,22 +964,35 @@ fn decode_graph(
         &mut reach_bits,
         &mut id_cache,
     )?;
-    emit_points_dense(&mut out, records, &view, &mut reach_bits, &mut id_cache)?;
-    emit_vertices_dense(
+    if workers > 1 && records.len() >= 2048 {
+        id_cache.prefill_reachable(&view, &reach_bits);
+    }
+    emit_points_dense(
+        ctx,
         &mut out,
         records,
         &view,
         &mut reach_bits,
-        &mut id_cache,
-        format,
+        &id_cache,
+        workers,
+    )?;
+    emit_vertices_dense(
+        ctx,
+        &mut out,
+        records,
+        &view,
+        &mut reach_bits,
+        &id_cache,
+        (format, workers),
     )?;
     emit_edges_dense(
+        ctx,
         &mut out,
         records,
         &view,
         &mut reach_bits,
-        &mut id_cache,
-        format,
+        &id_cache,
+        (format, workers),
     )?;
     let region_body_pos = {
         let mut dense = dense::DenseEmit {
@@ -972,6 +1002,7 @@ fn decode_graph(
             id_cache: &mut id_cache,
         };
         emit_coedges_dense(
+            ctx,
             &mut out,
             records,
             CoedgeDecodeInputs {
@@ -980,9 +1011,9 @@ fn decode_graph(
             },
             &carriers,
             &mut dense,
-            format,
+            (format, workers),
         )?;
-        emit_loops_dense(&mut out, records, &mut dense);
+        emit_loops_dense(ctx, &mut out, records, &mut dense, workers);
         emit_faces_dense(
             ctx,
             &mut out,
@@ -990,7 +1021,7 @@ fn decode_graph(
             &subshell_shells,
             &carrier_out_idx,
             &mut dense,
-            format,
+            (format, workers),
         )?;
         emit_containers_dense(
             ctx,
