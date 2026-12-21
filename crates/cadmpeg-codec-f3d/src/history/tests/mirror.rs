@@ -24,12 +24,14 @@ fn discard_projection_caches_retains_compact_mirror_plane_topology() {
         face_surfaces: vec![AsmHistoricalCarrierBinding {
             entity: 10,
             carrier: 20,
-        }],
+        }]
+        .into(),
         surface_planes: vec![AsmHistoricalPlane {
             surface: 20,
             origin: Point3::new(1.0, 2.0, 3.0),
             normal: Vector3::new(0.0, 0.0, 1.0),
-        }],
+        }]
+        .into(),
         ..Default::default()
     };
     let mut histories = [crate::test_support::history::history(
@@ -134,7 +136,8 @@ fn mirror_face_recipe_accepts_coincident_preceding_plane_faces() {
                 entity: 11,
                 carrier: 21,
             },
-        ],
+        ]
+        .into(),
         surface_planes: vec![
             AsmHistoricalPlane {
                 surface: 20,
@@ -146,7 +149,8 @@ fn mirror_face_recipe_accepts_coincident_preceding_plane_faces() {
                 origin: Point3::new(1.0, 2.0, 3.0),
                 normal: Vector3::new(0.0, 0.0, -1.0),
             },
-        ],
+        ]
+        .into(),
         ..Default::default()
     };
     let history = crate::test_support::history::history(
@@ -209,7 +213,8 @@ fn mirror_coedge_plane_uses_unique_planar_face_in_radial_cycle() {
                 owner_ref: 20,
                 member_refs: vec![21],
             },
-        ],
+        ]
+        .into(),
         loop_coedges: vec![
             AsmHistoricalRelation {
                 owner_ref: 11,
@@ -219,7 +224,8 @@ fn mirror_coedge_plane_uses_unique_planar_face_in_radial_cycle() {
                 owner_ref: 21,
                 member_refs: vec![31],
             },
-        ],
+        ]
+        .into(),
         coedge_topology: vec![
             AsmHistoricalCoedge {
                 coedge: 30,
@@ -237,7 +243,8 @@ fn mirror_coedge_plane_uses_unique_planar_face_in_radial_cycle() {
                 previous: 31,
                 radial_next: 30,
             },
-        ],
+        ]
+        .into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,
@@ -247,12 +254,14 @@ fn mirror_coedge_plane_uses_unique_planar_face_in_radial_cycle() {
                 entity: 20,
                 carrier: 200,
             },
-        ],
+        ]
+        .into(),
         surface_planes: vec![AsmHistoricalPlane {
             surface: 200,
             origin: Point3::new(1.0, 2.0, 3.0),
             normal: Vector3::new(0.0, 0.0, 1.0),
-        }],
+        }]
+        .into(),
         ..Default::default()
     };
 

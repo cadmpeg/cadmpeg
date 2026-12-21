@@ -2843,6 +2843,9 @@ impl<'r> Reader<'r, '_> {
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
+        if current.names().is_empty() {
+            return;
+        }
         let changed = ids(&delta.records);
         for (entity, entry) in current.names() {
             let held = holds(entity.id());
@@ -3064,7 +3067,8 @@ fn rewrite_unknown_references(
     Ok(())
 }
 
-/// The ids of `held` that a record of `records` references.
+/// The ids of `held` that a record of `records` references (restricted to
+/// the five arenas that can hold an `UnknownId`).
 fn referenced(
     ctx: &DecodeContext<'_>,
     records: &Topology,
@@ -3072,7 +3076,7 @@ fn referenced(
 ) -> Result<BTreeSet<String>, CodecError> {
     let mut referenced = BTreeSet::new();
     macro_rules! visit {
-        ($($field:ident $arm:ident),*) => {$(
+        ($($field:ident),*) => {$(
             for record in &records.$field {
                 record.visit_references(ctx, &mut |target| {
                     if held.contains_key(target) {
@@ -3083,7 +3087,13 @@ fn referenced(
             }
         )*};
     }
-    topology_arenas!(visit);
+    visit!(
+        surfaces,
+        curves,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves
+    );
     Ok(referenced)
 }
 
