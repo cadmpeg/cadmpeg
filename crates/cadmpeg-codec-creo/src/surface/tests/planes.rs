@@ -1482,6 +1482,27 @@ fn named_prototype_radius_decodes_lattice_form() {
 }
 
 #[test]
+fn named_prototype_radius_decodes_lattice_form_through_internal_close_byte() {
+    let lattice = [0x23, 0xe4, 0xf8, 0xb5, 0x88, 0xe3, 0x68, 0xf1];
+    let mut payload = b"srf_prim_ptr(cylinder)\0\xe0\x01radius\0".to_vec();
+    payload.extend_from_slice(&lattice);
+    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+
+    let records = named_prototype_records(&payload, &mut refusals);
+
+    assert_eq!(
+        records[0]
+            .field("radius")
+            .map(|field| (&field.value, field.body.as_slice())),
+        Some((
+            &SurfaceNamedValue::ScalarSequence(vec![1.0e-5]),
+            &lattice[..]
+        ))
+    );
+    assert!(refusals.take_records().is_empty());
+}
+
+#[test]
 fn fillet_parameter_bounds_use_the_named_positive_dict_lane() {
     let upper = 4.5_f64;
     let raw = upper.to_be_bytes();

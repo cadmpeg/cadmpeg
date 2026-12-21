@@ -1727,6 +1727,7 @@ to the parenthesized record. A following top-level `entity_ptr(<family>)`
 record also ends the prototype; its named fields belong to that peer entity.
 
 `radius`, `radius1`, `radius2`, and `half_angle` are scalar-typed fields. A body that does not complete a scalar token remains opaque and is not reinterpreted as a compact integer.
+A scalar-typed named field body ends after its scalar token sequence, before a trailing structural close; an `e3` byte inside a scalar token payload is part of that scalar and does not end the field.
 A named surface-prototype schema field occurs no more than once. Duplicate field
 names make the prototype ambiguous; the bounded records remain retained, but no
 field value is defined for that identifier.

@@ -3847,8 +3847,8 @@ fn parsed_named_surface_value(
         return Some(Ok(SurfaceNamedValue::Empty));
     }
     let radius_field = matches!(name, "radius" | "radius1" | "radius2");
-    let parameter_bound_field = matches!(name, "par_v_0" | "par_v_1");
-    let scalar_field = radius_field || parameter_bound_field || name == "half_angle";
+    let scalar_field =
+        radius_field || matches!(name, "par_v_0" | "par_v_1") || name == "half_angle";
     let compact_integer_field = matches!(
         name,
         "id" | "type"
@@ -4052,15 +4052,35 @@ fn parsed_named_surface_value(
         }
         return None;
     }
+    if let Some((values, _)) = named_scalar_sequence(name, body, cache) {
+        return Some(Ok(SurfaceNamedValue::ScalarSequence(values)));
+    }
+    let (value, end) = compact_int(body, 0);
+    if !scalar_field && end == body.len() && end != 0 {
+        Some(Ok(SurfaceNamedValue::CompactInt(value)))
+    } else {
+        None
+    }
+}
+
+/// Decode the leading scalar-token sequence of a named prototype field body.
+///
+/// A structural control byte ends the sequence. A control byte inside a
+/// scalar token payload belongs to that scalar and is consumed with it.
+fn named_scalar_sequence(
+    name: &str,
+    body: &[u8],
+    cache: &scalar::ScalarCache,
+) -> Option<(Vec<f64>, usize)> {
+    let radius_field = matches!(name, "radius" | "radius1" | "radius2");
+    let parameter_bound_field = matches!(name, "par_v_0" | "par_v_1");
     let mut values = Vec::new();
     let mut cursor = 0;
     while cursor < body.len() {
         if matches!(body[cursor], 0xe0..=0xe3 | 0xf1 | 0xf7 | 0xfb) {
             break;
         }
-        let decoded = if matches!(name, "radius" | "radius1" | "radius2")
-            && matches!(body[cursor], 0x0d | 0x0e)
-        {
+        let decoded = if radius_field && matches!(body[cursor], 0x0d | 0x0e) {
             Some((if body[cursor] == 0x0d { 0.25 } else { 0.5 }, cursor + 1))
         } else if name == "half_angle" {
             scalar::decode_positive_dict(body, cursor)
@@ -4079,15 +4099,7 @@ fn parsed_named_surface_value(
         values.push(value);
         cursor = next;
     }
-    if !values.is_empty() {
-        return Some(Ok(SurfaceNamedValue::ScalarSequence(values)));
-    }
-    let (value, end) = compact_int(body, 0);
-    if !scalar_field && end == body.len() && end != 0 {
-        Some(Ok(SurfaceNamedValue::CompactInt(value)))
-    } else {
-        None
-    }
+    (!values.is_empty()).then_some((values, cursor))
 }
 
 #[derive(Debug)]
@@ -4245,6 +4257,7 @@ fn named_prototype_frames_cached<'a>(
             let mut value_end = named
                 .get(position + 1)
                 .map_or(record_end, |(next, _)| *next);
+            let field_end = value_end;
             let mut truncated_at_close = false;
             let scalar_body = payload.get(value_offset) == Some(&psb::token::SCALAR_BODY);
             if let Some(length) = named_vector_scalar_body_len(
@@ -4255,7 +4268,26 @@ fn named_prototype_frames_cached<'a>(
             ) {
                 value_end = value_offset + length;
             } else if !scalar_body {
-                if let Some(compound_close) = psb::tokens(&payload[value_offset..value_end])
+                let scalar_sequence = matches!(
+                    name,
+                    "radius" | "radius1" | "radius2" | "par_v_0" | "par_v_1" | "half_angle"
+                )
+                .then(|| named_scalar_sequence(name, &payload[value_offset..value_end], &cache))
+                .flatten();
+                if let Some((_, length)) = scalar_sequence {
+                    let scalar_end = value_offset + length;
+                    value_end = scalar_end;
+                    if scalar_end < field_end {
+                        if let Some(compound_close) = psb::tokens(&payload[scalar_end..field_end])
+                            .find(|token| token.kind == psb::TokenKind::CompoundClose)
+                        {
+                            value_end = scalar_end + compound_close.offset;
+                            truncated_at_close = true;
+                        } else {
+                            value_end = field_end;
+                        }
+                    }
+                } else if let Some(compound_close) = psb::tokens(&payload[value_offset..value_end])
                     .find(|token| token.kind == psb::TokenKind::CompoundClose)
                 {
                     value_end = value_offset + compound_close.offset;
