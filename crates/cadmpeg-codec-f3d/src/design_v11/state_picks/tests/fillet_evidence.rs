@@ -465,7 +465,7 @@ fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
         )],
     });
     records.design_construction_operand_groups.push(conflict);
-    let slots = super::super::OperandSlots::new(&records, &HashMap::new());
+    let slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
     let resolved = slots.resolve((STREAM, SCOPE, 501), super::super::ExpectedKind::Edge);
     assert!(matches!(
         resolved,
@@ -474,4 +474,137 @@ fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
     assert!(slots
         .resolve((STREAM, SCOPE, 502), super::super::ExpectedKind::Edge)
         .is_none());
+}
+
+#[test]
+fn operand_slots_marks_side_neighbor_inferred_and_charges_once() {
+    use crate::records::topology::edge_identity::DesignEdgeOperand;
+    use crate::records::topology::edge_recipe::{
+        DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
+    };
+
+    let make_edge = |record: u32| -> DesignEdgeOperand {
+        let mut operand: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
+            "id": format!("{STREAM}:design-edge-operand#{}", record * 10),
+            "scope_record_index": SCOPE,
+            "scope_reference_ordinal": 0,
+            "record_index": record,
+            "byte_offset": 0,
+            "class_tag": "272",
+            "paired_byte_offset": 16,
+            "paired_class_tag": "259",
+            "recipe_record_index": record + 3,
+            "recipe_record_byte_offset": 32,
+            "recipe_id": "f3d:test:recipe",
+            "recipe_prefix_offset": 43,
+            "recipe_prefix_bytes": "",
+            "recipe_references": [],
+            "recipe_program_offset": 0,
+            "recipe_program": [],
+            "changed_boundary_edge_slots": [],
+            "deleted_boundary_edge_slots": [],
+            "next_record_index": record + 4,
+            "next_byte_offset": 160,
+            "transition_deleted_edge_slots": [42],
+            "recipe_reference_contexts": [
+                {
+                    "reference_ordinal": 0,
+                    "result_faces": [],
+                    "result_shared_edge_slots": [],
+                    "preceding_faces": ["f3d:brep:entity#10"],
+                    "shared_edge_slots": [],
+                    "changed_shared_edge_slots": [],
+                    "changed_reference_edge_slots": [42, 99]
+                },
+                {
+                    "reference_ordinal": 1,
+                    "result_faces": [],
+                    "result_shared_edge_slots": [],
+                    "preceding_faces": ["f3d:brep:entity#11"],
+                    "shared_edge_slots": [],
+                    "changed_shared_edge_slots": [],
+                    "changed_reference_edge_slots": [42, 100]
+                }
+            ]
+        }))
+        .unwrap();
+        operand.recipe_structure = Some(DesignEdgeRecipeStructure {
+            root: 2,
+            sides: vec![
+                DesignTopologyRecipeSide {
+                    header_value: 1,
+                    scalars: vec![0, 2],
+                    payload_prefix: vec![0],
+                    entries: Vec::new(),
+                },
+                DesignTopologyRecipeSide {
+                    header_value: 1,
+                    scalars: vec![0, 2],
+                    payload_prefix: vec![0],
+                    entries: Vec::new(),
+                },
+            ],
+        });
+        operand
+    };
+
+    let mut operand = make_edge(501);
+    operand.transition_deleted_edge_slots = vec![10, 11, 20];
+    operand.recipe_reference_contexts = [&[10, 11, 20][..], &[10, 11][..], &[20][..]]
+        .iter()
+        .enumerate()
+        .map(|(ordinal, edges)| {
+            json::from_value(cadmpeg_core::json!({
+                "reference_ordinal": ordinal,
+                "result_faces": [], "result_shared_edge_slots": [],
+                "preceding_faces": [format!("f3d:brep:entity#{}", 100 + ordinal)],
+                "shared_edge_slots": edges, "changed_shared_edge_slots": edges,
+                "changed_reference_edge_slots": edges
+            }))
+            .unwrap()
+        })
+        .collect();
+    let mut structure = cadmpeg_core::json!({
+        "root": 2,
+        "sides": [
+            {"field_count": 3, "header_value": 1, "scalars": [2, 0], "payload_prefix": [0], "payload_entry_count": 0, "entries": []},
+            {"field_count": 3, "header_value": 1, "scalars": [0, 3], "payload_prefix": [0], "payload_entry_count": 0, "entries": []}
+        ]
+    });
+    structure["sides"][0]["payload_entry_count"] = cadmpeg_core::json!(1);
+    structure["sides"][0]["entries"] = cadmpeg_core::json!([{
+        "selector": 1, "boundary_edge_count": 4,
+        "topology_triplets": [
+            {"outer": 1, "middle": 0, "vertex_ordinal": 0},
+            {"outer": 1, "middle": 0, "vertex_ordinal": 0}
+        ]
+    }]);
+    operand.recipe_structure = Some(json::from_value(structure).unwrap());
+    operand.changed_boundary_edge_contexts = json::from_value(cadmpeg_core::json!([
+        {"edge_slot": 10, "incident_loops": [{
+            "face_slot": 100, "loop_slot": 200, "coedge_slot": 300,
+            "coedge_ordinal": 0, "boundary_edge_count": 4,
+            "next_edge_slot": 20, "previous_edge_slot": 30
+        }]},
+        {"edge_slot": 11, "incident_loops": [{
+            "face_slot": 100, "loop_slot": 200, "coedge_slot": 301,
+            "coedge_ordinal": 2, "boundary_edge_count": 4,
+            "next_edge_slot": 40, "previous_edge_slot": 30
+        }]}
+    ]))
+    .unwrap();
+
+    let mut records = Records::default();
+    records.design_edge_operands.push(operand);
+    let mut losses = Vec::new();
+    for _ in 0..2 {
+        let slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut losses);
+        assert!(
+            matches!(slots.resolve((STREAM, SCOPE, 501), super::super::ExpectedKind::Edge),
+            Some((super::super::EntityKind::Edge, s, true)) if s == [10])
+        );
+    }
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0], crate::loss::F3dLossCode::HistoricalEdgeSelectionSideNeighborAssumed.note(
+        format!("Operand {} selects the primary-side edge adjacent to the sole secondary-side shared edge on their common support face.", records.design_edge_operands[0].id)));
 }

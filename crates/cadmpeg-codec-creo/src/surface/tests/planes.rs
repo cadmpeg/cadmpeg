@@ -1869,3 +1869,16 @@ fn plane_local_system_withholds_symmetric_ambiguous_rotation() {
         .message
         .contains("multiple angular rotation sign assignments reproduce the envelope extrema"));
 }
+
+#[test]
+fn structural_plane_compact_scalar_suffix_accepts_literal_four() {
+    let body = [
+        0x32, 0xbe, 0x04, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,
+    ];
+    let slots =
+        service_complete_plane_compact_scalar_suffix(&body, &scalar::ScalarCache::default())
+            .expect("structural prefix with literal four");
+    assert_eq!(slots.len(), 9);
+    assert_eq!(slots[0].0, Some(f64::from_bits(0x3fef_ffff_ffff_ffff)));
+    assert!(slots[1..].iter().all(|slot| slot.0 == Some(0.0)));
+}

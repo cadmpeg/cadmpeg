@@ -145,6 +145,21 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
             values: [T::default(); INLINE_SUPPORT],
             len,
         };
+        if !super::charges_each_step() && len <= self.admission.work_allowance() {
+            let mut charged = 0usize;
+            for (index, value) in values.enumerate() {
+                charged += 1;
+                let Some(value) = value else {
+                    if self.refusal.get().is_none() {
+                        self.work(charged)?;
+                    }
+                    return None;
+                };
+                output[index] = value;
+            }
+            self.work(charged)?;
+            return Some(output);
+        }
         for (index, value) in values.enumerate() {
             self.work(1)?;
             output[index] = value?;
