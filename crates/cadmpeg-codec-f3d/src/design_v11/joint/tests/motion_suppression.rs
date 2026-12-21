@@ -9,7 +9,7 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
     let flag = |value| Located { value, offset: 0 };
     let stated = |ordinal, suppressed| DesignJointMotion {
         activation: Some(DesignJointActivation {
-            locked: flag(false),
+            locked: Some(flag(false)),
             suppressed: flag(suppressed),
             light_bulb: flag(true),
         }),

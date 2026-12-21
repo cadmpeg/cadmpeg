@@ -961,6 +961,7 @@ impl Freedom {
                     .collect::<Vec<_>>()
                     .join(",")
             )),
+            (_, []) => Self::Rigid,
             ([Rotation(axis)], _) => Self::Rotation(*axis),
             ([Translation(axis)], _) => Self::Translation(*axis),
             ([Rotation(axis), Translation(slide)], _) if axis == slide => Self::Cylindrical(*axis),

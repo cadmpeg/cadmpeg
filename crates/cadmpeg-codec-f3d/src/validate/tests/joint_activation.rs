@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Joint motion activation offsets.
 
-use crate::records::feature::joint_motion::{
-    DesignJointActivation, DesignJointFreedomWord, DesignJointMotion,
-};
+use crate::records::feature::joint_motion::{DesignJointActivation, DesignJointMotion};
 use crate::records::identity::Located;
 use crate::validate::assembly::joint_activation_offsets_hold;
 
@@ -14,7 +12,7 @@ fn motion(locked: u64, suppressed: u64, light_bulb: u64) -> DesignJointMotion {
     DesignJointMotion {
         id: "f3d:Design/BulkStream.dat:design-joint-motion#20".into(),
         activation: Some(DesignJointActivation {
-            locked: flag(false, locked),
+            locked: Some(flag(false, locked)),
             suppressed: flag(false, suppressed),
             light_bulb: flag(true, light_bulb),
         }),
@@ -47,13 +45,17 @@ fn joint_activation_bytes_keep_their_record_layout() {
     let mut without_entries = motion(1004, 1045, 1050);
     without_entries.freedoms.clear();
     assert!(!joint_activation_offsets_hold(&without_entries));
-    let mut word_one = motion(1004, 1045, 1050);
-    word_one.entry_words.push(DesignJointFreedomWord {
-        word: 1,
-        maximum: None,
-        value: Some(0.0),
+    // A rigid joint stores no entry and no lock.
+    let mut rigid = without_entries;
+    rigid.activation = rigid.activation.map(|activation| DesignJointActivation {
+        locked: None,
+        ..activation
     });
-    assert!(!joint_activation_offsets_hold(&word_one));
+    assert!(joint_activation_offsets_hold(&rigid));
+    // The expression of a driven entry moves its code on.
+    let mut driven = motion(1004, 1045, 1050);
+    driven.freedoms[0].offset = 1035;
+    assert!(joint_activation_offsets_hold(&driven));
     let entries = |count: u64| {
         let mut entries = motion(1004, 1000 + 25 * count + 25, 1000 + 25 * count + 30);
         entries.freedoms = (0..count)
