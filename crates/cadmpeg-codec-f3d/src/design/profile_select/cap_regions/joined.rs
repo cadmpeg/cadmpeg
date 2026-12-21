@@ -3,11 +3,11 @@
 
 use super::{
     face_cap_indexed, oriented_loops_indexed, outlines_agree, parallel_plane_indexed,
-    sample_regions, trimmed_selection, unique_state_with_envelopes, Agreement, Cap,
+    sample_regions, trimmed_selection, unique_state_pair_with_envelopes, Agreement, Cap,
     HistoricalTopologyIndex, ParallelPlane, Piece, PlaneFrame, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
+use crate::design::geometry::{atomic_sketch_regions, atomic_sketch_regions_cached};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchGeometry};
@@ -865,14 +865,35 @@ pub(in crate::design::profile_select) fn candidate(
     let Some(span) = super::compact::blind_interval(sweep) else {
         return Ok(None);
     };
-    let Some((after, state)) = unique_state_with_envelopes(resolution.histories, states.0) else {
+    if named.is_empty() {
         return Ok(None);
+    }
+    for id in named {
+        if let Some(entity) = resolution.profile_work.find_entity(resolution.entities, id) {
+            if entity.sketch == sketch.id
+                && !matches!(
+                    &entity.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Line { .. })
+                )
+            {
+                return Ok(None);
+            }
+        }
+    }
+    let state = {
+        let mut iter = resolution
+            .histories
+            .iter()
+            .flat_map(|history| history.states().iter())
+            .filter(|state| state.state_id == states.0);
+        let Some(found) = iter.next() else {
+            return Ok(None);
+        };
+        if iter.next().is_some() {
+            return Ok(None);
+        }
+        found
     };
-    let after = &*after;
-    let Some((before, _)) = unique_state_with_envelopes(resolution.histories, states.1) else {
-        return Ok(None);
-    };
-    let before = &*before;
     let Some(transition) = state
         .transition
         .as_ref()
@@ -880,21 +901,6 @@ pub(in crate::design::profile_select) fn candidate(
     else {
         return Ok(None);
     };
-    let Some(estimate) = comparison_allowance(before, after, transition) else {
-        resolution
-            .profile_work
-            .note_join_envelope_capped(MAX_JOIN_ENVELOPE_COMPARISONS);
-        return Ok(None);
-    };
-    let budget = WorkBudget::new(MAX_JOIN_ENVELOPE_COMPARISONS);
-    if !budget.charge_by(estimate) {
-        resolution
-            .profile_work
-            .note_join_envelope_capped(MAX_JOIN_ENVELOPE_COMPARISONS);
-        return Ok(None);
-    }
-    let frame = PlaneFrame::of_sketch(sketch);
-    let tolerance = resolution.linear_tolerance;
     let before_changed: Vec<_> = transition
         .topology
         .faces
@@ -914,15 +920,6 @@ pub(in crate::design::profile_select) fn candidate(
     if before_changed.is_empty() || after_changed.is_empty() {
         return Ok(None);
     }
-    let Some(body) = affected_body(before, &before_changed) else {
-        return Ok(None);
-    };
-    if affected_body(after, &after_changed) != Some(body)
-        || !closed(before, body)
-        || !unchanged_faces_agree(before, after, transition, body, tolerance)
-    {
-        return Ok(None);
-    }
     let members: Vec<_> = resolution
         .entities
         .iter()
@@ -939,7 +936,38 @@ pub(in crate::design::profile_select) fn candidate(
     {
         return Ok(None);
     }
-    let work = ProfileGeometryWork::new();
+    let Some((before, after)) =
+        unique_state_pair_with_envelopes(resolution.histories, states.1, states.0)
+    else {
+        return Ok(None);
+    };
+    let before = &*before;
+    let after = &*after;
+    let Some(estimate) = comparison_allowance(before, after, transition) else {
+        resolution
+            .profile_work
+            .note_join_envelope_capped(MAX_JOIN_ENVELOPE_COMPARISONS);
+        return Ok(None);
+    };
+    let budget = WorkBudget::new(MAX_JOIN_ENVELOPE_COMPARISONS);
+    if !budget.charge_by(estimate) {
+        resolution
+            .profile_work
+            .note_join_envelope_capped(MAX_JOIN_ENVELOPE_COMPARISONS);
+        return Ok(None);
+    }
+    let frame = PlaneFrame::of_sketch(sketch);
+    let tolerance = resolution.linear_tolerance;
+    let Some(body) = affected_body(before, &before_changed) else {
+        return Ok(None);
+    };
+    if affected_body(after, &after_changed) != Some(body)
+        || !closed(before, body)
+        || !unchanged_faces_agree(before, after, transition, body, tolerance)
+    {
+        return Ok(None);
+    }
+    let work = resolution.profile_work.with_isolated_flags();
     let Some(initial) = atomic_sketch_regions(sketch, &members, tolerance, &work, resolution.ctx)?
     else {
         return Ok(None);
@@ -951,7 +979,7 @@ pub(in crate::design::profile_select) fn candidate(
     let Some(initial_sampled) = sample_regions(&initial, tolerance, &work) else {
         return Ok(None);
     };
-    let Some(regions) = atomic_sketch_regions(
+    let Some(regions) = atomic_sketch_regions_cached(
         sketch,
         resolution.entities,
         tolerance,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::geometry::ProfileGeometryWork;
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,

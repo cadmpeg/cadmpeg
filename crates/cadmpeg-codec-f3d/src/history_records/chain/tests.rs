@@ -1647,6 +1647,19 @@ fn adaptive_checkpoints_stay_bounded_and_match_full_replay() {
 }
 
 #[test]
+fn topology_pair_with_envelopes_matches_full_replay() {
+    let len = 40usize;
+    let history = linear_history(len);
+    for idx in [1, 18, 35, 39] {
+        let before = &history.states()[idx - 1];
+        let after = &history.states()[idx];
+        let (b, a) = history.topology_pair_with_envelopes(before, after).unwrap();
+        assert_eq!(b.bodies.len(), idx);
+        assert_eq!(a.bodies.len(), idx + 1);
+    }
+}
+
+#[test]
 fn face_carrier_walker_matches_full_topology_identity_faces() {
     use super::AsmTopologyScope;
     use crate::history_records::{
