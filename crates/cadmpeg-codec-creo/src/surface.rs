@@ -4272,7 +4272,7 @@ fn named_prototype_frames_cached<'a>(
                     name,
                     "radius" | "radius1" | "radius2" | "par_v_0" | "par_v_1" | "half_angle"
                 )
-                .then(|| named_scalar_sequence(name, &payload[value_offset..value_end], &cache))
+                .then(|| named_scalar_sequence(name, &payload[value_offset..value_end], cache))
                 .flatten();
                 if let Some((_, length)) = scalar_sequence {
                     let scalar_end = value_offset + length;
