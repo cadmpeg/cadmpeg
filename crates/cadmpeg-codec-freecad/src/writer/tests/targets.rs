@@ -1081,3 +1081,61 @@ fn a_neutral_edit_is_left_as_stored_and_reported() {
         .iter()
         .any(|loss| loss.message.contains(document.as_str())));
 }
+
+#[test]
+fn a_solidworks_design_history_takes_the_synthesis_design_writer() {
+    use std::collections::BTreeMap;
+
+    use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
+    use cadmpeg_ir::document::SourceMeta;
+
+    let mut ir = cadmpeg_test_support::design::cube_with_extrusion();
+    assert!(crate::writer::design::applies(&ir));
+    assert!(
+        !crate::writer::target::solidworks_design(&ir),
+        "an unclassified history keeps the parametric plan"
+    );
+    ir.source = Some(SourceMeta::classified(
+        DialectLayers::of(DialectMatch::admitted(cadmpeg_core::dialect_id!(
+            "sldprt:test"
+        ))),
+        BTreeMap::new(),
+    ));
+    assert_eq!(ir.source.as_ref().expect("source").format(), "sldprt");
+    assert!(crate::writer::target::solidworks_design(&ir));
+}
+
+#[test]
+fn a_solidworks_design_writes_partdesign_through_the_codec() {
+    use std::collections::BTreeMap;
+    use std::io::Read;
+
+    use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
+    use cadmpeg_ir::document::SourceMeta;
+
+    let mut ir = cadmpeg_test_support::design::cube_with_extrusion();
+    ir.source = Some(SourceMeta::classified(
+        DialectLayers::of(DialectMatch::admitted(cadmpeg_core::dialect_id!(
+            "sldprt:test"
+        ))),
+        BTreeMap::new(),
+    ));
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("plan SolidWorks design");
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).expect("write FCStd");
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("zip reads");
+    let mut text = String::new();
+    zip.by_name("Document.xml")
+        .expect("document")
+        .read_to_string(&mut text)
+        .expect("utf-8");
+    for needle in [
+        r#"type="PartDesign::Body""#,
+        r#"type="Sketcher::SketchObject""#,
+        r#"type="PartDesign::Pad""#,
+    ] {
+        assert!(text.contains(needle), "{needle} is absent");
+    }
+}
