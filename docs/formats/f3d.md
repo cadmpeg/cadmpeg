@@ -948,6 +948,7 @@ The feature-family name is display text that varies with the application languag
 | `99F6967E-ED35-4222-B906-5CCF0AC70B53` | `Base Mesh Feature` |
 | `B1E5B971-C007-48C9-8FF5-F4CCD91F87A4` | `Derived Base Feature` |
 | `1CF7B9E3-5DB6-4F9D-A131-6DE7535BFF52` | `Bend` |
+| `ACE707B5-1490-4837-A69A-724A92CEB69F` | `ConvertToSheetMetal` |
 | `EC187027-FF97-48A3-8031-F923807E630B` | `Unfold` |
 | `483D584F-29AA-46DA-ABA2-F139B0ED8100` | `Refold` |
 | `49004167-470D-4892-B50E-5C589B1486D2` | `BoundaryFill` |
@@ -2197,6 +2198,8 @@ The `UnfoldRefoldGroupMode` carrier has type GUID `99F375B3-8331-47DE-9E99-9A088
 The mask-and-slots settings prefix uses six optional references in version 1, seven in version 2 and nine in version 3. Version 1 local references can carry inline type GUIDs. After the optional references, versions 1 and 2 store the rule reference and four zero bytes. The presentation reference, zero byte and owner reference close the primary frame.
 
 A version-0 sheet-metal rule stores a [u32 settings-reference count](../layouts/f3d.md) at offset 21, after the indexed header and ten zero bytes. That count bounds the local settings references that start at offset 25. Each compact reference is 11 bytes. A u32 rule word follows the reference run. Version 1 places the rule word directly after the ten zero bytes. The first entry is an LP-UTF16 expression and an independent finite f64. A first entry named `Thickness` stores the sheet thickness in centimetres. A material trailer contains a finite f64, an LP-UTF16 material name, LP-UTF16 `Thickness` and an explicit positive finite thickness in centimetres.
+
+A `ConvertToSheetMetal` scope turns a solid that is already walls of one thickness into sheet metal. Its type GUID is `ACE707B5-1490-4837-A69A-724A92CEB69F`, base `666BFBBC-2150-4C5F-AAF7-09AB3C3D9E47`, version `0`. The scope has six ordered references: two construction groups of role `0x0000001000000000`, each followed by its one face-selection member, and then a point pick followed by its face-selection member. The point pick stores a point in centimetres. The first group and the point pick select the face that stays in place, at the stored point. The second group selects another face.
 
 The construction groups of a `Bend` scope carry roles `0x10` and `0x21`. A `Bend` scope owns one `BendAngle` parameter for each angular input. Its evaluated angle uses radians and retains its sign. An explicit radius override has source kind `BendRadius`; its evaluated length uses centimetres. The ordered scope references carry the construction groups, selection operands, and parameter owners. The parameter owner retains the association between a value and the scope reference table.
 

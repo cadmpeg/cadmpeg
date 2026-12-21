@@ -1890,6 +1890,14 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Need.** A controlled Bend with reordered sketch-line selections, independent angle changes, a changed stationary region, and a document-rule radius change.
 
+### DR-4156. ConvertToSheetMetal second face, body and rule
+
+**Question.** Is the second face of a `ConvertToSheetMetal` scope the one opposite the face that stays in place, at the sheet thickness, and which stored link names the body and the sheet-metal rule of the conversion?
+
+**Known.** `f3d.md` §3.1 "A `ConvertToSheetMetal` scope turns a solid" gives the ordered references. The decoder keeps the second face in the source setting `f3d:convert_second_face`. It leaves the body unread and the rule and the thickness unstated, and reports them with `feature.design-operand-omitted`. A design that holds a conversion also holds a sheet-metal rule record whose name ends in `(Convert)` and whose first entry is the thickness. No reference of the scope names that record.
+
+**Need.** One design with two conversions of bodies of different thickness, with the second face and the rule of each body.
+
 ### DR-160. EdgeFlange corner controls
 
 **Question.** Which fields select corner relief, miter, and the corner gap for adjacent flange edges?

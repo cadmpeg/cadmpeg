@@ -10,8 +10,9 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendPosition, BendSet, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, Hem, HemForm,
-    HemSide, NormalSide, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
+    BendPosition, BendSet, BendSpec, Convert, ConvertFrom, Flange, FlangeHeight, FlangeWidth,
+    HeightDatum, Hem, HemForm, HemSide, NormalSide, RadiusSide, SheetMetal, SheetMetalKind,
+    SheetMetalRule,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
@@ -1120,6 +1121,48 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
         },
         native_options,
     )
+}
+
+/// A thin solid turned into sheet metal. Its first face group is the face that
+/// stays in place. The scope stores neither its body nor its rule.
+pub(super) fn convert(source: &mut Source<'_>) -> FeatureOperation {
+    let faces = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| group.role() == DesignOperandRole::ROLE_0X10)
+        .map(|group| group.record_index)
+        .collect::<Vec<_>>();
+    let mut source_settings = NativeOptions::new();
+    let fixed = if let [fixed, second] = faces.as_slice() {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("f3d:convert_second_face"),
+            NativeOption::Selection(source.listed([*second], "the second face")),
+        );
+        source.listed([*fixed], "the face that stays in place")
+    } else {
+        source.unread("the face that stays in place")
+    };
+    let body = source.unread("the converted body");
+    source.unstated("the sheet-metal rule");
+    FeatureOperation::SheetMetal(Box::new(SheetMetal {
+        kind: SheetMetalKind::Convert(Convert {
+            body,
+            fixed,
+            thickness: None,
+            from: ConvertFrom::ThinSolid,
+            rips: Vec::new(),
+            bend: BendSpec {
+                radius: None,
+                radius_side: None,
+                relief: None,
+            },
+            keep_solid: None,
+            rule: None,
+        }),
+        native_options: NativeOptions::new(),
+        source_settings,
+    }))
 }
 
 #[cfg(test)]
