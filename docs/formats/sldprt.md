@@ -3543,7 +3543,9 @@ The deltas transmit also stores the states before the current mark. The deltas o
 - The state at the mark is the state after the last feature of the record, in the timeline, that changes the state.
 - An imported body (`moBaseBody_c`) has no state of its own: its bodies merge into the delta of the next feature.
 
-The decoder states a base-body feature of kind `Imported` as an imported stored feature with no body binding. A lone import does so only when it owns the current bodies (its `LocalBodies` streams); a part with several imports states each of them, as their bodies can merge into the deltas of the features after them.
+The decoder states a base-body feature of kind `Imported` as an imported stored feature with no body binding. A lone import does so only when it owns the current bodies (its `LocalBodies` streams); a part with several imports states each of them, as their bodies can merge into the deltas of the features after them. A multi-CAD import (`moMBimport_c`), and a reference surface (`moRefSurface_c`) of type `Surface-Imported`, is an import by its class, and the decoder states it as an imported stored feature with no body binding whatever bodies the part holds. A `moRefSurface_c` of another type is a surface derived from faces and is not an import.
+
+The decoder states a boundary feature (`moNetBlend_c`) as a loft whose sections and second-direction curves are unread, and keeps its reference cells and controls as native options. It states a modeled thread (`moSweepThread_c`) as a thread that the body holds as helical geometry (`modeled` true) whose face, start edge, profile, pitch, length and hand are unread. A sketch picture (`moSketchBitmap_c`) keeps its native kind with the reference-image marker. A live-section folder (`moLiveSectionFolder_c`) and a markup view (`moInkMarkupView_c`) are feature-tree nodes that model nothing.
 
 A later record names the same mark as an earlier record or a mark nearer the current mark.
 

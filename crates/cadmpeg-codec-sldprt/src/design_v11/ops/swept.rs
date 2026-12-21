@@ -504,6 +504,9 @@ pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
         let unread = section(reader.unread_picks("the sections of a loft"));
         (vec![unread.clone(), unread], Vec::new())
     });
+    if reader.record.input_class.as_deref() == Some("moNetBlend_c") {
+        reader.unread("the second-direction curves of a boundary feature");
+    }
     FeatureOperation::Loft(Box::new(Loft {
         start: None,
         sections,

@@ -126,7 +126,7 @@ fn incomplete_native_forms_have_distinct_losses() {
 }
 
 #[test]
-fn a_net_blend_keeps_its_native_form_and_names_unresolved_inputs() {
+fn a_net_blend_is_a_loft_and_names_unresolved_inputs() {
     let source = with_history(
         sldprt_with_body(&triangle_body()),
         br#"<Keywords Name="Part"><Feature Name="Boundary" id="11"/></Keywords>"#,
@@ -141,7 +141,7 @@ fn a_net_blend_keeps_its_native_form_and_names_unresolved_inputs() {
     let feature = feature_named(result.ir(), "Boundary");
     assert!(matches!(
         feature.definition.operation,
-        FeatureOperation::Native { .. }
+        FeatureOperation::Loft(_)
     ));
     let note = noted(
         &result.report().losses,
@@ -183,7 +183,7 @@ fn a_classless_node_names_its_unresolved_role() {
 }
 
 #[test]
-fn net_blend_cells_reach_the_native_design_options() {
+fn net_blend_cells_reach_the_loft_native_options() {
     use crate::layout::feature_object_block_tail as tail;
     use cadmpeg_ir::design::options::NativeOption;
 
@@ -216,11 +216,10 @@ fn net_blend_cells_reach_the_native_design_options() {
         &payload,
     ));
     let ir = decode(&source);
-    let FeatureOperation::Native { native_options, .. } =
-        &feature_named(&ir, "Boundary").definition.operation
-    else {
-        panic!("native net blend");
+    let FeatureOperation::Loft(loft) = &feature_named(&ir, "Boundary").definition.operation else {
+        panic!("net blend loft");
     };
+    let native_options = &loft.native_options;
     assert!(
         matches!(&native_options["sldprt:NetBlendReferenceCell1"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "1:17")
     );

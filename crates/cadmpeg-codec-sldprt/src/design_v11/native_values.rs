@@ -76,6 +76,7 @@ pub(super) fn project(
             feature.definition.operation,
             FeatureOperation::Stored { .. } | FeatureOperation::SheetMetal(_)
         );
+        let lofted = matches!(feature.definition.operation, FeatureOperation::Loft(_));
         let native_options = match &mut feature.definition.operation {
             FeatureOperation::Native { native_options, .. }
             | FeatureOperation::Stored { native_options, .. } => native_options,
@@ -87,6 +88,7 @@ pub(super) fn project(
             {
                 &mut sheet.native_options
             }
+            FeatureOperation::Loft(loft) => &mut loft.native_options,
             _ => continue,
         };
         let record = feature
@@ -96,6 +98,9 @@ pub(super) fn project(
         let Some(Some(record)) = record else {
             continue;
         };
+        if lofted && record.input_class.as_deref() != Some("moNetBlend_c") {
+            continue;
+        }
         if record.input_class.as_deref() == Some("moNetBlend_c") {
             let kept = record
                 .properties
