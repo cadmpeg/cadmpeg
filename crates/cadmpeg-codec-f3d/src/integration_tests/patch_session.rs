@@ -5,7 +5,7 @@ use std::io::{Cursor, Read, Write};
 
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::{DecodeOptions, DecodeResult};
 use cadmpeg_ir::report::export::WritePath;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use zip::CompressionMethod;
@@ -22,7 +22,7 @@ fn decode_within(source: &[u8], limits: ResourceLimits) -> Option<DecodeResult> 
         policy: cadmpeg_core::decode::DecodePolicy { limits },
         ..DecodeOptions::default()
     };
-    F3dCodec.decode(&mut Cursor::new(source), &options).ok()
+    crate::test_support::native_fixture::decode_full_with_options(source, &options).ok()
 }
 
 fn with_decompressed_total(ceiling: u64) -> ResourceLimits {

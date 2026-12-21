@@ -53,6 +53,7 @@ fn codes(losses: &[LossNote]) -> Vec<&str> {
 }
 
 mod path_work_plane;
+mod work_point_origin_plane;
 
 #[test]
 fn a_joint_origin_states_its_frame_and_names_the_record_that_constructs_it() {

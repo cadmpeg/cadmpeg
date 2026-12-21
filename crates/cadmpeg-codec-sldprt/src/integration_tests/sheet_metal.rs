@@ -8,6 +8,19 @@ use crate::test_support::history::sldprt_with_keyword_classes;
 
 const ROOT: &str = "sldprt:model:product-definition#root";
 
+/// The source kind of a sheet-metal operation that no stored file settles (`cadir-v11.md` §6.6).
+fn source_kind(operation: &FeatureOperation) -> Option<&str> {
+    match operation {
+        FeatureOperation::SheetMetal(sheet) => match &sheet.kind {
+            cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::Native(kind) => {
+                Some(kind.as_str())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 #[test]
 fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
     let decoded = super::decode(sldprt_with_keyword_classes(
@@ -91,10 +104,7 @@ fn a_template_without_defaults_states_no_rule() {
     let ir = decoded.ir();
     assert!(ir.design.sheet_metal_rules.is_empty());
     assert!(ir.design.features.iter().all(|feature| {
-        !matches!(
-            feature.definition.operation,
-            FeatureOperation::SheetMetal(_)
-        )
+        source_kind(&feature.definition.operation) == Some("sldprt:sheet_metal")
     }));
 }
 
@@ -159,17 +169,14 @@ fn flat_pattern_is_typed_in_a_separate_root_without_a_current_state() {
 }
 
 #[test]
-fn flat_pattern_template_stays_native_in_the_folded_timeline() {
+fn flat_pattern_template_states_its_source_kind_in_the_folded_timeline() {
     let decoded = super::decode(sldprt_with_keyword_classes(
         br#"<Keywords><Feature Name="Template" Type="FlatPattern" id="41"/></Keywords>"#,
         &[("moTemplateFlatPattern_c", "Template", 41)],
     ));
     assert_eq!(decoded.ir().design.scopes[0].roots.len(), 1);
     assert!(decoded.ir().design.features.iter().all(|feature| {
-        !matches!(
-            &feature.definition.operation,
-            FeatureOperation::SheetMetal(_)
-        )
+        source_kind(&feature.definition.operation) == Some("sldprt:flat_pattern")
     }));
 }
 
@@ -200,7 +207,7 @@ fn wall_losses(decoded: &cadmpeg_test_support::EditableDecodeResult) -> usize {
 }
 
 #[test]
-fn a_base_flange_with_no_stated_side_stays_native_with_a_loss() {
+fn a_base_flange_with_no_stated_side_states_its_source_kind_with_a_loss() {
     let decoded = super::decode(sldprt_with_keyword_classes(
         br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Thickness">1.3mm</Dimension></Feature><Feature Name="Flange" Type="Base-Flange" id="32"/></Keywords>"#,
         &[
@@ -215,10 +222,10 @@ fn a_base_flange_with_no_stated_side_stays_native_with_a_loss() {
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Flange"))
         .expect("the base flange is a design feature");
-    assert!(matches!(
-        flange.definition.operation,
-        FeatureOperation::Native { .. }
-    ));
+    assert_eq!(
+        source_kind(&flange.definition.operation),
+        Some("sldprt:base_flange")
+    );
     assert_eq!(wall_losses(&decoded), 1);
 }
 
@@ -440,7 +447,7 @@ fn wall_messages(decoded: &cadmpeg_test_support::EditableDecodeResult) -> Vec<St
 }
 
 #[test]
-fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_native() {
+fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_unsettled() {
     let decoded = super::decode(sheet_part(0.0013, 0.002));
     let flange = decoded
         .ir()
@@ -449,17 +456,17 @@ fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_native() {
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Flange"))
         .expect("the base flange is a design feature");
-    assert!(matches!(
-        flange.definition.operation,
-        FeatureOperation::Native { .. }
-    ));
+    assert_eq!(
+        source_kind(&flange.definition.operation),
+        Some("sldprt:base_flange")
+    );
     let messages = wall_messages(&decoded);
     assert_eq!(messages.len(), 1);
     assert!(messages[0].contains("DR-1261"), "{}", messages[0]);
 }
 
-/// The fixture states no side of the flange's thickness, so the flange stays
-/// native either way: the equal body thickness is not what stops it, and the
+/// The fixture states no side of the flange's thickness, so the flange keeps
+/// its source kind either way: the equal body thickness is not what stops it, and the
 /// flange reaches the step after the thickness comparison (`sldprt.md` §2,
 /// sheet metal, open item DR-1261).
 #[test]
@@ -472,10 +479,10 @@ fn a_body_thickness_equal_to_the_templates_does_not_mark_the_flange() {
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Flange"))
         .expect("the base flange is a design feature");
-    assert!(matches!(
-        flange.definition.operation,
-        FeatureOperation::Native { .. }
-    ));
+    assert_eq!(
+        source_kind(&flange.definition.operation),
+        Some("sldprt:base_flange")
+    );
     let messages = wall_messages(&decoded);
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(messages[0].contains(flange.id.as_str()), "{}", messages[0]);
@@ -555,13 +562,13 @@ fn a_body_restatement_applies_the_template_rule_and_reports_unread_settings() {
 }
 
 #[test]
-fn bends_unfolds_and_folds_stay_native() {
-    for (class, kind) in [
-        ("moOneBend_c", "SketchBend"),
-        ("moSM3dBend_c", "SketchBend"),
-        ("moSketchBend_c", "SketchBend"),
-        ("moUnFold_c", "UnFold"),
-        ("moFold_c", "Fold"),
+fn bends_unfolds_and_folds_state_their_source_kind() {
+    for (class, kind, source) in [
+        ("moOneBend_c", "SketchBend", "sldprt:bend"),
+        ("moSM3dBend_c", "SketchBend", "sldprt:sketched_bend_3d"),
+        ("moSketchBend_c", "SketchBend", "sldprt:sketched_bend"),
+        ("moUnFold_c", "UnFold", "sldprt:unfold"),
+        ("moFold_c", "Fold", "sldprt:fold"),
     ] {
         let keywords = format!(
             r#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Thickness">1.3mm</Dimension></Feature><Feature Name="Step" Type="{kind}" id="32"/></Keywords>"#
@@ -577,8 +584,9 @@ fn bends_unfolds_and_folds_stay_native() {
             .iter()
             .find(|feature| feature.name.as_deref() == Some("Step"))
             .unwrap_or_else(|| panic!("{class} is a design feature"));
-        assert!(
-            matches!(step.definition.operation, FeatureOperation::Native { .. }),
+        assert_eq!(
+            source_kind(&step.definition.operation),
+            Some(source),
             "{class}"
         );
     }

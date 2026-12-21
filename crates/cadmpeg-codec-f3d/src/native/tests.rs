@@ -146,12 +146,11 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
             .copied()
             .collect::<std::collections::BTreeSet<_>>()
     );
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh_and_protein(&synthetic_geometry_smbh())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh_and_protein(&synthetic_geometry_smbh()),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
     let original = decoded.ir().native.namespace("f3d").unwrap();
     let typed = crate::native::F3dNative::load_inner(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -238,12 +237,11 @@ fn store_emits_every_pinned_arena_name() {
 
 #[test]
 fn diff_reports_design_material_assignment_changes() {
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh_and_protein(&synthetic_geometry_smbh())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh_and_protein(&synthetic_geometry_smbh()),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
     let mut edited = decoded.ir().clone();
     let assignment = &mut edited
         .native
@@ -278,12 +276,11 @@ fn decode_transfers_generated_tolerant_coedge_parameters_and_topology() {
     t_long(&mut parameter_tail, 0);
     append_generated_record_tail(&mut smbh, "coedge", &parameter_tail);
     replace_generated_record_head(&mut smbh, "coedge", "tcoedge");
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh_and_protein(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("generated tolerant coedges must decode");
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh_and_protein(&smbh),
+        &DecodeOptions::default(),
+    )
+    .expect("generated tolerant coedges must decode");
     let mut decoded = EditableDecodeResult::from(decoded);
 
     assert_eq!(decoded.ir().geometry.coedges.len(), 3);
@@ -320,9 +317,7 @@ fn decode_transfers_generated_tolerant_coedge_parameters_and_topology() {
     let mut edited = Vec::new();
     crate::test_support::plan_inherited_write(decoded.ir(), decoded.source_fidelity(), &mut edited)
         .expect("tolerant coedge sense edit");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(edited), &DecodeOptions::default())
-        .expect("edited tolerant coedge round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&edited);
     assert_eq!(
         round_trip.ir().geometry.coedges[0].sense,
         cadmpeg_ir::topology::Sense::Reversed
@@ -406,12 +401,11 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
         append_generated_record_tail(&mut smbh, "coedge", &tail);
         replace_generated_record_head(&mut smbh, "coedge", "tcoedge");
 
-        let decoded = F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh_and_protein(&smbh)),
-                &DecodeOptions::default(),
-            )
-            .expect("release-selected tolerant coedges must decode");
+        let decoded = crate::test_support::native_fixture::decode_full_with_options(
+            &f3d_with_smbh_and_protein(&smbh),
+            &DecodeOptions::default(),
+        )
+        .expect("release-selected tolerant coedges must decode");
         assert_eq!(
             f3d_native(decoded.ir())
                 .tolerant_coedge_parameters
@@ -452,12 +446,11 @@ fn tolerant_coedge_extension_ignores_payload_identifiers() {
     append_generated_record_tail(&mut smbh, "coedge", &tail);
     replace_generated_record_head(&mut smbh, "coedge", "tcoedge");
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh_and_protein(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("ident-bearing tolerant coedges must decode");
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh_and_protein(&smbh),
+        &DecodeOptions::default(),
+    )
+    .expect("ident-bearing tolerant coedges must decode");
     assert_eq!(
         f3d_native(decoded.ir())
             .tolerant_coedge_parameters
@@ -497,12 +490,11 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
     replace_generated_record_head(&mut smbh, "coedge", "tcoedge");
 
     let decoded = EditableDecodeResult::from(
-        F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh_and_protein(&smbh)),
-                &DecodeOptions::default(),
-            )
-            .expect("embedded tolerant-coedge curves must decode"),
+        crate::test_support::native_fixture::decode_full_with_options(
+            &f3d_with_smbh_and_protein(&smbh),
+            &DecodeOptions::default(),
+        )
+        .expect("embedded tolerant-coedge curves must decode"),
     );
     assert_eq!(
         decoded
@@ -586,9 +578,7 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
     let mut preserved = Vec::new();
     crate::test_support::plan_inherited_write(&edited, decoded.source_fidelity(), &mut preserved)
         .expect("embedded use-curve edit");
-    let preserved = F3dCodec
-        .decode(&mut Cursor::new(preserved), &DecodeOptions::default())
-        .expect("embedded use-curve edit round trip");
+    let preserved = crate::test_support::native_fixture::decode_full(&preserved);
     assert!(preserved.ir().geometry.curves.iter().any(|curve| {
         curve.id == use_curve
             && matches!(curve.geometry, cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(ref curve)) if *curve == expected)
@@ -636,9 +626,7 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut generated))
         .expect("source-less embedded use curves");
-    let generated = F3dCodec
-        .decode(&mut Cursor::new(generated), &DecodeOptions::default())
-        .expect("source-less embedded use-curve round trip");
+    let generated = crate::test_support::native_fixture::decode_full(&generated);
     assert_eq!(
         generated
             .ir()
@@ -670,12 +658,11 @@ fn decode_frames_history_less_stream_whose_final_record_ends_at_eof() {
     t_ident(&mut smbh, "data"); // no trailing 0x11
     assert!(cadmpeg_asm::asm_header::solved_record_limit(&smbh).is_none());
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh_and_protein(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("history-less stream must decode");
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh_and_protein(&smbh),
+        &DecodeOptions::default(),
+    )
+    .expect("history-less stream must decode");
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
     assert_eq!(decoded.ir().geometry.edges.len(), 3);
     assert_eq!(decoded.ir().geometry.vertices.len(), 3);
@@ -694,14 +681,11 @@ fn stamped_law_intcurve_round_trips_byte_exactly() {
     assert!(primary_name.len() > 255 && raw_name.len() > 255);
     let subtype = stamped_law_curve_subtype(&primary_name, &raw_name);
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(
-                &synthetic_geometry_with_stamped_law_curve_smbh(&subtype),
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("stamped law intcurve decode");
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh(&synthetic_geometry_with_stamped_law_curve_smbh(&subtype)),
+        &DecodeOptions::default(),
+    )
+    .expect("stamped law intcurve decode");
     let procedural = decoded
         .ir()
         .geometry
@@ -791,12 +775,11 @@ fn legacy_law_intcurve_round_trips_byte_exactly() {
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
     let smbh = synthetic_geometry_with_law_curve_smbh();
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("legacy law intcurve decode");
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh(&smbh),
+        &DecodeOptions::default(),
+    )
+    .expect("legacy law intcurve decode");
     let procedural = decoded
         .ir()
         .geometry
@@ -867,21 +850,18 @@ fn legacy_law_intcurve_round_trips_byte_exactly() {
 fn generated_cache_first_spring_decodes_and_writes_source_less() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(
-                &synthetic_geometry_with_cache_first_curve_smbh(
-                    "spring_int_cur",
-                    push_solved_cache_first_head,
-                    |curve| {
-                        curve.push(0x15);
-                        curve.extend_from_slice(&4i64.to_le_bytes());
-                    },
-                ),
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("cache-first spring decode");
+    let result = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh(&synthetic_geometry_with_cache_first_curve_smbh(
+            "spring_int_cur",
+            push_solved_cache_first_head,
+            |curve| {
+                curve.push(0x15);
+                curve.extend_from_slice(&4i64.to_le_bytes());
+            },
+        )),
+        &DecodeOptions::default(),
+    )
+    .expect("cache-first spring decode");
     let ProceduralCurveDefinition::Spring(definition_payload) =
         &result.ir().geometry.procedural_curves[0].definition()
     else {
@@ -914,9 +894,7 @@ fn generated_cache_first_spring_decodes_and_writes_source_less() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less cache-first spring encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less cache-first spring round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(
         round_trip.ir().geometry.procedural_curves[0].definition(),
         source_less.geometry.procedural_curves[0].definition()
@@ -928,21 +906,18 @@ fn generated_cache_first_parametric_curve_decodes_and_writes_source_less() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(
-                &synthetic_geometry_with_cache_first_curve_smbh(
-                    "par_int_cur",
-                    push_solved_cache_first_head,
-                    |curve| {
-                        curve.push(0x0a);
-                        curve.push(0x0b);
-                    },
-                ),
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("cache-first parametric decode");
+    let result = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh(&synthetic_geometry_with_cache_first_curve_smbh(
+            "par_int_cur",
+            push_solved_cache_first_head,
+            |curve| {
+                curve.push(0x0a);
+                curve.push(0x0b);
+            },
+        )),
+        &DecodeOptions::default(),
+    )
+    .expect("cache-first parametric decode");
     let ProceduralCurveDefinition::SurfaceCurve {
         family:
             SurfaceCurveFamily::Parametric {
@@ -981,9 +956,7 @@ fn generated_cache_first_parametric_curve_decodes_and_writes_source_less() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less cache-first parametric encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less cache-first parametric round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(
         round_trip.ir().geometry.procedural_curves[0].definition(),
         source_less.geometry.procedural_curves[0].definition()
@@ -994,33 +967,30 @@ fn generated_cache_first_parametric_curve_decodes_and_writes_source_less() {
 fn generated_cache_first_surface_offset_decodes_and_writes_source_less() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(
-                &synthetic_geometry_with_cache_first_curve_smbh(
-                    "off_surf_int_cur",
-                    push_solved_cache_first_head,
-                    |curve| {
-                        for value in [-1.0, 2.0, -3.0, 4.0] {
-                            curve.push(0x0a);
-                            t_dbl(curve, value);
-                        }
-                        curve.extend_from_slice(&generated_curve_block());
-                        curve.push(0x0b);
-                        curve.push(0x0b);
-                        curve.push(0x0a);
-                        t_dbl(curve, -0.5);
-                        curve.push(0x0a);
-                        t_dbl(curve, 1.5);
-                        t_dbl(curve, -0.25);
-                        t_dbl(curve, 0.75);
-                        t_dbl(curve, 1.25);
-                    },
-                ),
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("cache-first surface-offset decode");
+    let result = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh(&synthetic_geometry_with_cache_first_curve_smbh(
+            "off_surf_int_cur",
+            push_solved_cache_first_head,
+            |curve| {
+                for value in [-1.0, 2.0, -3.0, 4.0] {
+                    curve.push(0x0a);
+                    t_dbl(curve, value);
+                }
+                curve.extend_from_slice(&generated_curve_block());
+                curve.push(0x0b);
+                curve.push(0x0b);
+                curve.push(0x0a);
+                t_dbl(curve, -0.5);
+                curve.push(0x0a);
+                t_dbl(curve, 1.5);
+                t_dbl(curve, -0.25);
+                t_dbl(curve, 0.75);
+                t_dbl(curve, 1.25);
+            },
+        )),
+        &DecodeOptions::default(),
+    )
+    .expect("cache-first surface-offset decode");
     let ProceduralCurveDefinition::SurfaceOffset(definition_payload) =
         &result.ir().geometry.procedural_curves[0].definition()
     else {
@@ -1061,9 +1031,7 @@ fn generated_cache_first_surface_offset_decodes_and_writes_source_less() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less cache-first surface-offset encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less cache-first surface-offset round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let expected = source_less.geometry.procedural_curves[0]
         .definition()
         .clone();
@@ -1133,12 +1101,11 @@ fn generated_revision_offset_surface_round_trips() {
     // The revision-gated layout shares byte positions with the pre-revision
     // U/V sense enums but no grammar, so its four-boolean carrier run travels
     // in the revision form and leaves the enum slots empty.
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("revision offset decode");
+    let result = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh(&smbh),
+        &DecodeOptions::default(),
+    )
+    .expect("revision offset decode");
     let ProceduralSurfaceDefinition::Offset(definition_payload) =
         &result.ir().geometry.procedural_surfaces[0].definition()
     else {
@@ -1170,12 +1137,11 @@ fn generated_parameterized_revision_offset_surface_round_trips() {
     assert_revision_surface_round_trip(smbh.clone(), "offset");
 
     let subtype = synthetic_revision_surface_subtype_span(&smbh);
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("parameterized revision offset decode");
+    let result = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh(&smbh),
+        &DecodeOptions::default(),
+    )
+    .expect("parameterized revision offset decode");
     let procedural = &result.ir().geometry.procedural_surfaces[0];
     // Cache form 2 stores no fit tolerance.
     assert_eq!(procedural.cache_fit_tolerance(), None);
@@ -1246,12 +1212,11 @@ fn generated_revision_orthogonal_taper_decodes_sense_true() {
         // Trailing orthogonal-sense logical set true.
         surface.push(0x0a);
     });
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("ortho revision decode");
+    let result = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh(&smbh),
+        &DecodeOptions::default(),
+    )
+    .expect("ortho revision decode");
     let definition = &result
         .ir()
         .geometry
@@ -1331,12 +1296,11 @@ fn generated_parameterized_revision_loft_surface_round_trips() {
     });
     assert_revision_surface_round_trip(smbh.clone(), "loft");
 
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("parameterized revision loft decode");
+    let result = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh(&smbh),
+        &DecodeOptions::default(),
+    )
+    .expect("parameterized revision loft decode");
     let procedural = &result.ir().geometry.procedural_surfaces[0];
     // Cache form 2 stores no fit tolerance.
     assert_eq!(procedural.cache_fit_tolerance(), None);
@@ -1366,12 +1330,11 @@ fn revision_loft_member_omits_the_asm_integer_in_an_early_save_format_stream() {
     );
     let subtype = synthetic_revision_surface_subtype_span(&smbh);
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("early-era revision loft decode");
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh(&smbh),
+        &DecodeOptions::default(),
+    )
+    .expect("early-era revision loft decode");
     let member = decoded_revision_loft_member(decoded.ir());
     assert!(matches!(
         &member.form,
@@ -1390,12 +1353,11 @@ fn revision_loft_type_zero_member_stores_two_pcurve_slots() {
     let smbh = synthetic_revision_surface_smbh("loft_spl_sur", |surface| {
         push_revision_loft_body(surface, 0, Some(-1), push_revision_surface_tail);
     });
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("type-zero revision loft decode");
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_smbh(&smbh),
+        &DecodeOptions::default(),
+    )
+    .expect("type-zero revision loft decode");
     let member = decoded_revision_loft_member(decoded.ir());
     assert!(matches!(
         &member.form,
@@ -1427,9 +1389,7 @@ fn malformed_tspline_cage_degrades_to_a_loss_note() {
     zip.write_all(b"tsm 1.0\ner 999\n").unwrap();
     let archive = zip.finish().unwrap().into_inner();
 
-    let result = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .expect("an inconsistent cage must not fail the document decode");
+    let result = crate::test_support::native_fixture::decode_full(&archive);
     assert!(result.ir().geometry.subds.is_empty());
     // TS-07: the cage failure taxonomy is open, so the entry gives up as a
     // form the decoder has no reading for.
@@ -1453,12 +1413,11 @@ fn malformed_paramesh_archive() -> Vec<u8> {
 #[test]
 fn malformed_paramesh_reports_its_entry_and_parser_failure() {
     let entry = MALFORMED_PARAMESH;
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(malformed_paramesh_archive()),
-            &DecodeOptions::default(),
-        )
-        .expect("independent malformed mesh entry must not abort document decode");
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &malformed_paramesh_archive(),
+        &DecodeOptions::default(),
+    )
+    .expect("independent malformed mesh entry must not abort document decode");
     let unreadable = decoded
         .report()
         .losses
@@ -1534,9 +1493,8 @@ fn a_pinned_decode_keeps_a_paramesh_container_of_another_version() {
 
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(archive), &options)
-        .expect("a pinned decode keeps a container of another version");
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(&archive, &options)
+        .expect("full decode");
     let given_up = decoded
         .report()
         .losses
@@ -1570,9 +1528,7 @@ fn oversized_zip_entry_declaration_is_given_up_before_allocation() {
     let target = b"FusionAssetName[Active]/Breps.BlobParts/Body1.smbh";
     set_zip_entry_uncompressed_size(&mut archive, target, u32::MAX - 1);
 
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .expect("a Part refusal refuses no file");
+    let decoded = crate::test_support::native_fixture::decode_full(&archive);
     assert!(decoded.ir().geometry.bodies.is_empty());
     // §4: a decoder bound refuses the entry, so the give-up is undecoded.
     assert!(decoded.report().losses.iter().any(|loss| {
@@ -1870,9 +1826,7 @@ fn decoded_asm_delta_states_omit_transitions_while_preserving_source_image_round
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 
     let bytes = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     let namespace = decoded.ir().native.namespace("f3d").unwrap();
     let states = &namespace.arenas()["asm_delta_states"];
     assert!(!states.is_empty());
@@ -1901,9 +1855,7 @@ fn decoded_asm_delta_states_omit_transitions_while_preserving_source_image_round
         report.losses
     );
 
-    let redecoded = F3dCodec
-        .decode(&mut Cursor::new(&round_tripped), &DecodeOptions::default())
-        .unwrap();
+    let redecoded = crate::test_support::native_fixture::decode_full(&round_tripped);
     assert_eq!(
         redecoded.ir().native.namespace("f3d").unwrap().arenas()["asm_delta_states"].len(),
         states.len()

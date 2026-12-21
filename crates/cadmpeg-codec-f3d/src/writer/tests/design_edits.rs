@@ -10,21 +10,14 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
-use crate::F3dCodec;
 
 #[test]
 fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated Design decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut edited, _, fidelity) = decoded.into_parts();
     let mut native = f3d_native(&edited);
     let reference = native
@@ -179,9 +172,7 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
     let mut regenerated = Vec::new();
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
         .expect("persistent-reference regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated Design decode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
     assert_eq!(
         f3d_native(round_trip.ir()).design_material_assignments[0].asm_body_key,
         84

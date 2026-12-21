@@ -2,22 +2,16 @@
 //! The full decode of CC0 Fusion saves keeps the geometry of every input-state
 //! edge that a feature selects.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::test_support::design_facts::{
     feature, history_graph, operation, rows, source_histories, wire,
 };
-use crate::F3dCodec;
 
 /// The count of the edges that the Fillet `name` of a corpus file selects,
 /// after asserting that each pick has the geometry of its edge.
 fn selected_edges(bytes: &[u8], name: &str) -> usize {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+    let result = crate::test_support::native_fixture::decode_full(bytes);
     let ir = wire(result.ir());
     let seeds = rows(&operation(feature(&ir, name), "fillet")["sets"])
         .iter()
@@ -64,9 +58,7 @@ fn selected_input_edges_keep_their_geometry_through_the_full_decode() {
 fn selected_edges_with_geometry(bytes: &[u8]) -> usize {
     use crate::records::topology::construction::DesignGroupEntity;
 
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+    let result = crate::test_support::native_fixture::decode_full(bytes);
     let native = crate::test_support::native_fixture::f3d_native(result.ir());
     let graph = history_graph(&native);
     let histories = source_histories(bytes);

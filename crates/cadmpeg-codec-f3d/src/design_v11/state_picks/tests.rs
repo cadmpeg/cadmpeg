@@ -1978,3 +1978,4 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
 
 mod datum_elements;
 mod paged_bits;
+mod pattern_edge_source;

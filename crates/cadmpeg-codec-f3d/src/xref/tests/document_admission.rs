@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::DecodeOptions;
 use std::collections::HashSet;
 use std::io::Cursor;
 
 use crate::test_support::assembly_fixture::{
     f3d_with_empty_properties_slot, f3d_without_brep, XREF_ROLE,
 };
-
-use crate::F3dCodec;
 
 use super::occurrence_record;
 
@@ -88,9 +86,7 @@ fn three_property_control_one_identity_requires_the_complete_registered_form() {
             .is_empty()
     );
     let document = super::document_with_placement(role, frame);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(document), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&document);
     let mut reference =
         crate::test_support::native_fixture::f3d_native(result.ir()).xref_references[0].clone();
     assert_eq!(reference.id, "f3d:xref:reference#0");
@@ -300,12 +296,11 @@ fn missing_metadata_does_not_infer_an_external_transform_from_record_shape() {
         entry.read_to_end(&mut bytes).unwrap();
         zip.write_all(&bytes).unwrap();
     }
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(zip.finish().unwrap().into_inner()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &zip.finish().unwrap().into_inner(),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
     let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     assert_eq!(native.xref_references.len(), 1);
     assert_eq!(native.xref_references[0].transform, None);
@@ -342,9 +337,7 @@ fn typed_placement_admission_rejects_shape_collision() {
 #[test]
 fn assembly_root_without_brep_is_not_a_blocking_loss() {
     let archive = f3d_without_brep("assembly-design", "root.f3d", &[("comp.f3d", XREF_ROLE)]);
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&archive);
     assert!(
         decoded
             .report()
@@ -385,9 +378,7 @@ fn part_without_brep_keeps_blocking_losses() {
     // A leaf redirections table (no outgoing references) does not make a
     // BREP-less part a valid assembly.
     let archive = f3d_without_brep("part-design", "part.f3d", &[]);
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&archive);
     assert!(decoded
         .report()
         .losses
@@ -400,9 +391,7 @@ fn part_without_brep_keeps_blocking_losses() {
 #[test]
 fn brepless_document_with_outgoing_references_and_no_docstruct_is_an_assembly() {
     let archive = f3d_with_empty_properties_slot("root.f3d", &[("comp.f3d", XREF_ROLE)]);
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&archive);
     assert!(decoded
         .report()
         .losses
@@ -426,9 +415,7 @@ fn brepless_document_with_outgoing_references_and_no_docstruct_is_an_assembly() 
 #[test]
 fn brepless_part_document_with_outgoing_references_keeps_blocking_losses() {
     let archive = f3d_without_brep("part-design", "part.f3d", &[("comp.f3d", XREF_ROLE)]);
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&archive);
     assert!(decoded
         .report()
         .losses
@@ -443,9 +430,7 @@ fn empty_model_maps_with_outgoing_references_are_an_assembly_without_docstruct()
         &snapshot,
         &[("part.f3d", XREF_ROLE)],
     );
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&archive);
     assert!(decoded.ir().geometry.bodies.is_empty());
     assert!(!decoded.report().geometry_transferred());
     assert!(decoded

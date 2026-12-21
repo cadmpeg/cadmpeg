@@ -169,11 +169,18 @@ fn source_image_unavailable() -> Consumption {
     }
 }
 
-/// `ir` with the bulletin boards, entity changes and history records of its
-/// ASM histories read from the retained source image, for the generator
-/// that writes a history tail from them; `None` where `ir` holds them, holds
-/// no ASM history, or has no source image.
+/// `ir` with any source-image-backed native arenas (including ASM history
+/// bulletin boards, entity changes, and history records) restored from the
+/// retained `source_image` for the generator; `None` where `ir` already holds
+/// them or has no source image.
 pub(super) fn with_history_children(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    input: EncodeInput<'_>,
+) -> Result<Option<CadIr>, CodecError> {
+    with_source_image_native(ctx, input)
+}
+
+pub(crate) fn with_source_image_native(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<Option<CadIr>, CodecError> {
@@ -181,7 +188,13 @@ pub(super) fn with_history_children(
         return Ok(None);
     };
     let arena_len = |name: &str| namespace.arenas().get(name).map_or(0, Vec::len);
-    if arena_len("asm_histories") == 0 || arena_len("asm_history_records") != 0 {
+    let needs_history_children =
+        arena_len("asm_histories") != 0 && arena_len("asm_history_records") == 0;
+    let maybe_compacted = !crate::native::F3D_ARENA_NAMES.iter().any(|name| {
+        crate::native::F3dNative::is_never_linked_source_backed(name)
+            && namespace.arenas().contains_key(*name)
+    });
+    if !needs_history_children && !maybe_compacted {
         return Ok(None);
     }
     let Some(source_image) = input
@@ -193,6 +206,46 @@ pub(super) fn with_history_children(
     };
     let arena = cadmpeg_core::decode::DecodeArena::new();
     ctx.with_arena(&arena, |ctx| {
+        if maybe_compacted {
+            let source = match super::RetainedArchive::read(ctx, source_image) {
+                Ok(source) => source,
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(_) => return Ok(None),
+            };
+            let Some(baseline_native) =
+                crate::writer::primitives::f3d_native(ctx, source.decoded.ir())?
+            else {
+                return Ok(None);
+            };
+            let compacted =
+                crate::native::F3dNative::is_source_image_compacted(&baseline_native, namespace);
+            let mut native = crate::native::F3dNative::load_inner(ctx, namespace)?;
+            let mut changed = false;
+            if compacted {
+                native.merge_missing_source_backed(&baseline_native);
+                changed = true;
+            }
+            if needs_history_children {
+                crate::history::restore_state_children(
+                    ctx,
+                    &source.scan,
+                    &mut native.asm_histories,
+                )?;
+                if !native
+                    .asm_histories
+                    .iter()
+                    .all(crate::history_records::AsmHistory::holds_state_headers_only)
+                {
+                    changed = true;
+                }
+            }
+            if !changed {
+                return Ok(None);
+            }
+            let mut ir = input.ir.clone();
+            native.store(ctx, ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")))?;
+            return Ok(Some(ir));
+        }
         let scan = match ctx
             .open_input(source_image, "F3D retained source archive")
             .and_then(|root| crate::container::scan_for_write(ctx, root))

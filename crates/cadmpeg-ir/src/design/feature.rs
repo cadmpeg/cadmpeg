@@ -371,6 +371,11 @@ pub enum TimelineMarker {
     Grounding,
     /// Records a snapshot of occurrence positions.
     PositionCapture,
+    /// Marks the part as a weldment, whose bodies the source groups into
+    /// cut-list items.
+    Weldment,
+    /// Writes bodies to files of their own and changes none of them.
+    BodyExport,
 }
 
 impl FeatureOperation {
