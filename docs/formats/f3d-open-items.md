@@ -3727,17 +3727,17 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Conflict.** None.
 
-### DR-341. Chamfer distance reference face
+### DR-341. Chamfer reference side of face selections and split support faces
 
-**Question.** How do the set controls and ordered recipe references assign the first distance of a two-distance chamfer, or the distance of a distance-angle chamfer, to an input support face?
+**Question.** On which support face does the first distance of a two-distance chamfer, or the distance of a distance-angle chamfer, lie for the edges that a selected face adds, for an edge whose support face an earlier operation split, and in a scope without a set list?
 
-**Known.** Chamfer sets reference their edge groups and dimensional owners independently. One scope can combine equal-distance, two-distance, and distance-angle sets. Chamfer parameter owners supply ordered dimensional specifications. Edge recipes retain ordered sides and prefix-reference ordinals. Exact ASM transitions retain support-face carriers and the inserted treatment carriers. The projector transfers the dimensional specification and the edge selection into `ChamferGroup`. That IR type carries the selection and specification. A two-distance or distance-angle set stores a distance-reversal byte (`0` or `1`) at primary-relative offset 22. With `0`, the first distance of a two-distance set, or the distance of a distance-angle set, is the setback along the face whose coedge runs in the direction of the treated edge in the state before the feature; with `1`, the two faces exchange roles. The projector sets `flip_direction` to `true` when any resolved asymmetric set has its reversal byte set and `false` otherwise. On the top edges of a cube, two distance-angle sets store 1 mm and 30 degrees with reversal bytes 0 and 1. Their selected edges are at `y=10, z=10` and `y=0, z=10`, and their result treatment planes give top/side setbacks of `(1, 0.577350269189626)` mm and `(0.577350269189625, 1)` mm. Two two-distance sets store first/second distances `(1, 3)` mm and `(3, 1)` mm on the edges at `x=10, z=10` and `x=0, z=10`; their top/side setbacks agree with that order. A single chamfer on a front top edge with first/second distances `(1, 3)` mm or `(3, 1)` mm has top/front setbacks equal to those distances. With 1 mm and 30 degrees on that edge, reversal bytes 0 and 1 give top/front setbacks of `(1, 0.577350269189626)` mm and `(0.577350269189625, 1)` mm. Each 30-degree treatment plane forms that angle with the face carrying the 1 mm setback.
+**Known.** `f3d.md` §3.1 "The scope reference names the Chamfer scope" gives the reference side of an edge between two faces and the reversal byte. The set form with a face group has equal distances only.
 
-**Need.** A rule that binds each selected input edge to its distance reference face, with both face widths checked against the stored dimensional specification. The rule must cover reversed recipe-reference order, propagated edge chains, and support faces split by earlier operations.
+**Need.** A two-distance chamfer of 1 mm and 2 mm on a selected face of a box, and the same chamfer on an edge whose support face a Split Face divided, each with the setback on every support face.
 
 **Conflict.** None.
 
-**Note.** Projection retains each distance-reversal flag in its native set, emits `Chamfer { sets }` with per-set `ChamferSet::flip` (from `reversed` when sided), and reports `feature.chamfer-reference-face-assumed` (including when asymmetric sets within one scope disagree on reversal). For an unequal two-distance chamfer whose selected edge meets two planar or plane-and-cylinder faces with one forward coedge, input-edge support records store both faces and their outward normals with the forward-coedge face marked `with_edge` as the assumed Distance 1 side under `feature.chamfer-reference-face-assumed`. The neutral representation still needs a proven reference-face binding per selected edge to retire the assumption.
+**Note.** The decoder applies the rule of the edge form to these sets and reports `feature.chamfer-reference-face-assumed`. Input-edge support records store both faces and their outward normals with the forward-coedge face marked `with_edge`.
 
 ### DR-342. Chamfer recipes with conflicting transition selections
 
@@ -3751,17 +3751,17 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Note.** DR-333 tracks the candidate-face meaning of prefix record index `1`.
 
-### DR-343. Chamfer rotation parameter on oblique support faces
+### DR-343. Chamfer angle where the support faces meet at an obtuse angle
 
-**Question.** How does `rotateAngle` determine the second setback of a chamfer whose input support faces meet at an oblique angle?
+**Question.** How does the angle of a distance-angle chamfer determine the second setback where its support faces meet at more than 90 degrees?
 
-**Known.** The projector pairs `leftDistance` with `rotateAngle` and transfers the pair as `ChamferSize::DistanceAngle`. That IR form measures its angle from the distance reference face. An operation with a 0.4 mm `leftDistance` and a 30-degree `rotateAngle` has input plane normals `(0, 0, 1)` and `(0.8660254037844384, 0, 0.5000000000000004)`. Its result treatment plane has normal `(0.6265218814381287, 0, 0.779403831193578)`. The stored distance is the setback on the second input plane. The other setback is approximately 0.230940108 mm.
+**Known.** Where the faces meet at 45 degrees, a distance of 2 mm and an angle of 30 degrees give a second setback of 1.0353 mm: the angle is the angle between the reference face and the chamfer face. An operation with a `leftDistance` of 0.4 mm and a `rotateAngle` of 30 degrees has input plane normals `(0, 0, 1)` and `(0.8660254037844384, 0, 0.5000000000000004)`, so its faces meet at 120 degrees. Its result treatment plane has normal `(0.6265218814381287, 0, 0.779403831193578)`. The stored distance is the setback on the second input plane, and the other setback is approximately 0.230940108 mm, the distance multiplied by the tangent of the angle.
 
-**Need.** A dimension rule checked on acute, right-angle, and obtuse support pairs with both setback assignments. The checks must distinguish a face angle from a parameter that encodes the ratio of two setbacks.
+**Need.** A distance-angle chamfer saved by a current version on an edge whose faces meet at 120 degrees, in both setback assignments, with both setbacks. It separates a rule for obtuse edges from a rule for the parameter kinds `leftDistance` and `rotateAngle`.
 
-**Conflict.** The result plane forms an angle of approximately 21.2 degrees with the second input plane and 38.8 degrees with the first. Each differs from the 30-degree IR angle.
+**Conflict.** The result plane of the 120 degree operation forms an angle of approximately 21.2 degrees with the second input plane and 38.8 degrees with the first. Each differs from the stored 30 degrees.
 
-**Note.** Projection reports `feature.chamfer-angle-reference-assumed` when it reads the stored angle as the neutral reference-face angle. DR-341 tracks the input reference-face assignment.
+**Note.** Projection reports `feature.chamfer-angle-reference-assumed` when it reads the stored angle as the neutral reference-face angle.
 
 ### DR-640. Chamfer parameter recovery from incomplete definitions
 

@@ -496,7 +496,7 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         bevel,
         chain,
         reversed,
-        shared: _,
+        shared,
     } = set;
     let edges = edges(group, chain, source);
     let size = match bevel {
@@ -522,10 +522,10 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         source.unstated("the size of a set");
     }
     let sided = matches!(bevel, Bevel::Distances(_) | Bevel::DistanceAngle(_));
-    if sided {
+    if sided && (shared || reversed.is_none()) {
         source.assume(
             F3dLossCode::ChamferReferenceFaceAssumed,
-            "the first size of a set is read as the size on its reference face (DR-341)",
+            "the first size of a set that covers a face group or states no reversal is read as the size on its reference face (DR-341)",
         );
     }
     if matches!(size, Some(ChamferSize::DistanceAngle { .. })) {

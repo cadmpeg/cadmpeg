@@ -566,7 +566,7 @@ fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
         .stated();
     assert!(!stated.lost("the tangent-chain flag"));
     assert!(stated.noted(F3dLossCode::ChamferAngleReferenceAssumed));
-    assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
+    assert!(!stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
     assert!(!stated.noted(F3dLossCode::ChamferTangentChainAssumed));
     assert!(stated.noted(F3dLossCode::ChamferParameterValueAssumed));
     let held = chamfer(&stated);
