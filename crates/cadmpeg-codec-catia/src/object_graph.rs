@@ -1530,11 +1530,10 @@ fn decode_head(bytes: &[u8]) -> Vec<HeadToken> {
     let mut at = 1;
     while at < bytes.len() {
         let byte = bytes[at];
-        let wide_reference = (byte == 0x80
-            && tokens.len() == 3
-            && matches!(tokens.get(1), Some(HeadToken::Separator)))
-        .then(|| View::u32_le_at(bytes, at + 1))
-        .flatten();
+        let names_owner = tokens.len() == 3 && matches!(tokens.get(1), Some(HeadToken::Separator));
+        let wide_reference = (byte == 0x80 && names_owner)
+            .then(|| View::u32_le_at(bytes, at + 1))
+            .flatten();
         if byte == 0x01 {
             tokens.push(HeadToken::Separator);
             at += 1;
@@ -1546,22 +1545,15 @@ fn decode_head(bytes: &[u8]) -> Vec<HeadToken> {
             at += 5;
         } else if (0xd1..=0xe4).contains(&byte) && at + 1 < bytes.len() {
             tokens.push(HeadToken::Reference(
-                u32::from(byte - 0xd1) * 256
-                    + u32::from(bytes[at + 1])
-                    + u32::from(
-                        !(tokens.len() == 3 && matches!(tokens.get(1), Some(HeadToken::Separator))),
-                    ),
+                u32::from(byte - 0xd1) * 256 + u32::from(bytes[at + 1]) + u32::from(!names_owner),
             ));
             at += 2;
         } else if (0x80..=0xd0).contains(&byte) {
-            let value = u32::from(byte - 0x80);
-            let value = if tokens.len() == 3 && matches!(tokens.get(1), Some(HeadToken::Separator))
-            {
-                value.saturating_sub(1)
-            } else {
-                value
-            };
-            tokens.push(HeadToken::Reference(value));
+            tokens.push(
+                u32::from(byte - 0x80)
+                    .checked_sub(u32::from(names_owner))
+                    .map_or(HeadToken::Literal(byte), HeadToken::Reference),
+            );
             at += 1;
         } else {
             tokens.push(HeadToken::Literal(byte));
