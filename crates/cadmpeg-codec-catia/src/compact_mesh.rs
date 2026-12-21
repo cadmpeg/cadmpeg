@@ -620,9 +620,6 @@ fn read_xyz(file: &[u8], at: usize) -> Option<[f32; 3]> {
 }
 
 const BOX_SLACK: f64 = 1.0e-4;
-const CONE_RATIO_CIRCULAR: f64 = 1.0e-6;
-const CONE_TAN_MIN: f64 = 1.0e-12;
-const CONE_MAJOR_MIN: f64 = 1.0e-9;
 
 fn mesh_agrees(
     ctx: &DecodeContext<'_>,
@@ -710,7 +707,7 @@ fn vertex_on_surfaces(
             }
             continue;
         }
-        let distance = surface_distance(&surface.geometry, point);
+        let distance = surface_distance(ctx, &surface.geometry, point)?;
         let Some(distance) = distance else {
             continue;
         };
@@ -722,95 +719,31 @@ fn vertex_on_surfaces(
     Ok(measured.then_some(false))
 }
 
-fn surface_distance(geometry: &SurfaceGeometry, point: Point3) -> Option<f64> {
-    let solved = geometry.solved()?;
-    match solved {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let origin = plane.origin().get();
-            let normal = *plane.frame().axis().as_raw();
-            Some(point.vector_from(origin).dot(normal).abs())
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            let origin = cylinder.origin().get();
-            let axis = *cylinder.frame().axis().as_raw();
-            let axial = point.vector_from(origin).dot(axis);
-            let radial = (point.vector_from(origin) - axis.scale(axial)).norm();
-            Some((radial - cylinder.radius().get()).abs())
-        }
-        SolvedSurfaceGeometry::Cone(cone) => cone_distance(cone, point),
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            Some((point.distance(sphere.center().get()) - sphere.radius().get().abs()).abs())
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            let center = torus.center().get();
-            let axis = *torus.frame().axis().as_raw();
-            let axial = point.vector_from(center).dot(axis);
-            let radial = (point.vector_from(center) - axis.scale(axial)).norm();
-            Some(
-                ((radial - torus.major_radius().get()).hypot(axial)
-                    - torus.minor_radius().get().abs())
-                .abs(),
-            )
-        }
-        SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => None,
-    }
-}
-
-fn cone_distance(cone: &cadmpeg_ir::geometry::analytic::ConeSurface, point: Point3) -> Option<f64> {
-    let origin = cone.origin().get();
-    let axis = *cone.frame().axis().as_raw();
-    let reference = *cone.frame().reference().as_raw();
-    let minor_axis = axis.cross(reference);
-    let offset = point.vector_from(origin);
-    let axial = offset.dot(axis);
-    let x = offset.dot(reference);
-    let y = offset.dot(minor_axis);
-    let radius = cone.radius().get();
-    let ratio = cone.ratio().get();
-    let half = cone.half_angle().get();
-    if (ratio - 1.0).abs() < CONE_RATIO_CIRCULAR && half.tan().abs() > CONE_TAN_MIN {
-        let apex = -radius / half.tan();
-        let z = axial - apex;
-        let rho = x.hypot(y);
-        return Some((rho * half.cos() - z * half.sin()).abs());
-    }
-    let mut best = None;
-    for step in [8i32, 16] {
-        for index in -step..=step {
-            let t = axial + f64::from(index) * (radius.abs() + 1.0) / f64::from(step);
-            let major = radius + t * half.tan();
-            let candidate = if major <= CONE_MAJOR_MIN {
-                point.distance(Point3::new(
-                    origin.x + axis.x * t,
-                    origin.y + axis.y * t,
-                    origin.z + axis.z * t,
-                ))
-            } else {
-                let minor = major * ratio;
-                let theta = (y / minor.max(CONE_MAJOR_MIN)).atan2(x / major.max(CONE_MAJOR_MIN));
-                let on = Point3::new(
-                    origin.x
-                        + axis.x * t
-                        + reference.x * major * theta.cos()
-                        + minor_axis.x * minor * theta.sin(),
-                    origin.y
-                        + axis.y * t
-                        + reference.y * major * theta.cos()
-                        + minor_axis.y * minor * theta.sin(),
-                    origin.z
-                        + axis.z * t
-                        + reference.z * major * theta.cos()
-                        + minor_axis.z * minor * theta.sin(),
-                );
-                point.distance(on)
-            };
-            best = Some(best.map_or(candidate, |current: f64| current.min(candidate)));
-        }
-    }
-    best
+/// The distance of `point` from an analytic surface, or `None` for another
+/// surface kind or where the projection has no finite point.
+fn surface_distance(
+    ctx: &DecodeContext<'_>,
+    geometry: &SurfaceGeometry,
+    point: Point3,
+) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(solved) = geometry.solved() else {
+        return Ok(None);
+    };
+    let Some(parameters) = cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)
+    else {
+        return Ok(None);
+    };
+    let parameters = parameters.get();
+    Ok(
+        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point_solved(
+            ctx,
+            solved,
+            parameters.u,
+            parameters.v,
+        ))?
+        .map(|at| at.get().distance(point))
+        .filter(|distance| distance.is_finite()),
+    )
 }
 
 fn find_from(haystack: &[u8], start: usize, needle: &[u8]) -> Option<usize> {
