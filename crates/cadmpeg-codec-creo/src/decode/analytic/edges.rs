@@ -728,7 +728,7 @@ fn canonical_angle(angle: f64) -> f64 {
     }
 }
 
-pub(super) fn periodic_conic_edge_parameter_range(
+pub(in crate::decode) fn periodic_conic_edge_parameter_range(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &CurveGeometry,
     points: [[f64; 3]; 2],
