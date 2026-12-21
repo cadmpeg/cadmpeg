@@ -9,6 +9,20 @@ use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::HashSet;
 
+pub(super) fn validate_twin_circle_coincident(
+    ring: &super::ArrangementRing,
+    entities: &[crate::design::sketches::SketchEntity],
+    members: &[(crate::design::sketches::SketchEntityUse, [u32; 2])],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    Ok(
+        incidence::validate_twin_circle_coincident(ring, entities, members, tolerance, work, ctx)?
+            .is_some(),
+    )
+}
+
 mod incidence;
 
 /// Whether the piece that each entry of a group's first region names lies on
