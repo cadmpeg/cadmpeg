@@ -3393,9 +3393,13 @@ impl<'a> Binder<'a> {
         self.def_starts_valid = true;
     }
 
+    /// Expands `changed` with every unchanged record whose subtype references
+    /// resolve differently after the change. When decoding against the fixed
+    /// archive-wide `source_subtypes` table, a definition edit or insertion
+    /// moves no other record's resolution, so changes stay local.
     fn resolution_changes_into<V: SlotVersions>(&mut self, changed: &[SlotId], versions: &V) {
         self.expanded_scratch.clear();
-        if !self.definitions_changed_ids(changed, versions) {
+        if self.source_subtypes.is_some() || !self.definitions_changed_ids(changed, versions) {
             self.expanded_scratch.extend(changed.iter().copied());
             return;
         }
