@@ -1282,10 +1282,22 @@ fn an_inline_guid_control_frame_line_decodes_as_construction() {
     bytes.extend_from_slice(&centerline);
     let (curves, _, _) = decode_two_curves(&bytes, sibling_start, [51, 52]);
     assert_eq!(curves[0].construction, Some(true));
+    assert_eq!(curves[1].construction, Some(true));
     let control = crate::design::decode::sketch::planar_curve_tail_for_test(&frame, 133, 72)
         .expect("a control-frame tail");
     assert!(!control.typed_assumed);
 
+    for other in [
+        build(53, 10, point_guid, [0, 0, 0], 0, 0, 1),
+        build(54, 10, point_guid, [1, 0, 0], 0, 1, 1),
+        build(55, 10, point_guid, [1, 0, 0], 0, 0, 0),
+        frame[..frame.len() - 1].to_vec(),
+    ] {
+        let tail = crate::design::decode::sketch::planar_curve_tail_for_test(&other, 133, 72)
+            .expect("a typed tail that is not a control frame");
+        assert!(tail.typed_assumed);
+        assert_eq!(tail.construction, None);
+    }
     for rejected in [
         build(56, 0, point_guid, [1, 0, 0], 0, 0, 1),
         build(
@@ -1365,7 +1377,7 @@ fn an_inline_typed_two_reference_tail_reads_its_first_pad_byte_as_construction()
     assert_eq!(curves[0].construction, Some(true));
     assert_eq!(curves[1].construction, Some(false));
     assert_eq!(curves[0].tail_marker, Some(0));
-    assert_eq!(curves[0].fixed, None);
+    assert_eq!(curves[0].fixed, Some(false));
     let typed = losses
         .iter()
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchTypedCurveTailAssumed.kind())
@@ -1373,29 +1385,18 @@ fn an_inline_typed_two_reference_tail_reads_its_first_pad_byte_as_construction()
     assert_eq!(typed.len(), 1);
     assert!(typed[0]
         .message
-        .starts_with("2 planar sketch curve(s) in Design/BulkStream.dat"));
+        .starts_with("2 planar sketch-curve tail(s) in Design/BulkStream.dat after two"));
 }
 
 #[test]
-fn an_inline_typed_tail_of_one_or_three_references_has_a_zero_pad() {
+fn an_inline_typed_tail_of_one_or_three_references_is_not_read() {
     for (references, pad) in [(1, &[0u8; 5][..]), (3, &[0u8; 3][..])] {
-        let zero = TypedTail {
+        let other = TypedTail {
             references,
             pad,
             ..PROFILE_SIDE
         };
-        let tail = typed_tail(&zero).expect("a typed tail");
-        assert!(tail.typed_assumed, "{references} references");
-        assert_eq!(tail.construction, Some(false), "{references} references");
-        assert_eq!(tail.fixed, None, "{references} references");
-        let mut set = pad.to_vec();
-        set[0] = 1;
-        let first_set = TypedTail {
-            references,
-            pad: &set,
-            ..PROFILE_SIDE
-        };
-        assert_eq!(typed_tail(&first_set), None, "{references} references");
+        assert_eq!(typed_tail(&other), None, "{references} references");
     }
 }
 
@@ -1452,13 +1453,13 @@ fn an_inline_typed_tail_with_a_set_marker_third_pad_byte_or_other_pad_is_not_rea
     let mut short = typed_reference_line(41, &PROFILE_SIDE, point_guid);
     let fields = 133 + 96 + 2 * 51 + 3;
     short.truncate(fields);
-    short.extend_from_slice(&[0, 0, 0]);
-    short.extend_from_slice(&1u32.to_le_bytes());
+    short.extend_from_slice(&[0, 0, 1]);
+    short.extend_from_slice(&0u32.to_le_bytes());
     short.push(1);
     assert_eq!(
         crate::design::decode::sketch::planar_curve_tail(&short, 133),
         None,
-        "two opaque bytes put a marker of 1 at the three-byte marker position"
+        "two opaque bytes, marker 1, lane 0 and byte 1 also read as the two-opaque-byte form"
     );
 }
 
@@ -1492,6 +1493,14 @@ fn an_inline_typed_reference_names_a_sketch_point_record_below_two_to_the_32() {
             None
         );
     }
+    let mut largest = line.clone();
+    for reference in [first, first + 51] {
+        largest[reference + 1..reference + 5].copy_from_slice(&u32::MAX.to_le_bytes());
+    }
+    assert!(
+        crate::design::decode::sketch::planar_curve_tail(&largest, 133)
+            .is_some_and(|tail| tail.typed_assumed)
+    );
     let eleven_byte = planar_tail(133, 2, 0);
     let tail = crate::design::decode::sketch::planar_curve_tail(&eleven_byte, 133)
         .expect("an eleven-byte tail");
