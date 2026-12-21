@@ -184,6 +184,48 @@ fn local_targets(root: View<'_>, span: tail::ReferenceRunSpan) -> Option<Vec<u64
     Some(targets)
 }
 
+/// Map each `9716F783` whole-body selection record in `meta`/`bulk` whose
+/// second reference run consists solely of body browser nodes to those nodes.
+pub(crate) fn decode_stream_selection_nodes(
+    meta: &crate::metastream::MetaStream,
+    bulk: &[u8],
+) -> Result<std::collections::HashMap<u64, Vec<DesignCombineBodyNode>>, CodecError> {
+    let frames = primary_record_frames(meta, bulk.len())?;
+    let nodes = super::body_consumers::entities_of(meta, |guid| {
+        crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+    });
+    let by_entity: std::collections::HashMap<_, _> = frames
+        .into_iter()
+        .map(|frame| (frame.entity_id, frame))
+        .collect();
+    let root = View::over_retained(bulk);
+    let mut out = std::collections::HashMap::new();
+    for_each_selection(root, meta, &by_entity, |frame, targets| {
+        let resolved = targets
+            .iter()
+            .map(|target| {
+                if !nodes.contains(target) {
+                    return None;
+                }
+                let node_frame = by_entity.get(target).copied()?;
+                let node = super::body_consumers::node_references(root.window(), node_frame)?;
+                let (body, creator) = (node.entity, node.creating_scope?);
+                Some(DesignCombineBodyNode {
+                    record_index: u32::try_from(*target).ok()?,
+                    body_entity_suffix: u32::try_from(body).ok()?,
+                    creating_scope_record_index: u32::try_from(creator).ok()?,
+                })
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(resolved) = resolved {
+            if !resolved.is_empty() {
+                out.insert(frame.entity_id, resolved);
+            }
+        }
+    });
+    Ok(out)
+}
+
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
