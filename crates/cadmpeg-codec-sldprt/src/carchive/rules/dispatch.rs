@@ -330,7 +330,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moTableFolder_c" => |r| feature::nonefolder(r, "moTableFolder_c"),
         "moGeneralCurveRef_w" => |r| sketch::sketchextref(r),
         "moLoftSynchRef_c" => |r| sketch::sketchextref(r),
-        "moHelix_c" => |r| feature::helix(r),
+        "moHelix_c" => |r| feature::helix::helix(r),
         "moHem_c" => |r| feature::hem(r),
         "moEdgeData_c" => |r| feature::single_object(r),
         "moMPLEdgeElem" => |r| feature::single_object(r),
