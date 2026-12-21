@@ -36,24 +36,35 @@ fn last_extrude(bytes: &[u8]) -> (Value, Value) {
     (ir, extrude)
 }
 
-/// A positive offset runs along the target normal, which points against the
-/// travel in both saves, so each limit ends 2 mm before its target.
+/// The outward normal of the target face points against the travel, so the
+/// positive offset ends the limit 2 mm before the face.
 #[test]
-fn a_target_offset_runs_along_the_target_normal() {
-    for bytes in [
-        &include_bytes!("../../../../corpus/f3d/extrude_to_plane_below_plus2.f3d")[..],
-        &include_bytes!("../../../../corpus/f3d/extrude_to_face_plus2.f3d")[..],
-    ] {
-        let (ir, extrude) = last_extrude(bytes);
-        let end = &extrude["span"]["value"]["end"];
-        assert_eq!(end["kind"], "to_geometry", "{extrude}");
-        let offset = &end["value"]["offset"];
-        assert_eq!(offset["kind"], "distance", "{extrude}");
-        assert!(
-            (scalar(&ir, &offset["value"]) + 2.0).abs() < 1e-9,
-            "{extrude}"
-        );
-    }
+fn a_target_face_offset_runs_along_its_outward_normal() {
+    let (ir, extrude) = last_extrude(include_bytes!(
+        "../../../../corpus/f3d/extrude_to_face_plus2.f3d"
+    ));
+    let end = &extrude["span"]["value"]["end"];
+    assert_eq!(end["kind"], "to_geometry", "{extrude}");
+    let offset = &end["value"]["offset"];
+    assert_eq!(offset["kind"], "distance", "{extrude}");
+    let distance = scalar(&ir, &offset["value"]);
+    assert!((distance + 2.0).abs() < 1e-9, "{extrude}");
+}
+
+/// The Extrude travels along -Z to a plane at z = -12 mm with the normal +Z.
+#[test]
+fn a_target_plane_offset_keeps_its_sense_against_the_travel() {
+    let (ir, extrude) = last_extrude(include_bytes!(
+        "../../../../corpus/f3d/extrude_to_plane_below_plus2.f3d"
+    ));
+    let end = &extrude["span"]["value"]["end"];
+    assert_eq!(end["kind"], "to_plane", "{extrude}");
+    let input = &end["value"]["inputs"][0];
+    assert_eq!(input["role"]["relation"]["kind"], "offset", "{input}");
+    let distance = scalar(&ir, &input["value"]["value"]);
+    assert!((distance - 2.0).abs() < 1e-9, "{input}");
+    let z = end["value"]["resolved"]["origin"]["z"].as_f64().unwrap();
+    assert!((z + 10.0).abs() < 1e-9, "{extrude}");
 }
 
 #[test]

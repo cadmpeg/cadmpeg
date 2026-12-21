@@ -97,6 +97,15 @@ Built through the Fusion API in Fusion `2706.1.17`. The bodies were read at the 
 | `extrude_from_inclined_face_plus2.f3d` | `10 × 10 mm` square on `XY` over `x = 10..20 mm`, new body, `6 mm` from the `45°` face `z = x`, start offset `2 mm` | Body over `z = 12.828..28.828 mm`, `600 mm³` |
 | `extrude_through_all_both_tapers.f3d` | Radius-`4 mm` circle at `z = 5 mm`, cut through a `40 × 30 × 10 mm` box on both sides, tapers `5°` and `−5°` | `11495.3413 mm³`; hole radius `4.437 mm` at `z = 10`, `3.563 mm` at `z = 0` |
 
+### Extents to construction planes
+
+Built through the Fusion API in Fusion `2706.1.17`. Each construction plane is an offset plane of `XY` with normal `+Z`.
+
+| File | Setup | Result |
+| --- | --- | --- |
+| `extrude_two_sides_to_offset_planes.f3d` | Radius-`4 mm` circle on `XY`, new body, two sides: to the plane at `z = 12 mm` with offset `2 mm`, and to the plane at `z = −7 mm` with offset `−1 mm` | Body over `z = −8..14 mm`, `1105.8406 mm³` |
+| `hole_to_construction_plane.f3d` | `40 × 30 × 10 mm` box from `z = 0`, simple `4 mm` hole with a flat bottom at `(20, 15) mm` in the top face, to the plane at `z = 3 mm` | Hole over `z = 3..10 mm`, `11912.0354 mm³` |
+
 ### Thin Extrudes
 
 Built through the Fusion API in Fusion `2706.1.17`, with bodies read at the end of the timeline.
@@ -182,6 +191,8 @@ Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`
 | `coil_face_rot_default.f3d` | top face of the block, axis through `(19.943, 15.016, 10)` | diameter `10`, `2` revolutions, height `8`, join, default rotation (right-handed) | |
 | `coil_face_rot_toggled.f3d` | as `coil_face_rot_default.f3d` | `Rotation` toggled (left-handed) | |
 | `coil_plane_offset.f3d` | root `XY` plane, axis through `(14.772, 9.861, 0)` | diameter `20`, `3` revolutions, height `15`, new body, default rotation | `592.1763` |
+| `coil_face_cut.f3d` | top face of the block, axis through `(19.943, 15.016, 10)` | diameter `10`, `2` revolutions, height `8`, cut, default rotation (right-handed); one body | `11994.7745` |
+| `coil_face_newbody.f3d` | as `coil_face_cut.f3d` | new body, default rotation (right-handed); the block keeps `12000` | `197.3921` |
 
 ### Sketch origins
 

@@ -3,7 +3,9 @@
 
 mod chain;
 
-use cadmpeg_ir::design::construction::{kinds, Construction, Relation, Subject};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -23,6 +25,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::body::{construction, input, output, Source, MM_PER_CM};
 use super::pattern::has_role;
@@ -840,8 +843,8 @@ fn two_distances(
 }
 
 /// A limit at what `group` selects. The stored offset runs along the outward
-/// normal of a plane face or the normal of a construction plane, and the offset of a limit runs along `sense` times
-/// the profile normal.
+/// normal of a plane face or along the normal of a construction plane, and the
+/// offset of a limit runs along `sense` times the profile normal.
 fn to_group(
     group: Option<&Group>,
     (side, offset): (usize, Option<&Measure>),
@@ -855,10 +858,11 @@ fn to_group(
         return Limit::Unread;
     };
     let offset = offset.filter(|offset| offset.value != 0.0);
-    if offset.is_none() {
-        if let Some(plane) = plane(group, TARGET, source) {
-            return Limit::ToPlane(plane);
-        }
+    if let Some(plane) = plane(group, TARGET, source) {
+        return Limit::ToPlane(match offset {
+            Some(offset) => offset_plane(plane, side, offset, native_options, source),
+            None => plane,
+        });
     }
     let target = source.members(Some(group), TARGET);
     let offset = offset.and_then(|offset| {
@@ -869,15 +873,7 @@ fn to_group(
         match turn.and_then(|turn| offset.length(turn)) {
             Some(distance) => Some(LimitOffset::Distance(distance)),
             None => {
-                let key = [
-                    cadmpeg_ir::codec_name!("f3d:Side1Offset"),
-                    cadmpeg_ir::codec_name!("f3d:Side2Offset"),
-                ][side]
-                    .clone();
-                if let Some(distance) = offset.length(1.0) {
-                    native_options.insert(key, NativeOption::Length(distance));
-                }
-                source.unread.push("the side of a target offset");
+                keep_offset(side, offset, native_options, source);
                 None
             }
         }
@@ -890,22 +886,98 @@ fn to_group(
     }
 }
 
-/// The cosine between the profile normal and the outward normal of the plane
-/// face, or the normal of the construction plane, that `group` selects, where
-/// they are not perpendicular.
+/// The target `plane` moved by the stored `offset`, which runs along the normal
+/// of the plane. The offset of a plane inclined to the profile has two readings
+/// (DR-461).
+fn offset_plane(
+    mut plane: Construction<kinds::Plane>,
+    side: usize,
+    offset: &Measure,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> Construction<kinds::Plane> {
+    let moved = plane.resolved.as_ref().and_then(|value| {
+        let along = Vector3::from(value.normal);
+        let cosine = along.dot(source.read.profile_normal(source.scope)?);
+        if 1.0 - cosine.abs() > EPS_PARALLEL {
+            return None;
+        }
+        Some(PlaneValue {
+            origin: FinitePoint3::new(value.origin.get().translated(along, offset.value))?,
+            ..value.clone()
+        })
+    });
+    match (moved, offset.length(1.0), plane.inputs.as_mut_slice()) {
+        (Some(moved), Some(distance), [input]) => {
+            input.role = Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Offset,
+            });
+            input.value = Some(ScalarDimension::Length(distance));
+            plane.resolved = Some(moved);
+        }
+        _ => keep_offset(side, offset, native_options, source),
+    }
+    plane
+}
+
+/// Keep the target offset of `side` as a native option.
+fn keep_offset(
+    side: usize,
+    offset: &Measure,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) {
+    let key = [
+        cadmpeg_ir::codec_name!("f3d:Side1Offset"),
+        cadmpeg_ir::codec_name!("f3d:Side2Offset"),
+    ][side]
+        .clone();
+    if let Some(distance) = offset.length(1.0) {
+        native_options.insert(key, NativeOption::Length(distance));
+    }
+    source.unread.push("the side of a target offset");
+}
+
+/// The cosine between the outward normal of the plane face that `group` selects
+/// and the profile normal, where they are not perpendicular.
 fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     const EPS_FACING: f64 = 1e-9;
-    let outward = match source.read.outward(source.scope, group) {
-        Some(outward) => outward.unit()?,
-        None => {
-            let [member] = group.members() else {
-                return None;
-            };
-            Vector3::from(source.read.plane(source.scope, member.value)?.normal)
-        }
-    };
+    let outward = source.read.outward(source.scope, group)?.unit()?;
     let normal: Vector3 = source.read.profile_normal(source.scope)?;
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
+}
+
+/// The start `plane` moved by the stored `offset` along its normal.
+fn lifted(
+    mut plane: Construction<kinds::Plane>,
+    offset: &Measure,
+    source: &mut Source<'_>,
+) -> Construction<kinds::Plane> {
+    let origin = plane.resolved.as_ref().and_then(|value| {
+        let moved = value
+            .origin
+            .get()
+            .translated(Vector3::from(value.normal), offset.value);
+        FinitePoint3::new(moved)
+    });
+    match (
+        origin,
+        offset.length(1.0),
+        plane.resolved.as_mut(),
+        plane.inputs.as_mut_slice(),
+    ) {
+        (Some(origin), Some(distance), Some(value), [input]) => {
+            input.role = Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Offset,
+            });
+            input.value = Some(ScalarDimension::Length(distance));
+            value.origin = origin;
+        }
+        _ => source.unstated("the start offset"),
+    }
+    plane
 }
 
 /// The start, with `sign` the sign of the direction along the profile normal.
@@ -942,6 +1014,14 @@ fn origin(
         return offset.map(ExtrudeOrigin::Offset);
     }
     let stored = stored.filter(|offset| offset.value != 0.0);
+    if let [group] = faces.start[..] {
+        if let Some(plane) = plane(group, START, source) {
+            return Some(ExtrudeOrigin::Plane(match stored {
+                Some(offset) => lifted(plane, offset, source),
+                None => plane,
+            }));
+        }
+    }
     let cosine = match faces.start[..] {
         [group] => facing(group, source),
         _ => None,
@@ -958,11 +1038,6 @@ fn origin(
             offset: stored.and_then(|offset| offset.length(1.0)),
         });
     };
-    if stored.is_none() {
-        if let Some(plane) = plane(group, START, source) {
-            return Some(ExtrudeOrigin::Plane(plane));
-        }
-    }
     // The stored offset runs along the outward normal of the start face.
     let offset = stored.and_then(|offset| match cosine {
         Some(cosine) if 1.0 - cosine.abs() > EPS_PARALLEL => {

@@ -3658,6 +3658,18 @@ sha256 = "0678d40fc6400ae87e866b438c323bf4b52ebd602ee72d6fd197fbd14dd49f25"
 notes = "CC0 Part Design. Sketch1 on XY holds four squares, each extruded as a new body with Two Sides: side one / side two = +20/-5 (Extrude 1), -20/+5 (Extrude 2), -20/-5 (Extrude 3) and +20/+5 mm (Extrude 4); final bodies span z 5..20, -20..-5, -20..5 and -5..20. Sketch2 holds two open L chains, thin-extruded (wall 1 mm, side 1) +20/-5 (Extrude 5, z 5..20) and -20/+5 (Extrude 6, z -20..-5), and a square extruded -20/+5 with a 5 degree draft on side one (Extrude 7, z -20..0)."
 
 [[file]]
+filename = "f3d/extrude_two_sides_to_offset_planes.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "1caeade2a69e04d5ba3aa100582b2987ab282fd4bae6820a554bd4332df584c5"
+notes = "CC0 Fusion API save. Circle of radius 4 mm on XY extruded as a new body on two sides, to a construction plane at z = 12 mm with an offset of 2 mm and to one at z = -7 mm with an offset of -1 mm; the body spans z = -8 to 14 mm."
+
+[[file]]
 filename = "f3d/joint_revolute_limits.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -4150,6 +4162,18 @@ sha256 = "4a09c082cad06bbd4cb886989bdcccd1af835d57e9ce9953d8b99c3f0f12c141"
 notes = "CC0 Fusion save, created by me with AI assistance. A linked sub-assembly of three 20 mm cube components a, b and c is inserted twice into the root: at the origin with b hidden from the root's browser inside it, and at x 100 mm with nothing hidden. A linked single-part design is inserted twice, at y -60 mm and at (50, -60) mm, and the second insertion is hidden whole."
 
 [[file]]
+filename = "f3d/hole_to_construction_plane.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "ff9c67878d13568bb207f6bcf662b88b13c355242e594a730e6469885b1fe72d"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box with a simple 4 mm hole from its top face to a construction plane at z = 3 mm; the final volume is 11912.0354 mm3."
+
+[[file]]
 filename = "f3d/occurrence_carriers_gating_attributes.f3z"
 format = "f3d"
 dialect = "f3d:f3z-multi-document"
@@ -4352,6 +4376,30 @@ acquisition_date = "2026-12-16"
 license = "CC0-1.0"
 sha256 = "fc641dcc2b4bea2f0578d973fef9ccdd939192d392d3c6f063506c5f34046e3f"
 notes = "CC0 Fusion save. Coil placed in the UI on the root XY plane, axis through (14.772, 9.861, 0) mm, diameter 20 mm, 3 revolutions, height 15 mm, 2 mm circular section on center, new body, default rotation; bounding box x 3.772..25.772, y -1.139..20.861, z -1..16 mm, 592.1763 mm3."
+
+[[file]]
+filename = "f3d/coil_face_cut.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "d53277cfa383e1d89eac1357d6a4adb0cd9890b7b90f6350e72bc5ac40deb6bd"
+notes = "CC0 Fusion save. Coil placed in the UI on the top face of a 40 x 30 x 10 mm block, axis through (19.943, 15.016, 10) mm, diameter 10 mm, 2 revolutions, height 8 mm, 2 mm circular section on center, Cut, default rotation; right-handed. The block stays one body of 11994.7745 mm3."
+
+[[file]]
+filename = "f3d/coil_face_newbody.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "b4e69e6b596270b6afa750d1f7f1fdd3341586d1d845ceede1025fabbc9da087"
+notes = "CC0 Fusion save. The coil of coil_face_cut.f3d with operation New Body; right-handed. The block keeps 12000 mm3 and the coil is a new body of 197.3921 mm3."
 
 [[file]]
 filename = "f3d/sketch_origins.f3d"
