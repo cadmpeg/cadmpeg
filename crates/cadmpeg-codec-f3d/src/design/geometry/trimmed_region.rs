@@ -2,13 +2,8 @@
 //! Trimmed sketch-region resolution for sketches whose arrangement requires
 //! NURBS intersections or custom tolerance cuts outside `cadmpeg-ir`.
 
-use super::nurbs_intersections::{
-    nurbs_analytic_crossings, nurbs_nurbs_crossings, split_parameters_for_spans, NurbsSpans,
-};
-use super::{
-    analytic_segment_intersections, collinear_line_segments, directed_angle_parameter,
-    point_distance, point_segment_distance, ProfileBoundarySegment,
-};
+use super::nurbs_intersections::{split_parameters_for_spans, NurbsSpans};
+use super::{directed_angle_parameter, point_distance, point_segment_distance};
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_core::convert::f64_from_index;
@@ -110,11 +105,15 @@ pub(crate) fn trimmed_sketch_region(
     let eps_end = (EPS_USE_END_FACTOR * tolerance).max(EPS_USE_END_FLOOR_MM);
     let eps_gap = (EPS_RING_GAP_FACTOR * tolerance).max(EPS_RING_GAP_FLOOR_MM);
 
+    let work = super::ProfileGeometryWork::new();
+    let nodes = super::arrangement_intersection_nodes(sketch, entities, false, eps_cut, &work)?;
+    let points = intersection_points(&curves, nodes, eps_cut)?;
     let mut pieces_cache = HashMap::<usize, Vec<CoveredPiece>>::new();
     let outer = orient_ring(
         &curves,
         &by_id,
         &mut pieces_cache,
+        &points,
         outer,
         false,
         (eps_cut, eps_end, eps_gap),
@@ -126,6 +125,7 @@ pub(crate) fn trimmed_sketch_region(
                 &curves,
                 &by_id,
                 &mut pieces_cache,
+                &points,
                 hole,
                 true,
                 (eps_cut, eps_end, eps_gap),
@@ -161,30 +161,6 @@ impl TrimmedCurve {
                 spans: NurbsSpans::build(curve)?,
             }),
             _ => None,
-        }
-    }
-
-    fn segment(&self) -> Option<ProfileBoundarySegment> {
-        match *self {
-            Self::Line { start, end } => Some(ProfileBoundarySegment::Line { start, end }),
-            Self::Circle { center, radius } => Some(ProfileBoundarySegment::Arc {
-                center,
-                radius: PositiveLength::try_from(radius).ok()?,
-                start_angle: 0.0,
-                end_angle: TAU,
-            }),
-            Self::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => Some(ProfileBoundarySegment::Arc {
-                center,
-                radius: PositiveLength::try_from(radius).ok()?,
-                start_angle: start,
-                end_angle: end,
-            }),
-            Self::Nurbs { .. } => None,
         }
     }
 
@@ -259,6 +235,7 @@ fn orient_ring(
     curves: &[(&SketchEntityId, TrimmedCurve)],
     by_id: &HashMap<&SketchEntityId, usize>,
     pieces_cache: &mut HashMap<usize, Vec<CoveredPiece>>,
+    points: &[Point2],
     ring: &[SketchProfileBoundaryUse],
     hole: bool,
     (eps_cut, eps_end, eps_gap): (f64, f64, f64),
@@ -270,7 +247,13 @@ fn orient_ring(
     for usage in ring {
         let curve_index = *by_id.get(&usage.entity)?;
         if let std::collections::hash_map::Entry::Vacant(entry) = pieces_cache.entry(curve_index) {
-            entry.insert(compute_pieces(curves, curve_index, eps_cut, eps_end)?);
+            entry.insert(compute_pieces(
+                curves,
+                curve_index,
+                points,
+                eps_cut,
+                eps_end,
+            )?);
         }
         let (_, curve) = &curves[curve_index];
         let pieces = &pieces_cache[&curve_index];
@@ -355,59 +338,55 @@ fn orient_ring(
         .collect()
 }
 
+fn intersection_points(
+    curves: &[(&SketchEntityId, TrimmedCurve)],
+    mut points: Vec<Point2>,
+    eps_cut: f64,
+) -> Option<Vec<Point2>> {
+    for (_, curve) in curves {
+        if let Some(ends) = curve.endpoints() {
+            points.extend(ends);
+        }
+    }
+    for (_, curve) in curves {
+        if let TrimmedCurve::Circle { center, radius } = curve {
+            let angles = super::arrangement_circle_angles(
+                &points,
+                *center,
+                PositiveLength::try_from(*radius).ok()?,
+                eps_cut,
+            );
+            let extra = match angles.as_slice() {
+                [] => [Some(0.0), Some(std::f64::consts::PI)],
+                [angle] => [Some(angle + std::f64::consts::PI), None],
+                _ => [None, None],
+            };
+            for angle in extra.into_iter().flatten() {
+                points.push(Point2::new(
+                    center.u + radius * angle.cos(),
+                    center.v + radius * angle.sin(),
+                ));
+            }
+        }
+    }
+    Some(points)
+}
+
 fn compute_pieces(
     curves: &[(&SketchEntityId, TrimmedCurve)],
     curve_index: usize,
+    points: &[Point2],
     eps_cut: f64,
     eps_end: f64,
 ) -> Option<Vec<CoveredPiece>> {
     let (_, curve) = &curves[curve_index];
-    let mut points = Vec::new();
-    for (other_index, (_, other)) in curves.iter().enumerate() {
-        if other_index == curve_index {
-            continue;
-        }
-        match (curve, other) {
-            (TrimmedCurve::Nurbs { spans }, TrimmedCurve::Nurbs { spans: other_spans }) => {
-                points.extend(nurbs_nurbs_crossings(
-                    spans,
-                    None,
-                    other_spans,
-                    None,
-                    eps_cut,
-                )?);
-            }
-            (TrimmedCurve::Nurbs { spans }, _) => {
-                let segment = other.segment()?;
-                points.extend(nurbs_analytic_crossings(spans, None, &segment, eps_cut)?);
-            }
-            (_, TrimmedCurve::Nurbs { spans }) => {
-                let segment = curve.segment()?;
-                points.extend(nurbs_analytic_crossings(spans, None, &segment, eps_cut)?);
-            }
-            _ => {
-                let left_seg = curve.segment()?;
-                let right_seg = other.segment()?;
-                if collinear_line_segments(&left_seg, &right_seg, eps_cut).is_none() {
-                    if let Some(crossings) = analytic_segment_intersections(&left_seg, &right_seg) {
-                        points.extend(crossings.into_iter().flatten());
-                    }
-                }
-            }
-        }
-        if let Some([p0, p1]) = other.endpoints() {
-            points.push(p0);
-            points.push(p1);
-        }
-    }
-
     let bounds = match curve {
         TrimmedCurve::Nurbs { spans } => {
-            split_parameters_for_spans(spans, curve.domain(), &points, eps_cut)?
+            split_parameters_for_spans(spans, curve.domain(), points, eps_cut)?
         }
         TrimmedCurve::Circle { center, radius } => {
             let mut cuts = Vec::new();
-            for pt in points {
+            for pt in points.iter().copied() {
                 if (point_distance(pt, *center) - radius).abs() <= eps_cut {
                     cuts.push((pt.v - center.v).atan2(pt.u - center.u).rem_euclid(TAU));
                 }
@@ -443,7 +422,7 @@ fn compute_pieces(
                 return None;
             }
             let mut params = vec![0.0, 1.0];
-            for pt in points {
+            for pt in points.iter().copied() {
                 if point_segment_distance(pt, (*start, *end)) <= eps_cut {
                     if let Some(p) = line_projection_parameter(*start, *end, pt) {
                         let p = p.get();
@@ -462,7 +441,7 @@ fn compute_pieces(
             end,
         } => {
             let mut params = vec![*start, *end];
-            for pt in points {
+            for pt in points.iter().copied() {
                 if (point_distance(pt, *center) - radius).abs() <= eps_cut {
                     let angle = (pt.v - center.v).atan2(pt.u - center.u);
                     if let Some(frac) = directed_angle_parameter(angle, *start, *end) {

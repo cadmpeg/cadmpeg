@@ -4698,7 +4698,15 @@ The first reference selects the start face, the second names an edge of that fac
 
 #### Profile loop selection
 
-A sketch profile selection stores loop indices. A loop-index selection without exterior flags specifies a region only when the sketch has one profile loop, the selection is index `0`, and all non-construction curves belong to that loop. Profile joins use the document linear tolerance.
+An integer profile pick names a profile operand record. A curve-member operand links to companion boundary and hole rings. Decoded loop indices address the sketch loop inventory. Without a cap proof, indices without exterior flags select a region only for the sole loop. That loop must have index `0` and contain all non-construction curves. Profile joins use the document linear tolerance.
+
+For an `Extrude` pick that stays native, or whose trimmed region does not close, split non-construction curves at crossings and at endpoints on curve interiors within the linear tolerance. Free ends do not close gaps. The bounded arrangement faces supply candidate regions. Neutral boundary fragments use the same intersection nodes, endpoint cuts, and circle seams as the arrangement.
+
+Use the stored state after the Extrude as the cap oracle. The head historical state supplies this state when the Extrude is current in its scope. First check caps at the decoded travel planes. A symmetric distance supplies planes at half its total distance from the start plane. A start-face pick without a numeric plane offset permits a search of parallel caps. When the travel-plane checks fail, search parallel caps in the stored after-state.
+
+Decoded curve members constrain the chosen outline. Admit a region set only when its union boundary agrees with a cap at the linear tolerance. Region membership uses line and circle carriers. A cap carrier read from edge samples also requires sampled agreement on both boundaries. Distinct matching region sets leave the pick native.
+
+The fallback records `feature.profile-arrangement-region-assumed` and `feature.profile-after-state-cap-assumed`. Sampled cap carriers also record `feature.profile-cap-carrier-assumed` and `feature.profile-cap-outline-assumed`. Stored selection resolution runs first. Native records remain available.
 
 A profile selection of an `Extrude`, a `Loft` profile section, or a `Face` source pair that selects no region of its `Sketch` stays a native pick within that `Sketch`. The decoder records `feature.profile-region-unresolved` with one of these causes:
 
