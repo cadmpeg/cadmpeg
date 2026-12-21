@@ -132,9 +132,9 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What are the operand and value fields of each dimensional and non-dimensional sketch constraint?
 
-**Known.** Constraint-range values and structural incidences are retained separately. An exact `2DPoint` field-to-`ConstraintDYS` reference retains both native field and entity identities, offsets, and outbound reference occurrences. This incidence assigns no neutral sketch geometry or constraint type. A structurally proven sketch-owned `Range`/`CstAttr_Dimension` constraint retains its exact nominal and interval values natively. These selectors and values alone do not assign a physical quantity, neutral parameter, dimensional subtype, driving or active state, or solver semantics.
+**Known.** Constraint-range values and structural incidences are retained separately. An exact `2DPoint` field-to-`ConstraintDYS` reference retains both native field and entity identities, offsets, and outbound reference occurrences. This incidence assigns no neutral sketch geometry or constraint type. A structurally proven sketch-owned `Range`/`CstAttr_Dimension` constraint retains its exact nominal and interval values natively. These selectors and values alone do not assign a physical quantity, neutral parameter, dimensional subtype, driving or active state, or solver semantics. `catia.md` §7.3 states the compact `ConstraintDYS` 46-byte type blob, the first counted operand group, and the vertical, horizontal, and parallel productions that transfer from types 49, 50, and 46.
 
-**Need.** We must identify the complete type production and its required ordered geometric operands, the dimensionality and units of valued constraints, and the separate driving and activity state productions. Each assignment requires exact source identities and independently calibrated values.
+**Need.** We must identify the remaining compact type codes and their required ordered geometric operands, the stored-value binding of dimensional constraints, the dimensionality and units of those values, and the separate driving and activity state productions. Each assignment requires exact source identities and independently calibrated values.
 
 ### DI-23. Feature-instance grammar
 

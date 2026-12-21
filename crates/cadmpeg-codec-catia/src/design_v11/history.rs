@@ -181,6 +181,8 @@ struct Charges {
     rollbacks: Vec<String>,
     /// Sketches stated without their entities.
     sketches: Vec<String>,
+    /// Sketches that still hold a `ConstraintDYS` record that did not transfer.
+    constraints: Vec<String>,
 }
 
 impl Charges {
@@ -210,6 +212,11 @@ impl Charges {
                 self.sketches,
                 CatiaLossCode::DesignSketchEntitiesUnread,
                 "sketch(es) are stated while construction, profile membership, or a roster curve stays unread",
+            ),
+            (
+                self.constraints,
+                CatiaLossCode::DesignSketchConstraintsUnstated,
+                "sketch(es) still hold a ConstraintDYS record that did not transfer as a typed constraint",
             ),
         ] {
             if !records.is_empty() {
@@ -406,6 +413,9 @@ impl Statements<'_, '_> {
         self.sketches
             .push(sketches::sketch(record, options, at.clone()));
         self.charges.sketches.push(record.id.as_str().to_owned());
+        if record.unstated_constraints {
+            self.charges.constraints.push(record.id.as_str().to_owned());
+        }
         for curve in &record.curves {
             self.ctx
                 .charge_entities(1, "project a CATIA sketch entity")?;

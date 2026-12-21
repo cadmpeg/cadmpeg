@@ -17,7 +17,9 @@ use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
 use cadmpeg_ir::native::native_record_id;
 
 use super::selections;
-use crate::sketch::record::{ConstraintOperand, ConstraintRecord, SketchFrame, SketchRecord};
+use crate::sketch::record::{
+    ConstraintOperand, ConstraintRecord, SketchFrame, SketchRecord, TypedConstraint,
+};
 
 /// The design sketch of `record`. Its plane is the frame the decoder reads,
 /// or one input whose picks are unread, anchored `at` (§5.8).
@@ -57,15 +59,29 @@ pub(super) fn sketch(record: &SketchRecord, native_options: NativeOptions, at: A
     }
 }
 
-/// A constraint the decoder reads: a `Native` relation `catia:<kind>`, with
-/// one model operand for the stored operand. Each stored property is its own
-/// text option. A blank property is a blank option. The operand's class,
-/// field, and role are options. Its index is an option except where that
-/// index is the pick's name.
+/// A constraint the decoder reads. A typed compact constraint is a
+/// horizontal, vertical, or parallel relation of transferred sketch
+/// entities. Any other constraint is a `Native` relation `catia:<kind>`,
+/// with one model operand for the stored operand. Each stored property is
+/// its own text option. A blank property is a blank option. The operand's
+/// class, field, and role are options. Its index is an option except where
+/// that index is the pick's name.
 pub(super) fn constraint(
     record: &ConstraintRecord,
     at: Anchor,
 ) -> Result<SketchConstraint<Planar>, CodecError> {
+    if let Some(typed) = &record.typed {
+        return Ok(SketchConstraint {
+            id: record.id.clone(),
+            sketch: record.sketch.clone(),
+            relation: typed_relation(typed),
+            name: None,
+            active: None,
+            native_options: NativeOptions::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: record.native_ref.clone().and_then(native_record_id),
+        });
+    }
     let kind = NonBlankString::new(format!("catia:{}", record.kind.as_str()))
         .ok_or_else(|| CodecError::malformed("CATIA sketch constraint kind is blank"))?;
     let mut native_options = NativeOptions::new();
@@ -91,6 +107,23 @@ pub(super) fn constraint(
         source_settings: BTreeMap::new(),
         native_ref: record.native_ref.clone().and_then(native_record_id),
     })
+}
+
+fn typed_relation(typed: &TypedConstraint) -> SketchRelation<Planar> {
+    match typed {
+        TypedConstraint::Horizontal(line) => SketchRelation::Horizontal {
+            a: Operand::Entity(line.clone()),
+            b: None,
+        },
+        TypedConstraint::Vertical(line) => SketchRelation::Vertical {
+            a: Operand::Entity(line.clone()),
+            b: None,
+        },
+        TypedConstraint::Parallel(a, b) => SketchRelation::Parallel {
+            a: Operand::Entity(a.clone()),
+            b: Operand::Entity(b.clone()),
+        },
+    }
 }
 
 /// The stored operand as one `Model` pick. The pick's name is the operand's

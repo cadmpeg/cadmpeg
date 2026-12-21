@@ -1498,6 +1498,45 @@ anchor = "the terminator is at offset seventeen."
 value = 254
 
 [[record]]
+name = "constraintdys_type_blob"
+parsed_by = "crates/cadmpeg-codec-catia/src/sketch/constraints.rs"
+kind = "byte"
+section = "7.3"
+anchor = "A compact `ConstraintDYS` object payload holds one 46-byte blob."
+size = 46
+note = "Payload blob of a compact ConstraintDYS record. The type is the little-endian integer after the marker."
+
+[[record.gap]]
+offset = 0
+size = 22
+note = "Blob bytes before the type marker are not assigned."
+
+[[record.field]]
+name = "type_marker"
+offset = 22
+type = "bytes[3]"
+source = "spec"
+anchor = "Bytes 22, 23, and 24 of that blob are `05 00 09`."
+value = [0x05, 0x00, 0x09]
+
+[[record.field]]
+name = "constraint_type"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "The little-endian unsigned 32-bit integer at blob offset 25 is the constraint type."
+
+[[record.gap]]
+offset = 29
+size = 17
+note = "Blob bytes after the type integer are not assigned."
+
+[[record.code]]
+path = "crates/cadmpeg-codec-catia/src/sketch/constraints.rs"
+contains = "const TYPE_OFFSET: usize = 25;"
+note = "The decoder reads the type at blob offset 25."
+
+[[record]]
 name = "value_block_7c0b"
 kind = "byte"
 section = "7.4"

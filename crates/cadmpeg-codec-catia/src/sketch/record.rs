@@ -65,6 +65,8 @@ pub(crate) struct SketchRecord {
     /// Point, line, and circle curves read from the roster. Empty when none
     /// were read.
     pub(crate) curves: Vec<SketchCurve>,
+    /// A `ConstraintDYS` record of the sketch did not transfer as a typed constraint.
+    pub(crate) unstated_constraints: bool,
 }
 
 /// The one operand a constraint range names.
@@ -77,8 +79,26 @@ pub(crate) struct ConstraintOperand {
     pub(crate) native_ref: Option<String>,
 }
 
-/// One constraint range the decoder admits, with its stored property rows
-/// and its one operand.
+/// A typed compact constraint, with transferred sketch-entity operands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TypedConstraint {
+    Horizontal(SketchEntityId),
+    Vertical(SketchEntityId),
+    Parallel(SketchEntityId, SketchEntityId),
+}
+
+impl TypedConstraint {
+    pub(crate) fn kind(&self) -> NonBlankString {
+        match self {
+            Self::Horizontal(_) => cadmpeg_core::nonblank_literal!("Horizontal"),
+            Self::Vertical(_) => cadmpeg_core::nonblank_literal!("Vertical"),
+            Self::Parallel(_, _) => cadmpeg_core::nonblank_literal!("Parallel"),
+        }
+    }
+}
+
+/// One constraint the decoder admits, with its stored property rows
+/// and its operands.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConstraintRecord {
     pub(crate) id: SketchConstraintId,
@@ -86,5 +106,6 @@ pub(crate) struct ConstraintRecord {
     pub(crate) kind: NonBlankString,
     pub(crate) properties: BTreeMap<String, String>,
     pub(crate) operand: ConstraintOperand,
+    pub(crate) typed: Option<TypedConstraint>,
     pub(crate) native_ref: Option<String>,
 }

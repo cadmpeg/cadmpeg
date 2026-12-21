@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of source-closed CATIA sketch relations.
 
+pub(crate) mod constraints;
 pub(crate) mod frame;
 pub(crate) mod geometry;
 pub(crate) mod outer_sheet;
@@ -89,6 +90,7 @@ pub(crate) fn transfer_constraint_ranges(
             })?,
             properties: constraint_properties(range),
             operand: binding.operand,
+            typed: None,
             native_ref: Some(entity.id.clone()),
         };
         ctx.charge_entities(1, "admit CATIA sketch constraint")?;
@@ -552,6 +554,7 @@ mod tests {
             native_ref: "sketch-object".to_string(),
             frame: None,
             curves: Vec::new(),
+            unstated_constraints: false,
         };
         let feature_transfer = DesignFeatureTransfer {
             operations: vec![feature(
