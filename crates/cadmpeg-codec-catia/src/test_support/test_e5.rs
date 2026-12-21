@@ -286,12 +286,16 @@ pub(crate) fn e5_torus_topology_stream() -> Vec<u8> {
         );
     }
 
-    let mut bound_payload = vec![0x84, 0xbc, 0xbd, 0xbe, 0xbf, 0x84];
-    for parameter in [0.0_f64, 1.0, 0.0, 1.0] {
-        bound_payload.extend_from_slice(&le_f64(parameter));
-        bound_payload.extend_from_slice(&1_u32.to_le_bytes());
-    }
-    append_e5_record(&mut bytes, 0x0e, 0, &bound_payload);
+    let bound_payload = |parameter: f64| {
+        let mut payload = vec![0x84, 0xbc, 0xbd, 0xbe, 0xbf, 0x84];
+        for _ in 0..4 {
+            payload.extend_from_slice(&le_f64(parameter));
+            payload.extend_from_slice(&1_u32.to_le_bytes());
+        }
+        payload
+    };
+    append_e5_record(&mut bytes, 0x0e, 0, &bound_payload(0.0));
+    append_e5_record(&mut bytes, 0x0e, 1, &bound_payload(1.0));
 
     for (index, (start, end)) in [(10u8, 20u8), (20, 30), (30, 40), (40, 10)]
         .into_iter()
@@ -307,7 +311,7 @@ pub(crate) fn e5_torus_topology_stream() -> Vec<u8> {
                 0x80 + start,
                 0x80 + end,
                 0x80,
-                0x80,
+                0x81,
                 0x21,
             ],
         );
