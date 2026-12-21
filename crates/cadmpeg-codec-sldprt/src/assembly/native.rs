@@ -156,6 +156,10 @@ impl NativeAssembly {
             .collect();
         let mut externals = BTreeMap::<(String, Option<String>), ProductDefinitionId>::new();
         let mut occurrences = Vec::new();
+        let mut owners = BTreeMap::new();
+        for (index, definition) in definitions.iter().enumerate() {
+            owners.entry(definition.id.clone()).or_insert(index);
+        }
         for placement in self.placements {
             let prototype = match placement.prototype {
                 NativePrototype::Local(definition) => definition,
@@ -192,11 +196,8 @@ impl NativeAssembly {
                     id
                 }
             };
-            if let Some(owner) = definitions
-                .iter_mut()
-                .find(|definition| definition.id == placement.owner)
-            {
-                owner.occurrences.push(placement.id.clone());
+            if let Some(&index) = owners.get(&placement.owner) {
+                definitions[index].occurrences.push(placement.id.clone());
             }
             let mut occurrence =
                 Occurrence::new(placement.id, prototype, Some(placement.transform));

@@ -81,6 +81,9 @@ struct Placed {
 /// The occurrence paths below the root definition of an assembly.
 pub(super) struct Tree {
     paths: Vec<Placed>,
+    by_name: Vec<usize>,
+    by_x: Vec<(f64, usize)>,
+    roots: BTreeMap<OccurrenceId, usize>,
 }
 
 impl Tree {
@@ -118,7 +121,25 @@ impl Tree {
                 stack.push((&occurrence.prototype, path));
             }
         }
-        Ok(Self { paths })
+        let mut by_name = (0..paths.len()).collect::<Vec<_>>();
+        by_name.sort_unstable_by(|&a, &b| paths[a].names.cmp(&paths[b].names));
+        let mut roots = BTreeMap::new();
+        let mut by_x = Vec::new();
+        for (index, path) in paths.iter().enumerate() {
+            if let [id] = path.steps.as_slice() {
+                roots.entry(id.clone()).or_insert(index);
+            }
+            if let Some(world) = path.world {
+                by_x.push((world.affine_rows()[0][3], index));
+            }
+        }
+        by_x.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        Ok(Self {
+            paths,
+            by_name,
+            by_x,
+            roots,
+        })
     }
 
     /// The path a mate operand names as
@@ -128,7 +149,18 @@ impl Tree {
             .split('/')
             .map(|segment| segment.rsplit_once('@').map(|(name, _)| name))
             .collect::<Option<Vec<_>>>()?;
-        let mut found = self.paths.iter().filter(|path| path.names == names);
+        let first = self.by_name.partition_point(|&index| {
+            self.paths[index]
+                .names
+                .iter()
+                .map(String::as_str)
+                .cmp(names.iter().copied())
+                .is_lt()
+        });
+        let mut found = self.by_name[first..]
+            .iter()
+            .map(|&index| &self.paths[index])
+            .take_while(|path| path.names == names);
         let first = found.next()?;
         found.next().is_none().then_some(first)
     }
@@ -147,26 +179,32 @@ impl Tree {
         };
         let rotation = [[r00, r10, r20], [r01, r11, r21], [r02, r12, r22]];
         let translation = [tx, ty, tz].map(|value| value * METRES_TO_MILLIMETRES);
-        let mut found = self.paths.iter().filter(|path| {
-            path.world.is_some_and(|world| {
-                let rows = world.affine_rows();
-                (0..3).all(|row| {
-                    (rows[row][3] - translation[row]).abs() <= EPS_FRAME_TRANSLATION
-                        && (0..3).all(|column| {
-                            (rows[row][column] - rotation[row][column]).abs() <= EPS_FRAME_ROTATION
-                        })
+        let first = self
+            .by_x
+            .partition_point(|(x, _)| x - translation[0] < -EPS_FRAME_TRANSLATION);
+        let mut found = self.by_x[first..]
+            .iter()
+            .take_while(|(x, _)| x - translation[0] <= EPS_FRAME_TRANSLATION)
+            .map(|&(_, index)| &self.paths[index])
+            .filter(|path| {
+                path.world.is_some_and(|world| {
+                    let rows = world.affine_rows();
+                    (0..3).all(|row| {
+                        (rows[row][3] - translation[row]).abs() <= EPS_FRAME_TRANSLATION
+                            && (0..3).all(|column| {
+                                (rows[row][column] - rotation[row][column]).abs()
+                                    <= EPS_FRAME_ROTATION
+                            })
+                    })
                 })
-            })
-        });
+            });
         let first = found.next()?;
         found.next().is_none().then_some(first)
     }
 
     /// The path of a root occurrence.
     fn root_occurrence(&self, occurrence: &OccurrenceId) -> Option<&Placed> {
-        self.paths
-            .iter()
-            .find(|path| path.steps.len() == 1 && path.steps.first() == Some(occurrence))
+        self.roots.get(occurrence).map(|&index| &self.paths[index])
     }
 }
 

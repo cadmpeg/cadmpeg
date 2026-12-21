@@ -117,25 +117,31 @@ impl AssemblyProjection {
         decoded: &mut Decoded,
     ) -> Result<(), CodecError> {
         let mut bodiless = Vec::new();
-        for (definition, site, name) in &self.virtual_sites {
-            let tail = format!("@{site}");
-            let bodies = decoded
-                .ir
-                .geometry
-                .bodies
-                .iter()
-                .filter(|body| body.id.as_str().ends_with(&tail))
-                .map(|body| body.id.clone())
-                .collect::<Vec<_>>();
-            if bodies.is_empty() {
-                bodiless.push(name.clone());
+        if !self.virtual_sites.is_empty() {
+            let mut sites = BTreeMap::new();
+            for (_, site, _) in &self.virtual_sites {
+                sites.entry(site.as_str()).or_insert_with(Vec::new);
             }
-            if let Some(target) = self
-                .definitions
-                .iter_mut()
-                .find(|candidate| &candidate.id == definition)
-            {
-                target.bodies = bodies;
+            for body in &decoded.ir.geometry.bodies {
+                let id = body.id.as_str();
+                for (at, _) in id.match_indices('@') {
+                    if let Some(bodies) = sites.get_mut(&id[at + 1..]) {
+                        bodies.push(body.id.clone());
+                    }
+                }
+            }
+            let mut targets = BTreeMap::new();
+            for target in &mut self.definitions {
+                targets.entry(&target.id).or_insert(&mut target.bodies);
+            }
+            for (definition, site, name) in &self.virtual_sites {
+                let bodies = &sites[site.as_str()];
+                if bodies.is_empty() {
+                    bodiless.push(name.clone());
+                }
+                if let Some(target) = targets.get_mut(definition) {
+                    (**target).clone_from(bodies);
+                }
             }
         }
         if !bodiless.is_empty() {
