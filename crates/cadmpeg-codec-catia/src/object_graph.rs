@@ -48,6 +48,8 @@ struct ObjectRecordWire {
     body: ObjectRecordBody,
     owner_ref: Option<u32>,
     owner_literal: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind_code: Option<u32>,
     class_ref: Option<u32>,
     storage_ref: Option<u32>,
 }
@@ -60,6 +62,7 @@ impl From<ObjectRecord> for ObjectRecordWire {
             Some(HeadOwner::UnassignedLiteral(value)) => (None, Some(value)),
             None => (None, None),
         };
+        let kind_code = record.kind_code();
         Self {
             pos: record.pos,
             total_len: record.total_len,
@@ -67,6 +70,7 @@ impl From<ObjectRecord> for ObjectRecordWire {
             body: record.body,
             owner_ref,
             owner_literal,
+            kind_code,
             class_ref: roles.class_ref,
             storage_ref: roles.storage_ref,
         }
@@ -94,7 +98,7 @@ impl TryFrom<ObjectRecordWire> for ObjectRecord {
             lead: wire.lead,
             body: wire.body,
         };
-        if supplied != record.roles() {
+        if wire.kind_code != record.kind_code() || supplied != record.roles() {
             return Err("object record roles disagree with head tokens");
         }
         Ok(record)
@@ -171,6 +175,10 @@ impl TryFrom<ObjectRecordBodyWire> for ObjectRecordBody {
 }
 
 impl ObjectRecord {
+    pub(crate) fn kind_code(&self) -> Option<u32> {
+        separator_kind_code(self.head())
+    }
+
     pub(crate) fn roles(&self) -> HeadRoles {
         head_roles(self.lead, self.head())
     }
@@ -1052,6 +1060,17 @@ pub(crate) struct HeadRoles {
     pub(crate) storage_ref: Option<u32>,
 }
 
+pub(crate) fn separator_kind_code(head: &[HeadToken]) -> Option<u32> {
+    if !matches!(head.get(1), Some(HeadToken::Separator)) {
+        return None;
+    }
+    match head.get(2) {
+        Some(HeadToken::Reference(value)) => value.checked_add(0x80),
+        Some(HeadToken::Literal(value)) => Some(u32::from(*value)),
+        _ => None,
+    }
+}
+
 pub(crate) fn head_roles(lead: u8, head: &[HeadToken]) -> HeadRoles {
     let separator_roles = matches!(head.get(1), Some(HeadToken::Separator));
     let extended_role_count = extended_compact_role_count(head);
@@ -1119,7 +1138,7 @@ pub(crate) fn head_roles(lead: u8, head: &[HeadToken]) -> HeadRoles {
     };
     let fixed_roles = fixed_role_count != 0 && head.len() == fixed_role_count + 1;
     let (owner_index, class_index, storage_index, class_first) = if separator_roles {
-        (Some(2), Some(3), Some(4), false)
+        (Some(3), None, Some(4), false)
     } else if null_lane_roles || terminal_null_lane_roles {
         (Some(4), Some(1), Some(2), true)
     } else if terminal_lane_roles {
@@ -1161,7 +1180,11 @@ pub(crate) fn head_roles(lead: u8, head: &[HeadToken]) -> HeadRoles {
     } else {
         let owner_ref = role_reference(owner_index);
         let class_ref = owner_ref.and_then(|_| role_reference(class_index));
-        let storage_ref = class_ref.and_then(|_| role_reference(storage_index));
+        let storage_ref = if separator_roles {
+            owner_ref.and_then(|_| role_reference(storage_index))
+        } else {
+            class_ref.and_then(|_| role_reference(storage_index))
+        };
         HeadRoles {
             owner: owner_ref.map(HeadOwner::Entity),
             class_ref,
@@ -1513,13 +1536,29 @@ fn decode_head(bytes: &[u8]) -> Vec<HeadToken> {
         } else if bytes.get(at..at + 4) == Some(&[0xff; 4]) {
             tokens.push(HeadToken::NullHandle);
             at += 4;
+        } else if tokens.len() == 3
+            && matches!(tokens.get(1), Some(HeadToken::Separator))
+            && byte == 0x80
+            && at + 5 <= bytes.len()
+        {
+            tokens.push(HeadToken::Reference(
+                View::u32_le_at(bytes, at + 1).unwrap(),
+            ));
+            at += 5;
         } else if (0xd1..=0xe4).contains(&byte) && at + 1 < bytes.len() {
             tokens.push(HeadToken::Reference(
-                u32::from(byte - 0xd1) * 256 + u32::from(bytes[at + 1]) + 1,
+                u32::from(byte - 0xd1) * 256 + u32::from(bytes[at + 1])
+                    + u32::from(!(tokens.len() == 3 && matches!(tokens.get(1), Some(HeadToken::Separator)))),
             ));
             at += 2;
         } else if (0x80..=0xd0).contains(&byte) {
-            tokens.push(HeadToken::Reference(u32::from(byte - 0x80)));
+            let value = u32::from(byte - 0x80);
+            let value = if tokens.len() == 3 && matches!(tokens.get(1), Some(HeadToken::Separator)) {
+                value.saturating_sub(1)
+            } else {
+                value
+            };
+            tokens.push(HeadToken::Reference(value));
             at += 1;
         } else {
             tokens.push(HeadToken::Literal(byte));
@@ -1551,6 +1590,15 @@ fn tagged_value(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     atom(bytes, at)
 }
 
+fn reference_value(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+    let (value, width) = tagged_value(bytes, at)?;
+    if matches!(bytes.get(at), Some(0x80 | 0x32)) && width == 5 {
+        Some((value, width))
+    } else {
+        Some((value.checked_sub(1)?, width))
+    }
+}
+
 fn is_final_terminator_run(bytes: &[u8], at: usize) -> bool {
     bytes.get(at) == Some(&0xfe) && bytes[at..].iter().all(|byte| *byte == 0xfe)
 }
@@ -1578,12 +1626,21 @@ fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
                 .get(at + 5)
                 .and_then(|_| View::u32_le_at(bytes, at + 1))
             {
-                fields.push(if bytes[at] == 0x80 {
+                fields.push(if bytes[at] == 0x32 && matches!(bytes.get(at + 5), Some(0x81 | 0x82 | 0xd1..=0xe4)) {
+                    PayloadField::Scalar { tag: 0x32, value, offset }
+                } else if bytes[at] == 0x80 {
                     PayloadField::Atom { value, offset }
                 } else {
                     PayloadField::Reference { value, offset }
                 });
                 at += 5;
+                if matches!(fields.last(), Some(PayloadField::Scalar { tag: 0x32, .. }))
+                    && matches!(bytes.get(at), Some(0xd1..=0xe4))
+                {
+                    let (value, width) = reference_value(bytes, at)?;
+                    fields.push(PayloadField::Reference { value, offset: at });
+                    at += width;
+                }
                 continue;
             }
         }
@@ -1672,7 +1729,11 @@ fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
                         at = value_at;
                         break;
                     }
-                    let Some((value, consumed)) = tagged_value(bytes, value_at) else {
+                    let Some((value, consumed)) = (if tagged_reference {
+                        reference_value(bytes, value_at)
+                    } else {
+                        tagged_value(bytes, value_at)
+                    }) else {
                         break;
                     };
                     items.push(if tagged_reference || fixed_reference {
@@ -1704,7 +1765,11 @@ fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
                     at += 1;
                     continue;
                 }
-                let Some((value, consumed)) = tagged_value(bytes, at + 1) else {
+                let Some((value, consumed)) = (if tag == 0x81 {
+                    reference_value(bytes, at + 1)
+                } else {
+                    tagged_value(bytes, at + 1)
+                }) else {
                     fields.push(PayloadField::Atom {
                         value: u32::from(tag),
                         offset,

@@ -3827,6 +3827,8 @@ struct CatiaObjectRecordWire {
     byte_offset: u64,
     byte_len: u64,
     lead: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind_code: Option<u32>,
     head: Vec<HeadToken>,
     #[serde(
         default,
@@ -3924,6 +3926,7 @@ impl CatiaObjectRecordWire {
             byte_offset: value.byte_offset,
             byte_len: value.byte_len,
             lead: value.lead,
+            kind_code: object_graph::separator_kind_code(&value.head),
             head: value.head,
             inline_body: (value.inline_body).map(Into::into),
             owner: value.owner,
@@ -3946,6 +3949,9 @@ impl TryFrom<CatiaObjectRecordWire> for CatiaObjectRecord {
     type Error = String;
 
     fn try_from(wire: CatiaObjectRecordWire) -> Result<Self, Self::Error> {
+        if wire.kind_code != object_graph::separator_kind_code(&wire.head) {
+            return Err("object record kind code disagrees with head".to_owned());
+        }
         if wire.subtype != object_graph::classify(&wire.payload.fields) {
             return Err("subtype disagrees with payload".to_owned());
         }
