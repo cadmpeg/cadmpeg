@@ -1973,9 +1973,9 @@ pub(crate) enum AsmTransitionError {
     Allocation,
 }
 
-pub(crate) use chain::{
-    AsmStateSnapshot, CachedRecordArchive, FamilySlots, HeldTopologies, MaterializedTopologies,
-};
+#[cfg(test)]
+pub(crate) use chain::AsmStateSnapshot;
+pub(crate) use chain::{CachedRecordArchive, FamilySlots, HeldTopologies, MaterializedTopologies};
 pub(crate) mod archive;
 pub(crate) mod chain;
 pub(crate) mod fast_map;

@@ -43,6 +43,9 @@ impl<'a> FamilySlots<'a> {
 }
 
 /// One complete state as the diff reads it.
+pub(crate) type SortedStateSnapshot<'a> = (i64, &'a AsmHistoricalTopology, &'a [(i64, i64)]);
+
+#[cfg(test)]
 #[derive(Clone, Copy)]
 pub(crate) struct AsmStateSnapshot<'a> {
     pub(crate) state_id: i64,
@@ -406,6 +409,58 @@ fn strictly_sorted(keys: impl IntoIterator<Item = i64>) -> bool {
     true
 }
 
+fn lookup_sorted(versions: &[(i64, i64)], slot: i64) -> Option<i64> {
+    versions
+        .binary_search_by_key(&slot, |&(key, _)| key)
+        .ok()
+        .map(|idx| versions[idx].1)
+}
+
+fn entity_delta_sorted(
+    newer: &[i64],
+    older: &[i64],
+    new: &[(i64, i64)],
+    old: &[(i64, i64)],
+) -> Option<AsmHistoricalEntityDelta> {
+    if !strictly_sorted(newer.iter().copied()) || !strictly_sorted(older.iter().copied()) {
+        return None;
+    }
+    let mut result = AsmHistoricalEntityDelta::default();
+    if newer == older {
+        for &slot in newer {
+            if lookup_sorted(new, slot) != lookup_sorted(old, slot) {
+                result.updated.push(slot);
+            }
+        }
+        return Some(result);
+    }
+    let mut new_keys = newer.iter().peekable();
+    let mut old_keys = older.iter().peekable();
+    while let (Some(&newer), Some(&older)) = (new_keys.peek(), old_keys.peek()) {
+        match newer.cmp(older) {
+            std::cmp::Ordering::Less => {
+                result.inserted.push(*newer);
+                new_keys.next();
+            }
+            std::cmp::Ordering::Greater => {
+                result.deleted.push(*older);
+                old_keys.next();
+            }
+            std::cmp::Ordering::Equal => {
+                if lookup_sorted(new, *newer) != lookup_sorted(old, *older) {
+                    result.updated.push(*newer);
+                }
+                new_keys.next();
+                old_keys.next();
+            }
+        }
+    }
+    result.inserted.extend(new_keys);
+    result.deleted.extend(old_keys);
+    Some(result)
+}
+
+#[cfg(test)]
 fn entity_delta(
     newer: &[i64],
     older: &[i64],
@@ -752,28 +807,26 @@ fn apply_slot_repeats_inner(
 }
 
 impl AsmHistoricalTransition {
-    /// Forward change from `older`, or empty before the tail, to `newer`.
-    pub(crate) fn between(
-        older: Option<AsmStateSnapshot<'_>>,
-        newer: AsmStateSnapshot<'_>,
+    /// Forward change from `older` (or empty before the tail) to `newer`, using
+    /// pre-sorted `(entity_ref, record_ref)` version slices with no map allocation.
+    pub(crate) fn between_sorted(
+        older: Option<SortedStateSnapshot<'_>>,
+        (newer_state_id, new, new_versions): SortedStateSnapshot<'_>,
     ) -> Option<Self> {
         let empty = AsmHistoricalTopology::default();
-        let empty_versions = BTreeMap::new();
-        let old_topology = older.as_ref().map_or(&empty, |state| state.topology);
-        let old_versions = older
-            .as_ref()
-            .map_or(&empty_versions, |state| state.versions);
-        let new = newer.topology;
-
+        let (older_state_id, old_topology, old_versions) = match older {
+            Some((state_id, topology, versions)) => (Some(state_id), topology, versions),
+            None => (None, &empty, &[][..]),
+        };
+        let _ = newer_state_id;
         let old_surfaces = slot_repeats(&old_topology.surfaces)?;
         let new_surfaces = slot_repeats(&new.surfaces)?;
         let old_curves = slot_repeats(&old_topology.curves)?;
         let new_curves = slot_repeats(&new.curves)?;
-        let delta = |new: &[i64], old: &[i64]| entity_delta(new, old, newer.versions, old_versions);
-        let records = delta(
-            &newer.versions.keys().copied().collect::<Vec<_>>(),
-            &old_versions.keys().copied().collect::<Vec<_>>(),
-        )?;
+        let delta = |n: &[i64], o: &[i64]| entity_delta_sorted(n, o, new_versions, old_versions);
+        let new_keys: Vec<i64> = new_versions.iter().map(|&(k, _)| k).collect();
+        let old_keys: Vec<i64> = old_versions.iter().map(|&(k, _)| k).collect();
+        let records = delta(&new_keys, &old_keys)?;
         let revisions: BTreeSet<_> = records
             .inserted
             .iter()
@@ -785,13 +838,38 @@ impl AsmHistoricalTransition {
             .map(|entity_ref| {
                 Some(AsmEntityVersion {
                     entity_ref,
-                    record_ref: *newer.versions.get(&entity_ref)?,
+                    record_ref: lookup_sorted(new_versions, entity_ref)?,
                 })
             })
             .collect::<Option<_>>()?;
+        Self::build_with_delta(
+            older_state_id,
+            records,
+            record_revisions,
+            old_topology,
+            new,
+            (old_surfaces, new_surfaces, old_curves, new_curves),
+            delta,
+        )
+    }
+
+    fn build_with_delta(
+        previous_state_id: Option<i64>,
+        records: AsmHistoricalEntityDelta,
+        record_revisions: Vec<AsmEntityVersion>,
+        old_topology: &AsmHistoricalTopology,
+        new: &AsmHistoricalTopology,
+        (old_surfaces, new_surfaces, old_curves, new_curves): (
+            Vec<AsmHistoricalSlotRepeat>,
+            Vec<AsmHistoricalSlotRepeat>,
+            Vec<AsmHistoricalSlotRepeat>,
+            Vec<AsmHistoricalSlotRepeat>,
+        ),
+        delta: impl Fn(&[i64], &[i64]) -> Option<AsmHistoricalEntityDelta>,
+    ) -> Option<Self> {
         Some(Self {
             geometry_unchanged: false,
-            previous_state_id: older.map(|state| state.state_id),
+            previous_state_id,
             records,
             record_revisions,
             topology: AsmHistoricalTopologyDelta {
@@ -929,6 +1007,55 @@ impl AsmHistoricalTransition {
                 )?,
             },
         })
+    }
+
+    /// Forward change from `older`, or empty before the tail, to `newer`.
+    #[cfg(test)]
+    pub(crate) fn between(
+        older: Option<AsmStateSnapshot<'_>>,
+        newer: AsmStateSnapshot<'_>,
+    ) -> Option<Self> {
+        let empty = AsmHistoricalTopology::default();
+        let empty_versions = BTreeMap::new();
+        let old_topology = older.as_ref().map_or(&empty, |state| state.topology);
+        let old_versions = older
+            .as_ref()
+            .map_or(&empty_versions, |state| state.versions);
+        let new = newer.topology;
+
+        let old_surfaces = slot_repeats(&old_topology.surfaces)?;
+        let new_surfaces = slot_repeats(&new.surfaces)?;
+        let old_curves = slot_repeats(&old_topology.curves)?;
+        let new_curves = slot_repeats(&new.curves)?;
+        let delta = |new: &[i64], old: &[i64]| entity_delta(new, old, newer.versions, old_versions);
+        let records = delta(
+            &newer.versions.keys().copied().collect::<Vec<_>>(),
+            &old_versions.keys().copied().collect::<Vec<_>>(),
+        )?;
+        let revisions: BTreeSet<_> = records
+            .inserted
+            .iter()
+            .chain(&records.updated)
+            .copied()
+            .collect();
+        let record_revisions = revisions
+            .into_iter()
+            .map(|entity_ref| {
+                Some(AsmEntityVersion {
+                    entity_ref,
+                    record_ref: *newer.versions.get(&entity_ref)?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        Self::build_with_delta(
+            older.map(|state| state.state_id),
+            records,
+            record_revisions,
+            old_topology,
+            new,
+            (old_surfaces, new_surfaces, old_curves, new_curves),
+            delta,
+        )
     }
 
     #[cfg(test)]

@@ -612,7 +612,11 @@ fn decode_histories(
             let mut retained = budget.retained;
             let mut run = Histories::default();
             let item_workers = if brep.uncompressed_len > (8 << 20) {
-                heavy_inner_workers
+                if breps.len() == 1 || (active == 1 && remaining == 0) {
+                    workers
+                } else {
+                    heavy_inner_workers
+                }
             } else if active < workers && remaining < workers {
                 (workers / active).clamp(1, 4)
             } else {
