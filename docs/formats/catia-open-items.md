@@ -694,7 +694,7 @@ stored endpoint relation.
 
 **Question.** Which remaining one-table walks are standard edge tables?
 
-**Known.** `catia.md` §5.2 admits one width-1 kind-`0x01` table when the delimiter is `10 14 04 ff ff 00 00 00` or `10 24 04 ff ff 00 00 00`, that width is the only one whose walk closes, and the counted vertex table follows. Rows may be complete boundary runs or full-form rows. A width other than 1, a second width-1 scope, and a wide count that does not land on the delimiter are outside that form. Equal-largest FBB runs do not identify one governing face population.
+**Known.** `catia.md` §5.2 admits one width-1 kind-`0x01` table when the delimiter is `10 14 04 ff ff 00 00 00` or `10 24 04 ff ff 00 00 00`, that width is the only one whose walk closes, and the counted vertex table follows. Rows may be complete boundary runs or full-form rows. A width other than 1, a second width-1 scope, and a wide count that does not land on the delimiter are outside that form. Equal-largest FBB runs do not identify one governing face population. `catia.md` §5.4 chooses the remaining closed-shell loop gauge from signed volume after the planar and revolution winding repairs. A width-1 solid whose closed shells have absolute volume at most `0.001` mm³ keeps the parity gauge, and one face of such a body can still disagree with its loop winding.
 
 **Need.** A closed solid for one such framing, with the face count and the box matching the stored vertex table or the stored visualization mesh, before that framing is admitted.
 
