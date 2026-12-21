@@ -30924,7 +30924,8 @@ anchor = "51-byte inline-typed references"
 name = "first_reference_record_index"
 offset = 1
 type = "u64"
-source = "spec"
+source = "derived"
+note = "Sum of the widths the cited paragraph states for the fields before it."
 anchor = "the u64 point record index"
 
 [[record.field]]
@@ -30932,21 +30933,24 @@ name = "first_reference_guid_length"
 offset = 9
 type = "u32"
 value = 36
-source = "spec"
+source = "derived"
+note = "Sum of the widths the cited paragraph states for the fields before it."
 anchor = "u32 `36`"
 
 [[record.field]]
 name = "first_reference_type_guid"
 offset = 13
 type = "bytes[36]"
-source = "spec"
+source = "derived"
+note = "Sum of the widths the cited paragraph states for the fields before it."
 anchor = "the sketch-point type GUID"
 
 [[record.field]]
 name = "first_reference_zero_trailer"
 offset = 49
 type = "bytes[2]"
-source = "spec"
+source = "derived"
+note = "Sum of the widths the cited paragraph states for the fields before it."
 anchor = "and two zero bytes"
 
 [[record.field]]

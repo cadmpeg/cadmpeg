@@ -1287,18 +1287,11 @@ fn an_inline_guid_control_frame_line_decodes_as_construction() {
         .expect("a control-frame tail");
     assert!(!control.typed_assumed);
 
-    for other in [
+    for rejected in [
         build(53, 10, point_guid, [0, 0, 0], 0, 0, 1),
         build(54, 10, point_guid, [1, 0, 0], 0, 1, 1),
         build(55, 10, point_guid, [1, 0, 0], 0, 0, 0),
         frame[..frame.len() - 1].to_vec(),
-    ] {
-        let tail = crate::design::decode::sketch::planar_curve_tail_for_test(&other, 133, 72)
-            .expect("a typed tail that is not a control frame");
-        assert!(tail.typed_assumed);
-        assert_eq!(tail.construction, None);
-    }
-    for rejected in [
         build(56, 0, point_guid, [1, 0, 0], 0, 0, 1),
         build(
             57,
@@ -1318,11 +1311,11 @@ fn an_inline_guid_control_frame_line_decodes_as_construction() {
 }
 
 /// The fields of a planar tail after inline-typed point references: the
-/// pad, three opaque bytes `[0, 1, 0]`, the marker, the u32 lane, and the
-/// flag byte.
+/// pad, three opaque bytes, the marker, the u32 lane, and the flag byte.
 struct TypedTail<'a> {
     references: u32,
     pad: &'a [u8],
+    opaque: [u8; 3],
     marker: u8,
     lane: u32,
     flag: u8,
@@ -1331,6 +1324,7 @@ struct TypedTail<'a> {
 const PROFILE_SIDE: TypedTail<'static> = TypedTail {
     references: 2,
     pad: &[0, 0, 0],
+    opaque: [0, 1, 0],
     marker: 0,
     lane: 1,
     flag: 0,
@@ -1357,7 +1351,8 @@ fn typed_tail_bytes(tail: &TypedTail<'_>, guid: &str) -> Vec<u8> {
         bytes.extend_from_slice(&[0; 2]);
     }
     bytes.extend_from_slice(tail.pad);
-    bytes.extend_from_slice(&[0, 1, 0, tail.marker]);
+    bytes.extend_from_slice(&tail.opaque);
+    bytes.push(tail.marker);
     bytes.extend_from_slice(&tail.lane.to_le_bytes());
     bytes.push(tail.flag);
     bytes
@@ -1409,30 +1404,42 @@ fn an_inline_typed_tail_of_one_three_or_four_references_is_not_read() {
 }
 
 #[test]
-fn an_inline_typed_tail_states_construction_only_with_lane_one_and_flag_zero() {
-    for (lane, flag) in [(1, 1), (0, 1), (0, 0), (2, 1), (257, 0)] {
+fn an_inline_typed_tail_with_lane_0x101_or_0x201_leaves_construction_undecoded() {
+    for lane in [0x101, 0x201] {
         for pad in [&[0u8, 0, 0][..], &[1, 0, 0][..]] {
             let other = TypedTail {
                 pad,
                 lane,
-                flag,
                 ..PROFILE_SIDE
             };
             let tail = typed_tail(&other).expect("a typed tail");
             assert!(tail.typed_assumed);
-            assert_eq!(tail.construction, None, "lane {lane} flag {flag}");
+            assert_eq!(tail.construction, None, "lane {lane:#x}");
         }
     }
-    let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
-    let mut truncated = typed_reference_line(41, &PROFILE_SIDE, point_guid);
-    truncated.pop();
-    let tail = crate::design::decode::sketch::planar_curve_tail(&truncated, 133)
-        .expect("the marker is present");
-    assert_eq!(tail.construction, None);
 }
 
 #[test]
-fn an_inline_typed_tail_with_a_set_marker_third_pad_byte_or_other_pad_is_not_read() {
+fn an_inline_typed_tail_with_another_lane_or_a_set_flag_is_not_read() {
+    for (lane, flag) in [
+        (1, 1),
+        (0, 0),
+        (2, 0),
+        (0x301, 0),
+        (0x1_0001, 0),
+        (0x101, 1),
+    ] {
+        let other = TypedTail {
+            lane,
+            flag,
+            ..PROFILE_SIDE
+        };
+        assert_eq!(typed_tail(&other), None, "lane {lane:#x} flag {flag}");
+    }
+}
+
+#[test]
+fn an_inline_typed_tail_with_a_set_marker_or_other_pad_or_opaque_bytes_is_not_read() {
     for refused in [
         TypedTail {
             marker: 1,
@@ -1450,13 +1457,28 @@ fn an_inline_typed_tail_with_a_set_marker_third_pad_byte_or_other_pad_is_not_rea
             pad: &[0, 1, 0],
             ..PROFILE_SIDE
         },
+        TypedTail {
+            opaque: [2, 0, 0],
+            ..PROFILE_SIDE
+        },
+        TypedTail {
+            opaque: [0, 0, 0xFF],
+            ..PROFILE_SIDE
+        },
     ] {
         assert_eq!(typed_tail(&refused), None);
+    }
+    for opaque in [[0, 0, 0], [1, 1, 1]] {
+        let accepted = TypedTail {
+            opaque,
+            ..PROFILE_SIDE
+        };
+        assert!(typed_tail(&accepted).is_some(), "opaque {opaque:?}");
     }
 }
 
 #[test]
-fn an_inline_typed_tail_that_also_reads_as_the_two_opaque_byte_form_is_not_read() {
+fn an_inline_typed_tail_in_the_two_opaque_byte_form_is_not_read() {
     let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
     let mut short = typed_reference_line(41, &PROFILE_SIDE, point_guid);
     let fields = 133 + 96 + 2 * 51 + 3;
@@ -1466,8 +1488,7 @@ fn an_inline_typed_tail_that_also_reads_as_the_two_opaque_byte_form_is_not_read(
     short.push(1);
     assert_eq!(
         crate::design::decode::sketch::planar_curve_tail(&short, 133),
-        None,
-        "two opaque bytes, marker 1, lane 0 and byte 1 also read as the two-opaque-byte form"
+        None
     );
 }
 
@@ -1476,34 +1497,28 @@ fn an_inline_typed_reference_names_a_sketch_point_record_below_two_to_the_32() {
     let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
     let line = typed_reference_line(41, &PROFILE_SIDE, point_guid);
     let first = 133 + 96;
-    let mut cases = Vec::new();
-    let mut presence = line.clone();
-    presence[first] = 2;
-    cases.push(presence);
-    let mut high = line.clone();
-    high[first + 5] = 1;
-    cases.push(high);
-    let mut zero = line.clone();
-    zero[first + 1] = 0;
-    cases.push(zero);
-    let mut length = line.clone();
-    length[first + 9] = 35;
-    cases.push(length);
+    let damages: [(usize, u8); 7] = [
+        (0, 2),
+        (5, 1),
+        (1, 0),
+        (9, 35),
+        (13, b'D'),
+        (49, 1),
+        (50, 1),
+    ];
     for reference in [first, first + 51] {
-        let mut guid = line.clone();
-        guid[reference + 13] = b'D';
-        cases.push(guid);
-    }
-    for offset in [49, 50] {
-        let mut closing = line.clone();
-        closing[first + offset] = 1;
-        cases.push(closing);
-    }
-    for refused in cases {
-        assert_eq!(
-            crate::design::decode::sketch::planar_curve_tail(&refused, 133),
-            None
-        );
+        for (offset, value) in damages {
+            let mut refused = line.clone();
+            refused[reference + offset] = value;
+            if offset == 1 {
+                refused[reference + 1..reference + 5].fill(0);
+            }
+            assert_eq!(
+                crate::design::decode::sketch::planar_curve_tail(&refused, 133),
+                None,
+                "reference at {reference}, byte {offset} = {value}"
+            );
+        }
     }
     let mut largest = line.clone();
     for reference in [first, first + 51] {
@@ -1533,7 +1548,11 @@ fn an_inline_typed_tail_followed_by_a_third_inline_typed_reference_is_not_read()
     foreign[third + 13] = b'D';
     let mut lower_case = line.clone();
     lower_case[third + 13] = b'c';
-    for refused in [foreign, lower_case] {
+    let mut cross_segment = foreign.clone();
+    cross_segment[third + 49..third + 51].copy_from_slice(&[0, 1]);
+    cross_segment.splice(third + 51..third + 51, 2u32.to_le_bytes());
+    let cut = line[..third + 13].to_vec();
+    for refused in [foreign, lower_case, cross_segment, cut] {
         assert_eq!(
             crate::design::decode::sketch::planar_curve_tail(&refused, 133),
             None
@@ -1542,11 +1561,11 @@ fn an_inline_typed_tail_followed_by_a_third_inline_typed_reference_is_not_read()
 }
 
 #[test]
-fn an_inline_typed_tail_that_ends_inside_its_pad_or_before_its_marker_is_not_read() {
+fn an_inline_typed_tail_that_ends_before_its_flag_byte_is_not_read() {
     let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
     let line = typed_reference_line(41, &PROFILE_SIDE, point_guid);
     let pad = 133 + 96 + 2 * 51;
-    for end in [pad + 2, pad + 3 + 3] {
+    for end in [pad + 2, pad + 3 + 3, pad + 3 + 3 + 1 + 4] {
         assert_eq!(
             crate::design::decode::sketch::planar_curve_tail(&line[..end], 133),
             None,

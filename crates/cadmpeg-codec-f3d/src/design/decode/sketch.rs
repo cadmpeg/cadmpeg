@@ -4741,7 +4741,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if typed_tails != 0 {
         losses.push(F3dLossCode::SketchTypedCurveTailAssumed.note(format!(
-            "{typed_tails} planar sketch-line tail(s) in {stream} after two inline-typed point references are read at the field positions of the eleven-byte reference tail: the zero byte in the marker position is read as the tail marker, the first pad byte as the construction state where the lane is 1 and the flag 0, and the zero third pad byte as a line that is not fixed; the three opaque bytes are not read (DR-463)."
+            "{typed_tails} planar sketch-line tail(s) in {stream} after two inline-typed point references are read at the field positions of the eleven-byte reference tail: the zero byte in the marker position is read as the tail marker, the first pad byte as the construction state where the lane is 1, and the zero third pad byte as a line that is not fixed; the opaque bytes and the lanes 0x101 and 0x201 carry no reading (DR-463)."
         )));
     }
     if conics != 0 {
@@ -5374,28 +5374,15 @@ fn long_tail_fields(tail: &[u8], fields: usize) -> Option<LongTailFields> {
     })
 }
 
-/// Whether `entry` has the frame of an inline-typed reference of any type:
-/// `0x01`, a u64 record index, u32 `36`, a 36-byte type GUID, and two zero
-/// bytes.
-fn inline_typed_reference(entry: &[u8; TYPED_POINT_REFERENCE_LEN]) -> bool {
-    entry[0] == 1
-        && View::u32_le_at(entry, 9) == Some(SKETCH_POINT_TYPE_GUID_LEN)
-        && entry[49..51] == [0; 2]
-}
-
 /// Whether `entry` is an inline-typed reference to a sketch point whose record
 /// index is a nonzero u32.
 fn typed_point_reference(entry: &[u8; TYPED_POINT_REFERENCE_LEN]) -> bool {
-    inline_typed_reference(entry)
+    entry[0] == 1
         && View::u32_le_at(entry, 1).is_some_and(|index| index != 0)
         && entry[5..9] == [0; 4]
+        && View::u32_le_at(entry, 9) == Some(SKETCH_POINT_TYPE_GUID_LEN)
         && &entry[13..49] == SKETCH_POINT_TYPE_GUID.as_bytes()
-}
-
-/// The 51 bytes at `cursor` in `tail`, if present.
-fn typed_reference_entry(tail: &[u8], cursor: usize) -> Option<&[u8; TYPED_POINT_REFERENCE_LEN]> {
-    tail.get(cursor..cursor + TYPED_POINT_REFERENCE_LEN)
-        .and_then(|entry| <&[u8; TYPED_POINT_REFERENCE_LEN]>::try_from(entry).ok())
+        && entry[49..51] == [0; 2]
 }
 
 /// The number of consecutive inline-typed point references at the start of
@@ -5403,39 +5390,48 @@ fn typed_reference_entry(tail: &[u8], cursor: usize) -> Option<&[u8; TYPED_POINT
 fn typed_point_reference_run(tail: &[u8]) -> (usize, usize) {
     let mut references = 0usize;
     let mut cursor = 0usize;
-    while typed_reference_entry(tail, cursor).is_some_and(typed_point_reference) {
+    while tail
+        .get(cursor..cursor + TYPED_POINT_REFERENCE_LEN)
+        .and_then(|entry| <&[u8; TYPED_POINT_REFERENCE_LEN]>::try_from(entry).ok())
+        .is_some_and(typed_point_reference)
+    {
         references += 1;
         cursor += TYPED_POINT_REFERENCE_LEN;
     }
     (references, cursor)
 }
 
+/// The u32 values that the lane position of an inline-typed tail stores.
+const TYPED_TAIL_LANES: [u32; 3] = [1, 0x101, 0x201];
+
 /// Read a planar line tail whose two point references are inline-typed
-/// references, at the positions of the three-opaque-byte eleven-byte tail.
-/// No third inline-typed reference of any type follows them, the marker and
-/// the second and third pad bytes are zero, and the bytes do not also read as
-/// the two-opaque-byte form. Lane `1` with flag `0` states
+/// references, at the positions of the three-opaque-byte eleven-byte tail,
+/// when its bytes take the values DR-463 gives: first pad byte `0` or `1`,
+/// second and third pad bytes zero, opaque bytes `0` or `1`, a zero marker, a
+/// u32 in `TYPED_TAIL_LANES`, and a zero flag byte. Lane `1` states
 /// construction geometry when the first pad byte is `1` and profile geometry
-/// when it is `0` (DR-463); other lane and flag values leave the construction
-/// state undecoded.
+/// when it is `0`; the other lanes leave the construction state undecoded.
 fn typed_point_reference_tail(payload: &[u8], start: usize) -> Option<PlanarCurveTail> {
     let tail = payload.get(start..)?;
     let (references, cursor) = typed_point_reference_run(tail);
-    if references != 2 || typed_reference_entry(tail, cursor).is_some_and(inline_typed_reference) {
+    if references != 2 {
         return None;
     }
     let pad = tail_pad(tail, cursor, references)?;
-    if pad.third != 0 || short_lane(tail, pad.fields).is_some() {
-        return None;
-    }
+    let opaque = tail.get(pad.fields..pad.fields + 3)?;
     let fields = long_tail_fields(tail, pad.fields)?;
-    if fields.marker != 0 {
+    let lane = fields.lane?;
+    if pad.third != 0
+        || opaque.iter().any(|&byte| byte > 1)
+        || fields.marker != 0
+        || !TYPED_TAIL_LANES.contains(&lane)
+        || fields.flag != Some(0)
+    {
         return None;
     }
-    let decided = fields.lane == Some(1) && fields.flag == Some(0);
     Some(PlanarCurveTail {
         marker: 0,
-        construction: decided.then_some(pad.first == 1),
+        construction: (lane == 1).then_some(pad.first == 1),
         short: false,
         fixed: Some(false),
         typed_assumed: true,

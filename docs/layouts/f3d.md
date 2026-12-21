@@ -9281,10 +9281,10 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `first_reference_marker` | `u8` | little | spec | 51-byte inline-typed references · value `1` |
-| 1 | 8 | `first_reference_record_index` | `u64` | little | spec | the u64 point record index |
-| 9 | 4 | `first_reference_guid_length` | `u32` | little | spec | u32 `36` · value `36` |
-| 13 | 36 | `first_reference_type_guid` | `bytes[36]` | little | spec | the sketch-point type GUID |
-| 49 | 2 | `first_reference_zero_trailer` | `bytes[2]` | little | spec | and two zero bytes |
+| 1 | 8 | `first_reference_record_index` | `u64` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
+| 9 | 4 | `first_reference_guid_length` | `u32` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `36` |
+| 13 | 36 | `first_reference_type_guid` | `bytes[36]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
+| 49 | 2 | `first_reference_zero_trailer` | `bytes[2]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
 | 51 | 1 | `second_reference_marker` | `u8` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `1` |
 | 52 | 8 | `second_reference_record_index` | `u64` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
 | 60 | 4 | `second_reference_guid_length` | `u32` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `36` |
