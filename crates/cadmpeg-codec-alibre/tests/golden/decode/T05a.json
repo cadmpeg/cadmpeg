@@ -2274,7 +2274,6 @@
               "alibre:brep:entity#21"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#22"
@@ -2287,7 +2286,6 @@
               "alibre:brep:entity#30"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#31"
@@ -2300,7 +2298,6 @@
               "alibre:brep:entity#42"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#43"
@@ -2313,7 +2310,6 @@
               "alibre:brep:entity#59"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#60"
@@ -2327,7 +2323,6 @@
               "alibre:brep:entity#15"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#9"
@@ -2341,7 +2336,6 @@
               "alibre:brep:entity#71"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#76"
@@ -2354,7 +2348,6 @@
               "alibre:brep:entity#13"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#14"
@@ -2367,7 +2360,6 @@
               "alibre:brep:entity#109"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#110"
@@ -2843,7 +2835,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -5380,15 +5372,14 @@
           "extra": [
             {
               "admission": {
-                "kind": "unverified",
-                "using": "save-format-217"
+                "kind": "admitted"
               },
               "declared": {
                 "reference_width": "4",
                 "save_format_major": "33",
                 "save_format_minor": "0"
               },
-              "dialect": "acis:save-format-binary-other"
+              "dialect": "acis:save-format-33"
             }
           ],
           "primary": {
@@ -5423,15 +5414,14 @@
         "extra": [
           {
             "admission": {
-              "kind": "unverified",
-              "using": "save-format-217"
+              "kind": "admitted"
             },
             "declared": {
               "reference_width": "4",
               "save_format_major": "33",
               "save_format_minor": "0"
             },
-            "dialect": "acis:save-format-binary-other"
+            "dialect": "acis:save-format-33"
           }
         ],
         "primary": {
@@ -5455,18 +5445,6 @@
           }
         },
         "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.kernel-dialect-unverified",
-            "kind": "source_dialect_unverified",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
         "severity": "warning"
       },
       {
@@ -6472,7 +6450,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f7069ba3d5d08771db2711126f20e14bb70623640dc6699347aebb20a5586e42",
+    "content_digest": "10b535e7727893210f7e20179a7f0fd6ef7282fc0c1bd14371d146eaee650456",
     "decode_digest": "237d3734f343ee7ad045d0a738d1d6e80a31406cef5034b877a44b9decaecd95",
     "file_digests": {},
     "retained_records": {},

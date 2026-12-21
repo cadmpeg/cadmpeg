@@ -45,7 +45,9 @@ pub(super) mod member_loop_union;
 mod nurbs_intersections;
 mod trimmed_region;
 
-pub(crate) use trimmed_region::trimmed_sketch_region;
+pub(crate) use trimmed_region::{
+    trimmed_sketch_region, trimmed_sketch_region_cached, TrimmedSketchCache,
+};
 
 /// Radians between the departure tangents of two arrangement edges at one
 /// node that leave in the same direction.
@@ -155,6 +157,14 @@ enum ArrangementBuild {
     ),
 }
 
+/// One cached atomic-region build sharing exact work-charging parity with
+/// [`ArrangementBuild`].
+#[derive(Clone)]
+enum AtomicBuild {
+    Charged(Option<Arc<Vec<AtomicSketchRegion>>>, usize),
+    Exhausted(Option<Arc<Vec<AtomicSketchRegion>>>, [bool; SEARCH_FLAGS]),
+}
+
 /// The number of flags a search sets for the open selection.
 const SEARCH_FLAGS: usize = 13;
 
@@ -184,7 +194,16 @@ struct SharedArrangements {
     >,
     /// The profile layout of each key that a region test read.
     layouts: RwLock<HashMap<ArrangementKey, ProfileLayoutBuild>>,
+    /// The atomic sketch regions of each key, with work-charging parity.
+    atomic_regions: RwLock<FastMap<ArrangementKey, AtomicBuild>>,
+    /// Cached carrier-refined region sample points per `(sketch, entities, tol)`.
+    refined_samples: RwLock<RefinedSamplesMap>,
+    /// Shared trimmed-sketch intersection cache for this scope.
+    trimmed: TrimmedSketchCache,
 }
+
+type RefinedSamples = Arc<Vec<(Point2, Vec<usize>)>>;
+type RefinedSamplesMap = FastMap<ArrangementKey, Option<RefinedSamples>>;
 
 #[derive(Clone, Copy)]
 struct Bounds {
@@ -578,6 +597,9 @@ impl ProfileGeometryWork {
                 positions: OnceLock::new(),
                 sketch_members: OnceLock::new(),
                 layouts: RwLock::default(),
+                atomic_regions: RwLock::default(),
+                refined_samples: RwLock::default(),
+                trimmed: TrimmedSketchCache::new(),
             })));
         let result = run();
         self.shared_arrangements.replace(outer);
@@ -696,6 +718,71 @@ impl ProfileGeometryWork {
                 .insert(key, (layout.clone(), skipped));
         }
         Ok(layout)
+    }
+
+    /// Resolves a trimmed sketch region using the shared
+    /// [`TrimmedSketchCache`] when inside [`Self::sharing_arrangements`].
+    pub(crate) fn trimmed_sketch_region(
+        &self,
+        sketch: &crate::design::sketches::Sketch,
+        entities: &[crate::design::sketches::SketchEntity],
+        outer: &[crate::design::profiles::SketchProfileBoundaryUse],
+        holes: &[Vec<crate::design::profiles::SketchProfileBoundaryUse>],
+        tolerance: f64,
+    ) -> Option<cadmpeg_ir::design::selection::SketchRegion> {
+        let shared = self.shared_arrangements.borrow().clone();
+        match shared {
+            Some(shared) if shared.holds(arrangement_key(sketch, entities, tolerance)) => {
+                trimmed_sketch_region_cached(
+                    &shared.trimmed,
+                    sketch,
+                    entities,
+                    outer,
+                    holes,
+                    tolerance,
+                )
+            }
+            _ => trimmed_sketch_region(sketch, entities, outer, holes, tolerance),
+        }
+    }
+
+    /// Cached carrier-refined samples for `(sketch, entities, tolerance)` inside
+    /// [`Self::sharing_arrangements`].
+    pub(super) fn refined_region_samples(
+        &self,
+        sketch: &crate::design::sketches::Sketch,
+        entities: &[crate::design::sketches::SketchEntity],
+        tolerance: f64,
+        compute: impl FnOnce() -> Option<Vec<(Point2, Vec<usize>)>>,
+    ) -> Option<RefinedSamples> {
+        let key = arrangement_key(sketch, entities, tolerance);
+        let shared = self
+            .shared_arrangements
+            .borrow()
+            .as_ref()
+            .filter(|shared| shared.holds(key))
+            .cloned();
+        let Some(shared) = shared else {
+            return compute().map(Arc::new);
+        };
+        if let Some(hit) = shared
+            .refined_samples
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned()
+        {
+            return hit;
+        }
+        let built = compute().map(Arc::new);
+        let result = shared
+            .refined_samples
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key)
+            .or_insert_with(|| built.clone())
+            .clone();
+        result
     }
 
     /// The endpoint scale `compute` gives for `entities`. Inside a
@@ -1498,6 +1585,54 @@ impl ArrangementRing {
     /// every fragment. A fragment keeps its curve and traversal direction
     /// when that curve is named; otherwise its first named coincident curve
     /// takes its place. `None` when a fragment has no named curve.
+    fn without_later(
+        &self,
+        later: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    ) -> Option<std::borrow::Cow<'_, Self>> {
+        if later.is_empty() || !self.curves().any(|entity| later.contains(entity)) {
+            return Some(std::borrow::Cow::Borrowed(self));
+        }
+        let mut fragments = Vec::with_capacity(self.fragments.len());
+        for fragment in &self.fragments {
+            let mut kept = std::iter::once(&fragment.curve)
+                .chain(&fragment.coincident)
+                .filter(|use_| !later.contains(&use_.entity))
+                .cloned();
+            let Some(curve) = kept.next() else {
+                continue;
+            };
+            let range = fragment.range.filter(|_| curve == fragment.curve);
+            fragments.push(ArrangementFragment {
+                crossing_join: fragment.crossing_join,
+                curve,
+                coincident: kept.collect(),
+                range,
+                joint_curves: fragment.joint_curves.clone(),
+            });
+        }
+        (!fragments.is_empty()).then(|| {
+            std::borrow::Cow::Owned(Self {
+                boundary: self.boundary.clone(),
+                fragments,
+            })
+        })
+    }
+
+    /// The ring without the `later` curves, then without the `unnamed`
+    /// curves.
+    fn without_unnamed_or_later(
+        &self,
+        unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+        later: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    ) -> Option<std::borrow::Cow<'_, Self>> {
+        match self.without_later(later)? {
+            std::borrow::Cow::Borrowed(ring) => ring.without_unnamed(unnamed),
+            std::borrow::Cow::Owned(ring) => ring
+                .without_unnamed(unnamed)
+                .map(|ring| std::borrow::Cow::Owned(ring.into_owned())),
+        }
+    }
+
     fn without_unnamed(
         &self,
         unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -2036,6 +2171,7 @@ pub(super) fn arrangement_regions_matching_member_rings(
         MemberRings {
             uses: rings,
             counted: None,
+            later: &HashSet::new(),
         },
         unnamed,
         tolerance,
@@ -2054,7 +2190,10 @@ pub(super) fn arrangement_regions_matching_counted_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
     rings: &CountedMemberRings,
-    unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    (unnamed, later): (
+        &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+        &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    ),
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -2073,6 +2212,7 @@ pub(super) fn arrangement_regions_matching_counted_rings(
         MemberRings {
             uses: &uses,
             counted: Some(rings),
+            later,
         },
         unnamed,
         tolerance,
@@ -2424,6 +2564,7 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
         MemberRings {
             uses: &uses,
             counted: Some(rings),
+            later: &HashSet::new(),
         },
         &HashSet::new(),
         &kept,
@@ -2447,6 +2588,7 @@ fn member_ring_regions(
     MemberRings {
         uses: rings,
         counted,
+        later,
     }: MemberRings<'_>,
     unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     tolerance: f64,
@@ -2461,6 +2603,7 @@ fn member_ring_regions(
         .flatten()
         .map(|use_| use_.entity.clone())
         .chain(unnamed.iter().cloned())
+        .chain(later.iter().cloned())
         .collect::<HashSet<_>>();
     let focused = arrangement_focus(sketch, entities, &focus, tolerance);
     let (sketch, entities) = match &focused {
@@ -2486,6 +2629,7 @@ fn member_ring_regions(
     let rings = MemberRings {
         uses: rings,
         counted,
+        later,
     };
     if let Some(selected) = match_member_rings(
         &faces,
@@ -2529,6 +2673,7 @@ struct MemberRingCandidate<'a> {
 fn member_ring_candidates<'a>(
     faces: &'a [SketchArrangementFace],
     unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    later: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     work: &ProfileGeometryWork,
     crossing: bool,
     counted: bool,
@@ -2543,16 +2688,19 @@ fn member_ring_candidates<'a>(
                 .map(|(hole, ring)| (Some(hole), ring)),
         ) {
             let ring = if crossing {
-                if !ring.fragments.iter().any(|fragment| fragment.crossing_join) {
+                let Some(base) = ring.without_later(later) else {
+                    continue;
+                };
+                if !base.fragments.iter().any(|fragment| fragment.crossing_join) {
                     continue;
                 }
-                let alternative = ring.crossing_runs(work)?;
+                let alternative = base.crossing_runs(work)?;
                 let Some(filtered) = alternative.without_unnamed(unnamed) else {
                     continue;
                 };
                 std::borrow::Cow::Owned(filtered.into_owned())
             } else {
-                let Some(filtered) = ring.without_unnamed(unnamed) else {
+                let Some(filtered) = ring.without_unnamed_or_later(unnamed, later) else {
                     continue;
                 };
                 filtered
@@ -2588,6 +2736,7 @@ fn match_member_rings(
     MemberRings {
         uses: rings,
         counted,
+        later,
     }: MemberRings<'_>,
     unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2612,6 +2761,7 @@ fn match_member_rings(
     let candidates = geometric!(member_ring_candidates(
         faces,
         unnamed,
+        later,
         work,
         false,
         counted.is_some()
@@ -2622,6 +2772,7 @@ fn match_member_rings(
     let mut joined_rings = 0usize;
     let mut crossing_runs = false;
     let mut coincident = false;
+    let mut coincident_circle_piece = false;
     let mut identity_unique = true;
     for (ring_index, members) in rings.iter().enumerate() {
         let mut found = None;
@@ -2632,7 +2783,7 @@ fn match_member_rings(
             let source: &[MemberRingCandidate<'_>] = if crossing {
                 geometric!(alternatives
                     .get_or_insert_with(|| member_ring_candidates(
-                        faces, unnamed, work, true, false
+                        faces, unnamed, later, work, true, false
                     ))
                     .as_deref())
             } else {
@@ -2689,12 +2840,36 @@ fn match_member_rings(
                 }
                 if *joined || (counted.is_some() && ring.shared_fragments() != 0) {
                     let program = geometric!(counted.and_then(|counted| counted.get(ring_index)));
-                    let holds = counted_incidence::ring_holds(
+                    let mut holds = counted_incidence::ring_holds(
                         ring, program, entities, tolerance, work, ctx,
                     )?;
+                    let mut used_twin_pi = false;
+                    if !holds && counted_coincident {
+                        holds = counted_incidence::ring_holds_without_circle_seams(
+                            ring, program, entities, tolerance, work, ctx,
+                        )?;
+                        if !holds {
+                            let named = program
+                                .iter()
+                                .map(|(use_, _)| &use_.entity)
+                                .collect::<HashSet<_>>();
+                            let selected = entities
+                                .iter()
+                                .filter(|entity| named.contains(entity.id()))
+                                .cloned()
+                                .collect::<Vec<_>>();
+                            if member_loop_union::validate_twin_circle_coincident(
+                                ring, &selected, program, tolerance, work, ctx,
+                            )? {
+                                holds = true;
+                                used_twin_pi = true;
+                            }
+                        }
+                    }
                     if !holds {
                         continue;
                     }
+                    coincident_circle_piece |= used_twin_pi;
                 }
                 if found.is_some() {
                     return Ok(None);
@@ -2756,6 +2931,7 @@ fn match_member_rings(
         assumptions: MemberRingAssumptions {
             coincident,
             island_absence,
+            coincident_circle_piece,
         },
         joined_rings,
     }))
@@ -2770,6 +2946,7 @@ type CountedMemberRings = [Vec<(crate::design::sketches::SketchEntityUse, [u32; 
 struct MemberRings<'a> {
     uses: &'a [Vec<crate::design::sketches::SketchEntityUse>],
     counted: Option<&'a CountedMemberRings>,
+    later: &'a HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 }
 
 enum MemberRingMultiplicity {
@@ -2796,6 +2973,9 @@ pub(super) struct MemberRingAssumptions {
     /// Whether a curve outside the arrangement can lie inside a selected
     /// face, so that its region assumes that the curve makes no island in it.
     pub(super) island_absence: bool,
+    /// Whether a coincident twin circle took an assumed node at angle pi
+    /// that canceled across adjacent pieces.
+    pub(super) coincident_circle_piece: bool,
 }
 
 impl MemberRingRegions {
@@ -3028,6 +3208,7 @@ fn sketch_arrangement_faces(
 
 /// One bounded face of the arrangement every non-construction curve of a
 /// sketch makes: its directed boundary and its boundary polyline.
+#[derive(Clone)]
 pub(super) struct AtomicSketchRegion {
     pub(super) boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
     pub(super) polyline: Vec<Point2>,
@@ -3039,6 +3220,104 @@ pub(super) struct AtomicSketchRegion {
 }
 
 /// The bounded faces of the arrangement of every non-construction curve of
+/// `sketch`, profiled or not, split at every crossing, cached on
+/// [`SharedArrangements`] with exact work-charging parity.
+pub(super) fn atomic_sketch_regions_cached(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Arc<Vec<AtomicSketchRegion>>>, CodecError> {
+    let key = arrangement_key(sketch, entities, tolerance);
+    let shared = work
+        .shared_arrangements
+        .borrow()
+        .as_ref()
+        .filter(|shared| shared.holds(key))
+        .cloned();
+    if let Some(shared) = &shared {
+        let hit = shared
+            .atomic_regions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned();
+        match hit {
+            Some(AtomicBuild::Charged(regions, charged))
+                if !work.arrangement.exhausted()
+                    && work.arrangement.remaining() >= charged
+                    && (charged == 0 || work.arrangement.charge_by(charged)) =>
+            {
+                return Ok(regions);
+            }
+            Some(AtomicBuild::Exhausted(regions, set)) if work.arrangement.exhausted() => {
+                for (flag, set) in work.flag_cells().into_iter().zip(set) {
+                    flag.set(flag.get() || set);
+                }
+                return Ok(regions);
+            }
+            Some(_) | None => {}
+        }
+    }
+    let exhausted = work.arrangement.exhausted();
+    let flags = work.flag_cells();
+    let outer_flags = flags.map(Cell::take);
+    let inferred = work.inferred_counts();
+    let consumed = work.arrangement.consumed();
+    let built = (|| -> Result<Option<Vec<AtomicSketchRegion>>, CodecError> {
+        let Some(nodes) = arrangement_intersection_nodes(sketch, entities, false, tolerance, work)
+        else {
+            return Ok(None);
+        };
+        let faces = geometric!(sketch_arrangement_faces_with_nodes(
+            sketch,
+            entities,
+            tolerance,
+            work,
+            ctx,
+            nodes,
+            ArrangementMode::AllCurves
+        )?);
+        Ok(Some(
+            faces
+                .into_iter()
+                .map(|face| AtomicSketchRegion {
+                    boundary: face.ring.boundary,
+                    polyline: face.polyline,
+                    encloses_island: face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
+                        || face.excluded_island == ExcludedIsland::Present,
+                    island_absence_assumed: face.excluded_island == ExcludedIsland::Possible,
+                })
+                .collect(),
+        ))
+    })();
+    let set = flags.map(Cell::get);
+    let reusable = work.inferred_counts() == inferred
+        && (exhausted || !(work.arrangement.exhausted() || set.contains(&true)));
+    let charged = work.arrangement.consumed() - consumed;
+    for (flag, outer) in flags.iter().zip(outer_flags) {
+        flag.set(flag.get() || outer);
+    }
+    let regions = built?.map(Arc::new);
+    if reusable {
+        if let Some(shared) = shared {
+            let entry = if exhausted {
+                AtomicBuild::Exhausted(regions.clone(), set)
+            } else {
+                AtomicBuild::Charged(regions.clone(), charged)
+            };
+            shared
+                .atomic_regions
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key, entry);
+        }
+    }
+    Ok(regions)
+}
+
+/// The bounded faces of the arrangement of every non-construction curve of
 /// `sketch`, profiled or not, split at every crossing.
 pub(super) fn atomic_sketch_regions(
     sketch: &crate::design::sketches::Sketch,
@@ -3047,36 +3326,108 @@ pub(super) fn atomic_sketch_regions(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<AtomicSketchRegion>>, CodecError> {
-    let Some(nodes) = arrangement_intersection_nodes(sketch, entities, false, tolerance, work)
-    else {
-        return Ok(None);
-    };
-    let faces = geometric!(sketch_arrangement_faces_with_nodes(
-        sketch,
-        entities,
-        tolerance,
-        work,
-        ctx,
-        nodes,
-        ArrangementMode::AllCurves
-    )?);
-    Ok(Some(
-        faces
-            .into_iter()
-            .map(|face| AtomicSketchRegion {
-                boundary: face.ring.boundary,
-                polyline: face.polyline,
-                encloses_island: face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
-                    || face.excluded_island == ExcludedIsland::Present,
-                island_absence_assumed: face.excluded_island == ExcludedIsland::Possible,
-            })
-            .collect(),
-    ))
+    Ok(
+        atomic_sketch_regions_cached(sketch, entities, tolerance, work, ctx)?
+            .map(|arc| arc.as_ref().clone()),
+    )
 }
 
 enum ArrangementCurveKind {
     Analytic(ProfileBoundarySegment),
     Nurbs(nurbs_intersections::NurbsSpans),
+}
+
+fn arrangement_curve_bounds(curve: &ArrangementCurveKind) -> Option<[Point2; 2]> {
+    let raw = match curve {
+        ArrangementCurveKind::Analytic(ProfileBoundarySegment::Line { start, end }) => [
+            Point2::new(start.u.min(end.u), start.v.min(end.v)),
+            Point2::new(start.u.max(end.u), start.v.max(end.v)),
+        ],
+        ArrangementCurveKind::Analytic(ProfileBoundarySegment::Arc { center, radius, .. }) => {
+            let r = radius.get();
+            [
+                Point2::new(center.u - r, center.v - r),
+                Point2::new(center.u + r, center.v + r),
+            ]
+        }
+        ArrangementCurveKind::Nurbs(spans) => spans.bounds(),
+    };
+    (raw[0].u.is_finite() && raw[0].v.is_finite() && raw[1].u.is_finite() && raw[1].v.is_finite())
+        .then_some(raw)
+}
+
+fn sweep_candidate_pairs(bounds: &[Option<[Point2; 2]>], tolerance: f64) -> Vec<(usize, usize)> {
+    let tol_ok = tolerance.is_finite() && tolerance >= 0.0;
+    let mut bounded = Vec::with_capacity(bounds.len());
+    let mut unbounded = Vec::new();
+    let mut expanded = Vec::with_capacity(bounds.len());
+    for (index, item) in bounds.iter().enumerate() {
+        match (*item, tol_ok) {
+            (Some([lo, hi]), true) => {
+                let scale = lo.u.abs().max(hi.u.abs()).max(lo.v.abs()).max(hi.v.abs());
+                let pad = 0.5 * tolerance + scale * CERTIFIED_SWEEP_BOUNDS_SLACK;
+                if pad.is_finite() {
+                    let min_u = lo.u - pad;
+                    let min_v = lo.v - pad;
+                    let max_u = hi.u + pad;
+                    let max_v = hi.v + pad;
+                    if min_u.is_finite()
+                        && min_v.is_finite()
+                        && max_u.is_finite()
+                        && max_v.is_finite()
+                    {
+                        expanded.push(Some((min_u, min_v, max_u, max_v)));
+                        bounded.push(index);
+                        continue;
+                    }
+                }
+                expanded.push(None);
+                unbounded.push(index);
+            }
+            _ => {
+                expanded.push(None);
+                unbounded.push(index);
+            }
+        }
+    }
+    bounded.sort_unstable_by(|&a, &b| {
+        let Some((au, _, _, _)) = expanded[a] else {
+            return a.cmp(&b);
+        };
+        let Some((bu, _, _, _)) = expanded[b] else {
+            return a.cmp(&b);
+        };
+        au.total_cmp(&bu).then_with(|| a.cmp(&b))
+    });
+    let mut pairs = Vec::new();
+    let mut active: Vec<usize> = Vec::new();
+    for i in bounded {
+        let Some((min_u, min_v, _, max_v)) = expanded[i] else {
+            continue;
+        };
+        active.retain(|&j| expanded[j].is_some_and(|(_, _, j_max_u, _)| j_max_u >= min_u));
+        for &j in &active {
+            let Some((_, j_min_v, _, j_max_v)) = expanded[j] else {
+                continue;
+            };
+            if !(j_max_v < min_v || max_v < j_min_v) {
+                let pair = if i < j { (i, j) } else { (j, i) };
+                pairs.push(pair);
+            }
+        }
+        active.push(i);
+    }
+    for &i in &unbounded {
+        for j in 0..bounds.len() {
+            if i != j {
+                let pair = if i < j { (i, j) } else { (j, i) };
+                pairs.push(pair);
+            }
+        }
+    }
+    pairs.sort_unstable();
+    pairs.dedup();
+    pairs
 }
 
 fn arrangement_intersection_nodes(
@@ -3113,53 +3464,61 @@ fn arrangement_intersection_nodes(
         work.arrangement_skipped.set(true);
         return None;
     }
-    let mut nodes = Vec::new();
-    for (index, left) in curves.iter().enumerate() {
-        for right in curves.iter().skip(index + 1) {
-            match (left, right) {
-                (
-                    ArrangementCurveKind::Analytic(left_seg),
-                    ArrangementCurveKind::Analytic(right_seg),
-                ) => {
-                    if skip_collinear_lines
-                        && collinear_line_segments(left_seg, right_seg, tolerance).is_some()
+    let bounds: Vec<Option<[Point2; 2]>> = curves.iter().map(arrangement_curve_bounds).collect();
+    let pairs = sweep_candidate_pairs(&bounds, tolerance);
+    let mut node_index = NodeIndex::new(tolerance);
+    for (index, other) in pairs {
+        let left = &curves[index];
+        let right = &curves[other];
+        match (left, right) {
+            (
+                ArrangementCurveKind::Analytic(left_seg),
+                ArrangementCurveKind::Analytic(right_seg),
+            ) => {
+                if skip_collinear_lines
+                    && collinear_line_segments(left_seg, right_seg, tolerance).is_some()
+                {
+                    continue;
+                }
+                let mut found = false;
+                if let Some(points) = analytic_segment_intersections(left_seg, right_seg) {
+                    for point in points.into_iter().flatten() {
+                        node_index.insert_or_get(point, tolerance);
+                        found = true;
+                    }
+                }
+                if !found {
+                    if let Some(point) =
+                        segment_roundoff_touch_point(left_seg, right_seg, tolerance)
                     {
-                        continue;
-                    }
-                    if let Some(points) = analytic_segment_intersections(left_seg, right_seg) {
-                        for point in points.into_iter().flatten() {
-                            arrangement_node(&mut nodes, point, tolerance);
-                        }
+                        node_index.insert_or_get(point, tolerance);
                     }
                 }
-                (ArrangementCurveKind::Nurbs(spans), ArrangementCurveKind::Analytic(segment))
-                | (ArrangementCurveKind::Analytic(segment), ArrangementCurveKind::Nurbs(spans)) => {
-                    let points = nurbs_intersections::nurbs_analytic_intersections(
-                        spans, None, segment, tolerance,
-                    )?;
-                    for point in points {
-                        arrangement_node(&mut nodes, point, tolerance);
-                    }
+            }
+            (ArrangementCurveKind::Nurbs(spans), ArrangementCurveKind::Analytic(segment))
+            | (ArrangementCurveKind::Analytic(segment), ArrangementCurveKind::Nurbs(spans)) => {
+                let points = nurbs_intersections::nurbs_analytic_intersections(
+                    spans, None, segment, tolerance,
+                )?;
+                for point in points {
+                    node_index.insert_or_get(point, tolerance);
                 }
-                (
-                    ArrangementCurveKind::Nurbs(left_spans),
-                    ArrangementCurveKind::Nurbs(right_spans),
-                ) => {
-                    let points = nurbs_intersections::nurbs_nurbs_intersections(
-                        left_spans,
-                        None,
-                        right_spans,
-                        None,
-                        tolerance,
-                    )?;
-                    for point in points {
-                        arrangement_node(&mut nodes, point, tolerance);
-                    }
+            }
+            (ArrangementCurveKind::Nurbs(left_spans), ArrangementCurveKind::Nurbs(right_spans)) => {
+                let points = nurbs_intersections::nurbs_nurbs_intersections(
+                    left_spans,
+                    None,
+                    right_spans,
+                    None,
+                    tolerance,
+                )?;
+                for point in points {
+                    node_index.insert_or_get(point, tolerance);
                 }
             }
         }
     }
-    Some(nodes)
+    Some(node_index.nodes)
 }
 
 /// The boundary curves that no member list names: curves the Sketch gained
@@ -3522,7 +3881,7 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     }
     let mut chosen = None;
     for mask in 1usize..(1usize << candidates.len()) {
-        let mut counts = HashMap::<&cadmpeg_ir::design::ids::SketchEntityId, usize>::new();
+        let mut counts = FastMap::<&cadmpeg_ir::design::ids::SketchEntityId, usize>::default();
         for (index, curves) in candidates.iter().enumerate() {
             if mask >> index & 1 == 1 {
                 for curve in curves {
@@ -3570,9 +3929,10 @@ fn sketch_arrangement_faces_with_nodes(
 
     let all_curves = !matches!(mode, ArrangementMode::ProfileLoops);
     let intersection_count = nodes.len();
-    let mut endpoint_nodes = HashSet::new();
+    let mut endpoint_nodes = crate::history_records::fast_map::FastSet::default();
     let mut pending = Vec::<(SketchProfileBoundaryUse, usize)>::new();
     let mut circles = Vec::new();
+    let mut closed_nurbs = Vec::new();
     let mut candidate_uses = Vec::new();
     if all_curves || sketch.profiles.is_empty() {
         for entity in work
@@ -3617,11 +3977,25 @@ fn sketch_arrangement_faces_with_nodes(
             continue;
         }
         let range = geometric!(sketch_geometry_parameter_range(&entity.geometry));
-        for point in [
+        let start_node = arrangement_node(
+            &mut nodes,
             geometric!(sketch_geometry_point(&entity.geometry, range[0], ctx)?),
+            tolerance,
+        );
+        let end_node = arrangement_node(
+            &mut nodes,
             geometric!(sketch_geometry_point(&entity.geometry, range[1], ctx)?),
-        ] {
-            endpoint_nodes.insert(arrangement_node(&mut nodes, point, tolerance));
+            tolerance,
+        );
+        endpoint_nodes.insert(start_node);
+        endpoint_nodes.insert(end_node);
+        if start_node == end_node
+            && matches!(
+                &entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Nurbs(_))
+            )
+        {
+            closed_nurbs.push((index, range));
         }
         let id = entity.id().clone();
         pending.push((
@@ -3686,6 +4060,43 @@ fn sketch_arrangement_faces_with_nodes(
                 },
                 curve,
             ));
+        }
+    }
+    for (index, range) in closed_nurbs {
+        let entity = &entities[index];
+        // A closed nonperiodic NURBS with only its coinciding endpoint node
+        // deduplicates to a single parameter in `split_parameters_for_nodes`,
+        // returning `None`; treat both `None` and `< 3` parameters as needing
+        // a synthetic interior split node so it forms two distinct-node edges.
+        let parameters = arrangement_split_parameters_with_context(
+            &entity.geometry,
+            range,
+            &nodes,
+            tolerance,
+            ctx,
+        )?;
+        if parameters.is_some_and(|parameters| parameters.len() >= 3) {
+            continue;
+        }
+        let mut added = false;
+        for fraction in [0.5, 0.25, 0.75] {
+            let ordinary = range[0] + (range[1] - range[0]) * fraction;
+            let parameter = if ordinary.is_finite() {
+                ordinary
+            } else {
+                geometric!(cadmpeg_ir::math::interpolate(range[0], range[1], fraction)).get()
+            };
+            let point = geometric!(sketch_geometry_point(&entity.geometry, parameter, ctx)?);
+            let count = nodes.len();
+            let node = arrangement_node(&mut nodes, point, tolerance);
+            if nodes.len() > count {
+                synthetic_nodes.push(node);
+                added = true;
+                break;
+            }
+        }
+        if !added {
+            return Ok(None);
         }
     }
     let mut split_pending = Vec::new();
@@ -3801,57 +4212,78 @@ fn sketch_arrangement_faces_with_nodes(
         };
         edge_pieces.push(pieces);
     }
-    let mut edge_bounds = Vec::new();
+    let mut edge_bounds = Vec::with_capacity(edge_pieces.len());
+    let mut edge_bound_opts = Vec::with_capacity(edge_pieces.len());
     for pieces in &edge_pieces {
         let bounds = geometric!(certified_pieces_bounds(pieces));
+        edge_bound_opts.push(Some(bounds));
         edge_bounds.push(bounds);
     }
-    for left_index in 0..edges.len() {
-        for right_index in left_index + 1..edges.len() {
-            let left = &edges[left_index];
-            let right = &edges[right_index];
-            let mut shared_nodes = [0; 2];
-            let mut shared_count = 0;
-            for node in left.nodes {
-                if right.nodes.contains(&node) {
-                    shared_nodes[shared_count] = node;
-                    shared_count += 1;
-                }
+    let mut edge_pairs = sweep_candidate_pairs(&edge_bound_opts, 0.0);
+    let mut incident_by_node = FastMap::<usize, Vec<usize>>::default();
+    for (edge_index, edge) in edges.iter().enumerate() {
+        for node in edge.nodes {
+            incident_by_node.entry(node).or_default().push(edge_index);
+        }
+    }
+    for members in incident_by_node.values() {
+        for (i, &left) in members.iter().enumerate() {
+            for &right in &members[i + 1..] {
+                let pair = if left < right {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
+                edge_pairs.push(pair);
             }
-            if shared_count != 0 {
-                if !arrangement_edges_meet_only_at_nodes(
-                    left,
-                    right,
-                    &entity_map,
-                    &nodes,
-                    &shared_nodes[..shared_count],
-                    tolerance,
-                ) {
-                    return Ok(None);
-                }
-                continue;
+        }
+    }
+    edge_pairs.sort_unstable();
+    edge_pairs.dedup();
+    for (left_index, right_index) in edge_pairs {
+        let left = &edges[left_index];
+        let right = &edges[right_index];
+        let mut shared_nodes = [0; 2];
+        let mut shared_count = 0;
+        for node in left.nodes {
+            if right.nodes.contains(&node) {
+                shared_nodes[shared_count] = node;
+                shared_count += 1;
             }
-            let left_bounds = edge_bounds[left_index];
-            let right_bounds = edge_bounds[right_index];
-            if left_bounds[1].u < right_bounds[0].u
-                || right_bounds[1].u < left_bounds[0].u
-                || left_bounds[1].v < right_bounds[0].v
-                || right_bounds[1].v < left_bounds[0].v
-            {
-                continue;
-            }
-            if !certified_pieces_separated(&edge_pieces[left_index], &edge_pieces[right_index])
-                && !arrangement_edges_meet_only_at_nodes(
-                    left,
-                    right,
-                    &entity_map,
-                    &nodes,
-                    &[],
-                    tolerance,
-                )
-            {
+        }
+        if shared_count != 0 {
+            if !arrangement_edges_meet_only_at_nodes(
+                left,
+                right,
+                &entity_map,
+                &nodes,
+                &shared_nodes[..shared_count],
+                tolerance,
+            ) {
                 return Ok(None);
             }
+            continue;
+        }
+        let left_bounds = edge_bounds[left_index];
+        let right_bounds = edge_bounds[right_index];
+        if left_bounds[1].u < right_bounds[0].u
+            || right_bounds[1].u < left_bounds[0].u
+            || left_bounds[1].v < right_bounds[0].v
+            || right_bounds[1].v < left_bounds[0].v
+        {
+            continue;
+        }
+        if !certified_pieces_separated(&edge_pieces[left_index], &edge_pieces[right_index])
+            && !arrangement_edges_meet_only_at_nodes(
+                left,
+                right,
+                &entity_map,
+                &nodes,
+                &[],
+                tolerance,
+            )
+        {
+            return Ok(None);
         }
     }
     let mut outgoing = ctx.alloc_filled(
@@ -4215,9 +4647,7 @@ fn arrangement_departure(
         angle: chord.1.atan2(chord.0),
         curvature: DepartureCurvature::Unknown,
     };
-    let entity = entities
-        .iter()
-        .find(|entity| entity.id() == &edge.boundary.entity)?;
+    let entity = entities.get(edge.entity)?;
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(Departure {
             angle: chord_departure.angle,
@@ -4433,9 +4863,7 @@ fn arrangement_edge_box(
     entities: &[crate::design::sketches::SketchEntity],
     certified: [Point2; 2],
 ) -> Option<[Point2; 2]> {
-    let entity = entities
-        .iter()
-        .find(|entity| entity.id() == &edge.boundary.entity)?;
+    let entity = entities.get(edge.entity)?;
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Line { .. }) => {
             polyline_bounds(&[*edge.polyline.first()?, *edge.polyline.last()?])
@@ -4946,6 +5374,88 @@ pub(super) fn collinear_line_segments(
     Some(length.min(c_along.max(d_along)) - 0.0_f64.max(c_along.min(d_along)))
 }
 
+/// Angular tolerance in radians for treating an arc span as a full circle.
+const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
+
+/// ULP multiplier for IEEE-754 rounding tolerance in segment touch recovery.
+const ROUNDOFF_TOUCH_ULP_FACTOR: f64 = 128.0;
+
+/// Return a single touch point when two analytic segments miss exact
+/// intersection only by IEEE-754 rounding noise (capped at `tolerance`):
+/// either a line–arc/circle tangency with a slightly negative discriminant, or
+/// a non-collinear line–line endpoint landing just off the other segment.
+pub(super) fn segment_roundoff_touch_point(
+    left: &ProfileBoundarySegment,
+    right: &ProfileBoundarySegment,
+    tolerance: f64,
+) -> Option<Point2> {
+    if !tolerance.is_finite() || tolerance <= 0.0 {
+        return None;
+    }
+    match (left, right) {
+        (ProfileBoundarySegment::Line { start, end }, arc @ ProfileBoundarySegment::Arc { .. })
+        | (arc @ ProfileBoundarySegment::Arc { .. }, ProfileBoundarySegment::Line { start, end }) =>
+        {
+            let ProfileBoundarySegment::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } = arc
+            else {
+                return None;
+            };
+            let r = radius.get();
+            let dx = end.u - start.u;
+            let dy = end.v - start.v;
+            let len_sq = dx * dx + dy * dy;
+            if len_sq == 0.0 || !len_sq.is_finite() {
+                return None;
+            }
+            let scale = [r, center.u, center.v, start.u, start.v, end.u, end.v]
+                .into_iter()
+                .map(f64::abs)
+                .fold(1.0_f64, f64::max);
+            let eps = (ROUNDOFF_TOUCH_ULP_FACTOR * f64::EPSILON * scale).min(tolerance);
+            let t = ((center.u - start.u) * dx + (center.v - start.v) * dy) / len_sq;
+            if !(0.0..=1.0).contains(&t) {
+                return None;
+            }
+            let point = Point2::new(start.u + t * dx, start.v + t * dy);
+            if (point_distance(point, *center) - r).abs() > eps {
+                return None;
+            }
+            let full_turn = (*end_angle - *start_angle).abs()
+                >= std::f64::consts::TAU - FULL_CIRCLE_SPAN_TOLERANCE;
+            if !full_turn {
+                let angle = (point.v - center.v).atan2(point.u - center.u);
+                directed_angle_parameter(angle, *start_angle, *end_angle)?;
+            }
+            Some(point)
+        }
+        (
+            ProfileBoundarySegment::Line { start: a, end: b },
+            ProfileBoundarySegment::Line { start: c, end: d },
+        ) => {
+            if collinear_line_segments(left, right, tolerance).is_some() {
+                return None;
+            }
+            let scale = [a.u, a.v, b.u, b.v, c.u, c.v, d.u, d.v]
+                .into_iter()
+                .map(f64::abs)
+                .fold(1.0_f64, f64::max);
+            let eps = (ROUNDOFF_TOUCH_ULP_FACTOR * f64::EPSILON * scale).min(tolerance);
+            for (pt, s0, s1) in [(*a, *c, *d), (*b, *c, *d), (*c, *a, *b), (*d, *a, *b)] {
+                if point_segment_distance(pt, (s0, s1)) <= eps {
+                    return Some(pt);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn analytic_segment_intersections(
     left: &ProfileBoundarySegment,
     right: &ProfileBoundarySegment,
@@ -5168,6 +5678,103 @@ fn arrangement_circle_angles(
     angles
 }
 
+/// Minimum grid cell width in millimetres for the spatial arrangement node index.
+const NODE_INDEX_MIN_CELL_MM: f64 = 1.0e-6;
+
+/// Spatial-grid index mirroring [`arrangement_node`] with identical
+/// lowest-index match semantics.
+struct NodeIndex {
+    nodes: Vec<Point2>,
+    cell: f64,
+    grid: FastMap<(i64, i64), Vec<usize>>,
+    fallback: Vec<usize>,
+}
+
+impl NodeIndex {
+    fn new(tolerance: f64) -> Self {
+        let cell = if tolerance.is_finite() && tolerance > 0.0 {
+            (4.0 * tolerance).max(NODE_INDEX_MIN_CELL_MM)
+        } else {
+            NODE_INDEX_MIN_CELL_MM
+        };
+        Self {
+            nodes: Vec::new(),
+            cell,
+            grid: FastMap::default(),
+            fallback: Vec::new(),
+        }
+    }
+
+    fn cell_key(&self, point: Point2) -> Option<(i64, i64)> {
+        if !point.u.is_finite() || !point.v.is_finite() {
+            return None;
+        }
+        let cx = (point.u / self.cell).floor();
+        let cy = (point.v / self.cell).floor();
+        if !cx.is_finite()
+            || !cy.is_finite()
+            || !(-4.0e18..=4.0e18).contains(&cx)
+            || !(-4.0e18..=4.0e18).contains(&cy)
+        {
+            return None;
+        }
+        Some((truncate_f64_to_i64(cx)?, truncate_f64_to_i64(cy)?))
+    }
+
+    fn insert_or_get(&mut self, point: Point2, tolerance: f64) -> usize {
+        if !tolerance.is_finite() || tolerance < 0.0 {
+            return arrangement_node(&mut self.nodes, point, tolerance);
+        }
+        let Some((cx, cy)) = self.cell_key(point) else {
+            if let Some(index) = self
+                .nodes
+                .iter()
+                .position(|candidate| point_distance(*candidate, point) <= tolerance)
+            {
+                return index;
+            }
+            let index = self.nodes.len();
+            self.nodes.push(point);
+            self.fallback.push(index);
+            return index;
+        };
+        let mut best: Option<usize> = None;
+        for dx in -1_i64..=1 {
+            for dy in -1_i64..=1 {
+                if let (Some(nx), Some(ny)) = (cx.checked_add(dx), cy.checked_add(dy)) {
+                    if let Some(bucket) = self.grid.get(&(nx, ny)) {
+                        for &index in bucket {
+                            if best.is_some_and(|prev| index >= prev) {
+                                break;
+                            }
+                            if point_distance(self.nodes[index], point) <= tolerance {
+                                best = Some(index);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for &index in &self.fallback {
+            if best.is_some_and(|prev| index >= prev) {
+                break;
+            }
+            if point_distance(self.nodes[index], point) <= tolerance {
+                best = Some(index);
+                break;
+            }
+        }
+        if let Some(index) = best {
+            return index;
+        }
+        let index = self.nodes.len();
+        self.nodes.push(point);
+        self.grid.entry((cx, cy)).or_default().push(index);
+        index
+    }
+}
+
 fn arrangement_node(nodes: &mut Vec<Point2>, point: Point2, tolerance: f64) -> usize {
     if let Some(index) = nodes
         .iter()
@@ -5188,10 +5795,10 @@ fn arrangement_cycle_work(edge_count: usize, node_count: usize) -> Option<usize>
 fn interior_crossing_nodes(
     edges: &[SketchArrangementEdge],
     intersection_count: usize,
-    endpoints: &HashSet<usize>,
+    endpoints: &crate::history_records::fast_map::FastSet<usize>,
     entities: &[crate::design::sketches::SketchEntity],
 ) -> HashSet<usize> {
-    let mut incident = HashMap::<usize, Vec<&SketchArrangementEdge>>::new();
+    let mut incident = FastMap::<usize, Vec<&SketchArrangementEdge>>::default();
     for edge in edges {
         for node in edge.nodes {
             if node < intersection_count && !endpoints.contains(&node) {
@@ -5383,16 +5990,10 @@ fn arrangement_edges_coincident(
     {
         return Ok(true);
     }
-    let Some(left_entity) = entities
-        .iter()
-        .find(|entity| entity.id() == &left.boundary.entity)
-    else {
+    let Some(left_entity) = entities.get(left.entity) else {
         return Ok(false);
     };
-    let Some(right_entity) = entities
-        .iter()
-        .find(|entity| entity.id() == &right.boundary.entity)
-    else {
+    let Some(right_entity) = entities.get(right.entity) else {
         return Ok(false);
     };
     Ok(match (&left_entity.geometry, &right_entity.geometry) {
@@ -5497,16 +6098,14 @@ fn arrangement_edge_pieces(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<CertifiedPiece>>, CodecError> {
-    if let Some(segment) = arrangement_analytic_segment(edge, entities) {
+    let entity = geometric!(entities.get(edge.entity));
+    if let Some(segment) = analytic_segment_for_entity(edge, entity) {
         let piece = CertifiedPiece::Exact(segment);
         if edge.boundary.reversed && piece.is_arc() {
             return Ok(Some(vec![piece.reversed()]));
         }
         return Ok(Some(vec![piece]));
     }
-    let entity = geometric!(entities
-        .iter()
-        .find(|entity| entity.id() == &edge.boundary.entity));
     let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
         return Ok(None);
     };
@@ -5540,16 +6139,6 @@ fn arrangement_edge_pieces(
         return Ok(Some(pieces.rev().map(|piece| piece.reversed()).collect()));
     }
     Ok(Some(pieces.collect()))
-}
-
-fn arrangement_analytic_segment(
-    edge: &SketchArrangementEdge,
-    entities: &[crate::design::sketches::SketchEntity],
-) -> Option<ProfileBoundarySegment> {
-    let entity = entities
-        .iter()
-        .find(|entity| entity.id() == &edge.boundary.entity)?;
-    analytic_segment_for_entity(edge, entity)
 }
 
 fn arrangement_analytic_segment_mapped(
@@ -5761,6 +6350,27 @@ pub(super) fn boundary_use_samples(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Point2>>, CodecError> {
     let entity = geometric!(entities.iter().find(|entity| entity.id() == &use_.entity));
+    boundary_use_samples_entity(entity, use_, count, ctx)
+}
+
+/// Indexed variant of [`boundary_use_samples`] using `work`'s entity map.
+pub(super) fn boundary_use_samples_indexed(
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    entities: &[crate::design::sketches::SketchEntity],
+    work: &ProfileGeometryWork,
+    count: u32,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<Point2>>, CodecError> {
+    let entity = geometric!(work.find_entity(entities, &use_.entity));
+    boundary_use_samples_entity(entity, use_, count, ctx)
+}
+
+fn boundary_use_samples_entity(
+    entity: &crate::design::sketches::SketchEntity,
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    count: u32,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<Point2>>, CodecError> {
     let [from, to] = use_.parameter_range.endpoints();
     let mut points = Vec::new();
     for k in 0..=count {
@@ -5780,6 +6390,23 @@ pub(super) fn boundary_use_carrier(
     entities: &[crate::design::sketches::SketchEntity],
 ) -> Option<BoundaryCarrier> {
     let entity = entities.iter().find(|entity| entity.id() == &use_.entity)?;
+    boundary_use_carrier_entity(entity, use_)
+}
+
+/// Indexed variant of [`boundary_use_carrier`] using `work`'s entity map.
+pub(super) fn boundary_use_carrier_indexed(
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    entities: &[crate::design::sketches::SketchEntity],
+    work: &ProfileGeometryWork,
+) -> Option<BoundaryCarrier> {
+    let entity = work.find_entity(entities, &use_.entity)?;
+    boundary_use_carrier_entity(entity, use_)
+}
+
+fn boundary_use_carrier_entity(
+    entity: &crate::design::sketches::SketchEntity,
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+) -> Option<BoundaryCarrier> {
     let [from, to] = use_.parameter_range.endpoints();
     match entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {

@@ -318,6 +318,16 @@ pub(in crate::families) fn attach_in_sources_with_journal(
     let mut plans = ctx.alloc_filled(ir.geometry.coedges.len(), None, OPERATION)?;
     let mut used = 0;
     {
+        let mut planned_ids = std::collections::HashSet::new();
+        let mut use_counts = std::collections::HashMap::new();
+        for usage in ir
+            .geometry
+            .coedges
+            .iter()
+            .flat_map(|coedge| &coedge.pcurves)
+        {
+            *use_counts.entry(usage.pcurve.as_str()).or_insert(0usize) += 1;
+        }
         let model = ModelIndex::new_model_only(ir);
         for edge in &ir.geometry.edges {
             let Some(curve) = edge
@@ -532,10 +542,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                         .annotations()
                         .exactness()
                         .contains_key(id.as_str())
-                    || plans[..used]
-                        .iter()
-                        .flatten()
-                        .any(|p: &Plan| p.pcurve.id == id)
+                    || planned_ids.contains(id.as_str())
                 {
                     result.unresolved_identity_collisions += 1;
                     continue;
@@ -546,18 +553,14 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     continue;
                 }
                 let replaced_pcurve = coedge.pcurves.first().map(|usage| usage.pcurve.clone());
-                if replaced_pcurve.as_ref().is_some_and(|replaced| {
-                    ir.geometry
-                        .coedges
-                        .iter()
-                        .flat_map(|candidate| &candidate.pcurves)
-                        .filter(|usage| usage.pcurve == *replaced)
-                        .count()
-                        != 1
-                }) {
+                if replaced_pcurve
+                    .as_ref()
+                    .is_some_and(|replaced| use_counts.get(replaced.as_str()) != Some(&1))
+                {
                     result.unresolved_existing_uses += 1;
                     continue;
                 }
+                planned_ids.insert(id.as_str().to_owned());
                 let use_slots = if coedge.pcurves.is_empty() {
                     ctx.alloc_filled(
                         1,

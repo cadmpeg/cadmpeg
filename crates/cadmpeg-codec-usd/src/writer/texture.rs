@@ -139,9 +139,10 @@ impl<'ir> Writer<'ir> {
     /// The asset path of the image of `texture`: a package member for an
     /// image that a package holds, and otherwise the image's location.
     fn texture_file(&mut self, texture: &TextureRef) -> Option<String> {
-        let asset = self.ir.model.assets.iter().find(
-            |asset| matches!(&texture.asset_guid, TextureAssetId::Asset(id) if asset.id == *id),
-        )?;
+        let TextureAssetId::Asset(id) = &texture.asset_guid else {
+            return None;
+        };
+        let asset = self.ir.model.assets.get(*self.asset_indices.get(id)?)?;
         let named = asset
             .name
             .as_ref()
@@ -188,7 +189,13 @@ impl<'ir> Writer<'ir> {
     /// `name` when no member holds them.
     fn member(&mut self, name: &str, bytes: Vec<u8>) -> Option<String> {
         let members = self.package.as_mut()?;
-        if let Some((known, _)) = members.iter().find(|(_, held)| *held == bytes) {
+        let hash = std::hash::BuildHasher::hash_one(self.member_indices.hasher(), &bytes);
+        let bucket = self.member_indices.entry(hash).or_default();
+        if let Some((known, _)) = bucket
+            .iter()
+            .filter_map(|&i| members.get(i))
+            .find(|(_, held)| *held == bytes)
+        {
             return Some(known.clone());
         }
         let base = name
@@ -196,11 +203,12 @@ impl<'ir> Writer<'ir> {
             .find(|part| !part.is_empty())
             .unwrap_or("texture");
         let mut name = format!("{TEXTURE_DIRECTORY}/{base}");
-        let mut ordinal = 1;
-        while members.iter().any(|(known, _)| *known == name) {
+        let ordinal = self.member_ordinals.entry(base.to_owned()).or_insert(1);
+        while !self.member_names.insert(name.clone()) {
             name = format!("{TEXTURE_DIRECTORY}/{ordinal}_{base}");
-            ordinal += 1;
+            *ordinal += 1;
         }
+        bucket.push(members.len());
         members.push((name.clone(), bytes));
         Some(name)
     }

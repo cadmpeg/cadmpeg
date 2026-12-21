@@ -442,6 +442,67 @@ fn reach_in_blocks<'t>(
     adopt!(loops, face);
     adopt!(coedges, owner_loop);
 
+    let word_count = num_slots.div_ceil(64);
+    let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, word_count).collect();
+    let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
+    for body in bodies {
+        hashed += 1;
+        if let Some(&slot) = slots.get(body.as_str()) {
+            stack.push(slot);
+        }
+    }
+    let mut reached_count = 0_usize;
+    if bodies
+        .len()
+        .checked_mul(4)
+        .is_some_and(|q| q < topology.bodies.len())
+    {
+        // Demand-driven BFS: read `record.names()` only for visited slots
+        // instead of pre-scanning unvisited records across the full document.
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).map_err(malformed)?;
+        while let Some(slot) = stack.pop() {
+            let idx = usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
+            let word = idx >> 6;
+            let mask = 1_u64 << (idx & 63);
+            if (visited[word] & mask) != 0 {
+                continue;
+            }
+            visited[word] |= mask;
+            reached_count += 1;
+            let mut edge = head[idx];
+            while edge != u32::MAX {
+                let e_idx =
+                    usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
+                stack.push(child_slots[e_idx]);
+                edge = next[e_idx];
+            }
+            let Indexed { record, parent } = indexed[idx];
+            record
+                .names(&ctx, &mut |text| {
+                    if parent == Some(text) {
+                        return Ok(());
+                    }
+                    if let Some(&named_slot) = slots.get(text) {
+                        if replaced.is_empty() || !replaced.contains(&(slot, named_slot)) {
+                            stack.push(named_slot);
+                        }
+                    }
+                    Ok(())
+                })
+                .map_err(malformed)?;
+        }
+        return Ok(Reach {
+            slots,
+            ids,
+            record_slots,
+            visited,
+            whole: reached_count == num_slots,
+            hashed,
+        });
+    }
+
     let blocks = indexed
         .chunks(block)
         .enumerate()
@@ -482,7 +543,15 @@ fn reach_in_blocks<'t>(
             failed,
         })
     };
-    let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+    let schedule = if count >= 4096 {
+        cadmpeg_core::parallelism::Schedule {
+            serial_span: std::time::Duration::ZERO,
+            ..cadmpeg_core::parallelism::Schedule::default()
+        }
+    } else {
+        cadmpeg_core::parallelism::Schedule::default()
+    };
+    let ordered = schedule.ordered(
         blocks.len(),
         |at| named(blocks[at]),
         || Some(()),
@@ -495,16 +564,6 @@ fn reach_in_blocks<'t>(
         .collect::<Result<Vec<_>, _>>()
         .map_err(malformed)?;
 
-    let word_count = num_slots.div_ceil(64);
-    let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, word_count).collect();
-    let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
-    for body in bodies {
-        hashed += 1;
-        if let Some(&slot) = slots.get(body.as_str()) {
-            stack.push(slot);
-        }
-    }
-    let mut reached_count = 0_usize;
     while let Some(slot) = stack.pop() {
         let idx = usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
         let word = idx >> 6;
@@ -814,12 +873,17 @@ impl CadIr {
             ($($field:ident $arm:ident),*) => {$(
                 held.extend(state.$field.iter().map(ArenaRecord::record_identity));
                 topology.extend(self.geometry.$field.iter().map(ArenaRecord::record_identity));
-                for records in deltas.clone() {
-                    topology.extend(records.$field.iter().map(ArenaRecord::record_identity));
-                }
             )*};
         }
         topology_arenas!(ids);
+        for records in deltas {
+            macro_rules! delta_ids {
+                ($($field:ident $arm:ident),*) => {$(
+                    topology.extend(records.$field.iter().map(ArenaRecord::record_identity));
+                )*};
+            }
+            topology_arenas!(delta_ids);
+        }
         let index = crate::index::ModelIndex::build(self);
         let mut open = BTreeSet::new();
         macro_rules! scan {

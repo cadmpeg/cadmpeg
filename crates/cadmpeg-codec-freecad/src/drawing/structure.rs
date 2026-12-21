@@ -404,7 +404,7 @@ fn placement(
             return Err(CodecError::malformed(format_args!(
                 "drawing {} position requires both X and Y",
                 record.id
-            )))
+            )));
         }
     };
     let rotation = scalar_property(ctx, owned, "Rotation")?
@@ -798,12 +798,13 @@ impl Reader<'_, '_> {
         placements: &HashMap<&str, Placement>,
     ) -> Vec<Placed> {
         let mut items = Vec::<Placed>::new();
+        let mut seen = BTreeSet::new();
         let mut left_out = Vec::new();
         let links = self.record.relationships.get("Views");
         for link in links.into_iter().flatten().flatten() {
             match targets.drawing(link) {
                 Some((id, listed)) if role.lists(*listed) => {
-                    if inside.contains(id) || items.iter().any(|item| &item.drawing == id) {
+                    if inside.contains(id) || !seen.insert(id) {
                         continue;
                     }
                     let placed = link.object().and_then(|object| placements.get(object));

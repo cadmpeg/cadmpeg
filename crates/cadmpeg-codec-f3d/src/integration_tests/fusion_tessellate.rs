@@ -10,10 +10,8 @@ use crate::F3dCodec;
 
 /// The stored role and the expression of each parameter of the one
 /// `MeshTessellate`.
-fn tessellate_parameters(bytes: &[u8]) -> Vec<(String, String)> {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+fn tessellate_parameters(bytes: &'static [u8]) -> Vec<(String, String)> {
+    let result = super::corpus_decode(bytes);
     let ir = wire(result.ir());
     let mut features = rows(&ir["design"]["features"]).iter().filter(|feature| {
         feature["definition"]["operation"]["value"]["kind"] == "f3d:MeshTessellate"
@@ -28,7 +26,11 @@ fn tessellate_parameters(bytes: &[u8]) -> Vec<(String, String)> {
         .filter(|parameter| parameter["owner"]["value"] == feature["id"])
         .collect::<Vec<_>>();
     parameters.sort_by_key(|parameter| parameter["position"].as_u64());
-    assert_eq!(options.len(), parameters.len());
+    let bound = options
+        .values()
+        .filter(|option| option["value"]["kind"] == "parameter")
+        .count();
+    assert_eq!(bound, parameters.len());
     for parameter in &parameters {
         let name = parameter["name"].as_str().expect("name");
         let option = &options[&format!("f3d:{name}")];
@@ -88,12 +90,9 @@ fn a_tessellate_scope_states_the_parameter_of_each_role() {
 /// body, an empty `ParaMesh` registry.
 #[test]
 fn a_converted_produced_body_leaves_an_empty_collection() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(&include_bytes!("../../../../corpus/f3d/tessellate_convert.f3d")[..]),
-            &DecodeOptions::default(),
-        )
-        .expect("decode the corpus file");
+    let result = super::corpus_decode(include_bytes!(
+        "../../../../corpus/f3d/tessellate_convert.f3d"
+    ));
     let codes = result
         .report()
         .losses
@@ -111,12 +110,16 @@ fn a_converted_produced_body_leaves_an_empty_collection() {
 }
 
 fn tessellation(
-    bytes: &[u8],
+    bytes: &'static [u8],
 ) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode");
-    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let result = super::corpus_decode(bytes);
+    tessellation_record(result.ir())
+}
+
+fn tessellation_record(
+    ir: &cadmpeg_ir::CadIr,
+) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
+    let native = crate::test_support::native_fixture::f3d_native(ir);
     let mut scopes = native
         .design_parameter_scopes
         .into_iter()
@@ -194,10 +197,11 @@ fn a_later_mesh_operation_takes_the_produced_body() {
             "root.f3d",
             &[("root.f3d", &root), ("part.f3d", bytes)],
         );
-        for document in [bytes.to_vec(), archive] {
-            let result = F3dCodec
-                .decode(&mut Cursor::new(document), &DecodeOptions::default())
-                .expect("decode");
+        let archived = F3dCodec
+            .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+            .expect("decode");
+        let standalone = super::corpus_decode(bytes);
+        for result in [standalone.as_ref(), &archived] {
             let native = crate::test_support::native_fixture::f3d_native(result.ir());
             let producer = native
                 .design_parameter_scopes
@@ -236,7 +240,10 @@ fn a_tessellation_record_survives_an_archive_member() {
     let part = &include_bytes!("../../../../corpus/f3d/tessellate_two_bodies.f3d")[..];
     let root = f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
     let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", part)]);
-    assert_eq!(tessellation(&archive), tessellation(part));
+    let result = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .expect("decode assembly");
+    assert_eq!(tessellation_record(result.ir()), tessellation(part));
 }
 
 #[test]
@@ -251,9 +258,7 @@ fn conversion_controls_omitted_from_design_and_native_are_reported() {
             false,
         ),
     ] {
-        let result = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode");
+        let result = super::corpus_decode(bytes);
         let note = result.report().losses.iter().find(|loss| {
             loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
                 && loss.message.contains("conversion method selector")
@@ -265,13 +270,60 @@ fn conversion_controls_omitted_from_design_and_native_are_reported() {
 #[test]
 fn reduction_selectors_are_reported_when_only_the_sources_are_retained() {
     let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d")[..];
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode");
+    let result = super::corpus_decode(bytes);
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
             && loss
                 .message
                 .contains("reduction distribution and target selectors")
     }));
+}
+
+/// The native operation states the refinement selector, the operand count and
+/// each operand of the tessellation.
+#[test]
+fn a_tessellate_operation_states_its_selector_and_operands() {
+    for (bytes, bodies, refinement) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_one_body.f3d")[..],
+            1u64,
+            1u64,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_two_bodies.f3d")[..],
+            2,
+            1,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d")[..],
+            1,
+            3,
+        ),
+    ] {
+        let result = super::corpus_decode(bytes);
+        let ir = wire(result.ir());
+        let feature = rows(&ir["design"]["features"])
+            .iter()
+            .find(|feature| {
+                feature["definition"]["operation"]["value"]["kind"] == "f3d:MeshTessellate"
+            })
+            .expect("one MeshTessellate feature");
+        let options = operation(feature, "native")["native_options"]
+            .as_object()
+            .expect("native options");
+        let integer = |name: &str| {
+            options[&format!("f3d:{name}")]["value"]["value"]
+                .as_u64()
+                .expect("integer option")
+        };
+        assert_eq!(integer("refinement"), refinement);
+        assert_eq!(integer("operand_count"), bodies);
+        for ordinal in 0..bodies {
+            let members = options[&format!("f3d:operand:{ordinal}")]["value"]
+                .as_array()
+                .expect("operand list");
+            assert_eq!(members.len(), 3, "{members:?}");
+        }
+        assert!(!options.contains_key(&format!("f3d:operand:{bodies}")));
+    }
 }

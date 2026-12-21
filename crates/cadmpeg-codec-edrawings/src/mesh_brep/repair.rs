@@ -55,18 +55,29 @@ fn lerp(a: V3, b: V3, t: f64) -> V3 {
 /// Each round splits one edge per triangle; rounds repeat until no edge splits
 /// or [`MAX_REPAIR_ROUNDS`] passed. A round that would exceed the probe budget
 /// ends the repair early: the remaining open edges stay open.
+#[cfg(test)]
 pub(super) fn split_t_junctions(
     positions: &[V3],
     tris: &[[usize; 3]],
     tolerance: f64,
 ) -> Result<Repaired, MeshBrepError> {
+    split_with_adjacency(positions, tris, tolerance, &mut adjacency::build(tris)?)
+}
+
+pub(super) fn split_with_adjacency(
+    positions: &[V3],
+    tris: &[[usize; 3]],
+    tolerance: f64,
+    adj: &mut adjacency::Adjacency,
+) -> Result<Repaired, MeshBrepError> {
     let mut current = tris.to_vec();
     let mut splits = 0_usize;
     for _ in 0..MAX_REPAIR_ROUNDS {
-        let Some(next) = round(positions, &current, tolerance)? else {
+        let Some(next) = round(positions, &current, tolerance, &adj.twin)? else {
             break;
         };
         current = next.tris;
+        *adj = adjacency::build(&current)?;
         splits += next.splits;
     }
     Ok(Repaired {
@@ -80,8 +91,8 @@ fn round(
     positions: &[V3],
     tris: &[[usize; 3]],
     tolerance: f64,
+    twin: &[Option<usize>],
 ) -> Result<Option<Repaired>, MeshBrepError> {
-    let twin = adjacency::build(tris)?.twin;
     let open: Vec<usize> = twin
         .iter()
         .enumerate()
@@ -243,8 +254,8 @@ pub(super) fn close_cracks(
     positions: &[V3],
     tris: &[[usize; 3]],
     tolerance: f64,
+    twin: &[Option<usize>],
 ) -> Result<Option<Repaired>, MeshBrepError> {
-    let twin = adjacency::build(tris)?.twin;
     let mut boundary = vec![false; positions.len()];
     for (he, partner) in twin.iter().enumerate() {
         if partner.is_none() {

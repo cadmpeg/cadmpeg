@@ -345,22 +345,18 @@ pub(super) fn build_mesh_coordinate_gauge(
     parent.extend(0..point_count);
     let mut active = ctx.alloc_filled(point_count, false, "catia_coordinate_gauge_active")?;
     for edges in groups.values() {
-        let mut group_points = Vec::new();
+        let mut first = None;
         for &edge in edges {
             for &point in edge_candidates[edge].iter().flatten() {
                 let Some(active_point) = active.get_mut(point) else {
                     return identity();
                 };
                 *active_point = true;
-
-                if !group_points.contains(&point) {
-                    group_points.push(point);
+                if let Some(anchor) = first {
+                    coordinate_union(&mut parent, anchor, point);
+                } else {
+                    first = Some(point);
                 }
-            }
-        }
-        if let Some(&first) = group_points.first() {
-            for point in group_points.into_iter().skip(1) {
-                coordinate_union(&mut parent, first, point);
             }
         }
     }
@@ -510,23 +506,21 @@ pub(super) fn build_mesh_coordinate_gauge(
             Ok(true)
         };
 
-    let mut components = Vec::new();
-    for (component, points) in coordinate_components.into_iter().enumerate() {
-        let mut affected_groups = Vec::new();
-        for edges in groups.values() {
-            let mut affected = false;
-            for &edge in edges {
-                if edge_candidates[edge].iter().flatten().any(|point| {
-                    component_by_point.get(*point).copied().flatten() == Some(component)
-                }) {
-                    affected = true;
-                    break;
-                }
-            }
-            if affected {
-                affected_groups.push(edges);
+    // All candidate points in a group were unioned above.
+    let mut groups_by_component = vec![Vec::new(); coordinate_components.len()];
+    for edges in groups.values() {
+        if let Some(&point) = edges
+            .iter()
+            .flat_map(|&edge| edge_candidates[edge].iter().flatten())
+            .next()
+        {
+            if let Some(component) = component_by_point[point] {
+                groups_by_component[component].push(edges);
             }
         }
+    }
+    let mut components = Vec::new();
+    for (points, affected_groups) in coordinate_components.into_iter().zip(groups_by_component) {
         let mut color_classes = BTreeMap::<usize, Vec<usize>>::new();
         for &point in &points {
             let color = point_colors[point];

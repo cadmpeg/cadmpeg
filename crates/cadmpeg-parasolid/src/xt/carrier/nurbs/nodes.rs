@@ -9,7 +9,7 @@ use crate::records::node_type::{
     BSPLINE_VERTICES, B_CURVE, B_SURFACE, KNOT_MULT, KNOT_SET, NURBS_CURVE, NURBS_SURF,
 };
 use crate::records::primary::Node;
-use crate::records::PrimaryRecords;
+use crate::records::{DataType, PrimaryRecords};
 use crate::xmt::NonNullXmt;
 use crate::xt::lane::{finite_f64_bytes, ArrayValues, Payload};
 use std::collections::BTreeMap;
@@ -30,25 +30,25 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
     // The typed accessors admit a field only when its effective schema
     // declares a transmitted variable field of the lane's type.
     let reals = |node: &Node<'_>, name: &str| {
-        node.reals(name)?;
-        let raw = bytes.get(node.field_range(name)?)?;
+        let raw = bytes.get(node.numeric_lane_range(name, DataType::Real)?)?;
         finite_f64_bytes(raw)?;
         Some(raw)
     };
-    let shorts = |node: &Node<'_>, name: &str| {
-        node.shorts(name)?;
-        bytes.get(node.field_range(name)?)
-    };
-    let vertices = |nurbs_kind: u16, nurbs: u32| {
+    let shorts =
+        |node: &Node<'_>, name: &str| bytes.get(node.numeric_lane_range(name, DataType::Short)?);
+    let mut vertex_lanes = BTreeMap::new();
+    let mut vertices = |nurbs_kind: u16, nurbs: u32| {
         let definition = node(nurbs_kind, nurbs)?;
         let reference = definition.pointer("bspline_vertices")?;
-        let raw = reals(&node(BSPLINE_VERTICES, reference)?, "vertices")?;
+        let raw = (*vertex_lanes
+            .entry(reference)
+            .or_insert_with(|| reals(&node(BSPLINE_VERTICES, reference)?, "vertices")))?;
         Some(Payload {
             raw,
             vertices: reference,
         })
     };
-    let payloads = |carrier: u16, nurbs_kind: u16| -> RecordIndex<Payload<'a>> {
+    let mut payloads = |carrier: u16, nurbs_kind: u16| -> RecordIndex<Payload<'a>> {
         carrier_payloads(
             primary
                 .nodes()

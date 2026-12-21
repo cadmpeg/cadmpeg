@@ -933,7 +933,9 @@ mod tests {
                     RetainedSourceRecord::from_bytes(
                         StreamName::try_from("part".to_owned()).unwrap(),
                         0,
-                        RetainedBytes::Inline { data: vec![1] },
+                        RetainedBytes::Inline {
+                            data: vec![1].into(),
+                        },
                     )
                     .unwrap()
                     .with_untyped(classes.iter().copied()),

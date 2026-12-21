@@ -2179,7 +2179,6 @@
               "alibre:brep:entity#21"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#22"
@@ -2192,7 +2191,6 @@
               "alibre:brep:entity#31"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#32"
@@ -2205,7 +2203,6 @@
               "alibre:brep:entity#48"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#49"
@@ -2219,7 +2216,6 @@
               "alibre:brep:entity#60"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#77"
@@ -2233,7 +2229,6 @@
               "alibre:brep:entity#15"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#9"
@@ -2246,7 +2241,6 @@
               "alibre:brep:entity#13"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#14"
@@ -2260,7 +2254,6 @@
               "alibre:brep:entity#69"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#71"
@@ -2712,7 +2705,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -5117,15 +5110,14 @@
           "extra": [
             {
               "admission": {
-                "kind": "unverified",
-                "using": "save-format-217"
+                "kind": "admitted"
               },
               "declared": {
                 "reference_width": "4",
                 "save_format_major": "33",
                 "save_format_minor": "0"
               },
-              "dialect": "acis:save-format-binary-other"
+              "dialect": "acis:save-format-33"
             }
           ],
           "primary": {
@@ -5160,15 +5152,14 @@
         "extra": [
           {
             "admission": {
-              "kind": "unverified",
-              "using": "save-format-217"
+              "kind": "admitted"
             },
             "declared": {
               "reference_width": "4",
               "save_format_major": "33",
               "save_format_minor": "0"
             },
-            "dialect": "acis:save-format-binary-other"
+            "dialect": "acis:save-format-33"
           }
         ],
         "primary": {
@@ -5192,18 +5183,6 @@
           }
         },
         "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.kernel-dialect-unverified",
-            "kind": "source_dialect_unverified",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
         "severity": "warning"
       },
       {
@@ -6165,7 +6144,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f6d30f8b5d7c5f0e306ed2c47ce93e2d4fe1de108b68483a0e9be378de204fbb",
+    "content_digest": "169a7061209dd3ed1c767c6358331519a0db821515e214b6a7d3cd924716bc98",
     "decode_digest": "a7fddcdb0d293a96783dae2f0a1ae0a2ac11c4fec864c4a4acdd675117ab45c2",
     "file_digests": {},
     "retained_records": {},

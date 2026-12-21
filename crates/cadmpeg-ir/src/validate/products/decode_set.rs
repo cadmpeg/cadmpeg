@@ -2,7 +2,7 @@
 //! Decode sets (part 10, Scope and linkage; §2.2, §3.1, §8.1): the scope
 //! qualification of ids, and the keys of `SourceFidelity.file_digests`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::document::CadIr;
 use crate::products::{ProductDefinition, Storage};
@@ -87,6 +87,7 @@ pub(in crate::validate) fn check_component_records(
         return;
     }
     let topology = TopologyOwners::new(ir);
+    let design = DesignOwners::new(ir);
     for (file, key) in files {
         let mut owned = ComponentRecords::default();
         for spanned in records
@@ -106,7 +107,7 @@ pub(in crate::validate) fn check_component_records(
             }
             owned.definition(definition);
         }
-        owned.design_scope(ir, records, file);
+        owned.design_scope(&design, records, file);
         topology.extend(&mut owned);
         for id in owned.ids {
             if qualifier(id) != Some(key) {
@@ -153,7 +154,7 @@ impl<'a> ComponentRecords<'a> {
     /// entities and constraints, and the records keyed to the scope.
     fn design_scope(
         &mut self,
-        ir: &'a CadIr,
+        design: &DesignOwners<'a>,
         records: &crate::validate::design::records::DesignRecords<'a>,
         file: &ProductDefinition,
     ) {
@@ -193,101 +194,71 @@ impl<'a> ComponentRecords<'a> {
                 }
             }
         }
-        let design = &ir.design;
-        let sketches = design
-            .sketches
-            .iter()
-            .filter(|sketch| features.contains(sketch.owner.as_str()))
-            .map(|sketch| sketch.id.as_str())
-            .collect::<BTreeSet<_>>();
-        let spatial = design
-            .spatial_sketches
-            .iter()
-            .filter(|sketch| features.contains(sketch.owner.as_str()))
-            .map(|sketch| sketch.id.as_str())
-            .collect::<BTreeSet<_>>();
-        let planar_records = design
-            .sketch_entities
-            .iter()
-            .filter(|entity| sketches.contains(entity.sketch.as_str()))
-            .map(|entity| entity.id.as_str())
-            .chain(
-                design
-                    .sketch_constraints
-                    .iter()
-                    .filter(|constraint| sketches.contains(constraint.sketch.as_str()))
-                    .map(|constraint| constraint.id.as_str()),
-            );
-        let spatial_records = design
-            .spatial_sketch_entities
-            .iter()
-            .filter(|entity| spatial.contains(entity.sketch.as_str()))
-            .map(|entity| entity.id.as_str())
-            .chain(
-                design
-                    .spatial_sketch_constraints
-                    .iter()
-                    .filter(|constraint| spatial.contains(constraint.sketch.as_str()))
-                    .map(|constraint| constraint.id.as_str()),
-            );
-        let held = sketches
-            .iter()
-            .chain(&spatial)
-            .copied()
-            .chain(planar_records)
-            .chain(spatial_records)
-            .collect::<Vec<_>>();
-        self.ids.extend(held);
-        let definition = &file.id;
-        let keyed = design
-            .parameters
-            .iter()
-            .filter(|row| row.scope == *definition)
-            .map(|row| row.id.as_str())
-            .chain(
-                design
-                    .evaluations
-                    .iter()
-                    .filter(|row| row.scope == *definition)
-                    .map(|row| row.id.as_str()),
-            )
-            .chain(
-                design
-                    .configurations
-                    .iter()
-                    .filter(|row| row.scope == *definition)
-                    .map(|row| row.id.as_str()),
-            )
-            .chain(
-                design
-                    .arrangements
-                    .iter()
-                    .filter(|row| row.scope == *definition)
-                    .map(|row| row.id.as_str()),
-            )
-            .chain(
-                design
-                    .publications
-                    .iter()
-                    .filter(|row| row.scope == *definition)
-                    .map(|row| row.id.as_str()),
-            )
-            .chain(
-                design
-                    .programs
-                    .iter()
-                    .filter(|row| row.scope == *definition)
-                    .map(|row| row.id.as_str()),
-            )
-            .chain(
-                design
-                    .sheet_metal_rules
-                    .iter()
-                    .filter(|row| row.scope == *definition)
-                    .map(|row| row.id.as_str()),
-            )
-            .collect::<Vec<_>>();
-        self.ids.extend(keyed);
+        for feature in features {
+            for (sketches, children) in [
+                (&design.planar, &design.planar_children),
+                (&design.spatial, &design.spatial_children),
+            ] {
+                for &sketch in sketches.get(feature).into_iter().flatten() {
+                    self.push(sketch);
+                    self.ids
+                        .extend(children.get(sketch).into_iter().flatten().copied());
+                }
+            }
+        }
+        self.ids.extend(
+            design
+                .scoped
+                .get(file.id.as_str())
+                .into_iter()
+                .flatten()
+                .copied(),
+        );
+    }
+}
+
+type Children<'a> = HashMap<&'a str, Vec<&'a str>>;
+
+#[derive(Default)]
+struct DesignOwners<'a> {
+    planar: Children<'a>,
+    spatial: Children<'a>,
+    planar_children: Children<'a>,
+    spatial_children: Children<'a>,
+    scoped: Children<'a>,
+}
+
+impl<'a> DesignOwners<'a> {
+    fn new(ir: &'a CadIr) -> Self {
+        let mut index = Self::default();
+        macro_rules! group {
+            ($map:ident, $key:ident, $($arena:ident),+) => {
+                $(for row in &ir.design.$arena {
+                    index.$map.entry(row.$key.as_str()).or_default().push(row.id.as_str());
+                })+
+            };
+        }
+        group!(planar, owner, sketches);
+        group!(spatial, owner, spatial_sketches);
+        group!(planar_children, sketch, sketch_entities, sketch_constraints);
+        group!(
+            spatial_children,
+            sketch,
+            spatial_sketch_entities,
+            spatial_sketch_constraints
+        );
+        group!(
+            scoped,
+            scope,
+            parameters,
+            evaluations,
+            configurations,
+            arrangements,
+            publications,
+            programs,
+            sheet_metal_rules
+        );
+        index
     }
 }
 
@@ -295,7 +266,9 @@ impl<'a> ComponentRecords<'a> {
 /// records (a region's body, a shell's region, a face's shell, a loop's
 /// face, a coedge's loop), with the edges, vertices, and carriers they name.
 struct TopologyOwners<'a> {
-    ir: &'a CadIr,
+    carriers: Children<'a>,
+    edge_refs: Children<'a>,
+    vertex_refs: Children<'a>,
     children: std::collections::HashMap<&'a str, Vec<&'a str>>,
     edges: std::collections::HashMap<&'a str, &'a crate::topology::Edge>,
     vertices: std::collections::HashMap<&'a str, &'a crate::topology::Vertex>,
@@ -306,23 +279,50 @@ impl<'a> TopologyOwners<'a> {
         let geometry = &ir.geometry;
         let mut children = std::collections::HashMap::<&str, Vec<&str>>::new();
         let mut child = |parent: &'a str, id: &'a str| children.entry(parent).or_default().push(id);
+        let mut carriers = Children::new();
+        let mut edge_refs = Children::new();
+        let mut vertex_refs = Children::new();
         for region in &geometry.regions {
             child(region.body.as_str(), region.id.as_str());
         }
         for shell in &geometry.shells {
+            edge_refs
+                .entry(shell.id.as_str())
+                .or_default()
+                .extend(shell.wire_edges().map(crate::ids::EdgeId::as_str));
+            vertex_refs
+                .entry(shell.id.as_str())
+                .or_default()
+                .extend(shell.free_vertices().map(crate::ids::VertexId::as_str));
             child(shell.region.as_str(), shell.id.as_str());
         }
         for face in &geometry.faces {
+            carriers
+                .entry(face.id.as_str())
+                .or_default()
+                .push(face.surface.as_str());
             child(face.shell.as_str(), face.id.as_str());
         }
         for item in &geometry.loops {
             child(item.face.as_str(), item.id.as_str());
         }
         for coedge in &geometry.coedges {
+            edge_refs
+                .entry(coedge.id.as_str())
+                .or_default()
+                .push(coedge.edge.as_str());
+            for pcurve in &coedge.pcurves {
+                carriers
+                    .entry(coedge.id.as_str())
+                    .or_default()
+                    .push(pcurve.pcurve.as_str());
+            }
             child(coedge.owner_loop.as_str(), coedge.id.as_str());
         }
         Self {
-            ir,
+            carriers,
+            edge_refs,
+            vertex_refs,
             children,
             edges: geometry
                 .edges
@@ -339,7 +339,6 @@ impl<'a> TopologyOwners<'a> {
 
     /// Adds to `owned` the topology records below its bodies.
     fn extend(&self, owned: &mut ComponentRecords<'a>) {
-        let geometry = &self.ir.geometry;
         let mut below = BTreeSet::new();
         let mut pending = owned.bodies.iter().copied().collect::<Vec<_>>();
         while let Some(id) = pending.pop() {
@@ -349,30 +348,12 @@ impl<'a> TopologyOwners<'a> {
         }
         let mut edges = BTreeSet::new();
         let mut vertices = BTreeSet::new();
-        for shell in geometry
-            .shells
-            .iter()
-            .filter(|row| below.contains(row.id.as_str()))
-        {
-            edges.extend(shell.wire_edges().map(crate::ids::EdgeId::as_str));
-            vertices.extend(shell.free_vertices().map(crate::ids::VertexId::as_str));
-        }
-        for face in geometry
-            .faces
-            .iter()
-            .filter(|row| below.contains(row.id.as_str()))
-        {
-            owned.push(face.surface.as_str());
-        }
-        for coedge in geometry
-            .coedges
-            .iter()
-            .filter(|row| below.contains(row.id.as_str()))
-        {
-            edges.insert(coedge.edge.as_str());
-            for pcurve in &coedge.pcurves {
-                owned.push(pcurve.pcurve.as_str());
-            }
+        for id in &below {
+            edges.extend(self.edge_refs.get(id).into_iter().flatten().copied());
+            vertices.extend(self.vertex_refs.get(id).into_iter().flatten().copied());
+            owned
+                .ids
+                .extend(self.carriers.get(id).into_iter().flatten().copied());
         }
         for edge in edges.iter().filter_map(|id| self.edges.get(id)) {
             owned.push(edge.id.as_str());
@@ -396,13 +377,17 @@ pub(in crate::validate) fn check_file_digests(
     fidelity: &SourceFidelity,
     findings: &mut Vec<Finding>,
 ) {
+    if fidelity.file_digests.is_empty() {
+        return;
+    }
+    let mut definitions = HashMap::new();
+    for definition in &ir.model.product_definitions {
+        definitions
+            .entry(definition.id.as_str())
+            .or_insert(&definition.storage);
+    }
     for key in fidelity.file_digests.keys() {
-        let storage = ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.id == *key)
-            .map(|definition| &definition.storage);
+        let storage = definitions.get(key.as_str()).copied();
         let mut report = |ruled: crate::report::check::Ruled<'_>| {
             crate::validate::record_finding(
                 findings,

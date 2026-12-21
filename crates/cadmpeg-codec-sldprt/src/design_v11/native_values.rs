@@ -39,8 +39,9 @@ pub(super) fn project(
     losses: &mut Vec<LossNote>,
 ) {
     for history in histories {
+        let roles = crate::history::classify::HistoryRoles::new(&history.features);
         for record in &history.features {
-            if crate::history::classify::scene_role_is_assumed(record, &history.features) {
+            if roles.scene_role_is_assumed(record) {
                 losses.push(SldprtLossCode::FeatureSceneRoleAssumed.note(format!(
                     "record {}: history type {:?} is read as a non-geometric light; its native record is retained.",
                     record.id, record.kind
@@ -82,7 +83,9 @@ pub(super) fn project(
             FeatureOperation::SheetMetal(sheet)
                 if matches!(
                     sheet.kind,
-                    SheetMetalKind::ApplyRule { .. } | SheetMetalKind::FlatPattern { .. }
+                    SheetMetalKind::ApplyRule { .. }
+                        | SheetMetalKind::FlatPattern { .. }
+                        | SheetMetalKind::Native(_)
                 ) =>
             {
                 &mut sheet.native_options

@@ -189,6 +189,31 @@ fn a_body_split_cuts_bodies_whose_operands_stay_unread() {
 }
 
 #[test]
+fn an_intersect_is_a_boundary_fill_whose_operands_stay_unread() {
+    dressed(
+        ("Feature", "moSculpt_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let Operation::BoundaryFill(fill) = &feature.definition.operation else {
+                panic!("expected a boundary fill")
+            };
+            assert!(is_unread(&fill.tools));
+            assert!(matches!(fill.cells.as_slice(), [cells] if is_unread(cells)));
+            assert!(fill.tools_after.is_none() && fill.boolean.is_none());
+            let message = unread(feature, typed);
+            for operand in [
+                "the tools of an intersect",
+                "the cells an intersect keeps",
+                "the merge and the consumed surfaces of an intersect",
+            ] {
+                assert!(message.contains(operand), "{operand}");
+            }
+        },
+    );
+}
+
+#[test]
 fn surface_offset_keeps_its_stored_face_path() {
     use crate::records::{
         FeatureInputComponentPathEntry, FeatureInputSurfaceSelection,
@@ -1958,4 +1983,15 @@ fn a_revolve_after_a_body_extrude_keeps_its_combine_unread() {
     assert_eq!(revolve.output.body, Some(BodyForm::Solid));
     assert_eq!(revolve.output.boolean, None);
     assert!(unread(feature, &typed).contains("how the result combines with the bodies"));
+}
+
+#[test]
+fn a_structural_member_is_a_sweep_whose_profile_and_path_are_unread() {
+    bare("moWeldMemberFeat_c", &[], |operation, _| {
+        let Operation::Sweep(sweep) = operation else {
+            panic!("expected sweep: {operation:?}")
+        };
+        assert!(matches!(&sweep.section, SweepSection::Profile(profile) if is_unread(profile)));
+        assert!(is_unread(&sweep.path));
+    });
 }

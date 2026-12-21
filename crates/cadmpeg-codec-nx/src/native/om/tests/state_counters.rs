@@ -16,8 +16,8 @@ use crate::native::features::FeatureOperationStateJournalUse;
 use crate::native::om::journal_group::OmOperationStateJournalGroup;
 use crate::native::om::{
     audit_trail_rows, operation_state_counters, operation_state_groups,
-    operation_state_journal_groups, operation_state_messages, operation_state_slot_lanes,
-    operation_state_statuses, OmAuditTrailRow, OmOperationStateCounter, OmOperationStateMessage,
+    operation_state_journal_groups, operation_state_messages, operation_state_status_rows,
+    OmAuditTrailRow, OmOperationStateCounter, OmOperationStateMessage,
 };
 use crate::test_support::test_om::composed_feature_history_payload_with_operation_state_statuses;
 use crate::test_support::test_om::composed_feature_history_payload_with_state_journal;
@@ -48,7 +48,7 @@ fn native_catalog_emits_feature_history_state_counter_rows() {
     )]);
     let container = container::scan_bytes(file).expect("required invariant");
 
-    let rows = operation_state_counters(&container).unwrap();
+    let rows = operation_state_counters(&crate::native::om::OmLinkIndex::new(&container).unwrap());
     assert_eq!(rows.len(), 2);
     assert_eq!(u8::from(rows[0].frame.kind()), 1);
     assert_eq!(rows[0].frame.object().value(), 0x320);
@@ -86,7 +86,7 @@ fn native_catalog_emits_role_gated_audit_trail_rows() {
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
     let container = container::scan_bytes(file).expect("required invariant");
 
-    let rows = audit_trail_rows(&container).unwrap();
+    let rows = audit_trail_rows(&crate::native::om::OmLinkIndex::new(&container).unwrap());
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].record().ordinal.value(), 2);
     assert_eq!(rows[0].record().frame_selector, None);
@@ -167,7 +167,10 @@ fn assembly_registry_keeps_complete_audit_rows() {
     assert!(links
         .iter()
         .any(|link| link.schema_role == super::super::OmSchemaRole::Assembly));
-    assert_eq!(audit_trail_rows(&container).unwrap().len(), 2);
+    assert_eq!(
+        audit_trail_rows(&crate::native::om::OmLinkIndex::new(&container).unwrap()).len(),
+        2
+    );
 }
 
 #[test]
@@ -176,7 +179,8 @@ fn native_catalog_emits_anchored_operation_state_journal_groups() {
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload.clone())]);
     let container = container::scan_bytes(file).expect("required invariant");
 
-    let groups = operation_state_journal_groups(&container).unwrap();
+    let groups =
+        operation_state_journal_groups(&crate::native::om::OmLinkIndex::new(&container).unwrap());
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0].frame.selector(), [0x01, 0x02]);
     assert_eq!(groups[0].frame.rows().len(), 1);
@@ -228,9 +232,13 @@ fn native_catalog_emits_field_declared_roll_forward_groups() {
     )]);
     let container = container::scan_bytes(file).expect("required invariant");
 
-    let tables =
-        crate::test_support::with_decode_context(|ctx| operation_state_groups(ctx, &container))
-            .unwrap();
+    let tables = crate::test_support::with_decode_context(|ctx| {
+        operation_state_groups(
+            ctx,
+            &crate::native::om::OmLinkIndex::new(&container).unwrap(),
+        )
+    })
+    .unwrap();
     let groups = tables
         .iter()
         .flat_map(OmRollForwardStateTable::groups)
@@ -285,9 +293,13 @@ fn native_catalog_emits_bounded_operation_state_messages() {
     )]);
     let container = container::scan_bytes(file).expect("required invariant");
 
-    let messages =
-        crate::test_support::with_decode_context(|ctx| operation_state_messages(ctx, &container))
-            .unwrap();
+    let messages = crate::test_support::with_decode_context(|ctx| {
+        operation_state_messages(
+            ctx,
+            &crate::native::om::OmLinkIndex::new(&container).unwrap(),
+        )
+    })
+    .unwrap();
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].body.text.as_str(), "state warning");
     assert_eq!(messages[0].body.value.marker(), 0xaa);
@@ -323,9 +335,13 @@ fn native_catalog_emits_bounded_operation_state_statuses_and_slot_lanes() {
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload.clone())]);
     let container = container::scan_bytes(file).expect("required invariant");
 
-    let statuses =
-        crate::test_support::with_decode_context(|ctx| operation_state_statuses(ctx, &container))
-            .unwrap();
+    let (statuses, lanes) = crate::test_support::with_decode_context(|ctx| {
+        operation_state_status_rows(
+            ctx,
+            &crate::native::om::OmLinkIndex::new(&container).unwrap(),
+        )
+    })
+    .unwrap();
     assert_eq!(statuses.len(), 2);
     assert_eq!(statuses[0].body().status_code.value(), 0x41);
     assert_eq!(statuses[0].body().object_index.value(), 0x20);
@@ -345,9 +361,6 @@ fn native_catalog_emits_bounded_operation_state_statuses_and_slot_lanes() {
         } if u8::from(link_code) == 0x4b && object_index.value() == 0x22
     ));
 
-    let lanes =
-        crate::test_support::with_decode_context(|ctx| operation_state_slot_lanes(ctx, &container))
-            .unwrap();
     assert_eq!(lanes.len(), 1);
     assert_eq!(lanes[0].frame.slots().len(), 3);
     assert_eq!(

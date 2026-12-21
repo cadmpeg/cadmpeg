@@ -70,14 +70,15 @@ manifest order, including entries without `fetched`. A fetched prefix contains
 `features.json`, final `bodydetails.json` and `export.step`.
 
 A configuration is a map from parameter ID to value string. Its stored string
-is base64 of URL-encoded `id=value` pairs joined by `;`. Omission, the empty
-string and `default` select the empty map. Map equality ignores pair order
+is padded or unpadded base64 of URL-encoded `id=value` pairs joined by `;`.
+Omission, the empty string and `default` select the empty map. Map equality ignores pair order
 and compares value strings directly, with no unit conversion.
 
 An assembly instance or `parts` record binds to a fetched entry when its
 `documentId`, `elementId` and configuration map equal the entry's values.
 Its `documentVersion` equals the entry's `versionId`; when the entry has no
 version, its `documentMicroversion` equals the entry's `microversionId`.
+When both records state a microversion, these values must also match.
 The record's `partId` selects a final body under that prefix. External member
 admission uses the bounds in section 5. A missing member charges
 `external.member-missing`, and an identity mismatch charges
@@ -482,6 +483,12 @@ metres; `normal` and `x` store its normal and x axis. The axes are orthogonal.
 A referenced planar face and the stored attachment frame are coplanar. The
 stored origin retains tangential translation. The stored x axis retains
 in-plane rotation. The normal carries the attachment sense.
+If the face has no resolved producing feature, a stated snapshot sketch plane
+keeps the sketch at its stored placement. The reader accepts `sketchMatrix`
+or a FeatureScript plane with origin, normal and x axis. It leaves the face
+dependency unresolved and charges `onshape/history.sketch-face-producer-unresolved`
+once for the sketch. This placement does not follow edits of the support face.
+Without a stated plane, the reader keeps the existing refusal.
 A sketch without a `plane` object on a created datum plane takes its frame
 from its `sketchMatrix` row, which is coplanar with that datum plane.
 When that row is absent or does not give a frame on the datum plane, the decoder
@@ -1495,14 +1502,22 @@ stores each state in full. Onshape gives each body, face, edge, and vertex a
 persistent id, and a record keeps that id in every state. A record whose id and
 content the base holds is shared and not stored again. The delta stores each
 new or changed record, lists each record of the base that the state does not
-hold in `removed`, and sets the owner of each new body. An empty response gives
+hold in `removed`, and sets the owner of each new body. Each body, face, and edge
+of a state, and each vertex that the response states, has a name entry whose
+native name is its Onshape id, so a consumer that looks up an Onshape id finds
+the record in the state. A vertex taken from an edge's stated end points has no
+name entry. The delta stores each new or changed entry, and removes the entry
+of each record that the state does not hold. An empty response gives
 a stored state that holds no bodies. Evaluation ids use the Part Studio path and
 rollback index.
 
 Body records use a general region and shell to retain face and edge ownership.
 Each stored vertex keeps its point in millimetres, and an edge keeps the end
-vertices that its record lists. An edge on an open carrier that lists no end
-vertices is left out of the state. Face boundaries are partial. The reader reports
+vertices that its record lists. An edge that lists no end vertices takes the
+`startPoint` and `endPoint` of its `geometry` as two vertices whose ids are the
+edge id with `/start` and `/end`; a closed circle whose two points are equal
+keeps no vertex. An edge on an open carrier that states neither is left out of
+the state. Face boundaries are partial. The reader reports
 `onshape/history.evaluation-boundary-partial` once per decode, with the subject
 `Part Studio rollback states`, when a state holds a body. Plane and
 cylinder surfaces and line and circle curves retain their analytic carriers in

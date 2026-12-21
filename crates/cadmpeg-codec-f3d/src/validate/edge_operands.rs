@@ -91,6 +91,14 @@ pub(super) fn validate_edge_operands<'a>(
                     && group.scope_record_index == operand.scope_record_index
                     && group.members().last().map(|member| &member.value)
                         == Some(&operand.record_index())
+            })
+            || scope.is_some_and(|scope| {
+                scope
+                    .rectangular_pattern_construction()
+                    .and_then(|construction| construction.directions().last())
+                    .is_some_and(|direction| {
+                        direction.selection_record_index == operand.record_index()
+                    })
             });
         let valid = scope.is_some_and(|scope| {
             design::decode::operands::edge_operands::has_edge_recipe_operands(&scope.kind())
@@ -101,11 +109,16 @@ pub(super) fn validate_edge_operands<'a>(
         }) && header.is_some_and(|header| {
             header.byte_offset == operand.byte_offset() && header.class_tag == operand.class_tag
         }) && (operand
-            .record_index()
-            .checked_add(scope.map_or(4, |scope| {
-                design::decode::operands::edge_operands::edge_recipe_terminal_delta(&scope.kind())
-            }))
-            .is_some_and(|expected_offset| operand.next_record_index == expected_offset)
+            .next_record_index
+            .checked_sub(operand.record_index())
+            .is_some_and(|delta| {
+                scope.map_or(delta == 4, |scope| {
+                    design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted(
+                        &scope.kind(),
+                        delta,
+                    )
+                })
+            })
             || terminal_group_member)
             && operand
                 .recipe_prefix_offset()
@@ -354,7 +367,8 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
 
 /// Report Fillet/Chamfer edge groups with incomplete selection operands. The
 /// groups are design-intent records, so a document without them has nothing
-/// to check.
+/// to check. An unclosed group stands for the selection group; each closed
+/// group must still be backed.
 pub(super) fn validate_edge_treatment_groups<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -382,7 +396,8 @@ pub(super) fn validate_edge_treatment_groups<'a>(
                     && group.scope_record_index == scope.record_index
             })
             .peekable();
-        let complete = groups.peek().is_some()
+        let complete = (groups.peek().is_some()
+            || !scope.unclosed_construction_operand_groups.is_empty())
             && groups.all(|group| {
                 let recipe_backed =
                     group

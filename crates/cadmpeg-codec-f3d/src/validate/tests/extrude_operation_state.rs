@@ -83,3 +83,62 @@ fn new_body_extrude_has_no_body_operands_in_either_state() {
         assert!(!conflicts(&extrude(DesignExtrudeOperation::NewBody, state)));
     }
 }
+
+/// The Extrude of `extrude` with the closed group of `role` and the unclosed
+/// group record 20.
+fn with_closed_and_unclosed(
+    mut native: crate::native::F3dNative,
+    role: crate::records::topology::construction::DesignConstructionOperandRole,
+) -> crate::native::F3dNative {
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| draft.unclosed_construction_operand_groups = vec![20])
+        .unwrap();
+    let mut groups = super::construction_group::native(true, false);
+    let mut group = groups.design_construction_operand_groups.remove(0);
+    group.operand_role = role;
+    native.design_construction_operand_groups.push(group);
+    native
+}
+
+#[test]
+fn an_unclosed_group_can_be_the_body_group_of_a_boolean_extrude() {
+    use crate::records::topology::construction::DesignConstructionOperandRole::ExtrudeProfile;
+    for operation in [
+        DesignExtrudeOperation::Join,
+        DesignExtrudeOperation::Cut,
+        DesignExtrudeOperation::Intersect,
+    ] {
+        let native = with_closed_and_unclosed(extrude(operation, Some(7)), ExtrudeProfile);
+        assert!(!conflicts(&native), "{operation:?}");
+    }
+}
+
+#[test]
+fn a_boolean_extrude_with_a_closed_profile_group_and_no_body_group_conflicts() {
+    let mut native = with_closed_and_unclosed(
+        extrude(DesignExtrudeOperation::Join, Some(7)),
+        crate::records::topology::construction::DesignConstructionOperandRole::ExtrudeProfile,
+    );
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| draft.unclosed_construction_operand_groups = Vec::new())
+        .unwrap();
+    assert!(conflicts(&native));
+}
+
+#[test]
+fn an_unclosed_group_is_no_body_group_while_the_profile_group_is_unread() {
+    let mut native = extrude(DesignExtrudeOperation::Join, Some(7));
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| draft.unclosed_construction_operand_groups = vec![20])
+        .unwrap();
+    assert!(conflicts(&native));
+}
+
+#[test]
+fn a_new_body_extrude_with_a_closed_body_group_conflicts_beside_an_unclosed_group() {
+    let native = with_closed_and_unclosed(
+        extrude(DesignExtrudeOperation::NewBody, Some(7)),
+        crate::records::topology::construction::DesignConstructionOperandRole::ExtrudeBodiesA,
+    );
+    assert!(conflicts(&native));
+}

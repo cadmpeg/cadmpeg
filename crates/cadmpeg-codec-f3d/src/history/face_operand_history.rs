@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face operand history candidates and transitions.
 
-use super::binding_histories::{visit_histories_parallel, BindingHistories};
+use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
 use super::cache::SnapshotCache;
 use super::edge_operand_history::keep_first_error;
@@ -284,7 +284,7 @@ pub(crate) fn bind_face_operand_history_candidates(
     let recipe_record_indices = recipes
         .iter()
         .filter_map(|recipe| Some((recipe.id.as_str(), recipe.record_index?.value)))
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     let lookup = StateLookup::new(histories.get());
     let scope_index = super::binding_histories::scope_index(scopes);
     let mut ids = crate::history_records::fast_map::FastSet::default();
@@ -344,13 +344,14 @@ pub(crate) fn bind_face_operand_history_candidates(
     }
     let mut first_error = None;
     let mut withdrawals = super::fallback_face::Withdrawals::default();
-    let results = visit_histories_parallel(
+    let results = visit_histories_with_topology(
         histories.reborrow(),
         jobs,
         independent,
         |histories,
          history_index,
          previous_index,
+         topology,
          group,
          (first_error, withdrawals): &mut (Option<_>, super::fallback_face::Withdrawals)| {
             let Some(history) = histories.get(history_index) else {
@@ -360,9 +361,6 @@ pub(crate) fn bind_face_operand_history_candidates(
                 return;
             };
             let held = crate::history_records::HeldTopologies::new(histories);
-            let Some(topology) = held.topology(history, previous) else {
-                return;
-            };
             let mut caches = FaceOperandCaches::default();
             for (position, scope, state_index, operand) in group {
                 let Some(state) = history.states().get(state_index) else {
@@ -484,7 +482,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     operand: &mut crate::records::topology::face::DesignFaceOperand,
     transition: &FaceOperandTransition<'a>,
     operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-    recipe_record_indices: &HashMap<&str, i32>,
+    recipe_record_indices: &crate::history_records::fast_map::FastMap<&str, i32>,
     caches: &mut FaceOperandCaches<'a>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -503,14 +501,28 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         face_recipes,
     } = caches;
     let stream = crate::ids::native_stream(&operand.id);
+    let group_record = operand.group_record_index();
+    let matching = std::cell::OnceCell::new();
+    let matching_groups = || {
+        matching
+            .get_or_init(|| {
+                operand_groups
+                    .iter()
+                    .filter(|group| {
+                        crate::ids::native_stream(&group.id) == stream
+                            && group.scope_record_index == scope.record_index
+                            && Some(group.record_index) == group_record
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .iter()
+            .copied()
+    };
     let feature_family = crate::design::design_feature_family(&scope.kind());
     let (extrude_face_role, selected_start_group) =
         if feature_family == Some(crate::design::DesignFeatureFamily::Extrude) {
-            let mut extrude_face_groups = operand_groups.iter().filter(|group| {
-                crate::ids::native_stream(&group.id) == stream
-                    && group.scope_record_index == scope.record_index
-                    && Some(group.record_index) == operand.group_record_index()
-                    && group.extrude_face_role().is_some()
+            let mut extrude_face_groups = matching_groups().filter(|group| {
+                group.extrude_face_role().is_some()
                     && operand
                         .group_member_ordinal()
                         .and_then(|ordinal| usize::try_from(ordinal).ok())
@@ -557,6 +569,25 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     if reads_index {
         let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
         recipe_face = recipe_index.resolve(operand);
+        if recipe_face.is_none() {
+            match recipe_index.resolve_boundary_program(
+                operand,
+                &cadmpeg_core::decode::WorkBudget::new(
+                    super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK,
+                ),
+            ) {
+                Ok(face) => recipe_face = face,
+                Err(cadmpeg_core::decode::BudgetExhausted) => {
+                    withdrawals.losses.push(
+                        crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                            "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
+                            operand.id,
+                            super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK
+                        )),
+                    );
+                }
+            }
+        }
         if recipe_face.is_none()
             && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
             && is_profile_operand(operand, scope, operand_groups)
@@ -653,19 +684,14 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         if feature_family != Some(crate::design::DesignFeatureFamily::Extrude) {
             return None;
         }
-        let group_record_index = operand.group_record_index()?;
-        let mut groups = operand_groups.iter().filter(|group| {
-                crate::ids::native_stream(&group.id) == stream
-                    && group.scope_record_index == scope.record_index
-                    && group.record_index == group_record_index
-                    && group.extrude_role().is_some_and(|role| {
-                        matches!(
-                            role,
-                            crate::records::topology::extrude_selection::DesignExtrudeOperandRole::Faces(_)
-                        )
-                    })
-                    && group.extrude_face_role().is_some()
-            });
+        let mut groups = matching_groups().filter(|group| {
+            group.extrude_role().is_some_and(|role| {
+                matches!(
+                    role,
+                    crate::records::topology::extrude_selection::DesignExtrudeOperandRole::Faces(_)
+                )
+            }) && group.extrude_face_role().is_some()
+        });
         groups.next()?;
         if groups.next().is_some() {
             return None;
@@ -760,12 +786,8 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             == Some(crate::design::DesignFeatureFamily::Shell)
             || operand
                 .group_record_index()
-                .is_some_and(|group_record_index| {
-                    let mut groups = operand_groups.iter().filter(|group| {
-                        crate::ids::native_stream(&group.id) == stream
-                            && group.scope_record_index == scope.record_index
-                            && group.record_index == group_record_index
-                    });
+                .is_some_and(|_| {
+let mut groups=matching_groups();
                     let Some(group) = groups.next() else {
                         return false;
                     };

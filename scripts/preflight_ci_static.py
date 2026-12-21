@@ -53,8 +53,10 @@ def commands(workflow: str, scripts_changed: bool) -> list[str]:
 
 
 def run(context):
-    if not context.worktree:
-        return context.skipped("CI's static checks read the working tree; rerun without --rev")
+    if mismatch := context.rev_mismatch():
+        return context.skipped(
+            f"CI's static checks need a clean checkout ({mismatch}); "
+            f"rerun without --rev or from a clean checkout of {context.rev}")
     workflow = context.read(WORKFLOW)
     if workflow is None:
         return context.skipped(f"no {WORKFLOW}")

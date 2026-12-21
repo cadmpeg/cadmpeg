@@ -653,6 +653,13 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let feature_indices = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<std::collections::BTreeMap<_, _>>();
     let mut claimed = BTreeSet::new();
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
@@ -706,11 +713,9 @@ pub(crate) fn project(
                 Ok(profile) => profile,
                 Err(reason) => {
                     if direct {
-                        if let Some(feature) = ir
-                            .design
-                            .features
-                            .iter_mut()
-                            .find(|feature| feature.id == feature_id(entry.object))
+                        if let Some(feature) = feature_indices
+                            .get(&feature_id(entry.object))
+                            .and_then(|&i| ir.design.features.get_mut(i))
                         {
                             feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                         }
@@ -727,29 +732,17 @@ pub(crate) fn project(
                 losses.push(SolidEdgeLossCode::SketchStandaloneAssumed.note(
                     "a navigator profile is read as a standalone sketch on its stored frame",
                 ));
-                if let Some(feature) = ir
-                    .design
-                    .features
-                    .iter_mut()
-                    .find(|feature| feature.id == feature_id(entry.object))
+                if let Some(feature) = feature_indices
+                    .get(&feature_id(entry.object))
+                    .and_then(|&i| ir.design.features.get_mut(i))
                 {
                     feature.definition.operation = FeatureOperation::Sketch(sketch_id(profile_id));
                 }
             }
             if profile.unread > 0 {
-                if let Some(feature) = ir
-                    .design
-                    .features
-                    .iter_mut()
-                    .find(|feature| feature.id == feature_id(entry.object))
-                {
-                    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                }
-                if let Some(feature) = ir
-                    .design
-                    .features
-                    .iter_mut()
-                    .find(|f| f.id == feature_id(entry.object))
+                if let Some(feature) = feature_indices
+                    .get(&feature_id(entry.object))
+                    .and_then(|&i| ir.design.features.get_mut(i))
                 {
                     feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 }
@@ -846,6 +839,13 @@ pub(crate) fn name_untyped_profiles(
     listed: &[Listed],
     ir: &mut CadIr,
 ) {
+    let feature_indices = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for entry in listed {
         let Kind::Function(Some(function)) = &entry.kind else {
             continue;
@@ -872,7 +872,10 @@ pub(crate) fn name_untyped_profiles(
         if sketches.is_empty() {
             continue;
         }
-        let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) else {
+        let Some(feature) = feature_indices
+            .get(&id)
+            .and_then(|&i| ir.design.features.get_mut(i))
+        else {
             continue;
         };
         let mut profiles = NativeOptions::new();

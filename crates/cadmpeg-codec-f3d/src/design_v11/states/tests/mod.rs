@@ -33,7 +33,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
 use crate::geometry_admission::Note;
-use crate::history::stored_states::{Blob, Read, Sink, StateRecords, Want};
+use crate::history::stored_states::{Read, Sink, StateRecords, Want};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopeTailFlags;
 use crate::test_support::zip_fixture::f3d_with_smbh;
@@ -42,9 +42,9 @@ use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, bridged, contest, held, history_owners, holding, inherited_bodies,
     mark_current, marked, omitted, placed, plan, poses_assumed, project, resolve, role, stopped,
-    tails_assumed, targets, unresolved, unstated, unstated_starts, wants, CarryStop, Chain,
-    Consumed, Entry, History, Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope,
-    Tail, Tails, Walk,
+    tails_assumed, targets, unresolved, unstated, unstated_starts, wants, BlobSource, CarryStop,
+    Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan, Planned, Reach, Reader,
+    Role, Rule, Scope, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -424,11 +424,12 @@ fn histories(stored: &[Stored]) -> Vec<History<'static>> {
     stored
         .iter()
         .map(|stored| History {
-            blob: Blob {
-                bytes: &[],
+            blob: HistoryBlob {
                 stream: stored.name,
                 width: RefWidth::Eight,
                 namespace: None,
+                history_boundary: 0,
+                source: BlobSource::Bytes(&[]),
             },
             name: stored.name,
             space: "f3d:brep:".to_owned(),
@@ -619,6 +620,7 @@ fn walks(
                     fidelity: stopping.fidelity,
                     native: &native,
                     carried: std::collections::HashMap::new(),
+                    digests: super::DigestCache::default(),
                 }));
             }
             stepper.head(fixture.head_records.clone(), 0);
@@ -834,12 +836,9 @@ fn run_stopping(
             .filter_map(|stop| stopped(definition, &stop)),
     );
     losses.extend(marked(definition, &histories, &marks));
-    losses.extend(poses_assumed(
-        definition,
-        &entries,
-        &planned[..evaluations.len()],
-    ));
-    losses.extend(holding(definition, &entries, &planned[..evaluations.len()]));
+    let emitted = super::emitted_planned(&planned, &entries, &evaluations);
+    losses.extend(poses_assumed(definition, &entries, &planned[..emitted]));
+    losses.extend(holding(definition, &entries, &planned[..emitted]));
     Outcome {
         evaluations,
         carried,
@@ -1664,8 +1663,60 @@ fn a_state_carries_the_native_records_its_records_reference() {
 }
 
 #[test]
-fn a_state_whose_native_record_differs_from_the_documents_ends_the_states() {
+fn a_state_whose_native_record_differs_from_the_documents_is_content_qualified() {
     let (design, reads, unknown) = surface_state(vec![1, 2, 3]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("a context");
+    let mut fidelity = no_fidelity();
+    let document = UnknownRecord::retained(unknown.id().clone(), 0, vec![4], Vec::new());
+    fidelity
+        .attach_native_unknown_records(&mut CadIr::empty(), "f3d", vec![document], &ctx)
+        .expect("the document's record");
+    let outcome = run(
+        &design,
+        vec![bound(0, 1, None), bound(0, 2, Some(1))],
+        &[Stored {
+            name: "BREP.x",
+            states: &[1, 2],
+        }],
+        &reads,
+        &[Consumed::default()],
+        &fidelity,
+    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    assert_eq!(outcome.evaluations.len(), 1);
+    let digest = cadmpeg_ir::hash::sha256_hex(&[1, 2, 3]);
+    let expected_id =
+        UnknownId::mint(format!("{}.s{}", unknown.id(), &digest[..16])).expect("identity grammar");
+    assert_eq!(outcome.carried.len(), 1);
+    assert_eq!(outcome.carried[0].id(), &expected_id);
+    assert_eq!(outcome.carried[0].data(), Some(&[1, 2, 3][..]));
+    let (_, delta) = content(&outcome.evaluations[0]);
+    assert_eq!(delta.records.surfaces.len(), 1);
+    assert_eq!(
+        delta.records.surfaces[0].geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            record: Some(expected_id),
+        })
+    );
+}
+
+#[test]
+fn a_state_whose_unavailable_native_record_differs_from_the_documents_ends_the_states() {
+    let (design, mut reads, unknown) = surface_state(vec![1, 2, 3]);
+    if let Ok(read) = &mut reads[0] {
+        let (_, state) = &mut read.states[0];
+        if let Ok(records) = state {
+            records.unknowns[0] = UnknownRecord::unavailable(
+                unknown.id().clone(),
+                0,
+                3,
+                cadmpeg_ir::hash::sha256_hex(&[1, 2, 3]),
+                Vec::new(),
+            );
+        }
+    }
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("a context");
@@ -1912,3 +1963,4 @@ fn a_member_scope_reads_the_histories_of_its_own_document() {
 
 mod current_body;
 mod geometric_relationship;
+mod inert_forwarding;

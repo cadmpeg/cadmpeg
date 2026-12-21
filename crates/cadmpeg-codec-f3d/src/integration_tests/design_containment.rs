@@ -127,9 +127,9 @@ fn a_pinned_decode_keeps_a_design_intent_form_without_a_reading() {
     options.strictness.pinned = true;
     inject_failure(unread_design_form);
 
-    let contained = F3dCodec
-        .decode(&mut Cursor::new(design_archive()), &options)
-        .expect("a pinned decode keeps the design-intent failure");
+    let contained =
+        crate::test_support::native_fixture::decode_full_with_options(&design_archive(), &options)
+            .expect("a pinned decode keeps the design-intent failure");
 
     assert!(contained.report().losses.iter().any(|loss| {
         loss.code == F3dLossCode::DesignIntentUndecoded.kind()

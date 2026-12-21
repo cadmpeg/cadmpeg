@@ -2,7 +2,7 @@
 
 use super::super::markers::spatial_vertex_coordinates;
 use super::super::SPATIAL_VERTEX_PREFIX;
-use super::{first_marker_offsets_by_id, patch_spatial_vertex};
+use super::{first_marker_offsets_by_id, spatial_vertex_coordinate_offset, write_coordinates};
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::math::Point3;
 
@@ -27,7 +27,12 @@ fn spatial_vertex_patch_preserves_record_shape_and_order() {
     append_spatial_vertex(&mut payload, second);
 
     let replacement = Point3::new(-7.5, 8.25, 9.0);
-    patch_spatial_vertex(&mut payload, 0, replacement).expect("required invariant");
+    let at = spatial_vertex_coordinate_offset(&payload, 0).expect("valid vertex");
+    write_coordinates(
+        &mut payload,
+        at,
+        [replacement.x, replacement.y, replacement.z],
+    );
 
     assert_eq!(
         spatial_vertex_coordinates(&payload),

@@ -31,12 +31,16 @@ fn trivial(ir: &CadIr) -> bool {
         return true;
     }
     let linear = ir.tolerances.linear.get();
+    let mut counts: crate::FastMap<&str, usize> = model
+        .product_definitions
+        .iter()
+        .filter(|d| !matches!(d.storage, Storage::External(_)))
+        .map(|d| (d.id.as_str(), 0))
+        .collect();
     for occurrence in &model.occurrences {
-        let held = model.product_definitions.iter().any(|definition| {
-            definition.id == occurrence.prototype
-                && !matches!(definition.storage, Storage::External(_))
-        });
-        if !held {
+        if let Some(count) = counts.get_mut(occurrence.prototype.as_str()) {
+            *count += 1;
+        } else {
             return false;
         }
         let transform = occurrence.transform.unwrap_or_default();
@@ -57,11 +61,10 @@ fn trivial(ir: &CadIr) -> bool {
         if definition.bodies.is_empty() {
             continue;
         }
-        let instances = model
-            .occurrences
-            .iter()
-            .filter(|occurrence| occurrence.prototype == definition.id)
-            .count();
+        let instances = counts
+            .get(definition.id.as_str())
+            .copied()
+            .unwrap_or_default();
         if instances != usize::from(!definition.is_root()) {
             return false;
         }

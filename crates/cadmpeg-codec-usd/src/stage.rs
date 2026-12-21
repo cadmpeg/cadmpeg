@@ -679,7 +679,7 @@ pub(crate) fn compose<'l>(
             continue;
         };
         for prim in &loaded.layer.prims {
-            if !root_names.contains(&prim.name.as_str()) {
+            if !root_sites.contains_key(prim.name.as_str()) {
                 root_names.push(&prim.name);
             }
             root_sites
@@ -754,15 +754,16 @@ fn local_site<'l>(spec: &'l PrimSpec, path: &str, layer: usize) -> Site<'l> {
 
 /// `names` in the order a reorder list states (§5.2).
 fn reorder<'n>(names: Vec<&'n str>, order: &[String]) -> Vec<&'n str> {
+    if order.is_empty() {
+        return names;
+    }
+    let available: BTreeSet<_> = names.iter().copied().collect();
+    let listed: BTreeSet<_> = order.iter().map(String::as_str).collect();
     let mut ordered: Vec<&'n str> = order
         .iter()
-        .filter_map(|name| names.iter().copied().find(|candidate| candidate == name))
+        .filter_map(|name| available.get(name.as_str()).copied())
         .collect();
-    ordered.extend(
-        names
-            .into_iter()
-            .filter(|name| !order.iter().any(|kept| kept == name)),
-    );
+    ordered.extend(names.into_iter().filter(|name| !listed.contains(*name)));
     ordered
 }
 
@@ -890,7 +891,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 order = site.body.child_orders.last().map(Vec::as_slice);
             }
             for child in &site.body.children {
-                if !names.contains(&child.name) {
+                if !seeds.contains_key(&child.name) {
                     names.push(child.name.clone());
                 }
                 let spec_path = format!("{}/{}", site.spec_path, child.name);

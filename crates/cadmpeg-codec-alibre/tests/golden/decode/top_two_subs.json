@@ -2628,7 +2628,6 @@
               "alibre:m0/m0@brep:entity#19"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0/m0@brep:entity#3",
           "surface": "alibre:m0/m0@brep:entity#20"
@@ -2641,7 +2640,6 @@
               "alibre:m0/m0@brep:entity#30"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0/m0@brep:entity#3",
           "surface": "alibre:m0/m0@brep:entity#31"
@@ -2654,7 +2652,6 @@
               "alibre:m0/m0@brep:entity#42"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0/m0@brep:entity#3",
           "surface": "alibre:m0/m0@brep:entity#51"
@@ -2667,7 +2664,6 @@
               "alibre:m0/m0@brep:entity#7"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0/m0@brep:entity#3",
           "surface": "alibre:m0/m0@brep:entity#8"
@@ -2680,7 +2676,6 @@
               "alibre:m0/m0@brep:entity#78"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:m0/m0@brep:entity#3",
           "surface": "alibre:m0/m0@brep:entity#79"
@@ -2693,7 +2688,6 @@
               "alibre:m0/m0@brep:entity#12"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0/m0@brep:entity#3",
           "surface": "alibre:m0/m0@brep:entity#13"
@@ -2706,7 +2700,6 @@
               "alibre:m0/m1@brep:entity#19"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:m0/m1@brep:entity#3",
           "surface": "alibre:m0/m1@brep:entity#20"
@@ -2720,7 +2713,6 @@
               "alibre:m0/m1@brep:entity#14"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0/m1@brep:entity#3",
           "surface": "alibre:m0/m1@brep:entity#8"
@@ -2733,7 +2725,6 @@
               "alibre:m0/m1@brep:entity#12"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0/m1@brep:entity#3",
           "surface": "alibre:m0/m1@brep:entity#13"
@@ -3245,7 +3236,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -5715,15 +5706,14 @@
                   "extra": [
                     {
                       "admission": {
-                        "kind": "unverified",
-                        "using": "save-format-217"
+                        "kind": "admitted"
                       },
                       "declared": {
                         "reference_width": "4",
                         "save_format_major": "33",
                         "save_format_minor": "0"
                       },
-                      "dialect": "acis:save-format-binary-other"
+                      "dialect": "acis:save-format-33"
                     }
                   ],
                   "primary": {
@@ -5769,15 +5759,14 @@
                   "extra": [
                     {
                       "admission": {
-                        "kind": "unverified",
-                        "using": "save-format-217"
+                        "kind": "admitted"
                       },
                       "declared": {
                         "reference_width": "4",
                         "save_format_major": "33",
                         "save_format_minor": "0"
                       },
-                      "dialect": "acis:save-format-binary-other"
+                      "dialect": "acis:save-format-33"
                     }
                   ],
                   "primary": {
@@ -6360,18 +6349,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-dialect-unverified",
-            "kind": "source_dialect_unverified",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_box: the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.dimension-annotation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -6402,18 +6379,6 @@
           }
         },
         "message": "component sub3/asm_cylinder: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-dialect-unverified",
-            "kind": "source_dialect_unverified",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_cylinder: the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
         "severity": "warning"
       },
       {
@@ -7454,7 +7419,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "84137fd21a11c9670ef2ef0605597f29768187c72e14d4d0525ba9897a839764",
+    "content_digest": "d7b919de34a0e059ef02844f1af107bd9b399d5b4603bbeff6accc351dfc4c82",
     "decode_digest": "f402bc466920ce46c68d963755c5ea1dcbe12e1f50202ff44ce4a9edbe4dfcc9",
     "file_digests": {},
     "retained_records": {},

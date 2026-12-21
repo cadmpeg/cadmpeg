@@ -1036,8 +1036,15 @@ fn face_box(
     let full = [0.0, std::f64::consts::TAU];
     let latitude = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
     let missing = || format!("face {face} has no parameter range");
-    let (band, mut turns) =
-        torus_band::tube_band(brep, face, surface, converted, tolerance, turns)?;
+    let (band, mut turns) = torus_band::tube_band(
+        brep,
+        face,
+        surface,
+        converted,
+        tolerance,
+        turns,
+        exact_loops.as_deref(),
+    )?;
     let v_torus = if band.is_none() {
         exact_loops
             .as_deref()
@@ -2974,15 +2981,14 @@ fn wind(brep: &mut Brep) {
             let Some(record) = brep.loops.get(*loop_index) else {
                 continue;
             };
-            let edges: Vec<usize> = record
+            let mut edges: Vec<usize> = record
                 .oriented_edges
                 .iter()
                 .filter_map(|oriented| brep.oriented_edges.get(*oriented).map(|record| record.edge))
                 .collect();
-            let seams_only = !edges.is_empty()
-                && edges
-                    .iter()
-                    .all(|edge| edges.iter().filter(|other| *other == edge).count() == 2);
+            edges.sort_unstable();
+            let seams_only =
+                !edges.is_empty() && edges.chunk_by(|a, b| a == b).all(|group| group.len() == 2);
             if !seams_only {
                 continue;
             }

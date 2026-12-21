@@ -8,6 +8,8 @@
 //! `Physics` scope. A joint's bodies are rigid bodies: an occurrence that a
 //! joint connects and that no rigid body names applies `PhysicsRigidBodyAPI`.
 
+mod primitive;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::FrameAxis as DesignAxis;
@@ -17,7 +19,9 @@ use cadmpeg_ir::design::ops::shared::{
     AxisLimits, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
 };
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId};
+use cadmpeg_ir::ids::{
+    BodyId, ColliderId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId, ProductDefinitionId,
+};
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicsTarget};
 use cadmpeg_ir::transform::Transform;
@@ -67,6 +71,14 @@ impl Velocity {
     }
 }
 
+/// A primitive collider to write as a child prim of its target's prim.
+#[derive(Debug, Clone)]
+pub(super) struct Primitive {
+    pub(super) prim: primitive::PrimitivePrim,
+    /// The collision schemas and properties of the prim.
+    pub(super) physics: PrimPhysics,
+}
+
 /// The physics schemas the writer applies to occurrence and body prims.
 pub(super) struct Plan {
     occurrences: BTreeMap<OccurrenceId, PrimPhysics>,
@@ -79,6 +91,15 @@ pub(super) struct Plan {
     colliders: BTreeMap<BodyId, PrimPhysics>,
     /// Material names in the `Physics` scope.
     materials: BTreeMap<PhysicalMaterialId, String>,
+    /// The primitive colliders, and the ones of each occurrence and
+    /// definition target.
+    primitives: BTreeMap<ColliderId, Primitive>,
+    occurrence_primitives: BTreeMap<OccurrenceId, Vec<ColliderId>>,
+    definition_primitives: BTreeMap<ProductDefinitionId, Vec<ColliderId>>,
+    /// The primitive colliders written so far.
+    written_primitives: BTreeSet<ColliderId>,
+    /// The primitive colliders with no prim shape.
+    unshaped_primitives: Vec<ColliderId>,
     /// The joints to write, each with the name of its prim.
     pub(super) joints: Vec<Feature>,
     /// The solver settings of each joint, by the id of its design joint
@@ -200,6 +221,7 @@ impl Plan {
             && self.bodies.is_empty()
             && self.colliders.is_empty()
             && self.materials.is_empty()
+            && self.primitives.is_empty()
     }
 
     /// The plan of `ir`, in scene units of `length` millimetres.
@@ -219,6 +241,22 @@ impl Plan {
                 (material.id.clone(), name)
             })
             .collect();
+        let mut by_definition: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for o in &model.occurrences {
+            by_definition.entry(&o.prototype).or_default().push(&o.id);
+        }
+        let collider_targets: BTreeMap<_, _> = model
+            .colliders
+            .iter()
+            .rev()
+            .map(|c| (&c.id, &c.target.entity))
+            .collect();
+        let roots: BTreeMap<_, _> = model
+            .articulations
+            .iter()
+            .rev()
+            .map(|a| (&a.id, &a.root.entity))
+            .collect();
         let mut add = |target: &PhysicsTarget, schema: &str, lines: Vec<String>| {
             let collision = matches!(
                 schema,
@@ -235,14 +273,8 @@ impl Plan {
                 }
                 PhysicsTarget::Body { body } => bodies.entry(body.clone()).or_default(),
                 PhysicsTarget::Definition { definition } => {
-                    let placements: Vec<OccurrenceId> = model
-                        .occurrences
-                        .iter()
-                        .filter(|occurrence| &occurrence.prototype == definition)
-                        .map(|occurrence| occurrence.id.clone())
-                        .collect();
-                    for occurrence in placements {
-                        let entry = occurrences.entry(occurrence).or_default();
+                    for &occurrence in by_definition.get(definition).into_iter().flatten() {
+                        let entry = occurrences.entry(occurrence.clone()).or_default();
                         entry.0.push(schemas(&[schema]));
                         entry.1.extend(lines.iter().cloned());
                     }
@@ -294,12 +326,8 @@ impl Plan {
                         body_velocities.insert(body.clone(), velocity);
                     }
                     PhysicsTarget::Definition { definition } => {
-                        for occurrence in model
-                            .occurrences
-                            .iter()
-                            .filter(|occurrence| &occurrence.prototype == definition)
-                        {
-                            occurrence_velocities.insert(occurrence.id.clone(), velocity);
+                        for &occurrence in by_definition.get(definition).into_iter().flatten() {
+                            occurrence_velocities.insert(occurrence.clone(), velocity);
                         }
                     }
                 }
@@ -350,6 +378,11 @@ impl Plan {
             );
         }
         let scope_path = String::new();
+        let mut primitives: BTreeMap<ColliderId, Primitive> = BTreeMap::new();
+        let mut occurrence_primitives: BTreeMap<OccurrenceId, Vec<ColliderId>> = BTreeMap::new();
+        let mut definition_primitives: BTreeMap<ProductDefinitionId, Vec<ColliderId>> =
+            BTreeMap::new();
+        let mut unshaped_primitives = Vec::new();
         for collider in &model.colliders {
             let approximation = match &collider.shape {
                 ColliderShape::Exact => None,
@@ -359,6 +392,42 @@ impl Plan {
                 ColliderShape::BoundingSphere => Some("boundingSphere"),
                 ColliderShape::Simplified => Some("meshSimplification"),
                 ColliderShape::Native { name } => Some(name.as_str()),
+                ColliderShape::Capsule { .. }
+                | ColliderShape::Sphere { .. }
+                | ColliderShape::Cuboid { .. } => {
+                    let Some(prim) = primitive::prim(&collider.shape, length) else {
+                        unshaped_primitives.push(collider.id.clone());
+                        continue;
+                    };
+                    let mut physics: PrimPhysics =
+                        (vec![schemas(&["PhysicsCollisionAPI"])], Vec::new());
+                    if !collider.enabled {
+                        physics
+                            .1
+                            .push("bool physics:collisionEnabled = 0".to_owned());
+                    }
+                    if let Some(material) =
+                        collider.material.as_ref().and_then(|id| materials.get(id))
+                    {
+                        physics.0.push(schemas(&["MaterialBindingAPI"]));
+                        physics.1.push(format!(
+                            "rel material:binding:physics = <{scope_path}/{PHYSICS}/{material}>"
+                        ));
+                    }
+                    match &collider.target.entity {
+                        PhysicsTarget::Occurrence { occurrence } => occurrence_primitives
+                            .entry(occurrence.clone())
+                            .or_default()
+                            .push(collider.id.clone()),
+                        PhysicsTarget::Definition { definition } => definition_primitives
+                            .entry(definition.clone())
+                            .or_default()
+                            .push(collider.id.clone()),
+                        PhysicsTarget::Body { .. } => {}
+                    }
+                    primitives.insert(collider.id.clone(), Primitive { prim, physics });
+                    continue;
+                }
             };
             let mut lines = Vec::new();
             if !collider.enabled {
@@ -408,16 +477,18 @@ impl Plan {
                     definition: definition.clone(),
                 }),
                 SolverTarget::Body { body } => Some(PhysicsTarget::Body { body: body.clone() }),
-                SolverTarget::Collider { collider } => model
-                    .colliders
-                    .iter()
-                    .find(|record| &record.id == collider)
-                    .map(|record| record.target.entity.clone()),
-                SolverTarget::Articulation { articulation } => model
-                    .articulations
-                    .iter()
-                    .find(|record| &record.id == articulation)
-                    .map(|record| record.root.entity.clone()),
+                SolverTarget::Collider { collider } if primitives.contains_key(collider) => {
+                    if let Some(primitive) = primitives.get_mut(collider) {
+                        onto(&mut primitive.physics);
+                    }
+                    None
+                }
+                SolverTarget::Collider { collider } => {
+                    collider_targets.get(collider).copied().cloned()
+                }
+                SolverTarget::Articulation { articulation } => {
+                    roots.get(articulation).copied().cloned()
+                }
                 SolverTarget::Joint { joint } => {
                     onto(joint_settings.entry(joint.as_str().to_owned()).or_default());
                     None
@@ -442,6 +513,11 @@ impl Plan {
             body_velocities,
             colliders,
             materials,
+            primitives,
+            occurrence_primitives,
+            definition_primitives,
+            written_primitives: BTreeSet::new(),
+            unshaped_primitives,
             joints,
             joint_settings,
             material_settings,
@@ -461,6 +537,11 @@ impl Plan {
             .values_mut()
             .chain(self.bodies.values_mut())
             .chain(self.colliders.values_mut())
+            .chain(
+                self.primitives
+                    .values_mut()
+                    .map(|primitive| &mut primitive.physics),
+            )
             .chain(self.joint_settings.values_mut())
             .chain(self.material_settings.values_mut())
             .chain(self.scene_settings.values_mut())
@@ -492,6 +573,53 @@ impl Plan {
             physics.1.extend(velocity.lines(turn));
         }
         physics
+    }
+
+    /// Whether occurrence `occurrence` or its definition `definition` has
+    /// primitive colliders to write as child prims.
+    pub(super) fn has_primitives(
+        &self,
+        occurrence: Option<&OccurrenceId>,
+        definition: Option<&ProductDefinitionId>,
+    ) -> bool {
+        occurrence.is_some_and(|id| self.occurrence_primitives.contains_key(id))
+            || definition.is_some_and(|id| self.definition_primitives.contains_key(id))
+    }
+
+    /// The primitive colliders of occurrence `occurrence` and of definition
+    /// `definition`, which are then written.
+    pub(super) fn primitives(
+        &mut self,
+        occurrence: Option<&OccurrenceId>,
+        definition: Option<&ProductDefinitionId>,
+    ) -> Vec<Primitive> {
+        let ids: Vec<ColliderId> = occurrence
+            .and_then(|id| self.occurrence_primitives.get(id))
+            .into_iter()
+            .chain(definition.and_then(|id| self.definition_primitives.get(id)))
+            .flatten()
+            .cloned()
+            .collect();
+        let mut out = Vec::new();
+        for id in ids {
+            if let Some(primitive) = self.primitives.get(&id) {
+                out.push(primitive.clone());
+                self.written_primitives.insert(id);
+            }
+        }
+        out
+    }
+
+    /// The primitive colliders that no written prim holds.
+    pub(super) fn unwritten_primitives(&self) -> Vec<&ColliderId> {
+        let mut out: Vec<&ColliderId> = self
+            .primitives
+            .keys()
+            .filter(|id| !self.written_primitives.contains(*id))
+            .chain(&self.unshaped_primitives)
+            .collect();
+        out.sort();
+        out
     }
 
     /// The collision schemas of body `id`, for the prim of its collision

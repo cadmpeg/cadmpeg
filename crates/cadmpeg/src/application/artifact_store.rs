@@ -405,15 +405,31 @@ pub(crate) fn check_plan_outputs(
     report: Option<&FileDestination>,
     paths: &[PathBuf],
 ) -> Result<()> {
-    for (index, path) in paths.iter().enumerate() {
+    let mut seen = std::collections::HashMap::new();
+    let mut report_path = None;
+    for path in paths {
         if path != &destination.path {
             check_output_path(input, path, destination.overwrite)?;
         }
-        for earlier in &paths[..index] {
-            check_distinct_output_paths(earlier, "CAD output", path, "CAD output")?;
-        }
-        if let Some(report) = report {
-            check_distinct_output_paths(path, "CAD output", &report.path, "command report")?;
+        if paths.len() > 1 || report.is_some() {
+            let absolute = absolute_output_path(path)?;
+            if let Some(earlier) = seen.insert(absolute.clone(), path) {
+                bail!(
+                    "CAD output and CAD output resolve to the same path {}; choose distinct output paths",
+                    earlier.display()
+                );
+            }
+            if let Some(report) = report {
+                if report_path.is_none() {
+                    report_path = Some(absolute_output_path(&report.path)?);
+                }
+                if report_path.as_ref() == Some(&absolute) {
+                    bail!(
+                        "CAD output and command report resolve to the same path {}; choose distinct output paths",
+                        path.display()
+                    );
+                }
+            }
         }
     }
     Ok(())
@@ -449,8 +465,8 @@ pub(crate) struct WrittenFile {
     pub(crate) sha256: Sha256Digest,
 }
 
-const SPOOL_CHUNK_BYTES: usize = 2 << 20;
-const SPOOL_INFLIGHT_CHUNKS: usize = 8;
+const SPOOL_CHUNK_BYTES: usize = 4 << 20;
+const SPOOL_INFLIGHT_CHUNKS: usize = 4;
 
 #[derive(Debug)]
 struct SpoolWriter {
@@ -685,6 +701,14 @@ impl Spool for PayloadSpool {
         self.holds.set(true);
         let mut storage = self.storage.borrow_mut();
         let mut rest = bytes;
+        if let SpoolStorage::Buffered { file, buf } = &mut *storage {
+            if buf.is_empty() && rest.len() >= SPOOL_CHUNK_BYTES && cadmpeg_core::parallelism() <= 1
+            {
+                let result = file.write_all(rest);
+                self.record(result);
+                return;
+            }
+        }
         while !rest.is_empty() {
             let maybe_space = match &mut *storage {
                 SpoolStorage::Buffered { buf, .. } | SpoolStorage::Pipelined { buf, .. } => {

@@ -650,6 +650,13 @@ fn range_open_edges<'ir>(
         .iter()
         .map(|curve| (&curve.id, curve))
         .collect::<HashMap<_, _>>();
+    let trimmed = ir
+        .geometry
+        .coedges
+        .iter()
+        .filter(|c| c.use_curve.is_some() || !c.pcurves.is_empty())
+        .map(|c| &c.edge)
+        .collect::<std::collections::HashSet<_>>();
     let Some(plan) = open_edge_ranges(
         ctx,
         ir,
@@ -660,11 +667,7 @@ fn range_open_edges<'ir>(
                 .cache_fit_tolerance()
                 .map(FitTolerance::get)
         },
-        |edge| {
-            ir.geometry.coedges.iter().any(|coedge| {
-                coedge.edge == edge.id && (coedge.use_curve.is_some() || !coedge.pcurves.is_empty())
-            })
-        },
+        |edge| trimmed.contains(&edge.id),
     )?
     else {
         return Ok((Cow::Borrowed(source), EdgeRangePlan::default()));
@@ -729,7 +732,7 @@ fn widen_to_edge_ends(
             ) {
                 Ok(end) => end.get(),
                 Err(EvaluationFailure::ResourceLimit(limit)) => {
-                    return Err(CodecError::ResourceLimit(limit))
+                    return Err(CodecError::ResourceLimit(limit));
                 }
                 Err(_) => continue,
             };
@@ -877,20 +880,19 @@ fn range_losses(
         .flat_map(|piece| &piece.ir.geometry.edges)
         .map(|edge| edge.id.as_str())
         .collect::<BTreeSet<_>>();
-    let is_edge = |id: &str, edge: &str| {
-        id.strip_prefix(edge)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(".on-"))
-    };
-    let edge_written = |edge: &str| {
-        written_edges.iter().any(|id| is_edge(id, edge))
-            || split.iter().any(|split| {
-                is_edge(&split.edge, edge)
-                    && split
-                        .pieces
-                        .iter()
-                        .any(|piece| written_edges.contains(piece.as_str()))
-            })
-    };
+    let mut sources = std::collections::HashSet::new();
+    for id in written_edges.iter().copied().chain(
+        split
+            .iter()
+            .filter(|s| s.pieces.iter().any(|p| written_edges.contains(p.as_str())))
+            .map(|s| s.edge.as_str()),
+    ) {
+        sources.insert(id);
+        for (i, _) in id.match_indices(".on-") {
+            sources.insert(&id[..i]);
+        }
+    }
+    let edge_written = |edge: &str| sources.contains(edge);
     for (vertex, tolerance) in &ranges.widened {
         if written_vertices.contains(vertex.as_str()) {
             losses.push(RhinoLossCode::VertexToleranceWidened.note(format!(
@@ -1324,7 +1326,7 @@ fn placed_brep(
                 return Err(CodecError::NotImplemented(format!(
                     "surface {} has no placed 3DM form",
                     surface.id.as_str()
-                )))
+                )));
             }
         }
     }
@@ -1789,6 +1791,14 @@ fn prepare_write(
         }
     }
     let mut tolerant_vertices = Vec::new();
+    let points_by_id = ir
+        .geometry
+        .points
+        .iter()
+        .rev()
+        .take(if general.is_empty() { 0 } else { usize::MAX })
+        .map(|p| (&p.id, p))
+        .collect::<std::collections::HashMap<_, _>>();
     for (body, scope) in &general {
         let mut style = materials.object_style(
             &materials::TargetKey::Body(body.id.as_str().to_owned()),
@@ -1797,7 +1807,7 @@ fn prepare_write(
             body.visible,
         );
         style.idef_member = product_plan.is_idef_body(body.id.as_str());
-        let built = point_group(ir, body, scope).and_then(|group| {
+        let built = point_group(&points_by_id, body, scope).and_then(|group| {
             let name = written_name(body.name.as_deref());
             let bbox = product::BBox::from_points(group.points.iter().copied());
             let record = if let [point] = group.points.as_slice() {
@@ -2564,18 +2574,20 @@ fn brep_payload(
         .map(|surface| surface.payload())
         .collect::<Result<Vec<_>, CodecError>>()?;
     payload.extend(polymorphic_array(surfaces.iter())?);
+    let mut incidents = vec![Vec::new(); model.vertices.len()];
+    for (position, edge) in model.edges.iter().enumerate() {
+        for endpoint in [edge.start, edge.end] {
+            if let Some(list) = incidents.get_mut(endpoint) {
+                list.push(position);
+            }
+        }
+    }
     let vertices = model
         .vertices
         .iter()
         .enumerate()
         .map(|(index, vertex)| {
-            let incident =
-                wire_indexes(model.edges.iter().enumerate().flat_map(|(position, edge)| {
-                    [edge.start, edge.end]
-                        .into_iter()
-                        .filter(move |endpoint| *endpoint == index)
-                        .map(move |_| position)
-                }))?;
+            let incident = wire_indexes(incidents[index].iter().copied())?;
             let mut record = wire_index(index)?.to_le_bytes().to_vec();
             for value in [vertex.point.x, vertex.point.y, vertex.point.z] {
                 record.extend(value.to_le_bytes());
@@ -3034,7 +3046,7 @@ fn admit_pcurve(
         _ => {
             return Err(unsupported(
                 "geometry is not writable as Rhino Brep trim geometry",
-            ))
+            ));
         }
     };
     Ok(WritablePcurve {
@@ -3162,7 +3174,7 @@ fn validate_nurbs_trim(
                     return Ok(Some(format!(
                         "pcurve {} cannot be evaluated over its parameter interval",
                         pcurve.id.as_str()
-                    )))
+                    )));
                 }
             },
         };
@@ -3186,7 +3198,7 @@ fn validate_nurbs_trim(
                     return Ok(Some(format!(
                         "pcurve {} cannot be evaluated through its NURBS surface",
                         pcurve.id.as_str()
-                    )))
+                    )));
                 }
             },
         };
@@ -3410,7 +3422,7 @@ fn validate_singular_trim(
                     return Ok(Some(format!(
                         "pcurve {} cannot be evaluated over its parameter interval",
                         pcurve.id.as_str()
-                    )))
+                    )));
                 }
             },
         };
@@ -3441,7 +3453,7 @@ fn validate_singular_trim(
                             return Ok(Some(format!(
                                 "pcurve {} cannot be evaluated through its NURBS surface",
                                 pcurve.id.as_str()
-                            )))
+                            )));
                         }
                     },
                 }
@@ -3919,14 +3931,14 @@ fn general_scope<'a>(ir: &'a CadIr, body: &'a cadmpeg_ir::topology::Body) -> Gen
         .filter(|region| region.body == body.id)
         .collect::<Vec<_>>();
     held.extend(regions.iter().map(|region| region.id.as_str()));
+    let stated = regions
+        .iter()
+        .flat_map(|region| region.stated_shells().map(move |id| (&region.id, id)))
+        .collect::<BTreeSet<_>>();
     let shells = geometry
         .shells
         .iter()
-        .filter(|shell| {
-            regions.iter().any(|region| {
-                shell.region == region.id && region.stated_shells().any(|id| *id == shell.id)
-            })
-        })
+        .filter(|shell| stated.contains(&(&shell.region, &shell.id)))
         .collect::<Vec<_>>();
     held.extend(shells.iter().map(|shell| shell.id.as_str()));
     let free = shells
@@ -3957,17 +3969,14 @@ struct PointGroup {
 }
 
 fn point_group(
-    ir: &CadIr,
+    by_id: &std::collections::HashMap<&cadmpeg_ir::ids::PointId, &cadmpeg_ir::topology::Point>,
     body: &cadmpeg_ir::topology::Body,
     scope: &GeneralScope<'_>,
 ) -> Result<PointGroup, CodecError> {
-    let geometry = &ir.geometry;
     let mut points = Vec::new();
     for vertex in &scope.vertices {
-        let point = geometry
-            .points
-            .iter()
-            .find(|point| point.id == vertex.point)
+        let point = by_id
+            .get(&vertex.point)
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("point {} is missing", vertex.point.as_str()))
             })?

@@ -38,7 +38,7 @@ fn loss_decode_report() -> serde_json::Value {
 const CADIR_DOC: &str = r#"{
   "ir_version": "12",
   "geometry": {"faces": [{"id": "f1"}, {"id": "f2"}], "edges": []},
-  "model": {"features": []},
+  "design": {"features": []},
   "native": {"fcstd": {"objects": [1, 2, 3]}}
 }"#;
 
@@ -573,7 +573,7 @@ fn counts_works_on_all_three_kinds_with_teaching_on_the_sidecar() {
             "namespace\tarena\tentries\n\
              geometry\tedges\t0\n\
              geometry\tfaces\t2\n\
-             model\tfeatures\t0\n\
+             design\tfeatures\t0\n\
              native.fcstd\tobjects\t3\n",
         );
 
@@ -920,7 +920,7 @@ fn a_measure_report_states_its_work_or_leaves_it_out() {
 
 const ITEM_DOC: &str = r#"{
   "ir_version": "12",
-  "model": {
+  "design": {
     "sketch_entities": [
       {
         "id": "ns:sketch_entity#offset:1299062:skamp:2",
@@ -944,7 +944,9 @@ const ITEM_DOC: &str = r#"{
         "kind": "coedge",
         "meta": {"tag": "d"}
       }
-    ],
+    ]
+  },
+  "model": {
     "empty_arena": [],
     "null_arena": null,
     "object_arena": {"not": "array"}
@@ -986,7 +988,7 @@ fn item_hits_by_full_id_and_aliases_match_byte_for_byte() {
             "query",
             "item",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
             "ns:sketch_entity#offset:1299062:skamp:2",
         ])
         .output()
@@ -1003,7 +1005,7 @@ fn item_hits_by_full_id_and_aliases_match_byte_for_byte() {
             "query",
             "record",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
             "ns:sketch_entity#offset:1299062:skamp:2",
         ])
         .output()
@@ -1034,7 +1036,7 @@ fn item_suffix_hit_and_ambiguous_suffix_error() {
             "query",
             "item",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
             "#offset:1299062:skamp:2",
         ])
         .assert()
@@ -1042,7 +1044,7 @@ fn item_suffix_hit_and_ambiguous_suffix_error() {
         .stdout(format!("{FIRST_SKETCH}\n"));
 
     cadmpeg()
-        .args(["query", "item", path, "model.sketch_entities", "#802"])
+        .args(["query", "item", path, "design.sketch_entities", "#802"])
         .assert()
         .code(2)
         .stderr(
@@ -1063,7 +1065,7 @@ fn item_multi_id_preserves_request_order_and_partial_failure() {
             "query",
             "item",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
             "#offset:1299062:skamp:2",
             "other:face#802",
             "#offset:1299062:skamp:3",
@@ -1082,7 +1084,7 @@ fn item_multi_id_preserves_request_order_and_partial_failure() {
             "query",
             "item",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
             "#offset:1299062:skamp:2",
             "missing-id",
         ])
@@ -1120,7 +1122,7 @@ fn item_json_envelope_uses_item_payload_key() {
             "item",
             "--json",
             doc.to_str().unwrap(),
-            "model.sketch_entities",
+            "design.sketch_entities",
             "#offset:1299062:skamp:2",
         ])
         .output()
@@ -1148,7 +1150,7 @@ fn item_miss_arena_rejects_absent_and_null() {
             .code(2)
             .stderr(
                 predicate::str::contains("unknown arena")
-                    .and(predicate::str::contains("model.sketch_entities"))
+                    .and(predicate::str::contains("design.sketch_entities"))
                     .and(predicate::str::contains("native.creo.curve_parameters"))
                     .and(predicate::str::contains("query counts")),
             );
@@ -1164,13 +1166,13 @@ fn item_miss_id_lists_close_candidates() {
             "query",
             "item",
             doc.to_str().unwrap(),
-            "model.sketch_entities",
+            "design.sketch_entities",
             "skamp:99",
         ])
         .assert()
         .code(2)
         .stderr(
-            predicate::str::contains("no record in model.sketch_entities")
+            predicate::str::contains("no record in design.sketch_entities")
                 .and(predicate::str::contains("4 entries"))
                 .and(predicate::str::contains("skamp")),
         );
@@ -1220,7 +1222,7 @@ fn item_no_id_and_head_modes() {
     let path = doc.to_str().unwrap();
 
     cadmpeg()
-        .args(["query", "item", path, "model.sketch_entities"])
+        .args(["query", "item", path, "design.sketch_entities"])
         .assert()
         .success()
         .stdout(format!("{FIRST_SKETCH}\n"));
@@ -1230,7 +1232,7 @@ fn item_no_id_and_head_modes() {
             "query",
             "item",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
             "--head",
             "2",
         ])
@@ -1248,7 +1250,7 @@ fn item_no_id_and_head_modes() {
             "query",
             "item",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
             "--head",
             "99",
         ])
@@ -1274,7 +1276,7 @@ fn item_fields_projects_tsv_with_escapes_and_empty_path_teaching() {
             "query",
             "item",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
             "--head",
             "2",
             "--fields",
@@ -1293,7 +1295,7 @@ fn item_fields_projects_tsv_with_escapes_and_empty_path_teaching() {
             "query",
             "item",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
             "--head",
             "2",
             "--fields",
@@ -1326,7 +1328,7 @@ fn item_fields_projects_tsv_with_escapes_and_empty_path_teaching() {
             "query",
             "item",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
             "--json",
             "--fields",
             "id",
@@ -1339,7 +1341,7 @@ fn item_fields_projects_tsv_with_escapes_and_empty_path_teaching() {
 #[test]
 fn item_reads_stdin_with_dash() {
     cadmpeg()
-        .args(["query", "item", "-", "model.sketch_entities", "face#802"])
+        .args(["query", "item", "-", "design.sketch_entities", "face#802"])
         .write_stdin(ITEM_DOC)
         .assert()
         .success()
@@ -1357,7 +1359,7 @@ fn item_head_conflicts_with_ids_and_fields_conflicts_with_json() {
             "query",
             "item",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
             "face#802",
             "--head",
             "2",
@@ -1376,7 +1378,7 @@ fn item_head_conflicts_with_ids_and_fields_conflicts_with_json() {
             "--fields",
             "id",
             path,
-            "model.sketch_entities",
+            "design.sketch_entities",
         ])
         .output()
         .unwrap();
@@ -1509,7 +1511,7 @@ fn schema_infers_native_fields_from_a_document() {
         ));
 
     let output = cadmpeg()
-        .args(["query", "schema", "file", path, "model.sketch_entities"])
+        .args(["query", "schema", "file", path, "design.sketch_entities"])
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -1578,7 +1580,7 @@ fn schema_document_unknown_arena_lists_counts() {
         stderr.contains("native.creo.curve_parameters\t2"),
         "{stderr}"
     );
-    assert!(stderr.contains("model.sketch_entities\t4"), "{stderr}");
+    assert!(stderr.contains("design.sketch_entities\t4"), "{stderr}");
     assert!(stderr.contains("model.empty_arena\t0"), "{stderr}");
     assert!(!stderr.contains("model.null_arena"), "{stderr}");
 

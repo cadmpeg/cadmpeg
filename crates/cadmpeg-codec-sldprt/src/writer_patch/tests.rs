@@ -662,7 +662,7 @@ fn native_patch_refuses_a_baseline_its_own_decoder_refuses() {
             cadmpeg_ir::RetainedSourceRecord::from_bytes(
                 "source",
                 0,
-                cadmpeg_ir::source_fidelity::RetainedBytes::Inline { data: image },
+                cadmpeg_ir::source_fidelity::RetainedBytes::Inline { data: image.into() },
             )
             .expect("the retained baseline is a source record"),
         )

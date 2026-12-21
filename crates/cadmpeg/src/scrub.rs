@@ -52,5 +52,5 @@ pub(crate) fn run(args: &ScrubArgs) -> anyhow::Result<ExitCode> {
         .create_new(true)
         .open(&args.output)?;
     file.write_all(&output)?;
-    Ok(ExitCode::from(1))
+    Ok(ExitCode::from(u8::from(!report.clean)))
 }

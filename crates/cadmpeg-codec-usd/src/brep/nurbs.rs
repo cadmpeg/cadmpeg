@@ -75,14 +75,13 @@ fn distance_from_bracket_curve<const N: usize>(
     ((_, mut least), [mut left, mut right]): ((f64, f64), [f64; 2]),
     limit: Option<f64>,
 ) -> Option<f64> {
-    let distance = |t: f64| {
-        curve
-            .point_at(t)
-            .map(|point| squared_distance(point, target))
-    };
+    let mut cache = SpanPointCache::new(curve);
     let mut first = right - INVERSE_GOLDEN_RATIO * (right - left);
     let mut second = left + INVERSE_GOLDEN_RATIO * (right - left);
-    let (mut at_first, mut at_second) = (distance(first)?, distance(second)?);
+    let (mut at_first, mut at_second) = (
+        squared_distance(cache.point_at(first)?, target),
+        squared_distance(cache.point_at(second)?, target),
+    );
     let limit_bounds = limit.filter(|l| *l >= 0.0).map(|l| {
         let lo = (l * (1.0 - 4.0 * f64::EPSILON)).max(0.0);
         let hi = l * (1.0 + 4.0 * f64::EPSILON);
@@ -100,14 +99,105 @@ fn distance_from_bracket_curve<const N: usize>(
         if at_first <= at_second {
             (right, second, at_second) = (second, first, at_first);
             first = right - INVERSE_GOLDEN_RATIO * (right - left);
-            at_first = distance(first)?;
+            at_first = squared_distance(cache.point_at(first)?, target);
         } else {
             (left, first, at_first) = (first, second, at_second);
             second = left + INVERSE_GOLDEN_RATIO * (right - left);
-            at_second = distance(second)?;
+            at_second = squared_distance(cache.point_at(second)?, target);
         }
     }
     Some(least.min(at_first).min(at_second).sqrt())
+}
+
+/// Bit-identical NURBS point evaluator that caches the active knot span and
+/// polynomial-weight flag across clustered golden-section probes.
+struct SpanPointCache<'c, const N: usize> {
+    curve: &'c Nurbs<N>,
+    low: f64,
+    high: f64,
+    last: Option<usize>,
+    active: Option<(usize, usize, f64, f64, bool)>,
+}
+
+impl<'c, const N: usize> SpanPointCache<'c, N> {
+    fn new(curve: &'c Nurbs<N>) -> Self {
+        let low = curve.knots.get(curve.degree).copied().unwrap_or(f64::NAN);
+        let high = curve
+            .knots
+            .get(curve.points.len())
+            .copied()
+            .unwrap_or(f64::NAN);
+        let last = curve.points.len().checked_sub(1);
+        Self {
+            curve,
+            low,
+            high,
+            last,
+            active: None,
+        }
+    }
+
+    fn point_at(&mut self, t: f64) -> Option<[f64; N]> {
+        let degree = self.curve.degree;
+        let last = self.last?;
+        if degree > 3 || self.low.is_nan() || self.high.is_nan() {
+            return self.curve.point_at(t);
+        }
+        let knots = &self.curve.knots;
+        let points = &self.curve.points;
+        let weights = &self.curve.weights;
+        let t = t.clamp(self.low, self.high);
+        let (first, span, poly) = match self.active {
+            Some((first, span, lo, hi, poly))
+                if (t >= lo && t < hi) || (t >= self.high && span == last) =>
+            {
+                (first, span, poly)
+            }
+            _ => {
+                let span = if t >= self.high {
+                    last
+                } else {
+                    knots
+                        .partition_point(|knot| *knot <= t)
+                        .checked_sub(1)?
+                        .clamp(degree, last)
+                };
+                let first = span.checked_sub(degree)?;
+                let poly = weights
+                    .get(first..=span)
+                    .is_some_and(|w| w.iter().all(|v| *v == 1.0));
+                let lo = knots[span];
+                let hi = knots.get(span + 1).copied().unwrap_or(self.high);
+                self.active = Some((first, span, lo, hi, poly));
+                (first, span, poly)
+            }
+        };
+        if !poly {
+            return point_at(degree, knots, points, weights, t);
+        }
+        let mut work = [[0.0; N]; 4];
+        let pts = points.get(first..=span)?;
+        for (dst, src) in work[..=degree].iter_mut().zip(pts) {
+            *dst = *src;
+        }
+        for level in 1..=degree {
+            for j in (level..=degree).rev() {
+                let index = first + j;
+                let denominator = knots[index + degree + 1 - level] - knots[index];
+                let alpha = if denominator == 0.0 {
+                    0.0
+                } else {
+                    (t - knots[index]) / denominator
+                };
+                let one_minus = 1.0 - alpha;
+                let prev = work[j - 1];
+                for (dst, prev_val) in work[j].iter_mut().zip(prev) {
+                    *dst = alpha * *dst + one_minus * prev_val;
+                }
+            }
+        }
+        Some(work[degree])
+    }
 }
 
 fn within_points<const N: usize>(
@@ -542,8 +632,10 @@ impl<const N: usize> Nurbs<N> {
         interior.dedup();
         let mut removed = 0;
         for value in interior {
-            let last = knots.iter().rposition(|knot| *knot == value)?;
-            let multiplicity = knots.iter().filter(|knot| **knot == value).count();
+            let first = knots.partition_point(|k| *k < value);
+            let end = knots.partition_point(|k| *k <= value);
+            let last = end.checked_sub(1)?;
+            let multiplicity = end - first;
             removed += remove_knot(
                 self.degree,
                 &mut knots,
@@ -854,6 +946,17 @@ mod polynomial_tests {
             assert!(owned.within(near_target, exact_dist * (1.0 + 1e-12)));
             assert!(!seeds.within(near_target, exact_dist * 0.5));
             assert!(!owned.within(near_target, exact_dist * 0.5));
+
+            // Verify SpanPointCache matches point_at bit-for-bit across all spans.
+            let mut cache = super::SpanPointCache::new(&nurbs);
+            for step in 0..=80 {
+                let t = f64::from(step) / 80.0;
+                let cached = cache.point_at(t).unwrap();
+                let direct = nurbs.point_at(t).unwrap();
+                for axis in 0..3 {
+                    assert_eq!(cached[axis].to_bits(), direct[axis].to_bits());
+                }
+            }
         }
     }
 }

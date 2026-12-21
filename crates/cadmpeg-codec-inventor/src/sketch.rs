@@ -2015,12 +2015,55 @@ pub(crate) fn project(
 
     let mut read_entities = Vec::new();
     let mut block_curves = Vec::new();
+    let mut placed_by_sketch = HashMap::<_, Vec<usize>>::new();
+    let mut definitions = HashMap::<_, Vec<_>>::new();
+    for entity in &inventory.entities {
+        if matches!(
+            entity.kind,
+            PmDcSketchEntityKind::Line { .. }
+                | PmDcSketchEntityKind::Circle { .. }
+                | PmDcSketchEntityKind::Ellipse { .. }
+        ) {
+            definitions
+                .entry((
+                    entity.identity.segment_token.as_str(),
+                    entity.sketch.index(),
+                ))
+                .or_default()
+                .push(entity);
+        }
+    }
+    for curves in definitions.values_mut() {
+        curves.sort_by_key(|entity| entity.identity.record_ordinal);
+    }
     let mut projected_edges: Vec<(String, u32)> = Vec::new();
     let mut unresolved_projection_sources = 0usize;
     let mut unresolved_entities = 0usize;
     let mut carrier_conflicts = Vec::new();
     let mut degenerate = Vec::new();
     let mut rounded = Vec::new();
+    let members = inventory
+        .sketches
+        .iter()
+        .map(|sketch| {
+            sketch
+                .entities
+                .references()
+                .iter()
+                .filter_map(|reference| reference.index().checked_sub(1))
+                .collect::<HashSet<_>>()
+        })
+        .collect::<Vec<_>>();
+    let mut members_by_key = HashMap::new();
+    for (sketch, ordinals) in inventory.sketches.iter().zip(&members) {
+        members_by_key.insert(
+            (
+                sketch.identity.segment_token.as_str(),
+                sketch.identity.record_ordinal,
+            ),
+            ordinals,
+        );
+    }
     for entity in &inventory.entities {
         let key = (
             entity.identity.segment_token.as_str(),
@@ -2041,27 +2084,36 @@ pub(crate) fn project(
             unresolved_entities += 1;
             continue;
         };
-        if !sketch.entities.references().iter().any(|reference| {
-            entity
-                .identity
-                .record_ordinal
-                .checked_add(1)
-                .is_some_and(|next| reference.index() == next)
-        }) {
+        if !members_by_key
+            .get(&(key.0, sketch_ordinal))
+            .is_some_and(|ordinals| ordinals.contains(&key.1))
+        {
             unresolved_entities += 1;
             continue;
         }
         if curve::is_non_geometric(entity) {
             unresolved_entities += 1;
             if let Some(id) = sketch_id(sketch) {
-                let count = block_definition_curves(entity, &inventory.entities).len();
+                let curves = match entity.kind {
+                    PmDcSketchEntityKind::BlockInstance { definition, .. } => definitions
+                        .get(&(entity.identity.segment_token.as_str(), definition.index()))
+                        .map_or(&[][..], Vec::as_slice),
+                    _ => &[],
+                };
+                let count = curves.len();
                 ctx.charge_entities(
                     u64::try_from(count).map_err(CodecError::malformed)?,
                     "project Inventor sketch block curves",
                 )?;
                 if let Some((placed, native)) =
-                    place_block_curves(entity, &id, inventory, &raw_entities, line_decision)
+                    place_block_curves(entity, &id, curves, &raw_entities, line_decision)
                 {
+                    if !placed.is_empty() {
+                        placed_by_sketch
+                            .entry(id.clone())
+                            .or_default()
+                            .push(block_curves.len());
+                    }
                     block_curves.push(placed);
                     for decision in native {
                         match decision {
@@ -2220,10 +2272,8 @@ pub(crate) fn project(
             .filter(|entity| !construction_unknown(entity))
             .collect::<Vec<_>>();
         let mut loops = build_profiles(&profile_entities);
-        for placed in block_curves
-            .iter()
-            .filter(|placed| placed.first().is_some_and(|curve| curve.sketch == id))
-        {
+        for &at in placed_by_sketch.get(&id).into_iter().flatten() {
+            let placed = &block_curves[at];
             loops.extend(build_profiles(
                 &placed
                     .iter()
@@ -2385,10 +2435,10 @@ pub(crate) fn project(
     for constraint in &inventory.constraints {
         raw_constraint_by_native.insert(constraint.id(), constraint);
     }
-    let mut raw_sketch_by_id = HashMap::new();
-    for sketch in &inventory.sketches {
+    let mut members_by_id = HashMap::new();
+    for (sketch, ordinals) in inventory.sketches.iter().zip(&members) {
         if let Some(id) = sketch_id(sketch) {
-            raw_sketch_by_id.insert(id, sketch);
+            members_by_id.insert(id, ordinals);
         }
     }
     let previous_constraint_count = relations.len();
@@ -2402,17 +2452,9 @@ pub(crate) fn project(
         else {
             return false;
         };
-        raw_sketch_by_id
+        members_by_id
             .get(&constraint.sketch)
-            .is_some_and(|sketch| {
-                sketch.entities.references().iter().any(|reference| {
-                    raw_constraint
-                        .identity
-                        .record_ordinal
-                        .checked_add(1)
-                        .is_some_and(|next| reference.index() == next)
-                })
-            })
+            .is_some_and(|ordinals| ordinals.contains(&raw_constraint.identity.record_ordinal))
     });
     unresolved_constraints = count_removed(
         unresolved_constraints,
@@ -4528,6 +4570,7 @@ impl BlockPlacement {
 }
 
 /// The curves of a block instance's definition, in record order.
+#[cfg(test)]
 pub(crate) fn block_definition_curves<'a>(
     instance: &PmDcSketchEntity,
     entities: impl IntoIterator<Item = &'a PmDcSketchEntity>,
@@ -4641,7 +4684,7 @@ pub(crate) fn block_curve_id(
 fn place_block_curves(
     instance: &PmDcSketchEntity,
     sketch: &SketchId,
-    inventory: &SketchInventory,
+    curves: &[&PmDcSketchEntity],
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
     line_decision: impl Fn(&PmDcSketchEntity) -> read::LineDecision,
 ) -> Option<(Vec<read::ReadEntity>, Vec<read::LineDecision>)> {
@@ -4651,7 +4694,7 @@ fn place_block_curves(
     let placement = BlockPlacement::new(placement)?;
     let mut placed = Vec::new();
     let mut native = Vec::new();
-    for curve in block_definition_curves(instance, &inventory.entities) {
+    for &curve in curves {
         let decision = line_decision(curve);
         if !matches!(decision, read::LineDecision::Project) {
             native.push(decision);

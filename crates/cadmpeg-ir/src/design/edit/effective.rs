@@ -545,10 +545,9 @@ impl CadIr {
             }
             AppearanceTarget::Edge(_) | AppearanceTarget::Vertex(_) => {
                 body.as_ref().is_some_and(|body| {
-                    !topology.faces.iter().any(|face| {
-                        holding_body(&topology, &AppearanceTarget::Face(face.id.clone())).as_ref()
-                            == Some(body)
-                    })
+                    !face_bodies(&topology)
+                        .values()
+                        .any(|owner| *owner == Some(body))
                 })
             }
             _ => false,
@@ -1332,6 +1331,28 @@ impl PathResolver<'_> {
 }
 
 /// The body that holds an entity in `topology`.
+fn face_bodies(
+    topology: &Topology,
+) -> std::collections::BTreeMap<&crate::ids::FaceId, Option<&BodyId>> {
+    let mut regions = std::collections::BTreeMap::new();
+    for region in &topology.regions {
+        regions.entry(&region.id).or_insert(&region.body);
+    }
+    let mut shells = std::collections::BTreeMap::new();
+    for shell in &topology.shells {
+        shells
+            .entry(&shell.id)
+            .or_insert(regions.get(&shell.region).copied());
+    }
+    let mut faces = std::collections::BTreeMap::new();
+    for face in &topology.faces {
+        faces
+            .entry(&face.id)
+            .or_insert(shells.get(&face.shell).copied().flatten());
+    }
+    faces
+}
+
 fn holding_body(topology: &Topology, entity: &AppearanceTarget) -> Option<BodyId> {
     let of_shell = |shell: &crate::topology::Shell| {
         topology
@@ -1378,11 +1399,33 @@ fn holding_body(topology: &Topology, entity: &AppearanceTarget) -> Option<BodyId
             .find(|shell| shell.free_vertices().any(|id| id == vertex))
             .and_then(of_shell)
             .or_else(|| {
+                let faces = face_bodies(topology);
+                let mut loops = std::collections::BTreeMap::new();
+                for record in &topology.loops {
+                    loops.entry(&record.id).or_insert(&record.face);
+                }
+                let mut owners = std::collections::BTreeMap::new();
+                let mut regions = std::collections::BTreeMap::new();
+                for region in &topology.regions {
+                    regions.entry(&region.id).or_insert(&region.body);
+                }
+                for shell in &topology.shells {
+                    let body = regions.get(&shell.region).copied();
+                    for edge in shell.wire_edges() {
+                        owners.entry(edge).or_insert(body);
+                    }
+                }
+                for record in &topology.coedges {
+                    owners.entry(&record.edge).or_insert_with(|| {
+                        let face = loops.get(&record.owner_loop)?;
+                        faces.get(*face).copied().flatten()
+                    });
+                }
                 topology
                     .edges
                     .iter()
                     .filter(|record| record.vertices().any(|end| end == vertex))
-                    .find_map(|record| of_edge(&record.id))
+                    .find_map(|record| owners.get(&record.id).copied().flatten().cloned())
             }),
         AppearanceTarget::Record { arena, id } if arena.as_str() == "subds" => topology
             .shells

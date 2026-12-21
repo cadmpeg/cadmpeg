@@ -2066,28 +2066,10 @@ pub(super) fn project(
             );
             continue;
         }
-        let mut first_storage = [0_u8; 64];
-        let mut second_storage = [0_u8; 64];
-        let first_id = crate::ids::directory_lookup_key(
-            "iges:model:curve#D",
-            first_sequence,
-            &mut first_storage,
-        );
-        let second_id = crate::ids::directory_lookup_key(
-            "iges:model:curve#D",
-            second_sequence,
-            &mut second_storage,
-        );
-        let first_curve = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| Some(curve.id.as_str()) == first_id);
-        let second_curve = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| Some(curve.id.as_str()) == second_id);
+        let first_id = crate::ids::curve(&crate::ids::Stem::directory(first_sequence));
+        let first_curve = composite_index.curve_by_id(ir, &first_id);
+        let second_id = crate::ids::curve(&crate::ids::Stem::directory(second_sequence));
+        let second_curve = composite_index.curve_by_id(ir, &second_id);
         let missing_rail = match (first_curve, second_curve) {
             (None, _) => Some(first_sequence),
             (_, None) => Some(second_sequence),
@@ -2793,7 +2775,7 @@ pub(super) fn project(
             }
         };
         let axis_id = crate::ids::curve(&crate::ids::Stem::directory(axis_sequence));
-        let Some(axis_curve) = ir.geometry.curves.iter().find(|curve| curve.id == axis_id) else {
+        let Some(axis_curve) = composite_index.curve_by_id(ir, &axis_id) else {
             super::push_geometry_loss_needing(
                 &mut losses,
                 entry,

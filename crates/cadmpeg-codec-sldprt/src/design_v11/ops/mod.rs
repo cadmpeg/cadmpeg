@@ -516,6 +516,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Hole => Some(hole::hole(reader)),
         OperationFamily::Thread => Some(hole::thread(reader)),
         OperationFamily::Pattern => Some(pattern::read(reader)),
+        OperationFamily::BoundaryFill => Some(surface::boundary_fill(reader)),
         OperationFamily::Extend => Some(surface::extend(reader)),
         OperationFamily::ImplicitSweep => Some(surface::ruled(reader)),
         OperationFamily::Knit => Some(surface::knit(reader)),
@@ -533,6 +534,11 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Revolve => Some(revolve::revolve(reader)),
         OperationFamily::Loft => Some(swept::loft(reader)),
         OperationFamily::Rib => Some(swept::rib(reader)),
+        OperationFamily::Sweep
+            if reader.record.input_class.as_deref() == Some("moWeldMemberFeat_c") =>
+        {
+            Some(swept::member(reader))
+        }
         OperationFamily::Sweep => Some(swept::sweep(reader)),
         _ => None,
     }

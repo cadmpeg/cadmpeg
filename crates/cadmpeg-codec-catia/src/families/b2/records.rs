@@ -2907,18 +2907,25 @@ pub(crate) fn b2_resolved_revolutions_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<B2ResolvedRevolution> {
-    let circles = b2_circles_from_records(data, records).collect::<Vec<_>>();
+    let mut profiles = std::collections::BTreeMap::new();
+    for circle in b2_circles_from_records(data, records) {
+        let key = (
+            circle.range.lower().to_bits(),
+            circle.range.upper().to_bits(),
+        );
+        profiles
+            .entry(key)
+            .and_modify(|profile| *profile = None)
+            .or_insert(Some(circle));
+    }
     b2_revolutions_from_records(data, records)
         .enumerate()
         .filter_map(|(revolution_index, revolution)| {
-            let mut profiles = circles.iter().filter(|circle| {
-                circle.range.lower().to_bits() == revolution.profile_range.lower().to_bits()
-                    && circle.range.upper().to_bits() == revolution.profile_range.upper().to_bits()
-            });
-            let profile = profiles.next()?;
-            if profiles.next().is_some() {
-                return None;
-            }
+            let key = (
+                revolution.profile_range.lower().to_bits(),
+                revolution.profile_range.upper().to_bits(),
+            );
+            let profile = profiles.get(&key)?.as_ref()?;
             Some(B2ResolvedRevolution {
                 revolution_index,
                 revolution,

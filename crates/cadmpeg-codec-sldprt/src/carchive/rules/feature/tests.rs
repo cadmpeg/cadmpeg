@@ -1848,6 +1848,7 @@ fn a_drafted_extrusion_block_behind_the_reader_needs_a_display_object_at_plus_40
 
 mod axis_tail;
 mod bend;
+mod bend_data;
 mod bend_table;
 mod block_ends;
 mod break_corner;
@@ -1864,8 +1865,11 @@ mod framed_identity;
 mod helix;
 mod hem;
 mod hem_bend;
+mod loft_body_list;
+mod plane_bare_face;
 mod plane_component_tail;
 mod plane_geometry;
+mod pmark_close;
 mod radius_dimension;
 mod reference_dimension;
 mod revolve_axis;
@@ -1875,11 +1879,13 @@ mod spatial_dimension_handle;
 mod spatial_profile;
 mod suppression_flag;
 mod thread_end;
+mod two_reference_point;
 
 mod bounding_box_bodies;
 mod header_forms;
 mod hole_data;
 mod mark_record;
+mod owner_tail;
 mod profile_instance;
 
 /// A `moDetailFolder_c` with an empty block whose 64-byte tail is followed by `tail`, then a

@@ -131,6 +131,86 @@ fn later_rollback_state_shares_unchanged_records_with_its_base() {
 }
 
 #[test]
+fn rollback_edge_without_vertices_takes_its_stated_end_points() {
+    let state = json!([{"id":"plate","faces":[],"vertices":[],"edges":[{"id":"upright","vertices":[],
+        "curve":{"type":"LINE","origin":[0.0,0.0,0.0],"direction":[0.0,0.0,1.0]},
+        "geometry":{"startPoint":{"x":0.0,"y":0.0,"z":0.0},"endPoint":{"x":0.0,"y":0.0,"z":0.002}}}]}]);
+    let result = decode(&bundle(&[json!([]), json!([]), state.clone(), state]));
+    let records = &result
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .map(|evaluation| &evaluation.content.as_ref().unwrap().delta.records)
+        .find(|records| !records.edges.is_empty())
+        .unwrap();
+    assert_eq!(records.edges.len(), 1);
+    let rows = json::to_value(records).unwrap();
+    let find = |arena: &str, id: &serde_json::Value| {
+        rows[arena]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| &row["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let z = |role: &str| {
+        let vertex = find("vertices", &rows["edges"][0]["ends"][role]);
+        find("points", &vertex["point"])["position"]["z"]
+            .as_f64()
+            .unwrap()
+    };
+    assert!(z("start").abs() < 1e-9);
+    assert!((z("end") - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn rollback_records_carry_their_onshape_ids_as_native_names() {
+    let result = decode(&bundle_of(
+        "hole-forms",
+        &[
+            json!([]),
+            json!([]),
+            body(0.002),
+            body(0.002),
+            body(0.002),
+            body(0.004),
+        ],
+    ));
+    let states = &result.ir().design.evaluations;
+    let names = |i: usize| &states[i].content.as_ref().unwrap().delta.names;
+    let natives: std::collections::BTreeSet<(String, String)> = names(1)
+        .iter()
+        .map(|(entity, entry)| {
+            let entity = json::to_value(entity).unwrap();
+            let entry = json::to_value(entry.as_ref().unwrap()).unwrap();
+            assert_eq!(entry["native"]["codec"], "onshape");
+            (
+                entity["kind"].as_str().unwrap().to_owned(),
+                entry["native"]["value"]["value"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    let expected: std::collections::BTreeSet<(String, String)> = [
+        ("body", "plate"),
+        ("face", "entry"),
+        ("edge", "side"),
+        ("vertex", "a"),
+        ("vertex", "b"),
+    ]
+    .into_iter()
+    .map(|(kind, native)| (kind.to_owned(), native.to_owned()))
+    .collect();
+    assert_eq!(natives, expected);
+    assert!(names(2).is_empty());
+    assert!(names(3).is_empty());
+}
+
+#[test]
 fn rollback_carriers_report_each_assumption_once() {
     let mut state = body(0.002);
     state[0]["faces"]

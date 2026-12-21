@@ -299,29 +299,26 @@ impl FeatureVariableTable {
 
     /// Reconcile repeated and complementary section-point rows by identity.
     pub(crate) fn reconciled_points(&self) -> ReconciledPoints<[Option<f64>; 2]> {
-        let mut point_ids = BTreeSet::new();
+        let mut by_point = BTreeMap::new();
         for row in self
             .rows
             .iter()
             .filter(|row| matches!(row.variable_type, VariableType::U | VariableType::V))
         {
-            point_ids.insert(row.key);
+            by_point.entry(row.key).or_insert_with(Vec::new).push(row);
         }
         let mut points = BTreeMap::new();
         let mut ambiguous = BTreeSet::new();
-        for point_id in point_ids {
+        for (point_id, rows) in by_point {
             let mut point = [None; 2];
-            let mut conflict = self.rows.iter().any(|row| {
-                row.key == point_id
-                    && matches!(row.variable_type, VariableType::U | VariableType::V)
-                    && row.value == ScalarLane::OpaqueFullWidth
-            });
+            let mut conflict = rows
+                .iter()
+                .any(|row| row.value == ScalarLane::OpaqueFullWidth);
             for coordinate in 0..2 {
                 let variable_type = [VariableType::U, VariableType::V][coordinate];
                 let values = || {
-                    self.rows
-                        .iter()
-                        .filter(|row| row.key == point_id && row.variable_type == variable_type)
+                    rows.iter()
+                        .filter(|row| row.variable_type == variable_type)
                         .filter_map(|row| row.value.value())
                 };
                 let Some(first) = values().next() else {
@@ -707,11 +704,15 @@ impl FeatureTrimEntityTable {
 
     /// Whether each retained external entity identifier occurs once.
     pub(crate) fn has_unique_external_ids(&self) -> bool {
-        self.rows.iter().enumerate().all(|(index, row)| {
-            self.rows[..index]
-                .iter()
-                .all(|previous| previous.external_id != row.external_id)
-        })
+        self.unique_external_ids().is_some()
+    }
+
+    pub(crate) fn unique_external_ids(&self) -> Option<std::collections::BTreeSet<u32>> {
+        let mut ids = std::collections::BTreeSet::new();
+        self.rows
+            .iter()
+            .all(|row| ids.insert(row.external_id))
+            .then_some(ids)
     }
 }
 
@@ -805,38 +806,31 @@ impl FeatureOrderTable {
 
     /// Resolve a generated-entity position to its section entity identifier.
     pub(crate) fn external_id(&self, internal_id: u32) -> Option<u32> {
-        self.is_complete().then_some(())?;
-        let mut matches = self
-            .rows
-            .iter()
-            .filter(|row| row.internal_id == internal_id);
-        let row = matches.next()?;
-        (matches.next().is_none()
-            && self
-                .rows
-                .iter()
-                .filter(|candidate| candidate.external_id == row.external_id)
-                .count()
-                == 1)
-            .then_some(row.external_id)
+        let external_id =
+            self.only_partner(internal_id, |row| (row.internal_id, row.external_id))?;
+        let inverse = self.only_partner(external_id, |row| (row.external_id, row.internal_id))?;
+        (inverse == internal_id).then_some(external_id)
     }
 
     /// Resolve a section entity identifier to its generated-entity position.
     pub(crate) fn internal_id(&self, external_id: u32) -> Option<u32> {
+        let internal_id =
+            self.only_partner(external_id, |row| (row.external_id, row.internal_id))?;
+        let inverse = self.only_partner(internal_id, |row| (row.internal_id, row.external_id))?;
+        (inverse == external_id).then_some(internal_id)
+    }
+
+    /// The one identifier that every row of a complete table pairs with `key`.
+    fn only_partner(&self, key: u32, pair: impl Fn(&FeatureOrderRow) -> (u32, u32)) -> Option<u32> {
         self.is_complete().then_some(())?;
-        let mut matches = self
+        let mut partners = self
             .rows
             .iter()
-            .filter(|row| row.external_id == external_id);
-        let row = matches.next()?;
-        (matches.next().is_none()
-            && self
-                .rows
-                .iter()
-                .filter(|candidate| candidate.internal_id == row.internal_id)
-                .count()
-                == 1)
-            .then_some(row.internal_id)
+            .map(pair)
+            .filter(|&(candidate, _)| candidate == key)
+            .map(|(_, partner)| partner);
+        let partner = partners.next()?;
+        partners.all(|other| other == partner).then_some(partner)
     }
 }
 
@@ -3116,12 +3110,10 @@ fn trim_vertex_entry_bounds(
             return None;
         }
     }
-    (value_count >= 3 && cursor < end).then_some((
-        value_count - 1,
-        vertex_id?,
-        cursor + 1,
-        entities_start,
-    ))
+    if value_count < 3 || cursor >= end {
+        return None;
+    }
+    Some((value_count - 1, vertex_id?, cursor + 1, entities_start))
 }
 
 fn trim_vertex_entry(payload: &[u8], offset: usize, end: usize) -> Option<(Vec<u32>, u32, usize)> {
@@ -3978,6 +3970,31 @@ fn entity_intersection(
         .then_some(first)
 }
 
+/// The identifier pairs of the order rows read so far. One pair can recur
+/// with a different bitmask; an identifier never takes a second partner.
+#[derive(Default)]
+struct OrderPairs {
+    internal_by_external: BTreeMap<u32, u32>,
+    external_by_internal: BTreeMap<u32, u32>,
+    rows: BTreeSet<(u32, u32, u32)>,
+}
+
+impl OrderPairs {
+    fn admit(&mut self, external_id: u32, internal_id: u32, bitmask: u32) -> bool {
+        *self
+            .internal_by_external
+            .entry(external_id)
+            .or_insert(internal_id)
+            == internal_id
+            && *self
+                .external_by_internal
+                .entry(internal_id)
+                .or_insert(external_id)
+                == external_id
+            && self.rows.insert((external_id, internal_id, bitmask))
+    }
+}
+
 fn order_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureOrderTable> {
     let view = View::over_retained(payload).child(start, end)?;
     let table = find_bytes(payload, b"order_table\0", start, end)?;
@@ -4019,8 +4036,7 @@ fn order_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureOrderT
         cursor += 1;
     }
     let mut rows = Vec::new();
-    let mut external_ids = BTreeSet::new();
-    let mut internal_ids = BTreeSet::new();
+    let mut pairs = OrderPairs::default();
     // A decoded prototype row is one of the declared rows. A declared count of
     // zero with the prototype row present states a body-row count the table
     // cannot hold, and refuses the table.
@@ -4062,14 +4078,9 @@ fn order_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureOrderT
         if !row_separator && !table_boundary {
             break;
         }
-        if external_ids.contains(&external_id) {
+        if !pairs.admit(external_id, internal_id, bitmask) {
             break;
         }
-        external_ids.insert(external_id);
-        if internal_ids.contains(&internal_id) {
-            break;
-        }
-        internal_ids.insert(internal_id);
         rows.push(FeatureOrderRow {
             external_id,
             internal_id,
@@ -4142,8 +4153,7 @@ fn positional_order_table(
     };
     let mut rows = Vec::new();
     let (mut cursor, null_reference) = prototype.unwrap_or((end, false));
-    let mut external_ids = BTreeSet::new();
-    let mut internal_ids = BTreeSet::new();
+    let mut pairs = OrderPairs::default();
     while cursor < end && rows.len() < row_limit {
         let row_offset = cursor;
         let (external_id, next) = segment_int(payload, cursor);
@@ -4159,14 +4169,9 @@ fn positional_order_table(
             break;
         }
         let next = tail.position();
-        if external_ids.contains(&external_id) {
+        if !pairs.admit(external_id, internal_id, bitmask) {
             break;
         }
-        external_ids.insert(external_id);
-        if internal_ids.contains(&internal_id) {
-            break;
-        }
-        internal_ids.insert(internal_id);
         let row = FeatureOrderRow {
             external_id,
             internal_id,
@@ -4176,10 +4181,10 @@ fn positional_order_table(
         cursor = next;
         if rows.len() + 1 == row_limit {
             let at_boundary = cursor == end
-                || view
-                    .child(cursor, end)?
-                    .u8()
-                    .is_some_and(|byte| matches!(byte, 0xe0 | 0xe2 | 0xf1 | 0xf3));
+                || matches!(
+                    view.child(cursor, end)?.window(),
+                    [0xe0 | 0xe2 | 0xf1 | 0xf3, ..] | [0xf2, psb::token::ENTITY_REF, ..]
+                );
             if at_boundary {
                 rows.push(row);
             }
@@ -8376,6 +8381,55 @@ mod tests {
     }
 
     #[test]
+    fn order_table_keeps_a_pair_repeated_under_another_bitmask() {
+        let table = |rows: &[u8]| {
+            let mut payload = b"order_table\0\xf8\x04\xf7\x42\xfb\xe2\
+                \xe0\x01ext_id\0\x07\xe0\x01int_id\0\x01\xe0\x01bitmask\0\x22\
+                \xf1\xf7\x42\xe2"
+                .to_vec();
+            payload.extend_from_slice(rows);
+            payload.extend_from_slice(b"\xe0\x01next\0");
+            order_table(&payload, 0, payload.len()).expect("order table")
+        };
+
+        let repeated = table(b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x09\x02\x04\xe2");
+        assert!(repeated.is_complete());
+        assert_eq!(repeated.internal_id(9), Some(2));
+        assert_eq!(repeated.external_id(2), Some(9));
+
+        for rows in [
+            // One external identifier with two internal ones, the reverse,
+            // and one row stated twice.
+            b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x09\x03\x04\xe2",
+            b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x08\x02\x04\xe2",
+            b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x09\x02\x22\xe2",
+        ] {
+            let conflicting = table(rows);
+            assert!(!conflicting.is_complete());
+            assert_eq!(conflicting.internal_id(9), None);
+        }
+    }
+
+    #[test]
+    fn positional_order_table_ends_its_last_row_at_a_table_separator() {
+        let rows = |separator: &[u8]| {
+            let mut payload = b"prefix\xf8\x04\xf7\x42\xfb\xe2\xf7\x43\x04\x00\x22\xf1\xf7\x42\xe2\
+                \x05\x01\x00\xe2\x06\x02\x00\xe2\x07\x03\x04"
+                .to_vec();
+            payload.extend_from_slice(separator);
+            positional_order_table(&payload, 0, payload.len(), 66)
+                .expect("order table")
+                .rows
+                .iter()
+                .map(|row| (row.external_id, row.internal_id, row.bitmask))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(rows(b"\xf2\xf7\x43"), [(5, 1, 0), (6, 2, 0), (7, 3, 4)]);
+        assert_eq!(rows(b"\xf2\x00"), [(5, 1, 0), (6, 2, 0)]);
+    }
+
+    #[test]
     fn relation_body_rows_state_preserves_invalid_zero_and_empty_counts() {
         assert_eq!(
             RelationBodyRows::from_declared(0),
@@ -8455,6 +8509,18 @@ mod tests {
 
         let mut offset = 0;
         assert_eq!(super::segment_slots(&payload, &mut offset, 1), None);
+    }
+
+    #[test]
+    fn trim_vertex_entry_bounds_rejects_short_uncounted_entries_without_underflow() {
+        assert_eq!(super::trim_vertex_entry_bounds(&[0], 0, 1), None);
+        assert_eq!(super::trim_vertex_entry_bounds(&[1, 0], 0, 2), None);
+        assert_eq!(super::trim_vertex_entry_bounds(&[1, 2, 0], 0, 3), None);
+        assert_eq!(super::trim_vertex_entry_bounds(&[1, 2, 3], 0, 3), None);
+        assert_eq!(
+            super::trim_vertex_entry_bounds(&[1, 2, 3, 0], 0, 4),
+            Some((2, 3, 4, 0))
+        );
     }
 }
 

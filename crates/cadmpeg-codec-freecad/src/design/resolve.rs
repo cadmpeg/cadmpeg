@@ -93,8 +93,23 @@ pub(crate) fn resolve_operation_selections(
             .all(|body| body_ids.contains(body.as_str()))
             .then(|| outputs.clone())
     };
+    let mut unique = FastMap::default();
+    for p in properties {
+        if p.name == "Shape" || (p.name == "Edges" && p.type_name == "Part::PropertyFilletEdges") {
+            unique
+                .entry((p.owner.as_str(), p.name.as_str()))
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(p));
+        }
+    }
     let resolver = Resolver {
-        properties,
+        by_id: properties
+            .iter()
+            .rev()
+            .map(|p| (p.id.as_str(), p))
+            .collect(),
+        shapes: shapes_by_owner(properties),
+        unique,
         occurrences: occurrences_by_key::<FastBuildHasher>(occurrences),
         precedes: &precedes,
         faces,
@@ -110,8 +125,18 @@ pub(crate) fn resolve_operation_selections(
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
+fn shapes_by_owner(properties: &[PropertyRecord]) -> FastMap<&str, &PropertyRecord> {
+    properties
+        .iter()
+        .rev()
+        .filter(|p| p.name == "Shape")
+        .map(|p| (p.owner.as_str(), p))
+        .collect()
+}
 struct Resolver<'a> {
-    properties: &'a [PropertyRecord],
+    by_id: FastMap<&'a str, &'a PropertyRecord>,
+    shapes: FastMap<&'a str, &'a PropertyRecord>,
+    unique: FastMap<(&'a str, &'a str), Option<&'a PropertyRecord>>,
     occurrences: FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
     /// Whether the second object is a dependency of the first and comes
     /// before it.
@@ -161,10 +186,7 @@ impl Resolver<'_> {
     /// The bodies of the objects selection property `property` links, where
     /// they are distinct.
     fn bodies(&self, property: &str) -> Option<Vec<BodyId>> {
-        let selection = self
-            .properties
-            .iter()
-            .find(|candidate| candidate.id == property)?;
+        let selection = self.by_id.get(property)?;
         let mut bodies = Vec::new();
         for link in selection.links() {
             let link = link.as_ref()?;
@@ -193,10 +215,7 @@ impl Resolver<'_> {
         indexed_name: &'static str,
         entities: &FastMap<&str, &T>,
     ) -> Option<Vec<T>> {
-        let selection = self
-            .properties
-            .iter()
-            .find(|candidate| candidate.id == property)?;
+        let selection = self.by_id.get(property)?;
         let mut ids = Vec::new();
         for link in selection.links() {
             let link = link.as_ref()?;
@@ -207,10 +226,7 @@ impl Resolver<'_> {
             {
                 return None;
             }
-            let shape = self
-                .properties
-                .iter()
-                .find(|property| property.owner == object && property.name == "Shape")?;
+            let shape = self.shapes.get(object)?;
             for subelement in link.subelements() {
                 // A mapped name ends with its indexed name after the last `.`.
                 let indexed = subelement.rsplit('.').next()?;
@@ -230,19 +246,11 @@ impl Resolver<'_> {
         {
             return None;
         }
-        let base = self
-            .properties
-            .iter()
-            .find(|property| property.id == base)?;
+        let base = self.by_id.get(base)?;
         if base.name != "Base" || base.type_name != "App::PropertyLink" {
             return None;
         }
-        let edges = crate::native::unique_property(self.properties.iter(), |property| {
-            property.owner == base.owner
-                && property.name == "Edges"
-                && property.type_name == "Part::PropertyFilletEdges"
-        });
-        edges.ok().flatten()?;
+        self.unique.get(&(base.owner.as_str(), "Edges"))?.as_ref()?;
         let [Some(link)] = base.links() else {
             return None;
         };
@@ -253,11 +261,7 @@ impl Resolver<'_> {
         {
             return None;
         }
-        let shape = crate::native::unique_property(self.properties.iter(), |property| {
-            Some(property.owner.as_str()) == Some(target) && property.name == "Shape"
-        })
-        .ok()
-        .flatten()?;
+        let shape = self.unique.get(&(target, "Shape")).copied().flatten()?;
         numbers
             .iter()
             .map(|number| self.entity(shape, "Edge", usize::try_from(*number).ok()?, &self.edges))
@@ -322,11 +326,12 @@ pub(crate) fn collect_pick_witnesses(
     let owners = feature_owners(ir);
     let index = occurrences_by_key::<FastBuildHasher>(occurrences);
     let mut needed = FastMap::<&str, &'static str>::default();
+    let shapes = shapes_by_owner(properties);
     visit_design_picks_ref(ir, |pick| {
         if pick.resolved.is_some() || pick.witness.is_some() {
             return;
         }
-        if let Some((kind, id)) = native_occurrence(pick, &owners, properties, &index) {
+        if let Some((kind, id)) = native_occurrence(pick, &owners, &shapes, &index) {
             needed.entry(id).or_insert(kind);
         }
     });
@@ -334,11 +339,56 @@ pub(crate) fn collect_pick_witnesses(
         return FastMap::default();
     }
     let mut witnesses = FastMap::<String, Witness>::default();
+    let topology = &ir.geometry;
+    let lookup = WitnessIndex {
+        vertices: topology
+            .vertices
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        points: topology
+            .points
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        edges: topology
+            .edges
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        curves: topology
+            .curves
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        surfaces: topology
+            .surfaces
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+        faces: topology
+            .faces
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
+    };
     for (id, kind) in needed {
         let witness = if kind == "Edge" {
-            edge_witness(&ir.geometry, id)
+            edge_witness(&ir.geometry, &lookup, id)
         } else {
-            face_witness(&ir.geometry, id)
+            face_witness(&ir.geometry, &lookup, id)
         };
         if let Some(witness) = witness {
             witnesses.insert(id.to_owned(), witness);
@@ -393,7 +443,7 @@ pub(crate) fn resolve_state_picks(
     let current_entities = current_state_entities(ir);
     let ctx = StatePickContext {
         owners: &owners,
-        properties,
+        properties: &shapes_by_owner(properties),
         occurrences: &index,
         state_ids,
         current_entities: &current_entities,
@@ -475,7 +525,7 @@ fn current_state_entities(ir: &CadIr) -> HashSet<String> {
 
 struct StatePickContext<'a> {
     owners: &'a HashMap<cadmpeg_ir::design::ids::FeatureId, String>,
-    properties: &'a [PropertyRecord],
+    properties: &'a FastMap<&'a str, &'a PropertyRecord>,
     occurrences: &'a FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
     state_ids: &'a HashMap<cadmpeg_ir::design::ids::FeatureId, HashMap<String, String>>,
     current_entities: &'a HashSet<String>,
@@ -835,7 +885,7 @@ fn feature_owners(ir: &CadIr) -> HashMap<cadmpeg_ir::design::ids::FeatureId, Str
 fn native_occurrence<'a>(
     pick: &cadmpeg_ir::design::selection::Picked,
     owners: &HashMap<cadmpeg_ir::design::ids::FeatureId, String>,
-    properties: &[PropertyRecord],
+    properties: &FastMap<&str, &PropertyRecord>,
     occurrences: &FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
 ) -> Option<(&'static str, &'a str)> {
     use cadmpeg_ir::design::names::NativeNameValue;
@@ -847,9 +897,7 @@ fn native_occurrence<'a>(
         return None;
     };
     let object = owners.get(owner)?;
-    let shape = properties
-        .iter()
-        .find(|p| &p.owner == object && p.name == "Shape")?;
+    let shape = properties.get(object.as_str())?;
     let name = pick.native.as_ref()?;
     let NativeNameValue::Text(name) = &name.value else {
         return None;
@@ -1114,8 +1162,17 @@ fn visit_design_picks_ref(ir: &CadIr, mut f: impl FnMut(&cadmpeg_ir::design::sel
     }
 }
 
+struct WitnessIndex<'a> {
+    vertices: HashMap<&'a str, usize>,
+    points: HashMap<&'a str, usize>,
+    edges: HashMap<&'a str, usize>,
+    curves: HashMap<&'a str, usize>,
+    surfaces: HashMap<&'a str, usize>,
+    faces: HashMap<&'a str, usize>,
+}
 fn edge_witness(
     topology: &cadmpeg_ir::document::Topology,
+    lookup: &WitnessIndex<'_>,
     edge_id: &str,
 ) -> Option<cadmpeg_ir::design::selection::Witness> {
     use cadmpeg_ir::design::selection::Witness;
@@ -1123,13 +1180,10 @@ fn edge_witness(
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-    let edge = topology
-        .edges
-        .iter()
-        .find(|edge| edge.id.as_str() == edge_id)?;
+    let edge = &topology.edges[*lookup.edges.get(edge_id)?];
     let vertex_point = |id: &cadmpeg_ir::ids::VertexId| -> Option<FinitePoint3> {
-        let vertex = topology.vertices.iter().find(|v| &v.id == id)?;
-        let point = topology.points.iter().find(|p| p.id == vertex.point)?;
+        let vertex = &topology.vertices[*lookup.vertices.get(id.as_str())?];
+        let point = &topology.points[*lookup.points.get(vertex.point.as_str())?];
         Some(point.position())
     };
     let endpoints = edge
@@ -1138,7 +1192,7 @@ fn edge_witness(
         .and_then(|ends| Some([vertex_point(&ends.start)?, vertex_point(&ends.end)?]));
     let curve = edge
         .curve()
-        .and_then(|id| topology.curves.iter().find(|curve| &curve.id == id));
+        .and_then(|id| lookup.curves.get(id.as_str()).map(|&i| &topology.curves[i]));
     let midpoint = endpoints.and_then(|[a, b]| {
         let (a, b) = (a.get(), b.get());
         FinitePoint3::new(Point3::new(
@@ -1200,19 +1254,14 @@ fn edge_witness(
 
 fn face_witness(
     topology: &cadmpeg_ir::document::Topology,
+    lookup: &WitnessIndex<'_>,
     face_id: &str,
 ) -> Option<cadmpeg_ir::design::selection::Witness> {
     use cadmpeg_ir::design::selection::Witness;
     use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry};
 
-    let face = topology
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == face_id)?;
-    let surface_record = topology
-        .surfaces
-        .iter()
-        .find(|surface| surface.id == face.surface)?;
+    let face = &topology.faces[*lookup.faces.get(face_id)?];
+    let surface_record = &topology.surfaces[*lookup.surfaces.get(face.surface.as_str())?];
     let solved = surface_record.geometry.solved()?;
     let (point, direction, surface) = match solved {
         SolvedSurfaceGeometry::Plane(plane) => {

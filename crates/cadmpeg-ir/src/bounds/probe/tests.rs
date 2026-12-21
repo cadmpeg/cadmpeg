@@ -65,7 +65,7 @@ fn unlimited() -> CanonicalAdmission<'static, 'static> {
 
 fn deep_document() -> Value {
     json!({
-        "ir_version": "11",
+        "ir_version": "12",
         "geometry": {
             "edges": [{"id": "e", "x": nest(MAX_DOCUMENT_DEPTH - 3)}],
             "points": [

@@ -36,9 +36,7 @@ pub(crate) fn is_drawing<'a>(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(_) => return Ok(false),
     };
-    Ok(TypeTable::parse(bytes.window()).is_some_and(|types| {
-        (0..=u16::MAX).any(|form| types.class_name(form, 0) == Some("JSheets Object"))
-    }))
+    Ok(TypeTable::parse(bytes.window()).is_some_and(|types| types.has_class("JSheets Object")))
 }
 
 pub(crate) fn project<'a>(
@@ -496,6 +494,14 @@ fn views(
     ordered_views.sort_by_key(|o| o.id);
     tables.sort_by_key(|o| o.id);
     let paired = ordered_views.len() == tables.len();
+    let sheet_indices = ir
+        .model
+        .drawings
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| matches!(row.definition, DrawingDefinition::Sheet(_)))
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<BTreeMap<_, _>>();
     for (ordinal, object) in ordered_views.into_iter().enumerate() {
         if projection.is_none() {
             losses
@@ -602,14 +608,18 @@ fn views(
         }
         let drawing = id(object.id);
         if let Some([owner]) = owners.get(&object.id).map(Vec::as_slice) {
-            if let Some(sheet) = ir.model.drawings.iter_mut().find_map(|record| {
-                if record.id == *owner {
-                    if let DrawingDefinition::Sheet(sheet) = &mut record.definition {
-                        return Some(sheet);
+            if let Some(sheet) = sheet_indices
+                .get(owner)
+                .and_then(|&i| ir.model.drawings.get_mut(i))
+                .and_then(|record| {
+                    if record.id == *owner {
+                        if let DrawingDefinition::Sheet(sheet) = &mut record.definition {
+                            return Some(sheet);
+                        }
                     }
-                }
-                None
-            }) {
+                    None
+                })
+            {
                 sheet.items.push(Placed {
                     drawing: drawing.clone(),
                     position,

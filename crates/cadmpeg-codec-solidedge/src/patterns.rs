@@ -492,6 +492,13 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for entry in listed.iter().filter(|entry| entry.kind == Kind::Group) {
         let Some(group) = cluster.object(entry.object) else {
             continue;
@@ -520,7 +527,10 @@ pub(crate) fn project(
                     ));
                 }
                 let id = feature_id(entry.object);
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&i| ir.design.features.get_mut(i))
+                {
                     feature.definition.operation = operation;
                 }
             }

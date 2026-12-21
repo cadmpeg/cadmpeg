@@ -47,8 +47,8 @@ use crate::assembly::{
     self, Assembly, Constraint, Datum, DatumKind, Datums, Inclusion, MateKind, Placement, Target,
     DEFAULT_CONFIGURATION, DEFAULT_UNITS,
 };
-use crate::autograph::{Autograph, FaceRecord};
-use crate::container::{AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, STEP_STREAM};
+use crate::autograph::FaceRecord;
+use crate::container::{AlibreContainer, DocumentKind, STEP_STREAM};
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
 use crate::merge::merge_component;
@@ -189,6 +189,17 @@ pub(crate) fn decode_assembly<'a>(
     anchor: Option<&str>,
     expansion: &mut Expansion,
 ) -> Result<Decoded, CodecError> {
+    decode_assembly_with_datums(ctx, root, container, anchor, expansion, None)
+}
+
+fn decode_assembly_with_datums<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+    container: &AlibreContainer<'a>,
+    anchor: Option<&str>,
+    expansion: &mut Expansion,
+    datums: Option<&mut Datums>,
+) -> Result<Decoded, CodecError> {
     let digest = Sha256Digest::digest(root.window());
     if anchor.is_none() {
         expansion.root = Some(digest.clone());
@@ -217,6 +228,9 @@ pub(crate) fn decode_assembly<'a>(
         ));
     }
     let model = assembly::read(&part)?;
+    if let Some(values) = datums {
+        *values = assembly::datums(&part);
+    }
     let mut attributes = BTreeMap::new();
     if let Some(version) = &model.product_version {
         attributes.insert("product_version".to_owned(), version.clone());
@@ -871,38 +885,24 @@ fn decode_file<'a>(
             return Ok(FileDecode::OtherDocument(actual));
         }
     }
-    let decoded = match container.kind() {
-        DocumentKind::Part => crate::decode::decode_part(ctx, view, &container)?,
-        DocumentKind::Assembly => decode_assembly(ctx, view, &container, Some(id), expansion)?,
-    };
-    let mut datums = if wants_datums {
-        match container.stream(ctx, STEP_STREAM) {
-            Ok(step) => match part21::parse(ctx, step.window()) {
-                Ok(part) => assembly::datums(&part),
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => Datums::new(),
-            },
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => Datums::new(),
-        }
-    } else {
-        Datums::new()
-    };
+    let mut datums = Datums::new();
     let mut split = BTreeSet::new();
-    if wants_datums && container.kind() == DocumentKind::Part {
-        // The faces that a constraint names by a face record.
-        match container.stream(ctx, AUTOGRAPH_STREAM) {
-            Ok(stream) => {
-                if let Some(autograph) = Autograph::parse(stream) {
-                    let (faces, was_split) = crate::faces::datums(&decoded.ir, &autograph);
-                    datums.extend(faces);
-                    split = was_split;
-                }
-            }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => {}
-        }
-    }
+    let decoded = match container.kind() {
+        DocumentKind::Part => crate::decode::decode_part_with_datums(
+            ctx,
+            view,
+            &container,
+            wants_datums.then_some((&mut datums, &mut split)),
+        )?,
+        DocumentKind::Assembly => decode_assembly_with_datums(
+            ctx,
+            view,
+            &container,
+            Some(id),
+            expansion,
+            wants_datums.then_some(&mut datums),
+        )?,
+    };
     Ok(FileDecode::Decoded(Box::new(decoded), datums, split))
 }
 
@@ -933,7 +933,7 @@ fn place(
         member.hidden
             || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
     });
-    let known = build.nested.get(&prototype).cloned().unwrap_or_default();
+    let known = build.nested.get(&prototype);
     let file = stem(&inclusion.path);
     let counter = build.ordinals.entry(file.to_ascii_lowercase()).or_insert(1);
     let ordinal = next(counter)?;
@@ -975,7 +975,7 @@ fn place(
         if !hides(configuration, member) {
             continue;
         }
-        match answered(&known, member) {
+        match known.and_then(|members| answered(members, member)) {
             Some(target) => occurrence.overrides.push(nested_visibility(target, false)),
             None => unread += 1,
         }
@@ -1600,7 +1600,7 @@ fn configure(
                     .as_ref()
                     .map(|listed| listed.contains(&inclusion.id))
                     .filter(|listed| *listed != inclusion.flexible);
-                let known = build.nested.get(prototype).cloned().unwrap_or_default();
+                let known = build.nested.get(prototype);
                 let mut nested = Vec::new();
                 let mut unread = 0_usize;
                 for member in inclusion.members.iter().filter(|member| member.nested()) {
@@ -1608,7 +1608,7 @@ fn configure(
                     if hidden == hides(Some(base), member) {
                         continue;
                     }
-                    match answered(&known, member) {
+                    match known.and_then(|members| answered(members, member)) {
                         Some(target) => nested.push(nested_visibility(target, !hidden)),
                         None => unread += 1,
                     }

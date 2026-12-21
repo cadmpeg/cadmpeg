@@ -522,35 +522,55 @@ impl Reader<'_, '_> {
     /// The shells or bodies of `document` that a given-up face or region
     /// names by its parent pointer, or each of them where the pointer does
     /// not read.
-    fn lost_parents(&self, document: &CadIr, lost: &Lost) -> Vec<String> {
-        let (member, every): (_, Vec<&str>) = match lost.path.as_str() {
-            "geometry.faces" => (
-                "shell",
-                document
-                    .geometry
-                    .shells
-                    .iter()
-                    .map(|shell| shell.id.as_str())
-                    .collect(),
-            ),
-            "geometry.regions" => (
-                "body",
-                document
-                    .geometry
-                    .bodies
-                    .iter()
-                    .map(|body| body.id.as_str())
-                    .collect(),
-            ),
-            _ => return Vec::new(),
+    fn lost_parents(
+        &self,
+        document: &mut CadIr,
+        lost: &Lost,
+        cache: &mut BTreeMap<&'static str, std::rc::Rc<BTreeSet<String>>>,
+    ) -> std::rc::Rc<BTreeSet<String>> {
+        let member = match lost.path.as_str() {
+            "geometry.faces" => "shell",
+            "geometry.regions" => "body",
+            _ => return std::rc::Rc::default(),
         };
-        lost.spans
-            .iter()
-            .flat_map(|span| match self.stated(*span, member) {
-                Stated::Value(Value::String(parent)) => vec![parent],
-                _ => every.iter().map(|id| (*id).to_owned()).collect(),
-            })
-            .collect()
+        let mut parents = Vec::new();
+        let mut all = false;
+        for span in &lost.spans {
+            match self.stated(*span, member) {
+                Stated::Value(Value::String(parent)) => parents.push(parent),
+                _ => all = true,
+            }
+        }
+        let mut marked = std::rc::Rc::default();
+        if all {
+            marked = cache
+                .entry(member)
+                .or_insert_with(|| {
+                    let ids: Vec<_> = if member == "shell" {
+                        document
+                            .geometry
+                            .shells
+                            .iter()
+                            .map(|shell| shell.id.as_str().to_owned())
+                            .collect()
+                    } else {
+                        document
+                            .geometry
+                            .bodies
+                            .iter()
+                            .map(|body| body.id.as_str().to_owned())
+                            .collect()
+                    };
+                    let mut marked = BTreeSet::new();
+                    crate::give_up::mark_parents(document, &ids, &mut marked);
+                    std::rc::Rc::new(marked)
+                })
+                .clone();
+        }
+        if !parents.is_empty() {
+            crate::give_up::mark_parents(document, &parents, std::rc::Rc::make_mut(&mut marked));
+        }
+        marked
     }
 
     /// Each text the copies of a given-up neutral record hold.
@@ -577,14 +597,10 @@ impl Reader<'_, '_> {
         if lost.is_empty() {
             return Ok(());
         }
-        let parents: Vec<BTreeSet<String>> = lost
+        let mut cache = BTreeMap::new();
+        let parents: Vec<_> = lost
             .iter()
-            .map(|lost| {
-                let parents = self.lost_parents(document, lost);
-                let mut marked = BTreeSet::new();
-                crate::give_up::mark_parents(document, &parents, &mut marked);
-                marked
-            })
+            .map(|lost| self.lost_parents(document, lost, &mut cache))
             .collect();
         let given_up: Vec<crate::give_up::GivenUp> = lost
             .iter()
@@ -648,9 +664,12 @@ impl Reader<'_, '_> {
                 None => None,
             }
             .unwrap_or_default();
-            release
-                .marked
-                .extend(parents.into_iter().filter(|parent| !gone.contains(parent)));
+            release.marked.extend(
+                parents
+                    .iter()
+                    .filter(|parent| !gone.contains(*parent))
+                    .cloned(),
+            );
             let id = lost.id.unwrap_or_default();
             if self.stood_in.contains(&(lost.path, id.clone())) && !gone.contains(&id) {
                 release.marked.insert(id.clone());

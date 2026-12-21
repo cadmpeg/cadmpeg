@@ -31,8 +31,7 @@ use crate::select::SurfaceKind;
 pub(crate) struct SurfaceInput<'a, 'ir> {
     pub(crate) owners: &'a Owners<'ir>,
     pub(crate) fidelity: Option<&'a SourceFidelity>,
-    /// The faces of the document, in ID order.
-    pub(crate) faces: &'ir [cadmpeg_ir::topology::Face],
+
     /// The bodies of the occurrence space; absent in model space.
     pub(crate) scope: Option<&'a BTreeSet<&'ir str>>,
     /// The composed transform of each body, absent for the identity.
@@ -53,9 +52,13 @@ impl<'ir> SurfaceInput<'_, 'ir> {
                 .is_some_and(|body| scope.contains(body)),
         };
         let faces: Vec<&'ir cadmpeg_ir::topology::Face> = self
-            .faces
-            .iter()
-            .filter(|face| face.surface == surface.id && in_scope(face))
+            .owners
+            .surface_faces
+            .get(id)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|face| in_scope(face))
             .collect();
         let bodies: BTreeSet<&'ir str> = faces
             .iter()

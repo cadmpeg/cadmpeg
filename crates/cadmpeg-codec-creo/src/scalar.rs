@@ -727,7 +727,9 @@ pub(crate) fn decode_named_local_system_coordinate(
 /// Prefix `0x28` supplies IEEE bytes one through seven after an implicit
 /// positive subunit high byte. DICT prefixes `0x5b..=0xa3` encode the first
 /// two IEEE bytes as `0x3f75 + prefix`; their six-byte payload supplies the
-/// remaining bytes.
+/// remaining bytes. Prefix `0x0f` is the frame-slot unit literal `1.0`, and
+/// lattice prefixes `0x19..=0x4a` that no generic form assigns take the
+/// frame-slot lattice image of §9.1, as the inline radius suffix does.
 pub(crate) fn decode_named_surface_radius(
     data: &[u8],
     offset: usize,
@@ -739,9 +741,18 @@ pub(crate) fn decode_named_surface_radius(
     if data.get(offset) == Some(&0x2d) {
         return ieee8(data, offset, 0x40);
     }
+    if data.get(offset) == Some(&0x0f) {
+        return Some((1.0, offset + 1));
+    }
     let head = *data.get(offset)?;
     if GENERIC_LANE_OPENERS.contains(&head) {
         return decode_in_lane(data, offset, cache);
+    }
+    if (0x19..=0x4a).contains(&head) {
+        let mut view = View::over_retained(data);
+        view.seek(offset)?;
+        let value = crate::assembly::frame_scalar(view.u8()?, &mut view)?;
+        return value.is_finite().then_some((value, view.read_len()));
     }
     if matches!(head, 0x5b..=0xa3) {
         return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
@@ -2876,6 +2887,9 @@ fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> 
 /// A tiny-magnitude literal of the stateful plane lane: a surface-row
 /// near-zero form or the eight-byte `3c` form.
 fn plane_tiny_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
+    if body.get(cursor) == Some(&0x04) {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), cursor + 1));
+    }
     if body.get(cursor) == Some(&0x3c) {
         return ieee8(body, cursor, 0xbe);
     }
@@ -2890,6 +2904,14 @@ pub(crate) fn decode_stateful_scalar_run(
     kind: StatefulScalarKind,
 ) -> Option<(f64, usize, usize)> {
     let token = *body.get(cursor)?;
+    if matches!(
+        kind,
+        StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+    ) && token == 0xed
+    {
+        let (value, end) = decode_section_full_width_scalar(body, cursor)?;
+        return value.is_finite().then_some((value, 1, end));
+    }
     if matches!(kind, StatefulScalarKind::CylinderRotation) && matches!(token, 0x19 | 0x32) {
         let (value, end) = ieee8(body, cursor, if token == 0x19 { 0x3c } else { 0xbc })?;
         return value.is_finite().then_some((value, 1, end));
@@ -2958,9 +2980,22 @@ pub(crate) fn decode_stateful_scalar_run(
         0x0f => (1.0, 1, cursor + 1),
         0x10 => (-1.0, 1, cursor + 1),
         _ => {
-            let (value, next) = decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
-                .or_else(|| grouped_lattice_literal(body, cursor))?;
-            (value, 1, next)
+            let dict = matches!(
+                kind,
+                StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+            )
+            .then(|| {
+                let head = dict_head(*body.get(cursor)?)?;
+                ieee7_dict(body, cursor, head)
+            })
+            .flatten();
+            if let Some((value, next)) = dict {
+                (value, 1, next)
+            } else {
+                let (value, next) = decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
+                    .or_else(|| grouped_lattice_literal(body, cursor))?;
+                (value, 1, next)
+            }
         }
     };
     (run.0.is_finite() && run.2 > cursor && run.2 <= body.len()).then_some(run)

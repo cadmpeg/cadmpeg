@@ -459,27 +459,64 @@ pub(crate) fn driver_text(
 /// An operation's name: the typed kind, `unresolved:FAMILY`, or
 /// `native:KIND`.
 pub(crate) fn operation_text(operation: &FeatureOperation) -> String {
-    let Ok(value) = cadmpeg_core::serde_erase::json::to_value(operation) else {
-        return String::new();
-    };
-    let kind = value
-        .get("kind")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("");
-    let body = value.get("value");
-    let detail = |key: &str| {
-        body.and_then(|body| body.get(key))
-            .and_then(serde_json::Value::as_str)
-    };
-    match kind {
-        "unresolved" => detail("family").map_or_else(
-            || "unresolved".to_owned(),
-            |family| format!("unresolved:{family}"),
-        ),
-        "native" => {
-            detail("kind").map_or_else(|| "native".to_owned(), |kind| format!("native:{kind}"))
+    match operation {
+        FeatureOperation::Sketch(..) => "sketch".to_owned(),
+        FeatureOperation::SpatialSketch(..) => "spatial_sketch".to_owned(),
+        FeatureOperation::Spreadsheet(..) => "spreadsheet".to_owned(),
+        FeatureOperation::Datum(..) => "datum".to_owned(),
+        FeatureOperation::Extrude(..) => "extrude".to_owned(),
+        FeatureOperation::Revolve(..) => "revolve".to_owned(),
+        FeatureOperation::Sweep(..) => "sweep".to_owned(),
+        FeatureOperation::HelicalSweep(..) => "helical_sweep".to_owned(),
+        FeatureOperation::Rib(..) => "rib".to_owned(),
+        FeatureOperation::Primitive(..) => "primitive".to_owned(),
+        FeatureOperation::Loft(..) => "loft".to_owned(),
+        FeatureOperation::Fillet(..) => "fillet".to_owned(),
+        FeatureOperation::Chamfer(..) => "chamfer".to_owned(),
+        FeatureOperation::Shell(..) => "shell".to_owned(),
+        FeatureOperation::Draft(..) => "draft".to_owned(),
+        FeatureOperation::Thicken(..) => "thicken".to_owned(),
+        FeatureOperation::Offset(..) => "offset".to_owned(),
+        FeatureOperation::Hole(..) => "hole".to_owned(),
+        FeatureOperation::Thread(..) => "thread".to_owned(),
+        FeatureOperation::Emboss(..) => "emboss".to_owned(),
+        FeatureOperation::Dome(..) => "dome".to_owned(),
+        FeatureOperation::Decal(..) => "decal".to_owned(),
+        FeatureOperation::Pattern(..) => "pattern".to_owned(),
+        FeatureOperation::TemplateInstance(..) => "template_instance".to_owned(),
+        FeatureOperation::Combine(..) => "combine".to_owned(),
+        FeatureOperation::Split(..) => "split".to_owned(),
+        FeatureOperation::DeleteBodies(..) => "delete_bodies".to_owned(),
+        FeatureOperation::Extract(..) => "extract".to_owned(),
+        FeatureOperation::TransformBodies(..) => "transform_bodies".to_owned(),
+        FeatureOperation::Flex(..) => "flex".to_owned(),
+        FeatureOperation::MoveFaces(..) => "move_faces".to_owned(),
+        FeatureOperation::DeleteFaces(..) => "delete_faces".to_owned(),
+        FeatureOperation::ReplaceFaces(..) => "replace_faces".to_owned(),
+        FeatureOperation::Graft(..) => "graft".to_owned(),
+        FeatureOperation::Patch(..) => "patch".to_owned(),
+        FeatureOperation::Knit(..) => "knit".to_owned(),
+        FeatureOperation::Unsew(..) => "unsew".to_owned(),
+        FeatureOperation::UnsewFaces(..) => "unsew_faces".to_owned(),
+        FeatureOperation::Extend(..) => "extend".to_owned(),
+        FeatureOperation::ImplicitSweep(..) => "implicit_sweep".to_owned(),
+        FeatureOperation::BoundaryFill(..) => "boundary_fill".to_owned(),
+        FeatureOperation::Curve(..) => "curve".to_owned(),
+        FeatureOperation::Form(..) => "form".to_owned(),
+        FeatureOperation::SheetMetal(..) => "sheet_metal".to_owned(),
+        FeatureOperation::Mesh(..) => "mesh".to_owned(),
+        FeatureOperation::Place(..) => "place".to_owned(),
+        FeatureOperation::PlaceSet(..) => "place_set".to_owned(),
+        FeatureOperation::Joint(..) => "joint".to_owned(),
+        FeatureOperation::RigidGroup(..) => "rigid_group".to_owned(),
+        FeatureOperation::ComponentPattern(..) => "component_pattern".to_owned(),
+        FeatureOperation::MirrorComponents(..) => "mirror_components".to_owned(),
+        FeatureOperation::MaterialRemoval => "material_removal".to_owned(),
+        FeatureOperation::Stored { .. } => "stored".to_owned(),
+        FeatureOperation::Unresolved { family, .. } => {
+            format!("unresolved:{}", family_name(*family))
         }
-        other => other.to_owned(),
+        FeatureOperation::Native { kind, .. } => format!("native:{}", kind.as_str()),
     }
 }
 
@@ -493,10 +530,7 @@ pub(crate) fn family_label(operation: &FeatureOperation) -> String {
             StoredOrigin::Base {} | StoredOrigin::Snapshot {} => "stored".to_owned(),
         },
         FeatureOperation::Unresolved { family, .. } => family_name(*family),
-        other => cadmpeg_core::serde_erase::json::to_value(other)
-            .ok()
-            .and_then(|value| value.get("kind")?.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "native".to_owned()),
+        other => operation_text(other),
     }
 }
 

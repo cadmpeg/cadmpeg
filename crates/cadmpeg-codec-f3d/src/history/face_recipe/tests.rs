@@ -1024,3 +1024,292 @@ fn every_name_selects_the_one_complete_boundary_whose_faces_carry_all_references
     assert_eq!(index.complete_boundaries(&unique), Some(vec![100]));
     assert_eq!(index.resolve_every_name(&unique), None);
 }
+
+#[test]
+fn boundary_program_binds_aliased_neighbor_faces_and_vetoes_incomplete_candidate() {
+    let topology = topology();
+    let index = FaceRecipeIndex::new(&topology);
+    let mut operand = operand();
+    let neighbors = vec![crate::ids::brep_face_id(101), crate::ids::brep_face_id(102)];
+    operand.recipe_references[1].candidate_faces = neighbors.clone();
+    operand.recipe_references[2].candidate_faces = neighbors;
+    assert_eq!(index.resolve(&operand), None);
+    let budget = cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK);
+    assert_eq!(
+        index.resolve_boundary_program(&operand, &budget).unwrap(),
+        Some(100)
+    );
+    assert!(index
+        .resolve_boundary_program(&operand, &cadmpeg_core::decode::WorkBudget::new(0))
+        .is_err());
+
+    // A candidate face without a complete boundary vetoes the whole binding.
+    let mut incomplete = topology;
+    incomplete.faces.push(199);
+    let incomplete_index = FaceRecipeIndex::new(&incomplete);
+    let mut recipe = incomplete_index
+        .prepare(&operand, super::Lanes::Any)
+        .unwrap();
+    recipe.candidates.insert(199);
+    assert_eq!(
+        incomplete_index
+            .resolve_program_ranges(
+                &recipe,
+                false,
+                true,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn boundary_program_rejects_ambiguous_twin_faces() {
+    let topology = twin_tetrahedra();
+    let index = FaceRecipeIndex::new(&topology);
+    let mut operand = operand();
+    for (ordinal, reference) in (0..).zip(&mut operand.recipe_references) {
+        reference
+            .candidate_faces
+            .push(crate::ids::brep_face_id(110 + ordinal));
+    }
+    assert_eq!(
+        index
+            .resolve_boundary_program(
+                &operand,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        None
+    );
+}
+
+fn edge_ref(ordinal: u64, edge: i64) -> crate::records::dimensions::DesignRecipeReference {
+    crate::records::dimensions::DesignRecipeReference {
+        selector: 1,
+        selector_offset: ordinal,
+        token: format!("edge{ordinal}"),
+        token_integer: 0,
+        token_offset: ordinal,
+        design_reference: i64::try_from(ordinal).unwrap(),
+        design_reference_offset: ordinal,
+        candidate_faces: Vec::new(),
+        alternate_selector_faces: Vec::new(),
+        candidate_edges: vec![
+            cadmpeg_ir::ids::EdgeId::mint(format!("f3d:brep:entity#{edge}")).unwrap(),
+        ],
+        alternate_selector_edges: Vec::new(),
+        operand_offset: None,
+    }
+}
+
+fn mixed_edge_pair_operand(edge_10_ref: i64, edge_12_ref: i64) -> DesignFaceOperand {
+    let mut operand = operand();
+    operand.recipe_references.push(edge_ref(4, edge_10_ref));
+    operand.recipe_references.push(edge_ref(5, edge_12_ref));
+    let mut program = vec![0, -1, 3];
+    // EdgePair node for edge 10 (lane 4) between faces 0 and 1, with explicit edge back-ref 4 on each side.
+    program.extend([4, -1, 2, 0, -1, 1, -1, 2, -1]);
+    for fan in [[0, 1, 3], [0, 1, 2]] {
+        program.extend([
+            3, fan[0], -1, fan[1], -1, fan[2], -1, 1, 4, -1, 0, 0, -1, 1, 0, 4, 1, 1, 1, 1, 1, 1,
+            -1,
+        ]);
+    }
+    // Pair node between faces 0 and 2.
+    program.extend([-1, -1, 2, 0, -1, 2, -1, 2, -1]);
+    for fan in [[0, 1, 2], [0, 2, 3]] {
+        program.extend([3, fan[0], -1, fan[1], -1, fan[2], -1, 0, 0, -1]);
+    }
+    // Bare edge back-ref node for edge 12 (lane 5).
+    program.extend([5, -1, 0, 0, -1]);
+    operand.recipe_program = program;
+    operand.recipe_nodes.clear();
+    operand
+}
+
+#[test]
+fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() {
+    let index = FaceRecipeIndex::new(&topology());
+    let valid = mixed_edge_pair_operand(10, 12);
+    assert!(FaceRecipeIndex::reads(&valid));
+    assert_eq!(
+        index
+            .resolve_boundary_program(
+                &valid,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        Some(100)
+    );
+    assert!(index
+        .resolve_boundary_program(&valid, &cadmpeg_core::decode::WorkBudget::new(0))
+        .is_err());
+
+    // Contradictory edge id (edge 15 is not on face 100).
+    let wrong_edge = mixed_edge_pair_operand(10, 15);
+    assert_eq!(
+        index
+            .resolve_boundary_program(
+                &wrong_edge,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        None
+    );
+
+    // Extra trailing word breaks exact program consumption.
+    let mut trailing = mixed_edge_pair_operand(10, 12);
+    trailing.recipe_program.push(99);
+    assert_eq!(
+        index
+            .resolve_boundary_program(
+                &trailing,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        None
+    );
+
+    // Negative design_reference on the edge lane removes its edge evidence.
+    let mut negative = mixed_edge_pair_operand(10, 12);
+    negative.recipe_references[4].design_reference = -1;
+    assert_eq!(
+        index
+            .resolve_boundary_program(
+                &negative,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        None
+    );
+}
+
+/// An open two-face sheet sharing edge 10 (vertices 1-2):
+/// face 100 has outer boundary edges [10, 11, 12] (triangle 1-2-3),
+/// face 101 has outer boundary edges [10, 13, 14] (triangle 1-2-4).
+fn open_two_face_sheet() -> AsmHistoricalTopology {
+    let mut topology = AsmHistoricalTopology {
+        faces: vec![100, 101],
+        edges: vec![10, 11, 12, 13, 14],
+        vertices: vec![1, 2, 3, 4],
+        edge_vertices: [(10, 1, 2), (11, 2, 3), (12, 3, 1), (13, 1, 4), (14, 4, 2)]
+            .into_iter()
+            .map(|(edge, start_vertex, end_vertex)| AsmHistoricalEdge {
+                edge,
+                start_vertex,
+                end_vertex,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    for (face, edges) in [(100, [10, 11, 12]), (101, [10, 13, 14])] {
+        let loop_ = face + 100;
+        let first = face * 10;
+        topology.face_loops.push(AsmHistoricalRelation {
+            owner_ref: face,
+            member_refs: vec![loop_],
+        });
+        let coedges: Vec<_> = (first..first + 3).collect();
+        topology.loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: loop_,
+            member_refs: coedges.clone(),
+        });
+        for (position, edge) in edges.into_iter().enumerate() {
+            topology.coedge_topology.push(AsmHistoricalCoedge {
+                coedge: coedges[position],
+                owner_loop: loop_,
+                edge,
+                next: coedges[(position + 1) % 3],
+                previous: coedges[(position + 2) % 3],
+                radial_next: 0,
+            });
+        }
+    }
+    topology
+}
+
+#[test]
+fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair() {
+    let index = FaceRecipeIndex::new(&open_two_face_sheet());
+    let build = |e11_edge: i64, e12_edge: i64| {
+        let mut operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
+            "id": "f3d:test:face-operand#31", "scope_record_index": 10, "scope_reference_ordinal": 1,
+            "group_record_index": 20, "group_member_ordinal": 0, "record_index": 31, "byte_offset": 0,
+            "class_tag": "282", "paired_byte_offset": 12, "paired_class_tag": "259",
+            "recipe_record_index": 34, "recipe_record_byte_offset": 24, "recipe_id": "f3d:test:recipe#32",
+            "recipe_prefix_offset": 35, "recipe_prefix_bytes": "", "recipe_references": [],
+            "recipe_kind": "bounded_face", "recipe_program_offset": 0, "recipe_program": [],
+            "recipe_node_offsets": [], "recipe_nodes": [], "next_record_index": 33, "next_byte_offset": 36
+        }))
+        .unwrap();
+        let face_ref =
+            |ordinal: u64, face: i64| crate::records::dimensions::DesignRecipeReference {
+                selector: 1,
+                selector_offset: ordinal,
+                token: format!("face{ordinal}"),
+                token_integer: 0,
+                token_offset: ordinal,
+                design_reference: i64::try_from(ordinal).unwrap(),
+                design_reference_offset: ordinal,
+                candidate_faces: vec![crate::ids::brep_face_id(face)],
+                alternate_selector_faces: Vec::new(),
+                candidate_edges: Vec::new(),
+                alternate_selector_edges: Vec::new(),
+                operand_offset: None,
+            };
+        operand.recipe_references = vec![
+            face_ref(0, 100),
+            face_ref(1, 101),
+            edge_ref(2, e11_edge),
+            edge_ref(3, e12_edge),
+        ];
+        // 3 boundary edges of face 100:
+        // - EdgeFace node for free boundary edge 11 (lane 2) on face 100 (lane 0),
+        //   meeting open 2-face fan [0, 1] with edge 2 at vertex 2 and 1-face corner [0] with edges [2, 3] at vertex 3.
+        // - Pair node for shared edge between face 0 and face 1, meeting open 2-face fans with explicit edge back-refs.
+        // - Bare edge back-ref node for edge 12 (lane 3).
+        let mut program = vec![0, -1, 3];
+        program.extend([2, -1, 1, 0, -1, 2, -1]);
+        program.extend([
+            2, 0, -1, 1, -1, 1, 2, -1, 0, 0, -1, 1, 0, 4, 1, 1, 1, 1, 1, 1, -1,
+        ]);
+        program.extend([
+            1, 0, -1, 2, 2, -1, 0, 0, -1, 3, -1, 0, 0, -1, 1, 0, 4, 1, 1, 1, 1, 1, 1, -1,
+        ]);
+        program.extend([-1, -1, 2, 0, -1, 1, -1, 2, -1]);
+        program.extend([
+            2, 0, -1, 1, -1, 1, 2, -1, 0, 0, -1, 1, 0, 4, 1, 1, 1, 1, 1, 1, -1,
+        ]);
+        program.extend([
+            2, 0, -1, 1, -1, 1, 3, -1, 0, 0, -1, 1, 0, 4, 1, 1, 1, 1, 1, 1, -1,
+        ]);
+        program.extend([3, -1, 0, 0, -1]);
+        operand.recipe_program = program;
+        operand
+    };
+
+    let valid = build(11, 12);
+    assert_eq!(
+        index
+            .resolve_boundary_program(
+                &valid,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        Some(100)
+    );
+
+    // Swapping edge back-ref 11 with edge 14 (which belongs to face 101, not face 100) must reject.
+    let wrong = build(14, 12);
+    assert_eq!(
+        index
+            .resolve_boundary_program(
+                &wrong,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        None
+    );
+}

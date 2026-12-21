@@ -143,6 +143,7 @@ pub(crate) struct Inputs<'a> {
     mid: &'a str,
     sketch_planes: Mapping<BTreeMap<&'a str, Option<&'a Value>>>,
     snapshot: Option<Value>,
+    creators: std::cell::OnceCell<BTreeMap<String, Vec<(usize, &'a str)>>>,
     final_topology: Option<Value>,
     indices: BTreeSet<usize>,
     features: &'a [Value],
@@ -269,6 +270,7 @@ impl<'a> Inputs<'a> {
             mid,
             indices,
             snapshot,
+            creators: std::cell::OnceCell::new(),
             final_topology,
             sketch_planes: sketch_planes(bundle, prefix),
             features,
@@ -474,20 +476,30 @@ impl<'a> Inputs<'a> {
         kind: OperandKind,
     ) -> Mapping<String> {
         if let Some(created) = self.snapshot.as_ref().and_then(super::snapshot::creations) {
-            let candidates: Vec<_> = self
-                .features
-                .iter()
-                .take(ordinal)
-                .filter_map(|feature| feature.get("featureId").and_then(Value::as_str))
-                .filter(|id| {
-                    created
-                        .get(*id)
-                        .and_then(Value::as_array)
-                        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(native)))
-                })
-                .collect();
-            if let [producer] = candidates.as_slice() {
-                return Ok((*producer).to_owned());
+            let creators = self.creators.get_or_init(|| {
+                let mut index = BTreeMap::<String, Vec<_>>::new();
+                for (i, feature) in self.features.iter().enumerate() {
+                    let Some(id) = feature.get("featureId").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let Some(ids) = created.get(id).and_then(Value::as_array) else {
+                        continue;
+                    };
+                    for entity in ids.iter().filter_map(Value::as_str) {
+                        let entries = index.entry(entity.to_owned()).or_default();
+                        if entries.last() != Some(&(i, id)) {
+                            entries.push((i, id));
+                        }
+                    }
+                }
+                index
+            });
+            if let Some(entries) = creators.get(native) {
+                if let [(i, producer), rest @ ..] = entries.as_slice() {
+                    if *i < ordinal && rest.first().is_none_or(|(j, _)| *j >= ordinal) {
+                        return Ok((*producer).to_owned());
+                    }
+                }
             }
         }
         let mut provenance = self
@@ -936,20 +948,12 @@ fn load_response(
             return Err("bodydetails exceeds the topology limit".into());
         }
     }
-    let mut adjacency: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (face_id, face) in &faces {
+    for face in faces.values() {
         for lp in rows(face, "loops")? {
             for coedge in rows(lp, "coedges")? {
                 let edge = text(coedge, "edgeId")?;
                 if !edges.contains_key(edge) {
                     return Err("a face loop refers to a missing input edge".into());
-                }
-                let uses = adjacency.entry(edge.to_owned()).or_default();
-                if !uses.iter().any(|f| f == face_id) {
-                    uses.push(face_id.clone());
-                }
-                if uses.len() > super::ROWS {
-                    return Err("bodydetails exceeds the adjacency limit".into());
                 }
             }
         }

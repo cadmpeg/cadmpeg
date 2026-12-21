@@ -357,6 +357,39 @@ pub(super) fn validate_fillet_operand_groups<'a>(
 ) {
     let native = ctx.native;
     let scopes_by_index = &ctx.scopes_by_index;
+    let edges = native
+        .design_edge_operands
+        .iter()
+        .map(|op| {
+            (
+                design_stream(&op.id),
+                op.scope_record_index,
+                op.record_index(),
+            )
+        })
+        .collect::<HashSet<_>>();
+    let owners = native
+        .design_parameter_owners
+        .iter()
+        .map(|owner| (design_stream(owner.id()), owner.scope_record_index()))
+        .collect::<HashSet<_>>();
+    let mut counts = std::collections::HashMap::new();
+    let mut fixed = HashSet::new();
+    for candidate in &native.design_construction_operand_groups {
+        let stream = design_stream(&candidate.id);
+        let key = (stream, candidate.scope_record_index);
+        let count = counts.entry(key).or_insert((0usize, 0usize));
+        count.0 += 1;
+        if !candidate.members().is_empty()
+            && candidate
+                .members()
+                .iter()
+                .all(|member| edges.contains(&(stream, key.1, member.value)))
+        {
+            count.1 += 1;
+            fixed.insert((key, candidate.record_index));
+        }
+    }
     for group in &native.design_construction_operand_groups {
         let native_stream = design_stream(&group.id);
         let scope = scopes_by_index.get(&(native_stream, group.scope_record_index));
@@ -364,46 +397,17 @@ pub(super) fn validate_fillet_operand_groups<'a>(
             design::design_feature_family(&scope.kind())
                 == Some(design::DesignFeatureFamily::Fillet)
         });
-        let mut fixed_edge_group_count = 0;
-        let mut is_fixed_edge_group = false;
-        if let Some(scope) = scope {
-            for candidate in &native.design_construction_operand_groups {
-                if design_stream(&candidate.id) == native_stream
-                    && candidate.scope_record_index == scope.record_index
-                    && !candidate.members().is_empty()
-                    && candidate
-                        .members()
-                        .iter()
-                        .map(|member| &member.value)
-                        .all(|member| {
-                            native.design_edge_operands.iter().any(|operand| {
-                                design_stream(&operand.id) == native_stream
-                                    && operand.scope_record_index == scope.record_index
-                                    && operand.record_index() == *member
-                            })
-                        })
-                {
-                    fixed_edge_group_count += 1;
-                    is_fixed_edge_group |= candidate.record_index == group.record_index;
-                }
-            }
+        if !is_fillet {
+            continue;
         }
+        let key = (native_stream, group.scope_record_index);
+        let (group_count, fixed_edge_group_count) = counts[&key];
+        let is_fixed_edge_group = fixed.contains(&(key, group.record_index));
         let has_radius_assignment =
             fillet_radius_group_records.contains(&(native_stream, group.record_index));
-        let has_parameter_owner = native.design_parameter_owners.iter().any(|owner| {
-            design_stream(owner.id()) == native_stream
-                && owner.scope_record_index() == group.scope_record_index
-        });
+        let has_parameter_owner = owners.contains(&key);
         let sole_compact_group_shape = scope.is_some_and(|scope| {
-            native
-                .design_construction_operand_groups
-                .iter()
-                .filter(|candidate| {
-                    design_stream(&candidate.id) == native_stream
-                        && candidate.scope_record_index == scope.record_index
-                })
-                .count()
-                == 1
+            group_count == 1
                 && group
                     .members()
                     .iter()

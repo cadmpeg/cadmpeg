@@ -62,6 +62,7 @@ fn blob(bytes: &[u8]) -> Blob<'_> {
         stream: "history",
         width: RefWidth::Eight,
         namespace: None,
+        history_boundary: 0,
     }
 }
 
@@ -745,10 +746,15 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
             let arena = cadmpeg_core::decode::DecodeArena::new();
             let blob = blob(&bytes);
             let header = cadmpeg_asm::asm_header::parse(blob.bytes).unwrap();
-            let (states, cached) =
-                super::super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)
-                    .unwrap()
-                    .unwrap();
+            let (states, cached) = super::super::decode_unbound(
+                ctx,
+                blob.bytes,
+                blob.stream,
+                blob.width,
+                blob.history_boundary,
+            )
+            .unwrap()
+            .unwrap();
             let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
             let decoder = super::StateDecoder {
                 prefix: "",

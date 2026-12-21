@@ -56,6 +56,18 @@ pub(crate) fn decode_part<'a>(
     root: View<'a>,
     container: &AlibreContainer<'a>,
 ) -> Result<Decoded, CodecError> {
+    decode_part_with_datums(ctx, root, container, None)
+}
+
+pub(crate) fn decode_part_with_datums<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+    container: &AlibreContainer<'a>,
+    mut datums: Option<(
+        &mut crate::assembly::Datums,
+        &mut std::collections::BTreeSet<String>,
+    )>,
+) -> Result<Decoded, CodecError> {
     let digest = Sha256Digest::digest(root.window());
     let sab = container.stream(ctx, SAB_STREAM)?;
     let bytes = sab.window();
@@ -98,7 +110,12 @@ pub(crate) fn decode_part<'a>(
     let undecoded_at = losses.len();
     let step = container.stream(ctx, STEP_STREAM)?;
     let history =
-        match read_history(ctx, step.window()) {
+        match crate::part21::parse(ctx, step.window()).and_then(|part| {
+            if let Some((values, _)) = &mut datums {
+                **values = crate::assembly::datums(&part);
+            }
+            crate::history::read(&part)
+        }) {
             Ok(Some(history)) => Some(history),
             Ok(None) => {
                 losses.push(AlibreLossCode::HistoryStreamUnread.note(
@@ -114,10 +131,12 @@ pub(crate) fn decode_part<'a>(
             }
             Err(error) => return Err(error),
         };
-    let autograph = container
-        .stream(ctx, AUTOGRAPH_STREAM)
-        .ok()
-        .and_then(|stream| Autograph::parse(stream));
+    let autograph = match container.stream(ctx, AUTOGRAPH_STREAM) {
+        Ok(stream) => Autograph::parse(stream),
+        Err(error @ CodecError::ResourceLimit(_)) if datums.is_some() => return Err(error),
+        Err(_) => None,
+    };
+    let face_source = datums.is_some().then(|| autograph.clone()).flatten();
     let mut decoded = from_kernel(
         ctx,
         classification,
@@ -127,6 +146,11 @@ pub(crate) fn decode_part<'a>(
         digest,
         history.as_ref().map(|history| (history, autograph)),
     )?;
+    if let (Some((values, split)), Some(source)) = (datums, face_source) {
+        let (faces, pieces) = crate::faces::datums(&decoded.ir, &source);
+        values.extend(faces);
+        *split = pieces;
+    }
     let parameters_carried = container
         .stream(ctx, PARAMETER_STREAM)
         .ok()
@@ -139,10 +163,6 @@ pub(crate) fn decode_part<'a>(
         decoded.body.losses.push(note);
     }
     Ok(decoded)
-}
-
-fn read_history(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<History>, CodecError> {
-    crate::history::read(&crate::part21::parse(ctx, bytes)?)
 }
 
 pub(crate) fn decode_kernel_stream(
@@ -308,6 +328,16 @@ fn from_kernel(
             AlibreLossCode::GeometryProceduralSurfaceUntyped.note(format!(
             "{count} surface construction(s) are untyped; solved caches and source records retained"
         )),
+        );
+    }
+    if let Some(count) = stats
+        .other_record_kinds
+        .get("procedural-surface-fields-unprojected")
+    {
+        losses.push(
+            AlibreLossCode::GeometryProceduralSurfaceFieldsUnprojected.note(format!(
+                "{count} blend construction(s) decode without their native fields: the revision-0 integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans"
+            )),
         );
     }
     if stats.undecoded_pcurve_refs() > 0 {

@@ -84,7 +84,9 @@ use cadmpeg_core::container::ContainerRole;
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::EncodeInput;
+use std::collections::HashMap;
 use std::io::Cursor;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::write::Encoder;
@@ -107,16 +109,20 @@ use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_protein,
 };
 use crate::F3dCodec;
+
+fn corpus_decode(bytes: &'static [u8]) -> Arc<cadmpeg_ir::codec::DecodeResult> {
+    type Entry = Arc<OnceLock<Arc<cadmpeg_ir::codec::DecodeResult>>>;
+    static CACHE: LazyLock<Mutex<HashMap<&'static [u8], Entry>>> = LazyLock::new(Mutex::default);
+    let entry = CACHE.lock().unwrap().entry(bytes).or_default().clone();
+    entry
+        .get_or_init(|| Arc::new(crate::test_support::native_fixture::decode_full(bytes)))
+        .clone()
+}
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
+#[allow(clippy::needless_pass_by_value)]
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
-    EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(
-            &mut Cursor::new(bytes),
-            &DecodeOptions::default(),
-        )
-        .expect("synthesized Fusion archive should decode"),
-    )
+    EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&bytes))
 }
 
 #[test]
@@ -194,11 +200,8 @@ fn a_document_archive_reports_the_manifest_row_at_inspect_and_decode() {
         &cadmpeg_core::dialect::Admission::Admitted
     );
 
-    let decoded = EditableDecodeResult::from(
-        F3dCodec
-            .decode(&mut Cursor::new(document), &DecodeOptions::default())
-            .unwrap(),
-    );
+    let decoded =
+        EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&document));
     assert_eq!(decoded.report().dialects(), inspected_dialects);
     let source = decoded.ir().source.as_ref().unwrap();
     assert_eq!(source.dialect(), Some(&inspected));
@@ -530,15 +533,14 @@ fn each_depth_records_the_scope_it_requests() {
 fn container_only_pipeline_retains_native_sections_without_semantic_projection() {
     let bytes = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
     let result = EditableDecodeResult::from(
-        F3dCodec
-            .decode(
-                &mut Cursor::new(bytes),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .expect("container-only F3D decode"),
+        crate::test_support::native_fixture::decode_full_with_options(
+            &bytes,
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("container-only F3D decode"),
     );
     assert!(result.report().container_only());
     assert!(!result.report().geometry_transferred());
@@ -774,11 +776,8 @@ fn the_patch_path_names_the_preserved_dialect() {
 
     let mut written = Vec::new();
     plan.write_to(&mut written).unwrap();
-    let redecoded = EditableDecodeResult::from(
-        F3dCodec
-            .decode(&mut Cursor::new(written), &DecodeOptions::default())
-            .expect("the patched archive decodes"),
-    );
+    let redecoded =
+        EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&written));
     assert_eq!(
         redecoded
             .report()

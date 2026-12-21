@@ -195,6 +195,14 @@ pub(crate) struct ScannedSection<'a> {
     pub(crate) section: Section,
     /// The section's payload bytes in the file the scan read it from.
     region: &'a [u8],
+    scalars: std::sync::OnceLock<crate::scalar::ScalarCache>,
+}
+
+impl ScannedSection<'_> {
+    fn scalars(&self) -> &crate::scalar::ScalarCache {
+        self.scalars
+            .get_or_init(|| crate::scalar::ScalarCache::from_section_checked(self.region))
+    }
 }
 
 impl Section {
@@ -217,6 +225,7 @@ impl Section {
                 expanded_length,
             },
             region,
+            scalars: std::sync::OnceLock::new(),
         })
     }
 
@@ -559,6 +568,10 @@ pub(crate) struct CurveScan {
     /// Ordered, pointwise-corresponding samples in both incident-face charts.
     pub(crate) two_chart_pcurves: Vec<TwoChartPcurveSamples>,
     pub(crate) angular_two_chart_curve_ids: BTreeSet<u32>,
+    /// Angular-selected frames whose legacy production decodes the same slots,
+    /// retained so one-sided legacy endpoint evidence can still be used when
+    /// angular chart admission fails on legacy corpus geometry.
+    pub(crate) legacy_compatible_angular_curve_ids: BTreeSet<u32>,
     pub(crate) ambiguous_two_chart_curve_ids: BTreeSet<u32>,
     /// Ordered world-coordinate lanes from FC-prefixed dense curve rows.
     pub(crate) fc_coordinates: Vec<FcCurveCoordinates>,
@@ -1747,8 +1760,13 @@ fn surface_parameters_for_section_rows<'a, 'data: 'a>(
     for (section, rows) in sections.zip(section_rows) {
         let base = section.section.offset();
         let mut section_losses = Vec::new();
-        let records =
-            surface::parameter_records_for_rows(ctx, section.region, rows, &mut section_losses)?;
+        let records = surface::parameter_records_for_rows_cached(
+            ctx,
+            section.scalars(),
+            section.region,
+            rows,
+            &mut section_losses,
+        )?;
         losses.extend(section_losses.iter().cloned());
         all_records.extend(records.iter().cloned().map(|mut record| {
             record.offset += base;
@@ -1770,7 +1788,13 @@ fn surface_contours_for_section_rows<'a, 'data: 'a>(
     let mut records = Vec::new();
     for (section, rows) in sections.zip(section_rows) {
         let base = section.section.offset();
-        let decoded = surface::contour_records_for_rows(ctx, section.region, rows, losses)?;
+        let decoded = surface::contour_records_for_rows_cached(
+            ctx,
+            section.scalars(),
+            section.region,
+            rows,
+            losses,
+        )?;
         records.extend(decoded.into_iter().map(|mut record| {
             record.offset += base;
             record.envelope_offset += base;
@@ -1833,8 +1857,9 @@ fn plane_local_systems_for_section_data<'a, 'data: 'a>(
     {
         let base = section.section.offset();
         losses.extend(param_losses.iter().cloned());
-        let decoded = surface::plane_local_systems_for_rows_with_parameters(
+        let decoded = surface::plane_local_systems_for_rows_with_parameters_cached(
             ctx,
+            section.scalars(),
             section.region,
             rows,
             parameters,
@@ -1862,13 +1887,15 @@ fn plane_envelopes_for_section_rows<'a, 'data: 'a>(
     let mut envelopes = Vec::new();
     for (section, rows) in sections.zip(section_rows) {
         let base = section.section.offset();
-        let mut records =
-            surface::plane_envelopes_for_rows(ctx, section.region, rows, losses, &include)?;
-        surface::reconcile_plane_envelope_literals(
-            &mut records,
-            frames,
-            &crate::scalar::ScalarCache::from_section_checked(section.region),
-        );
+        let mut records = surface::plane_envelopes_for_rows_cached(
+            ctx,
+            section.scalars(),
+            section.region,
+            rows,
+            losses,
+            &include,
+        )?;
+        surface::reconcile_plane_envelope_literals(&mut records, frames, section.scalars());
         envelopes.extend(records.into_iter().map(|mut record| {
             record.offset += base;
             if offset_row {
@@ -1952,6 +1979,7 @@ fn two_chart_pcurves(
 struct TwoChartPcurveScan {
     samples: Vec<TwoChartPcurveSamples>,
     angular_ids: BTreeSet<u32>,
+    legacy_compatible_ids: BTreeSet<u32>,
     ambiguous_ids: BTreeSet<u32>,
 }
 
@@ -1962,12 +1990,19 @@ fn two_chart_pcurves_with_modes(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<TwoChartPcurveScan, CodecError> {
     let mut angular_ids = BTreeSet::new();
+    let mut legacy_compatible_ids = BTreeSet::new();
     let mut records = collect_section_records_result(
         sections.iter(),
         |bytes| {
-            let (records, angular) =
-                curve::two_chart_pcurve_samples_with_modes(ctx, bytes, Some(face_ids), losses)?;
+            let (records, angular, legacy_compatible) =
+                curve::two_chart_pcurve_samples_with_modes_and_legacy(
+                    ctx,
+                    bytes,
+                    Some(face_ids),
+                    losses,
+                )?;
             angular_ids.extend(angular);
+            legacy_compatible_ids.extend(legacy_compatible);
             Ok(records)
         },
         |record, base| record.offset += base,
@@ -1987,9 +2022,11 @@ fn two_chart_pcurves_with_modes(
         .collect();
     records.retain(|record| counts.get(&record.curve_id) == Some(&1));
     angular_ids.retain(|id| counts.get(id) == Some(&1));
+    legacy_compatible_ids.retain(|id| counts.get(id) == Some(&1));
     Ok(TwoChartPcurveScan {
         samples: records,
         angular_ids,
+        legacy_compatible_ids,
         ambiguous_ids: ambiguous,
     })
 }
@@ -2576,14 +2613,6 @@ fn section_owner_ranges(
     Ok(ranges)
 }
 
-fn feature_operations(
-    sections: &[ScannedSection<'_>],
-) -> Result<Vec<FeatureOperation>, CodecError> {
-    Ok(feature::operations::project_states(
-        feature_operation_states(sections)?,
-    ))
-}
-
 fn feature_reference_names(sections: &[ScannedSection<'_>]) -> Vec<FeatureReferenceName> {
     let mut records = Vec::new();
     for section in sections
@@ -3149,7 +3178,7 @@ pub(crate) fn scan_bytes<'a>(
     let datum_planes = datum_planes(sections, &mut local_work_cap_losses)?;
     let feature_operation_states = feature_operation_states(sections)?;
     let model_dimensions = model_dimensions(sections)?;
-    let feature_operations = feature_operations(sections)?;
+    let feature_operations = feature::operations::project_states(&feature_operation_states);
     let feature_reference_names = feature_reference_names(sections);
     let structural_feature_ids =
         structural_feature_ids(sections, &surface_rows, &curve_topology_rows)?;
@@ -3464,6 +3493,7 @@ pub(crate) fn scan_bytes<'a>(
             pcurves,
             two_chart_pcurves: two_chart_scan.samples,
             angular_two_chart_curve_ids: two_chart_scan.angular_ids,
+            legacy_compatible_angular_curve_ids: two_chart_scan.legacy_compatible_ids,
             ambiguous_two_chart_curve_ids: two_chart_scan.ambiguous_ids,
             fc_coordinates: fc_curve_coordinates,
             fc05_circles,

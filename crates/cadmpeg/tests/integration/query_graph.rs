@@ -32,7 +32,7 @@ const BREP_DOC: &str = r#"{
 
 const GRAPH_DOC: &str = r#"{
   "ir_version": "12",
-  "model": {
+  "design": {
     "features": [
       {
         "id": "f1",
@@ -145,7 +145,7 @@ fn graph_json_envelope() {
             "graph",
             "--json",
             doc.to_str().unwrap(),
-            "model.features",
+            "design.features",
             "f1",
             "--hops",
             "1",
@@ -163,7 +163,7 @@ fn graph_json_envelope() {
     assert_eq!(value["command"], "query");
     let graph = value["payload"].as_array().unwrap();
     assert_eq!(graph.len(), 2);
-    assert_eq!(graph[0]["start"], "model.features#f1");
+    assert_eq!(graph[0]["start"], "design.features#f1");
     assert!(graph[0]["path"].as_array().unwrap().is_empty());
     assert_eq!(graph[1]["record"]["id"], "n1");
     assert_eq!(graph[1]["path"][0]["field"], "links");
@@ -211,11 +211,135 @@ fn graph_missing_id_teaches() {
     let dir = tempdir().unwrap();
     let doc = write(dir.path(), "doc.json", GRAPH_DOC);
     let missing = cadmpeg()
-        .args(["query", "graph", doc.to_str().unwrap(), "features", "nope"])
+        .args([
+            "query",
+            "graph",
+            doc.to_str().unwrap(),
+            "design.features",
+            "nope",
+        ])
         .output()
         .unwrap();
     assert_eq!(missing.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&missing.stderr);
-    assert!(stderr.contains("no record in model.features"), "{stderr}");
+    assert!(stderr.contains("no record in design.features"), "{stderr}");
     assert!(stderr.contains("f1"), "{stderr}");
+
+    let ambiguous = cadmpeg()
+        .args(["query", "graph", doc.to_str().unwrap(), "features", "nope"])
+        .output()
+        .unwrap();
+    assert_eq!(ambiguous.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&ambiguous.stderr);
+    assert!(
+        stderr.contains("ambiguous")
+            && stderr.contains("design.features")
+            && stderr.contains("process.features"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn graph_partial_failure_json_emits_no_ok_envelope() {
+    let dir = tempdir().unwrap();
+    let doc = write(dir.path(), "doc.json", GRAPH_DOC);
+    let output = cadmpeg()
+        .args([
+            "query",
+            "graph",
+            "--json",
+            doc.to_str().unwrap(),
+            "--arena",
+            "design.features",
+            "f1",
+            "missing",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        output.stdout.is_empty(),
+        "unexpected stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("missing"), "{stderr}");
+}
+
+#[test]
+fn graph_arena_flag_and_default_head_note() {
+    let dir = tempdir().unwrap();
+    let doc = write(dir.path(), "brep.json", BREP_DOC);
+    let output = cadmpeg()
+        .args([
+            "query",
+            "graph",
+            doc.to_str().unwrap(),
+            "--arena",
+            "faces",
+            "--hops",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("face#1"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("starting from 1 of 2 records in geometry.faces"),
+        "{stderr}"
+    );
+
+    let reordered = cadmpeg()
+        .args([
+            "query",
+            "graph",
+            "--arena",
+            "faces",
+            doc.to_str().unwrap(),
+            "face#2",
+            "--hops",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        reordered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reordered.stderr)
+    );
+    assert!(String::from_utf8_lossy(&reordered.stdout).contains("face#2"));
+    assert!(reordered.stderr.is_empty());
+
+    let missing_arena = cadmpeg()
+        .args(["query", "graph", doc.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(missing_arena.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&missing_arena.stderr);
+    assert!(
+        stderr.contains("ARENA") && stderr.contains("--arena"),
+        "{stderr}"
+    );
+
+    let conflict = cadmpeg()
+        .args([
+            "query",
+            "graph",
+            doc.to_str().unwrap(),
+            "--arena",
+            "faces",
+            "face#1",
+            "--head",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(conflict.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&conflict.stderr);
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
 }

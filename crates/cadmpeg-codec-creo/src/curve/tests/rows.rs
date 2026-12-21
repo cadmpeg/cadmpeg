@@ -760,6 +760,84 @@ fn decodes_a_uniquely_delimited_topology_suffix() {
 }
 
 #[test]
+fn row_terminator_with_f2_marker_splits_consecutive_rows() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xf2,
+        0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].next_edges, [7, 7]);
+    assert_eq!(rows[1].next_edges, [8, 8]);
+}
+
+#[test]
+fn terminator_bytes_inside_a_parameter_body_do_not_split_a_row() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xe3, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5,
+        0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].faces, [10, 11].map(NonZeroU32::new));
+    assert_eq!(rows[0].next_edges, [7, 7]);
+    assert_eq!(rows[1].next_edges, [8, 8]);
+}
+
+#[test]
+fn preamble_before_a_row_survives_an_f2_terminator_in_its_body() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(b"PREAMBLE");
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xf2, 0xe3, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1,
+        0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].faces, [10, 11].map(NonZeroU32::new));
+}
+
+#[test]
+fn recovery_stops_before_a_following_row_prefix() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[9, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xf2, 0xe3]);
+    payload.extend_from_slice(&[0xab, 0xcd, 0xef, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[1].faces, [11, 12].map(NonZeroU32::new));
+    assert_eq!(rows[1].next_edges, [8, 8]);
+}
+
+#[test]
 fn retains_nonzero_reference_geometry_after_topology_references() {
     let payload = [
         b't', b'o', b'p', b'o', b'l', b'_', b'r', b'e', b'f', b'_', b'd', b'a', b't', b'a', 0, 7,
@@ -1834,7 +1912,7 @@ fn counted_two_chart_prefers_complete_angular_production_when_both_complete() {
     };
     assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
     let expected = f64::from_be_bytes([
-        0x3f, tail[0], tail[1], tail[2], tail[3], tail[4], tail[5], 0x00,
+        0x3f, 0xc1, tail[0], tail[1], tail[2], tail[3], tail[4], tail[5],
     ]);
     assert_eq!(record.samples.len(), 2);
     assert_eq!(record.samples[0][0], [std::f64::consts::PI, expected]);
@@ -1880,4 +1958,30 @@ fn counted_two_chart_tags_angular_frame_with_identical_legacy_slots() {
         assert_eq!(record.samples[0], expected);
         assert_eq!(record.samples[1], [[0.0; 2]; 2]);
     }
+}
+
+#[test]
+fn angular_legacy_compatibility_requires_identical_slots() {
+    let faces = BTreeSet::from([10, 11]);
+    let decode = |first_row: &[u8]| {
+        let payload = two_chart_body_payload(2, first_row);
+        let mut losses = Vec::new();
+        let (records, angular_ids, legacy_compatible_ids) =
+            crate::decode::with_service_context(|ctx| {
+                crate::curve::two_chart_pcurve_samples_with_modes_and_legacy(
+                    ctx,
+                    &payload,
+                    Some(&faces),
+                    &mut losses,
+                )
+            })
+            .expect("counted frame");
+        let [record] = records.as_slice() else {
+            panic!("one counted fc 02 frame");
+        };
+        assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
+        legacy_compatible_ids
+    };
+    assert_eq!(decode(&[0x11, 0x18, 0x18, 0x18]).len(), 1);
+    assert!(decode(&[0x14, 0x18, 0x18, 0x18]).is_empty());
 }

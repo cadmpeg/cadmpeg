@@ -548,6 +548,32 @@ pub(crate) enum FilletEnd {
     EndBlock,
 }
 
+/// Snapshots share class tables until a speculative write, including writes
+/// to preseeded indices unrelated to the current object counter.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SharedMap<T>(Arc<T>);
+
+pub(crate) type ClassTable = SharedMap<HashMap<u32, Arc<str>>>;
+
+impl<T> std::ops::Deref for SharedMap<T> {
+    type Target = T;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T: Clone> std::ops::DerefMut for SharedMap<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<T: Clone> SharedMap<T> {
+    pub(crate) fn into_map(self) -> T {
+        Arc::unwrap_or_clone(self.0)
+    }
+}
+
 /// The reader over one stream.
 pub(crate) struct Reader<'b> {
     /// The stream (`r.b`).
@@ -558,11 +584,11 @@ pub(crate) struct Reader<'b> {
     /// The read position (`r.p`).
     pub(crate) p: usize,
     /// Map index to class name (`r.known`).
-    pub(crate) known: HashMap<u32, Arc<str>>,
+    pub(crate) known: ClassTable,
     /// The map counter (`r.counter`).
     pub(crate) counter: u32,
     /// Map index to the class of the object read there (`r.objs`).
-    pub(crate) objs: HashMap<u32, Arc<str>>,
+    pub(crate) objs: ClassTable,
     /// Every object opened, in order (`r.trace`).
     pub(crate) trace: Vec<Trace>,
     /// The file's `swVersion`.
@@ -584,30 +610,30 @@ pub(crate) struct Reader<'b> {
     /// oldest first.
     pub(crate) checkpoints: Vec<Checkpoint>,
     /// Where each profile-family object read ends, by its tag position.
-    pub(crate) ends: HashMap<usize, usize>,
+    pub(crate) ends: SharedMap<HashMap<usize, usize>>,
     /// The sketch profile bodies read.
     pub(crate) profile_bodies: Vec<ProfileBody>,
     /// The plane pointers of the `sgSketch` tails read, in stream order.
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
     /// The `moCompRefPlane_c` objects read, by their tag position.
-    pub(crate) plane_objects: HashMap<usize, PlaneObject>,
+    pub(crate) plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
     /// Every `moFaceRef_c` object read, in stream order.
     pub(crate) face_refs: Vec<WalkedFaceReference>,
     /// Indices into `face_refs` associated with each `moCompRefPlane_c` tag
     /// position, including targets reached via `Ptr::Ref`.
-    pub(crate) plane_face_refs: HashMap<usize, Vec<usize>>,
-    scoped_face_refs: HashMap<usize, Vec<usize>>,
-    id_reps: HashMap<usize, WalkedFaceHop>,
-    fr_ids: HashMap<usize, (u32, u32)>,
+    pub(crate) plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
+    scoped_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
+    id_reps: SharedMap<HashMap<usize, WalkedFaceHop>>,
+    fr_ids: SharedMap<HashMap<usize, (u32, u32)>>,
     active_face_refs: Vec<(usize, usize, Vec<WalkedFaceHop>)>,
     /// The name each named object's header gave, by the object's tag position.
-    pub(crate) names: HashMap<usize, String>,
+    pub(crate) names: SharedMap<HashMap<usize, String>>,
     /// The `moPMarkRecord_c` objects read, in stream order.
     pub(crate) marks: Vec<MarkOwner>,
     /// Whether a rule moved the read position over bytes it did not read, so
     /// objects inside those bytes have no record of their own.
     pub(crate) jumped: bool,
-    pub(crate) native_body_lists: Vec<V>,
+    pub(crate) native_body_lists: SharedMap<Vec<V>>,
     /// The body identifiers each `moHoleWzd_c` cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
@@ -631,10 +657,10 @@ pub(crate) struct Reader<'b> {
     pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
-    pub(crate) positions: HashMap<u32, usize>,
+    pub(crate) positions: SharedMap<HashMap<u32, usize>>,
     /// The opening of the body of each class this stream declared, by the map index its declaration
     /// took.
-    declared_openings: HashMap<u32, [u8; OPENING_BYTES]>,
+    declared_openings: SharedMap<HashMap<u32, [u8; OPENING_BYTES]>>,
     /// Whether a class tag above the index its declaration took names that class.
     passed_indices: PassedIndices,
     pub(crate) profile_inputs: Vec<(String, String)>,
@@ -748,32 +774,33 @@ pub(crate) struct Checkpoint {
 pub(crate) struct Snapshot {
     p: usize,
     counter: u32,
-    objs: HashMap<u32, Arc<str>>,
-    known: HashMap<u32, Arc<str>>,
-    declared_openings: HashMap<u32, [u8; OPENING_BYTES]>,
-    trace: Vec<Trace>,
-    parameters: Vec<ParameterRecord>,
-    mates: Vec<V>,
+    positions: SharedMap<HashMap<u32, usize>>,
+    objs: ClassTable,
+    known: ClassTable,
+    declared_openings: SharedMap<HashMap<u32, [u8; OPENING_BYTES]>>,
+    trace: usize,
+    parameters: usize,
+    mates: usize,
     ver: Option<u32>,
     compact_base_body: bool,
     st: super::rules::State,
     favflag: Option<usize>,
     depth: usize,
     open: Vec<(Arc<str>, usize)>,
-    ends: HashMap<usize, usize>,
-    profile_bodies: Vec<ProfileBody>,
+    ends: SharedMap<HashMap<usize, usize>>,
+    profile_bodies: usize,
     sketch_planes: usize,
-    plane_objects: HashMap<usize, PlaneObject>,
+    plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
     face_refs: usize,
-    plane_face_refs: HashMap<usize, Vec<usize>>,
-    scoped_face_refs: HashMap<usize, Vec<usize>>,
-    id_reps: HashMap<usize, WalkedFaceHop>,
-    fr_ids: HashMap<usize, (u32, u32)>,
+    plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
+    scoped_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
+    id_reps: SharedMap<HashMap<usize, WalkedFaceHop>>,
+    fr_ids: SharedMap<HashMap<usize, (u32, u32)>>,
     active_face_refs: Vec<(usize, usize, Vec<WalkedFaceHop>)>,
-    names: HashMap<usize, String>,
-    marks: Vec<MarkOwner>,
+    names: SharedMap<HashMap<usize, String>>,
+    marks: usize,
     jumped: bool,
-    native_body_lists: Vec<V>,
+    native_body_lists: SharedMap<Vec<V>>,
     hole_scopes: usize,
     cabinet_tails: usize,
     block_flags: usize,
@@ -784,7 +811,7 @@ pub(crate) struct Snapshot {
     layout_assumptions: usize,
     chamfer_identity_tails: usize,
     fillet_zero_blocks: usize,
-    profile_inputs: Vec<(String, String)>,
+    profile_inputs: usize,
     pattern_seeds: usize,
     base_bodies: usize,
     sheet_allowances: usize,
@@ -807,9 +834,9 @@ impl<'b> Reader<'b> {
             ctx,
             depth_stopped: false,
             p: pos,
-            known,
+            known: SharedMap(Arc::new(known)),
             counter,
-            objs: HashMap::new(),
+            objs: ClassTable::default(),
             trace: Vec::new(),
             ver,
             compact_base_body: false,
@@ -819,20 +846,20 @@ impl<'b> Reader<'b> {
             depth: 0,
             favflag: None,
             open: Vec::new(),
-            ends: HashMap::new(),
+            ends: SharedMap::default(),
             profile_bodies: Vec::new(),
             sketch_planes: Vec::new(),
-            plane_objects: HashMap::new(),
+            plane_objects: SharedMap::default(),
             face_refs: Vec::new(),
-            plane_face_refs: HashMap::new(),
-            scoped_face_refs: HashMap::new(),
-            id_reps: HashMap::new(),
-            fr_ids: HashMap::new(),
+            plane_face_refs: SharedMap::default(),
+            scoped_face_refs: SharedMap::default(),
+            id_reps: SharedMap::default(),
+            fr_ids: SharedMap::default(),
             active_face_refs: Vec::new(),
-            names: HashMap::new(),
+            names: SharedMap::default(),
             marks: Vec::new(),
             jumped: false,
-            native_body_lists: Vec::new(),
+            native_body_lists: SharedMap::default(),
             hole_scopes: Vec::new(),
             cabinet_tails: Vec::new(),
             block_flags: Vec::new(),
@@ -844,8 +871,8 @@ impl<'b> Reader<'b> {
             chamfer_identity_tails: Vec::new(),
             fillet_zero_blocks: Vec::new(),
             sheet_allowances: Vec::new(),
-            positions: HashMap::new(),
-            declared_openings: HashMap::new(),
+            positions: SharedMap::default(),
+            declared_openings: SharedMap::default(),
             passed_indices: PassedIndices::Names,
             profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
@@ -904,7 +931,7 @@ impl<'b> Reader<'b> {
         }
         self.checkpoints.push(Checkpoint {
             at: self.p,
-            known: self.known.clone(),
+            known: (*self.known).clone(),
             counter: self.counter,
         });
     }
@@ -914,12 +941,13 @@ impl<'b> Reader<'b> {
         Snapshot {
             p: self.p,
             counter: self.counter,
+            positions: self.positions.clone(),
             objs: self.objs.clone(),
             known: self.known.clone(),
             declared_openings: self.declared_openings.clone(),
-            trace: self.trace.clone(),
-            parameters: self.parameters.clone(),
-            mates: self.mates.clone(),
+            trace: self.trace.len(),
+            parameters: self.parameters.len(),
+            mates: self.mates.len(),
             ver: self.ver,
             compact_base_body: self.compact_base_body,
             st: self.st.clone(),
@@ -927,7 +955,7 @@ impl<'b> Reader<'b> {
             depth: self.depth,
             open: self.open.clone(),
             ends: self.ends.clone(),
-            profile_bodies: self.profile_bodies.clone(),
+            profile_bodies: self.profile_bodies.len(),
             sketch_planes: self.sketch_planes.len(),
             plane_objects: self.plane_objects.clone(),
             face_refs: self.face_refs.len(),
@@ -937,7 +965,7 @@ impl<'b> Reader<'b> {
             fr_ids: self.fr_ids.clone(),
             active_face_refs: self.active_face_refs.clone(),
             names: self.names.clone(),
-            marks: self.marks.clone(),
+            marks: self.marks.len(),
             jumped: self.jumped,
             native_body_lists: self.native_body_lists.clone(),
             hole_scopes: self.hole_scopes.len(),
@@ -950,7 +978,7 @@ impl<'b> Reader<'b> {
             layout_assumptions: self.layout_assumptions.len(),
             chamfer_identity_tails: self.chamfer_identity_tails.len(),
             fillet_zero_blocks: self.fillet_zero_blocks.len(),
-            profile_inputs: self.profile_inputs.clone(),
+            profile_inputs: self.profile_inputs.len(),
             pattern_seeds: self.pattern_seeds.len(),
             base_bodies: self.base_bodies.len(),
             sheet_allowances: self.sheet_allowances.len(),
@@ -965,9 +993,9 @@ impl<'b> Reader<'b> {
         self.objs = snapshot.objs;
         self.known = snapshot.known;
         self.declared_openings = snapshot.declared_openings;
-        self.trace = snapshot.trace;
-        self.parameters = snapshot.parameters;
-        self.mates = snapshot.mates;
+        self.trace.truncate(snapshot.trace);
+        self.parameters.truncate(snapshot.parameters);
+        self.mates.truncate(snapshot.mates);
         self.ver = snapshot.ver;
         self.compact_base_body = snapshot.compact_base_body;
         self.st = snapshot.st;
@@ -975,7 +1003,7 @@ impl<'b> Reader<'b> {
         self.depth = snapshot.depth;
         self.open = snapshot.open;
         self.ends = snapshot.ends;
-        self.profile_bodies = snapshot.profile_bodies;
+        self.profile_bodies.truncate(snapshot.profile_bodies);
         self.sketch_planes.truncate(snapshot.sketch_planes);
         self.plane_objects = snapshot.plane_objects;
         self.face_refs.truncate(snapshot.face_refs);
@@ -985,13 +1013,12 @@ impl<'b> Reader<'b> {
         self.fr_ids = snapshot.fr_ids;
         self.active_face_refs = snapshot.active_face_refs;
         self.names = snapshot.names;
-        self.marks = snapshot.marks;
+        self.marks.truncate(snapshot.marks);
         self.jumped = snapshot.jumped;
         self.native_body_lists = snapshot.native_body_lists;
         self.hole_scopes.truncate(snapshot.hole_scopes);
-        let counter = snapshot.counter;
-        self.positions.retain(|index, _| *index < counter);
-        self.profile_inputs = snapshot.profile_inputs;
+        self.positions = snapshot.positions;
+        self.profile_inputs.truncate(snapshot.profile_inputs);
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
         self.base_bodies.truncate(snapshot.base_bodies);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
@@ -1484,19 +1511,19 @@ impl<'b> Reader<'b> {
             return false;
         };
         let raise = |kept: u32| if kept >= below { kept + shift } else { kept };
-        self.known = std::mem::take(&mut self.known)
+        *self.known = std::mem::take(&mut *self.known)
             .into_iter()
             .map(|(kept, name)| (raise(kept), name))
             .collect();
-        self.objs = std::mem::take(&mut self.objs)
+        *self.objs = std::mem::take(&mut *self.objs)
             .into_iter()
             .map(|(kept, name)| (raise(kept), name))
             .collect();
-        self.positions = std::mem::take(&mut self.positions)
+        *self.positions = std::mem::take(&mut *self.positions)
             .into_iter()
             .map(|(kept, at)| (raise(kept), at))
             .collect();
-        self.declared_openings = std::mem::take(&mut self.declared_openings)
+        *self.declared_openings = std::mem::take(&mut *self.declared_openings)
             .into_iter()
             .map(|(kept, opening)| (raise(kept), opening))
             .collect();

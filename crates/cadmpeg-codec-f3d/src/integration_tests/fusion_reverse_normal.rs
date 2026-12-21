@@ -2,20 +2,15 @@
 //! Reverse Normal of surface Revolve bodies, and over surface bodies of one
 //! component and of several components.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::DecodeResult;
 use serde_json::Value;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{history_graph, operation, pick_records, rows, wire};
-use crate::F3dCodec;
 
 /// A decode whose neutral model validates.
 fn decoded(bytes: &[u8]) -> DecodeResult {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+    let result = crate::test_support::native_fixture::decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
@@ -137,9 +132,7 @@ fn a_reverse_normal_of_two_revolved_bodies_selects_both_bodies() {
 /// `history.body-recipe-history-inferred`, after checking that the neutral
 /// model validates.
 fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+    let result = crate::test_support::native_fixture::decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let inferred = result
@@ -331,9 +324,7 @@ fn each_linked_scope_after_another_follower_charges_the_assumed_order() {
             2,
         ),
     ] {
-        let result = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode the corpus file");
+        let result = crate::test_support::native_fixture::decode_full(bytes);
         assert_eq!(
             result
                 .report()

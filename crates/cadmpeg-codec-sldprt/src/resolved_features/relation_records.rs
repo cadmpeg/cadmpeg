@@ -754,7 +754,7 @@ pub(super) fn relation_instances(
     // joins to it are one dimension.
     let mut tried = HashSet::new();
     for (position, scalar) in lane.scalars.iter().enumerate() {
-        if !unclaimed.iter().any(|unclaimed| unclaimed.id == scalar.id) {
+        if !seen.contains(scalar.id.as_str()) {
             continue;
         }
         tried.insert(scalar.id.clone());

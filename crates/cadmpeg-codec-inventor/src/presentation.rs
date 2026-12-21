@@ -354,6 +354,26 @@ fn project_face_bindings(
             })
             .or_insert((Some(face), has_style));
     }
+    let mut collections = std::collections::HashMap::new();
+    for collection in &inventory.graphics_style_collections {
+        collections
+            .entry((
+                collection.identity.segment_token.as_str(),
+                collection.identity.record_ordinal,
+            ))
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(collection));
+    }
+    let mut styles = std::collections::HashMap::new();
+    for style in &inventory.graphics_primary_color_styles {
+        styles
+            .entry((
+                style.identity.segment_token.as_str(),
+                style.identity.record_ordinal,
+            ))
+            .or_insert_with(Vec::new)
+            .push(style);
+    }
     for (face_id, key) in ordered_face_keys {
         let Some((graphics_face, any_style)) = graphics_faces.get(key) else {
             continue;
@@ -381,22 +401,18 @@ fn project_face_bindings(
             )?;
             continue;
         }
-        let mut collections = Vec::new();
-        for collection in &inventory.graphics_style_collections {
-            if collection.identity.segment_token == graphics_face.identity.segment_token
-                && Some(collection.identity.record_ordinal) == collection_ordinal
-            {
-                collections.push(collection);
-            }
-        }
-        if collections.len() != 1 {
+        let Some(collection) = collection_ordinal.and_then(|ordinal| {
+            collections
+                .get(&(graphics_face.identity.segment_token.as_str(), ordinal))
+                .copied()
+                .flatten()
+        }) else {
             count_unresolved(
                 &mut projection.unresolved_face_overrides,
                 UnresolvedCause::StyleCollection,
             )?;
             continue;
-        }
-        let collection = collections[0];
+        };
         // An empty member list stores no style. The face keeps the document default.
         if collection.style_references.references().is_empty() {
             continue;
@@ -414,16 +430,15 @@ fn project_face_bindings(
                 )
             })
         {
-            let mut primary = false;
-            for style in &inventory.graphics_primary_color_styles {
-                if style.identity.segment_token == collection.identity.segment_token
-                    && style.identity.record_ordinal == ordinal
-                {
-                    primary = true;
-                    color_styles.push(style);
+            if let Some(found) = styles.get(&(collection.identity.segment_token.as_str(), ordinal))
+            {
+                color_styles.extend(found.iter().copied());
+                if color_styles.len() > 1 {
+                    break;
                 }
+            } else {
+                additional_styles = true;
             }
-            additional_styles |= !primary;
         }
         if color_styles.len() != 1 {
             count_unresolved(

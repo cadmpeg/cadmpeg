@@ -1166,3 +1166,41 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
     );
     assert_eq!(spool.0.into_inner(), expected.as_bytes());
 }
+
+#[test]
+fn repeated_ids_parallel_matches_serial() {
+    use crate::document::DifferingCopies;
+    use crate::native::NativeRecord;
+
+    let mut ir = CadIr::empty();
+    let mut records = Vec::with_capacity(4200);
+    for i in 0..4200usize {
+        let id = format!("test:model:dup#{:04}", i / 3);
+        let val = i32::from(i % 15 == 0);
+        records.push(
+            NativeRecord::from_typed(&cadmpeg_core::json!({
+                "id": id,
+                "v": val,
+            }))
+            .unwrap(),
+        );
+    }
+    ir.native
+        .namespace_mut(crate::codec_id!("test"))
+        .arenas_mut()
+        .insert(
+            cadmpeg_core::text::NonBlankString::new("items").unwrap(),
+            records,
+        );
+    for differing in [DifferingCopies::Keep, DifferingCopies::First] {
+        let mut serial = ir.clone();
+        let mut parallel = ir.clone();
+        let serial_rep = serial.repeated_ids_on(differing, 1);
+        let parallel_rep = parallel.repeated_ids_on(differing, 4);
+        assert_eq!(parallel, serial, "{differing:?}");
+        let keys = |v: Vec<crate::document::RepeatedId>| -> Vec<(String, usize)> {
+            v.into_iter().map(|r| (r.id, r.copies)).collect()
+        };
+        assert_eq!(keys(parallel_rep), keys(serial_rep), "{differing:?}");
+    }
+}

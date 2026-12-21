@@ -94,6 +94,12 @@ impl SourceIndex {
     /// Records every glob import whose target lies outside its own crate,
     /// which can bring in a module named by any crate root.
     fn record_foreign_globs(&mut self) {
+        let modules: BTreeSet<_> = self
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::Module)
+            .map(|symbol| (crate_of(&symbol.path), symbol.name.as_str()))
+            .collect();
         let foreign: Vec<(String, String)> = self
             .imports
             .iter()
@@ -102,11 +108,7 @@ impl SourceIndex {
                 let first = import.target.segments.first().map_or("", String::as_str);
                 import.target.absolute
                     || !(matches!(first, "crate" | "self" | "super")
-                        || self.symbols.iter().any(|symbol| {
-                            symbol.kind == SymbolKind::Module
-                                && symbol.name == first
-                                && crate_of(&symbol.path) == crate_of(&import.path)
-                        }))
+                        || modules.contains(&(crate_of(&import.path), first)))
             })
             .map(|import| (import.path.clone(), import.target.segments.join("::")))
             .collect();

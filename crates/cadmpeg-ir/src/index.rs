@@ -267,6 +267,7 @@ macro_rules! define_model_index {
             ir: &'a CadIr,
             $($lookup: OnceLock<IdentityIndex<'a>>,)*
             curve_use_hulls: OnceLock<HashMap<&'a str, Option<[f64; 2]>, FastBuildHasher>>,
+            edge_ranges: OnceLock<HashMap<&'a str, Option<crate::units::FiniteVector<2>>, FastBuildHasher>>,
             vertex_positions: OnceLock<HashMap<&'a str, (Point3, Option<f64>), FastBuildHasher>>,
             child_lists: OnceLock<crate::topology::ChildLists<'a>>,
             procedural: OnceLock<ProceduralLookups<'a>>,
@@ -319,6 +320,7 @@ macro_rules! define_model_index {
                     ir,
                     $($lookup: OnceLock::new(),)*
                     curve_use_hulls: OnceLock::new(),
+                    edge_ranges: OnceLock::new(),
                     vertex_positions: OnceLock::new(),
                     child_lists: OnceLock::new(),
                     procedural: OnceLock::new(),
@@ -417,6 +419,26 @@ macro_rules! define_model_index {
                 };
                 let helpers = workers.min(TASKS) - 1;
                 cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
+            }
+
+            /// The first explicit edge range if all explicit ranges agree in order.
+            /// Missing ranges and coedge uses do not participate.
+            pub(crate) fn agreed_edge_range(&self, curve: &str) -> Option<crate::units::FiniteVector<2>> {
+                self.edge_ranges.get_or_init(|| {
+                    let mut ranges = HashMap::default();
+                    for edge in &self.ir.geometry.edges {
+                        if let (Some(carrier), Some(range)) = (edge.curve(), edge.param_range()) {
+                            ranges.entry(carrier.as_str())
+                                .and_modify(|agreed| {
+                                    if *agreed != Some(range) {
+                                        *agreed = None;
+                                    }
+                                })
+                                .or_insert(Some(range));
+                        }
+                    }
+                    ranges
+                }).get(curve).copied().flatten()
             }
 
             /// Parameter hull of the edges and coedge uses on this carrier.

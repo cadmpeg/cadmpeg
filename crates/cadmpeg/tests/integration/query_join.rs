@@ -17,7 +17,7 @@ const CHECK_REPORT: &str = r#"{
 
 const JOIN_DOC: &str = r#"{
   "ir_version": "12",
-  "model": {
+  "design": {
     "features": [
       {"id": "f1", "native_ref": "n1"},
       {"id": "f2", "native_ref": "missing"}
@@ -92,7 +92,7 @@ fn join_rejects_report() {
             "query",
             "join",
             report.to_str().unwrap(),
-            "model.features",
+            "design.features",
             "native.rhino.unknowns",
             "--left-key",
             "native_ref",
@@ -117,7 +117,7 @@ fn join_json_envelope_matched_native_ref() {
             "join",
             "--json",
             doc.to_str().unwrap(),
-            "model.features",
+            "design.features",
             "native.rhino.unknowns",
             "--left-key",
             "native_ref",
@@ -138,7 +138,7 @@ fn join_json_envelope_matched_native_ref() {
     assert_eq!(rows[0]["key"], "n1");
     assert_eq!(rows[0]["left"]["id"], "f1");
     assert_eq!(rows[0]["right"]["id"], "n1");
-    assert_eq!(rows[0]["left_arena"], "model.features");
+    assert_eq!(rows[0]["left_arena"], "design.features");
     assert_eq!(rows[0]["right_arena"], "native.rhino.unknowns");
 }
 
@@ -154,7 +154,7 @@ fn join_unmatched_and_right_file() {
             "join",
             "--json",
             left.to_str().unwrap(),
-            "model.features",
+            "design.features",
             "native.rhino.unknowns",
             "--left-key",
             "native_ref",
@@ -178,7 +178,7 @@ fn join_unmatched_and_right_file() {
             "join",
             "--json",
             left.to_str().unwrap(),
-            "model.features",
+            "design.features",
             "native.rhino.unknowns",
             "--left-key",
             "native_ref",
@@ -213,7 +213,7 @@ fn join_requires_keys() {
             "query",
             "join",
             doc.to_str().unwrap(),
-            "model.features",
+            "design.features",
             "native.rhino.unknowns",
         ])
         .assert()

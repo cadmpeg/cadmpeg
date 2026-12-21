@@ -2852,6 +2852,7 @@ fn append_resolved_consolidated_surface_curves(
     let mut partner_support_blocks = HashSet::new();
 
     let mut pending = VecDeque::new();
+    let freeform_candidates = std::cell::OnceCell::new();
     for resolved in edge_blocks.resolve_all(ctx, data, records, refusal)? {
         pending.push_back(resolved);
     }
@@ -3145,25 +3146,23 @@ fn append_resolved_consolidated_surface_curves(
                     &ConsolidatedCarrierChart::Identity,
                     refusal,
                 ) {
-                    let mut candidates = Vec::new();
-
-                    for (index, surface) in freeform_surfaces.iter().enumerate() {
-                        candidates.push((
-                            index,
-                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                                surface.geometry.clone(),
-                            )),
-                        ));
-                    }
+                    let candidates = freeform_candidates.get_or_init(|| {
+                        freeform_surfaces
+                            .iter()
+                            .map(|surface| {
+                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                                    surface.geometry.clone(),
+                                ))
+                            })
+                            .collect::<Vec<_>>()
+                    });
                     let carrier = unique_paired_surface_lift_match(
                         admission.context(),
                         &resolved_pcurve.geometry,
                         resolved_geometry,
                         &partner_pcurve,
                         resolved.block.parameters.range.endpoints(),
-                        candidates
-                            .iter()
-                            .map(|(index, geometry)| (*index, geometry)),
+                        candidates.iter().enumerate(),
                     )?;
                     if let Some(carrier) = carrier {
                         sides[partner] = IntcurveSupportSide {

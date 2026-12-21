@@ -88,13 +88,9 @@ pub(in super::super) fn resolved_feature_dimension_parameter<'a>(
     let Some(dimension) = table.rows.get(ordinal) else {
         return Ok(None);
     };
-    let unique = table
-        .rows
-        .iter()
-        .filter(|candidate| candidate.external_id == dimension.external_id)
-        .count()
-        == 1;
-    if !unique {
+    if table.rows.iter().enumerate().any(|(index, candidate)| {
+        index != ordinal && candidate.external_id == dimension.external_id
+    }) {
         return Ok(None);
     }
     Ok(
@@ -117,16 +113,7 @@ pub(in super::super) fn planned_feature_dimension_parameter_ids(
         if !feature_dimension_table_complete(table) {
             continue;
         }
-        for dimension in &table.rows {
-            if table
-                .rows
-                .iter()
-                .filter(|candidate| candidate.external_id == dimension.external_id)
-                .count()
-                != 1
-            {
-                continue;
-            }
+        for dimension in crate::identity::uniquely_identified_rows(&table.rows, |d| d.external_id) {
             let text = format!(
                 "creo:featdefs:parameter#{}:{}",
                 crate::decode::sketch_ids::sketch_identity_scope(&sketch),

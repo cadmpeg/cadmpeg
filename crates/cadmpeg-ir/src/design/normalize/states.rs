@@ -378,6 +378,11 @@ impl States {
                     .map(|position| (container.id().as_str().to_owned(), position))
             })
             .collect();
+        let arrangements: std::collections::HashSet<_> = design
+            .arrangements
+            .iter()
+            .map(|record| (&record.id, &record.scope))
+            .collect();
         let arrangements_resolve = design
             .scopes
             .iter()
@@ -393,12 +398,7 @@ impl States {
                     .iter()
                     .map(move |id| (id, &configuration.scope))
             }))
-            .all(|(id, scope)| {
-                design
-                    .arrangements
-                    .iter()
-                    .any(|arrangement| &arrangement.id == id && &arrangement.scope == scope)
-            });
+            .all(|pair| arrangements.contains(&pair));
         let mut states = Self {
             rollbacks,
             scopes: BTreeMap::new(),

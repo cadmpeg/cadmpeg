@@ -175,15 +175,22 @@ impl<'a> ProductPlan<'a> {
 
         let mut idef_defs = Vec::new();
         let mut idef_set = BTreeSet::new();
+        let local_meshes = ir
+            .model
+            .tessellations
+            .iter()
+            .filter_map(|mesh| match &mesh.of {
+                Meshed::Definition { definition, .. } => Some(definition.as_str()),
+                _ => None,
+            })
+            .collect::<std::collections::HashSet<_>>();
         for def in &ir.model.product_definitions {
             let id = def.id.as_str();
             if top_level_defs.contains(id) {
                 continue;
             }
             // Skip external definitions that carry no local bodies, meshes, or occurrences.
-            let has_local_mesh = ir.model.tessellations.iter().any(|mesh| {
-                matches!(&mesh.of, Meshed::Definition { definition, .. } if definition.as_str() == id)
-            });
+            let has_local_mesh = local_meshes.contains(id);
             if matches!(def.storage, Storage::External(_))
                 && def.bodies.is_empty()
                 && def.occurrences.is_empty()

@@ -4,7 +4,8 @@
 use super::edge_operands::edge_recipe_terminal_delta;
 use super::entity_selections::parse_entity_selection_frame;
 use super::recipe_structure::{
-    edge_recipe_local_topology_references, edge_recipe_structure, surface_patch_recipe_structure,
+    edge_recipe_local_topology_references, edge_recipe_structure_within,
+    surface_patch_recipe_structure, RECIPE_SIDE_SEARCH_WORK,
 };
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::dimension_frames::{
@@ -21,29 +22,29 @@ use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-pub(super) struct ParsedRecipeOperand {
-    pub(super) paired_byte_offset: u64,
-    pub(super) paired_class_tag: crate::records::references::DesignClassTag,
-    pub(super) recipe_record_index: u32,
-    pub(super) recipe_record_byte_offset: u64,
-    pub(super) recipe_id: String,
-    pub(super) recipe_prefix_offset: u64,
-    pub(super) recipe_prefix_bytes: Vec<u8>,
-    pub(super) recipe_references: Vec<crate::records::dimensions::DesignRecipeReference>,
-    pub(super) recipe_program_offset: u64,
-    pub(super) recipe_program: Vec<i32>,
-    pub(super) next_record_index: u32,
-    pub(super) next_byte_offset: u64,
+pub(crate) struct ParsedRecipeOperand {
+    pub(crate) paired_byte_offset: u64,
+    pub(crate) paired_class_tag: crate::records::references::DesignClassTag,
+    pub(crate) recipe_record_index: u32,
+    pub(crate) recipe_record_byte_offset: u64,
+    pub(crate) recipe_id: String,
+    pub(crate) recipe_prefix_offset: u64,
+    pub(crate) recipe_prefix_bytes: Vec<u8>,
+    pub(crate) recipe_references: Vec<crate::records::dimensions::DesignRecipeReference>,
+    pub(crate) recipe_program_offset: u64,
+    pub(crate) recipe_program: Vec<i32>,
+    pub(crate) next_record_index: u32,
+    pub(crate) next_byte_offset: u64,
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum RecipeOperandTerminator {
+pub(crate) enum RecipeOperandTerminator {
     RecordDelta(u32),
     NextIndexedAfterRecipe { limit: u64 },
 }
 
 /// Parse one exact persistent vertex-recipe envelope.
-pub(super) fn parse_vertex_recipe(
+pub(crate) fn parse_vertex_recipe(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     stream: &str,
@@ -85,7 +86,7 @@ pub(super) fn parse_vertex_recipe(
 }
 
 /// Parse the indexed-record envelope shared by topology recipe operands.
-pub(super) fn parse_recipe_operand(
+pub(crate) fn parse_recipe_operand(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     stream: &str,
@@ -236,6 +237,22 @@ pub(super) fn parse_edge_operand(
         ),
     )
     .or_else(|| {
+        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::WorkPlane {
+            return None;
+        }
+        parse_recipe_operand(
+            bytes,
+            records,
+            stream,
+            header,
+            recipes,
+            (
+                ConstructionRecipeKind::Edge,
+                RecipeOperandTerminator::RecordDelta(5),
+            ),
+        )
+    })
+    .or_else(|| {
         let limit = terminal_group_limit?;
         parse_recipe_operand(
             bytes,
@@ -249,7 +266,9 @@ pub(super) fn parse_edge_operand(
             ),
         )
     })?;
-    let recipe_structure = match edge_recipe_structure(ctx, &parsed.recipe_program) {
+    let budget = cadmpeg_core::decode::WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
+    let recipe_structure = match edge_recipe_structure_within(ctx, &budget, &parsed.recipe_program)
+    {
         Ok(structure) => structure,
         Err(error) => return Some(Err(error)),
     };
@@ -316,11 +335,15 @@ pub(super) fn parse_edge_operand(
             recipe_selectors: Vec::new(),
             recipe_state_id: None,
             resolved_edge_slot: None,
+            resolved_edge_source: None,
             resolved_axis: None,
             next_record_index: parsed.next_record_index,
             next_byte_offset: parsed.next_byte_offset,
         },
     )
     .ok()
-    .map(Ok)
+    .map(|mut operand| {
+        operand.recipe_search_exhausted = budget.exhausted();
+        Ok(operand)
+    })
 }

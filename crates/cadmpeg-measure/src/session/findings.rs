@@ -790,6 +790,11 @@ impl<'ir> Measurer<'ir> {
         let detailed: Vec<(&'ir Face, FaceNeeds)> = detailed
             .into_iter()
             .filter(|(face, _)| !starved.contains(face))
+            .filter(|&(face, needs)| {
+                faces
+                    .get(face)
+                    .is_none_or(|result| result.needs_detailed_remeasure(needs))
+            })
             .filter_map(|(face, needs)| owners.face(face).map(|f| (f, needs)))
             .collect();
         let readings = measured_faces_in_order(

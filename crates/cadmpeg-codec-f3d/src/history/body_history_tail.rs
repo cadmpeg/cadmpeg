@@ -240,7 +240,7 @@ fn collect_with_work(
                     (pos.is_none(), pos, job_index)
                 });
             }
-            let mut touch_cache = HashMap::new();
+            let mut touch_cache = FastMap::default();
             let mut revisions = None;
             let mut group_tails = Vec::new();
             let mut store = TouchStore::Window {
@@ -330,9 +330,9 @@ fn collect_group(
     work: &WorkBudget,
 ) -> Vec<BodyHistoryTail> {
     let mut tails = Vec::new();
-    let mut state_maps = HashMap::new();
-    let mut revision_maps = HashMap::new();
-    let mut touch_cache = HashMap::new();
+    let mut state_maps = FastMap::default();
+    let mut revision_maps = FastMap::default();
+    let mut touch_cache = FastMap::default();
     for &(history_index, body, change) in jobs {
         let history = &histories[history_index];
         let states = state_maps
@@ -448,7 +448,7 @@ fn eval_job<'h>(
 }
 
 /// The cached touch result of each delta state and touch mode.
-type TouchCache = HashMap<(*const AsmDeltaState, bool), CachedStateTouch>;
+type TouchCache = FastMap<(*const AsmDeltaState, bool), CachedStateTouch>;
 
 struct GapContext<'a, 'b, 'h> {
     histories: &'a [AsmHistory],
@@ -531,7 +531,7 @@ fn changed_after(
     work: &WorkBudget,
 ) -> bool {
     let states = crate::history_records::states::history_state_index(history);
-    let mut touch_cache = HashMap::new();
+    let mut touch_cache = FastMap::default();
     changed_after_with_cache(
         history,
         histories,
@@ -582,16 +582,44 @@ fn changed_after_with_store<'h>(
     if !work.charge_by(work_units(history.states().len())) {
         return true;
     }
-    let Some(chain) =
-        super::output_chain::OutputChain::resolve(histories, current, previous, Some(&history.id))
-    else {
+    if current == previous
+        || histories
+            .iter()
+            .filter(|item| item.id == history.id)
+            .count()
+            != 1
+    {
         return true;
-    };
-    // Walk oldest first: each state then materializes from the one before.
-    for id in chain.states.into_iter().rev() {
-        let Some(state) = states.get(&id).copied().flatten() else {
+    }
+    // The tail needs only the validated interval, not transient output bodies.
+    let nodes = &revisions
+        .get_or_insert_with(|| Revisions::new(history))
+        .nodes;
+    let mut chain = Vec::new();
+    let mut cursor = current;
+    while cursor != previous {
+        let Some(Some(state)) = states.get(&cursor) else {
             return true;
         };
+        let Some(predecessor) = state.transition.as_ref().and_then(|t| t.previous_state_id) else {
+            return true;
+        };
+        if chain.len() >= states.len()
+            || state
+                .next_ref
+                .and_then(|node| nodes.get(&node).copied().flatten())
+                != Some(predecessor)
+        {
+            return true;
+        }
+        chain.push(*state);
+        cursor = predecessor;
+    }
+    if !matches!(states.get(&previous), Some(Some(_))) {
+        return true;
+    }
+    // Walk oldest first: each state then materializes from the one before.
+    for state in chain.into_iter().rev() {
         let Some(transition) = state.transition.as_ref() else {
             return true;
         };
@@ -605,6 +633,7 @@ fn changed_after_with_store<'h>(
             return true;
         };
         let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+        // Each body pays for the transition and advances the revision replay.
         if attribute_only(before, state, work, revs) {
             continue;
         }
@@ -826,6 +855,22 @@ fn total_row_charges(left: &AsmHistoricalTopology, right: &AsmHistoricalTopology
     lens.into_iter().try_fold(0usize, usize::checked_add)
 }
 
+fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) -> bool) -> usize {
+    if slice.is_empty() || !pred(&slice[0]) {
+        return 0;
+    }
+    let mut lo = 0usize;
+    let mut step = 1usize;
+    while let Some(hi) = lo.checked_add(step).filter(|&hi| hi < slice.len()) {
+        if !pred(&slice[hi]) {
+            return lo + 1 + slice[lo + 1..hi].partition_point(pred);
+        }
+        lo = hi;
+        step = step.checked_mul(2).unwrap_or(slice.len());
+    }
+    lo + 1 + slice[lo + 1..].partition_point(pred)
+}
+
 fn next_match_pos<T>(
     rows: &[T],
     start: usize,
@@ -837,7 +882,7 @@ fn next_match_pos<T>(
         if cursor >= rows.len() {
             return None;
         }
-        let pos = cursor + rows[cursor..].partition_point(|row| key(row) < slot);
+        let pos = cursor + gallop_partition_point(&rows[cursor..], |row| key(row) < slot);
         if pos < rows.len() && key(&rows[pos]) == slot {
             return Some(pos + 1);
         }
@@ -856,13 +901,13 @@ fn sorted_rows_equal<T: PartialEq>(
     let mut l_cursor = 0usize;
     let mut r_cursor = 0usize;
     for (slot_idx, &slot) in slots.iter().enumerate() {
-        let ls = l_cursor + left[l_cursor..].partition_point(|row| key(row) < slot);
-        let le = ls + left[ls..].partition_point(|row| key(row) == slot);
-        let rs = r_cursor + right[r_cursor..].partition_point(|row| key(row) < slot);
-        let re = rs + right[rs..].partition_point(|row| key(row) == slot);
-        if left[ls..le] != right[rs..re] {
-            let l_slice = &left[ls..le];
-            let r_slice = &right[rs..re];
+        let ls = l_cursor + gallop_partition_point(&left[l_cursor..], |row| key(row) < slot);
+        let le = ls + gallop_partition_point(&left[ls..], |row| key(row) == slot);
+        let rs = r_cursor + gallop_partition_point(&right[r_cursor..], |row| key(row) < slot);
+        let re = rs + gallop_partition_point(&right[rs..], |row| key(row) == slot);
+        let l_slice = &left[ls..le];
+        let r_slice = &right[rs..re];
+        if l_slice.len() != r_slice.len() || l_slice != r_slice {
             let common = l_slice
                 .iter()
                 .zip(r_slice)
@@ -1010,7 +1055,7 @@ fn same_body(
     rows!(19, curve_axes, curve);
     rows!(20, edge_samples, edge);
     rows!(21, face_samples, face);
-    let lookup = |versions: Option<&HashMap<i64, i64>>, topology: &AsmHistoricalTopology| {
+    let lookup = |versions: Option<&FastMap<i64, i64>>, topology: &AsmHistoricalTopology| {
         left_slots
             .iter()
             .map(|slot| {
@@ -1046,9 +1091,30 @@ fn attribute_only(
     let Some(transition) = &after.transition else {
         return false;
     };
-    let mut topology = transition.topology.clone();
-    topology.bodies.updated.clear();
-    if topology != crate::history_records::AsmHistoricalTopologyDelta::default() {
+    let crate::history_records::AsmHistoricalTopologyDelta {
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        pcurves,
+    } = &transition.topology;
+    let empty = crate::history_records::AsmHistoricalEntityDelta::default();
+    if !bodies.inserted.is_empty()
+        || !bodies.deleted.is_empty()
+        || [
+            regions, shells, faces, loops, coedges, edges, vertices, points, surfaces, curves,
+            pcurves,
+        ]
+        .into_iter()
+        .any(|delta| delta != &empty)
+    {
         return false;
     }
     let Some(cached) = revisions.history.tail_records() else {
@@ -1060,7 +1126,7 @@ fn attribute_only(
     )) {
         return false;
     }
-    let lookup = |versions: &HashMap<i64, i64>, slots: &[i64]| {
+    let lookup = |versions: &FastMap<i64, i64>, slots: &[i64]| {
         slots
             .iter()
             .map(|slot| versions.get(slot).and_then(|revision| cached.get(revision)))
@@ -1080,11 +1146,21 @@ fn attribute_only(
     }) else {
         return false;
     };
+    let updated = (bodies.updated.len() > 8).then(|| {
+        bodies
+            .updated
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>()
+    });
     for ((slot, left), right) in records.updated.iter().zip(old_updated).zip(new_updated) {
         let (Some(left), Some(right)) = (left, right) else {
             return false;
         };
-        if transition.topology.bodies.updated.contains(slot) {
+        if updated
+            .as_ref()
+            .map_or_else(|| bodies.updated.contains(slot), |set| set.contains(slot))
+        {
             if left.shape.is_none() || left.shape != right.shape {
                 return false;
             }
@@ -1102,15 +1178,23 @@ fn attribute_only(
 /// oldest first. A request for a state older than the last one replays from
 /// the oldest state.
 struct Revisions<'h> {
+    nodes: FastMap<i64, Option<i64>>,
     history: &'h AsmHistory,
-    ranks: HashMap<*const AsmDeltaState, usize>,
+    ranks: FastMap<*const AsmDeltaState, usize>,
     order: Vec<usize>,
     applied: usize,
-    versions: HashMap<i64, i64>,
+    versions: FastMap<i64, i64>,
 }
 
 impl<'h> Revisions<'h> {
     fn new(history: &'h AsmHistory) -> Self {
+        let mut nodes = FastMap::default();
+        for state in history.states() {
+            nodes
+                .entry(state.node_index)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(state.state_id));
+        }
         let order = history.states_oldest_first().unwrap_or_default();
         let ranks = order
             .iter()
@@ -1124,13 +1208,14 @@ impl<'h> Revisions<'h> {
             ranks,
             order,
             applied: 0,
-            versions: HashMap::new(),
+            versions: FastMap::default(),
+            nodes,
         }
     }
 
     /// The revisions after `state`. `None` when `state` is not in the chain,
     /// a state up to it has no transition, or `work` runs out.
-    fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<&HashMap<i64, i64>> {
+    fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<&FastMap<i64, i64>> {
         let rank = *self.ranks.get(&std::ptr::from_ref(state))?;
         if self.applied > rank + 1 {
             self.applied = 0;
@@ -1166,6 +1251,17 @@ pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]
             "No single decoded history holds body {body}; changes after feature {feature} are not checked."
         )));
     }
+    let mut owners = HashMap::new();
+    if !found.tails.is_empty() {
+        for (index, definition) in definitions.iter().enumerate() {
+            for body in &definition.bodies {
+                let owner = owners.entry(body).or_insert(Some(index));
+                if *owner != Some(index) {
+                    *owner = None;
+                }
+            }
+        }
+    }
     for tail in &found.tails {
         let start = match tail.start {
             TailStart::Unread => "an unread state".into(),
@@ -1175,14 +1271,14 @@ pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]
         let end = tail
             .state
             .map_or_else(|| "an unread state".into(), |state| state.to_string());
-        let mut owners = definitions
-            .iter()
-            .filter(|definition| definition.bodies.contains(&tail.body));
-        let ownership = match (owners.next(), owners.next()) {
-            (Some(definition), None) => {
-                format!(" Product definition {} holds the body.", definition.id)
+        let ownership = match owners.get(&tail.body) {
+            Some(Some(index)) => {
+                format!(
+                    " Product definition {} holds the body.",
+                    definitions[*index].id
+                )
             }
-            (first, _) => {
+            first => {
                 let gap = if first.is_some() {
                     "several owners"
                 } else {

@@ -170,7 +170,7 @@ impl<'ir> Prepared<'ir> {
             }
         }
         let exact = !result.prims.is_empty();
-        if exact && !job.meshes.is_empty() {
+        if (exact || job.faces.is_empty()) && !job.meshes.is_empty() {
             result
                 .prims
                 .extend(job.meshes.iter().copied().map(Geometry::Mesh));

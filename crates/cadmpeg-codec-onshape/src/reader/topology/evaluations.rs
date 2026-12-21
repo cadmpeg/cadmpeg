@@ -29,7 +29,7 @@ impl Inputs<'_> {
         let mut emitted: Vec<Value> = Vec::new();
         let mut partial = false;
         let mut assumed = BTreeSet::new();
-        let mut base: Option<(String, Resolved)> = None;
+        let mut base: Option<(String, Resolved, Names)> = None;
         let mut previous = json!({"kind":"start","value":id("container", "Part Studio")});
         for (ordinal, feature) in self.features.iter().enumerate() {
             let Some(native) = feature.get("featureId").and_then(Value::as_str) else {
@@ -65,7 +65,7 @@ impl Inputs<'_> {
                         )
                     });
                 match result {
-                    Ok((records, owners)) => {
+                    Ok((records, owners, names)) => {
                         if !partial
                             && records
                                 .get("bodies")
@@ -76,7 +76,7 @@ impl Inputs<'_> {
                             self.sampling_report.borrow_mut().push_coded(
                                 "Part Studio rollback states",
                                 OnshapeLossCode::EvaluationBoundaryPartial,
-                                "rollback evaluation groups each body in one general region and shell; face boundaries are not stated, and an edge on an open carrier without stated end vertices is left out",
+                                "rollback evaluation groups each body in one general region and shell; face boundaries are not stated; an edge that lists no end vertices takes its stated start and end points, and an edge on an open carrier that states neither is left out",
                             );
                         }
                         let count = records.as_object().map_or(0, |arenas| {
@@ -94,14 +94,15 @@ impl Inputs<'_> {
                         let resolved = resolve(&records);
                         let (state_base, delta, removed, owners) =
                             chain(base.as_ref(), &resolved, &records, &owners);
+                        let name_delta = name_delta(base.as_ref().map(|(_, _, n)| n), &names);
                         let evaluation = json!({
                             "id":evaluation_id,
                             "scope":scope,"of":{"kind":"state","value":previous},
                             "status":"current","content":{"base":state_base,
-                            "delta":{"records":delta,"removed":removed,"names":[],"owners":owners,
+                            "delta":{"records":delta,"removed":removed,"names":name_delta,"owners":owners,
                             "members":{},"instance_bodies":[],"poses":[]}}
                         });
-                        base = Some((evaluation_id, resolved));
+                        base = Some((evaluation_id, resolved, names));
                         ir.design.evaluations.push(
                             json::from_value(evaluation)
                                 .map_err(|e| CodecError::malformed(e.to_string()))?,
@@ -139,15 +140,31 @@ fn records(
     scope: &ProductDefinitionId,
     report: &mut crate::reader::Report,
     assumed: &mut BTreeSet<OnshapeLossCode>,
-) -> Result<(Value, Value), String> {
+) -> Result<(Value, Value, Names), String> {
     let mut topology = cadmpeg_ir::document::Topology::default();
     let mut owners = serde_json::Map::new();
+    let mut names = Names::new();
+    let mut name = |kind: &str, entity: &str, native: &str| {
+        let entity = json!({"kind":kind,"value":entity});
+        names.insert(
+            (
+                name_rank(kind),
+                entity["value"].as_str().unwrap_or_default().to_owned(),
+            ),
+            (
+                entity,
+                json!({"native":{"codec":crate::dialect::registry_ids::FORMAT,
+                "value":{"kind":"text","value":native}}}),
+            ),
+        );
+    };
     for body in rows(response, "bodies")? {
         let native = text(body, "id")?;
         let body_id = id("body", native);
         let region = id("region", native);
         let shell = id("shell", native);
         owners.insert(body_id.clone(), json!(scope));
+        name("body", &body_id, native);
         add(&mut topology.bodies, json!({"id":body_id,"kind":"general"}))?;
         add(
             &mut topology.regions,
@@ -170,11 +187,13 @@ fn records(
                 &mut topology.vertices,
                 json!({"id":id("vertex", native),"point":id("point", native)}),
             )?;
+            name("vertex", &id("vertex", native), native);
             vertices.insert(native);
         }
         let mut members = Vec::new();
         for edge in optional_rows(body, "edges")? {
-            let edge_id = id("edge", text(edge, "id")?);
+            let edge_native = text(edge, "id")?;
+            let edge_id = id("edge", edge_native);
             let curve_id = id("curve", text(edge, "id")?);
             let curve = edge.get("curve").unwrap_or(&Value::Null);
             let geometry = retained_carrier(curve, false, report, assumed);
@@ -192,9 +211,31 @@ fn records(
                 }
                 _ => Value::Null,
             };
-            if ends.is_null()
-                && geometry.pointer("/value/kind").and_then(Value::as_str) != Some("circle")
-            {
+            let circle = geometry.pointer("/value/kind").and_then(Value::as_str) == Some("circle");
+            let ends = if ends.is_null() {
+                match stated_ends(edge)? {
+                    Some((start, end)) if !(circle && start == end) => {
+                        let mut minted = Vec::new();
+                        for (role, position) in [("start", start), ("end", end)] {
+                            let native = format!("{edge_native}/{role}");
+                            add(
+                                &mut topology.points,
+                                json!({"id":id("point", &native),"position":xyz(position)}),
+                            )?;
+                            add(
+                                &mut topology.vertices,
+                                json!({"id":id("vertex", &native),"point":id("point", &native)}),
+                            )?;
+                            minted.push(id("vertex", &native));
+                        }
+                        json!({"start":minted[0],"end":minted[1]})
+                    }
+                    _ => Value::Null,
+                }
+            } else {
+                ends
+            };
+            if ends.is_null() && !circle {
                 continue;
             }
             add(
@@ -205,6 +246,7 @@ fn records(
             if !ends.is_null() {
                 record["ends"] = ends;
             }
+            name("edge", &edge_id, edge_native);
             add(&mut topology.edges, record)?;
             members.push(json!({"kind":"wire_edge","id":edge_id}));
         }
@@ -213,7 +255,9 @@ fn records(
             json!({"id":shell,"region":region,"members":members,"unstated":"members"}),
         )?;
         for face in optional_rows(body, "faces")? {
-            let face_id = id("face", text(face, "id")?);
+            let face_native = text(face, "id")?;
+            let face_id = id("face", face_native);
+            name("face", &face_id, face_native);
             let surface_id = id("surface", text(face, "id")?);
             let surface = face.get("surface").unwrap_or(&Value::Null);
             add(
@@ -231,7 +275,21 @@ fn records(
     Ok((
         json::to_value(topology).map_err(|e| e.to_string())?,
         Value::Object(owners),
+        names,
     ))
+}
+
+type Ends = ([f64; 3], [f64; 3]);
+
+/// The start and end points in millimetres that an edge's geometry states.
+fn stated_ends(edge: &Value) -> Result<Option<Ends>, String> {
+    let Some(geometry) = edge.get("geometry") else {
+        return Ok(None);
+    };
+    match (geometry.get("startPoint"), geometry.get("endPoint")) {
+        (Some(start), Some(end)) => Ok(Some((vector(start, 1000.0)?, vector(end, 1000.0)?))),
+        _ => Ok(None),
+    }
 }
 
 fn add<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, value: Value) -> Result<(), String> {
@@ -335,6 +393,38 @@ fn sense(face: &Value, assumed: &mut BTreeSet<OnshapeLossCode>) -> &'static str 
 /// Each arena's records of one state by id.
 type Resolved = BTreeMap<String, BTreeMap<String, Value>>;
 
+/// The name entries of one state: the entity and its entry, in `EntityRef` order.
+type Names = BTreeMap<(u8, String), (Value, Value)>;
+
+/// The rank of a record kind in `EntityRef` variant order.
+fn name_rank(kind: &str) -> u8 {
+    match kind {
+        "body" => 0,
+        "face" => 1,
+        "edge" => 2,
+        _ => 3,
+    }
+}
+
+/// The name table entries of a state against its base's: each new or changed
+/// entry, and `null` for each entry only the base holds.
+fn name_delta(base: Option<&Names>, names: &Names) -> Value {
+    let empty = Names::new();
+    let before = base.unwrap_or(&empty);
+    let mut delta: BTreeMap<&(u8, String), Value> = names
+        .iter()
+        .filter(|(key, entry)| before.get(*key) != Some(*entry))
+        .map(|(key, (entity, entry))| (key, json!([entity, entry])))
+        .collect();
+    delta.extend(
+        before
+            .iter()
+            .filter(|(key, _)| !names.contains_key(*key))
+            .map(|(key, (entity, _))| (key, json!([entity, null]))),
+    );
+    Value::Array(delta.into_values().collect())
+}
+
 fn resolve(records: &Value) -> Resolved {
     records
         .as_object()
@@ -356,12 +446,12 @@ fn resolve(records: &Value) -> Resolved {
 /// based on the nearest earlier stored state and sharing each record whose
 /// id and content that state holds.
 fn chain(
-    base: Option<&(String, Resolved)>,
+    base: Option<&(String, Resolved, Names)>,
     resolved: &Resolved,
     records: &Value,
     owners: &Value,
 ) -> (Value, Value, Vec<Value>, Value) {
-    let Some((base_id, earlier)) = base else {
+    let Some((base_id, earlier, _)) = base else {
         return (
             json!({"kind":"empty"}),
             records.clone(),

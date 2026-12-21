@@ -139,6 +139,67 @@ fn thickened_feature() -> SourceUnitCarriers {
 }
 
 #[test]
+fn suffix_refresh_follows_an_earlier_producers_generated_input() {
+    let scan = crate::test_support::empty_container_scan();
+    let mut ir = CadIr::empty();
+    let body = BodyId::mint("creo:feature:extrusion#50:body".to_string()).unwrap();
+    ir.geometry.bodies.push(Body {
+        id: body.clone(),
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    });
+    let mut carriers = thickened_feature(); // 10 consumes 50.
+    let mut positions = BTreeMap::new();
+    assert!(!FeatureOutputIndex::index_features(
+        &mut positions,
+        carriers.features(),
+        0
+    ));
+    let id = |id| cadmpeg_ir::design::ids::FeatureId::mint(id).unwrap();
+    carriers
+        .admit_feature(FeatureRecord::new(
+            id("creo:model:feature#20"),
+            Operation::Thicken(Thicken {
+                faces: Operand::generated(
+                    vec![(id("creo:model:feature#10"), 8)],
+                    "creo:generated-face#8".to_string(),
+                ),
+                offset: None,
+            }),
+        ))
+        .unwrap();
+    assert!(!FeatureOutputIndex::index_features(
+        &mut positions,
+        carriers.features(),
+        1
+    ));
+    let index = FeatureOutputIndex::new(&scan, &ir);
+    let outputs = crate::decode::with_service_context(|ctx| {
+        index.outputs_of_each_from(ctx, carriers.features(), &positions, 1)
+    })
+    .unwrap();
+    assert_eq!(outputs, vec![Some(vec![body])]);
+}
+
+#[test]
+fn prior_body_tracks_suffix_updates_and_full_rebuilds() {
+    let mut carriers = thickened_feature();
+    let body = BodyId::mint("creo:feature:extrusion#50:body".to_string()).unwrap();
+    carriers.apply_feature_outputs(0, vec![Some(vec![body.clone()])]);
+    assert!(carriers.prior_body());
+    carriers.apply_feature_outputs(1, vec![]);
+    assert!(carriers.prior_body());
+    carriers.apply_feature_outputs(0, vec![Some(vec![])]);
+    assert!(!carriers.prior_body());
+    carriers.features_mut()[0].outputs.push(body);
+    assert!(carriers.prior_body());
+}
+
+#[test]
 fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
     let scan = crate::test_support::empty_container_scan();
     let mut ir = CadIr::empty();

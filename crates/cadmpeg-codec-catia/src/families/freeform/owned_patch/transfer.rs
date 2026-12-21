@@ -667,9 +667,19 @@ fn compatible_patches(
         .iter()
         .map(|&i| patches[i].face)
         .collect::<BTreeSet<_>>();
+    let mut incident = BTreeMap::<usize, Vec<usize>>::new();
+    for &index in &admitted {
+        for side in &patches[index].sides {
+            for &(id, _) in &side.vertices {
+                incident.entry(id).or_default().push(index);
+            }
+        }
+    }
+    let mut pending: Vec<_> = (0..patches.len()).collect();
     loop {
         let before = admitted.len();
-        for index in 0..patches.len() {
+        let mut remaining = Vec::new();
+        for index in pending {
             let patch = &patches[index];
             if admitted_faces.contains(&patch.face) {
                 continue;
@@ -681,16 +691,18 @@ fn compatible_patches(
                 })
                 .or_else(|| retry_shared_boundary(patch, patches, &vertices, &edges, 0.0))
                 .or_else(|| {
-                    let (centered, gap) = centered_candidate(patch, patches, &admitted, &vertices)?;
+                    let (centered, gap) = centered_candidate(patch, patches, &incident, &vertices)?;
                     retry_shared_boundary(&centered, patches, &vertices, &edges, gap)
                 });
             let Some((retry, record)) = retry else {
+                remaining.push(index);
                 continue;
             };
             let index = patches.len();
             reconciliations.insert(index, record);
             for (side_index, side) in retry.sides.iter().enumerate() {
                 for &(id, point) in &side.vertices {
+                    incident.entry(id).or_default().push(index);
                     vertices.entry(id).or_insert(point);
                 }
                 edges
@@ -702,9 +714,10 @@ fn compatible_patches(
             admitted_faces.insert(retry.face);
             patches.push(retry);
         }
-        if admitted.len() == before {
+        if admitted.len() == before || remaining.is_empty() {
             break;
         }
+        pending = remaining;
     }
     reconcile_admitted_vertices(patches, &admitted, reconciliations);
     admitted
@@ -732,7 +745,7 @@ fn common_vertex_center(points: &[Point3]) -> Option<Point3> {
 fn centered_candidate(
     patch: &Patch,
     patches: &[Patch],
-    admitted: &BTreeSet<usize>,
+    incident: &BTreeMap<usize, Vec<usize>>,
     vertices: &BTreeMap<usize, Point3>,
 ) -> Option<(Patch, f64)> {
     let mut sites = patch
@@ -747,7 +760,17 @@ fn centered_candidate(
     if sites.is_empty() {
         return None;
     }
-    for candidate in admitted.iter().map(|&index| &patches[index]).chain([patch]) {
+    let neighbors = sites
+        .keys()
+        .filter_map(|id| incident.get(id))
+        .flatten()
+        .copied()
+        .collect::<BTreeSet<_>>();
+    for candidate in neighbors
+        .into_iter()
+        .map(|index| &patches[index])
+        .chain([patch])
+    {
         for side in &candidate.sides {
             for (&(id, point), t) in side
                 .vertices

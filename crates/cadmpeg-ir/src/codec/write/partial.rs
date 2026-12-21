@@ -307,9 +307,10 @@ fn close_radial_rings(
 /// Leaves out of `out` each carrier that only `removed` referenced, keeping
 /// those a record outside the geometry names.
 fn drop_unreferenced(out: &mut CadIr, removed: &[Json]) -> Result<(), CodecError> {
-    let mut outside = out.clone();
-    outside.geometry = crate::document::Topology::default();
-    let outside = to_json(&outside)?;
+    let geometry = std::mem::take(&mut out.geometry);
+    let outside = to_json(out);
+    out.geometry = geometry;
+    let outside = outside?;
     let mut named_outside = Vec::new();
     strings(&outside, &mut named_outside);
     let named_outside: BTreeSet<String> = named_outside.into_iter().map(str::to_owned).collect();

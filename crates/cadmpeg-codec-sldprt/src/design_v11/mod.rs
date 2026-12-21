@@ -22,6 +22,7 @@ mod driven;
 mod edge_flange;
 mod equations;
 mod imported;
+mod mirrored;
 mod names;
 mod native_values;
 mod operation;
@@ -31,6 +32,7 @@ pub(crate) mod parameters;
 pub(crate) mod profile_check;
 mod read;
 mod sheet_metal;
+mod sheet_native;
 mod sketch;
 #[cfg(test)]
 pub(crate) use sketch::solid_extrude_leaves_unprofiled_helpers;
@@ -452,12 +454,16 @@ pub(crate) fn project(
             })
             .collect()
     });
+    let mut datums_by_id = HashMap::new();
+    for (id, own) in configuration_datums {
+        datums_by_id.entry(id).or_insert(own);
+    }
     let mut configured = Vec::new();
     for (configuration, lane) in
         configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes)
     {
         let id = &read.configurations[configuration].id;
-        let Some((_, own)) = configuration_datums.iter().find(|(stated, _)| stated == id) else {
+        let Some(&own) = datums_by_id.get(id) else {
             continue;
         };
         let lane = &lanes[lane..=lane];
@@ -1026,6 +1032,8 @@ pub(crate) fn project(
     if let Some(scan) = scan {
         imported::project(&mut features, histories, scan, &bodies, losses);
     }
+    mirrored::project(&mut features, histories, losses);
+    sheet_native::project(&mut features, histories, losses);
     native_values::project(
         &mut features,
         &parameters,
@@ -1242,10 +1250,9 @@ pub(crate) fn state_current_model(
     let listed = tree::has_members(histories);
     let mut timeline = tree::Timeline::default();
     for history in histories {
+        let roles = crate::history::classify::HistoryRoles::new(&history.features);
         for feature in &history.features {
-            if crate::history::classify::feature_tree_node_role(feature, &history.features)
-                == Some(crate::classification::TreeNodeRole::Equations)
-            {
+            if roles.role(feature) == Some(crate::classification::TreeNodeRole::Equations) {
                 timeline.equation_records.insert(feature.id.clone());
             }
         }

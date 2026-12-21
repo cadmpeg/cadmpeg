@@ -26,6 +26,13 @@ pub(crate) fn enrich(
     data: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let mut by_owner = std::collections::HashMap::<_, Vec<_>>::new();
+    for property in properties {
+        by_owner
+            .entry(property.owner.as_str())
+            .or_default()
+            .push(property);
+    }
     for drawing in &mut model.drawings {
         let Some(owner) = drawing
             .native_ref
@@ -34,14 +41,11 @@ pub(crate) fn enrich(
         else {
             continue;
         };
-        let owned: Vec<_> = properties
-            .iter()
-            .filter(|property| property.owner == owner)
-            .collect();
+        let owned = by_owner.get(owner.as_str()).map_or(&[][..], Vec::as_slice);
         if let DrawingDefinition::Template(template) = &mut drawing.definition {
             let mut fields = Vec::new();
             if let Some(property) =
-                super::typed_property(&owned, "EditableTexts", "App::PropertyMap")?
+                super::typed_property(owned, "EditableTexts", "App::PropertyMap")?
             {
                 let xml = ctx.parse_xml(property.xml.text(), "drawing title block")?;
                 for item in xml
@@ -65,8 +69,8 @@ pub(crate) fn enrich(
                 }
             }
             template.fields = fields;
-            let carrier = super::sole_named_property("drawing", &owned, "PageResult")?
-                .or(super::sole_named_property("drawing", &owned, "Template")?);
+            let carrier = super::sole_named_property("drawing", owned, "PageResult")?
+                .or(super::sole_named_property("drawing", owned, "Template")?);
             if let Some(property) = carrier {
                 let size = if let [name] = property.side_entries() {
                     if let Some(bytes) = data.get(name.as_str()) {
@@ -76,7 +80,7 @@ pub(crate) fn enrich(
                                 match xml {
                                     Ok(xml) => sheet_size(xml.root_element()),
                                     Err(CodecError::ResourceLimit(limit)) => {
-                                        return Err(CodecError::ResourceLimit(limit))
+                                        return Err(CodecError::ResourceLimit(limit));
                                     }
                                     Err(_) => None,
                                 }
