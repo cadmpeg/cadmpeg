@@ -428,6 +428,7 @@ fn histories(stored: &[Stored]) -> Vec<History<'static>> {
                 stream: stored.name,
                 width: RefWidth::Eight,
                 namespace: None,
+                history_boundary: 0,
                 source: BlobSource::Bytes(&[]),
             },
             name: stored.name,
