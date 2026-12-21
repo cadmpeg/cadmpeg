@@ -3417,11 +3417,11 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-1030. Circular-pattern spacing control
 
-**Question.** Which bytes store the spacing and symmetric controls of a circular pattern whose payload does not read?
+**Question.** Which spacing does a circular pattern over a partial turn or with symmetric byte `1` use, and which bytes store the spacing and symmetric controls of a circular pattern whose payload does not read?
 
-**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the payload, its symmetric byte and Compute option, and the equal spacing of a pattern whose payload reads. The payload of a circular pattern with a 220-byte axis frame does not read, and its distribution controls stay in native data. Its neutral definition assumes equal spacing under the same turn rules and reports `feature.circular-pattern-controls-assumed`, which names equal spacing and the unread spacing control and also covers the separator byte of a partial-turn 130-byte axis record (assumed not to reverse travel direction, DR-327). A pattern whose payload reads reports the separator assumption alone. A partial turn with an unread symmetric byte reports `feature.design-operand-omitted` for its distribution.
+**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the payload, its symmetric byte and Compute option, and the equal spacing of a one-sided full turn whose payload reads. `circular_suppressed.f3d` places six instances over a full turn at 60-degree steps, and `circular_suppressed_symmetric.f3d` places five over a quarter turn at 22.5-degree steps from −45 to +45 degrees. The payload of a circular pattern with a 220-byte axis frame does not read, and its distribution controls stay in native data. A partial turn, a symmetric run, and every pattern whose payload does not read assume equal spacing (a partial turn: total angle divided by count minus one, the last instance at the total angle) and reports `feature.circular-pattern-controls-assumed`, which names equal spacing and also covers the separator byte of a partial-turn 130-byte axis record (assumed not to reverse travel direction, DR-327). A partial turn with an unread symmetric byte reports `feature.design-operand-omitted` for its distribution.
 
-**Need.** Saves of the patterns whose payload does not read, with the symmetric control and the instance angles changed separately.
+**Need.** Saves of one-sided partial turns over three instances with asymmetric seed geometry and of symmetric runs with even and odd counts, with the stored result bodies, and saves of the patterns whose payload does not read, with the symmetric control and the instance angles changed separately.
 
 **Note.** The raw distribution controls of an unread payload stay in the native payload.
 
