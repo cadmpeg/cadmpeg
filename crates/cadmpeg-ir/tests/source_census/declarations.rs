@@ -229,6 +229,7 @@ pub(crate) struct Declarations {
 /// The traits and trait impls of the wire crates.
 #[derive(Default)]
 struct TraitIndex {
+    rename_edges: HashMap<String, Vec<String>>,
     traits: BTreeMap<Declaration, BTreeMap<String, AssociatedDeclaration>>,
     impls: Vec<TraitImpl>,
     /// Where the `impl` keyword of every impl the item walk reads starts, by
@@ -337,6 +338,13 @@ impl TraitIndex {
                         .and_then(|written| written.parse::<TokenStream>().ok())
                         .expect("an initializer the parser read lexes again");
                     index.initializers.push((relative.clone(), scope, stream));
+                }
+                for (original, alias) in &found.renames {
+                    index
+                        .rename_edges
+                        .entry(original.clone())
+                        .or_default()
+                        .push(alias.clone());
                 }
                 index.tokens.push((relative, found));
             }
@@ -504,10 +512,7 @@ impl TraitIndex {
 
     /// `name` and every name a wire-crate `use` renames it to, transitively.
     fn renamed(&self, name: &str) -> Vec<String> {
-        renamed(
-            name,
-            self.tokens.iter().flat_map(|(_, found)| &found.renames),
-        )
+        renamed(name, &self.rename_edges)
     }
 
     /// Records the uses a trait's items write: supertraits, method
@@ -687,20 +692,19 @@ fn test_module_spans(items: &[syn::Item]) -> Vec<(Position, Position)> {
 /// `name` and every name one of `renames` gives it, transitively. A rename
 /// of another declaration of the same name is included: each use the extra
 /// name finds is still resolved, so it widens what is read and proves nothing.
-fn renamed<'a>(name: &str, renames: impl Iterator<Item = &'a (String, String)>) -> Vec<String> {
-    let renames: Vec<&(String, String)> = renames.collect();
+fn renamed(name: &str, edges: &HashMap<String, Vec<String>>) -> Vec<String> {
     let mut names = vec![name.to_owned()];
-    loop {
-        let before = names.len();
-        for (original, alias) in &renames {
-            if names.contains(original) && !names.contains(alias) {
+    let mut seen = HashSet::from([name]);
+    let mut cursor = 0;
+    while cursor < names.len() {
+        for alias in edges.get(&names[cursor]).into_iter().flatten() {
+            if seen.insert(alias.as_str()) {
                 names.push(alias.clone());
             }
         }
-        if names.len() == before {
-            return names;
-        }
+        cursor += 1;
     }
+    names
 }
 
 impl Declarations {
@@ -787,7 +791,7 @@ impl Declarations {
         }
         let typed = match ty {
             syn::Type::Reference(borrowed) => {
-                return self.holds_option(site, &borrowed.elem, depth)
+                return self.holds_option(site, &borrowed.elem, depth);
             }
             syn::Type::Paren(inner) => return self.holds_option(site, &inner.elem, depth),
             syn::Type::Group(inner) => return self.holds_option(site, &inner.elem, depth),
@@ -1481,12 +1485,16 @@ impl Declarations {
         let mut scanned: BTreeMap<String, std::rc::Rc<Option<FileTokens>>> = BTreeMap::new();
         let mut found = None;
         let foreign = self.foreign_sources();
-        'renames: loop {
+        let mut edges = index.rename_edges.clone();
+        let mut frontier = names.clone();
+        'renames: while !frontier.is_empty() {
+            let mut added = false;
             for (relative, text) in foreign {
                 if scanned.contains_key(relative) {
                     continue;
                 }
-                let Some(named) = names.iter().find(|named| text.contains(named.as_str())) else {
+                let Some(named) = frontier.iter().find(|named| text.contains(named.as_str()))
+                else {
                     continue;
                 };
                 let entry = {
@@ -1511,22 +1519,27 @@ impl Declarations {
                     ));
                     break 'renames;
                 }
-                let before = names.len();
-                scanned.insert(relative.clone(), entry);
-                names = renamed(
-                    name,
-                    index
-                        .tokens
-                        .iter()
-                        .map(|(_, wire)| wire)
-                        .chain(scanned.values().filter_map(|rc| rc.as_ref().as_ref()))
-                        .flat_map(|scan| &scan.renames),
-                );
-                if names.len() != before {
-                    continue 'renames;
+                if let Some(tokens) = entry.as_ref() {
+                    for (original, alias) in &tokens.renames {
+                        edges
+                            .entry(original.clone())
+                            .or_default()
+                            .push(alias.clone());
+                        added = true;
+                    }
                 }
+                scanned.insert(relative.clone(), entry);
             }
-            break;
+            if !added {
+                break;
+            }
+            let previous: HashSet<_> = names.into_iter().collect();
+            names = renamed(name, &edges);
+            frontier = names
+                .iter()
+                .filter(|n| !previous.contains(*n))
+                .cloned()
+                .collect();
         }
         if found.is_none() {
             found = scanned.iter().find_map(|(relative, entry)| {

@@ -133,13 +133,16 @@ impl Arena {
     }
 }
 
-fn owned<'ir>(ir: &'ir CadIr, body: &Body) -> Owned<'ir> {
-    let geometry = &ir.geometry;
+fn owned<'ir>(
+    index: &TopologyIndex<'ir>,
+    children: &cadmpeg_ir::topology::ChildLists<'ir>,
+    body: &Body,
+) -> Owned<'ir> {
     let mut owned = Owned::default();
-    for region in geometry.stated_body_regions(&body.id) {
+    for region in children.stated_body_regions(&body.id) {
         for shell_id in region.stated_shells() {
             owned.shells.insert(shell_id.as_str());
-            for shell in geometry.shells.iter().filter(|shell| shell.id == *shell_id) {
+            if let Some(shell) = index.shells.get(shell_id.as_str()) {
                 for member in &shell.members {
                     match member {
                         ShellMember::WireEdge { id } => {
@@ -152,23 +155,23 @@ fn owned<'ir>(ir: &'ir CadIr, body: &Body) -> Owned<'ir> {
                     }
                 }
             }
-            for face in geometry.stated_shell_faces(shell_id) {
+            for face in children.stated_shell_faces(shell_id) {
                 owned.faces.insert(face.id.as_str());
                 owned.surfaces.insert(face.surface.as_str());
                 for loop_ in face
                     .loops
                     .stated()
-                    .filter_map(|id| geometry.loops.iter().find(|loop_| loop_.id == *id))
+                    .filter_map(|id| index.loops.get(id.as_str()).copied())
                 {
                     owned.loops.insert(loop_.id.as_str());
-                    owned.pcurves.extend(loop_pcurves(ir, loop_));
+                    owned.pcurves.extend(loop_pcurves(index, loop_));
                     owned
                         .vertices
                         .extend(loop_.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
                     for coedge in loop_
                         .coedges()
                         .iter()
-                        .filter_map(|id| geometry.coedges.iter().find(|coedge| coedge.id == *id))
+                        .filter_map(|id| index.coedges.get(id.as_str()).copied())
                     {
                         owned.coedges.insert(coedge.id.as_str());
                         owned.edges.insert(coedge.edge.as_str());
@@ -180,10 +183,10 @@ fn owned<'ir>(ir: &'ir CadIr, body: &Body) -> Owned<'ir> {
             }
         }
     }
-    for edge in geometry
+    for edge in owned
         .edges
         .iter()
-        .filter(|edge| owned.edges.contains(edge.id.as_str()))
+        .filter_map(|id| index.edges.get(id).copied())
     {
         owned
             .vertices
@@ -194,10 +197,9 @@ fn owned<'ir>(ir: &'ir CadIr, body: &Body) -> Owned<'ir> {
     }
     let mut pending = owned.curves.iter().copied().collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
-        let Some(SolvedCurveGeometry::Composite { segments, .. }) = geometry
+        let Some(SolvedCurveGeometry::Composite { segments, .. }) = index
             .curves
-            .iter()
-            .find(|curve| curve.id.as_str() == id)
+            .get(id)
             .and_then(|curve| curve.geometry.solved())
         else {
             continue;
@@ -209,10 +211,10 @@ fn owned<'ir>(ir: &'ir CadIr, body: &Body) -> Owned<'ir> {
         }
     }
     owned.points.extend(
-        geometry
+        owned
             .vertices
             .iter()
-            .filter(|vertex| owned.vertices.contains(vertex.id.as_str()))
+            .filter_map(|id| index.vertices.get(id).copied())
             .map(|vertex| vertex.point.as_str()),
     );
     owned
@@ -242,11 +244,13 @@ impl<'ir> Placements<'ir> {
         if placements.bodies.is_empty() {
             return Ok(placements);
         }
+        let index = TopologyIndex::new(ir);
+        let children = ir.geometry.child_lists();
         let mut owners = BTreeMap::<(&str, &str), (Option<Transform>, &str)>::new();
         for body in &ir.geometry.bodies {
             let body_id = body.id.as_str();
             let transform = placements.bodies.get(body_id).copied();
-            let owned = owned(ir, body);
+            let owned = owned(&index, &children, body);
             for (arena, ids) in [
                 ("point", &owned.points),
                 ("curve", &owned.curves),
@@ -290,15 +294,22 @@ impl<'ir> Placements<'ir> {
 /// names only the faces of that body. Fails naming a coedge, loop, face or
 /// shell that two bodies share and whose references move.
 pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> {
+    if !ir
+        .geometry
+        .bodies
+        .iter()
+        .any(|body| placed_transform(body).is_some())
+    {
+        return Ok(Cow::Borrowed(ir));
+    }
+    let index = TopologyIndex::new(ir);
+    let children = ir.geometry.child_lists();
     let bodies = ir
         .geometry
         .bodies
         .iter()
-        .map(|body| (body, placed_transform(body), owned(ir, body)))
+        .map(|body| (body, placed_transform(body), owned(&index, &children, body)))
         .collect::<Vec<_>>();
-    if bodies.iter().all(|(_, transform, _)| transform.is_none()) {
-        return Ok(Cow::Borrowed(ir));
-    }
     let mut first = BTreeMap::<(Arena, &str), (usize, Option<Transform>)>::new();
     for (position, (_, transform, owned)) in bodies.iter().enumerate() {
         for arena in Arena::SHAREABLE {
@@ -796,6 +807,7 @@ impl<'ir> Copies<'ir> {
 /// each is a rational B-spline surface.
 pub(super) fn dissimilar_supports(ir: &CadIr) -> BTreeSet<String> {
     let mut supports = BTreeSet::new();
+    let mut lookup = None;
     for body in &ir.geometry.bodies {
         let Some(transform) = placed_transform(body) else {
             continue;
@@ -803,18 +815,19 @@ pub(super) fn dissimilar_supports(ir: &CadIr) -> BTreeSet<String> {
         if Linear::of(transform).similarity.is_some() {
             continue;
         }
-        for surface in owned(ir, body).surfaces {
-            if ir.geometry.surfaces.iter().any(|record| {
-                record.id.as_str() == surface
-                    && matches!(
-                        record.geometry.solved(),
-                        Some(
-                            SolvedSurfaceGeometry::Cylinder(_)
-                                | SolvedSurfaceGeometry::Cone(_)
-                                | SolvedSurfaceGeometry::Sphere(_)
-                                | SolvedSurfaceGeometry::Torus(_)
-                        )
+        let (index, children) =
+            lookup.get_or_insert_with(|| (TopologyIndex::new(ir), ir.geometry.child_lists()));
+        for surface in owned(index, children, body).surfaces {
+            if index.surfaces.get(surface).is_some_and(|record| {
+                matches!(
+                    record.geometry.solved(),
+                    Some(
+                        SolvedSurfaceGeometry::Cylinder(_)
+                            | SolvedSurfaceGeometry::Cone(_)
+                            | SolvedSurfaceGeometry::Sphere(_)
+                            | SolvedSurfaceGeometry::Torus(_)
                     )
+                )
             }) {
                 supports.insert(surface.to_owned());
             }
@@ -847,6 +860,7 @@ fn placed(
     if placements.bodies.is_empty() {
         return Ok(None);
     }
+    let index = TopologyIndex::new(ir);
     if let Some(body) = placements
         .bodies
         .iter()
@@ -948,7 +962,7 @@ fn placed(
                 waiting.push(position);
                 continue;
             }
-            let map = composite_map(ctx, ir, segments, &curve_maps).map_err(|reason| {
+            let map = composite_map(ctx, &index, segments, &curve_maps).map_err(|reason| {
                 failure(
                     curve.id.as_str(),
                     body,
@@ -1109,12 +1123,12 @@ fn placed(
         for loop_ in face
             .loops
             .stated()
-            .filter_map(|id| ir.geometry.loops.iter().find(|loop_| loop_.id == *id))
+            .filter_map(|id| index.loops.get(id.as_str()).copied())
         {
             if reflected {
                 reflected_loops.insert(loop_.id.as_str(), body);
             }
-            for pcurve in loop_pcurves(ir, loop_) {
+            for pcurve in loop_pcurves(&index, loop_) {
                 if let Some((other, _)) = pcurve_maps.insert(pcurve.to_owned(), (map, body)) {
                     if other != map {
                         return Err(failure(
@@ -1127,7 +1141,7 @@ fn placed(
             }
         }
     }
-    let against = against_edge_chains(ctx, ir, &reflected_loops)?;
+    let against = against_edge_chains(ctx, &index, &reflected_loops)?;
     let unparametric = |uses: &mut [PcurveUse]| {
         for use_ in uses {
             if pcurve_maps
@@ -1142,7 +1156,7 @@ fn placed(
         let reflected = reflected_loops.get(loop_.id.as_str()).copied();
         let id = loop_.id.as_str().to_owned();
         let flip = |uses: &[PcurveUse], body: &str| {
-            flipped(ir, uses)
+            flipped(&index, uses)
                 .map_err(|reason| failure(&id, body, format!("reflected loop {id} {reason}")))
         };
         match &mut loop_.boundary {
@@ -1198,7 +1212,7 @@ fn placed(
         };
         coedge.sense = opposite(coedge.sense);
         if against.contains(coedge.id.as_str()) {
-            let pcurves = flipped(ir, &coedge.pcurves).map_err(|reason| {
+            let pcurves = flipped(&index, &coedge.pcurves).map_err(|reason| {
                 failure(
                     coedge.id.as_str(),
                     body,
@@ -1232,7 +1246,10 @@ fn placed(
 }
 
 /// The parameter curves that `loop_` uses.
-fn loop_pcurves<'ir>(ir: &'ir CadIr, loop_: &'ir cadmpeg_ir::topology::Loop) -> Vec<&'ir str> {
+fn loop_pcurves<'ir>(
+    index: &TopologyIndex<'ir>,
+    loop_: &'ir cadmpeg_ir::topology::Loop,
+) -> Vec<&'ir str> {
     match &loop_.boundary {
         LoopBoundary::Vertex { pcurves, .. } => {
             pcurves.iter().map(|use_| use_.pcurve.as_str()).collect()
@@ -1240,7 +1257,7 @@ fn loop_pcurves<'ir>(ir: &'ir CadIr, loop_: &'ir cadmpeg_ir::topology::Loop) -> 
         LoopBoundary::Ring(ring) => ring
             .coedges()
             .iter()
-            .filter_map(|id| ir.geometry.coedges.iter().find(|coedge| coedge.id == *id))
+            .filter_map(|id| index.coedges.get(id.as_str()).copied())
             .flat_map(|coedge| coedge.pcurves.iter())
             .chain(
                 ring.vertex_uses()
@@ -1255,17 +1272,16 @@ fn loop_pcurves<'ir>(ir: &'ir CadIr, loop_: &'ir cadmpeg_ir::topology::Loop) -> 
 /// The reversed coedges of `loops` whose parameter curve chain runs in the
 /// coedge's traversal, against its edge curve. A reflection makes each such
 /// coedge forward, so its chain must then run along the edge curve.
-fn against_edge_chains(
+fn against_edge_chains<'a>(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
+    index: &'a TopologyIndex<'a>,
     loops: &BTreeMap<&str, &str>,
 ) -> Result<BTreeSet<String>, Unwritten> {
     let mut against = BTreeSet::new();
     if loops.is_empty() {
         return Ok(against);
     }
-    let index = TopologyIndex::new(ir);
-    for coedge in ir.geometry.coedges.iter().filter(|coedge| {
+    for coedge in index.ir.geometry.coedges.iter().filter(|coedge| {
         loops.contains_key(coedge.owner_loop.as_str())
             && coedge.sense == Sense::Reversed
             && !coedge.pcurves.is_empty()
@@ -1295,16 +1311,16 @@ fn against_edge_chains(
             .ok_or_else(missing)?;
         let orientation = solved_curve(curve)
             .and_then(flatten_curve)
-            .and_then(|geometry| edge_span(ctx, &index, edge, &geometry))
+            .and_then(|geometry| edge_span(ctx, index, edge, &geometry))
             .and_then(|span| {
                 PcurveOrientationContext {
                     ctx,
-                    index: &index,
+                    index,
                     surface: &surface.geometry,
                     natural_start: span.start,
                     natural_end: span.end,
                     direction: UseDirection::traversed(coedge.sense),
-                    tolerance: topology_edge_explicit_tolerance(&index, edge),
+                    tolerance: topology_edge_explicit_tolerance(index, edge),
                     owner: coedge.id.as_str(),
                     coedge: Some(coedge),
                 }
@@ -1320,17 +1336,16 @@ fn against_edge_chains(
 
 /// `uses` traversed the other way: in reverse order, each use directed
 /// against its previous direction.
-fn flipped(ir: &CadIr, uses: &[PcurveUse]) -> Result<Vec<PcurveUse>, String> {
+fn flipped(index: &TopologyIndex<'_>, uses: &[PcurveUse]) -> Result<Vec<PcurveUse>, String> {
     uses.iter()
         .rev()
         .map(|use_| {
             let [start, end] = match use_.parameter_range {
                 Some(range) => range.endpoints(),
-                None => ir
-                    .geometry
+                None => index
                     .pcurves
-                    .iter()
-                    .find(|pcurve| pcurve.id == use_.pcurve)
+                    .get(use_.pcurve.as_str())
+                    .copied()
                     .and_then(Pcurve::parameter_range)
                     .ok_or_else(|| format!("uses pcurve {} with no parameter range", use_.pcurve))?
                     .get(),
@@ -1349,22 +1364,21 @@ fn flipped(ir: &CadIr, uses: &[PcurveUse]) -> Result<Vec<PcurveUse>, String> {
 /// over the reference spans of the children in turn.
 fn composite_map(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
+    index: &TopologyIndex<'_>,
     segments: &[cadmpeg_ir::geometry::CompositeCurveSegment],
     maps: &BTreeMap<String, (ParameterMap, &str)>,
 ) -> Result<ParameterMap, String> {
     let mut breaks = vec![[0.0, 0.0]];
     for segment in segments {
-        let child = ir
-            .geometry
+        let child = index
             .curves
-            .iter()
-            .find(|curve| curve.id == segment.curve)
+            .get(segment.curve.as_str())
+            .copied()
             .ok_or_else(|| format!("references missing child {}", segment.curve))?;
         let geometry = solved_curve(child)
             .and_then(flatten_curve)
             .map_err(|error| error.to_string())?;
-        let span = curve_reference_span(ctx, ir, &segment.curve, &geometry)
+        let span = curve_reference_span(ctx, index.ir, &segment.curve, &geometry)
             .map_err(|error| error.to_string())?;
         let [start, end] = span.range.finite_components().map(FiniteReal::get);
         let (map, _) = maps

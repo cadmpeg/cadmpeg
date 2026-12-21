@@ -17,9 +17,8 @@ use super::equations_coordinate::{
     section_equation_radius_dimensions, section_equation_unsigned_coordinate_distances,
     SectionCoordinateEquation, SectionCoordinateVariable,
 };
-use crate::decode::sketch_transfer::constraints::{
-    section_solver_equation_is_disabled, section_solver_relation_is_disabled,
-};
+use crate::decode::sketch_transfer::loci::section_skamp_active;
+use crate::feature::definitions::FeatureDefinition;
 
 const EPS_RADIAL_VALUE: f64 = 1.0e-9;
 const EPS_RADIAL_ANGLE: f64 = 1.0e-9;
@@ -173,6 +172,7 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionEquationCoordinateEquality> {
+    let disabled = disabled_ids(definition, false);
     let Some(variables) = definition
         .variables
         .as_ref()
@@ -218,7 +218,7 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
                     function_id: equation.function_id,
                     equation_id: equation.equation_id,
                     offset: equation.offset,
-                    active: !section_solver_equation_is_disabled(definition, equation.equation_id),
+                    active: !disabled.contains(&equation.equation_id),
                 });
             }
             let (first, second, auxiliary) = match equation.function_id {
@@ -270,7 +270,7 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
                 function_id: equation.function_id,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !section_solver_equation_is_disabled(definition, equation.equation_id),
+                active: !disabled.contains(&equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -301,6 +301,7 @@ pub(super) fn section_equation_auxiliary_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> SectionEquationAuxiliaryConstraints {
+    let disabled = disabled_ids(definition, false);
     let Some(variables) = definition
         .variables
         .as_ref()
@@ -328,7 +329,7 @@ pub(super) fn section_equation_auxiliary_constraints(
     let mut constraints = SectionEquationAuxiliaryConstraints::default();
     for equation in equations
         .rows_without_opaque_values(variables)
-        .filter(|equation| !section_solver_equation_is_disabled(definition, equation.equation_id))
+        .filter(|equation| !disabled.contains(&equation.equation_id))
     {
         match (equation.function_id, equation.arguments.as_slice()) {
             (42, [Some(first), Some(second), Some(result)]) => {
@@ -439,6 +440,7 @@ pub(in crate::decode) fn section_equation_function_forty_two_midpoint_coordinate
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionFortyTwoMidpointCoordinate> {
+    let disabled = disabled_ids(definition, false);
     let Some(variables) = definition
         .variables
         .as_ref()
@@ -510,7 +512,7 @@ pub(in crate::decode) fn section_equation_function_forty_two_midpoint_coordinate
                 value,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !section_solver_equation_is_disabled(definition, equation.equation_id),
+                active: !disabled.contains(&equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -521,6 +523,7 @@ pub(in crate::decode) fn section_equation_function_thirty_one_point_coordinate_r
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionThirtyOnePointCoordinates> {
+    let disabled = disabled_ids(definition, false);
     let Some(variables) = definition
         .variables
         .as_ref()
@@ -602,7 +605,7 @@ pub(in crate::decode) fn section_equation_function_thirty_one_point_coordinate_r
                 values,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !section_solver_equation_is_disabled(definition, equation.equation_id),
+                active: !disabled.contains(&equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -644,13 +647,14 @@ pub(super) fn section_relation_radius_scalar_values(
     else {
         return Vec::new();
     };
+    let disabled = disabled_ids(definition, true);
     definition
         .relations
         .iter()
         .filter(|table| feature_relation_table_complete(table))
         .flat_map(|table| &table.rows)
         .filter_map(|relation| {
-            if section_solver_relation_is_disabled(definition, relation.relation_id)
+            if disabled.contains(&relation.relation_id)
                 || relation.relation_type != 14
                 || relation.sign != 1
             {
@@ -1022,6 +1026,7 @@ fn direct_function_five_scalar_rows<'a>(
 pub(super) fn section_equation_scalar_equality_components(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<BTreeSet<SectionScalarVariable>> {
+    let disabled = disabled_ids(definition, false);
     let Some(variables) = definition
         .variables
         .as_ref()
@@ -1050,7 +1055,7 @@ pub(super) fn section_equation_scalar_equality_components(
     )>::new();
     for equation in equations
         .rows_without_opaque_values(variables)
-        .filter(|equation| !section_solver_equation_is_disabled(definition, equation.equation_id))
+        .filter(|equation| !disabled.contains(&equation.equation_id))
     {
         if let Some((first, second, selector)) = direct_function_five_scalar_rows(
             equation.function_id,
@@ -1303,6 +1308,7 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
     ambiguous_point_ids: &BTreeSet<u32>,
     scalar_values: Option<&BTreeMap<SectionScalarVariable, Option<f64>>>,
 ) -> Vec<SectionRadialConstraint> {
+    let disabled = disabled_ids(definition, false);
     let Some(variables) = definition
         .variables
         .as_ref()
@@ -1379,7 +1385,7 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
                 Some(value) => Some(Angle::new(value)?),
                 None => None,
             };
-            let active = !section_solver_equation_is_disabled(definition, equation.equation_id);
+            let active = !disabled.contains(&equation.equation_id);
             if active {
                 let first_point = coordinates.get(&first_u.key).and_then(|point| {
                     Some([point[0]?, point[1]?])
@@ -1528,6 +1534,7 @@ pub(in crate::decode) struct SectionFunctionFiveScalarEquality {
 pub(in crate::decode) fn section_equation_function_five_scalar_equality_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<SectionFunctionFiveScalarEquality> {
+    let disabled = disabled_ids(definition, false);
     let Some(variables) = definition
         .variables
         .as_ref()
@@ -1552,7 +1559,7 @@ pub(in crate::decode) fn section_equation_function_five_scalar_equality_rows(
         .filter(|equation| {
             equation.function_id == 5
                 && equation.arguments.len() == 3
-                && !section_solver_equation_is_disabled(definition, equation.equation_id)
+                && !disabled.contains(&equation.equation_id)
         })
         .filter_map(|equation| {
             let (first, second, selector) = direct_function_five_scalar_rows(
@@ -1617,6 +1624,7 @@ fn section_equation_function_sixteen_angle_difference_values(
 pub(in crate::decode) fn section_equation_function_sixteen_angle_difference_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<SectionFunctionSixteenAngleDifference> {
+    let disabled = disabled_ids(definition, false);
     let Some(variables) = definition
         .variables
         .as_ref()
@@ -1727,7 +1735,7 @@ pub(in crate::decode) fn section_equation_function_sixteen_angle_difference_rows
                 value,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !section_solver_equation_is_disabled(definition, equation.equation_id),
+                active: !disabled.contains(&equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -1766,6 +1774,7 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionFortyThreeAxisDistance> {
+    let disabled = disabled_ids(definition, false);
     let Some(variables) = definition
         .variables
         .as_ref()
@@ -1921,10 +1930,58 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
                 value,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !section_solver_equation_is_disabled(definition, equation.equation_id),
+                active: !disabled.contains(&equation.equation_id),
             })
         }).collect::<Vec<_>>()
 }
 
 #[cfg(test)]
 mod propagation_tests;
+
+// A duplicate at either join makes the status unknown, even for identical rows.
+fn disabled_ids(definition: &FeatureDefinition, by_relation: bool) -> BTreeSet<u32> {
+    let Some(table) = &definition.relations else {
+        return BTreeSet::new();
+    };
+    if table.triples.as_ref().is_some_and(|t| !t.is_complete())
+        || table.skamps.as_ref().is_some_and(|t| !t.is_complete())
+    {
+        return BTreeSet::new();
+    }
+    let mut statuses = BTreeMap::new();
+    for row in table.skamps() {
+        statuses
+            .entry(row.id)
+            .and_modify(|v| *v = None)
+            .or_insert(Some(row.status));
+    }
+    let mut joins = BTreeMap::new();
+    for triple in table.triples() {
+        let key = if by_relation {
+            triple.relation_id
+        } else {
+            triple.equation_id
+        };
+        if let (Some(id), Some(skamp)) = (key, triple.skamp_id) {
+            joins
+                .entry(id)
+                .and_modify(|v| *v = None)
+                .or_insert(Some(skamp));
+        }
+    }
+    if by_relation {
+        let mut seen = BTreeSet::new();
+        for row in &table.rows {
+            if !seen.insert(row.relation_id) {
+                joins.remove(&row.relation_id);
+            }
+        }
+    }
+    joins
+        .into_iter()
+        .filter_map(|(id, skamp)| {
+            let status = (*statuses.get(&skamp?)?)?;
+            (!section_skamp_active(status)).then_some(id)
+        })
+        .collect()
+}

@@ -12,7 +12,7 @@
 //! parameter, a construction with no `resolved`, a kernel, or a state is not
 //! composed, and the cache that needs it is not checked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::frames::frame_transform;
 use super::super::records::DesignRecords;
@@ -204,7 +204,8 @@ fn check_place(
         warning(
             findings,
             holder,
-            crate::rule!("design.transform-occurrence-not-place-placement-resolved", 
+            crate::rule!(
+                "design.transform-occurrence-not-place-placement-resolved",
                 "the transform of occurrence {} is not its Place.placement's resolved composed with its scale",
                 place.occurrence.as_str()
             ),
@@ -275,7 +276,8 @@ fn check_mirror(
             warning(
                 findings,
                 holder,
-                crate::rule!("design.transform-mirror-result-not-seed-placement", 
+                crate::rule!(
+                    "design.transform-mirror-result-not-seed-placement",
                     "the transform of mirror result {} is not its seed's placement reflected across the plane",
                     result.occurrence.as_str()
                 ),
@@ -289,6 +291,31 @@ fn check_mirror(
 /// definition and the body states a transform.
 fn check_containers(index: &DesignRecords<'_>, within: Within, findings: &mut Vec<Finding>) {
     let ir = index.ir;
+    let placed: BTreeSet<_> = ir.model.occurrences.iter().map(|o| &o.prototype).collect();
+    let mut definitions = BTreeSet::new();
+    let mut owners = BTreeMap::new();
+    for definition in &ir.model.product_definitions {
+        if placed.contains(&definition.id) || !definitions.insert(&definition.id) {
+            continue;
+        }
+        for body in &definition.bodies {
+            owners
+                .entry(body)
+                .or_insert_with(BTreeSet::new)
+                .insert(&definition.id);
+        }
+    }
+    let mut transforms = BTreeMap::new();
+    for body in &ir.geometry.bodies {
+        if let Some(transform) = body.transform {
+            for &owner in owners.get(&body.id).into_iter().flatten() {
+                transforms
+                    .entry(owner)
+                    .or_insert_with(Vec::new)
+                    .push((&body.id, transform));
+            }
+        }
+    }
     for container in &ir.design.containers {
         let Container::Ordered {
             id,
@@ -312,34 +339,15 @@ fn check_containers(index: &DesignRecords<'_>, within: Within, findings: &mut Ve
         if components.any(|other| other != component) {
             continue;
         }
-        if ir
-            .model
-            .occurrences
-            .iter()
-            .any(|occurrence| &occurrence.prototype == component)
-        {
-            continue;
-        }
-        let Some(definition) = ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| &definition.id == component)
-        else {
-            continue;
-        };
-        for body in &ir.geometry.bodies {
-            let Some(transform) = body.transform else {
-                continue;
-            };
-            if definition.bodies.contains(&body.id) && !within.agree(transform, resolved) {
+        for &(body_id, transform) in transforms.get(component).into_iter().flatten() {
+            if !within.agree(transform, resolved) {
                 warning(
                     findings,
                     id.as_str(),
                     crate::rule!(
                         "design.body-does-not-container-placement-transform",
                         "body {} does not have the container's placement as its transform",
-                        body.id.as_str()
+                        body_id.as_str()
                     ),
                 );
             }

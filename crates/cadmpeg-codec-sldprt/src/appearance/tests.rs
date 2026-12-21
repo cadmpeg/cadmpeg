@@ -627,9 +627,14 @@ fn conflicting_feature_appearances_are_retained_as_unresolved_evidence() {
     let display_faces = crate::tessellation::section_display_faces(&ctx, section).unwrap();
     let mut eligible = BTreeSet::new();
     eligible.insert(crate::brep::feature_source::FeatureSourceId::try_from(36).unwrap());
-    let resolved =
-        super::resolve_display_appearances(&ctx, &scan, section, &display_faces, &eligible)
-            .unwrap();
+    let resolved = super::resolve_display_appearances(
+        &ctx,
+        &super::feature_assignments(&scan),
+        section,
+        &display_faces,
+        &eligible,
+    )
+    .unwrap();
     assert_eq!(resolved.unresolved.len(), 1);
     let unresolved = &resolved.unresolved[0];
     assert_eq!(unresolved.owner_class, "moCompFeature_c");

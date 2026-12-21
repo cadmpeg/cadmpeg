@@ -420,6 +420,8 @@ struct Owners<'a> {
     curves: BTreeMap<&'a CurveId, &'a EdgeId>,
     edges: BTreeMap<&'a EdgeId, &'a cadmpeg_ir::topology::Edge>,
     surfaces_by_id: BTreeMap<&'a SurfaceId, &'a cadmpeg_ir::geometry::Surface>,
+    definitions: BTreeMap<&'a ProceduralSurfaceId, &'a ProceduralSurfaceDefinition>,
+    lines: BTreeMap<&'a CurveId, bool>,
     procedural_curves:
         BTreeMap<&'a cadmpeg_ir::ids::ProceduralCurveId, &'a cadmpeg_ir::geometry::ProceduralCurve>,
 }
@@ -450,6 +452,26 @@ impl<'a> Owners<'a> {
                 .surfaces
                 .iter()
                 .map(|surface| (&surface.id, surface))
+                .collect(),
+            definitions: model
+                .procedural_surfaces
+                .iter()
+                .rev()
+                .map(|p| (&p.id, p.definition()))
+                .collect(),
+            lines: model
+                .curves
+                .iter()
+                .rev()
+                .map(|c| {
+                    (
+                        &c.id,
+                        matches!(
+                            c.geometry,
+                            CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+                        ),
+                    )
+                })
                 .collect(),
             procedural_curves: model
                 .procedural_curves
@@ -1288,7 +1310,7 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         let surface = *surfaces
             .get(&surface_id)
             .ok_or_else(|| CodecError::malformed("XT transmit face names a missing surface"))?;
-        let unit_class = support_pcurve_unit_class(sources.ir, &surfaces, &surface.geometry);
+        let unit_class = support_pcurve_unit_class(&sources.owners, &surfaces, &surface.geometry);
         let stated = use_interval(use_, Some(pcurve));
         if let Some(carrier) = sources.pcurve_carriers.get(&pcurve.id) {
             if carrier.unit_class != unit_class {
@@ -1462,7 +1484,8 @@ fn surface_curve_plan(
     else {
         return Ok(None);
     };
-    let unit_class = support_pcurve_unit_class(sources.ir, &sources.owners.surfaces_by_id, surface);
+    let unit_class =
+        support_pcurve_unit_class(&sources.owners, &sources.owners.surfaces_by_id, surface);
     let basis = build_pcurve_carrier(
         &pcurve.geometry,
         construction,
@@ -1719,38 +1742,29 @@ impl PcurveUnits {
 /// stated as the profile parameter and then the angle, and an offset stated
 /// in the units of its recursive support in `surfaces`.
 fn support_pcurve_unit_class(
-    ir: &CadIr,
+    owners: &Owners<'_>,
     surfaces: &BTreeMap<&SurfaceId, &cadmpeg_ir::geometry::Surface>,
     surface: &SurfaceGeometry,
 ) -> PcurveUnits {
-    let definitions = |id: &cadmpeg_ir::ids::ProceduralSurfaceId| {
-        ir.geometry
-            .procedural_surfaces
-            .iter()
-            .find(|procedural| &procedural.id == id)
-            .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
-    };
+    let definitions = |id: &ProceduralSurfaceId| owners.definitions.get(id).copied();
     let surface_of = |id: &SurfaceId| surfaces.get(id).map(|surface| &surface.geometry);
     let surface =
         crate::xt::carrier::offset::parameterization_support(surface, &definitions, &surface_of)
             .unwrap_or(surface);
-    let v_scale = match surface {
-        SurfaceGeometry::Procedural { construction, .. } => match definitions(construction) {
-            Some(ProceduralSurfaceDefinition::LinearSweep(sweep)) => {
-                restated_sweep_length(sweep).unwrap_or(1.0)
-            }
-            _ => 1.0,
-        },
-        SurfaceGeometry::Solved(_) => 1.0,
+    let definition = match surface {
+        SurfaceGeometry::Procedural { construction, .. } => definitions(construction),
+        SurfaceGeometry::Solved(_) => None,
     };
-    let class = match crate::xt::carrier::offset::linear_sweep_line_section(ir, surface) {
-        Some(true) => 0,
-        Some(false) => 1,
-        None => match crate::xt::carrier::offset::axis_revolution_line_profile(ir, surface) {
-            Some(true) => 3,
-            Some(false) => 4,
-            None => pcurve_unit_class(surface).class,
-        },
+    let line = |id: &CurveId| owners.lines.get(id).copied().unwrap_or(false);
+    let (class, v_scale) = match definition {
+        Some(ProceduralSurfaceDefinition::LinearSweep(sweep)) => (
+            u8::from(!line(sweep.directrix())),
+            restated_sweep_length(sweep).unwrap_or(1.0),
+        ),
+        Some(ProceduralSurfaceDefinition::AxisRevolution(rev)) => {
+            (if line(rev.directrix()) { 3 } else { 4 }, 1.0)
+        }
+        _ => (pcurve_unit_class(surface).class, 1.0),
     };
     PcurveUnits { class, v_scale }
 }
@@ -1810,7 +1824,7 @@ fn support_lane_values(
             .surfaces_by_id
             .get(chart.supports[side].as_ref()?)?;
         let unit_class = support_pcurve_unit_class(
-            sources.ir,
+            &sources.owners,
             &sources.owners.surfaces_by_id,
             &surface.geometry,
         );
@@ -2757,14 +2771,14 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
 
 /// The blend definition of the procedural surface `construction`.
 fn blend_definition<'a>(
-    ir: &'a CadIr,
+    owners: &Owners<'a>,
     construction: &ProceduralSurfaceId,
 ) -> Option<&'a BlendSurfacePayload> {
-    ir.geometry
-        .procedural_surfaces
-        .iter()
-        .find(|procedural| &procedural.id == construction)
-        .and_then(|procedural| match procedural.definition() {
+    owners
+        .definitions
+        .get(construction)
+        .copied()
+        .and_then(|procedural| match procedural {
             ProceduralSurfaceDefinition::Blend(blend) => Some(blend),
             _ => None,
         })
@@ -2789,7 +2803,7 @@ fn blend_plan(
             sources.profile.product_label
         ))
     };
-    let blend = blend_definition(sources.ir, construction)
+    let blend = blend_definition(&sources.owners, construction)
         .ok_or_else(|| refuse("the construction is not a blend"))?;
     let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
         return Err(refuse("the radius law is not constant"));
@@ -2826,13 +2840,7 @@ fn procedural_surface_plan(
     surface: &cadmpeg_ir::geometry::Surface,
     construction: &ProceduralSurfaceId,
 ) -> Result<SurfacePlan, CodecError> {
-    let definition = sources
-        .ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .find(|procedural| &procedural.id == construction)
-        .map(cadmpeg_ir::geometry::ProceduralSurface::definition);
+    let definition = sources.owners.definitions.get(construction).copied();
     match definition {
         Some(ProceduralSurfaceDefinition::Blend(_)) => Ok(SurfacePlan::Blend(blend_plan(
             sources,

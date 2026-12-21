@@ -4,9 +4,8 @@
 use super::super::uniqueness::unique_feature_profile_ref;
 use super::axes::feature_revolution_axis_for_transfer;
 use super::draft::{
-    linear_extrusion_extent_and_direction, numbered_feature_name_has_family,
-    preceding_features_establish_body, schema_operation, section_sweep_boolean_operation,
-    thicken_operation,
+    linear_extrusion_extent_and_direction, numbered_feature_name_has_family, schema_operation,
+    section_sweep_boolean_operation, thicken_operation,
 };
 use super::knit::{fill_operation, merge_operation};
 use super::outputs::{feature_reference_name, sweep_output_kind, sweep_solid};
@@ -126,7 +125,7 @@ fn name_only_operation(
             feature_recipe_effect(scan, feature_id),
             kind,
             false,
-            preceding_features_establish_body(source_carriers.features()),
+            source_carriers.prior_body(),
         );
         return match recipe {
             crate::feature::operations::FeatureRecipeKind::Extrude => {
@@ -167,7 +166,7 @@ fn name_only_operation(
             feature_recipe_effect(scan, feature_id),
             kind,
             output_kind.is_some(),
-            preceding_features_establish_body(source_carriers.features()),
+            source_carriers.prior_body(),
         );
         return Ok(Some(extrude_operation(
             scan,
@@ -183,7 +182,7 @@ fn name_only_operation(
             feature_recipe_effect(scan, feature_id),
             kind,
             output_kind.is_some(),
-            preceding_features_establish_body(source_carriers.features()),
+            source_carriers.prior_body(),
         );
         return Ok(Some(revolve_operation(
             ctx,

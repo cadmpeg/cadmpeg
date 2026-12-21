@@ -446,13 +446,14 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
         .iter()
         .map(|sketch| &sketch.id)
         .collect::<HashSet<_>>();
+    let mut projections = HashMap::new();
+    for entity in &records.read.sketch_entities {
+        if let Some(id) = entity.projection_instance() {
+            projections.entry(id).or_insert_with(Vec::new).push(entity);
+        }
+    }
     'instances: for instance in &records.read.nodes {
-        if records
-            .read
-            .sketch_entities
-            .iter()
-            .any(|entity| entity.projection_instance() == Some(instance.id.as_str()))
-        {
+        if let Some(shown) = projections.get(instance.id.as_str()) {
             'projected: {
                 let stated = records.read;
                 let feature = instance;
@@ -481,11 +482,6 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                 {
                     break 'projected;
                 }
-                let shown = stated
-                    .sketch_entities
-                    .iter()
-                    .filter(|entity| entity.projection_instance() == Some(feature.id.as_str()))
-                    .collect::<Vec<_>>();
                 let Some(first) = shown.first() else {
                     break 'projected;
                 };
@@ -498,7 +494,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                     .sketches
                     .iter()
                     .find(|record| record.id == first.sketch)
-                    .filter(|record| out.records.iter().any(|stated| stated.id == record.id))
+                    .filter(|record| present.contains(&record.id))
                 else {
                     break 'projected;
                 };
@@ -557,22 +553,25 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                 };
                 let key = |id: &str| id.rsplit_once('#').map_or(id, |(_, key)| key).to_owned();
                 let mut bindings = Vec::new();
-                for entity in &shown {
-                    let candidates = stated
-                        .sketch_entities
-                        .iter()
-                        .filter(|source| source.sketch == *definition)
-                        .filter(|source| {
-                            entity.id().as_str()
-                                == format!(
-                                    "sldprt:model:sketch-entity#{}:instance:{}:entity:{}",
-                                    key(host.id.as_str()),
-                                    key(feature.id.as_str()),
-                                    key(source.id().as_str())
-                                )
-                        })
-                        .collect::<Vec<_>>();
-                    let [source] = candidates.as_slice() else {
+                let mut sources = HashMap::new();
+                for source in stated
+                    .sketch_entities
+                    .iter()
+                    .filter(|source| source.sketch == *definition)
+                {
+                    let id = format!(
+                        "sldprt:model:sketch-entity#{}:instance:{}:entity:{}",
+                        key(host.id.as_str()),
+                        key(feature.id.as_str()),
+                        key(source.id().as_str())
+                    );
+                    sources
+                        .entry(id)
+                        .and_modify(|entry| *entry = None)
+                        .or_insert(Some(source));
+                }
+                for entity in shown {
+                    let Some(Some(source)) = sources.get(entity.id().as_str()) else {
                         break;
                     };
                     let Some(index) = out

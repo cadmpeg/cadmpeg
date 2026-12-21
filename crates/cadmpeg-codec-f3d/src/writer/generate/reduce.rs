@@ -877,6 +877,7 @@ impl<'a> Reduction<'a> {
     /// `export:record.invalid` naming the edge (cadir-v11.md §3.4).
     fn state_open_edge_ranges(&mut self) -> Result<(), CodecError> {
         let owners = ProceduralOwners::new(&self.ir);
+        let named = std::cell::LazyCell::new(|| self.named_edge_uses());
         let Some(plan) = open_edge_ranges(
             self.ctx,
             &self.ir,
@@ -887,7 +888,7 @@ impl<'a> Reduction<'a> {
                     .and_then(|construction| construction.cache_fit_tolerance())
                     .map(FitTolerance::get)
             },
-            |edge| self.names_edge_uses(edge),
+            |edge| named.contains(&edge.id.to_string()),
         )?
         else {
             return Ok(());
@@ -954,33 +955,34 @@ impl<'a> Reduction<'a> {
         Ok(())
     }
 
-    /// Whether a use curve or a native record states `edge`'s direction: a
-    /// coedge of the edge carries a use curve, or an F3D record names the
-    /// edge or one of its coedges.
-    fn names_edge_uses(&self, edge: &cadmpeg_ir::topology::Edge) -> bool {
-        let coedges = self
-            .ir
-            .geometry
-            .coedges
-            .iter()
-            .filter(|coedge| coedge.edge == edge.id)
-            .collect::<Vec<_>>();
-        if coedges.iter().any(|coedge| coedge.use_curve.is_some()) {
-            return true;
+    /// Edges whose direction is stated by a use curve or a native reference.
+    fn named_edge_uses(&self) -> std::collections::HashSet<String> {
+        fn collect(value: &Value, names: &mut std::collections::HashSet<String>) {
+            match value {
+                Value::String(text) => {
+                    names.insert(text.clone());
+                }
+                Value::Array(items) => items.iter().for_each(|item| collect(item, names)),
+                Value::Object(fields) => fields.values().for_each(|item| collect(item, names)),
+                _ => {}
+            }
         }
-        let Some(namespace) = self.ir.native.namespace("f3d") else {
-            return false;
-        };
-        let names = coedges
-            .iter()
-            .map(|coedge| coedge.id.to_string())
-            .chain([edge.id.to_string()])
-            .collect::<BTreeSet<_>>();
-        namespace.arenas().values().flatten().any(|record| {
-            record
-                .fields()
-                .is_ok_and(|fields| fields.values().any(|value| mentions(value, &names)))
-        })
+        let mut names = std::collections::HashSet::new();
+        if let Some(namespace) = self.ir.native.namespace("f3d") {
+            for record in namespace.arenas().values().flatten() {
+                if let Ok(fields) = record.fields() {
+                    for value in fields.values() {
+                        collect(value, &mut names);
+                    }
+                }
+            }
+        }
+        for coedge in &self.ir.geometry.coedges {
+            if coedge.use_curve.is_some() || names.contains(&coedge.id.to_string()) {
+                names.insert(coedge.edge.to_string());
+            }
+        }
+        names
     }
 
     /// A body that does not state every region, shell, face, or loop is not

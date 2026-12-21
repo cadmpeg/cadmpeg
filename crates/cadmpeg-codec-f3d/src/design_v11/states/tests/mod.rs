@@ -835,12 +835,9 @@ fn run_stopping(
             .filter_map(|stop| stopped(definition, &stop)),
     );
     losses.extend(marked(definition, &histories, &marks));
-    losses.extend(poses_assumed(
-        definition,
-        &entries,
-        &planned[..evaluations.len()],
-    ));
-    losses.extend(holding(definition, &entries, &planned[..evaluations.len()]));
+    let emitted = super::emitted_planned(&planned, &entries, &evaluations);
+    losses.extend(poses_assumed(definition, &entries, &planned[..emitted]));
+    losses.extend(holding(definition, &entries, &planned[..emitted]));
     Outcome {
         evaluations,
         carried,
@@ -1913,3 +1910,4 @@ fn a_member_scope_reads_the_histories_of_its_own_document() {
 
 mod current_body;
 mod geometric_relationship;
+mod inert_forwarding;

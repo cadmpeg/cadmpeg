@@ -2783,15 +2783,6 @@ impl SupportParameterMap {
     }
 }
 
-/// Whether the curve `id` of `ir` is a line.
-fn is_line_curve(ir: &CadIr, id: &cadmpeg_ir::ids::CurveId) -> bool {
-    ir.geometry
-        .curves
-        .iter()
-        .find(|curve| &curve.id == id)
-        .is_some_and(|curve| line_geometry(&curve.geometry))
-}
-
 const fn line_geometry(geometry: &cadmpeg_ir::geometry::CurveGeometry) -> bool {
     matches!(
         geometry,
@@ -2799,50 +2790,6 @@ const fn line_geometry(geometry: &cadmpeg_ir::geometry::CurveGeometry) -> bool {
             cadmpeg_ir::geometry::SolvedCurveGeometry::Line(_)
         )
     )
-}
-
-/// The construction of the procedural `surface` in `ir`.
-fn procedural_definition<'a>(
-    ir: &'a CadIr,
-    surface: &SurfaceGeometry,
-) -> Option<&'a ProceduralSurfaceDefinition> {
-    let SurfaceGeometry::Procedural { construction, .. } = surface else {
-        return None;
-    };
-    ir.geometry
-        .procedural_surfaces
-        .iter()
-        .find(|procedural| &procedural.id == construction)
-        .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
-}
-
-/// Whether `surface` is a linear sweep of `ir` with a line section.
-///
-/// A linear-sweep support states its sweep parameter as a length in metres.
-/// Its section parameter is a length in metres on a line section and is
-/// unchanged on every other section. Returns `None` when `surface` is not a
-/// linear sweep of `ir`.
-pub(crate) fn linear_sweep_line_section(ir: &CadIr, surface: &SurfaceGeometry) -> Option<bool> {
-    let ProceduralSurfaceDefinition::LinearSweep(sweep) = procedural_definition(ir, surface)?
-    else {
-        return None;
-    };
-    Some(is_line_curve(ir, sweep.directrix()))
-}
-
-/// Whether `surface` is an axis revolution of `ir` with a line profile.
-///
-/// A `SPUN_SURF` pcurve states `u` as the profile curve parameter and `v` as
-/// the revolution angle in radians. The profile parameter is a length in
-/// metres on a line profile and is unchanged on every other profile. Returns
-/// `None` when `surface` is not an axis revolution of `ir`.
-pub(crate) fn axis_revolution_line_profile(ir: &CadIr, surface: &SurfaceGeometry) -> Option<bool> {
-    let ProceduralSurfaceDefinition::AxisRevolution(revolution) =
-        procedural_definition(ir, surface)?
-    else {
-        return None;
-    };
-    Some(is_line_curve(ir, revolution.directrix()))
 }
 
 /// Offset links followed from an offset support to the surface whose

@@ -11,11 +11,11 @@
 //! feature and an operation that cannot change the state are `stateless`.
 //! A feature with no stored state has none.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::Result;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
@@ -70,6 +70,38 @@ fn render(ir: &CadIr, args: &FeaturesArgs) -> Result<()> {
 
 fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
     let dependencies = ir.design_dependencies()?;
+    let mut statuses = BTreeMap::<_, FeatureStatus>::new();
+    let selected: BTreeMap<_, _> = choices.iter().map(|c| (&c.definition, c)).collect();
+    for evaluation in &ir.design.evaluations {
+        let Some(choice) = selected.get(&evaluation.scope) else {
+            continue;
+        };
+        if evaluation.configuration != choice.configuration {
+            continue;
+        }
+        let slot = match &evaluation.of {
+            Evaluated::State(Position::After(Member::Feature(id))) => {
+                &mut statuses.entry((&evaluation.scope, id)).or_default().state
+            }
+            Evaluated::Tool(id) => &mut statuses.entry((&evaluation.scope, id)).or_default().tool,
+            Evaluated::State(_) => continue,
+        };
+        *slot = Some(worse(*slot, evaluation.status));
+    }
+    for scope in &ir.design.scopes {
+        if selected
+            .get(&scope.definition)
+            .is_none_or(|c| c.configuration != c.active)
+        {
+            continue;
+        }
+        for current in &scope.current {
+            if let Position::After(Member::Feature(id)) = &current.at {
+                let slot = &mut statuses.entry((&scope.definition, id)).or_default().state;
+                *slot = Some(worse(*slot, current.status));
+            }
+        }
+    }
     let mut rows = Vec::new();
     for choice in choices {
         let projection = project(
@@ -79,7 +111,10 @@ fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
             choice.configuration.as_ref(),
         )?;
         for feature in &projection.features {
-            rows.push(row(ir, choice, feature));
+            let status = statuses
+                .get(&(&choice.definition, &feature.feature.id))
+                .and_then(|s| s.state.or(s.tool));
+            rows.push(row(status, choice, feature));
         }
     }
     Ok(Table {
@@ -95,12 +130,16 @@ fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
     })
 }
 
-fn row(ir: &CadIr, choice: &ScopeChoice, feature: &ProjectedFeature<'_>) -> Vec<Cell> {
+fn row(
+    evaluation: Option<EvaluationStatus>,
+    choice: &ScopeChoice,
+    feature: &ProjectedFeature<'_>,
+) -> Vec<Cell> {
     let operation = feature.operation();
     let status = if feature.suppressed == Some(true) || operation.cannot_change_state() {
         Some("stateless")
     } else {
-        state_status(ir, choice, &feature.feature.id).map(status_text)
+        evaluation.map(status_text)
     };
     vec![
         Cell::text(choice.definition.as_str()),
@@ -115,36 +154,10 @@ fn row(ir: &CadIr, choice: &ScopeChoice, feature: &ProjectedFeature<'_>) -> Vec<
     ]
 }
 
-fn state_status(ir: &CadIr, choice: &ScopeChoice, feature: &FeatureId) -> Option<EvaluationStatus> {
-    let after = Position::After(Member::Feature(feature.clone()));
-    let mut state = None;
-    let mut tool = None;
-    for evaluation in ir.design.evaluations.iter().filter(|evaluation| {
-        evaluation.scope == choice.definition && evaluation.configuration == choice.configuration
-    }) {
-        match &evaluation.of {
-            Evaluated::State(position) if position == &after => {
-                state = Some(worse(state, evaluation.status));
-            }
-            Evaluated::Tool(id) if id == feature => {
-                tool = Some(worse(tool, evaluation.status));
-            }
-            Evaluated::State(_) | Evaluated::Tool(_) => {}
-        }
-    }
-    if choice.configuration == choice.active {
-        let current = ir
-            .design
-            .scopes
-            .iter()
-            .filter(|scope| scope.definition == choice.definition)
-            .flat_map(|scope| &scope.current)
-            .filter(|current| current.at == after);
-        for current in current {
-            state = Some(worse(state, current.status));
-        }
-    }
-    state.or(tool)
+#[derive(Default)]
+struct FeatureStatus {
+    state: Option<EvaluationStatus>,
+    tool: Option<EvaluationStatus>,
 }
 
 fn worse(held: Option<EvaluationStatus>, next: EvaluationStatus) -> EvaluationStatus {

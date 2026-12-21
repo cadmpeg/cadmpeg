@@ -197,9 +197,11 @@ fn candidate(
 
 /// The part result record whose end is `end`.
 fn result_at(results: &[ResultSpan], end: u64) -> Option<usize> {
+    let at = results.partition_point(|span| u64_from_index(span.end) < end);
     results
-        .iter()
-        .position(|span| u64_from_index(span.end) == end)
+        .get(at)
+        .filter(|span| u64_from_index(span.end) == end)
+        .map(|_| at)
 }
 
 /// The identifiers of the assembly objects that hold a pair in tree

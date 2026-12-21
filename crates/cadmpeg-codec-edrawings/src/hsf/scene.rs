@@ -314,6 +314,7 @@ impl<'a> Scene<'a> {
 }
 
 struct Builder<'a> {
+    body_index: BTreeMap<String, usize>,
     grammar: Grammar,
     scene: Scene<'a>,
     stack: Vec<Frame>,
@@ -325,6 +326,7 @@ struct Builder<'a> {
 impl Default for Builder<'_> {
     fn default() -> Self {
         Self {
+            body_index: BTreeMap::new(),
             grammar: Grammar::Resaved,
             scene: Scene::default(),
             stack: Vec::new(),
@@ -366,12 +368,14 @@ impl<'a> Builder<'a> {
             && name.contains(BODY_INFIX)
             && self.enclosing_body().is_none()
         {
-            let index = match self.scene.bodies.iter().position(|body| body.path == name) {
+            let index = match self.body_index.get(name).copied() {
                 Some(index) => index,
                 None => {
                     if self.scene.bodies.len() >= MAX_BODIES {
                         return Err("library body count exceeds the cap");
                     }
+                    self.body_index
+                        .insert(name.to_owned(), self.scene.bodies.len());
                     self.scene.bodies.push(LibraryBody {
                         path: name.to_owned(),
                         ..LibraryBody::default()

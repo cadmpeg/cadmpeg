@@ -207,6 +207,7 @@ fn face_region(
     let mut crossing_order_assumed = false;
     let boundaries = rows(disambiguation, "entities")?;
     let single_boundary = boundaries.len() == 1;
+    let entity_work = entity_count(sketches);
     for boundary in boundaries {
         let [edge, side] = boundary
             .as_array()
@@ -231,7 +232,7 @@ fn face_region(
         }
         let source_id = text(derived, "sketchEntityId")?;
         let entity_id = id("entity", &format!("{native}/{source_id}"));
-        recovery.budget.work(entity_count(sketches))?;
+        recovery.budget.work(entity_work)?;
         let solved_entity = solved
             .entity(&entity_id)
             .ok_or("a sketch-region boundary has no solved source curve")?;

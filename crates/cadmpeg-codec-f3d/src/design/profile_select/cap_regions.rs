@@ -1526,7 +1526,7 @@ pub(super) fn face_outlines_cover_caps(caps: &[Cap], faces: &[Cap], tolerance: f
             .all(|piece| piece.covered_by(&outline, tolerance))
 }
 
-fn face_cap_indexed(
+pub(super) fn face_cap_indexed(
     frame: &PlaneFrame,
     index: &HistoricalTopologyIndex<'_>,
     face: i64,
@@ -1717,6 +1717,7 @@ fn edge_piece_indexed(
 
 /// Every loop of `face` as a frame polyline drawn from its proven pieces.
 /// `None` when a loop does not close or an edge has no proven carrier.
+#[cfg(test)]
 pub(super) fn face_cap(
     frame: &PlaneFrame,
     topology: &AsmHistoricalTopology,
@@ -1729,6 +1730,7 @@ pub(super) fn face_cap(
 /// Every loop of `face` as a frame polyline drawn from its pieces, an edge
 /// without a proven carrier read from its ends and interior sample.
 /// `None` when a loop does not close or an edge has no readable carrier.
+#[cfg(test)]
 pub(super) fn face_cap_reading(
     frame: &PlaneFrame,
     topology: &AsmHistoricalTopology,
@@ -1857,6 +1859,7 @@ pub(super) fn oriented_loops(
 /// from its ends and interior sample: the chord when the sample lies on it,
 /// otherwise the arc through the ends and the sample. `None` when the rows
 /// contradict the reading, or a closed edge has no cylinder.
+#[cfg(test)]
 fn edge_piece(
     frame: &PlaneFrame,
     topology: &AsmHistoricalTopology,

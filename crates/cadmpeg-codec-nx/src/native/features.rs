@@ -3765,14 +3765,19 @@ pub(super) fn feature_boolean_operations(
     container: &Container,
 ) -> Result<Vec<FeatureBooleanOperation>, cadmpeg_core::CodecError> {
     let mut operations = Vec::new();
+    let mut indexed_section = None;
+    let mut by_offset = BTreeMap::new();
     visit_feature_history_operation_records(
         container,
         |section, section_key, entry_offset, operation_ordinal, record| {
-            let candidates = section.boolean_operations();
-            let Some(operation) = candidates
-                .into_iter()
-                .find(|operation| operation.offset == record.label().header.end_offset())
-            else {
+            if indexed_section.as_deref() != Some(section_key) {
+                indexed_section = Some(section_key.to_owned());
+                by_offset.clear();
+                for candidate in section.boolean_operations() {
+                    by_offset.entry(candidate.offset).or_insert(candidate);
+                }
+            }
+            let Some(operation) = by_offset.get(&record.label().header.end_offset()) else {
                 return;
             };
             let kind = match operation.kind {
@@ -3781,7 +3786,7 @@ pub(super) fn feature_boolean_operations(
                 crate::om::BooleanOperationKind::Intersect => FeatureBooleanKind::Intersect,
             };
             let mut tools = Vec::new();
-            for tool in operation.tools {
+            for tool in &operation.tools {
                 tools.push(crate::om::PayloadObjectReference {
                     token: tool.token,
                     offset: entry_offset + cadmpeg_core::decode::u64_from_index(tool.offset),
@@ -4244,13 +4249,13 @@ pub(super) fn feature_operation_body_partition_uses(
     let sole_writes = sole_by_key(writes, |write| write.id.as_str());
     let sole_bindings = sole_by_key(bindings, |binding| binding.id.as_str());
     let partitions = body_history_partition_streams(bindings, streams);
-    let _groups_by_partition_node = group_pairs(groups.iter().filter_map(|group| {
+    let groups_by_partition_node = group_pairs(groups.iter().filter_map(|group| {
         Some((
             (group.origin.partition_stream_ordinal()?, group.node_id),
             group.id.as_str(),
         ))
     }));
-    let _members_by_partition_node = group_pairs(group_members.iter().map(|member| {
+    let members_by_partition_node = group_pairs(group_members.iter().map(|member| {
         (
             (member.primary_stream_ordinal, member.group_node_id),
             member.id.as_str(),
@@ -4274,20 +4279,19 @@ pub(super) fn feature_operation_body_partition_uses(
         else {
             continue;
         };
-        let mut parasolid_group_records = Vec::new();
-        for group in groups.iter().filter(|group| {
-            group.origin.partition_stream_ordinal() == Some(partition_stream_ordinal)
-                && group.node_id == write.frame.group_node().value()
-        }) {
-            parasolid_group_records.push(group.id.clone());
-        }
-        let mut parasolid_group_members = Vec::new();
-        for member in group_members.iter().filter(|member| {
-            member.primary_stream_ordinal == partition_stream_ordinal
-                && member.group_node_id == write.frame.group_node().value()
-        }) {
-            parasolid_group_members.push(member.id.clone());
-        }
+        let key = (partition_stream_ordinal, write.frame.group_node().value());
+        let parasolid_group_records = groups_by_partition_node
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .map(|id| (*id).to_owned())
+            .collect();
+        let parasolid_group_members = members_by_partition_node
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .map(|id| (*id).to_owned())
+            .collect();
         let item = FeatureOperationBodyPartitionUse {
             id: write
                 .id
@@ -4332,15 +4336,15 @@ pub(super) fn feature_body_write_group_partition_uses(
     for write in writes.iter().chain(unlabeled_writes) {
         let id = write.id.as_str();
         let group_node = write.frame.group_node().value();
-        let _node_groups = groups_by_node
+        let node_groups = groups_by_node
             .get(&group_node)
             .map_or(&[][..], Vec::as_slice);
         let mut partition = None;
         let mut valid = true;
-        for group in groups.iter().filter(|group| {
-            group.node_id == group_node
-                && group.origin.stream_kind() != crate::parasolid::StreamKind::Plain
-        }) {
+        for group in node_groups
+            .iter()
+            .filter(|group| group.origin.stream_kind() != crate::parasolid::StreamKind::Plain)
+        {
             match (partition, group.origin.partition_stream_ordinal()) {
                 (None, Some(ordinal)) => partition = Some(ordinal),
                 (Some(expected), Some(actual)) if expected == actual => {}
@@ -4357,17 +4361,18 @@ pub(super) fn feature_body_write_group_partition_uses(
             continue;
         }
         let mut parasolid_group_records = Vec::new();
-        for group in groups.iter().filter(|group| {
-            group.node_id == group_node
-                && group.origin.stream_kind() != crate::parasolid::StreamKind::Plain
-        }) {
+        for group in node_groups
+            .iter()
+            .filter(|group| group.origin.stream_kind() != crate::parasolid::StreamKind::Plain)
+        {
             parasolid_group_records.push(group.id.clone());
         }
         let mut parasolid_group_members = Vec::new();
-        for member in group_members.iter().filter(|member| {
-            member.primary_stream_ordinal == partition_stream_ordinal
-                && member.group_node_id == group_node
-        }) {
+        for member in members_by_partition_node
+            .get(&(partition_stream_ordinal, group_node))
+            .into_iter()
+            .flatten()
+        {
             parasolid_group_members.push(member.id.clone());
         }
         let use_record = FeatureBodyWriteGroupPartitionUse {
@@ -4977,48 +4982,42 @@ pub(super) fn feature_body_data_block_uses(
     blocks: &[crate::native::om::DataBlock],
 ) -> Vec<FeatureBodyDataBlockUse> {
     let mut uses = Vec::new();
+    let unique = unique_feature_body_references(references);
+    if unique.is_empty() {
+        return uses;
+    }
+    let mut section_by_id = BTreeMap::new();
+    let mut by_ordinal = BTreeMap::new();
+    for block in blocks {
+        section_by_id.insert(&block.id, block.section_ordinal);
+        by_ordinal
+            .entry((block.section_ordinal, block.block_ordinal))
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(block));
+    }
+    let mut sections = BTreeMap::new();
+    for input in inputs {
+        let Some(&section) = section_by_id.get(&input.data_block) else {
+            continue;
+        };
+        let slot = sections
+            .entry(input.operation_label.as_str())
+            .or_insert(Some(section));
+        if *slot != Some(section) {
+            *slot = None;
+        }
+    }
     for reference in references {
-        if references
-            .iter()
-            .filter(|candidate| candidate.operation_label == reference.operation_label)
-            .take(2)
-            .count()
-            != 1
-        {
+        let label = reference.operation_label.as_str();
+        if !unique.contains_key(label) {
             continue;
         }
-        let mut section_ordinal = None;
-        let mut ambiguous_section = false;
-        for input in inputs
-            .iter()
-            .filter(|input| input.operation_label == reference.operation_label)
-        {
-            let Some(block) = blocks
-                .iter()
-                .rev()
-                .find(|block| block.id == input.data_block)
-            else {
-                continue;
-            };
-            match section_ordinal {
-                None => section_ordinal = Some(block.section_ordinal),
-                Some(section) if section != block.section_ordinal => ambiguous_section = true,
-                Some(_) => {}
-            }
-        }
-        let Some(section_ordinal) = section_ordinal.filter(|_| !ambiguous_section) else {
+        let Some(&Some(section)) = sections.get(label) else {
             continue;
         };
-        let mut matches = blocks.iter().filter(|block| {
-            block.section_ordinal == section_ordinal
-                && block.block_ordinal == reference.body.value()
-        });
-        let Some(block) = matches.next() else {
+        let Some(Some(block)) = by_ordinal.get(&(section, reference.body.value())) else {
             continue;
         };
-        if matches.next().is_some() {
-            continue;
-        }
         uses.push(FeatureBodyDataBlockUse {
             id: reference
                 .id

@@ -333,6 +333,7 @@ def golden_snapshots(root: Path) -> list[Path]:
 def snapshot_dialects(root: Path) -> dict[str, set[str]]:
     """Map each golden snapshot's fixture path to the ids it pins."""
     found: dict[str, set[str]] = {}
+    indexes: dict[Path, dict[str, list[Path]]] = {}
     for snap in golden_snapshots(root):
         try:
             data = json.loads(snap.read_text(encoding="utf-8"))
@@ -342,13 +343,16 @@ def snapshot_dialects(root: Path) -> dict[str, set[str]]:
         if not ids:
             continue
         crate = snap.relative_to(root).parts[1]
-        for candidate in _fixture_candidates(root, crate, snap.stem):
+        for candidate in _fixture_candidates(root, crate, snap.stem, indexes):
             found.setdefault(candidate.relative_to(root).as_posix(), set()).update(ids)
             break
     return found
 
 
-def _fixture_candidates(root: Path, crate: str, stem: str) -> list[Path]:
+def _fixture_candidates(
+    root: Path, crate: str, stem: str,
+    indexes: dict[Path, dict[str, list[Path]]] | None = None,
+) -> list[Path]:
     """Fixture files a golden snapshot basename can name, in harness order.
 
     The shared harness takes the crate's ``tests/golden/fixtures`` by default.
@@ -356,16 +360,22 @@ def _fixture_candidates(root: Path, crate: str, stem: str) -> list[Path]:
     another codec's snapshot.
     """
     override = FIXTURE_DIR_OVERRIDES.get(crate)
-    roots = [
+    base = (
         root / override
         if override is not None
         else root / "crates" / crate / "tests" / "golden" / "fixtures"
-    ]
-    found: list[Path] = []
-    for base in roots:
-        if base.is_dir():
-            found.extend(sorted(base.rglob(stem + ".*")))
-    return found
+    )
+    if indexes is None or any(char in stem for char in "*?["):
+        return sorted(base.rglob(stem + ".*")) if base.is_dir() else []
+    if base not in indexes:
+        index: dict[str, list[Path]] = {}
+        for path in sorted(base.rglob("*.*")):
+            # A multi-extension fixture matches every prefix ending before a dot.
+            for offset, char in enumerate(path.name):
+                if char == ".":
+                    index.setdefault(path.name[:offset], []).append(path)
+        indexes[base] = index
+    return indexes[base].get(stem, [])
 
 
 def check_fixture_dir_overrides(root: Path, failures: list[str]) -> None:

@@ -223,7 +223,7 @@ pub(crate) struct FeatureGeometryTable {
 }
 
 /// Namespace of IDs affected by a procedural feature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum AffectedIdKind {
     /// `geoms_affected` geometry identifiers.
     Geometry,
@@ -1535,6 +1535,16 @@ pub(crate) fn surface_merge_replay_affected_ids(
 ) -> Result<Vec<FeatureSurfaceMergeAffectedIds>, CodecError> {
     let mut result = Vec::new();
     let mut extents = BTreeMap::<usize, [Option<u32>; 3]>::new();
+    let mut arrays = BTreeMap::new();
+    for record in named {
+        let ids = Some(record.ids.as_slice());
+        let agreed = arrays
+            .entry((record.feature_id, record.kind))
+            .or_insert(ids);
+        if *agreed != ids {
+            *agreed = None;
+        }
+    }
     for row in rows {
         if row.root_schema_class != Some(SchemaClass::SurfaceMerge) {
             continue;
@@ -1544,10 +1554,11 @@ pub(crate) fn surface_merge_replay_affected_ids(
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
         };
         let named_arrays = [
-            agreed_feature_affected_ids(named, row.feature_id, AffectedIdKind::Geometry),
-            agreed_feature_affected_ids(named, row.feature_id, AffectedIdKind::Edges),
-            agreed_feature_affected_ids(named, row.feature_id, AffectedIdKind::Quilts),
-        ];
+            AffectedIdKind::Geometry,
+            AffectedIdKind::Edges,
+            AffectedIdKind::Quilts,
+        ]
+        .map(|kind| arrays.get(&(row.feature_id, kind)).copied().flatten());
         if let [Some(geometry), Some(edges), Some(quilts)] = named_arrays {
             let (Ok(geometry_count), Ok(edge_count), Ok(quilt_count)) = (
                 u32::try_from(geometry.len()),

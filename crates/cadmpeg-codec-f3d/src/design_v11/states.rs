@@ -1192,6 +1192,23 @@ fn unstated(
     })
 }
 
+/// How many leading entries of `planned` have an emitted evaluation in `out`.
+/// Forwarding evaluations emitted for non-stateless inert items do not belong
+/// to `planned`, so `out.len()` can exceed `planned.len()`.
+fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation]) -> usize {
+    let emitted: HashSet<&FeatureId> = out
+        .iter()
+        .filter_map(|evaluation| match &evaluation.of {
+            Evaluated::State(Position::After(Member::Feature(feature))) => Some(feature),
+            _ => None,
+        })
+        .collect();
+    planned
+        .iter()
+        .take_while(|item| emitted.contains(entries[item.entry].feature))
+        .count()
+}
+
 /// The loss of the items of `emitted` that store no history state and
 /// create, move, or re-own occurrences, if any: the walk gives each the
 /// state that every history holds at it.
@@ -1906,13 +1923,14 @@ impl<'r> Reader<'r, '_> {
         }
         self.losses
             .extend(marked(&scope.definition, &histories, &marks));
+        let emitted = emitted_planned(&planned, &entries, out);
         self.losses.extend(poses_assumed(
             &scope.definition,
             &entries,
-            &planned[..out.len()],
+            &planned[..emitted],
         ));
         self.losses
-            .extend(holding(&scope.definition, &entries, &planned[..out.len()]));
+            .extend(holding(&scope.definition, &entries, &planned[..emitted]));
         Ok(Ok(()))
     }
 
@@ -2407,6 +2425,12 @@ impl<'r> Reader<'r, '_> {
         let limit = self.ctx.policy().limits.max_state_chain_depth;
         let mut depth = 0_u64;
         let mut base = StateBase::Current(scope.at.clone());
+        let mut prev_position: Option<usize> = chain
+            .entries
+            .iter()
+            .filter(|candidate| candidate.current)
+            .map(|candidate| candidate.position)
+            .min();
         let mut owed = 0_u64;
         let headed = assumed_tails(chain.entries, chain.heads);
         for (index, planned) in chain.planned.iter().enumerate() {
@@ -2537,45 +2561,115 @@ impl<'r> Reader<'r, '_> {
                 carrying.carried.truncate(held);
                 return Ok(Some(chain.stop(index, reason)));
             }
-            let id = evaluation_id(entry.stream, entry.record)?;
+            // Inert items that CADIR does not treat as stateless (RigidGroup, Ground,
+            // MotionLink, Canvas) carry no ASM state change of their own, yet a
+            // downstream feature anchored at Input stops at them when they have no
+            // evaluation. Forward the preceding entry's state through each such
+            // non-current, non-suppressed inert item strictly between this entry and
+            // the previously emitted (later) entry so the delta lands at the highest
+            // inert item and every lower item down to `entry` shares that state.
+            let ir = self.ir;
+            let mut inerts = prev_position
+                .into_iter()
+                .flat_map(|upper| {
+                    chain.entries.iter().filter(move |candidate| {
+                        candidate.position > entry.position
+                            && candidate.position < upper
+                            && candidate.role == Role::Inert
+                            && !candidate.current
+                            && candidate.kind == Kind::NoState
+                            && ir.is_stateless(candidate.feature, configuration) == Ok(false)
+                    })
+                })
+                .collect::<Vec<_>>();
+            inerts.sort_by_key(|candidate| std::cmp::Reverse(candidate.position));
+            let delta_owner = inerts.first().copied().unwrap_or(entry);
+            let delta_id = evaluation_id(delta_owner.stream, delta_owner.record)?;
             if !current.names().is_empty() {
                 let holds = |id: &str| {
                     unstepped.contains(id)
                         || previous.iter().any(|(_, target)| target.named.contains(id))
                 };
-                self.names(&mut delta, &mut named, current, &holds, &id);
+                self.names(&mut delta, &mut named, current, &holds, &delta_id);
             }
-            self.notes(&delta.records, current.records(), &sources, &id);
+            self.notes(&delta.records, current.records(), &sources, &delta_id);
             sort(&mut delta.records);
             self.projected_ends += sources
                 .iter()
                 .map(|source| source.projected_ends)
                 .sum::<usize>();
-            out.push(Evaluation {
-                id: id.clone(),
-                scope: scope.definition.clone(),
-                configuration: configuration.cloned(),
-                of: Evaluated::State(Position::After(Member::Feature(entry.feature.clone()))),
-                status: EvaluationStatus::Current,
-                content: Some(StateContent {
-                    base: std::mem::replace(&mut base, StateBase::Evaluation(id.clone())),
-                    delta,
-                }),
-                native_ref: match entry.kind {
-                    Kind::Bound { history, state, .. } => chain.histories[history]
-                        .states
-                        .get(&state)
-                        .cloned()
-                        .and_then(native_record_id),
-                    Kind::NoState
-                    | Kind::Tailless
-                    | Kind::Unresolved(_)
-                    | Kind::Ambiguous { .. } => None,
-                },
-            });
+            let entry_native_ref = match entry.kind {
+                Kind::Bound { history, state, .. } => chain.histories[history]
+                    .states
+                    .get(&state)
+                    .cloned()
+                    .and_then(native_record_id),
+                Kind::NoState | Kind::Tailless | Kind::Unresolved(_) | Kind::Ambiguous { .. } => {
+                    None
+                }
+            };
+            if let Some((first, rest)) = inerts.split_first() {
+                let first_id = evaluation_id(first.stream, first.record)?;
+                out.push(Evaluation {
+                    id: first_id.clone(),
+                    scope: scope.definition.clone(),
+                    configuration: configuration.cloned(),
+                    of: Evaluated::State(Position::After(Member::Feature(first.feature.clone()))),
+                    status: EvaluationStatus::Current,
+                    content: Some(StateContent {
+                        base: std::mem::replace(&mut base, StateBase::Evaluation(first_id)),
+                        delta,
+                    }),
+                    native_ref: None,
+                });
+                for inert in rest {
+                    let inert_id = evaluation_id(inert.stream, inert.record)?;
+                    out.push(Evaluation {
+                        id: inert_id.clone(),
+                        scope: scope.definition.clone(),
+                        configuration: configuration.cloned(),
+                        of: Evaluated::State(Position::After(Member::Feature(
+                            inert.feature.clone(),
+                        ))),
+                        status: EvaluationStatus::Current,
+                        content: Some(StateContent {
+                            base: std::mem::replace(&mut base, StateBase::Evaluation(inert_id)),
+                            delta: StateDelta::default(),
+                        }),
+                        native_ref: None,
+                    });
+                }
+                let entry_id = evaluation_id(entry.stream, entry.record)?;
+                out.push(Evaluation {
+                    id: entry_id.clone(),
+                    scope: scope.definition.clone(),
+                    configuration: configuration.cloned(),
+                    of: Evaluated::State(Position::After(Member::Feature(entry.feature.clone()))),
+                    status: EvaluationStatus::Current,
+                    content: Some(StateContent {
+                        base: std::mem::replace(&mut base, StateBase::Evaluation(entry_id)),
+                        delta: StateDelta::default(),
+                    }),
+                    native_ref: entry_native_ref,
+                });
+            } else {
+                out.push(Evaluation {
+                    id: delta_id.clone(),
+                    scope: scope.definition.clone(),
+                    configuration: configuration.cloned(),
+                    of: Evaluated::State(Position::After(Member::Feature(entry.feature.clone()))),
+                    status: EvaluationStatus::Current,
+                    content: Some(StateContent {
+                        base: std::mem::replace(&mut base, StateBase::Evaluation(delta_id)),
+                        delta,
+                    }),
+                    native_ref: entry_native_ref,
+                });
+            }
             for (key, body) in marking {
                 marks.entry(key).or_default().insert(body);
             }
+            prev_position = Some(entry.position);
             depth += 1;
         }
         Ok(None)

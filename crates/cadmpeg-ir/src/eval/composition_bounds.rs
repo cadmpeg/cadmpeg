@@ -505,10 +505,10 @@ fn creased(knots: &[f64], degree: usize, [low, high]: [f64; 2]) -> bool {
     let (Some(&start), Some(&end)) = (knots.get(degree), knots.iter().rev().nth(degree)) else {
         return true;
     };
-    knots
-        .iter()
-        .filter(|knot| start < **knot && **knot < end && low < **knot && **knot < high)
-        .any(|knot| knots.iter().filter(|other| *other == knot).count() >= degree)
+    knots.chunk_by(|a, b| a == b).any(|run| {
+        let knot = run[0];
+        run.len() >= degree && start < knot && knot < end && low < knot && knot < high
+    })
 }
 
 fn nurbs_partials(

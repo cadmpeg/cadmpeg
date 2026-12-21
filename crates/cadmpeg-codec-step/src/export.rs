@@ -706,6 +706,8 @@ pub(crate) struct Builder<'a> {
     written_appearance_bindings: BTreeSet<AppearanceBindingId>,
     /// The source attributes written as item names.
     written_attributes: FastSet<String>,
+    member_names: std::sync::OnceLock<FastMap<&'a str, Option<usize>>>,
+    topology_targets: std::sync::OnceLock<TopologyTargets<'a>>,
     conflicted_appearance_bindings: BTreeSet<AppearanceBindingId>,
     appearance_binding_target_conflicts: BTreeMap<(String, String), BTreeSet<AppearanceBindingId>>,
     hidden_appearance_items: Vec<Ref>,
@@ -1431,6 +1433,8 @@ impl<'a> Builder<'a> {
             pmi_step_refs: FastMap::default(),
             written_appearance_bindings: BTreeSet::new(),
             written_attributes: FastSet::default(),
+            member_names: std::sync::OnceLock::new(),
+            topology_targets: std::sync::OnceLock::new(),
             conflicted_appearance_bindings: BTreeSet::new(),
             appearance_binding_target_conflicts: BTreeMap::new(),
             hidden_appearance_items: Vec::new(),
@@ -1503,10 +1507,11 @@ impl<'a> Builder<'a> {
     }
 
     fn build_with_workers(&mut self, workers: usize) {
-        self.tables.omitted_prototype_bodies = instances::lower(self.ir)
+        let graph = instances::lower(self.ir);
+        self.tables.omitted_prototype_bodies = graph
             .omitted
-            .into_iter()
-            .flat_map(|(_, bodies)| bodies)
+            .iter()
+            .flat_map(|(_, bodies)| bodies.iter().cloned())
             .collect();
         self.fit_ahead(workers);
         if let Err(limit) = self.precompute_tables(workers) {
@@ -1549,13 +1554,13 @@ impl<'a> Builder<'a> {
         let standalone_items = self.emit_standalone_geometry();
         emitted_items.extend(standalone_items.iter().copied());
         self.model_items.clone_from(&emitted_items);
-        self.emit_tessellations();
+        self.emit_tessellations(&graph);
         self.states_structure =
             cadmpeg_ir::products::stated_definitions(&self.ir.model.product_definitions)
                 .next()
                 .is_some();
         if self.states_structure {
-            self.emit_product_graph(context);
+            self.emit_product_graph(context, &graph);
             if !standalone_items.is_empty() {
                 self.emit_shape_representation(
                     "standalone geometry",
@@ -2330,7 +2335,7 @@ impl<'a> Builder<'a> {
             .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{product_def}"))
     }
 
-    fn emit_product_graph(&mut self, context: Ref) {
+    fn emit_product_graph(&mut self, context: Ref, graph: &instances::ProductGraph<'_>) {
         enum OccurrencePlacement {
             Proper { from: Ref, to: Ref },
             Reflected { operator: Ref },
@@ -2361,8 +2366,6 @@ impl<'a> Builder<'a> {
             ),
         );
 
-        let ir = self.ir;
-        let graph = instances::lower(ir);
         for occurrence in &graph.suppressed {
             self.loss(
                 StepLossCode::OccurrenceSuppressedOmitted,
@@ -3653,9 +3656,31 @@ impl<'a> Builder<'a> {
     /// `CURVE_BOUNDED_SURFACE` member states none of them as an item that
     /// the annotation can name.
     fn pmi_targets_topology_of(&self, face: &Face) -> bool {
-        let mut edges = BTreeSet::new();
-        let mut vertices = BTreeSet::new();
-        let mut points = BTreeSet::new();
+        let ir = self.ir;
+        let targets = self.topology_targets.get_or_init(|| {
+            let mut targets = TopologyTargets::default();
+            for annotation in &ir.model.pmi {
+                for target in &annotation.targets {
+                    targets.insert(&target.entity);
+                }
+                if let PmiDefinition::GeometricTolerance { zones, .. } = &annotation.definition {
+                    for target in zones
+                        .iter()
+                        .flat_map(|zone| &zone.projections)
+                        .flat_map(cadmpeg_ir::pmi::zones::ToleranceProjection::targets)
+                    {
+                        targets.insert(&target.entity);
+                    }
+                }
+            }
+            targets
+        });
+        if targets.faces.contains(face.id.as_str()) {
+            return true;
+        }
+        if targets.edges.is_empty() && targets.vertices.is_empty() && targets.points.is_empty() {
+            return false;
+        }
         for coedge in face
             .loops
             .stated()
@@ -3669,35 +3694,21 @@ impl<'a> Builder<'a> {
             else {
                 continue;
             };
-            edges.insert(edge.id.as_str());
+            if targets.edges.contains(edge.id.as_str()) {
+                return true;
+            }
             for vertex in edge.vertices() {
-                vertices.insert(vertex.as_str());
-                if let Some(vertex) = self.vertices.get(vertex.as_str()) {
-                    points.insert(vertex.point.as_str());
+                if targets.vertices.contains(vertex.as_str())
+                    || self
+                        .vertices
+                        .get(vertex.as_str())
+                        .is_some_and(|v| targets.points.contains(v.point.as_str()))
+                {
+                    return true;
                 }
             }
         }
-        self.ir.model.pmi.iter().any(|annotation| {
-            let zone_targets = match &annotation.definition {
-                PmiDefinition::GeometricTolerance { zones, .. } => zones
-                    .iter()
-                    .flat_map(|zone| &zone.projections)
-                    .flat_map(cadmpeg_ir::pmi::zones::ToleranceProjection::targets)
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            };
-            annotation
-                .targets
-                .iter()
-                .chain(zone_targets)
-                .any(|target| match &target.entity {
-                    PmiTarget::Face { face: target } => target == &face.id,
-                    PmiTarget::Edge { edge } => edges.contains(edge.as_str()),
-                    PmiTarget::Vertex { vertex } => vertices.contains(vertex.as_str()),
-                    PmiTarget::Point { point } => points.contains(point.as_str()),
-                    _ => false,
-                })
-        })
+        false
     }
 
     /// A face bounded by the boundary curves of its curve-bounded surface,
@@ -4284,7 +4295,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn emit_tessellations(&mut self) {
+    fn emit_tessellations(&mut self, graph: &instances::ProductGraph<'_>) {
         if self.ir.model.tessellations.is_empty() {
             return;
         }
@@ -4299,7 +4310,6 @@ impl<'a> Builder<'a> {
         }
 
         let ir = self.ir;
-        let graph = instances::lower(ir);
         let has_structure = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
             .next()
             .is_some();
@@ -6398,6 +6408,26 @@ fn will_emit_procedural_curve(definition: &ProceduralCurveDefinition) -> bool {
             geometry::states_similarity(transform)
         }
         _ => false,
+    }
+}
+
+#[derive(Default)]
+struct TopologyTargets<'a> {
+    faces: FastSet<&'a str>,
+    edges: FastSet<&'a str>,
+    vertices: FastSet<&'a str>,
+    points: FastSet<&'a str>,
+}
+
+impl<'a> TopologyTargets<'a> {
+    fn insert(&mut self, entity: &'a PmiTarget) {
+        match entity {
+            PmiTarget::Face { face } => self.faces.insert(face.as_str()),
+            PmiTarget::Edge { edge } => self.edges.insert(edge.as_str()),
+            PmiTarget::Vertex { vertex } => self.vertices.insert(vertex.as_str()),
+            PmiTarget::Point { point } => self.points.insert(point.as_str()),
+            _ => return,
+        };
     }
 }
 

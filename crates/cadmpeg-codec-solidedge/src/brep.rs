@@ -1462,6 +1462,13 @@ pub(crate) fn project(
     let mut fins = BTreeMap::new();
     // Faces dropped after their surface was stated, with that surface.
     let mut dropped_faces = Vec::new();
+    let carriers: BTreeMap<_, _> = ir
+        .geometry
+        .surfaces
+        .iter()
+        .rev()
+        .map(|s| (&s.id, &s.geometry))
+        .collect();
     for face in face_reads {
         let mut loop_ids = Vec::new();
         let mut face_loops = Vec::new();
@@ -1562,11 +1569,7 @@ pub(crate) fn project(
         };
         let surface = resolved_surface(&nodes, stream, face.surface);
         let carrier_geometry = if loop_ids.is_empty() {
-            ir.geometry
-                .surfaces
-                .iter()
-                .find(|candidate| candidate.id == surface)
-                .map(|candidate| &candidate.geometry)
+            carriers.get(&surface).copied()
         } else {
             None
         };
