@@ -199,9 +199,10 @@ fn family(feature: &Feature, class: FeatureClass) -> Option<OperationFamily> {
         FeatureClass::FilledSurface => OperationFamily::Patch,
         FeatureClass::ExtendSurface => OperationFamily::Extend,
         FeatureClass::RuledSurface => OperationFamily::ImplicitSweep,
-        FeatureClass::TrimSurface | FeatureClass::SplitFace | FeatureClass::CutWithSurface => {
-            OperationFamily::Split
-        }
+        FeatureClass::TrimSurface
+        | FeatureClass::SplitFace
+        | FeatureClass::CutWithSurface
+        | FeatureClass::Intersect => OperationFamily::Split,
         FeatureClass::Combine => OperationFamily::Combine,
         FeatureClass::DeleteBody => OperationFamily::DeleteBodies,
         FeatureClass::DeleteFace => OperationFamily::DeleteFaces,
