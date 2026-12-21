@@ -238,6 +238,90 @@ impl KernelFraming {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct CachedHistoryHeaderIndex {
+    pub(crate) preamble_offset: Option<usize>,
+    pub(crate) preamble: Option<(i64, i64)>,
+    pub(crate) states: Vec<cadmpeg_asm::history::DeltaStateHeader>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum CachedHistoryHeader {
+    Absent,
+    Decoded(Arc<CachedHistoryHeaderIndex>),
+}
+
+const HISTORY_PREAMBLE: &[u8] = b"\x0d\x0ehistory_stream";
+const DELTA_STATE_MARKER_LEN: usize = b"\x11\x0d\x0bdelta_state".len();
+
+fn take_history_int(
+    bytes: &[u8],
+    position: &mut usize,
+    tag: u8,
+    width: cadmpeg_asm::kernel_header::RefWidth,
+) -> Option<i64> {
+    if bytes.get(*position) != Some(&tag) {
+        return None;
+    }
+    let value = crate::bytes::int_at(bytes, *position + 1, width)?;
+    *position += 1 + width.bytes();
+    Some(value)
+}
+
+fn scan_history_header_index_from(
+    bytes: &[u8],
+    width: cadmpeg_asm::kernel_header::RefWidth,
+    history_boundary: usize,
+) -> Option<CachedHistoryHeaderIndex> {
+    let start = if history_boundary > 0 {
+        history_boundary - 1
+    } else {
+        0
+    }
+    .min(bytes.len());
+    let tail = &bytes[start..];
+    let preamble_offset =
+        cadmpeg_core::bytes::find(tail, HISTORY_PREAMBLE).map(|offset| start + offset);
+    let delta_offsets: Vec<usize> = cadmpeg_asm::history::delta_state_offsets(tail)
+        .into_iter()
+        .map(|offset| start + offset)
+        .collect();
+    let mut states = Vec::new();
+    for offset in delta_offsets {
+        let header = match cadmpeg_asm::history::read_delta_state_header(bytes, offset, width) {
+            cadmpeg_asm::history::DeltaStateHeaderRead::Framed(header) => header,
+            cadmpeg_asm::history::DeltaStateHeaderRead::Unframed => continue,
+            cadmpeg_asm::history::DeltaStateHeaderRead::Invalid
+                if bytes
+                    .len()
+                    .checked_sub(offset)
+                    .is_none_or(|rest| rest <= DELTA_STATE_MARKER_LEN) =>
+            {
+                continue;
+            }
+            cadmpeg_asm::history::DeltaStateHeaderRead::Invalid => return None,
+        };
+        cadmpeg_asm::history::walk_bulletin_boards(bytes, header.body_start, width, |_| {})?;
+        states.push(header);
+    }
+    if states.is_empty() {
+        return None;
+    }
+    let preamble = preamble_offset.and_then(|offset| {
+        let mut pos = offset + HISTORY_PREAMBLE.len();
+        let size = take_history_int(bytes, &mut pos, 0x04, width)?;
+        let duplicate = take_history_int(bytes, &mut pos, 0x04, width)?;
+        let zero = take_history_int(bytes, &mut pos, 0x04, width)?;
+        let entry_count = take_history_int(bytes, &mut pos, 0x04, width)?;
+        (size == duplicate && zero == 0).then_some((size, entry_count))
+    });
+    Some(CachedHistoryHeaderIndex {
+        preamble_offset,
+        preamble,
+        states,
+    })
+}
+
 /// One decoded BREP stream's header facts, kept for the summary and decode
 /// metadata.
 #[derive(Debug, Clone)]
@@ -251,6 +335,10 @@ pub(crate) struct BrepFacts {
     pub(crate) empty_history: bool,
     /// SHA-256 (lowercase hex) of the decompressed stream.
     pub(crate) sha256: Sha256Digest,
+    /// Byte offset where the ASM history partition begins, when known.
+    pub(crate) history_boundary: Option<usize>,
+    /// Pre-decoded header-only history index computed during container scan.
+    pub(crate) cached_history_header: Option<CachedHistoryHeader>,
 }
 
 /// The manifest-level kind of a scanned Fusion archive.
@@ -1025,6 +1113,8 @@ struct InspectedBrep {
     kernel: Option<KernelFraming>,
     sha: Sha256Digest,
     empty_history: bool,
+    history_boundary: Option<usize>,
+    cached_history_header: Option<CachedHistoryHeader>,
 }
 
 impl InspectedBrep {
@@ -1045,6 +1135,10 @@ impl InspectedBrep {
 }
 
 fn inspect_brep(buf: &[u8]) -> InspectedBrep {
+    inspect_brep_with_header(buf, false)
+}
+
+fn inspect_brep_with_header(buf: &[u8], cache_history_header: bool) -> InspectedBrep {
     let kernel = if asm_header::has_asm_magic(buf) {
         asm_header::parse(buf).map(|header| KernelFraming::Asm {
             solved_record_limit: asm_header::solved_record_limit_with_header(buf, &header),
@@ -1054,16 +1148,37 @@ fn inspect_brep(buf: &[u8]) -> InspectedBrep {
         acis_header::parse(buf).map(KernelFraming::Acis)
     };
     let sha = cadmpeg_ir::hash::digest::Sha256Digest::digest(buf);
+    let history_boundary = kernel.as_ref().and_then(KernelFraming::solved_record_limit);
 
-    let empty_history = kernel
-        .as_ref()
-        .and_then(KernelFraming::solved_record_limit)
-        .and_then(|limit| buf.get(limit..))
-        == Some(EMPTY_HISTORY_TAIL.as_slice());
+    let empty_history =
+        history_boundary.and_then(|limit| buf.get(limit..)) == Some(EMPTY_HISTORY_TAIL.as_slice());
+    let cached_history_header = if cache_history_header
+        && kernel
+            .as_ref()
+            .and_then(KernelFraming::asm_header)
+            .is_some_and(|header| header.metadata.has_history_partition())
+    {
+        let width = kernel
+            .as_ref()
+            .and_then(KernelFraming::asm_header)
+            .map_or(cadmpeg_asm::kernel_header::RefWidth::Eight, |header| {
+                header.width
+            });
+        Some(
+            match scan_history_header_index_from(buf, width, history_boundary.unwrap_or(0)) {
+                Some(header) => CachedHistoryHeader::Decoded(Arc::new(header)),
+                None => CachedHistoryHeader::Absent,
+            },
+        )
+    } else {
+        None
+    };
     InspectedBrep {
         kernel,
         sha,
         empty_history,
+        history_boundary,
+        cached_history_header,
     }
 }
 
@@ -1143,8 +1258,9 @@ fn scan_in<'a, 'h: 'a>(
                     return Some((local.take_trace(), Payload::Discard, None));
                 }
                 let view = archive.open(local, &file.name).ok()?;
+                let cache_history_header = scope == ScanScope::Full && !geometry;
                 let framing = matches!(role, ContainerRole::BrepSmbh | ContainerRole::BrepSmb)
-                    .then(|| inspect_brep(view.window()));
+                    .then(|| inspect_brep_with_header(view.window(), cache_history_header));
                 let payload = if scan_only(role, &file.name) {
                     Payload::Discard
                 } else if file.compression == cadmpeg_container::ZipCompression::Stored {
@@ -1292,7 +1408,9 @@ fn scan_in<'a, 'h: 'a>(
                         } else {
                             let view = ctx
                                 .with_arena(&temporary, |local| archive.open(local, &file.name))?;
-                            let facts = inspect_brep(view.window());
+                            let cache_history_header = scope == ScanScope::Full && !geometry;
+                            let facts =
+                                inspect_brep_with_header(view.window(), cache_history_header);
                             if facts.has_history() {
                                 let bytes = view.window();
                                 let len = bytes.len();
@@ -1395,7 +1513,11 @@ fn scan_in<'a, 'h: 'a>(
                 kernel,
                 sha,
                 empty_history,
-            } = framing.unwrap_or_else(|| inspect_brep(buf));
+                history_boundary,
+                cached_history_header,
+            } = framing.unwrap_or_else(|| {
+                inspect_brep_with_header(buf, scope == ScanScope::Full && !geometry)
+            });
             let solved_record_limit = kernel.as_ref().and_then(KernelFraming::solved_record_limit);
             attributes.insert("asm_magic".to_owned(), asm_magic_label(buf));
             if let Some(h) = kernel.as_ref().and_then(KernelFraming::asm_header) {
@@ -1448,6 +1570,8 @@ fn scan_in<'a, 'h: 'a>(
                 kernel,
                 sha256: sha,
                 empty_history,
+                history_boundary,
+                cached_history_header,
             });
             if let (Some(bytes), Some(buffers)) = (solved, buffers.as_deref_mut()) {
                 scanned_names.push(name.clone());

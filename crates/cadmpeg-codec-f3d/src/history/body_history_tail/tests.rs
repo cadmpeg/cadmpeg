@@ -696,7 +696,7 @@ fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
     let history = three_state_history(true);
     let histories = std::slice::from_ref(&history);
     let states = crate::history_records::states::history_state_index(&history);
-    let mut cache = TouchCache::new();
+    let mut cache = TouchCache::default();
     let mut revisions = Revisions::new(&history);
     for _ in 0..2 {
         for (body, expected) in [(1, true), (2, false)] {
@@ -785,7 +785,7 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     let history = history();
     let histories = std::slice::from_ref(&history);
     let states = crate::history_records::states::history_state_index(&history);
-    let mut cache = TouchCache::new();
+    let mut cache = TouchCache::default();
     let mut revisions = Revisions::new(&history);
     let work = tail_work(histories);
     let initial = work.remaining();
@@ -1366,4 +1366,41 @@ fn a_feature_interval_owns_its_intermediate_body_changes() {
             expected
         );
     }
+}
+
+#[test]
+fn gallop_partition_point_matches_std_across_gaps() {
+    let data: Vec<i64> = (0..128).map(|i| i * 3).collect();
+    for target in -5..400 {
+        assert_eq!(
+            super::gallop_partition_point(&data, |&v| v < target),
+            data.partition_point(|&v| v < target),
+            "target {target}"
+        );
+    }
+    assert_eq!(super::gallop_partition_point::<i64>(&[], |&v| v < 0), 0);
+}
+
+#[test]
+fn sorted_rows_equal_length_mismatch_charges_exact_work() {
+    let left = vec![(1, 10), (1, 11), (1, 12), (50, 99)];
+    let right = vec![(1, 10), (1, 11), (50, 99)];
+    let slots = vec![1, 50];
+    let w_fast = WorkBudget::new(100);
+    let w_lin = WorkBudget::new(100);
+    assert!(!super::sorted_rows_equal(
+        &left,
+        &right,
+        &slots,
+        |r| r.0,
+        &w_fast
+    ));
+    let mut lin_iter = right
+        .iter()
+        .filter(|r| w_lin.charge_by(1) && slots.binary_search(&r.0).is_ok());
+    let lin_left = left
+        .iter()
+        .filter(|r| w_lin.charge_by(1) && slots.binary_search(&r.0).is_ok());
+    assert!(lin_left.ne(&mut lin_iter));
+    assert_eq!(w_fast.remaining(), w_lin.remaining());
 }
