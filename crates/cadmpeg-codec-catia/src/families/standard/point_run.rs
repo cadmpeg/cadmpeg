@@ -58,9 +58,9 @@ const MIN_ROW_BYTES: usize = 3 + 2 * 12;
 const VERTEX_RECORD_BYTES: usize = 15;
 const POINT_BYTES: usize = 12;
 
-struct Plane {
-    origin: [f64; 3],
-    normal: [f64; 3],
+pub(crate) struct Plane {
+    pub(crate) origin: [f64; 3],
+    pub(crate) normal: [f64; 3],
 }
 
 struct Spine {
@@ -567,7 +567,9 @@ fn fit_plane(points: &[[f64; 3]]) -> Option<([f64; 3], [f64; 3])> {
     Some((origin, normal))
 }
 
-fn on_plane(point: [f64; 3], plane: &Plane) -> bool {
+/// Whether `point` lies on `plane` within one binary32 ulp of the larger of
+/// 1 and the absolute coordinates of the point and the plane origin (§5.2).
+pub(crate) fn on_plane(point: [f64; 3], plane: &Plane) -> bool {
     let gap = (point[0] - plane.origin[0]) * plane.normal[0]
         + (point[1] - plane.origin[1]) * plane.normal[1]
         + (point[2] - plane.origin[2]) * plane.normal[2];

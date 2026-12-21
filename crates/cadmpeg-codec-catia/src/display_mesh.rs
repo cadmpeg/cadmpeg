@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
@@ -18,6 +17,7 @@ use crate::families::standard::fbb::{
     parse_fbb_edge_tables, parse_standard_edge_tables_with_width, parse_trim_chain,
     parse_vertex_table,
 };
+use crate::families::standard::point_run::{self, Plane};
 use crate::families::standard::topology::{EdgeRow, TrimRecord};
 use crate::layout::{
     fbb_face_row, indexed_visualization_point_header as point_header,
@@ -44,12 +44,7 @@ struct EmittedFace {
 struct FaceOwner {
     face: FaceId,
     body: BodyId,
-    plane: Option<FacePlane>,
-}
-
-struct FacePlane {
-    origin: [f64; 3],
-    normal: [f64; 3],
+    plane: Option<Plane>,
 }
 
 struct Coordinates<'a> {
@@ -77,7 +72,7 @@ pub(crate) fn attach(file: &[u8], main: &[u8], ir: &mut CadIr, report: &mut Deco
         return;
     }
     let owners = face_owners(ir);
-    let point_run_spine = crate::families::standard::point_run::display_spine(main);
+    let point_run_spine = point_run::display_spine(main);
     let mut skipped = 0u64;
     let coordinates = Coordinates { table: &table };
     for (run_index, run) in runs.iter().enumerate() {
@@ -153,7 +148,7 @@ fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
             runs.push(ParsedRun { trims, edges });
             continue;
         }
-        let Some(spine) = crate::families::standard::point_run::display_spine(bytes) else {
+        let Some(spine) = point_run::display_spine(bytes) else {
             continue;
         };
         if range.start != spine.face_start || face_count != spine.face_count {
@@ -374,7 +369,7 @@ fn unique_plane_face(
 
 fn triangles_on_plane(
     triangles: &[[u32; 3]],
-    plane: &FacePlane,
+    plane: &Plane,
     coordinates: &Coordinates<'_>,
 ) -> bool {
     if triangles.is_empty() {
@@ -384,41 +379,12 @@ fn triangles_on_plane(
         triangle.iter().all(|handle| {
             coordinates
                 .lookup(*handle)
-                .is_some_and(|point| on_plane(point, plane))
+                .is_some_and(|point| point_run::on_plane(point, plane))
         })
     })
 }
 
-fn on_plane(point: [f64; 3], plane: &FacePlane) -> bool {
-    let gap = (point[0] - plane.origin[0]) * plane.normal[0]
-        + (point[1] - plane.origin[1]) * plane.normal[1]
-        + (point[2] - plane.origin[2]) * plane.normal[2];
-    ulps(gap.abs(), point, plane.origin) <= 1.0
-}
-
-fn f32_ulp(value: f64) -> f64 {
-    let Some(magnitude) = f32_from_f64(value.abs()) else {
-        return f64::INFINITY;
-    };
-    let Ok(exponent) = u8::try_from((magnitude.to_bits() >> 23) & 0xff) else {
-        return f64::INFINITY;
-    };
-    if exponent == 0 {
-        return f64::from(f32::from_bits(1));
-    }
-    let unbiased = i32::from(exponent) - 127 - 23;
-    2.0_f64.powi(unbiased)
-}
-
-fn ulps(distance: f64, point: [f64; 3], anchor: [f64; 3]) -> f64 {
-    let mut scale = 1.0_f64;
-    for coordinate in point.into_iter().chain(anchor) {
-        scale = scale.max(coordinate.abs());
-    }
-    distance / f32_ulp(scale)
-}
-
-fn face_plane(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> Option<FacePlane> {
+fn face_plane(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> Option<Plane> {
     if !face.id.as_str().starts_with("catia:point_run:face#") {
         return None;
     }
@@ -432,7 +398,7 @@ fn face_plane(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> Option<FacePlane
     };
     let origin = plane.origin().get();
     let normal = plane.frame().axis().as_raw();
-    Some(FacePlane {
+    Some(Plane {
         origin: [origin.x, origin.y, origin.z],
         normal: [normal.x, normal.y, normal.z],
     })
