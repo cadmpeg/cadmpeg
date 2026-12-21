@@ -308,6 +308,15 @@ pub(crate) enum CatiaLossCode {
     ///
     /// `docs/formats/catia.md` §5.4.2. The display tessellation is omitted.
     GeometryDisplayMeshTableUnreadable,
+    /// A compact face record does not close as an upfront triangle, strip, or fan run.
+    ///
+    /// `docs/formats/catia.md` §5.4.3. The face is omitted from the compact
+    /// tessellation. The note's leading count is the number of omitted faces.
+    GeometryDisplayMeshCompactFaceUnread,
+    /// A compact face-mesh node admits no closed oriented triangle on the stored geometry.
+    ///
+    /// `docs/formats/catia.md` §5.4.3. The compact tessellation is omitted.
+    GeometryDisplayMeshCompactUnreadable,
 }
 }
 
@@ -478,6 +487,12 @@ impl CatiaLossCode {
             Self::TopologyE5LoopSurfaceOmitted => "topology.e5-loop-surface-omitted",
             Self::GeometryDisplayMeshFacesUnmapped => "geometry.display-mesh-face-unmapped",
             Self::GeometryDisplayMeshTableUnreadable => "geometry.display-mesh-table-unreadable",
+            Self::GeometryDisplayMeshCompactFaceUnread => {
+                "geometry.display-mesh-compact-face-unread"
+            }
+            Self::GeometryDisplayMeshCompactUnreadable => {
+                "geometry.display-mesh-compact-unreadable"
+            }
         }
     }
 
@@ -547,6 +562,8 @@ impl CatiaLossCode {
             | Self::GeometryBrepNotTransferred
             | Self::GeometryDisplayMeshFacesUnmapped
             | Self::GeometryDisplayMeshTableUnreadable
+            | Self::GeometryDisplayMeshCompactFaceUnread
+            | Self::GeometryDisplayMeshCompactUnreadable
             | Self::GeometryPlaneParametersInvalid
             | Self::GeometryAnalyticPayloadInvalid
             | Self::GeometryParameterRangeInvalid
@@ -778,6 +795,8 @@ mod tests {
                 "assembly.placements-not-transferred",
                 "geometry.display-mesh-face-unmapped",
                 "geometry.display-mesh-table-unreadable",
+                "geometry.display-mesh-compact-face-unread",
+                "geometry.display-mesh-compact-unreadable",
             ]
         );
     }

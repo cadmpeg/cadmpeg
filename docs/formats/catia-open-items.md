@@ -698,13 +698,13 @@ stored endpoint relation.
 
 **Need.** A closed solid for one such framing, with the face count and the box matching the stored vertex table or the stored visualization mesh, before that framing is admitted.
 
-### SN-48. See-body compact face mesh and surfacic-rep face mesh
+### SN-48. Surfacic-rep face mesh
 
-**Question.** Which records state the triangle vertices and indices of a see-body compact face mesh and of a surfacic-rep face mesh?
+**Question.** Which records state the triangle vertices and indices of a surfacic-rep face mesh?
 
-**Known.** A standard face run states its display triangles in the trim chain of §5.3. Coordinates come from the indexed visualization-point table of §5.4.2.
+**Known.** A standard face run states its display triangles in the trim chain of §5.3. Coordinates come from the indexed visualization-point table of §5.4.2. A compact face-mesh node of §5.4.3 stores the see-body coordinates and the upfront `50` and `51` face records.
 
-**Need.** Save a part whose faces exist only as a see-body compact mesh and a part whose faces exist only as a surfacic-rep mesh. Compare the node that precedes the coordinates, the coordinate block, and the following face records with the displayed triangles.
+**Need.** Save a part whose faces exist only as a surfacic-rep mesh. Compare the node that precedes the coordinates, the coordinate block, and the following face records with the displayed triangles.
 
 ### CN-03. `BagRep` and `3DRep` header reserved bytes and ancestor visibility precedence
 

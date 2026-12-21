@@ -452,6 +452,7 @@ fn finish_decode(
     if let Some(main) = scan.main_data_stream() {
         crate::display_mesh::attach(scan.data.as_ref(), main, &mut ir, &mut report);
     }
+    crate::compact_mesh::attach(ctx, scan.data.as_ref(), &mut ir, &mut report)?;
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         &mut admitted_model_entities,

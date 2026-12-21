@@ -40,6 +40,7 @@ mod boundary_roles;
 mod catalog;
 mod chain_walk;
 mod checked;
+mod compact_mesh;
 mod container;
 mod coverage;
 mod decode;

@@ -1460,6 +1460,49 @@ Parsed by:
 | 0 | 1 | `delimiter` | `u8` | little | spec | scalar_count:u32le · value `255` |
 | 1 | 4 | `scalar_count` | `u32` | little | spec | scalar_count:u32le |
 
+## `compact_face_count_first_header`
+
+Spec §5.4.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/compact_mesh.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `bytes[4]` | little | spec | or `ff ff 00 ff` and `scalar_count:u32le` |
+| 4 | 4 | `scalar_count` | `u32` | little | spec | scalar_count:u32le |
+
+## `compact_face_mesh_prefix`
+
+Spec §5.4.3 · layout: byte offsets · size: 13 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/compact_mesh.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `sag` | `f32` | little | spec | sag:f32le |
+| 4 | 4 | `angle` | `f32` | little | spec | angle:f32le |
+| 8 | 4 | `magic` | `bytes[4]` | little | spec | a5 d4 68 53 |
+| 12 | 1 | `kind` | `u8` | little | spec | The byte after the header is the coordinate kind |
+
+## `compact_face_record_header`
+
+Spec §5.4.3 · layout: byte offsets · size: 9 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/compact_mesh.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `color` | `u8` | little | spec | color `20` or `30` |
+| 1 | 4 | `mark` | `bytes[4]` | little | spec | then `04 04 ff ff` |
+| 8 | 1 | `flag` | `u8` | little | spec | The flag at `+8` is `50` or `51` |
+
+Unstated regions:
+
+- `5..8` (3 B): Three header bytes between the mark and the flag.
+
 ## `b_four_reference_edge_payload`
 
 Spec §6.3 · layout: byte offsets · size: 5 B
