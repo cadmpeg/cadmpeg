@@ -11,20 +11,28 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{BTreeSet, HashSet};
 
 /// Report each distinct construction operand group of a scope whose frame
-/// does not close as an unread selection operand of that scope.
+/// does not close as an unread selection operand of that scope, related to
+/// the group's indexed record.
 pub(super) fn validate_unclosed_operand_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
     for scope in &ctx.native.design_parameter_scopes {
+        let native_stream = design_stream(&scope.id);
         let unclosed = scope
             .unclosed_construction_operand_groups
             .iter()
             .collect::<BTreeSet<_>>();
-        for _ in unclosed {
+        for record_index in unclosed {
             push_unread_operand_finding(
                 findings,
                 Check::NativeLinks,
                 "Fusion Design construction operand group frame does not close",
                 Some(scope.id.clone()),
             );
+            if let (Some(finding), Some(record)) = (
+                findings.last_mut(),
+                ctx.records_by_index.get(&(native_stream, *record_index)),
+            ) {
+                finding.related.push(record.id.clone());
+            }
         }
     }
 }

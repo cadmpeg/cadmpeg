@@ -354,9 +354,8 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
 
 /// Report Fillet/Chamfer edge groups with incomplete selection operands. The
 /// groups are design-intent records, so a document without them has nothing
-/// to check. A reference member that the decoder records as an unclosed group
-/// stands for a group whose members are unknown, so it satisfies the need for
-/// a group, and each closed group must still be backed.
+/// to check. An unclosed group stands for the selection group; each closed
+/// group must still be backed.
 pub(super) fn validate_edge_treatment_groups<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,

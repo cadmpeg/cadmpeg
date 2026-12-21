@@ -30,10 +30,9 @@ pub(super) fn one_sided_face_target_lacks_only_its_termination(
 
 /// Validate Extrude profile, operation, start, and extent operand agreement.
 /// The body operands are design-intent records, so the operation is checked
-/// against them only in a document that holds them. A reference member that
-/// the decoder records as an unclosed group can be the body-operand group, so
-/// a boolean operation without a closed body group does not conflict while
-/// the scope has one.
+/// against them only in a document that holds them. In a boolean Extrude
+/// whose profile group closes, an unclosed group stands for the body-operand
+/// group.
 pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let parameters_by_index = &ctx.parameters_by_index;
@@ -146,7 +145,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 ) => {
                     has_body_operands
                         || scope.history_state_id().is_none()
-                        || !scope.unclosed_construction_operand_groups.is_empty()
+                        || (first_profile_group.is_some()
+                            && !scope.unclosed_construction_operand_groups.is_empty())
                 }
                 None => true,
             };

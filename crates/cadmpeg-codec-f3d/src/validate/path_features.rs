@@ -27,12 +27,10 @@ pub(super) fn is_path_seed_group(
 
 /// Validate the operand-group roles of path-feature scopes. The groups are
 /// design-intent records, so a document without them has nothing to check.
-/// A reference member that the decoder records as an unclosed group opens the
-/// group grammar without closing it, so it stands for at most one group of
-/// unknown role, and a list entry or target that names it is satisfied. A
-/// scope with such members passes when its closed groups fit its construction
-/// and the unclosed members that no entry or target names can cover the
-/// groups that are still missing.
+/// An unclosed group stands for at most one group of unknown role and
+/// satisfies a list entry or target that names it. A scope with unclosed
+/// groups passes when its closed groups fit its construction and the distinct
+/// unclosed groups that no entry or target names cover the missing groups.
 pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<Finding>) {
     if !ctx.holds_design_intent() {
         return;
@@ -54,7 +52,14 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
             })
             .collect::<Vec<_>>();
         let role_count = |role| groups.iter().filter(|group| group.role() == role).count();
-        let unclosed = scope.unclosed_construction_operand_groups.as_slice();
+        let unclosed = scope
+            .unclosed_construction_operand_groups
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let unclosed = unclosed.as_slice();
         let valid = match &scope.payload() {
             records::feature::scope::DesignScopePayload::Revolve(Some(
                 crate::records::feature::path_features::DesignRevolveConstruction {

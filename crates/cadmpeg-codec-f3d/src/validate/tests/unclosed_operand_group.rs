@@ -21,6 +21,12 @@ fn every_scope_reports_each_distinct_unclosed_group_as_an_unread_operand() {
                 .unwrap();
             let mut native = crate::native::F3dNative::default();
             native.design_parameter_scopes = vec![scope];
+            native.design_record_headers = vec![crate::records::decal::DesignRecordHeader {
+                id: "f3d:Design/BulkStream.dat:design-record#102".to_owned(),
+                record_index: 102,
+                class_tag: "358".to_owned().try_into().unwrap(),
+                byte_offset: 0,
+            }];
             let ir = cadmpeg_ir::examples::unit_cube().unwrap();
             let ctx = super::super::Ctx::new(&ir, &native, decode);
             let mut findings = Vec::new();
@@ -34,6 +40,17 @@ fn every_scope_reports_each_distinct_unclosed_group_as_an_unread_operand() {
                     && finding.severity == Severity::Warning
                     && finding.entity.as_deref() == Some(id)
             }));
+            let related = findings
+                .iter()
+                .map(|finding| finding.related.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                related,
+                [
+                    Vec::new(),
+                    vec!["f3d:Design/BulkStream.dat:design-record#102".to_owned()]
+                ]
+            );
         });
     }
 }

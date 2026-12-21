@@ -197,6 +197,7 @@ fn an_unclosed_revolve_member_stands_for_one_missing_group() {
         ),
         ("profile closed", angle(), vec![profile], vec![102], 0),
         ("too few unclosed members", angle(), vec![], vec![100], 1),
+        ("one unclosed member named twice", angle(), vec![], vec![100, 100], 1),
         (
             "two closed profiles",
             angle(),

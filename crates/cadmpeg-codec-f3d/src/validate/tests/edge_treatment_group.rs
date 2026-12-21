@@ -13,11 +13,20 @@ const UNCLOSED: &str = "Fusion Design construction operand group frame does not 
 /// `unclosed` members and its closed group when `closed`, whose member is
 /// backed by an edge operand exactly when `backed`.
 fn unread_findings(closed: bool, backed: bool, unclosed: Vec<u32>) -> (usize, usize) {
+    unread_findings_of(DesignFeatureKind::Fillet, closed, backed, unclosed)
+}
+
+fn unread_findings_of(
+    kind: DesignFeatureKind,
+    closed: bool,
+    backed: bool,
+    unclosed: Vec<u32>,
+) -> (usize, usize) {
     crate::test_support::with_decode_context(|decode| {
         let mut native = super::construction_group::native(true, false);
         let mut scope = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-            DesignFeatureKind::Fillet,
+            kind,
             10,
         );
         scope
@@ -82,4 +91,14 @@ fn a_closed_edge_treatment_group_needs_backed_members_beside_an_unclosed_member(
 fn each_distinct_unclosed_group_is_one_unread_operand() {
     assert_eq!(unread_findings(false, false, vec![100, 102]), (0, 2));
     assert_eq!(unread_findings(false, false, vec![100, 100]), (0, 1));
+}
+
+#[test]
+fn a_chamfer_reads_its_unclosed_and_closed_groups_as_a_fillet_does() {
+    let chamfer = |closed, backed, unclosed| {
+        unread_findings_of(DesignFeatureKind::Chamfer, closed, backed, unclosed)
+    };
+    assert_eq!(chamfer(false, false, vec![100]), (0, 1));
+    assert_eq!(chamfer(true, false, vec![102]), (1, 1));
+    assert_eq!(chamfer(true, true, vec![102]), (0, 1));
 }
