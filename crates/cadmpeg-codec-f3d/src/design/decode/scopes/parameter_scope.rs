@@ -205,39 +205,6 @@ pub(crate) fn decode_parameter_scopes_with_mode(
     })
 }
 
-/// Whether `scope` is an unlabeled registered `Assemble` scope in the short
-/// closing form that omits its reference slot or stores a reference in it,
-/// and the version-three grammar, which checks the slot reference's marker,
-/// type and target, does not read it.
-pub(super) fn assemble_slot_unchecked(
-    bytes: &[u8],
-    scope: &DesignParameterScope,
-    stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
-) -> bool {
-    use crate::records::feature::scope_layout::{
-        assemble_short_closing_previous_history_offset, assemble_short_closing_slot,
-    };
-    let slot_form = (|| {
-        let tail = usize::try_from(
-            scope
-                .paired_byte_offset()
-                .checked_sub(scope.feature_ordinal_offset())?,
-        )
-        .ok()?;
-        let relative = assemble_short_closing_previous_history_offset(tail)?;
-        (assemble_short_closing_slot(tail)? != OptionalTailReference::Null
-            && scope.previous_history_state_id_offset()
-                == scope
-                    .feature_ordinal_offset()
-                    .checked_add(u64_from_index(relative)))
-        .then_some(())
-    })()
-    .is_some();
-    slot_form
-        && super::assembly_v3::registered(scope, stream_types)
-        && super::assembly_v3::parse(bytes, scope, stream_types).is_none()
-}
-
 fn should_keep_scope(
     mode: PrereqMode,
     kind: &scope::DesignFeatureKind,
@@ -602,7 +569,13 @@ fn decode_header_chunk(
             }
             continue;
         };
-        if assemble_slot_unchecked(bytes, &scope, stream_types) {
+        if let Some(loss) = super::assembly_v3::unverified_short_closing_slot(
+            bytes,
+            &scope,
+            type_guid,
+            stream_types,
+        ) {
+            losses.push(loss);
             continue;
         }
         if !should_keep_scope(mode, &scope.kind(), header.record_index, owner_targets) {
@@ -3445,15 +3418,15 @@ fn plain_scope_tail(
         slot_at: cursor,
     };
     // A registered `Assemble` scope can omit the slot or store a reference in
-    // it; exactly one slot reading must close at the paired header.
-    let mut readings = OptionalTailReference::ALL
+    // it. A null slot and a reference start with different bytes, and an
+    // omitted slot ends the tail at another offset, so at most one reading
+    // closes at the paired header.
+    OptionalTailReference::ALL
         .into_iter()
         .filter(|slot| assemble.is_some() || *slot != OptionalTailReference::Absent)
-        .filter_map(|slot| {
+        .find_map(|slot| {
             plain_scope_tail_after_slot(bytes, kind_end, paired_at, assemble, &head, slot)
-        });
-    let reading = readings.next()?;
-    readings.next().is_none().then_some(reading)
+        })
 }
 
 /// The fields of a plain scope tail before the reference slot.

@@ -36,6 +36,42 @@ pub(crate) fn registered(scope: &DesignParameterScope, types: &StreamTypes<'_>) 
             })
 }
 
+/// The loss for a scope of the registered `Assemble` type whose unlabeled
+/// short closing tail omits its reference slot or stores a reference in it,
+/// when the version-three grammar does not read the scope. Only that grammar
+/// checks the slot reference's marker, type and target, so the decoder drops
+/// the scope.
+pub(crate) fn unverified_short_closing_slot(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    type_guid: Option<&str>,
+    types: &StreamTypes<'_>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    use crate::records::feature::scope_layout::{
+        assemble_short_closing_previous_history_offset, assemble_short_closing_slot,
+        OptionalTailReference,
+    };
+    let start = scope.feature_ordinal_offset();
+    let tail = usize::try_from(scope.paired_byte_offset().checked_sub(start)?).ok()?;
+    let relative = assemble_short_closing_previous_history_offset(tail)?;
+    let slot = assemble_short_closing_slot(tail)?;
+    let unverified = type_guid.is_some_and(|guid| guid.eq_ignore_ascii_case(TYPE_GUID))
+        && slot != OptionalTailReference::Null
+        && scope.previous_history_state_id_offset() == start.checked_add(u64_from_index(relative))
+        && !(registered(scope, types) && parse(bytes, scope, types).is_some());
+    unverified.then(|| {
+        let form = match slot {
+            OptionalTailReference::Absent => "omits its reference slot",
+            _ => "stores a reference in its slot",
+        };
+        crate::loss::F3dLossCode::AssemblyTailSlotUnverified.note(format!(
+            "Design Assemble scope {} at {} has a short closing tail that {form}, and the version-three grammar does not read it; the decoder drops the scope.",
+            scope.record_index,
+            scope.byte_offset()
+        ))
+    })
+}
+
 pub(crate) fn relation_only(
     scope: &DesignParameterScope,
     alignment: &DesignAssemblyAlignment,

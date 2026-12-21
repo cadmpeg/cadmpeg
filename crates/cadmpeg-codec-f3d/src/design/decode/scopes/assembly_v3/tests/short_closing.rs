@@ -145,7 +145,7 @@ fn the_short_closing_tail_reads_each_reference_slot_form() {
             "{slot:?}"
         );
         assert!(
-            !super::super::super::parameter_scope::assemble_slot_unchecked(&bytes, &parsed, &types),
+            unverified_short_closing_slot(&bytes, &parsed, Some(TYPE_GUID), &types).is_none(),
             "{slot:?}"
         );
         let wire = json::to_value(&parsed).unwrap();
@@ -171,8 +171,10 @@ fn a_slot_reference_needs_a_target_of_the_registered_slot_type() {
         }
         assert!(parse(&bytes, &scope, &types).is_none(), "{what}");
         let parsed = parse_scope(&bytes, &scope).expect("the scope envelope");
-        assert!(
-            super::super::super::parameter_scope::assemble_slot_unchecked(&bytes, &parsed, &types),
+        assert_eq!(
+            unverified_short_closing_slot(&bytes, &parsed, Some(TYPE_GUID), &types)
+                .map(|loss| loss.code),
+            Some(crate::loss::F3dLossCode::AssemblyTailSlotUnverified.kind()),
             "{what}"
         );
     }
@@ -210,4 +212,99 @@ fn a_slot_reference_without_its_marker_is_refused() {
     bytes[usize::try_from(scope.feature_ordinal_offset() + SLOT_AT).unwrap()] = 2;
     assert!(parse(&bytes, &scope, &types).is_none());
     assert!(parse_scope(&bytes, &scope).is_none());
+}
+
+#[test]
+fn an_omitted_or_referenced_slot_without_the_registered_record_type_is_dropped_with_a_loss() {
+    for (slot, dropped) in [
+        (OptionalTailReference::Absent, true),
+        (OptionalTailReference::Null, false),
+        (OptionalTailReference::Present, true),
+    ] {
+        for row in [None, Some((TYPE_GUID, 6))] {
+            let (bytes, scope, mut types) =
+                short_closing_fixture_with_slot([SCOPE, SECOND_CONSTRUCTION], slot);
+            types.remove(&u64::from(SCOPE));
+            if let Some(row) = row {
+                types.insert(u64::from(SCOPE), row);
+            }
+            assert!(parse(&bytes, &scope, &types).is_none(), "{slot:?} {row:?}");
+            let parsed = parse_scope(&bytes, &scope).expect("the scope envelope");
+            assert_eq!(
+                unverified_short_closing_slot(&bytes, &parsed, Some(TYPE_GUID), &types)
+                    .map(|loss| loss.code),
+                dropped.then(|| crate::loss::F3dLossCode::AssemblyTailSlotUnverified.kind()),
+                "{slot:?} {row:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_slot_loss_needs_the_registered_assemble_class_type() {
+    let (bytes, scope, mut types) = short_closing_fixture_with_slot(
+        [SCOPE, SECOND_CONSTRUCTION],
+        OptionalTailReference::Absent,
+    );
+    types.remove(&u64::from(SCOPE));
+    let parsed = parse_scope(&bytes, &scope).expect("the scope envelope");
+    for type_guid in [None, Some(JOINT_TYPE_GUID)] {
+        assert!(
+            unverified_short_closing_slot(&bytes, &parsed, type_guid, &types).is_none(),
+            "{type_guid:?}"
+        );
+    }
+}
+
+/// Label units that make a labeled 78-byte tail as long as the tail that
+/// omits its slot: `78 + 2 * 15 = 108`.
+const LABEL_UNITS: usize = 15;
+
+#[test]
+fn a_labeled_tail_of_the_omitted_slot_length_has_no_slot_loss() {
+    let (bytes, scope, _, mut types) = fixture(false, false, false, 8);
+    types.remove(&u64::from(SCOPE));
+    let ordinal_at = usize::try_from(scope.feature_ordinal_offset()).unwrap();
+    let mut out = bytes[..ordinal_at].to_vec();
+    out.extend(1_u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend(u32::try_from(LABEL_UNITS).unwrap().to_le_bytes());
+    for unit in "ABCDEFGHIJKLMNO".encode_utf16() {
+        out.extend(unit.to_le_bytes());
+    }
+    out.extend(0_u32.to_le_bytes());
+    out.extend([0; 3]);
+    reference(&mut out, 60, false);
+    out.push(0);
+    out.extend(0_u32.to_le_bytes());
+    out.extend(7_u32.to_le_bytes());
+    out.extend(0_f64.to_le_bytes());
+    out.extend(9_u32.to_le_bytes());
+    reference(&mut out, 61, false);
+    out.extend([1, 0, 0]);
+    reference(&mut out, 62, false);
+    out.push(0);
+    out.push(0);
+    let end = out.len();
+    assert_eq!(end - ordinal_at, 108);
+    indexed_header(&mut out, *b"498", SCOPE);
+    let mut scope = scope;
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = u64_from_index(end);
+            draft.paired_byte_offset = u64_from_index(end);
+        })
+        .unwrap();
+    let parsed = parse_scope(&out, &scope).expect("the labeled Assemble scope");
+    assert_eq!(
+        parsed.previous_history_state_id_offset(),
+        Some(
+            scope.feature_ordinal_offset()
+                + u64_from_index(
+                    crate::layout::named_parameter_scope_tail::PREVIOUS_HISTORY_STATE_ID
+                        + 2 * LABEL_UNITS
+                )
+        )
+    );
+    assert!(unverified_short_closing_slot(&out, &parsed, Some(TYPE_GUID), &types).is_none());
 }
