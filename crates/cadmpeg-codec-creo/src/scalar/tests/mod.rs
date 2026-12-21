@@ -1902,3 +1902,37 @@ fn lattice_form_three_consumes_four_bytes() {
         f64::from_be_bytes([0x3e, 0x2e, 0x6e, 0x3d, 0, 0, 0, 0]).to_bits()
     );
 }
+
+#[test]
+fn two_chart_scalar_streams_read_section_full_width_scalar() {
+    let bytes = [0xed, 0xb9, 0xf4, 0, 0, 0, 0, 0, 0x14];
+    let cache = ScalarCache::default();
+    let legacy = crate::scalar::decode_stateful_scalar_run(
+        &bytes,
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::LegacyTwoChart,
+    )
+    .expect("legacy two-chart full-width scalar");
+    assert_eq!(
+        (legacy.0.to_bits(), legacy.1, legacy.2),
+        (0xb9f4_0000_0000_0014, 1, 9)
+    );
+    let angular =
+        crate::scalar::sweep::run(&bytes, 0, None, &cache).expect("angular full-width scalar");
+    assert_eq!(
+        (angular.0.to_bits(), angular.1, angular.2),
+        (0xb9f4_0000_0000_0014, 1, 9)
+    );
+    let nan = [0xed, 0x7f, 0xf8, 0, 0, 0, 0, 0, 0];
+    assert!(crate::scalar::decode_stateful_scalar_run(
+        &nan,
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::LegacyTwoChart,
+    )
+    .is_none());
+    assert!(crate::scalar::sweep::run(&nan, 0, None, &cache).is_none());
+}
