@@ -13379,6 +13379,38 @@ Parsed by:
 | 183 | 1 | `scope_separator` | `u8` | little | spec | The compact spacing direction form is a 195-byte frame. |
 | 184 | 11 | `scope_reference` | `bytes[11]` | little | spec | The compact spacing direction form is a 195-byte frame. |
 
+## `rectangular_pattern_typed_compact_spacing_direction_record`
+
+Spec §Assembly operands · layout: byte offsets · size: 395 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 21 | 4 | `selection_kind` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 25 | 24 | `origin` | `f64[3]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 49 | 24 | `displacement` | `f64[3]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 93 | 4 | `selection_count` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 97 | 51 | `selection_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 148 | 2 | `zero_run_2` | `bytes[2]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 150 | 4 | `auxiliary_count` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 154 | 51 | `auxiliary_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 205 | 8 | `role` | `u64` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 213 | 10 | `zero_run_after_role` | `bytes[10]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 223 | 4 | `opaque_index` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 227 | 8 | `opaque_scalar` | `f64` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 235 | 4 | `opaque_index_repeat` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 239 | 51 | `index_plus_two_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 290 | 2 | `separator_zero_run` | `bytes[2]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 292 | 51 | `index_plus_one_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 343 | 1 | `scope_separator` | `u8` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 344 | 51 | `scope_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+
 ## `rectangular_pattern_compact_extent_direction_record`
 
 Spec §Assembly operands · layout: byte offsets · size: 196 B
