@@ -32,7 +32,9 @@ fn display_jt_inflate_propagates_expansion_limit() {
                     root
                 )
                 .unwrap()
-                .unwrap(),
+                .unwrap()
+                .bytes
+                .as_slice(),
                 expanded
             );
 
@@ -51,7 +53,8 @@ fn display_jt_inflate_propagates_expansion_limit() {
                         ctx,
                         root,
                     )
-                    .unwrap_err();
+                    .err()
+                    .expect("expansion must be refused");
                     assert!(
                         matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::DecompressedBytes)

@@ -32,7 +32,9 @@ fn display_jt_cache_charges_once_per_absolute_segment_across_documents() {
             let second_offset = u64::try_from(member.len()).unwrap();
             for (offset, source) in [(0, first), (0, first), (second_offset, second)] {
                 assert_eq!(
-                    super::inflate_display_jt(&mut cache, offset, ctx, source).unwrap(),
+                    super::inflate_display_jt(&mut cache, offset, ctx, source)
+                        .unwrap()
+                        .map(|entry| entry.bytes.as_slice()),
                     Some(payload)
                 );
             }
@@ -61,7 +63,8 @@ fn display_jt_inflate_propagates_expansion_limit() {
         |ctx| {
             let error =
                 super::inflate_display_jt(&mut super::DisplayJtInflations::new(), 0, ctx, source)
-                    .unwrap_err();
+                    .err()
+                    .expect("expansion must be refused");
             assert!(matches!(error, CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::DecompressedBytes));
             crate::test_support::with_decode_context(|service| {
@@ -72,7 +75,8 @@ fn display_jt_inflate_propagates_expansion_limit() {
                         service,
                         source
                     )
-                    .unwrap(),
+                    .unwrap()
+                    .map(|entry| entry.bytes.as_slice()),
                     Some(b"DisplayJT payload".as_slice())
                 );
             });

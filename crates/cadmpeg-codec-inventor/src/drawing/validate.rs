@@ -57,19 +57,43 @@ pub(crate) fn validate_native(
             return Ok(());
         }
     };
+    let registry = cadmpeg_core::decode::unique_index(
+        registry
+            .iter()
+            .map(|entry| (entry.segment_id.as_str(), entry)),
+    );
+    let valid_meta = metadata.iter().filter_map(|meta| {
+        let entry = registry.get(meta.segment_id.as_str())?.as_ref()?;
+        let family =
+            family_for_segment(&meta.segment_id, &meta.kind, std::slice::from_ref(*entry))?;
+        Some((
+            meta.token.as_str(),
+            meta.segment_id.as_str(),
+            family.type_name(),
+        ))
+    });
+    let table_meta = cadmpeg_core::decode::unique_index(
+        valid_meta.clone().map(|(token, id, _)| ((token, id), ())),
+    );
+    let record_meta = cadmpeg_core::decode::unique_index(
+        valid_meta.map(|(token, _, family)| ((token, family), ())),
+    );
+    let sections = cadmpeg_core::decode::unique_index(
+        sections
+            .iter()
+            .map(|section| ((section.token.as_str(), section.number), section)),
+    );
     let mut table_tokens = HashSet::new();
     for table in &tables {
         let valid = table.valid(ctx)?
             && table_tokens.insert(table.segment_token.as_str())
-            && metadata
-                .iter()
-                .filter(|meta| {
-                    meta.token == table.segment_token.as_str()
-                        && meta.segment_id == table.segment_id.to_string()
-                        && family_for_segment(&meta.segment_id, &meta.kind, registry).is_some()
-                })
-                .count()
-                == 1
+            && matches!(
+                table_meta.get(&(
+                    table.segment_token.as_str(),
+                    table.segment_id.to_string().as_str()
+                )),
+                Some(Some(()))
+            )
             && [
                 MetaSectionNumber::Seven,
                 MetaSectionNumber::Eight,
@@ -78,18 +102,14 @@ pub(crate) fn validate_native(
             .into_iter()
             .enumerate()
             .all(|(index, number)| {
-                let matching = sections
-                    .iter()
-                    .filter(|section| {
-                        section.token == table.segment_token.as_str() && section.number == number
-                    })
-                    .collect::<Vec<_>>();
-                matching.len() == 1
-                    && matching[0].discriminator == table.counts[index]
+                let Some(Some(section)) = sections.get(&(table.segment_token.as_str(), number))
+                else {
+                    return false;
+                };
+                section.discriminator == table.counts[index]
                     && table.payloads[index].as_ref().is_none_or(|payload| {
-                        matching[0].payload_len
-                            == cadmpeg_core::decode::u64_from_index(payload.len())
-                            && matching[0].payload_sha256 == cadmpeg_ir::hash::sha256_hex(payload)
+                        section.payload_len == cadmpeg_core::decode::u64_from_index(payload.len())
+                            && section.payload_sha256 == cadmpeg_ir::hash::sha256_hex(payload)
                     })
             });
         if !valid {
@@ -128,15 +148,10 @@ pub(crate) fn validate_native(
             })
             && links_valid(record)
             && identities.insert((&record.segment_token, record.ordinal))
-            && metadata
-                .iter()
-                .filter(|meta| {
-                    meta.token == record.segment_token.as_str()
-                        && family_for_segment(&meta.segment_id, &meta.kind, registry)
-                            == Some(record.family)
-                })
-                .count()
-                == 1
+            && matches!(
+                record_meta.get(&(record.segment_token.as_str(), record.family.type_name())),
+                Some(Some(()))
+            )
             && source
                 .get(&(record.segment_token.as_str(), record.ordinal))
                 .and_then(|frame| *frame)
@@ -185,30 +200,29 @@ pub(crate) fn validate_native(
     }
     for (token, mut entries) in by_token {
         entries.sort_by_key(|record| record.ordinal);
-        let matches = sections
-            .iter()
-            .filter(|section| section.token == token && section.number == MetaSectionNumber::Nine)
-            .collect::<Vec<_>>();
-        let count_matches = matches.len() == 1
-            && u32::try_from(entries.len()).is_ok_and(|count| count == matches[0].discriminator)
+        let section = sections
+            .get(&(token, MetaSectionNumber::Nine))
+            .and_then(|s| *s);
+        let count_matches = section
+            .is_some_and(|section| u32::try_from(entries.len()) == Ok(section.discriminator))
             && entries
                 .iter()
                 .enumerate()
                 .all(|(ordinal, record)| usize::try_from(record.ordinal) == Ok(ordinal));
-        if !count_matches {
+        let Some(section) = section.filter(|_| count_matches) else {
             findings.push(finding(
                 "Inventor drawing metadata references disagree with their section count".into(),
                 None,
             ));
             continue;
-        }
+        };
         let mut len = 0_usize;
         for record in &entries {
             len = len.checked_add(record.payload.len()).ok_or_else(|| {
                 CodecError::malformed("drawing metadata reference payload length overflow")
             })?;
         }
-        if cadmpeg_core::decode::u64_from_index(len) != matches[0].payload_len {
+        if cadmpeg_core::decode::u64_from_index(len) != section.payload_len {
             findings.push(finding(
                 "Inventor drawing metadata references disagree with their section length".into(),
                 None,
@@ -223,7 +237,7 @@ pub(crate) fn validate_native(
             head.copy_from_slice(&record.payload);
             target = rest;
         }
-        if cadmpeg_ir::hash::sha256_hex(&payload) != matches[0].payload_sha256 {
+        if cadmpeg_ir::hash::sha256_hex(&payload) != section.payload_sha256 {
             findings.push(finding(
                 "Inventor drawing metadata references disagree with their section payload".into(),
                 None,

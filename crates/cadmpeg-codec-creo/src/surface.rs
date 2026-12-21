@@ -3527,18 +3527,20 @@ impl RowReadings {
             .all(|boundary_types| {
                 let packed = self.kept(&self.packed, boundary_types);
                 let compact = self.kept(&self.compact, boundary_types);
-                self.frames
-                    .iter()
-                    .map(|frame| Some(frame.start))
-                    .chain(std::iter::once(None))
-                    .all(|region| {
-                        let count = |rows: &[SurfaceRow]| {
-                            rows.iter()
-                                .filter(|row| self.frame_of(row) == region)
-                                .count()
-                        };
-                        count(&packed) >= count(&compact)
-                    })
+                let mut available = BTreeMap::new();
+                for row in &packed {
+                    *available.entry(self.frame_of(row)).or_insert(0usize) += 1;
+                }
+                compact.iter().all(|row| {
+                    let Some(count) = available.get_mut(&self.frame_of(row)) else {
+                        return false;
+                    };
+                    if *count == 0 {
+                        return false;
+                    }
+                    *count -= 1;
+                    true
+                })
             })
     }
 }
