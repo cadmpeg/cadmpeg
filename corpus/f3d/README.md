@@ -27,6 +27,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `occurrence_creation_placements.f3d` | `PCB:1` (`30 × 20 × 1.6 mm` board at identity) plus `R1:1`, `C1:1`, and `U1:1` placed at `(5, 5, 1.6)`, `(12, 5, 1.6)`, and `(20, 10, 1.6) mm` with identity rotation set at creation (no move, capture, or joint) |
 | `occurrence_component_renamed.f3d` | Same assembly as `occurrence_creation_placements.f3d` with component `R1` renamed to `renamed_part`; the browser displays its occurrence as `renamed_part:1` |
 
+### Appearances
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. A `40 × 30 × 10 mm` box of Steel. The API read back the appearance of the body and of each face.
+
+| File | Appearances |
+| --- | --- |
+| `appearance_face.f3d` | One face, the top, has the appearance "Paint - Enamel Glossy (Red)"; the body keeps the appearance of its material, "Steel - Satin" |
+| `appearance_body_and_face.f3d` | The body has the appearance "Paint - Enamel Glossy (Red)" and its top face "Paint - Enamel Glossy (Blue)" |
+
 ### Hidden part in linked design
 
 `hidden_part_in_linked_design.f3z` inserts a linked sub-assembly of three `20 mm` cube components (`a`, `b`, and `c`) into the root twice: once at the origin, where `b` is hidden from the root's browser inside that insertion, and once at `x = 100 mm` with nothing hidden. A linked single-part design is also inserted twice, at `y = −60 mm` and at `(50, −60) mm`, with the second insertion hidden whole. Fusion displays the first sub-assembly with `a` and `c` only, the second with `a`, `b`, and `c`, and the first single part.
