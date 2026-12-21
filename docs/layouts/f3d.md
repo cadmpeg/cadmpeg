@@ -17764,6 +17764,28 @@ Unstated regions:
 - `197..285` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 - `300..377` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 
+## `coordinate_system_direct_carrier_v16`
+
+Spec §3.1 · layout: byte offsets · size: 410 B
+
+The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 307 | 4 | `input_count` | `u32` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 311 | 11 | `first_input_reference` | `bytes[11]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 399 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 399 + 11 minus 11. |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `197..307` (110 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `322..399` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+
 ## `assembly_ownerless_as_built_scope_378`
 
 Spec §Assembly operands · layout: byte offsets · size: 378 B
