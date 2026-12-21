@@ -70,5 +70,5 @@ pub(crate) fn null_feature_lead(r: &Reader<'_>, feature: &Ptr) -> Res<Option<usi
 /// Whether the block tail of `owner` bounds the tail of the object the reader reads: a mirrored
 /// part bounds only its bends' tails.
 pub(crate) fn bounds_tail(r: &Reader<'_>, owner: &str) -> bool {
-    owner != "moMirrorStock_c" || r.last_class().is_some_and(|c| &*c == "moOneBend_c")
+    owner != "moMirrorStock_c" || r.open.last().is_some_and(|(c, _)| &**c == "moOneBend_c")
 }
