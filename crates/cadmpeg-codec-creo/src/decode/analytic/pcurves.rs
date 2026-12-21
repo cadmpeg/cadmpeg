@@ -3528,6 +3528,81 @@ mod tests {
     }
 
     #[test]
+    fn paired_cylinder_sampled_paths_emit_loss_without_admitted_topology() {
+        let large = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .expect("large cylinder");
+        let small = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+            Point3::new(2.5, 8.0, -1.5),
+            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(-1.0, 0.0, 0.0),
+            1.2,
+        )
+        .expect("small cylinder");
+        let samples = (0..24)
+            .map(|index| {
+                let u = std::f64::consts::PI * (1.0 - f64::from(index) / 23.0);
+                let x = 2.5 - 1.2 * u.cos();
+                let z = if matches!(index, 0 | 23) {
+                    -1.5
+                } else {
+                    -1.5 - 1.2 * u.sin()
+                };
+                let y = -(100.0 - x * x).sqrt();
+                [[y.atan2(x), z], [u, 8.0 - y]]
+            })
+            .collect();
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 7,
+                faces: [10, 11],
+                samples,
+                offset: 0,
+            });
+        let surface = |id: u32, geometry: SolvedSurfaceGeometry| Surface {
+            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(geometry),
+            source_object: None,
+        };
+        let mut ir = CadIr::empty();
+        ir.geometry
+            .surfaces
+            .push(surface(10, SolvedSurfaceGeometry::Cylinder(large)));
+        ir.geometry
+            .surfaces
+            .push(surface(11, SolvedSurfaceGeometry::Cylinder(small)));
+        let mut losses = Vec::new();
+        let transferred = crate::decode::with_service_context(|ctx| {
+            transfer_analytic_pcurve_carriers(
+                ctx,
+                &scan,
+                &mut ir,
+                &mut cadmpeg_ir::AnnotationBuilder::new(),
+                &mut losses,
+                &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            )
+        })
+        .expect("inspect paired cylinder samples");
+        assert!(transferred.is_empty());
+        assert!(ir.geometry.curves.is_empty());
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| {
+                    loss.code == crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
+                })
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn sampled_carrier_evaluation_refusal_has_a_distinct_loss() {
         let (_, ir) = one_plane_pcurve_fixture();
         let samples = crate::curve::TwoChartPcurveSamples {
