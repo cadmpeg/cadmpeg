@@ -204,8 +204,9 @@ pub(crate) fn transfer_design_features(
             .and_then(|(entity, _)| entity.compact_class.as_ref())
             .and_then(|class| design_v11::classes::read(&class.name));
         let admits = |classes: &[&str]| class.is_none_or(|class| classes.contains(&class));
-        let plane_candidate = principal_plane_candidate(object, &records)
-            .filter(|_| admits(&[design_v11::classes::PLANE]));
+        let plane_candidate = principal_plane_candidate(object, &records).filter(|_| {
+            admits(&[design_v11::classes::PLANE]) || admits(&design_v11::classes::PRINCIPAL_PLANES)
+        });
         let sketch_owner =
             sketch_candidate(object, &records).filter(|_| admits(&[design_v11::classes::SKETCH]));
         let reference_plane = reference_plane_candidate(object, &records)
@@ -359,7 +360,7 @@ fn principal_plane_candidate<'a>(
     let first = declarations.first()?;
     let class_name = first.class_name()?;
     let class_entry = first.class_entry()?;
-    let plane = principal_plane(class_name)?;
+    let plane = PrincipalPlane::from_class(class_name)?;
     declarations
         .iter()
         .all(|record| {
@@ -491,15 +492,6 @@ fn sketch_candidate<'a>(
         && owner_record.class_entry() == Some(owner_class.entry.as_str())
         && owner_record.design_object.as_deref() == object.owner_design_object.as_deref())
     .then_some(owner_record)
-}
-
-fn principal_plane(class_name: &str) -> Option<PrincipalPlane> {
-    match class_name {
-        "xy-plane" => Some(PrincipalPlane::Xy),
-        "yz-plane" => Some(PrincipalPlane::Yz),
-        "zx-plane" => Some(PrincipalPlane::Zx),
-        _ => None,
-    }
 }
 
 fn bound_declaration(

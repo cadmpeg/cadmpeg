@@ -1004,6 +1004,38 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_catpart_decodes_the_point_run_solid() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        let faces = [
+            [0, 1, 2, 3],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [0, 3, 7, 4],
+        ];
+        let mut trims = Vec::new();
+        for face in faces {
+            trims.extend(handle_trim(face));
+        }
+        let (main, surfaces) = store(&trims, 6, false);
+        let file =
+            crate::test_support::test_container::standard_catpart_from_streams(&main, &surfaces);
+        let scan = crate::test_support::with_service_context(|ctx| {
+            crate::container::scan_bytes(ctx, file.clone())
+        })
+        .expect("scan the container");
+        assert_eq!(scan.variant, crate::variant::Variant::StandardNested);
+        let decoded = crate::CatiaCodec
+            .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
+            .expect("decode");
+        let geometry = &decoded.ir().geometry;
+        assert_eq!(geometry.faces.len(), 6);
+        assert_eq!(geometry.edges.len(), 12);
+        assert_eq!(geometry.vertices.len(), 8);
+    }
+
+    #[test]
     fn a_second_point_run_table_is_not_the_solid() {
         let mut trims = Vec::new();
         trims.extend(frame_trim([0.0, 0.0, 1.0]));

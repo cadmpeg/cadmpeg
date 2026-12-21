@@ -502,7 +502,7 @@ fn project_axial(
             height.push(axial);
         }
         let (angle, turn) = unwrap_angles(&raw);
-        if turn.abs() > 0.5 {
+        if turn.abs() > std::f64::consts::PI {
             return None;
         }
         polygons.push(

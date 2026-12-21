@@ -397,7 +397,10 @@ fn a_part_name_root_lists_the_body_and_its_pad() {
         .iter()
         .find(|feature| entity(feature.id.as_str()) == 4)
         .expect("the plane");
-    assert_eq!(operation(&plane_feature.definition.operation), "Datum");
+    assert_eq!(
+        origin_plane(&plane_feature.definition.operation),
+        (PrincipalEntity::XyPlane, Anchor::Current)
+    );
     assert_design_survives_cadir(ir);
 }
 

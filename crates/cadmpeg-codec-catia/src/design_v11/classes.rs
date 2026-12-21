@@ -2,7 +2,7 @@
 //! The operation of each compact feature class (`catia.md` §7.3.2, Feature
 //! classes).
 
-use crate::operation::{BooleanKind, Curve, Effect, Operation};
+use crate::operation::{BooleanKind, Curve, Effect, Operation, PrincipalPlane};
 
 /// The class of a sketch record.
 pub(crate) const SKETCH: &str = "PRTSketch";
@@ -10,6 +10,9 @@ pub(crate) const SKETCH: &str = "PRTSketch";
 /// The class of the part's own planes and of a plane its tree lists with no
 /// construction kind.
 pub(crate) const PLANE: &str = "GSMPlane";
+
+/// The principal-plane classes of a catalog that opens with `catalogManager`.
+pub(crate) const PRINCIPAL_PLANES: [&str; 3] = ["xy-plane", "yz-plane", "zx-plane"];
 
 /// The classes of plane records.
 pub(crate) const PLANES: [&str; 9] = [
@@ -71,7 +74,15 @@ pub(crate) fn operation(class: &str) -> Operation {
         "Thickness" => Operation::Thickness,
         "Hole" | "CATSm_Hole3D" => Operation::Hole,
         // Principal planes of a catalog that opens with `catalogManager`.
-        "xy-plane" | "yz-plane" | "zx-plane" => Operation::Plane,
+        "xy-plane" => Operation::Origin {
+            plane: PrincipalPlane::Xy,
+        },
+        "yz-plane" => Operation::Origin {
+            plane: PrincipalPlane::Yz,
+        },
+        "zx-plane" => Operation::Origin {
+            plane: PrincipalPlane::Zx,
+        },
         "Thread" => Operation::Thread,
         "RectPattern" | "CircPattern" | "UserPattern" | "Mirror" => Operation::Pattern,
         "UdfFeature" => Operation::Template,

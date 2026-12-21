@@ -32,6 +32,18 @@ pub(crate) enum PrincipalPlane {
     Zx,
 }
 
+impl PrincipalPlane {
+    /// The principal plane a class name states (§7.3).
+    pub(crate) fn from_class(name: &str) -> Option<Self> {
+        match name {
+            "xy-plane" => Some(Self::Xy),
+            "yz-plane" => Some(Self::Yz),
+            "zx-plane" => Some(Self::Zx),
+            _ => None,
+        }
+    }
+}
+
 /// What a solid swept feature does with the material it builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Effect {
