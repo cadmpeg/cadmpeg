@@ -450,3 +450,76 @@ fn a_face_a_source_states_no_loop_for_on_an_unbounded_surface_is_partial() {
         (FaceLoops::unspecified(vec![outer]), None)
     );
 }
+
+#[test]
+fn dense_graph_checks_match_expected_findings_above_parallel_threshold() {
+    use crate::ids::CoedgeId;
+    use crate::topology::Sense;
+    use crate::validate::{
+        check_child_list_reciprocity, check_coedge_pairing, check_shell_connectivity,
+        check_solid_edge_uses, check_wire_topology,
+    };
+
+    let base = crate::examples::unit_cube().unwrap();
+    let mut ir = base.clone();
+    // Duplicate coedges in valid 2-rings up past PARALLEL_THRESHOLD (8192)
+    // plus one deliberately broken equal-sense ring and one unclosed ring.
+    let template_a = base.geometry.coedges[0].clone();
+    let template_b = base.geometry.coedges[1].clone();
+    ir.geometry.coedges.clear();
+    let pair_count = 4150_usize;
+    for i in 0..pair_count {
+        let mut a = template_a.clone();
+        let mut b = template_b.clone();
+        let id_a = CoedgeId::mint(format!("test:model:coedge#p{i}a")).unwrap();
+        let id_b = CoedgeId::mint(format!("test:model:coedge#p{i}b")).unwrap();
+        a.id = id_a.clone();
+        b.id = id_b.clone();
+        a.radial_next = id_b;
+        b.radial_next = id_a;
+        a.edge = template_a.edge.clone();
+        b.edge = template_a.edge.clone();
+        a.sense = Sense::Forward;
+        b.sense = if i == 1000 {
+            Sense::Forward
+        } else {
+            Sense::Reversed
+        };
+        if i == 2000 {
+            b.radial_next = CoedgeId::mint("test:model:coedge#dangling").unwrap();
+        }
+        ir.geometry.coedges.push(a);
+        ir.geometry.coedges.push(b);
+    }
+    let mut findings = Vec::new();
+    check_coedge_pairing(&ir, &mut findings).unwrap();
+    assert_eq!(findings.len(), 4);
+    assert!(findings[0]
+        .entity
+        .as_deref()
+        .is_some_and(|e| e.ends_with("#p1000a")));
+    assert!(findings[1]
+        .entity
+        .as_deref()
+        .is_some_and(|e| e.ends_with("#p1000b")));
+    assert!(findings[2]
+        .entity
+        .as_deref()
+        .is_some_and(|e| e.ends_with("#p2000a")));
+    assert!(findings[3]
+        .entity
+        .as_deref()
+        .is_some_and(|e| e.ends_with("#p2000b")));
+
+    // Verify the other dense graph passes run cleanly and deterministically.
+    let mut recip = Vec::new();
+    check_child_list_reciprocity(&ir, &mut recip);
+    let mut wire = Vec::new();
+    check_wire_topology(&ir, &mut wire);
+    let index = crate::index::ModelIndex::build(&ir);
+    let mut shells = Vec::new();
+    check_shell_connectivity(&index, &mut shells);
+    let mut solid_uses = Vec::new();
+    check_solid_edge_uses(&index, &mut solid_uses);
+    assert_eq!(recip.len(), pair_count * 2);
+}

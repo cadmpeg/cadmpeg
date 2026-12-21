@@ -100,8 +100,12 @@ fn resolve_base<'a>(
                 Some(current) => Ok(Some(
                     resolver
                         .geometry_extent(&current.bodies, true)
-                        .records
+                        .slots
                         .into_iter()
+                        .filter_map(|slot| {
+                            let id = resolver.graph.record_name(resolver.graph.own(slot))?;
+                            Some((id, resolver.graph.located(slot)))
+                        })
                         .collect(),
                 )),
                 None => Ok(None),
