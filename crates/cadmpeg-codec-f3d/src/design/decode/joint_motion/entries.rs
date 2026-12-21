@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The parents and freedom entries of a registered motion record, read by its
+//! member grammar.
+
+use cadmpeg_core::decode::{u64_from_index, View};
+
+use super::{FreedomEntry, JOINT_TYPE_GUID};
+use crate::bytes::{lp_ascii_filtered_view, take_reference};
+use crate::records::feature::joint_motion::DesignJointFreedomWord;
+use crate::records::identity::Located;
+
+/// The slots of a motion record, in stored order: the rotations about and the
+/// translations along the joint's local x, y, and z axes.
+const SLOT_CODES: [&[u32]; 6] = [&[0, 3], &[1, 4], &[2, 5], &[6], &[7], &[8]];
+/// The property type whose value is a reference. Any other value is eight bytes.
+const REFERENCE_PROPERTY: &str = "StrongRefMetaType";
+/// The bytes of a reference that carries a context token: the presence byte,
+/// the u64 target, byte `1`, the u64 token, byte `0`, the LP-ASCII type GUID,
+/// and byte `0`.
+const CONTEXT_REFERENCE_LEN: usize = 60;
+
+/// A motion record's joint and freedom entries.
+pub(super) struct RegisteredMotion {
+    /// The one parent of the joint type in the record's own segment.
+    pub(super) joint: Option<u32>,
+    pub(super) entries: Vec<FreedomEntry>,
+}
+
+/// Read the motion record of type version `version` in `start..end`. `types`
+/// gives the registered type of an entity. `None` when a member does not
+/// follow the grammar.
+pub(super) fn registered_motion<'t>(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    version: u32,
+    types: impl Fn(u64) -> Option<&'t str>,
+) -> Option<RegisteredMotion> {
+    let record = bytes.get(..end)?;
+    let mut view = View::over_retained(record);
+    view.seek(start)?;
+    let tag = usize::try_from(view.u32_le()?).ok()?;
+    view.skip(tag.checked_add(8)?)?;
+    let name = usize::try_from(view.u32_le()?).ok()?;
+    view.skip(name)?;
+
+    let mut joints = Vec::new();
+    match view.u8()? {
+        0 => {}
+        1 => {
+            for _ in 0..view.u32_le()? {
+                if let Some(target) = skip_reference(record, &mut view)? {
+                    if types(target).is_some_and(|guid| guid.eq_ignore_ascii_case(JOINT_TYPE_GUID))
+                    {
+                        joints.push(u32::try_from(target).ok()?);
+                    }
+                }
+                view.skip(4)?;
+            }
+        }
+        _ => return None,
+    }
+    skip_properties(record, &mut view)?;
+    // Version 2 stores the joint ordinal before the child references.
+    if version == 2 {
+        view.skip(4)?;
+    }
+    for _ in 0..view.u32_le()? {
+        skip_reference(record, &mut view)?;
+    }
+    view.skip(if version == 2 { 6 } else { 4 })?;
+
+    let mut entries = Vec::new();
+    for codes in SLOT_CODES {
+        match view.u32_le()? {
+            0 => {}
+            1 => entries.push(freedom_entry(&mut view, codes)?),
+            _ => return None,
+        }
+    }
+    let joint = match joints.as_slice() {
+        [joint] => Some(*joint),
+        _ => None,
+    };
+    Some(RegisteredMotion { joint, entries })
+}
+
+/// The entry at the cursor, whose code is one of `codes`.
+fn freedom_entry(view: &mut View<'_>, codes: &[u32]) -> Option<FreedomEntry> {
+    let locked = match view.u8()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let units = usize::try_from(view.u32_le()?).ok()?;
+    view.skip(units.checked_mul(2)?)?;
+    let maximum = view.f64_le()?;
+    let word = view.u32_le()?;
+    let offset = u64_from_index(view.position());
+    let code = view.u32_le()?;
+    let value = view.f64_le()?;
+    if !codes.contains(&code) || !maximum.is_finite() || !value.is_finite() {
+        return None;
+    }
+    let unlimited = maximum.to_bits() == std::f64::consts::PI.to_bits();
+    Some(FreedomEntry {
+        code: Located {
+            value: code,
+            offset,
+        },
+        word: DesignJointFreedomWord {
+            word,
+            maximum: (!unlimited).then_some(maximum),
+            value: (word != super::UNDRIVEN_WORD).then_some(value),
+        },
+        locked,
+    })
+}
+
+/// Move past the property block at the cursor.
+fn skip_properties(record: &[u8], view: &mut View<'_>) -> Option<()> {
+    match view.u8()? {
+        0 => return Some(()),
+        1 => {}
+        _ => return None,
+    }
+    for _ in 0..view.u32_le()? {
+        let (_, after_key) =
+            lp_ascii_filtered_view(record, view.position(), 0..=256, u8::is_ascii_graphic)?;
+        let (value_type, after_type) =
+            lp_ascii_filtered_view(record, after_key, 0..=256, u8::is_ascii_graphic)?;
+        view.seek(after_type)?;
+        if value_type == REFERENCE_PROPERTY {
+            skip_reference(record, view)?;
+        } else {
+            view.skip(8)?;
+        }
+    }
+    Some(())
+}
+
+/// Move past the reference at the cursor and return its target when it names
+/// a record of the same segment.
+fn skip_reference(record: &[u8], view: &mut View<'_>) -> Option<Option<u64>> {
+    let at = view.position();
+    let context = record.get(at..).is_some_and(|rest| {
+        rest.first() == Some(&1)
+            && rest.get(9) == Some(&1)
+            && rest.get(18) == Some(&0)
+            && lp_ascii_filtered_view(record, at + 19, 36..=36, |byte| {
+                byte.is_ascii_hexdigit() || *byte == b'-'
+            })
+            .is_some()
+    });
+    if context {
+        view.skip(CONTEXT_REFERENCE_LEN)?;
+        return Some(None);
+    }
+    let mut cursor = at;
+    let reference = take_reference(record, &mut cursor)?;
+    view.seek(cursor)?;
+    Some(reference.local().map(|(target, _)| target))
+}
+
+#[cfg(test)]
+mod tests;
