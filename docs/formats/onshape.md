@@ -232,7 +232,14 @@ the final rollback state and has no final body binding.
 
 Final STEP topology describes final geometry. Historical selections use
 the rollback response for their consuming feature. A deterministic ID must
-resolve uniquely in that response. Tangent chains follow the response's
+resolve uniquely in that response. For an absent edge ID, the unresolved
+operation note distinguishes an ID in the feature result, a later captured
+state, earlier captured states only, a stored sketch entity, or no captured
+state. Result and later states take precedence over earlier states. A sketch
+entity match requires the exact stored entity ID. These cases do not prove
+an input edge identity; the native selection remains stored. Synthetic unit
+tests in `reader/topology/tests.rs` cover the five classifications.
+Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
 
