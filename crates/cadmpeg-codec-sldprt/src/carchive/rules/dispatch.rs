@@ -125,6 +125,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moConfigTableFolder_c" => |r| feature::nonefolder(r, "moConfigTableFolder_c"),
         "moConstSurfRef_w" => |r| sketch::sketchextref(r),
         "moConstraintCoincCurveRefplaneData_c" => |r| feature::ref_plane::refplndata(r),
+        "moConstraintPrllPlnTanOneCylinderRefplaneData_c" => |r| feature::ref_plane::refplndata(r),
         "moConstraintCoincLineAtAnglePlaneRefplaneData_c" => |r| feature::ref_plane::refplndata(r),
         "moConstraintCoincLineParallelPlaneRefplaneData_c" => |r| feature::ref_plane::refplndata(r),
         "moConstraintCoincLinePerpLineRefplaneData_c" => |r| feature::ref_plane::refplndata(r),

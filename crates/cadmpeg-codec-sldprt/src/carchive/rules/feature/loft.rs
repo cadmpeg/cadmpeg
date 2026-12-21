@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lofts and loft cuts (`moBlend_c`, `moBlendCut_c`).
 
-use super::{bodyhead, feature, framed_members, isclass, units, PMARK};
+use super::{bodyhead, feature, framed_members, isclass, objat, units, BODY_SELECTOR_IDS, PMARK};
 use crate::carchive::reader::{bad, Reader, Res, V};
 
 /// The most bytes a loft's block spans between its objects.
@@ -36,7 +36,10 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
         let profiles = loft_ids(r)?;
         let closing = r.u32()?;
         r.expect_zeros(8, "loft zeros after the profile ids")?;
-        if r.eq(r.p, &LOFT_CUT_UNITS_LEAD) {
+        if r.eq(r.p, &[1, 0, 0, 0]) && isclass(r, r.p + 4, PMARK)? {
+            // u32 `1` and the mark record, without option words.
+            r.skip(4);
+        } else if r.eq(r.p, &LOFT_CUT_UNITS_LEAD) {
             // A loft cut's u32 `1` and u16 `1`, then its per-body units.
             r.skip(LOFT_CUT_UNITS_LEAD.len());
             units(r)?;
@@ -93,4 +96,45 @@ fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
         ids.push(V::from(r.u32()?));
     }
     Ok(V::from(ids))
+}
+
+/// The zero bytes before u32 `1` in a body head that lists bodies after that word.
+pub(super) const BODY_LIST_HEAD_ZEROS: usize = 10;
+/// The most bodies such a head lists.
+const BODY_LIST_HEAD_BODIES: u16 = 64;
+
+/// Whether ten zero bytes, u32 `1`, u32 `1`, a u16 count and an object stand at `at`.
+pub(super) fn body_list_head_at(r: &Reader<'_>, at: usize) -> bool {
+    let words = at + BODY_LIST_HEAD_ZEROS;
+    r.zeros(at, BODY_LIST_HEAD_ZEROS)
+        && r.eq(words, &[1, 0, 0, 0])
+        && r.eq(words + 4, &[1, 0, 0, 0])
+        && r.pu16(words + 8)
+            .is_ok_and(|n| (1..=BODY_LIST_HEAD_BODIES).contains(&n))
+        && objat(r, words + 10)
+}
+
+/// The bodies of such a head after its first u32 `1`: u32 `1`, a u16 count and that many bodies, a
+/// body selector before each body after the first.
+pub(super) fn head_bodies(r: &mut Reader<'_>) -> Res<V> {
+    r.skip(4);
+    let found = r.u16()?;
+    let mut bodies = Vec::new();
+    for i in 0..found {
+        if i != 0 {
+            if let Some(len) = body_selector_before_object(r) {
+                r.skip(len);
+            }
+        }
+        bodies.push(r.ptr(None)?);
+    }
+    Ok(V::from(bodies))
+}
+
+/// The length of the body selector at the read position when the next body follows it: a u32
+/// count, that many identifiers and twelve bytes.
+fn body_selector_before_object(r: &Reader<'_>) -> Option<usize> {
+    let raw = r.pu32(r.p).ok()?;
+    let len = 4 + 4 * usize::try_from(raw).ok()? + 12;
+    (0 < raw && raw <= BODY_SELECTOR_IDS && objat(r, r.p + len) && !objat(r, r.p)).then_some(len)
 }

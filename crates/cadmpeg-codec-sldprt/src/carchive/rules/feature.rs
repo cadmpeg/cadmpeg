@@ -2254,6 +2254,9 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             && reader.eq(reader.p + 14, &[1, 0, 0, 0])
         {
             (14, false)
+        } else if loft::body_list_head_at(reader, reader.p) {
+            // Ten zero bytes and u32 `1`, then u32 `1` and the bodies.
+            (loft::BODY_LIST_HEAD_ZEROS, false)
         } else if !reader.eq(reader.p + 18, &[1, 0, 0, 0])
             && reader.zeros(reader.p, BODY_HEAD_SHORT_ZEROS + 18)
         {
@@ -2269,6 +2272,9 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         }
         if !short {
             reader.expect_bytes(&[1, 0, 0, 0], "")?;
+        }
+        if count == loft::BODY_LIST_HEAD_ZEROS && reader.eq(reader.p, &[1, 0, 0, 0]) {
+            padding = loft::head_bodies(reader)?;
         }
     }
     let mut head = V::map([
