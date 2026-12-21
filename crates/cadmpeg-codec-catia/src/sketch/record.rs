@@ -61,6 +61,9 @@ pub(crate) struct SketchRecord {
     pub(crate) feature: FeatureId,
     /// The design object, or the paired object record of a compact sketch.
     pub(crate) native_ref: String,
+    /// Established by a compact `PRTSketch`/`Sketch` entity definition. Only a
+    /// compact sketch reads curves from its roster.
+    pub(crate) compact: bool,
     pub(crate) frame: Option<SketchFrame>,
     /// Point, line, and circle curves read from the roster. Empty when none
     /// were read.

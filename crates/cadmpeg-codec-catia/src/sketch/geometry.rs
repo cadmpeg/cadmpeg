@@ -57,6 +57,9 @@ pub(crate) fn transfer(
             .map(|object| (object.id.as_str(), object)),
     );
     for sketch in feature_transfer.sketches_mut() {
+        if !sketch.compact {
+            continue;
+        }
         let Some(object) = roster_record(sketch, &records, &design_objects) else {
             continue;
         };

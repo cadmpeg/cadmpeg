@@ -1620,6 +1620,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
             id: sketch.clone(),
             feature,
             native_ref,
+            compact: true,
             frame: Some(SketchFrame {
                 origin: Point3::new(0.0, 0.0, 0.0),
                 normal: Vector3::new(1.0, 0.0, 0.0),

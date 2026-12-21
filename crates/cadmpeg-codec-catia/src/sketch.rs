@@ -550,6 +550,7 @@ mod tests {
             id: SketchId::mint("synthetic:test:sketch#0").expect("valid test fixture"),
             feature: id.clone(),
             native_ref: "sketch-object".to_string(),
+            compact: true,
             frame: None,
             curves: Vec::new(),
         };
