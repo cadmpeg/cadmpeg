@@ -70,15 +70,24 @@ A `CATSeeBodyCont` visible-body list is
 `<count:u32le> <allocation_end:u32le[count]> <zero:u32le[4]>`.
 Each positive allocation end selects an A- or B-family class-`5b` frame
 with flag `13` in the declared `CGMGeom` stream. The allocation counter starts at zero
-at the beginning of its contiguous allocated record sequence. The list
+at the beginning of its contiguous allocated record sequence. A compact
+`4n+1` or `4w` header integer advances that counter by `n`. A `4n+3`,
+`06 <u8>`, `0a <u16le>`, or width-4 `0e <u24le>` header steps the counter
+backward by `n+1`. In the identity dialect every width-4 header stores
+the allocation end as a little-endian `u32` identity, and the counter takes
+that identity when it is greater than the preceding end. An identity list
+number also selects the unique class-`5b` flag-`13` frame whose width-4
+header identity equals that number. The list
 selects visible result bodies independently of the current feature.
 A selected class-`5b` frame with an owned-child reference zero can own the
 adjacent class-`65`/`60`/`61` body chain.
 A resolved list names one set of those frames. The decoder omits every other
 class-`5b` flag-`13` frame on the same source. A body root and a backward
-root follow that omission. The omission is the stored selection. The list is
-unresolved when two allocation windows name different sets, or when no window
-maps the allocation ends.
+root follow that omission. The omission is the stored selection. The decoder
+maps the list first through compact header widths, then through signed header
+deltas, then through width-4 identity tokens. The list is unresolved when two
+allocation windows of the accepted journal name different sets, or when no
+journal and no unique identity-token map covers the allocation ends.
 
 ### 3.2 Inner `V5_CFV2`
 
