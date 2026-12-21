@@ -158,6 +158,16 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Note.** `design/profile_select/region_members.rs` `resolve_arc_bridges` reads the 17-member and the 21-member regions from the curve geometry, and not from the tracking carrier. The Revolve profile binder reports `feature.profile-arc-bridge-assumed` for them. The decoder reads the six-member form as native, because the unlisted curve is a line.
 
+### DR-523. Rolled-back flag of an item before a built item
+
+**Question.** Which state does the rolled-back flag `s1 = 1` record on an item that built items follow in its timeline?
+
+**Known.** `f3d.md` §3.1 "In every form, the state bytes" places the marker after the last item with `s1 = 0`. Two `Sketch` items of one timeline store `s0 = 1`, `s1 = 1`, state bytes `00 00 00` and null history-state identities, and nine built items follow them. The last of those items is a `Split` whose current identity is the last item state of its history, so the marker stands after it. An occurrence step and a `Body->Comp` item directly precede the two sketches, and the record indices of the sketches are lower than those of both.
+
+**Need.** Roll a timeline back before two sketches, reorder items, insert a component that brings its own timeline items, and roll forward by each command that moves the marker. Save after each step and compare `s1` of the sketches with the marker that Fusion reports.
+
+**Note.** The decoder states the marker after the last built item and charges `history.rollback-unread`.
+
 ### DR-1032. Feature item tail state bytes and the no-result flag
 
 **Question.** Which of state bytes 0 and 1 does a feature store when several features whose results it references become suppressed before and after its own suppression, and when it has `s1 = 1`? What does state byte 2 of a feature item tail record, what does a state byte above `1` record, which other states set the no-result flag `s0`, and which result-body records does a rolled-back feature that makes a body and holds no state store?

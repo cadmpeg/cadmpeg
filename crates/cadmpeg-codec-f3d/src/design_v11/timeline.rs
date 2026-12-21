@@ -250,41 +250,45 @@ pub(super) fn project(
 
 /// The rollback marker of the timeline `id` from the rolled-back flag of each
 /// of its `members` (`None` where the flags are unread): before the first
-/// rolled-back item, else after the last item. The marker is one position, so
-/// an unread item that a read built item follows stands before it, and an
-/// unread item after the first rolled-back item stands after it. A loss names
-/// a marker the flags leave open: an unread item after the last read built
-/// item of a timeline with no rolled-back item, a built item after a
-/// rolled-back item, or an unread item directly before the first rolled-back
-/// item.
+/// rolled-back item after the last built item, else after the last item. The
+/// marker is one position, so an unread item that a read built item follows
+/// stands before it, and an unread item after that first rolled-back item
+/// stands after it. A loss names a marker the flags leave open: a built item
+/// after a rolled-back item, an unread item after the last read built item of
+/// a timeline that no rolled-back item ends, or an unread item directly before
+/// the first rolled-back item.
 fn rollback(
     id: &ContainerId,
     members: &[Member],
     rolled_back: &[Option<bool>],
     losses: &mut Vec<LossNote>,
 ) -> Rollback {
-    let Some(first) = rolled_back.iter().position(|flag| *flag == Some(true)) else {
-        let built_through = rolled_back
-            .iter()
-            .rposition(|flag| *flag == Some(false))
-            .map_or(0, |last| last + 1);
-        if built_through < rolled_back.len() {
+    let built_through = rolled_back
+        .iter()
+        .rposition(|flag| *flag == Some(false))
+        .map_or(0, |last| last + 1);
+    let contradicted = rolled_back
+        .iter()
+        .take(built_through)
+        .any(|flag| *flag == Some(true));
+    if contradicted {
+        losses.push(F3dLossCode::HistoryRollbackUnread.note(format!(
+            "timeline {id}: a built item follows a rolled-back item; the marker is stated after the last built item (open item DR-523)"
+        )));
+    }
+    let Some(first) = rolled_back
+        .iter()
+        .skip(built_through)
+        .position(|flag| *flag == Some(true))
+        .map(|after| built_through + after)
+    else {
+        if built_through < rolled_back.len() && !contradicted {
             losses.push(F3dLossCode::HistoryRollbackUnread.note(format!(
                 "timeline {id}: rollback marker not read; stated built through its last item"
             )));
         }
         return Rollback::End;
     };
-    if rolled_back
-        .iter()
-        .skip(first)
-        .any(|flag| *flag == Some(false))
-    {
-        losses.push(F3dLossCode::HistoryRollbackUnread.note(format!(
-            "timeline {id}: a built item follows a rolled-back item; stated built through its last item"
-        )));
-        return Rollback::End;
-    }
     if first
         .checked_sub(1)
         .and_then(|previous| rolled_back.get(previous))

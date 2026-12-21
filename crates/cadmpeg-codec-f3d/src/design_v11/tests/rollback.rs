@@ -13,6 +13,13 @@ fn rollback_marker_handles_unread_runs_and_contradictions() {
         losses,
         [crate::loss::F3dLossCode::HistoryRollbackUnread.kind()]
     );
+    let (marker, members, losses) =
+        rollback_of(&[10, 20, 30], &[(10, true), (20, false), (30, true)]);
+    assert_eq!(marker, Rollback::Before(members[2].clone()));
+    assert_eq!(
+        losses,
+        [crate::loss::F3dLossCode::HistoryRollbackUnread.kind()]
+    );
     let (marker, members, losses) = rollback_of(&[10, 20, 30, 40, 50], &[(10, false), (50, true)]);
     assert_eq!(marker, Rollback::Before(members[4].clone()));
     assert_eq!(
