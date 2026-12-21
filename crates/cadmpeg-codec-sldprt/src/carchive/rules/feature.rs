@@ -8,6 +8,7 @@ pub(crate) mod base_body;
 pub(crate) mod bend_data;
 mod blend;
 mod bounding_box;
+pub(crate) mod dome;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 mod cut_list_material;
@@ -9511,41 +9512,6 @@ fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(ids))
 }
 
-/// `moDome_c`, `moPPGordonFeature_c`: a feature, 58 bytes, a mark record
-/// and a block that ends at the next named object.
-pub(crate) fn dome(r: &mut Reader<'_>, class: &str) -> Res<V> {
-    let mut n = feature(r, class)?;
-    let lead = r.slice(r.p, DOME_LEAD).to_vec();
-    if !isclass(r, r.p + DOME_LEAD, PMARK)? {
-        return Err(bad(format!(
-            "{class}: no mark record at +{}",
-            r.p + DOME_LEAD
-        )));
-    }
-    r.skip(DOME_LEAD);
-    let mark = r.ptr(Some(PMARK))?;
-    let mut parts = Vec::new();
-    let (before_frame, reach): (&[&str], usize) = if class == "moPPGordonFeature_c" {
-        (&["moCompFace_c"], GORDON_FRAME_REACH)
-    } else if class == "moDome_c" {
-        // The dome's faces.
-        (&["suObList"], FRAME_REACH)
-    } else {
-        (&[], FRAME_REACH)
-    };
-    framed_tail_from(
-        r,
-        &mut parts,
-        &format!("{class}: no next object"),
-        before_frame,
-        reach,
-    )?;
-    n.set("lead", V::Bytes(lead));
-    n.set("mark", V::from(mark));
-    n.set("parts", V::from(parts));
-    Ok(n)
-}
-
 /// `moAPattern_c`: a fill pattern: a feature, its body head and its mark
 /// record, then a block that ends at the next named object.
 pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
@@ -9661,10 +9627,6 @@ pub(crate) fn fill_rings_at(r: &Reader<'_>, at: usize) -> bool {
         && r.pf64(first + 29).is_ok_and(|weight| weight == 1.0)
         && r.zeros(first + FILL_POINT_BYTES - 1, 1)
 }
-
-/// The bytes between a dome's or Gordon surface's feature block and its
-/// mark record.
-const DOME_LEAD: usize = 58;
 
 /// How far after a deleted body its body selector can start.
 const DELETE_BODY_SELECTOR_REACH: usize = 64;
