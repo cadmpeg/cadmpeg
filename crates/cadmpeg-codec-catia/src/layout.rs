@@ -768,6 +768,40 @@ pub(crate) mod indexed_visualization_scalar_prefix {
     pub(crate) const SCALAR_COUNT: usize = 1;
 }
 
+/// Byte offsets for the `compact_face_count_first_header` record.
+///
+/// Spec §5.4.3. Record length 8 B.
+pub(crate) mod compact_face_count_first_header {
+    /// Record length in bytes. Spec §5.4.3.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `scalar_count` (`u32`, little-endian). Spec §5.4.3.
+    pub(crate) const SCALAR_COUNT: usize = 4;
+}
+
+/// Byte offsets for the `compact_face_mesh_prefix` record.
+///
+/// Spec §5.4.3. Record length 13 B.
+pub(crate) mod compact_face_mesh_prefix {
+    /// Record length in bytes. Spec §5.4.3.
+    pub(crate) const LEN: usize = 13;
+    /// Offset of `sag` (`f32`, little-endian). Spec §5.4.3.
+    pub(crate) const SAG: usize = 0;
+    /// Offset of `angle` (`f32`, little-endian). Spec §5.4.3.
+    pub(crate) const ANGLE: usize = 4;
+    /// Offset of `magic` (`bytes[4]`). Spec §5.4.3.
+    pub(crate) const MAGIC: usize = 8;
+    /// Offset of `kind` (`u8`). Spec §5.4.3.
+    pub(crate) const KIND: usize = 12;
+}
+
+/// Byte offsets for the `compact_face_record_header` record.
+///
+/// Spec §5.4.3. Record length 9 B.
+pub(crate) mod compact_face_record_header {
+    /// Offset of `flag` (`u8`). Spec §5.4.3.
+    pub(crate) const FLAG: usize = 8;
+}
+
 /// Byte offsets for the `b_four_reference_edge_payload` record.
 ///
 /// Spec §6.3. Record length 5 B.

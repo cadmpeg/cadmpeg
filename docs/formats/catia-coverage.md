@@ -56,6 +56,16 @@ current levels require those matrices and representative fixtures.
   by vertex-table containment, then by the nearest preceding table.
   Several complete tables that the face runs do not select are
   `geometry.display-mesh-table-unreadable`.
+- A compact face-mesh node emits a display tessellation when §5.4.2 emitted
+  none. The node count is `count()` after `ff ff 02 00`, or `u32le` after
+  `ff ff 00 ff`. Kind `01` stores XYZ rows. Kind `00` reconstructs rows from the 2-bit
+  codes of §5.4.2. An upfront `50` or `51` face record supplies triangles,
+  strips, and fans. Each admitted face is one triangle group. The stored sag
+  is the chordal deflection. A face record that does not close is omitted and
+  reported as `geometry.display-mesh-compact-face-unread`. A node that admits
+  no oriented triangle, or whose mesh leaves the decoded surfaces or the
+  stored vertex box beyond the sag, is
+  `geometry.display-mesh-compact-unreadable`.
 
 - Consolidated support tags remain separate from carrier offsets, record order,
   and header tokens. The existing circle resolver requires a unique identity
