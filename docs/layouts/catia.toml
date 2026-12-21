@@ -4322,6 +4322,159 @@ source = "spec"
 anchor = "chart_origin:f64le"
 
 [[record]]
+name = "e5_cylinder_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
+kind = "byte"
+section = "9"
+anchor = "A class-`0xc9` cylinder payload is 129 bytes or 137 bytes."
+size = 129
+endianness = "little"
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "Both lengths store `80 origin:f64le[3]"
+value = 128
+
+[[record.field]]
+name = "origin"
+offset = 1
+type = "f64[3]"
+source = "spec"
+anchor = "origin:f64le[3]"
+
+[[record.field]]
+name = "frame_u"
+offset = 25
+type = "f64[3]"
+source = "spec"
+anchor = "frame_u:f64le[3]"
+
+[[record.field]]
+name = "frame_v"
+offset = 49
+type = "f64[3]"
+source = "spec"
+anchor = "frame_v:f64le[3]"
+
+[[record.field]]
+name = "radius"
+offset = 73
+type = "f64"
+source = "spec"
+anchor = "radius:f64le u_range:f64le[2]"
+
+[[record.field]]
+name = "u_range"
+offset = 81
+type = "f64[2]"
+source = "spec"
+anchor = "u_range:f64le[2]"
+
+[[record.field]]
+name = "v_range"
+offset = 97
+type = "f64[2]"
+source = "spec"
+anchor = "v_range:f64le[2]"
+
+[[record.field]]
+name = "mark_u"
+offset = 113
+type = "f64"
+source = "spec"
+anchor = "mark_u:f64le"
+
+[[record.field]]
+name = "mark_v"
+offset = 121
+type = "f64"
+source = "spec"
+anchor = "mark_v:f64le"
+
+[[record]]
+name = "e5_cylinder_long"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
+kind = "byte"
+section = "9"
+anchor = "The 137-byte payload appends `trailing:f64le`."
+size = 137
+endianness = "little"
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "Both lengths store `80 origin:f64le[3]"
+value = 128
+
+[[record.field]]
+name = "origin"
+offset = 1
+type = "f64[3]"
+source = "spec"
+anchor = "origin:f64le[3]"
+
+[[record.field]]
+name = "frame_u"
+offset = 25
+type = "f64[3]"
+source = "spec"
+anchor = "frame_u:f64le[3]"
+
+[[record.field]]
+name = "frame_v"
+offset = 49
+type = "f64[3]"
+source = "spec"
+anchor = "frame_v:f64le[3]"
+
+[[record.field]]
+name = "radius"
+offset = 73
+type = "f64"
+source = "spec"
+anchor = "radius:f64le u_range:f64le[2]"
+
+[[record.field]]
+name = "u_range"
+offset = 81
+type = "f64[2]"
+source = "spec"
+anchor = "u_range:f64le[2]"
+
+[[record.field]]
+name = "v_range"
+offset = 97
+type = "f64[2]"
+source = "spec"
+anchor = "v_range:f64le[2]"
+
+[[record.field]]
+name = "mark_u"
+offset = 113
+type = "f64"
+source = "spec"
+anchor = "mark_u:f64le"
+
+[[record.field]]
+name = "mark_v"
+offset = 121
+type = "f64"
+source = "spec"
+anchor = "mark_v:f64le"
+
+[[record.field]]
+name = "trailing"
+offset = 129
+type = "f64"
+source = "spec"
+anchor = "trailing:f64le"
+
+[[record]]
 name = "b5_line_profile"
 parsed_by = "crates/cadmpeg-codec-catia/src/families/b5/graph.rs"
 kind = "byte"
