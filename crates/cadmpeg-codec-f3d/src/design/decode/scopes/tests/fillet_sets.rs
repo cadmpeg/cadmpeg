@@ -872,7 +872,10 @@ impl Current<'_> {
 
     /// The set that the frame gives in a list of one set, with `kinds` the
     /// source kind of the parameter of each owner.
-    fn read(&self, kinds: &[(u32, &str)]) -> Option<DesignFilletSet> {
+    fn read(
+        &self,
+        kinds: &[(u32, &str)],
+    ) -> Option<crate::records::feature::fillet_set::DesignFilletSet> {
         let (mut bytes, scope) = stream(&Fixture::default());
         let set_at = usize::try_from(scope.frame_length()).unwrap() + header(b"257", SCOPE).len();
         bytes.truncate(set_at);
