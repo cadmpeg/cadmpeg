@@ -9,14 +9,14 @@ use std::thread::JoinHandle;
 use sha2::{Digest as _, Sha256};
 
 /// The bytes the stream gathers before it compresses them or passes them on.
-const BATCH_BYTES: usize = 1 << 20;
+const BATCH_BYTES: usize = 4 << 20;
 
 /// The bytes the stream compresses on the writing thread before it starts a
 /// thread of its own.
 const INLINE_BYTES: usize = 8 << 20;
 
 /// The batches that wait for the compressing thread.
-const WAITING_BATCHES: usize = 4;
+const WAITING_BATCHES: usize = 3;
 
 /// The SHA-256 of the bytes given to [`Self::update`]. Past a few megabytes
 /// the stream compresses them on a thread of its own, in order.
@@ -53,6 +53,23 @@ impl Sha256Stream {
 
     /// Appends `bytes` to the stream.
     pub fn update(&mut self, mut bytes: &[u8]) {
+        if self.batch.is_empty() && bytes.len() >= BATCH_BYTES {
+            if self.worker.is_none() && self.compressed < INLINE_BYTES {
+                if let Some(sha) = &mut self.inline {
+                    sha.update(bytes);
+                }
+                self.compressed += bytes.len();
+                return;
+            }
+            while bytes.len() >= BATCH_BYTES {
+                let (head, tail) = bytes.split_at(BATCH_BYTES);
+                self.send_direct(head);
+                bytes = tail;
+            }
+            if bytes.is_empty() {
+                return;
+            }
+        }
         while !bytes.is_empty() {
             if self.batch.capacity() == 0 {
                 self.batch.reserve_exact(BATCH_BYTES);
@@ -66,16 +83,25 @@ impl Sha256Stream {
         }
     }
 
-    fn pass_batch(&mut self) {
-        if self.worker.is_none() && self.compressed < INLINE_BYTES {
-            if let Some(sha) = &mut self.inline {
-                sha.update(&self.batch);
-            }
-            self.compressed += self.batch.len();
-            self.batch.clear();
-            return;
+    fn send_direct(&mut self, bytes: &[u8]) {
+        let worker = self.ensure_worker();
+        let mut buf = worker
+            .spare
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop()
+            .unwrap_or_default();
+        if buf.capacity() < bytes.len() {
+            buf.reserve_exact(bytes.len() - buf.capacity());
         }
-        let worker = self.worker.get_or_insert_with(|| {
+        buf.extend_from_slice(bytes);
+        // A send fails only where the thread panicked, and `finalize`
+        // resumes the panic.
+        drop(worker.batches.send(buf));
+    }
+
+    fn ensure_worker(&mut self) -> &mut Worker {
+        self.worker.get_or_insert_with(|| {
             let mut sha = self.inline.take().unwrap_or_default();
             let spare = Arc::new(Mutex::new(Vec::new()));
             let returned = Arc::clone(&spare);
@@ -96,17 +122,30 @@ impl Sha256Stream {
                 spare,
                 thread,
             }
-        });
-        let next = worker
-            .spare
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop()
+        })
+    }
+
+    fn pass_batch(&mut self) {
+        if self.worker.is_none() && self.compressed < INLINE_BYTES {
+            if let Some(sha) = &mut self.inline {
+                sha.update(&self.batch);
+            }
+            self.compressed += self.batch.len();
+            self.batch.clear();
+            return;
+        }
+        self.ensure_worker();
+        let next = self
+            .worker
+            .as_ref()
+            .and_then(|w| w.spare.lock().unwrap_or_else(PoisonError::into_inner).pop())
             .unwrap_or_default();
         let full = std::mem::replace(&mut self.batch, next);
-        // A send fails only where the thread panicked, and `finalize`
-        // resumes the panic.
-        drop(worker.batches.send(full));
+        if let Some(worker) = &self.worker {
+            // A send fails only where the thread panicked, and `finalize`
+            // resumes the panic.
+            drop(worker.batches.send(full));
+        }
     }
 
     /// The SHA-256 state after every byte of the stream.
