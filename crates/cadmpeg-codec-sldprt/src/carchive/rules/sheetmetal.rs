@@ -330,11 +330,38 @@ pub(crate) fn fold(r: &mut Reader<'_>) -> Res<V> {
         r.skip(fold_head::LEN + FOLD_UNMARKED_RECORD);
         return fold_after_mark(r, unfold);
     }
+    if let Some(visual) = fold_visual_at(r)? {
+        // Zero bytes, u32 `1`, a u32 and visual properties in place of the mark record.
+        r.p = visual;
+        r.ptr(Some(&["moVisualProperties_c"]))?;
+        return fold_after_mark(r, unfold);
+    }
     if !isclass(r, r.p + fold_head::LEN, PMARK)? {
         return Err(bad("fold: no mark record after the head"));
     }
     r.skip(fold_head::LEN);
     fold_own(r, unfold)
+}
+
+/// The most zero bytes before the u32 `1` of a fold's visual properties.
+const FOLD_VISUAL_LEAD: usize = 40;
+/// The bytes of that u32 `1` and the u32 after it.
+const FOLD_VISUAL_WORDS: usize = 8;
+
+/// Where the `moVisualProperties_c` stands that a fold can write after its head in place of its
+/// mark record: zero bytes, u32 `1` and a u32 before it.
+fn fold_visual_at(r: &Reader<'_>) -> Res<Option<usize>> {
+    let record = r.p + fold_head::LEN;
+    for z in (0..=FOLD_VISUAL_LEAD).step_by(2) {
+        let visual = record + z + FOLD_VISUAL_WORDS;
+        if r.zeros(record, z)
+            && r.eq(record + z, &[1, 0, 0, 0])
+            && isclass(r, visual, &["moVisualProperties_c"])?
+        {
+            return Ok(Some(visual));
+        }
+    }
+    Ok(None)
 }
 
 /// The bytes a fold can write in place of its mark record.

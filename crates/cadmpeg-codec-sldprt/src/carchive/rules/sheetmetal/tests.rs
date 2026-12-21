@@ -217,3 +217,26 @@ fn a_fold_can_write_64_bytes_in_place_of_its_mark_record() {
     assert!(!unmarked(&with(&[0; 64], 0)));
     assert!(!unmarked(&with(&[0; 60], 2)));
 }
+
+#[test]
+fn a_fold_can_write_visual_properties_in_place_of_its_mark_record() {
+    let with = |zeros: usize| {
+        let mut bytes = vec![0; crate::layout::fold_head::LEN + zeros];
+        put_u32(&mut bytes, 1);
+        put_u32(&mut bytes, 0x70);
+        bytes.extend(crate::test_support::carchive::declaration(
+            "moVisualProperties_c",
+        ));
+        bytes
+    };
+    let visual = |bytes: &[u8]| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        super::fold_visual_at(&reader_over(&ctx, bytes)).expect("check")
+    };
+    let lead = crate::layout::fold_head::LEN;
+    assert_eq!(visual(&with(34)), Some(lead + 34 + 8));
+    assert_eq!(visual(&with(0)), Some(lead + 8));
+    assert_eq!(visual(&with(42)), None);
+}

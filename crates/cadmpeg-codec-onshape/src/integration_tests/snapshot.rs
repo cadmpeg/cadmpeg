@@ -80,7 +80,7 @@ fn feature_creations_and_the_earlier_created_by_name_read_the_same_snapshot() {
     assert!(unreadable(&snapshot(None)));
 }
 
-fn with_snapshot(bytes: &[u8], snapshot: Value) -> Vec<u8> {
+pub(super) fn with_snapshot(bytes: &[u8], snapshot: Value) -> Vec<u8> {
     members(bytes, |members| {
         members.insert(
             "partstudios/studio/featurescript.json".into(),
