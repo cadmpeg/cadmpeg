@@ -534,7 +534,7 @@ fn unreached_edge_on_a_walked_curve_falls_back() {
 }
 
 #[test]
-fn unreached_record_with_a_subtype_reference_falls_back() {
+fn unreached_record_with_a_subtype_reference_stays_incremental_and_admits() {
     let mut a = fixture();
     a.get_mut(&11).unwrap().tokens = vec![
         Token::SubtypeOpen,
@@ -557,7 +557,89 @@ fn unreached_record_with_a_subtype_reference_falls_back() {
         ),
     );
     let stats = compare_step(&a, &b, &Slots::from([40]), None);
-    assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    assert_eq!(stats.decoded_records, a.len() + 1);
+}
+
+#[test]
+fn unreached_record_with_cyclic_or_deep_subtype_reference_hits_nesting_limit() {
+    let mut a = fixture();
+    a.get_mut(&11).unwrap().tokens = vec![
+        Token::SubtypeOpen,
+        Token::Ident("example".into()),
+        Token::SubtypeOpen,
+        Token::Ident("ref".into()),
+        Token::Long(1),
+        Token::SubtypeClose,
+        Token::SubtypeClose,
+    ]
+    .into();
+    a.insert(
+        40,
+        record(
+            40,
+            "unused",
+            vec![
+                Token::SubtypeOpen,
+                Token::Ident("inner".into()),
+                Token::SubtypeClose,
+            ],
+        ),
+    );
+    let mut b = a.clone();
+    b.insert(
+        41,
+        record(
+            41,
+            "unused",
+            vec![
+                Token::SubtypeOpen,
+                Token::Ident("ref".into()),
+                Token::Long(0),
+                Token::SubtypeClose,
+            ],
+        ),
+    );
+    let bytes: Vec<u8> = Vec::new();
+    let mut archive: HistoricalRecordArchive = a
+        .iter()
+        .map(|(&slot, record)| (slot, record.clone()))
+        .collect();
+    let versions_a: crate::history_records::fast_map::FastMap<i64, i64> =
+        a.keys().map(|&slot| (slot, slot)).collect();
+    let mut versions_b = crate::history_records::fast_map::FastMap::default();
+    for (&slot, rec) in &b {
+        let rev = if slot == 41 { 1041 } else { slot };
+        archive.insert(rev, rec.clone());
+        versions_b.insert(slot, rev);
+    }
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_recursion_depth = 1;
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    let mut stats = Statistics::default();
+    binder
+        .update(&a.keys().copied().collect(), &versions_a)
+        .unwrap();
+    binder.rebuild_units();
+    let full_previous = binder.full(&ctx, &bytes, &mut stats).unwrap().unwrap();
+    let mut previous = super::IndexedTopology::from(full_previous);
+    let err = binder
+        .incremental(
+            &ctx,
+            &mut previous,
+            &Slots::from([41]),
+            &versions_b,
+            &bytes,
+            &mut stats,
+        )
+        .expect_err("incremental path must reject subtype nesting overflow");
+    assert!(
+        err.to_string().contains("RecursionDepth"),
+        "unexpected error: {err}"
+    );
 }
 
 #[test]
@@ -582,7 +664,7 @@ fn point_of_a_free_saved_edge_falls_back() {
 }
 
 #[test]
-fn changed_definition_with_uncovered_reference_falls_back() {
+fn changed_definition_with_uncovered_reference_stays_incremental_and_admits() {
     let mut a = fixture();
     a.insert(
         40,
@@ -611,7 +693,8 @@ fn changed_definition_with_uncovered_reference_falls_back() {
     ]
     .into();
     let stats = compare_step(&a, &b, &Slots::from([11]), None);
-    assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    assert!(stats.decoded_records > a.len());
 }
 
 #[test]
@@ -905,6 +988,192 @@ fn definition_reference_dependencies_propagate_between_records() {
     assert_reference_dirty(&a, &b, &changed);
     let stats = compare_step(&a, &b, &changed, None);
     assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+fn compare_step_with_source_subtypes(
+    a: &BTreeMap<i64, Record>,
+    b: &BTreeMap<i64, Record>,
+    changed: &Slots,
+) -> (Statistics, usize) {
+    let mut archive: HistoricalRecordArchive = a.iter().map(|(&s, r)| (s, r.clone())).collect();
+    for (&s, r) in b {
+        archive.insert(s + 1000, r.clone());
+    }
+    let versions_a: super::FastMap<i64, i64> = a.keys().map(|&s| (s, s)).collect();
+    let versions_b: super::FastMap<i64, i64> = b.keys().map(|&s| (s, s + 1000)).collect();
+    let mut ordered_archive: Vec<_> = archive.values().collect();
+    ordered_archive.sort_by_key(|r| (r.offset, r.index));
+    let table = cadmpeg_asm::nurbs::toks::SubtypeTable::from_record_refs(&ordered_archive);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::desktop();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    binder.source_subtypes = Some(&table);
+    binder
+        .update(&a.keys().copied().collect(), &versions_a)
+        .unwrap();
+    binder.rebuild_units();
+    assert_eq!(binder.resolution_changes(changed, &versions_b), *changed);
+    let mut stats = Statistics::default();
+    let mut previous =
+        super::IndexedTopology::from(binder.full(&ctx, &[], &mut stats).unwrap().unwrap());
+    let before_decoded = stats.decoded_records;
+    binder
+        .incremental(&ctx, &mut previous, changed, &versions_b, &[], &mut stats)
+        .unwrap()
+        .unwrap();
+    let step_decoded = stats.decoded_records - before_decoded;
+    let expected_records: Vec<&Record> = b
+        .keys()
+        .filter_map(|&slot| {
+            binder
+                .interner
+                .get(slot)
+                .and_then(|id| binder.live.table_get(id))
+        })
+        .collect();
+    let expected = super::decode_record_list(
+        &ctx,
+        &expected_records,
+        &[],
+        &super::DecodeSlotsEnv {
+            header: None,
+            work: &WorkBudget::new(MAX_HISTORY_BINDING_WORK),
+            subtypes: Some(&table),
+        },
+        &mut Statistics::default(),
+    )
+    .unwrap();
+    assert_eq!(Some(previous.materialize()), expected);
+    (stats, step_decoded)
+}
+
+#[test]
+fn source_definition_table_keeps_a_definition_change_local() {
+    let mut a = fixture();
+    append_subtype(&mut a, 11, "example", 0);
+    append_subtype(&mut a, 21, "ref", 0);
+    let mut b = a.clone();
+    b.get_mut(&11).unwrap().tokens.with_mut(|tokens| {
+        tokens[6] = Token::Long(1);
+    });
+    let (stats, step_decoded) = compare_step_with_source_subtypes(&a, &b, &Slots::from([11]));
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    assert!(step_decoded < b.len(), "{step_decoded} >= {}", b.len());
+}
+
+#[test]
+fn source_definition_table_keeps_an_inserted_definition_local() {
+    let mut a = fixture();
+    set_ref(&mut a, 13, 5, -1);
+    set_ref(&mut a, 23, 5, -1);
+    append_subtype(&mut a, 17, "example", 0);
+    append_subtype(&mut a, 21, "ref", 0);
+    let mut b = a.clone();
+    append_subtype(&mut b, 11, "inserted", 0);
+    let (stats, step_decoded) = compare_step_with_source_subtypes(&a, &b, &Slots::from([11]));
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    assert!(step_decoded < b.len(), "{step_decoded} >= {}", b.len());
+}
+
+#[test]
+fn source_definition_table_with_topology_change_matches_full_decode() {
+    let mut a = fixture();
+    append_subtype(&mut a, 17, "example", 0);
+    append_subtype(&mut a, 21, "ref", 0);
+    let mut b = a.clone();
+    append_subtype(&mut b, 11, "inserted", 0);
+    set_ref(&mut b, 13, 5, -1);
+    let (stats, step_decoded) = compare_step_with_source_subtypes(&a, &b, &Slots::from([11, 13]));
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    assert!(step_decoded < b.len(), "{step_decoded} >= {}", b.len());
+}
+
+#[test]
+fn source_definition_table_rejects_deep_subtype_reference_and_invalid_ref() {
+    // Deep / cyclic subtype reference on a changed record must still fail admission.
+    let mut a = fixture();
+    let mut b = a.clone();
+    let mut chain = Vec::new();
+    for i in 0..8_i64 {
+        chain.push(Token::SubtypeOpen);
+        chain.push(Token::Ident("chain".into()));
+        chain.push(Token::SubtypeOpen);
+        chain.push(Token::Ident("ref".into()));
+        chain.push(Token::Long(i + 1));
+        chain.push(Token::SubtypeClose);
+        chain.push(Token::SubtypeClose);
+    }
+    chain.push(Token::SubtypeOpen);
+    chain.push(Token::Ident("leaf".into()));
+    chain.push(Token::SubtypeClose);
+    let mut tokens = b.get(&11).unwrap().tokens.to_vec();
+    tokens.extend(chain);
+    b.get_mut(&11).unwrap().tokens = tokens.into();
+    let mut archive: HistoricalRecordArchive = a.iter().map(|(&s, r)| (s, r.clone())).collect();
+    archive.insert(1011, b[&11].clone());
+    let versions_a: super::FastMap<i64, i64> = a.keys().map(|&s| (s, s)).collect();
+    let mut versions_b = versions_a.clone();
+    versions_b.insert(11, 1011);
+    let mut ordered_archive: Vec<_> = archive.values().collect();
+    ordered_archive.sort_by_key(|r| (r.offset, r.index));
+    let table = cadmpeg_asm::nurbs::toks::SubtypeTable::from_record_refs(&ordered_archive);
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_recursion_depth = 3;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    binder.source_subtypes = Some(&table);
+    binder
+        .update(&a.keys().copied().collect(), &versions_a)
+        .unwrap();
+    binder.rebuild_units();
+    let mut stats = Statistics::default();
+    let mut previous =
+        super::IndexedTopology::from(binder.full(&ctx, &[], &mut stats).unwrap().unwrap());
+    let err = binder
+        .incremental(
+            &ctx,
+            &mut previous,
+            &Slots::from([11]),
+            &versions_b,
+            &[],
+            &mut stats,
+        )
+        .expect_err("incremental path must reject subtype nesting overflow");
+    assert!(
+        err.to_string().contains("RecursionDepth"),
+        "unexpected error: {err}"
+    );
+
+    // Invalid forward reference in a changed record must fail planning cleanly.
+    set_ref(&mut a, 11, 0, -1);
+    let mut bad = a.clone();
+    set_ref(&mut bad, 11, 0, 9999);
+    let mut bad_archive: HistoricalRecordArchive = a.iter().map(|(&s, r)| (s, r.clone())).collect();
+    bad_archive.insert(1011, bad[&11].clone());
+    let bad_versions_a: super::FastMap<i64, i64> = a.keys().map(|&s| (s, s)).collect();
+    let mut bad_versions_b = bad_versions_a.clone();
+    bad_versions_b.insert(11, 1011);
+    let bad_work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut bad_binder = Binder::new(&bad_archive, None, &bad_work);
+    bad_binder.source_subtypes = Some(&table);
+    bad_binder
+        .update(&a.keys().copied().collect(), &bad_versions_a)
+        .unwrap();
+    bad_binder.rebuild_units();
+    assert!(bad_binder
+        .plan_incremental(
+            0,
+            1,
+            Slots::from([11]),
+            &bad_versions_b,
+            vec![(11, Some(1011))],
+            MAX_HISTORY_BINDING_WORK,
+        )
+        .is_none());
 }
 
 #[test]

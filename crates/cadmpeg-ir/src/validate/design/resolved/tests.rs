@@ -197,3 +197,51 @@ mod cost;
 mod siblings;
 mod unproduced;
 mod whole_state;
+
+#[test]
+fn parallel_ref_graph_helpers_match_serial_reference() {
+    use super::state::graph::{
+        test_build_csr_referrers, test_parallel_map_own, test_parallel_sort_dedup_strs,
+    };
+    use crate::index::FastBuildHasher;
+    use std::collections::HashMap;
+
+    let owned: Vec<String> = (0..12_000_usize)
+        .map(|i| format!("id-{:05}", (i * 7919) % 4_000))
+        .collect();
+    let names: Vec<&str> = owned.iter().map(String::as_str).collect();
+
+    let mut serial_sorted = names.clone();
+    test_parallel_sort_dedup_strs(&mut serial_sorted, 1);
+    let mut par_sorted = names.clone();
+    test_parallel_sort_dedup_strs(&mut par_sorted, 8);
+    assert_eq!(par_sorted, serial_sorted);
+    assert_eq!(par_sorted.len(), 4_000);
+
+    let mut index: HashMap<&str, u32, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(serial_sorted.len(), FastBuildHasher::default());
+    for (at, &id) in (0_u32..).zip(&serial_sorted) {
+        index.insert(id, at);
+    }
+    let serial_own = test_parallel_map_own(&names, &index, 1);
+    let par_own = test_parallel_map_own(&names, &index, 8);
+    assert_eq!(par_own, serial_own);
+
+    let slot_count = 6_000_usize;
+    let num_ids = 4_000_usize;
+    let mut ends = Vec::with_capacity(slot_count);
+    let mut targets = Vec::with_capacity(slot_count * 4);
+    for slot in 0..slot_count {
+        for edge in 0..4_usize {
+            let target = u32::try_from((slot * 31 + edge * 997) % num_ids).unwrap();
+            targets.push(target);
+        }
+        ends.push(u32::try_from(targets.len()).unwrap());
+    }
+    let (serial_ends, serial_refs) =
+        test_build_csr_referrers(slot_count, num_ids, &ends, &targets, 1).unwrap();
+    let (par_ends, par_refs) =
+        test_build_csr_referrers(slot_count, num_ids, &ends, &targets, 8).unwrap();
+    assert_eq!(par_ends, serial_ends);
+    assert_eq!(par_refs, serial_refs);
+}

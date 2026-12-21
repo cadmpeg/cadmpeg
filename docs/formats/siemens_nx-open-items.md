@@ -897,7 +897,7 @@ member as a neutral suppression or visibility state.
 
 **Known.** `siemens_nx.md` §2.3 "The matrix maps the child part frame into the frame of the assembly part" defines the pose and the fourth-row weight. "Equal part references select one child part" defines the child selection by part-reference rank, and "A placement UUID that occurs once in the FastLoad UUID table" defines the single-prototype UUID binding.
 
-The specification gives no field of a placement owner that names a parent component. The first trailer byte decreases from `0x3f` in placement-record order. The first trailer byte plus the record ordinal of the placement in its record directory can have one value for all placements of an assembly.
+The specification gives no field of a placement owner that names a parent component. The first trailer compact index decreases from `0x3f` to `0x00` in placement-record order; the placements after it carry the two-byte index `80 01`. Within the one-byte countdown, the first trailer index plus the record ordinal of the placement in its record directory can have one value for all placements.
 
 Part references take numbers in first-reference order of the placement records: a reference-set object that a placement names after its identity frame takes the next number after the part reference. `O` children that have no `R` entry can precede the last placed `O` child; the number of distinct part references is then smaller than the number of `O` children.
 

@@ -292,7 +292,13 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moEnvFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::LightsAndCameras),
         "moEqnFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Equations),
         "moFavoriteFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Favorites),
-        "moFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::FeatureFolder),
+        "moFtrFolder_c"
+        | "moFoldUpDownSketchFolder_c"
+        | "moRefPlaneFtrFolder_c"
+        | "moRefAxisFtrFolder_c"
+        | "moRefPointFtrFolder_c"
+        | "moProfileFtrFolder_c"
+        | "moCurveFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::FeatureFolder),
         "moHistoryFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::History),
         "moInkMarkupFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Markups),
         "moMateReferenceGroupFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::MateReferences),
@@ -300,7 +306,9 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moNotesAreaFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Notes),
         "moSelectionSetFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SelectionSets),
         "moSensorFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Sensors),
-        "moSolidBodyFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SolidBodies),
+        "moSolidBodyFolder_c" | "moFeatSolidBodyFolder_c" | "moFeatGraphicsBodyFolder_c" => {
+            NativeClassKind::TreeNode(TreeNodeRole::SolidBodies)
+        }
         "moSurfaceBodyFolder_c" | "moFeatSurfaceBodyFolder_c" => {
             NativeClassKind::TreeNode(TreeNodeRole::SurfaceBodies)
         }
@@ -807,6 +815,14 @@ mod tests {
             ("moDirectionLight_c", TreeNodeRole::DirectionalLight),
             ("moEnvFolder_c", TreeNodeRole::LightsAndCameras),
             ("moFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moFoldUpDownSketchFolder_c", TreeNodeRole::FeatureFolder),
+            ("moRefPlaneFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moRefAxisFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moRefPointFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moProfileFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moCurveFtrFolder_c", TreeNodeRole::FeatureFolder),
+            ("moFeatSolidBodyFolder_c", TreeNodeRole::SolidBodies),
+            ("moFeatGraphicsBodyFolder_c", TreeNodeRole::SolidBodies),
             ("moPointLight_c", TreeNodeRole::PointLight),
             ("moSpotLight_c", TreeNodeRole::SpotLight),
             ("moCutListFolder_c", TreeNodeRole::CutListItem),
