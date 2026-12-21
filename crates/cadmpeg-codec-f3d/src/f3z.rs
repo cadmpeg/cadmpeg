@@ -670,6 +670,7 @@ fn finalize_result(
             &mut body.losses,
         );
         crate::design_v11::restate_split_tool_faces(&ir.design, &mut body.losses);
+        crate::design_v11::restate_sketch_derivation_sources(&ir.design, &mut body.losses);
     }
     if projected.modeling_history_omitted {
         body.omit(Product::ModelingHistory);

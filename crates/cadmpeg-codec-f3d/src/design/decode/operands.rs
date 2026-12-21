@@ -13,7 +13,7 @@ pub(crate) mod face_sources;
 pub(crate) mod fillets;
 pub(crate) mod loft_carriers;
 pub(crate) mod operand_candidates;
-mod recipe_operands;
+pub(crate) mod recipe_operands;
 pub(crate) mod recipe_structure;
 pub(crate) mod sketch_profiles;
 pub(crate) mod work_constructions;
