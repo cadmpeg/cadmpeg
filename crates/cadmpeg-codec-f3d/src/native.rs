@@ -2420,8 +2420,9 @@ impl F3dNative {
     }
 
     /// Load the typed native records from `namespace` under `ctx`, skipping
-    /// `pipe::admit_scopes` only when `skip_pipe_admit` is true (a compacted
-    /// namespace backed by a retained `source_image`).
+    /// `pipe::admit_scopes` when `skip_pipe_admit` is true (when source-backed
+    /// arenas such as `design_construction_operand_groups` may be omitted from
+    /// a compacted namespace).
     pub(crate) fn load_with_options(
         ctx: &DecodeContext<'_>,
         namespace: &cadmpeg_ir::NativeNamespace,
@@ -2435,7 +2436,12 @@ impl F3dNative {
         namespace: &cadmpeg_ir::NativeNamespace,
     ) -> Result<(Self, Vec<String>), cadmpeg_ir::NativeConvertError> {
         let mut skipped = Vec::new();
-        let native = Self::load_impl(ctx, namespace, Some(&mut skipped), false)?;
+        let native = Self::load_impl(
+            ctx,
+            namespace,
+            Some(&mut skipped),
+            Self::is_namespace_compacted(namespace),
+        )?;
         Ok((native, skipped))
     }
 

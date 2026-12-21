@@ -434,14 +434,14 @@ pub(crate) fn validate_native_with_source(
     let Some(namespace) = ir.native.namespace("f3d") else {
         return Ok(Vec::new());
     };
-    let compacted_with_source = !ir.fragment
-        && has_retained_source_image(source)
-        && (native::F3dNative::is_namespace_compacted(namespace)
-            || has_compacted_member(namespace));
+    let may_omit_arenas =
+        native::F3dNative::is_namespace_compacted(namespace) || has_compacted_member(namespace);
+    let compacted_with_source =
+        !ir.fragment && has_retained_source_image(source) && may_omit_arenas;
     let loaded = if ir.fragment {
         native::F3dNative::load_fragment(decode, namespace)
     } else {
-        native::F3dNative::load_with_options(decode, namespace, compacted_with_source)
+        native::F3dNative::load_with_options(decode, namespace, may_omit_arenas)
             .map(|native| (native, Vec::new()))
     };
     let (native, skipped) = match loaded.map_err(CodecError::from) {
@@ -561,6 +561,7 @@ fn validate_loaded(
         &|ctx, findings| {
             validate_sketch_geometry_identities(ctx, findings);
             validate_sketch_relation_owners(ctx, findings);
+            validate_sketch_relations(ctx, findings);
             Ok(())
         },
         &|ctx, findings| {
@@ -745,10 +746,6 @@ fn validate_loaded(
                 &locus_pair_companions,
                 &locus_group_companions,
             );
-            Ok(())
-        },
-        &|ctx, findings| {
-            validate_sketch_relations(ctx, findings);
             Ok(())
         },
     ];
