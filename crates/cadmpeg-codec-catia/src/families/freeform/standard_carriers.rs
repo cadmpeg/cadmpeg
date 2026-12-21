@@ -4184,6 +4184,59 @@ fn is_journal_surface_carrier(record: &ConsolidatedRecord) -> bool {
     )
 }
 
+fn unwrap_oriented_a34_carrier<'a>(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    journal: &AllocationJournal<'a>,
+    carrier: &'a ConsolidatedRecord,
+) -> Option<&'a ConsolidatedRecord> {
+    let mut record = carrier;
+    for _ in 0..6 {
+        match (record.family(), record.class()) {
+            (ConsolidatedFamily::A, 0x34) => return Some(record),
+            (ConsolidatedFamily::B, 0x2e | 0x37 | 0x38) => {
+                let payload = record.payload_bytes(data, sources)?;
+                let mut at = usize::from(
+                    payload.first() == Some(&0x81)
+                        || (record.class() == 0x37 && payload.first() == Some(&0x85)),
+                );
+                if record.class() == 0x38 && payload.first() != Some(&0x81) {
+                    return None;
+                }
+                let inner_ref = allocation_reference(&payload, &mut at)?;
+                let inner_index =
+                    journal.index(record.source_index(), record.source_range().start)?;
+                record = resolve_ref(journal, inner_index, inner_ref)?;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn validate_oriented_5f_carrier<'a>(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    journal: &AllocationJournal<'a>,
+    face_index: usize,
+    payload: &[u8],
+) -> Option<&'a ConsolidatedRecord> {
+    if payload.first() != Some(&0x82) {
+        return None;
+    }
+    let mut at = 1;
+    let carrier_ref = allocation_reference(payload, &mut at)?;
+    if !matches!(payload.get(at), Some(0x03 | 0x05)) {
+        return None;
+    }
+    let sense = i16::from_le_bytes(payload.get(at + 1..at + 3)?.try_into().ok()?);
+    if !matches!(sense, 1 | -1) || at + 3 != payload.len() {
+        return None;
+    }
+    let carrier = resolve_ref(journal, face_index, carrier_ref)?;
+    unwrap_oriented_a34_carrier(data, sources, journal, carrier)
+}
+
 fn validate_counted_5f_carrier<'a>(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
@@ -4298,9 +4351,10 @@ fn unique_5f_carriers<'a>(
             rejected_tags.insert(face_tag);
             continue;
         };
-        let Some(carrier) =
-            validate_counted_5f_carrier(data, sources, journal, face_index, &payload)
-        else {
+        let Some(carrier) = validate_counted_5f_carrier(
+            data, sources, journal, face_index, &payload,
+        )
+        .or_else(|| validate_oriented_5f_carrier(data, sources, journal, face_index, &payload)) else {
             rejected_tags.insert(face_tag);
             continue;
         };
@@ -5453,6 +5507,51 @@ mod tests {
         out
     }
 
+    fn a5_frame(class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = vec![0xa5, 0x03, class];
+        out.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+        out.push(token);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn u32_bilinear_patch() -> Vec<u8> {
+        let mut payload = Vec::new();
+        for _ in 0..2 {
+            payload.extend_from_slice(&1_u32.to_le_bytes());
+            payload.extend_from_slice(&2_u32.to_le_bytes());
+            payload.push(0x04);
+            payload.extend_from_slice(&0.0_f64.to_le_bytes());
+            payload.extend_from_slice(&1.0_f64.to_le_bytes());
+            payload.push(0x01);
+        }
+        payload.extend_from_slice(&0_u16.to_le_bytes());
+        for point in [
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ] {
+            for value in point {
+                payload.extend_from_slice(&f64::to_le_bytes(value));
+            }
+        }
+        let mut tail = vec![0_u8; 152];
+        tail[0..2].copy_from_slice(&1_u16.to_le_bytes());
+        tail[2..4].copy_from_slice(&1_u16.to_le_bytes());
+        tail[4..6].copy_from_slice(&1_u16.to_le_bytes());
+        tail[6..8].copy_from_slice(&1_u16.to_le_bytes());
+        for (index, value) in [0.0_f64, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0]
+            .into_iter()
+            .enumerate()
+        {
+            tail[8 + index * 8..16 + index * 8].copy_from_slice(&value.to_le_bytes());
+        }
+        tail[148..152].copy_from_slice(&[0xfe, 0xff, 0xfe, 0xff]);
+        payload.extend_from_slice(&tail);
+        payload
+    }
+
     fn uv_line_payload(support_ref: u8) -> Vec<u8> {
         let mut out = vec![support_ref, 0x00, 0x00];
         for v in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {
@@ -5622,6 +5721,95 @@ mod tests {
                     .note("")
                     .code
         }));
+    }
+
+    #[test]
+    fn bind_journal_standard_surfaces_transfers_oriented_5f_class34_carriers() {
+        use cadmpeg_ir::document::CadIr;
+        use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
+        use cadmpeg_ir::ids::SurfaceId;
+
+        let stream = [
+            a5_frame(0x34, 0x05, &u32_bilinear_patch()),
+            b2_frame(0x5f, 0x05, &[0x82, 0x05, 0x03, 0x01, 0x00]),
+        ]
+        .concat();
+        let records = crate::wire::records::consolidated_records(&stream);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::service();
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
+                .expect("context");
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(Surface {
+            id: SurfaceId::mint("catia:test:surf#oriented").expect("id"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            source_object: Some(
+                crate::assemble::cgm_source_key("carrier", format_args!("{:06x}", 2)).expect("key"),
+            ),
+        });
+        let mut annotations = AnnotationBuilder::new();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let journal = AllocationJournal::with_sources(&stream, &[], &records);
+        let bound = bind_journal_standard_surfaces(
+            &ctx,
+            &mut ir,
+            &mut annotations,
+            JournalCarrierSource {
+                data: &stream,
+                sources: &[],
+                records: &records,
+                journal: &journal,
+                a5_carriers: &[],
+            },
+            &mut refusal,
+        )
+        .expect("no resource error");
+        assert_eq!(bound, 1);
+        assert!(matches!(
+            ir.geometry.surfaces[0].geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+        ));
+
+        let plane_stream = [
+            b2_frame(0x27, 0x05, &[0x08, 0xef, 0x1d]),
+            b2_frame(0x5f, 0x05, &[0x82, 0x05, 0x03, 0x01, 0x00]),
+        ]
+        .concat();
+        let plane_records = crate::wire::records::consolidated_records(&plane_stream);
+        let (ctx_plane, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&plane_stream, &arena, &policy)
+                .expect("context");
+        let mut ir_plane = CadIr::empty();
+        ir_plane.geometry.surfaces.push(Surface {
+            id: SurfaceId::mint("catia:test:surf#oriented-plane").expect("id"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            source_object: Some(
+                crate::assemble::cgm_source_key("carrier", format_args!("{:06x}", 2)).expect("key"),
+            ),
+        });
+        let mut annotations_plane = AnnotationBuilder::new();
+        let mut refusal_plane = crate::nurbs::LaneRefusals::new();
+        let journal_plane = AllocationJournal::with_sources(&plane_stream, &[], &plane_records);
+        let bound_plane = bind_journal_standard_surfaces(
+            &ctx_plane,
+            &mut ir_plane,
+            &mut annotations_plane,
+            JournalCarrierSource {
+                data: &plane_stream,
+                sources: &[],
+                records: &plane_records,
+                journal: &journal_plane,
+                a5_carriers: &[],
+            },
+            &mut refusal_plane,
+        )
+        .expect("no resource error");
+        assert_eq!(bound_plane, 0);
+        assert!(matches!(
+            ir_plane.geometry.surfaces[0].geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
+        ));
     }
 
     #[test]
