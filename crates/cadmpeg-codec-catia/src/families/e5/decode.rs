@@ -123,30 +123,38 @@ pub(in crate::families) fn try_decode_e5(
             vertices.len()
         };
         let (points, points_derived) = {
-            let roster = crate::families::e5::records::e5_vertices(&scan.data, vertex_count);
+            let roster = governing_e5_vertices(&scan.data, vertex_count);
             if roster.len() == vertex_count {
                 (roster, false)
             } else {
                 match topology.as_ref() {
-                    Some(topology) => match derive_e5_vertices(
-                        ctx,
-                        topology,
-                        &surfaces,
-                        refusal,
-                    ) {
-                        Ok(Some(derived)) => {
-                            let mut points = Vec::new();
-                            for point in derived {
-                                // A derived vertex that is not finite states no point,
-                                // so the decode refuses it where the vertex list is admitted.
-                                let point = FinitePoint3::new(point)?;
-                                points.push(point);
-                            }
-                            (points, true)
+                    Some(topology) => {
+                        // The stored plane chart is the surface a pcurve lifts
+                        // through when no coordinate run supplies the endpoints.
+                        if let Err(error) = append_e5_planes(
+                            ctx,
+                            stream,
+                            topology,
+                            &[],
+                            &mut surfaces,
+                        ) {
+                            return Some(Err(error));
                         }
-                        Ok(None) => (Vec::new(), false),
-                        Err(error) => return Some(Err(error)),
-                    },
+                        match derive_e5_vertices(ctx, topology, &surfaces, refusal) {
+                            Ok(Some(derived)) => {
+                                let mut points = Vec::new();
+                                for point in derived {
+                                    // A derived vertex that is not finite states no point,
+                                    // so the decode refuses it where the vertex list is admitted.
+                                    let point = FinitePoint3::new(point)?;
+                                    points.push(point);
+                                }
+                                (points, true)
+                            }
+                            Ok(None) => (Vec::new(), false),
+                            Err(error) => return Some(Err(error)),
+                        }
+                    }
                     None => (Vec::new(), false),
                 }
             }
@@ -464,6 +472,68 @@ fn referenced_carrier_face(
     })
 }
 
+/// Coordinate roster for `vertex_count` distinct edge endpoints.
+///
+/// The governing run is the single contiguous unframed run of that length.
+/// Another run of a different length does not compete. Two runs of that
+/// length leave the binding unresolved. When no single run matches, runs
+/// whose rows concatenate to that length stay the split roster.
+pub(super) fn governing_e5_vertices(data: &[u8], vertex_count: usize) -> Vec<FinitePoint3> {
+    if vertex_count == 0 {
+        return Vec::new();
+    }
+    let concatenated = crate::families::e5::records::e5_vertices(data, vertex_count);
+    if concatenated.len() == vertex_count {
+        return concatenated;
+    }
+    let mut matched = None;
+    for run in e5_coordinate_runs(data) {
+        if run.len() != vertex_count {
+            continue;
+        }
+        if matched.is_some() {
+            return Vec::new();
+        }
+        matched = Some(run);
+    }
+    matched.unwrap_or_default()
+}
+
+fn e5_coordinate_runs(data: &[u8]) -> Vec<Vec<FinitePoint3>> {
+    let mut runs = Vec::new();
+    let mut region_start = 0usize;
+    for span in crate::container::all_e5_record_spans(data) {
+        push_e5_coordinate_runs(&data[region_start..span.start], &mut runs);
+        region_start = span.end;
+    }
+    push_e5_coordinate_runs(&data[region_start..], &mut runs);
+    runs
+}
+
+fn push_e5_coordinate_runs(bytes: &[u8], runs: &mut Vec<Vec<FinitePoint3>>) {
+    let mut current = Vec::new();
+    let mut previous_end = None;
+    let ranges = crate::wire::records::scan_vertex_record_ranges(bytes);
+    let points = crate::wire::records::scan_vertex_records(bytes);
+    for (range, point) in ranges.zip(points) {
+        if previous_end.is_some_and(|end| end != range.start) && !current.is_empty() {
+            runs.push(std::mem::take(&mut current));
+        }
+        current.push(point);
+        previous_end = Some(range.end);
+    }
+    if !current.is_empty() {
+        runs.push(current);
+    }
+}
+
+struct LiftedEnd {
+    start: u32,
+    end: u32,
+    points: [Point3; 2],
+    reversed: Option<bool>,
+}
+
 fn derive_e5_vertices(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     topology: &crate::families::e5::graph::E5Topology,
@@ -474,7 +544,7 @@ fn derive_e5_vertices(
     for surface in surfaces {
         surface_for_ref.insert(surface.record_id, surface);
     }
-    let mut candidates = HashMap::<u32, Vec<Point3>>::new();
+    let mut lifted = Vec::new();
     for face in &topology.faces {
         for loop_ in &face.loops {
             for member in &loop_.members {
@@ -500,42 +570,98 @@ fn derive_e5_vertices(
                 else {
                     return Ok(None);
                 };
-                let Some(reversed) =
-                    e5_stored_pcurve_reversed(topology, edge_ref, pcurve_ref, range)
-                else {
-                    return Ok(None);
-                };
-                let endpoints = if reversed {
-                    [endpoints[1], endpoints[0]]
-                } else {
-                    endpoints
-                };
-                for (vertex, point) in [
-                    (edge.start_vertex, endpoints[0]),
-                    (edge.end_vertex, endpoints[1]),
-                ] {
-                    candidates.entry(vertex).or_default().push(point);
-                }
+                lifted.push(LiftedEnd {
+                    start: edge.start_vertex,
+                    end: edge.end_vertex,
+                    points: endpoints,
+                    reversed: e5_stored_pcurve_reversed(topology, edge_ref, pcurve_ref, range),
+                });
             }
         }
     }
-    let mut points = Vec::new();
-    for vertex in &topology.vertex_refs {
-        let Some(values) = candidates.get(vertex) else {
-            return Ok(None);
+    let mut assigned = HashMap::<u32, Point3>::new();
+    let mut pending = Vec::new();
+    for end in lifted {
+        let Some(reversed) = end.reversed else {
+            pending.push(end);
+            continue;
         };
-        let Some(point) = values.first().copied() else {
-            return Ok(None);
-        };
-        if values
-            .iter()
-            .any(|candidate| candidate.distance(point) > E5_ENDPOINT_MATCH_TOLERANCE)
+        let points = oriented_lift_endpoints(end.points, reversed);
+        if !admit_derived_endpoint(&mut assigned, end.start, points[0])
+            || !admit_derived_endpoint(&mut assigned, end.end, points[1])
         {
             return Ok(None);
         }
+    }
+    let mut progressed = true;
+    while progressed {
+        progressed = false;
+        let mut rest = Vec::new();
+        for end in pending {
+            let anchored = assigned.contains_key(&end.start) || assigned.contains_key(&end.end);
+            if !anchored {
+                rest.push(end);
+                continue;
+            }
+            let (forward, reverse) = {
+                let fits = |reversed: bool| {
+                    let points = oriented_lift_endpoints(end.points, reversed);
+                    let start_fits = match assigned.get(&end.start) {
+                        Some(point) => point.distance(points[0]) <= E5_ENDPOINT_MATCH_TOLERANCE,
+                        None => true,
+                    };
+                    let end_fits = match assigned.get(&end.end) {
+                        Some(point) => point.distance(points[1]) <= E5_ENDPOINT_MATCH_TOLERANCE,
+                        None => true,
+                    };
+                    start_fits && end_fits
+                };
+                (fits(false), fits(true))
+            };
+            let reversed = match (forward, reverse) {
+                (true, false | true) => false,
+                (false, true) => true,
+                (false, false) => return Ok(None),
+            };
+            let points = oriented_lift_endpoints(end.points, reversed);
+            if !admit_derived_endpoint(&mut assigned, end.start, points[0])
+                || !admit_derived_endpoint(&mut assigned, end.end, points[1])
+            {
+                return Ok(None);
+            }
+            progressed = true;
+        }
+        pending = rest;
+    }
+    if !pending.is_empty() {
+        return Ok(None);
+    }
+    let mut points = Vec::new();
+    for vertex in &topology.vertex_refs {
+        let Some(point) = assigned.get(vertex).copied() else {
+            return Ok(None);
+        };
         points.push(point);
     }
     Ok(Some(points))
+}
+
+fn oriented_lift_endpoints(points: [Point3; 2], reversed: bool) -> [Point3; 2] {
+    if reversed {
+        [points[1], points[0]]
+    } else {
+        points
+    }
+}
+
+fn admit_derived_endpoint(assigned: &mut HashMap<u32, Point3>, vertex: u32, point: Point3) -> bool {
+    match assigned.get(&vertex) {
+        Some(existing) => existing.distance(point) <= E5_ENDPOINT_MATCH_TOLERANCE,
+        None => {
+            assigned.insert(vertex, point);
+            true
+        }
+    }
 }
 
 fn append_e5_planes(
@@ -567,6 +693,14 @@ fn append_e5_planes(
         carrier_axes.insert(surface.record_id, axis);
     }
     for plane in crate::families::e5::records::e5_planes(stream) {
+        // A chart already admitted for the lift stays. Refitting it from
+        // endpoints that were produced by that chart would move the trim.
+        if surfaces
+            .iter()
+            .any(|surface| surface.record_id == plane.record_id)
+        {
+            continue;
+        }
         let mut normal: Option<Vector3> = None;
         let mut consistent = true;
         for face in topology

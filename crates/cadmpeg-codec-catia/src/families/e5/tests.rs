@@ -490,6 +490,53 @@ fn e5_vertices_concatenate_a_complete_split_roster() {
         vertices.iter().map(|point| point.x).collect::<Vec<_>>(),
         vec![1.0, 2.0, 3.0, 4.0]
     );
+    assert_eq!(
+        crate::families::e5::decode::governing_e5_vertices(&stream, 4)
+            .iter()
+            .map(|point| point.x)
+            .collect::<Vec<_>>(),
+        vec![1.0, 2.0, 3.0, 4.0]
+    );
+}
+
+#[test]
+fn e5_governing_run_selects_the_unique_population_match() {
+    let mut stream = Vec::new();
+    append_e5_record(&mut stream, 0xfe, 1, &[]);
+    stream.extend_from_slice(&[0x05, 0x08, 0x01]);
+    for value in [9.0f32, 0.0, 0.0] {
+        stream.extend_from_slice(&le_f32(value));
+    }
+    append_e5_record(&mut stream, 0xfe, 2, &[]);
+    for coordinate in [1.0f32, 2.0] {
+        stream.extend_from_slice(&[0x05, 0x08, 0x01]);
+        for value in [coordinate, 0.0, 0.0] {
+            stream.extend_from_slice(&le_f32(value));
+        }
+    }
+    append_e5_record(&mut stream, 0xfe, 3, &[]);
+
+    let vertices = crate::families::e5::decode::governing_e5_vertices(&stream, 2);
+    assert_eq!(
+        vertices.iter().map(|point| point.x).collect::<Vec<_>>(),
+        vec![1.0, 2.0]
+    );
+    assert!(crate::families::e5::records::e5_vertices(&stream, 2).is_empty());
+}
+
+#[test]
+fn e5_governing_run_rejects_two_runs_of_the_population() {
+    let mut stream = Vec::new();
+    for (record_id, coordinate) in [(1, 1.0f32), (2, 2.0)] {
+        append_e5_record(&mut stream, 0xfe, record_id, &[]);
+        stream.extend_from_slice(&[0x05, 0x08, 0x01]);
+        for value in [coordinate, 0.0, 0.0] {
+            stream.extend_from_slice(&le_f32(value));
+        }
+    }
+    append_e5_record(&mut stream, 0xfe, 3, &[]);
+
+    assert!(crate::families::e5::decode::governing_e5_vertices(&stream, 1).is_empty());
 }
 
 #[test]
