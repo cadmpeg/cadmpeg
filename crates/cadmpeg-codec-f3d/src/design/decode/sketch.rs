@@ -5661,25 +5661,29 @@ fn decode_sketch_nurbs(
     let degree = View::u32_le_at(payload, base + 90)?;
     let fit_tolerance = View::f64_le_at(payload, base + 94)?;
     let knot_count = usize::try_from(View::u32_le_at(payload, base + 102)?).ok()?;
-    if usize::try_from(View::u32_le_at(payload, base + 106)?).ok()? != knot_count
+    let knot_capacity = usize::try_from(View::u32_le_at(payload, base + 106)?).ok()?;
+    if knot_capacity < knot_count
         || View::u32_le_at(payload, base + 110)? != 8
-        || knot_count > 100_000
+        || knot_capacity > 100_000
     {
         return None;
     }
     let knots = sketch_scalar_values(payload, base + 114, knot_count)?;
     let weights_at = base + 114 + knot_count * 8;
     let weight_count = usize::try_from(View::u32_le_at(payload, weights_at)?).ok()?;
-    if usize::try_from(View::u32_le_at(payload, weights_at + 4)?).ok()? != weight_count
+    let weight_capacity = usize::try_from(View::u32_le_at(payload, weights_at + 4)?).ok()?;
+    if weight_capacity < weight_count
         || View::u32_le_at(payload, weights_at + 8)? != 8
-        || weight_count > 100_000
+        || weight_capacity > 100_000
     {
         return None;
     }
     let weights = sketch_scalar_values(payload, weights_at + 12, weight_count)?;
     let points_at = weights_at + 12 + weight_count * 8;
     let point_count = usize::try_from(View::u32_le_at(payload, points_at)?).ok()?;
-    if usize::try_from(View::u32_le_at(payload, points_at + 4)?).ok()? != point_count
+    let point_capacity = usize::try_from(View::u32_le_at(payload, points_at + 4)?).ok()?;
+    if point_capacity < point_count
+        || point_capacity > 100_000
         || View::u32_le_at(payload, points_at + 8)? != 8
         || knot_count
             != point_count
@@ -5783,6 +5787,7 @@ enum NurbsReferenceRunLayout {
     PlainFour,
     TypedFour,
     PlainTwo,
+    TypedTwo,
 }
 
 fn decode_legacy_sketch_nurbs(
@@ -5800,12 +5805,16 @@ fn decode_legacy_sketch_nurbs(
         .or_else(|| {
             decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::PlainTwo)
         })
+        .or_else(|| {
+            decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::TypedTwo)
+        })
 }
 
 /// Decode the NURBS record whose local references precede the degree:
-/// - `PlainFour`: four 11-byte references, `second - 1 == 0`.
-/// - `TypedFour`: four 51-byte references, `second - 1 == 1`.
-/// - `PlainTwo`: two 11-byte references, `second - 1 == 1`, followed by `00 00`.
+/// - `PlainFour`: four 11-byte references.
+/// - `TypedFour`: four 51-byte references.
+/// - `PlainTwo`: two 11-byte references, followed by `00 00`.
+/// - `TypedTwo`: two 51-byte references, followed by `00 00`.
 fn decode_reference_run_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
@@ -5816,11 +5825,7 @@ fn decode_reference_run_sketch_nurbs(
     let carrier_reference = (carrier != u64::MAX).then_some(carrier);
     let (reference_len, typed) = match layout {
         NurbsReferenceRunLayout::PlainFour | NurbsReferenceRunLayout::PlainTwo => (11, false),
-        NurbsReferenceRunLayout::TypedFour => (51, true),
-    };
-    let expected_flag_before_second = match layout {
-        NurbsReferenceRunLayout::PlainFour => 0u8,
-        NurbsReferenceRunLayout::TypedFour | NurbsReferenceRunLayout::PlainTwo => 1u8,
+        NurbsReferenceRunLayout::TypedFour | NurbsReferenceRunLayout::TypedTwo => (51, true),
     };
     let first = base + 27;
     let tolerance_at = first + reference_len + 4;
@@ -5836,10 +5841,10 @@ fn decode_reference_run_sketch_nurbs(
                 && tail_ok;
             (ok, fourth + reference_len)
         }
-        NurbsReferenceRunLayout::PlainTwo => {
+        NurbsReferenceRunLayout::PlainTwo | NurbsReferenceRunLayout::TypedTwo => {
             let ok = [first, second]
                 .iter()
-                .all(|at| crate::bytes::local_reference_target(payload, *at, false).is_some())
+                .all(|at| crate::bytes::local_reference_target(payload, *at, typed).is_some())
                 && payload.get(second + reference_len..second + reference_len + 2) == Some(&[0; 2]);
             (ok, second + reference_len + 2)
         }
@@ -5848,8 +5853,8 @@ fn decode_reference_run_sketch_nurbs(
         || payload.get(base + 19..base + 27) != Some(&[0; 8])
         || !refs_ok
         || payload.get(first + reference_len..tolerance_at) != Some(&[0; 4])
-        || payload.get(tolerance_at + 8..second - 1) != Some(&[0; 4])
-        || payload.get(second - 1) != Some(&expected_flag_before_second)
+        || !matches!(View::u32_le_at(payload, tolerance_at + 8), Some(0 | 5))
+        || !matches!(payload.get(second - 1), Some(0 | 1))
         || payload.get(flags_at).is_none_or(|value| *value > 1)
         || payload.get(flags_at + 1).is_none_or(|value| *value > 1)
         || payload.get(flags_at + 6..flags_at + 14)
