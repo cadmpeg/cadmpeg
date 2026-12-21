@@ -103,3 +103,52 @@ fn a_line_tail_is_absent_without_its_layout() {
     assert_eq!(tail, Ok(None));
     assert_eq!(at, 0);
 }
+
+#[test]
+fn a_mirrored_part_bounds_only_its_bends_tails() {
+    let bytes = [0; 8];
+    with_reader(&bytes, |r| {
+        assert!(crate::carchive::rules::feature::bend_data::bounds_tail(
+            r,
+            "moSolidToSheetMetal_c"
+        ));
+        assert!(!crate::carchive::rules::feature::bend_data::bounds_tail(
+            r,
+            "moMirrorStock_c"
+        ));
+    });
+}
+
+#[test]
+fn a_mirrored_part_bounds_a_bends_tail_after_the_bend_opened_nested_objects() {
+    let bytes = [0; 8];
+    with_reader(&bytes, |r| {
+        r.open.push(("moMirrorStock_c".into(), 0));
+        r.open.push(("moOneBend_c".into(), 0));
+        for class in ["moOneBend_c", "moNodeName_c"] {
+            r.trace.push(crate::carchive::reader::Trace {
+                class: class.into(),
+                body: 0,
+                at: 0,
+            });
+        }
+        assert!(crate::carchive::rules::feature::bend_data::bounds_tail(
+            r,
+            "moMirrorStock_c"
+        ));
+    });
+}
+
+#[test]
+fn a_bend_without_a_feature_component_has_no_lead_unless_a_display_follows() {
+    let mut bytes = Vec::new();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.resize(40, 0);
+    with_reader(&bytes, |r| {
+        let lead = crate::carchive::rules::feature::bend_data::null_feature_lead(
+            r,
+            &crate::carchive::reader::Ptr::Null,
+        );
+        assert_eq!(lead, Ok(None));
+    });
+}
