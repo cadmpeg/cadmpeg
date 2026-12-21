@@ -54,6 +54,8 @@ current levels require those matrices and representative fixtures.
   admitted rows is omitted and reported as `geometry.display-mesh-face-unmapped`.
   Several complete tables that store different points pair to a face run
   by vertex-table containment, then by the nearest preceding table.
+  Table starts and the vertex-table position are offsets in the
+  reconstructed main data stream.
   Several complete tables that the face runs do not select are
   `geometry.display-mesh-table-unreadable`.
 - A compact face-mesh node emits a display tessellation when §5.4.2 emitted
@@ -63,8 +65,9 @@ current levels require those matrices and representative fixtures.
   strips, and fans. Each admitted face is one triangle group. The stored sag
   is the chordal deflection. A face record that does not close is omitted and
   reported as `geometry.display-mesh-compact-face-unread`. A node that admits
-  no oriented triangle, or whose mesh leaves the decoded surfaces or the
-  stored vertex box beyond the sag, is
+  no oriented triangle, whose mesh leaves the decoded surfaces or the
+  stored vertex box beyond the sag plus the binary32 spacing of the
+  compared coordinates, or whose vertices lie on no measurable surface, is
   `geometry.display-mesh-compact-unreadable`.
 
 - Consolidated support tags remain separate from carrier offsets, record order,

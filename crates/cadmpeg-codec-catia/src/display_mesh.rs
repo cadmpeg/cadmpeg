@@ -33,6 +33,7 @@ struct ParsedRun {
     trims: Vec<TrimRecord>,
     edges: Vec<EdgeRow>,
     vertices: Vec<[f64; 3]>,
+    vertex_at: usize,
 }
 
 struct EmittedFace {
@@ -54,10 +55,13 @@ struct Coordinates<'a> {
 
 /// Emit one display tessellation per addressed body of each complete face run.
 ///
-/// `file` is the container image that holds the indexed visualization-point
-/// table. `main` is the stream that holds the face runs.
+/// `file` is the container image. `main` is the reconstructed main data stream
+/// that holds the face runs. Indexed visualization-point tables are read from
+/// `main` when that stream admits a table, and from `file` otherwise.
 pub(crate) fn attach(file: &[u8], main: &[u8], ir: &mut CadIr, report: &mut DecodeBody) {
-    match admitted_table(file) {
+    let from_main = !matches!(admitted_table(main), AdmittedTable::Absent);
+    let source = if from_main { main } else { file };
+    match admitted_table(source) {
         AdmittedTable::Absent => {}
         AdmittedTable::One(table) => emit_runs(main, ir, report, |_| Some(table.as_slice())),
         AdmittedTable::Several(tables) => {
@@ -66,11 +70,13 @@ pub(crate) fn attach(file: &[u8], main: &[u8], ir: &mut CadIr, report: &mut Deco
                 charge_unreadable(report);
                 return;
             }
-            let unpaired = runs
-                .iter()
-                .any(|run| select_table(file, run, &tables).is_none());
+            if !from_main {
+                charge_unreadable(report);
+                return;
+            }
+            let unpaired = runs.iter().any(|run| select_table(run, &tables).is_none());
             emit_parsed_runs(main, ir, report, &runs, |run| {
-                let index = select_table(file, run, &tables)?;
+                let index = select_table(run, &tables)?;
                 Some(tables[index].rows.as_slice())
             });
             if unpaired {
@@ -189,6 +195,7 @@ fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
                 trims,
                 edges,
                 vertices,
+                vertex_at: header,
             });
             continue;
         }
@@ -204,10 +211,14 @@ fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
         if trims.len() != face_count {
             continue;
         }
+        let vertex_at = vertex_table_at(bytes, range.end, &spine.vertices)
+            .or_else(|| vertex_table_at(bytes, 0, &spine.vertices))
+            .unwrap_or(range.end);
         runs.push(ParsedRun {
             trims,
             edges: Vec::new(),
             vertices: spine.vertices,
+            vertex_at,
         });
     }
     runs
@@ -670,7 +681,7 @@ fn admitted_table(bytes: &[u8]) -> AdmittedTable {
     }
 }
 
-fn select_table(file: &[u8], run: &ParsedRun, tables: &[CountedCandidate]) -> Option<usize> {
+fn select_table(run: &ParsedRun, tables: &[CountedCandidate]) -> Option<usize> {
     let want: BTreeSet<[u64; 3]> = run
         .vertices
         .iter()
@@ -704,15 +715,14 @@ fn select_table(file: &[u8], run: &ParsedRun, tables: &[CountedCandidate]) -> Op
     if containing.is_empty() {
         return None;
     }
-    let position = locate_vertex_table(file, &run.vertices)?;
     containing
         .into_iter()
-        .filter(|&index| tables[index].start < position)
+        .filter(|&index| tables[index].start < run.vertex_at)
         .max_by_key(|&index| tables[index].start)
 }
 
-fn locate_vertex_table(bytes: &[u8], vertices: &[[f64; 3]]) -> Option<usize> {
-    let mut start = 0usize;
+fn vertex_table_at(bytes: &[u8], from: usize, vertices: &[[f64; 3]]) -> Option<usize> {
+    let mut start = from;
     while start.checked_add(2)? <= bytes.len() {
         let relative = bytes[start..]
             .windows(2)
@@ -1132,6 +1142,76 @@ mod tests {
             .vertices()
             .iter()
             .any(|point| point.x == 9.0 && point.y == 9.0 && point.z == 9.0));
+    }
+
+    #[test]
+    fn pairing_reads_tables_and_the_vertex_table_from_the_main_stream() {
+        let vertices = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let first = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [9.0, 9.0, 9.0],
+        ];
+        let second = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [8.0, 8.0, 8.0],
+        ];
+        let mut main = mode1(&first);
+        main.extend_from_slice(&spine(&[triangle([0, 1, 2])], Some(&[0, 3, 1]), &vertices));
+        main.extend_from_slice(&mode1(&second));
+        let mut file = mode1(&first);
+        file.extend_from_slice(&mode1(&second));
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach(&file, &main, &mut ir, &mut report);
+        assert!(report.losses.is_empty());
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert!(ir.model.tessellations[0]
+            .vertices()
+            .iter()
+            .any(|point| point.x == 9.0 && point.y == 9.0 && point.z == 9.0));
+        assert!(ir.model.tessellations[0]
+            .vertices()
+            .iter()
+            .all(|point| !(point.x == 8.0 && point.y == 8.0 && point.z == 8.0)));
+    }
+
+    #[test]
+    fn a_repeated_vertex_population_pairs_each_run_to_its_own_table() {
+        let vertices = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let first = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [9.0, 9.0, 9.0],
+        ];
+        let second = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [8.0, 8.0, 8.0],
+        ];
+        let run = spine(&[triangle([0, 1, 2])], Some(&[0, 3, 1]), &vertices);
+        let mut bytes = mode1(&first);
+        bytes.extend_from_slice(&run);
+        bytes.extend_from_slice(&mode1(&second));
+        bytes.extend_from_slice(&run);
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach(&bytes, &bytes, &mut ir, &mut report);
+        assert!(report.losses.is_empty());
+        assert_eq!(ir.model.tessellations.len(), 2);
+        assert!(ir.model.tessellations[0]
+            .vertices()
+            .iter()
+            .any(|point| point.x == 9.0 && point.y == 9.0 && point.z == 9.0));
+        assert!(ir.model.tessellations[1]
+            .vertices()
+            .iter()
+            .any(|point| point.x == 8.0 && point.y == 8.0 && point.z == 8.0));
     }
 
     #[test]

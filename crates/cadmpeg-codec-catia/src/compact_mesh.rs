@@ -619,15 +619,13 @@ fn read_xyz(file: &[u8], at: usize) -> Option<[f32; 3]> {
     (x.is_finite() && y.is_finite() && z.is_finite()).then_some([x, y, z])
 }
 
-const BOX_SLACK: f64 = 1.0e-4;
-
 fn mesh_agrees(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     tessellation: &Tessellation,
     sag: f32,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-    let allowance = f64::from(sag) + BOX_SLACK;
+    let sag = f64::from(sag);
     let vertices: Vec<Point3> = tessellation
         .vertices()
         .into_iter()
@@ -636,21 +634,22 @@ fn mesh_agrees(
     if vertices.is_empty() {
         return Ok(false);
     }
-    if !ir.geometry.vertices.is_empty() && !boxes_agree(&vertices, ir, allowance) {
+    if !ir.geometry.vertices.is_empty() && !boxes_agree(&vertices, ir, sag) {
         return Ok(false);
     }
     if ir.geometry.surfaces.is_empty() {
         return Ok(true);
     }
     for vertex in &vertices {
-        if vertex_on_surfaces(ctx, ir, *vertex, allowance)? == Some(false) {
+        let allowance = sag + vertex_rounding(*vertex);
+        if vertex_on_surfaces(ctx, ir, *vertex, allowance)? != Some(true) {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-fn boxes_agree(vertices: &[Point3], ir: &CadIr, allowance: f64) -> bool {
+fn boxes_agree(vertices: &[Point3], ir: &CadIr, sag: f64) -> bool {
     let Some(mesh) = point_box(vertices) else {
         return false;
     };
@@ -669,9 +668,31 @@ fn boxes_agree(vertices: &[Point3], ir: &CadIr, allowance: f64) -> bool {
     let Some(points) = point_box(&stored) else {
         return false;
     };
-    mesh.iter()
-        .zip(points)
-        .all(|(left, right)| (left - right).abs() <= allowance)
+    mesh.iter().zip(points).all(|(left, right)| {
+        (left - right).abs() <= sag + binary32_spacing(*left) + binary32_spacing(right)
+    })
+}
+
+fn vertex_rounding(point: Point3) -> f64 {
+    let x = binary32_spacing(point.x);
+    let y = binary32_spacing(point.y);
+    let z = binary32_spacing(point.z);
+    (x * x + y * y + z * z).sqrt()
+}
+
+fn binary32_spacing(value: f64) -> f64 {
+    let Some(rounded) = cadmpeg_core::convert::f32_from_f64(value) else {
+        return f64::INFINITY;
+    };
+    let Ok(exponent) = u8::try_from((rounded.abs().to_bits() >> 23) & 0xff) else {
+        return f64::INFINITY;
+    };
+    if exponent == 0 {
+        f64::from(f32::from_bits(1))
+    } else {
+        let unbiased = i32::from(exponent) - 127 - 23;
+        2.0_f64.powi(unbiased)
+    }
 }
 
 fn point_box(points: &[Point3]) -> Option<[f64; 6]> {
@@ -787,11 +808,32 @@ mod tests {
     }
 
     fn prefix(n_floats: u8, kind: u8) -> Vec<u8> {
+        prefix_with_sag(n_floats, kind, 0.2)
+    }
+
+    fn prefix_with_sag(n_floats: u8, kind: u8, sag: f32) -> Vec<u8> {
         let mut bytes = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x02, 0x00, n_floats];
-        bytes.extend_from_slice(&0.2f32.to_le_bytes());
+        bytes.extend_from_slice(&sag.to_le_bytes());
         bytes.extend_from_slice(&std::f32::consts::FRAC_PI_4.to_le_bytes());
         bytes.extend_from_slice(&[0xa5, 0xd4, 0x68, 0x53, kind]);
         bytes
+    }
+
+    fn plane_z(z: f64) -> cadmpeg_ir::geometry::Surface {
+        cadmpeg_ir::geometry::Surface {
+            id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
+            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
+                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .expect("plane"),
+                ),
+            ),
+            source_object: None,
+        }
     }
 
     fn prefix_count_first(n_floats: u32, kind: u8) -> Vec<u8> {
@@ -926,6 +968,71 @@ mod tests {
                     )
                     .expect("plane"),
                 ),
+            ),
+            source_object: None,
+        });
+        let mut report = report();
+        attach_bytes(&bytes, &mut ir, &mut report);
+        assert!(ir.model.tessellations.is_empty());
+        assert!(report.losses.iter().any(|loss| {
+            loss.code == CatiaLossCode::GeometryDisplayMeshCompactUnreadable.kind()
+        }));
+    }
+
+    #[test]
+    fn a_mesh_just_outside_the_binary32_rounding_slack_is_omitted() {
+        let ulp = f32::EPSILON * 8.0;
+        let mut inside = prefix_with_sag(9, 0x01, 0.0);
+        inside.extend_from_slice(&f32s(&[
+            0.0,
+            0.0,
+            0.0,
+            10.0,
+            0.0,
+            0.0,
+            0.0,
+            10.0,
+            0.5 * ulp,
+        ]));
+        inside.extend_from_slice(&face_51([0, 1, 2]));
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(plane_z(0.0));
+        let mut inside_report = report();
+        attach_bytes(&inside, &mut ir, &mut inside_report);
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert!(inside_report.losses.is_empty());
+
+        let mut outside = prefix_with_sag(9, 0x01, 0.0);
+        outside.extend_from_slice(&f32s(&[
+            0.0,
+            0.0,
+            0.0,
+            10.0,
+            0.0,
+            0.0,
+            0.0,
+            10.0,
+            2.0 * ulp,
+        ]));
+        outside.extend_from_slice(&face_51([0, 1, 2]));
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(plane_z(0.0));
+        let mut outside_report = report();
+        attach_bytes(&outside, &mut ir, &mut outside_report);
+        assert!(ir.model.tessellations.is_empty());
+        assert!(outside_report.losses.iter().any(|loss| {
+            loss.code == CatiaLossCode::GeometryDisplayMeshCompactUnreadable.kind()
+        }));
+    }
+
+    #[test]
+    fn a_mesh_with_only_unmeasurable_surfaces_is_omitted() {
+        let bytes = full_triangle();
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
+            id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
+            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown { record: None },
             ),
             source_object: None,
         });
