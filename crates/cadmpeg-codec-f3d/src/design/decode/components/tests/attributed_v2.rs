@@ -290,7 +290,10 @@ fn property_prelude_retains_its_property_map_reference() {
         .is_none());
     let (bytes, _) = prelude_frame(Some(21));
     let mapped = decode(&bytes).unwrap();
-    assert_eq!(mapped.transform(), plain.transform());
+    assert_eq!(
+        mapped.transform().unwrap().value,
+        plain.transform().unwrap().value
+    );
     let wire = json::to_value(&mapped).unwrap();
     assert_eq!(wire["attributed"]["property_map_record_index"], 21);
     let restored: DesignComponentOccurrence = json::from_value(wire.clone()).unwrap();
