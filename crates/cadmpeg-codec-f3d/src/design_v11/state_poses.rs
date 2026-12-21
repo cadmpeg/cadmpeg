@@ -2,17 +2,17 @@
 //! The occurrence poses of the states between the features of a Fusion
 //! timeline (§5.4).
 //!
-//! An operation table stores one entry for each timeline item that creates or
-//! moves its occurrence. The pose of the occurrence in the state after an item
-//! is that of its last entry whose operation is at or before the item, in the
-//! frame of the scope's definition. An occurrence exists from its creating
-//! feature on (§6.7), so no state before that feature has a pose of it.
+//! An operation table stores the poses of one placed instance in the frame of
+//! the scope's definition: one entry for its creation and one for each
+//! timeline item that moves it. The pose in the state after an item is that
+//! of the last entry whose operation is at or before the item. An occurrence
+//! exists from its creating feature on (§6.7), which can be later than the
+//! first entry, and no state before that feature has a pose of it.
 //!
-//! A table is read where its first entry is the `Place` feature that creates
-//! an occurrence, every operation has a timeline position, and the entry at
-//! its cursor equals the current placement. A nested occurrence is read where
-//! each occurrence that contains it is read and is the one placement of its
-//! definition.
+//! The table of an instance is read where its path resolves to occurrences,
+//! every operation has a timeline position, the entry at its cursor equals
+//! the current placement, and the table of each instance that contains it is
+//! read.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,15 +28,17 @@ use cadmpeg_ir::CadIr;
 use super::records::Records;
 use super::states::Scope;
 use crate::design::components::neutral_transform;
-use crate::xref::operation_pose::{agree, PoseHistory};
+use crate::xref::operation_pose::{agree, PoseHistory, StreamPoseHistories};
 
-/// The poses of one occurrence through the timeline.
+/// The occurrences of a placed instance, outermost first.
+type Instance = Vec<OccurrenceId>;
+
+/// The poses of one placed instance through the timeline.
 struct Track {
-    occurrence: OccurrenceId,
-    /// The occurrence that contains it, where the scope's definition does not.
-    parent: Option<OccurrenceId>,
-    /// The placement that its configuration resolves to.
+    /// The placement that its last occurrence resolves to.
     stored: Transform,
+    /// The timeline position from which every occurrence of the path exists.
+    exists_from: usize,
     /// The timeline position of each entry and the pose after it in the frame
     /// of the scope's definition, in timeline order.
     entries: Vec<(usize, Transform)>,
@@ -45,18 +47,27 @@ struct Track {
 }
 
 impl Track {
-    /// The pose in the state after the item at `position`, if the occurrence
+    /// The pose in the state after the item at `position`, if the instance
     /// exists in it.
     fn at(&self, position: usize) -> Option<Transform> {
+        if position < self.exists_from {
+            return None;
+        }
         let after = self.entries.partition_point(|(at, _)| *at <= position);
         Some(self.entries.get(after.checked_sub(1)?)?.1)
+    }
+
+    fn current(&self) -> Option<Transform> {
+        self.entries
+            .get(self.current)
+            .map(|(_, transform)| *transform)
     }
 }
 
 /// The occurrence poses that the operation tables of a scope state.
 #[derive(Default)]
 pub(super) struct StatePoses {
-    tracks: BTreeMap<OccurrenceId, Track>,
+    tracks: BTreeMap<Instance, Track>,
     positions: BTreeMap<FeatureId, usize>,
     /// The features whose changes of occurrence poses the tables state.
     read: BTreeSet<FeatureId>,
@@ -95,10 +106,9 @@ impl StatePoses {
             .keys()
             .map(|(stream, _)| *stream)
             .collect::<BTreeSet<_>>();
-        let created = created_occurrences(ir, &poses.positions);
-        let owners = Owners::of(ir);
+        let model = Model::of(ir, scope, &poses.positions);
         let mut contested = BTreeSet::new();
-        let mut named = BTreeMap::<&FeatureId, Vec<Option<&OccurrenceId>>>::new();
+        let mut moved = BTreeMap::<&FeatureId, Vec<Option<Instance>>>::new();
         let mut complete = true;
         for stream in streams {
             let Some(tables) = records.pose_histories.get(stream) else {
@@ -116,43 +126,52 @@ impl StatePoses {
                             .copied()
                     })
                     .collect::<Vec<_>>();
-                let occurrence = steps
-                    .first()
-                    .copied()
-                    .flatten()
-                    .and_then(|(feature, _)| created.get(feature))
-                    .copied();
+                let instance = model.instance(tables, history);
                 for (feature, _) in steps.iter().flatten() {
-                    named.entry(*feature).or_default().push(occurrence);
+                    moved.entry(*feature).or_default().push(instance.clone());
                 }
-                let Some(track) = occurrence
-                    .and_then(|occurrence| track(ir, scope, &owners, occurrence, history, &steps))
-                else {
+                let Some(instance) = instance else {
+                    complete = false;
                     continue;
                 };
-                let occurrence = track.occurrence.clone();
-                if poses.tracks.insert(occurrence.clone(), track).is_some() {
-                    contested.insert(occurrence);
+                let Some(track) = model.track(&instance, history, &steps) else {
+                    continue;
+                };
+                if poses.tracks.insert(instance.clone(), track).is_some() {
+                    contested.insert(instance);
                 }
             }
         }
         poses
             .tracks
-            .retain(|occurrence, _| !contested.contains(occurrence));
+            .retain(|instance, _| !contested.contains(instance));
         poses.drop_unproven();
         if complete {
-            poses.read = named
+            poses.read = moved
                 .into_iter()
-                .filter(|(_, occurrences)| {
-                    occurrences.iter().all(|occurrence| {
-                        occurrence.is_some_and(|occurrence| poses.tracks.contains_key(occurrence))
-                    })
-                })
-                .filter(|(feature, _)| {
-                    created.contains_key(*feature) || !places_occurrence(ir, feature)
+                .filter(|(feature, instances)| {
+                    !model.places.contains_key(*feature)
+                        && instances.iter().all(|instance| {
+                            instance
+                                .as_ref()
+                                .is_some_and(|instance| poses.tracks.contains_key(instance))
+                        })
                 })
                 .map(|(feature, _)| feature.clone())
                 .collect();
+            // A creating feature changes no pose of another occurrence.
+            poses.read.extend(
+                model
+                    .created
+                    .iter()
+                    .filter(|(occurrence, _)| {
+                        poses
+                            .tracks
+                            .keys()
+                            .any(|instance| instance.last() == Some(**occurrence))
+                    })
+                    .map(|(_, (_, feature))| (*feature).clone()),
+            );
         }
         poses
     }
@@ -163,31 +182,29 @@ impl StatePoses {
         loop {
             let dropped = self
                 .tracks
-                .values()
-                .filter(|track| {
-                    let world = track
-                        .entries
-                        .get(track.current)
-                        .map(|(_, transform)| *transform);
-                    let expected = match &track.parent {
-                        None => Some(track.stored),
-                        Some(parent) => self
+                .iter()
+                .filter(|(instance, track)| {
+                    let expected = match instance.split_last() {
+                        None => None,
+                        Some((_, [])) => Some(track.stored),
+                        Some((_, outer)) => self
                             .tracks
-                            .get(parent)
-                            .and_then(|parent| parent.entries.get(parent.current))
-                            .and_then(|(_, parent)| parent.compose(track.stored).ok()),
+                            .get(outer)
+                            .and_then(Track::current)
+                            .and_then(|outer| outer.compose(track.stored).ok()),
                     };
-                    !world
+                    !track
+                        .current()
                         .zip(expected)
                         .is_some_and(|(world, expected)| agree(world, expected))
                 })
-                .map(|track| track.occurrence.clone())
+                .map(|(instance, _)| instance.clone())
                 .collect::<Vec<_>>();
             if dropped.is_empty() {
                 return;
             }
-            for occurrence in dropped {
-                self.tracks.remove(&occurrence);
+            for instance in dropped {
+                self.tracks.remove(&instance);
             }
         }
     }
@@ -196,37 +213,23 @@ impl StatePoses {
     /// the placements that the occurrences resolve to.
     fn at(&self, position: usize) -> BTreeMap<OccurrencePath, Transform> {
         self.tracks
-            .values()
-            .filter_map(|track| {
+            .iter()
+            .filter_map(|(instance, track)| {
                 let world = track.at(position)?;
-                let local = match &track.parent {
-                    None => world,
-                    Some(parent) => self
+                let local = match instance.split_last()? {
+                    (_, []) => world,
+                    (_, outer) => self
                         .tracks
-                        .get(parent)?
+                        .get(outer)?
                         .at(position)?
                         .try_inverse_affine()
                         .ok()?
                         .compose(world)
                         .ok()?,
                 };
-                (!agree(local, track.stored)).then(|| (self.path(track), local))
+                (!agree(local, track.stored)).then(|| (path(instance), local))
             })
             .collect()
-    }
-
-    fn path(&self, track: &Track) -> OccurrencePath {
-        let mut steps = vec![step(&track.occurrence)];
-        let mut parent = track.parent.as_ref();
-        while let Some(occurrence) = parent {
-            steps.push(step(occurrence));
-            parent = self
-                .tracks
-                .get(occurrence)
-                .and_then(|track| track.parent.as_ref());
-        }
-        steps.reverse();
-        OccurrencePath(steps)
     }
 
     /// States in the delta of each of `evaluations` the poses that differ
@@ -237,7 +240,10 @@ impl StatePoses {
         }
         let mut stated = BTreeMap::<EvaluationId, BTreeMap<OccurrencePath, Transform>>::new();
         for evaluation in evaluations {
-            let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
+            let Evaluated::State(at) = &evaluation.of else {
+                continue;
+            };
+            let Position::After(Member::Feature(feature)) = at else {
                 continue;
             };
             let (Some(position), Some(content)) =
@@ -245,13 +251,15 @@ impl StatePoses {
             else {
                 continue;
             };
-            let base = match &content.base {
-                StateBase::Evaluation(base) => stated.get(base).cloned().unwrap_or_default(),
-                StateBase::Empty | StateBase::Current(_) => BTreeMap::new(),
+            let (base, alias) = match &content.base {
+                StateBase::Evaluation(base) => {
+                    (stated.get(base).cloned().unwrap_or_default(), false)
+                }
+                // The alias of the current state holds no difference (§5.4).
+                StateBase::Current(current) => (BTreeMap::new(), current == at),
+                StateBase::Empty => (BTreeMap::new(), false),
             };
-            // The alias of the current state holds no difference (§5.4).
-            let poses = if matches!(&content.base, StateBase::Current(at) if evaluation.of == Evaluated::State(at.clone()))
-            {
+            let poses = if alias {
                 BTreeMap::new()
             } else {
                 self.at(*position)
@@ -269,74 +277,55 @@ impl StatePoses {
     }
 }
 
-fn step(occurrence: &OccurrenceId) -> PathStep {
-    PathStep {
-        occurrence: StepRef::Occurrence(occurrence.clone()),
-        configuration: None,
-    }
+fn path(instance: &[OccurrenceId]) -> OccurrencePath {
+    OccurrencePath(
+        instance
+            .iter()
+            .map(|occurrence| PathStep {
+                occurrence: StepRef::Occurrence(occurrence.clone()),
+                configuration: None,
+            })
+            .collect(),
+    )
 }
 
-fn placed(ir: &CadIr, feature: &FeatureId) -> Option<OccurrenceId> {
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|candidate| candidate.id == *feature)?;
-    match &feature.definition.operation {
-        FeatureOperation::Place(place) => Some(place.occurrence.clone()),
-        _ => None,
-    }
+/// The occurrences of the document that the tables of a scope can name.
+struct Model<'a> {
+    scope: &'a str,
+    /// The definition that lists each occurrence.
+    owners: BTreeMap<&'a str, &'a str>,
+    /// The occurrence, its definition, and its placement, by native id.
+    natives: BTreeMap<&'a str, (&'a OccurrenceId, &'a str, Transform)>,
+    /// The occurrence that each `Place` feature names.
+    places: BTreeMap<&'a FeatureId, &'a OccurrenceId>,
+    /// The first timeline position and feature that names each occurrence.
+    created: BTreeMap<&'a OccurrenceId, (usize, &'a FeatureId)>,
 }
 
-fn places_occurrence(ir: &CadIr, feature: &FeatureId) -> bool {
-    placed(ir, feature).is_some()
-}
-
-/// The occurrence that each creating `Place` feature of the timeline names:
-/// the first of them that names it (§6.7).
-fn created_occurrences<'a>(
-    ir: &'a CadIr,
-    positions: &BTreeMap<FeatureId, usize>,
-) -> BTreeMap<&'a FeatureId, &'a OccurrenceId> {
-    let mut first = BTreeMap::<&OccurrenceId, (usize, &FeatureId)>::new();
-    for feature in &ir.design.features {
-        let FeatureOperation::Place(place) = &feature.definition.operation else {
-            continue;
-        };
-        let Some(position) = positions.get(&feature.id) else {
-            continue;
-        };
-        let found = first
-            .entry(&place.occurrence)
-            .or_insert((*position, &feature.id));
-        if *position < found.0 {
-            *found = (*position, &feature.id);
-        }
-    }
-    first
-        .into_iter()
-        .map(|(occurrence, (_, feature))| (feature, occurrence))
-        .collect()
-}
-
-/// The definition that lists each occurrence, and the occurrences that place
-/// each definition.
-struct Owners<'a> {
-    definitions: BTreeMap<&'a str, &'a str>,
-    placements: BTreeMap<&'a str, Vec<&'a OccurrenceId>>,
-}
-
-impl<'a> Owners<'a> {
-    fn of(ir: &'a CadIr) -> Self {
-        let mut placements = BTreeMap::<_, Vec<_>>::new();
-        for occurrence in &ir.model.occurrences {
-            placements
-                .entry(occurrence.prototype.as_str())
-                .or_default()
-                .push(&occurrence.id);
+impl<'a> Model<'a> {
+    fn of(ir: &'a CadIr, scope: &'a Scope, positions: &BTreeMap<FeatureId, usize>) -> Self {
+        let places = ir
+            .design
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Place(place) => Some((&feature.id, &place.occurrence)),
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut created = BTreeMap::<_, (usize, &FeatureId)>::new();
+        for (feature, occurrence) in &places {
+            let Some(position) = positions.get(*feature) else {
+                continue;
+            };
+            let first = created.entry(*occurrence).or_insert((*position, *feature));
+            if *position < first.0 {
+                *first = (*position, *feature);
+            }
         }
         Self {
-            definitions: ir
+            scope: scope.definition.as_str(),
+            owners: ir
                 .model
                 .product_definitions
                 .iter()
@@ -347,59 +336,95 @@ impl<'a> Owners<'a> {
                         .map(|occurrence| (occurrence.as_str(), definition.id.as_str()))
                 })
                 .collect(),
-            placements,
+            natives: ir
+                .model
+                .occurrences
+                .iter()
+                .filter_map(|occurrence| {
+                    Some((
+                        occurrence.native_ref.as_ref()?.as_str(),
+                        (
+                            &occurrence.id,
+                            occurrence.prototype.as_str(),
+                            occurrence.transform.unwrap_or_default(),
+                        ),
+                    ))
+                })
+                .collect(),
+            places,
+            created,
         }
     }
-}
 
-/// The track of `occurrence` that `history` states, whose entries have the
-/// timeline features and positions `steps`.
-fn track(
-    ir: &CadIr,
-    scope: &Scope,
-    owners: &Owners<'_>,
-    occurrence: &OccurrenceId,
-    history: &PoseHistory,
-    steps: &[Option<(&FeatureId, usize)>],
-) -> Option<Track> {
-    // The frame of a path of several references is not settled (DR-1253).
-    if history.path_record_indices.len() > 1 {
-        return None;
-    }
-    let owner = *owners.definitions.get(occurrence.as_str())?;
-    let parent = if owner == scope.definition.as_str() {
-        None
-    } else {
-        match owners.placements.get(owner)?.as_slice() {
-            [parent] => Some((*parent).clone()),
+    /// The instance that the path of `history` names, where it leads from the
+    /// scope's definition through the definition of each occurrence.
+    fn instance(&self, tables: &StreamPoseHistories, history: &PoseHistory) -> Option<Instance> {
+        let records = match history.path_record_indices.as_slice() {
+            [] => history
+                .path_numbers
+                .iter()
+                .map(|number| tables.numbers.get(number).copied())
+                .collect::<Option<Vec<_>>>()?,
+            [record] => vec![*record],
+            // The frame of a path of several references is not settled (DR-1253).
             _ => return None,
+        };
+        let mut owner = self.scope;
+        let mut instance = Vec::with_capacity(records.len());
+        for record in records {
+            let native = tables.occurrences.get(&record)?;
+            let (occurrence, definition, _) = self.natives.get(native.as_str())?;
+            if self.owners.get(occurrence.as_str()) != Some(&owner) {
+                return None;
+            }
+            owner = definition;
+            instance.push((*occurrence).clone());
         }
-    };
-    let entries = history
-        .entries
-        .iter()
-        .zip(steps)
-        .map(|(entry, step)| {
-            let (_, position) = (*step)?;
-            (!entry.removed).then_some(())?;
-            Some((position, neutral_transform(entry.matrix).ok()?))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    entries
-        .windows(2)
-        .all(|pair| pair[0].0 < pair[1].0)
-        .then_some(())?;
-    Some(Track {
-        occurrence: occurrence.clone(),
-        parent,
-        stored: ir
-            .model
-            .occurrences
+        (!instance.is_empty()).then_some(instance)
+    }
+
+    /// The track of `instance` that `history` states, whose entries have the
+    /// timeline features and positions `steps`.
+    fn track(
+        &self,
+        instance: &[OccurrenceId],
+        history: &PoseHistory,
+        steps: &[Option<(&FeatureId, usize)>],
+    ) -> Option<Track> {
+        let last = instance.last()?;
+        let stored = self
+            .natives
+            .values()
+            .find(|(occurrence, _, _)| *occurrence == last)?
+            .2;
+        let exists_from = instance
             .iter()
-            .find(|candidate| candidate.id == *occurrence)?
-            .transform
-            .unwrap_or_default(),
-        entries,
-        current: history.cursor?,
-    })
+            .map(|occurrence| Some(self.created.get(occurrence)?.0))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .max()?;
+        let entries = history
+            .entries
+            .iter()
+            .zip(steps)
+            .map(|(entry, step)| {
+                let (_, position) = (*step)?;
+                if entry.removed {
+                    return None;
+                }
+                Some((position, neutral_transform(entry.matrix).ok()?))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let ordered = entries.windows(2).all(|pair| pair[0].0 < pair[1].0);
+        // Every state that holds the instance has an entry.
+        if !ordered || entries.first()?.0 > exists_from {
+            return None;
+        }
+        Some(Track {
+            stored,
+            exists_from,
+            entries,
+            current: history.cursor?,
+        })
+    }
 }

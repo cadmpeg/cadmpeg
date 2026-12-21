@@ -15,6 +15,8 @@ use crate::records::feature::assembly_features::DesignComponentOccurrence;
 
 const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 pub(crate) const TYPE_GUID: &str = "549FBB80-B890-473E-A5C0-415D3D9BF4E6";
+/// The type of an ACT component-instance record.
+const ACT_INSTANCE_TYPE_GUID: &str = "96E1B59A-1989-4493-AA92-67E6072135F6";
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-9;
 
@@ -128,7 +130,8 @@ pub(crate) fn direct_table_targets<'a>(
 struct TableHeader {
     /// Empty where the table's creation operation alone names its occurrence.
     path_record_indices: Vec<u64>,
-    path_ordinal: Option<u32>,
+    /// The numbers of the occurrences along the path, outermost first.
+    path_numbers: Vec<u32>,
     source_root_record_index: u64,
     next_offset: usize,
 }
@@ -178,7 +181,7 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         }
         path_record_indices.push(placement);
     }
-    let mut path_ordinal = None;
+    let mut path_numbers = Vec::new();
     if form == TableForm::PathOrdinals {
         let ordinal_count = View::u32_le_at(body, at + 1)?;
         let admitted = match body.get(at)? {
@@ -191,11 +194,8 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         }
         at += 5;
         bounded_len(u64::from(ordinal_count), 4, body.len().checked_sub(at)?)?;
-        for ordinal in 0..ordinal_count {
-            let value = View::u32_le_at(body, at)?;
-            if ordinal == 0 {
-                path_ordinal = Some(value);
-            }
+        for _ in 0..ordinal_count {
+            path_numbers.push(View::u32_le_at(body, at)?);
             at += 4;
         }
     }
@@ -214,7 +214,7 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     }
     Some(TableHeader {
         path_record_indices,
-        path_ordinal,
+        path_numbers,
         source_root_record_index,
         next_offset: at,
     })
@@ -238,7 +238,7 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
             outer_record_index: (header.path_record_indices.len() >= 2)
                 .then(|| header.path_record_indices[0]),
             path_record_indices: header.path_record_indices,
-            path_ordinal: header.path_ordinal,
+            path_ordinal: header.path_numbers.first().copied(),
         })
     })
 }
@@ -255,7 +255,11 @@ pub(crate) struct PoseEntry {
 /// The poses that the operations of a design give one occurrence.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PoseHistory {
+    /// The occurrence records along the table's path, outermost first. Empty
+    /// where the table stores the numbers of the occurrences alone.
     pub(crate) path_record_indices: Vec<u64>,
+    /// The numbers of the occurrences along the path, outermost first.
+    pub(crate) path_numbers: Vec<u32>,
     /// The entry of the saved timeline position, if one is.
     pub(crate) cursor: Option<usize>,
     pub(crate) entries: Vec<PoseEntry>,
@@ -268,6 +272,11 @@ pub(crate) struct StreamPoseHistories {
     pub(crate) histories: Vec<PoseHistory>,
     /// Tables that no grammar reads.
     pub(crate) unread: usize,
+    /// The occurrence record of each occurrence number that one ACT instance
+    /// record states.
+    pub(crate) numbers: BTreeMap<u32, u64>,
+    /// The native id of each decoded local occurrence, by its record.
+    pub(crate) occurrences: BTreeMap<u64, String>,
 }
 
 /// The cursor and the entry run at `at`, which ends the table.
@@ -319,6 +328,7 @@ fn parse_history(body: &[u8], version: u32) -> Option<PoseHistory> {
         let (cursor, entries) = parse_entries(body, header.next_offset)?;
         Some(PoseHistory {
             path_record_indices: header.path_record_indices,
+            path_numbers: header.path_numbers,
             cursor,
             entries,
         })
@@ -432,10 +442,12 @@ pub(crate) fn read(
     Ok(table)
 }
 
-/// The pose histories of each Design stream of `scan`, by native scope.
+/// The pose histories of each Design stream of `scan`, by native scope, with
+/// the local occurrences of `ir` that they can name.
 pub(crate) fn histories(
     ctx: &DecodeContext<'_>,
     scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::CadIr,
 ) -> Result<BTreeMap<String, StreamPoseHistories>, CodecError> {
     let mut streams = BTreeMap::<String, StreamPoseHistories>::new();
     for_each_table(scan, |stream, record| {
@@ -453,7 +465,138 @@ pub(crate) fn histories(
         }
         Ok(())
     })?;
+    if streams.is_empty() {
+        return Ok(streams);
+    }
+    if let Some(namespace) = ir.native.namespace("f3d") {
+        for occurrence in namespace.arena_iter_as_for_decode::<DesignComponentOccurrence>(
+            ctx,
+            "design_component_occurrences",
+        ) {
+            let occurrence = occurrence?;
+            let Some(found) = crate::ids::native_stream(&occurrence.id)
+                .and_then(|stream| streams.get_mut(stream))
+            else {
+                continue;
+            };
+            found
+                .occurrences
+                .insert(u64::from(occurrence.record_index), occurrence.id.clone());
+        }
+    }
+    // An ACT instance record names the segment of its occurrence, which is
+    // unique in an asset with one Design stream.
+    let designs = scan
+        .entries
+        .iter()
+        .filter(|entry| {
+            scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
+        })
+        .count();
+    if designs == 1 {
+        let numbers = occurrence_numbers(scan)?;
+        for found in streams.values_mut() {
+            found.numbers.clone_from(&numbers);
+        }
+    }
     Ok(streams)
+}
+
+/// The occurrence record of each occurrence number, from the ACT instance
+/// records of the Design asset. A number of several occurrences names none.
+fn occurrence_numbers(
+    scan: &crate::container::ContainerScan<'_>,
+) -> Result<BTreeMap<u32, u64>, CodecError> {
+    let mut numbers = BTreeMap::<u32, Option<u64>>::new();
+    for entry in scan
+        .entries
+        .iter()
+        .filter(|entry| scan.is_act_stream(entry))
+    {
+        let Some(prefix) = entry.name.strip_suffix("BulkStream.dat") else {
+            continue;
+        };
+        let meta_name = format!("{prefix}MetaStream.dat");
+        if !scan.entries.iter().any(|entry| entry.name == meta_name) {
+            continue;
+        }
+        let meta = scan.parsed_metastream(&meta_name)?;
+        let instances = meta
+            .types
+            .iter()
+            .filter(|ty| {
+                ty.type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(ACT_INSTANCE_TYPE_GUID)
+            })
+            .flat_map(|ty| ty.entities.values().copied())
+            .collect::<std::collections::BTreeSet<_>>();
+        let bytes = scan.entry_bytes(&entry.name)?;
+        for record in crate::metastream::primary_record_frames(&meta, bytes.len())? {
+            if !instances.contains(&record.entity_id) {
+                continue;
+            }
+            let Some((number, occurrence)) = bytes
+                .get(record.start..record.member_end)
+                .and_then(|body| instance_number(body, record.entity_id))
+            else {
+                continue;
+            };
+            numbers
+                .entry(number)
+                .and_modify(|found| *found = None)
+                .or_insert(Some(occurrence));
+        }
+    }
+    Ok(numbers
+        .into_iter()
+        .filter_map(|(number, occurrence)| Some((number, occurrence?)))
+        .collect())
+}
+
+/// The occurrence number of the ACT instance record `body` of entity
+/// `entity`, with the Design record of its occurrence.
+fn instance_number(body: &[u8], entity: u64) -> Option<(u32, u64)> {
+    /// Bytes of an indexed header with a three-digit class tag.
+    const INDEXED_HEADER: usize = 11;
+    class_tag(body)?;
+    if u64::from(View::u32_le_at(body, header::RECORD_INDEX)?) != entity
+        || body.get(INDEXED_HEADER..INDEXED_HEADER + 4)? != [0; 4]
+    {
+        return None;
+    }
+    let (_, after_name) = lp_ascii_strict(body, INDEXED_HEADER + 4, 0..=64)?;
+    if body.get(after_name..after_name + 3)? != [0; 3] {
+        return None;
+    }
+    let mut at = after_name + 3;
+    let names = View::u32_le_at(body, at)?;
+    at += 4;
+    for _ in 0..bounded_len(u64::from(names), 5, body.len().checked_sub(at)?)? {
+        at = lp_ascii_strict(body, at, 1..=64)?.1;
+    }
+    if body.get(at) != Some(&0) {
+        return None;
+    }
+    at += 1;
+    if take_owned_reference(body, &mut at)?.into_local()? != (entity, None) {
+        return None;
+    }
+    match take_owned_reference(body, &mut at)? {
+        crate::bytes::Reference::Null | crate::bytes::Reference::Local { .. } => {}
+        _ => return None,
+    }
+    take_owned_reference(body, &mut at)?.into_local()?;
+    at = crate::bytes::lp_utf16_bounded(body, at, 1..=64)?.1;
+    if body.get(at) != Some(&0) {
+        return None;
+    }
+    at += 1;
+    let crate::bytes::Reference::CrossSegment { target, .. } = take_owned_reference(body, &mut at)?
+    else {
+        return None;
+    };
+    Some((View::u32_le_at(body, at)?, target))
 }
 
 fn register(
