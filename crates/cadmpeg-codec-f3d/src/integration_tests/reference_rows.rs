@@ -122,20 +122,19 @@ fn unknown_reference_type_reports_one_table_loss() {
                 .collect::<Vec<_>>(),
         );
         for container_only in [false, true] {
-            let decoded = F3dCodec
-                .decode(
-                    &mut Cursor::new(f3d_with_redirections_json("assembly-design", &bytes)),
-                    &DecodeOptions {
-                        demand: if container_only {
-                            cadmpeg_core::decode::DecodeDepth::Container
-                        } else {
-                            cadmpeg_core::decode::DecodeDepth::Design
-                        }
-                        .into(),
-                        ..DecodeOptions::default()
-                    },
-                )
-                .unwrap();
+            let decoded = crate::test_support::native_fixture::decode_full_with_options(
+                &f3d_with_redirections_json("assembly-design", &bytes),
+                &DecodeOptions {
+                    demand: if container_only {
+                        cadmpeg_core::decode::DecodeDepth::Container
+                    } else {
+                        cadmpeg_core::decode::DecodeDepth::Design
+                    }
+                    .into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
             if !container_only {
                 let native = f3d_native(decoded.ir());
                 assert!(native.xref_references.is_empty());
@@ -163,20 +162,19 @@ fn derived_rows_decode_without_table_loss_and_survive_native_reload() {
         }
         let bytes = table(&rows);
         for container_only in [false, true] {
-            let decoded = F3dCodec
-                .decode(
-                    &mut Cursor::new(f3d_with_redirections_json("assembly-design", &bytes)),
-                    &DecodeOptions {
-                        demand: if container_only {
-                            cadmpeg_core::decode::DecodeDepth::Container
-                        } else {
-                            cadmpeg_core::decode::DecodeDepth::Design
-                        }
-                        .into(),
-                        ..DecodeOptions::default()
-                    },
-                )
-                .unwrap();
+            let decoded = crate::test_support::native_fixture::decode_full_with_options(
+                &f3d_with_redirections_json("assembly-design", &bytes),
+                &DecodeOptions {
+                    demand: if container_only {
+                        cadmpeg_core::decode::DecodeDepth::Container
+                    } else {
+                        cadmpeg_core::decode::DecodeDepth::Design
+                    }
+                    .into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
             assert!(!decoded
                 .report()
                 .losses

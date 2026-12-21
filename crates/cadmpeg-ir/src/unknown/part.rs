@@ -690,7 +690,7 @@ impl GivenUpPart {
         let retained = RetainedSourceRecord::from_bytes(
             SourceOwner::from(stream.clone()),
             0,
-            RetainedBytes::Inline { data: text },
+            RetainedBytes::Inline { data: text.into() },
         )?
         .with_untyped(classes);
         Ok(Self {
@@ -961,7 +961,7 @@ impl GivenUpPart {
         self.retained = RetainedSourceRecord::from_bytes(
             owner,
             self.retained.offset(),
-            RetainedBytes::Inline { data },
+            RetainedBytes::Inline { data: data.into() },
         )?
         .with_untyped(self.retained.untyped().iter().copied());
         Ok(())
@@ -1153,7 +1153,7 @@ impl DecodeParts for DecodeContext<'_> {
                 let mut data =
                     self.alloc_filled(bytes.len(), 0_u8, "given-up part source bytes")?;
                 data.copy_from_slice(bytes);
-                RetainedBytes::Inline { data }
+                RetainedBytes::Inline { data: data.into() }
             }
         };
         let length = retained_bytes.byte_len();

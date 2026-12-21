@@ -102,7 +102,20 @@ pub(crate) fn write_semantic(
         ));
     }
     let baseline_native = f3d_native(ctx, baseline.ir())?;
-    let target_native = f3d_native(ctx, target)?;
+    let target_was_compacted = match (baseline_native.as_ref(), target.native.namespace("f3d")) {
+        (Some(baseline), Some(namespace)) => {
+            crate::native::F3dNative::is_source_image_compacted(baseline, namespace)
+        }
+        _ => false,
+    };
+    let mut target_native = f3d_native(ctx, target)?;
+    if target_was_compacted {
+        if let (Some(baseline), Some(target_native)) =
+            (baseline_native.as_ref(), target_native.as_mut())
+        {
+            target_native.merge_missing_source_backed(baseline);
+        }
+    }
     let (edits, dropped) = design::edits(baseline.ir(), target)?;
     let mut rebased = if edits.is_empty() {
         None
@@ -507,6 +520,9 @@ pub(crate) fn write_semantic(
                 .native
                 .namespace_mut(cadmpeg_ir::codec_id!("f3d")),
         )?;
+        if target_was_compacted {
+            crate::decode::compact_root_source_backed(&mut supported_target, target);
+        }
     }
     let mut stated = target.clone();
     for document in [&mut supported_target, &mut stated] {

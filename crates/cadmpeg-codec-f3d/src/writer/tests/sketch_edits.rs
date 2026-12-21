@@ -10,21 +10,14 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
-use crate::F3dCodec;
 
 #[test]
 fn generated_f3d_rewrites_native_sketch_point_coordinates() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated F3D decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut edited, _, fidelity) = decoded.into_parts();
     let expected = update_f3d_native(&mut edited, |native| {
         let point = &mut native.sketch_points[0];
@@ -38,9 +31,7 @@ fn generated_f3d_rewrites_native_sketch_point_coordinates() {
     let mut regenerated = Vec::new();
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
         .expect("native sketch-point regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated F3D decode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
     assert_eq!(
         f3d_native(round_trip.ir()).sketch_points[0].coordinates(),
         expected
@@ -50,9 +41,7 @@ fn generated_f3d_rewrites_native_sketch_point_coordinates() {
 #[test]
 fn generated_f3d_rewrites_native_sketch_arc_geometry() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated F3D decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut edited, _, fidelity) = decoded.into_parts();
     let expected = update_f3d_native(&mut edited, |native| {
         let curve = &mut native.sketch_curve_identities[0];
@@ -83,9 +72,7 @@ fn generated_f3d_rewrites_native_sketch_arc_geometry() {
     let mut regenerated = Vec::new();
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
         .expect("native sketch-arc regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated F3D decode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
     assert_eq!(
         f3d_native(round_trip.ir()).sketch_curve_identities[0].geometry,
         expected
@@ -95,9 +82,7 @@ fn generated_f3d_rewrites_native_sketch_arc_geometry() {
 #[test]
 fn generated_f3d_rewrites_native_sketch_constraint_mask() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated F3D decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut edited, _, fidelity) = decoded.into_parts();
     let expected_references = update_f3d_native(&mut edited, |native| {
         let relation = &mut native.sketch_relations[0];
@@ -159,9 +144,7 @@ fn generated_f3d_rewrites_native_sketch_constraint_mask() {
     let mut regenerated = Vec::new();
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
         .expect("native sketch-constraint regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated F3D decode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
     let native = f3d_native(round_trip.ir());
     let relation = &native.sketch_relations[0];
     assert_eq!(relation.definition.state(), 0x40);
@@ -179,9 +162,7 @@ fn generated_f3d_rewrites_native_sketch_constraint_mask() {
 #[test]
 fn generated_f3d_rewrites_native_sketch_nurbs_values() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated F3D decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut edited, _, fidelity) = decoded.into_parts();
     let expected = update_f3d_native(&mut edited, |native| {
         let curve = &mut native.sketch_curve_identities[1];
@@ -224,9 +205,7 @@ fn generated_f3d_rewrites_native_sketch_nurbs_values() {
     let mut regenerated = Vec::new();
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
         .expect("native sketch-NURBS regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated F3D decode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
     assert_eq!(
         f3d_native(round_trip.ir()).sketch_curve_identities[1].geometry,
         expected

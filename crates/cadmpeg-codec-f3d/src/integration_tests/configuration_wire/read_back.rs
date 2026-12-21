@@ -4,7 +4,6 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::report::loss::LossNote;
@@ -88,9 +87,7 @@ fn write_and_decode(ir: &CadIr, sidecar: Option<&SourceFidelity>) -> (CadIr, Vec
     };
     let (report, archive) =
         crate::test_support::configuration_table::written_on(ir, sidecar, &[path]);
-    let back = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .unwrap();
+    let back = crate::test_support::native_fixture::decode_full(&archive);
     (back.into_parts().0, report.losses)
 }
 

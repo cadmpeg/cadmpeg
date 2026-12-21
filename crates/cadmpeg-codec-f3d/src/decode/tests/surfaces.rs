@@ -38,11 +38,8 @@ fn zero_payload_mesh_surface_is_typed_as_a_native_sentinel() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
     let source = f3d_with_smbh(&synthetic_geometry_with_mesh_surface_smbh());
-    let result = EditableDecodeResult::from(
-        F3dCodec
-            .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-            .expect("mesh-surface decode"),
-    );
+    let result =
+        EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&source));
 
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert!(matches!(
@@ -202,9 +199,7 @@ fn generated_exact_spline_surfaces_decode_and_write_source_less() {
             .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less exact spline surface encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("source-less exact spline surface round trip");
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         assert_eq!(
             round_trip.ir().geometry.procedural_surfaces[0].definition(),
             &ProceduralSurfaceDefinition::Exact(
@@ -295,9 +290,7 @@ fn generated_ruled_spline_surfaces_decode_and_write_source_less() {
             .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less ruled surface encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("source-less ruled surface round trip");
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         let ProceduralSurfaceDefinition::Ruled { first, second, .. } =
             &round_trip.ir().geometry.procedural_surfaces[0].definition()
         else {
@@ -390,9 +383,7 @@ fn generated_sum_spline_surfaces_decode_and_write_source_less() {
             .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less sum surface encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("source-less sum surface round trip");
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         assert!(matches!(
             round_trip.ir().geometry.procedural_surfaces[0].definition(),
             ProceduralSurfaceDefinition::Sum(definition_payload)
@@ -457,9 +448,7 @@ fn generated_cacheless_ruled_and_sum_surfaces_are_exact_carriers() {
             .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("cacheless exact surface source-less encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("cacheless exact surface source-less round trip");
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         assert!(matches!(
             round_trip.ir().geometry.procedural_surfaces[0].definition(),
             ProceduralSurfaceDefinition::Ruled { .. } | ProceduralSurfaceDefinition::Sum { .. }
@@ -550,9 +539,7 @@ fn generated_revolution_spline_surfaces_decode_and_write_source_less() {
             .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less revolution surface encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("source-less revolution surface round trip");
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         assert!(
             match round_trip.ir().geometry.procedural_surfaces[0].definition() {
                 ProceduralSurfaceDefinition::Revolution(matched_payload) =>
@@ -648,9 +635,7 @@ fn generated_offset_spline_surfaces_decode_and_write_source_less() {
             .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less offset surface encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("source-less offset surface round trip");
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         let ProceduralSurfaceDefinition::Offset(definition_payload) =
             &round_trip.ir().geometry.procedural_surfaces[0].definition()
         else {
@@ -750,9 +735,7 @@ fn an_offset_the_record_cannot_state_is_written_as_its_solved_cache() {
             "{:#?}",
             report.losses
         );
-        let written = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("the written file decodes");
+        let written = crate::test_support::native_fixture::decode_full(&encoded);
         let geometry = &written.ir().geometry;
         assert_eq!(
             geometry
@@ -836,9 +819,7 @@ fn generated_compound_spline_surface_decodes_and_writes_source_less() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less compound surface encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less compound surface round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert!(matches!(
         round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::Compound(definition_payload) if matches!((definition_payload.components(),), (components,) if components.iter().map(|item| item.parameter.get()).collect::<Vec<_>>() == [-0.5, 1.5] && components.len() == 2)));
 }
@@ -938,9 +919,7 @@ fn generated_taper_surface_family_decodes_and_writes_source_less() {
             .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less taper encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("source-less taper round trip");
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         let ProceduralSurfaceDefinition::Taper(definition_payload) =
             &round_trip.ir().geometry.procedural_surfaces[0].definition()
         else {
@@ -1057,9 +1036,7 @@ fn generated_loft_surface_decodes_full_nested_graph() {
             .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less loft encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("source-less loft round trip");
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         let ProceduralSurfaceDefinition::Loft(definition_payload) =
             &round_trip.ir().geometry.procedural_surfaces[0].definition()
         else {
@@ -1145,9 +1122,7 @@ fn generated_net_surface_decodes_and_writes_full_graph() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less net surface encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less net surface round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert!(matches!(
         round_trip.ir().geometry.procedural_surfaces[0].definition(),
         ProceduralSurfaceDefinition::Net(..)
@@ -1212,9 +1187,7 @@ fn generated_profile_first_sweep_decodes_and_writes_full_graph() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less profile-first sweep encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less profile-first sweep round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert!(matches!(
         round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::Sweep(definition_payload) if matches!((definition_payload.native(),), (Some(_),))));
 }
@@ -1269,9 +1242,7 @@ fn generated_t_spline_surface_decodes_and_writes_inline_subtransform() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less T-spline encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less T-spline round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(
         construction(round_trip.ir().geometry.procedural_surfaces[0].definition()),
         &native
@@ -1341,9 +1312,7 @@ fn generated_helix_surfaces_decode_and_write_exact_constructions() {
             .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less helix surface encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("source-less helix surface round trip");
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         assert!(matches!(
             round_trip.ir().geometry.procedural_surfaces[0].definition(),
             ProceduralSurfaceDefinition::Helix { .. }

@@ -11,7 +11,7 @@ use std::io::{Cursor, Write};
 use std::num::NonZeroI8;
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::configuration::{
     DefinitionOverride, DesignConfiguration, ParameterOverride, PartNumber,
 };
@@ -35,7 +35,6 @@ use crate::test_support::configuration_table::{
     table_document, with_root_segment_in, written_on, ROOT_RECORD,
 };
 use crate::test_support::native_fixture::f3d_native;
-use crate::F3dCodec;
 
 const SOURCE: &[u8] = include_bytes!("../../../../corpus/f3d/region_A.f3d");
 
@@ -50,9 +49,7 @@ pub(crate) struct Fixture {
 }
 
 fn decode(bytes: &[u8]) -> DecodeResult {
-    F3dCodec
-        .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
-        .expect("decode")
+    crate::test_support::native_fixture::decode_full(bytes)
 }
 
 /// `archive` with the member `entry` holding `payload`.

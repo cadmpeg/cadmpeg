@@ -502,7 +502,10 @@ fn replay_outcome(bytes: &[u8]) -> Option<Result<Vec<u8>, String>> {
 /// The generate lane's bytes, and its losses one per line as
 /// `code severity message`.
 fn generate_outcome(bytes: &[u8]) -> (Option<Result<Vec<u8>, String>>, String) {
-    let Ok(result) = decode_result(bytes) else {
+    let Ok(result) = crate::test_support::native_fixture::decode_full_with_options(
+        bytes,
+        &DecodeOptions::default(),
+    ) else {
         return (None, String::new());
     };
     let mut out = Vec::new();

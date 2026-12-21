@@ -7,7 +7,7 @@
 
 use std::io::{Cursor, Read};
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::configuration_table::{
@@ -16,7 +16,6 @@ use crate::test_support::configuration_table::{
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_configurations;
-use crate::F3dCodec;
 
 const TABLE: &str = "FusionAssetName[Active]/DesignConfigurationTable.123.dsgcfg";
 const RULE: &str = "FusionAssetName[Active]/DesignConfigurationRule.123.dsgcfgrule";
@@ -156,12 +155,11 @@ fn every_table_shape_is_written_as_stated_with_no_charge() {
     for shape in shapes() {
         let archive = archive(shape);
         let decoded = EditableDecodeResult::from(
-            F3dCodec
-                .decode(
-                    &mut Cursor::new(archive.as_slice()),
-                    &DecodeOptions::default(),
-                )
-                .expect("shape decode"),
+            crate::test_support::native_fixture::decode_full_with_options(
+                archive.as_slice(),
+                &DecodeOptions::default(),
+            )
+            .expect("shape decode"),
         );
         let mut ir = decoded.ir().clone();
         if shape.moved {

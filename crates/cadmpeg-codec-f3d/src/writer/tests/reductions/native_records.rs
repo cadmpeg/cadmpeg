@@ -47,12 +47,7 @@ fn write_with_bytes(ir: &CadIr) -> (ExportReport, Vec<u8>, CadIr) {
     )
     .and_then(|plan| plan.write_to(&mut bytes))
     .expect("the writer writes the document");
-    let decoded = cadmpeg_ir::codec::Codec::decode(
-        &crate::F3dCodec,
-        &mut std::io::Cursor::new(&bytes),
-        &cadmpeg_ir::codec::DecodeOptions::default(),
-    )
-    .expect("the written file decodes");
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     (report, bytes, decoded.into_parts().0)
 }
 
@@ -1014,12 +1009,7 @@ fn several_asm_histories_are_dropped_and_the_design_stream_is_written() {
     let source = crate::test_support::zip_fixture::f3d_with_smbh(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
     );
-    let decoded = cadmpeg_ir::codec::Codec::decode(
-        &crate::F3dCodec,
-        &mut std::io::Cursor::new(source),
-        &cadmpeg_ir::codec::DecodeOptions::default(),
-    )
-    .expect("the history fixture decodes");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut ir, _, _) = decoded.into_parts();
     ir.source = None;
     ir.set_native_unknowns(
@@ -1305,12 +1295,7 @@ const SKETCHED: &[u8] =
 
 /// [`SKETCHED`] decoded, with no source file.
 fn sketched() -> CadIr {
-    let decoded = cadmpeg_ir::codec::Codec::decode(
-        &crate::F3dCodec,
-        &mut std::io::Cursor::new(SKETCHED),
-        &cadmpeg_ir::codec::DecodeOptions::default(),
-    )
-    .expect("design decode");
+    let decoded = crate::test_support::native_fixture::decode_full(SKETCHED);
     let (mut ir, _, _) = decoded.into_parts();
     ir.source = None;
     ir

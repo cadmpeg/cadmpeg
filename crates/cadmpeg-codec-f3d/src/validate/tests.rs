@@ -1086,9 +1086,7 @@ fn validation_checks_generic_sweep_group_carriers() {
 #[test]
 fn validation_rejects_shared_point_identities_and_accepts_shared_curve_identities() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut ir, _, _) = decoded.into_parts();
     let (point_id, curve_id) = {
         let mut native = f3d_native_mut(&mut ir);
@@ -1137,9 +1135,7 @@ fn validation_rejects_shared_point_identities_and_accepts_shared_curve_identitie
 #[test]
 fn validation_accepts_sketch_geometry_persistent_identities_reused_by_another_owner() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut ir, _, _) = decoded.into_parts();
     let (point_id, curve_id) = {
         let mut native = f3d_native_mut(&mut ir);
@@ -1185,9 +1181,7 @@ fn validation_accepts_sketch_geometry_persistent_identities_reused_by_another_ow
 #[test]
 fn validation_accepts_sketch_geometry_identities_with_unknown_owner() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut ir, _, _) = decoded.into_parts();
     {
         let mut native = f3d_native_mut(&mut ir);
@@ -1227,9 +1221,7 @@ fn validation_accepts_sketch_geometry_identities_with_unknown_owner() {
 #[test]
 fn validation_rejects_aliased_sketch_geometry_records() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut ir, _, _) = decoded.into_parts();
     let curve_id = {
         let mut native = f3d_native_mut(&mut ir);
@@ -1254,9 +1246,7 @@ fn validation_rejects_aliased_sketch_geometry_records() {
 #[test]
 fn validation_rejects_duplicate_design_entity_suffixes() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut ir, _, _) = decoded.into_parts();
     let duplicate_id = {
         let mut native = f3d_native_mut(&mut ir);
@@ -1289,9 +1279,7 @@ fn validation_rejects_duplicate_design_entity_suffixes() {
 #[test]
 fn validation_accepts_user_design_parameter_frame() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut ir, _, _) = decoded.into_parts();
     let parameter = crate::records::parameters::DesignParameter::try_from(
         crate::records::parameters::DesignParameterDraft {

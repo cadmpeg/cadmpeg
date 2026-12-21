@@ -2145,8 +2145,7 @@ fn apply_native_edge_owners(
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::codec::write::MissingStateForm;
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use std::io::Cursor;
+    use cadmpeg_ir::codec::DecodeOptions;
 
     use crate::test_support::smbh_geometry_fixture::{
         synthetic_free_vertex_body_smbh, synthetic_wire_body_smbh,
@@ -2253,12 +2252,11 @@ mod tests {
         use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
         use cadmpeg_ir::topology::Sense;
 
-        let decoded = crate::F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&synthetic_geometry_smbh())),
-                &DecodeOptions::default(),
-            )
-            .expect("source geometry is admitted");
+        let decoded = crate::test_support::native_fixture::decode_full_with_options(
+            &f3d_with_smbh(&synthetic_geometry_smbh()),
+            &DecodeOptions::default(),
+        )
+        .expect("source geometry is admitted");
         let (mut target, _, _) = decoded.into_parts();
         target.source = None;
         let face = target.geometry.faces[0].id.clone();
@@ -2284,20 +2282,17 @@ mod tests {
             &mut output,
         )
         .expect("the face writes");
-        let written = crate::F3dCodec
-            .decode(&mut Cursor::new(&output), &DecodeOptions::default())
-            .expect("the written file decodes");
+        let written = crate::test_support::native_fixture::decode_full(&output);
         assert_eq!(written.ir().geometry.faces.len(), 1);
         assert_eq!(written.ir().geometry.faces[0].sense, sense);
     }
 
     fn decoded_wire(bytes: &[u8]) -> cadmpeg_ir::CadIr {
-        let decoded = crate::F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(bytes)),
-                &DecodeOptions::default(),
-            )
-            .expect("source wire is admitted");
+        let decoded = crate::test_support::native_fixture::decode_full_with_options(
+            &f3d_with_smbh(bytes),
+            &DecodeOptions::default(),
+        )
+        .expect("source wire is admitted");
         let (mut target, _, _) = decoded.into_parts();
         target.source = None;
         target.native = cadmpeg_ir::native::Native::default();
@@ -2356,9 +2351,7 @@ mod tests {
                 &mut output,
             )
             .expect("invalid wire ownership still writes");
-            crate::F3dCodec
-                .decode(&mut Cursor::new(&output), &DecodeOptions::default())
-                .expect("the written file decodes");
+            crate::test_support::native_fixture::decode_full(&output);
             assert!(
                 generated
                     .losses

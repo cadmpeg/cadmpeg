@@ -176,9 +176,7 @@ fn protein_rejections_preserve_valid_records_and_give_up_the_rejected_record() {
         .unwrap();
     archive.write_all(&protein).unwrap();
     let bytes = archive.finish().unwrap().into_inner();
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes.clone());
     assert_eq!(
         decoded
             .ir()
@@ -291,9 +289,7 @@ fn a_zstandard_protein_archive_decodes_and_patches() {
         .unwrap();
     archive.write_all(&protein).unwrap();
     let bytes = archive.finish().unwrap().into_inner();
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode an F3D carrying a Zstandard Protein archive");
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     assert_eq!(
         decoded
             .ir()
@@ -1116,9 +1112,7 @@ fn invalid_instance_property_page_framing_gives_up_the_protein_entry() {
     properties[STREAM_HEADER_LEN + 4] ^= 1;
     let f3d = f3d_with_smbh_and_instance_properties(&synthetic_geometry_smbh(), &[properties]);
 
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(f3d.clone()), &DecodeOptions::default())
-        .expect("a permissive decode gives the Protein entry up");
+    let decoded = crate::test_support::native_fixture::decode_full(&f3d.clone());
     crate::test_support::charged_part(
         decoded.ir(),
         &decoded.report().losses,
@@ -1152,9 +1146,7 @@ fn a_protein_entry_that_is_no_archive_is_given_up() {
     archive.write_all(b"these bytes open no archive").unwrap();
     let bytes = archive.finish().unwrap().into_inner();
 
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("a permissive decode gives the Protein entry up");
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     crate::test_support::charged_part(
         decoded.ir(),
         &decoded.report().losses,
@@ -1169,9 +1161,7 @@ fn a_protein_entry_that_is_no_archive_is_given_up() {
 #[test]
 fn generated_act_native_validation_rejects_structural_drift() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated ACT decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
 
     let mut colliding_root = decoded.ir().clone();
     update_f3d_native(&mut colliding_root, |native| {
@@ -1200,9 +1190,7 @@ fn generated_act_native_validation_rejects_structural_drift() {
 fn decode_binds_revision_suffixed_protein_visual_guid() {
     let visual = "11111111-2222-3333-4444-555555555555_Post2015_Post2015";
     let f3d = f3d_with_smbh_and_protein_guids(&synthetic_geometry_smbh(), &[visual]);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .expect("revision-suffixed Protein decode");
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
 
     assert_eq!(result.ir().model.appearances.len(), 1);
     assert_eq!(
@@ -1219,10 +1207,7 @@ fn decode_binds_revision_suffixed_protein_visual_guid() {
 #[test]
 fn decode_transfers_generated_custom_attribute() {
     let f3d = f3d_with_smbh(&synthetic_geometry_with_attribute_smbh());
-    let mut cur = Cursor::new(f3d);
-    let result = F3dCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
 
     assert_eq!(result.ir().model.attributes.len(), 2);
     let attribute = result
@@ -1314,9 +1299,7 @@ fn source_less_tolerant_vertex_retains_custom_attribute_ownership() {
         .plan(EncodeInput::new(&source, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less tolerant vertex encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less tolerant vertex decode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
 
     let tolerant_vertex = round_trip
         .ir()
@@ -1355,9 +1338,7 @@ fn source_less_tolerant_vertex_retains_custom_attribute_ownership() {
 #[test]
 fn generated_f3d_rewrites_creation_timestamp() {
     let source = f3d_with_smbh(&synthetic_geometry_with_attribute_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated timestamp decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut edited, _, fidelity) = decoded.into_parts();
     let expected = 1_704_067_200_000_009.0;
     update_f3d_native(&mut edited, |native| {
@@ -1369,9 +1350,7 @@ fn generated_f3d_rewrites_creation_timestamp() {
     let mut regenerated = Vec::new();
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
         .expect("timestamp regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated timestamp decode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
     assert_eq!(
         f3d_native(round_trip.ir()).creation_timestamps[0]
             .unix_microseconds
@@ -1385,9 +1364,7 @@ fn decode_transfers_generated_sketch_curve_link() {
     let f3d = f3d_with_smbh(&synthetic_geometry_with_sketch_link_smbh(
         SketchLinkForm::Tagged("113 0 1 0 2 3"),
     ));
-    let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
 
     let link = f3d_native(result.ir())
         .sketch_curve_links
@@ -1410,9 +1387,7 @@ fn decoded_sketch_link(
     form: SketchLinkForm<'_>,
 ) -> Option<crate::records::sketch_links::SketchCurveLink> {
     let f3d = f3d_with_smbh(&synthetic_geometry_with_sketch_link_smbh(form));
-    let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
     f3d_native(result.ir()).sketch_curve_links.first().cloned()
 }
 
@@ -1466,9 +1441,7 @@ fn an_unconstrained_sketch_link_sense_round_trips_in_its_source_spelling() {
     let f3d = f3d_with_smbh(&synthetic_geometry_with_sketch_link_smbh(
         SketchLinkForm::Tagged("113 0 4294967295 0 2 3"),
     ));
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&f3d);
     assert_eq!(
         f3d_native(decoded.ir()).sketch_curve_links[0]
             .sense
@@ -1498,9 +1471,7 @@ fn an_unconstrained_sketch_link_sense_round_trips_in_its_source_spelling() {
             .any(|window| window == b"113 0 4294967295 0 2 3"),
         "the writer must re-emit the disabled sense in its source spelling"
     );
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less sketch-link round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let link = &f3d_native(round_trip.ir()).sketch_curve_links[0];
     assert_eq!(
         (link.sketch_curve_id, link.sense.map(i64::from)),

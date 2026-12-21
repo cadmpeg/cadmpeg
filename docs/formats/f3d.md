@@ -469,7 +469,14 @@ An edge's end vertex bounds the edge. On a straight carrier, the endpoint allowa
 
 Both `.smb` and `.smbh` entries carry an ASM `BinaryFile` token stream. The stream encoding — binary header, record framing, unit rules, topology records, geometry carriers, and the construction-history partition — is specified in [`asm.md`](asm.md).
 
-In CADIR v11, the retained Fusion `source_image` contains the complete ZIP archive, including each ASM history partition. The `native.f3d.asm_histories` and `asm_delta_states` arenas identify the streams and state headers, and omit per-state `transition` payloads on decode. The `asm_bulletin_boards`, `asm_entity_changes`, and `asm_history_records` arenas are empty on decode. Their rows have no separate provenance entries. An explicitly constructed document can supply these arenas and per-state `transition` payloads with the state headers.
+In CADIR v11, the retained Fusion `source_image` contains the complete ZIP archive, including each ASM history partition and every source-backed native record. On decode, when a document scope retains its `source_image` (`f3d:file:source-image#0` for a standalone `.f3d`, or `f3d:<key>@file:source-image#0` for an `.f3z` member), `native.f3d` retains:
+
+- every native record referenced by a neutral `native_ref`;
+- `asm_histories` and `asm_delta_states` headers (with per-state `transition` payloads omitted);
+- `design_intent_failures` when non-empty; and
+- `unknowns`.
+
+All other source-backed `native.f3d` arenas — including `asm_bulletin_boards`, `asm_entity_changes`, `asm_history_records`, `cam_tool_documents`, `cam_parameters`, `cam_*_definitions`, per-entity ASM B-rep arenas (`edge_continuities`, `edge_ownerships`, `vertex_ownerships`, `face_sidedness`, `face_native_keys`, `persistent_subentity_tags`, `tolerant_*`, `sketch_curve_links`, `creation_timestamps`, `persistent_design_links`, `body_native_keys`, `transform_hints`, `wire_topologies`, `body_visibilities`, `asm_face_boundaries`, `mesh_surface_sentinels`), and unlinked ACT, recipe, header, design, and sketch records — are omitted on decode and have no separate `annotations.provenance` entries. When `source_image` is retained, the same-format writer restores omitted source-backed arenas and ASM history children from `source_image` on demand during patch and synthesis. An explicitly constructed document can still supply these arenas and per-state `transition` payloads verbatim.
 
 The BREP header selects the identifier encoding. Save-format versions in `1100..10000` use the identifier intern table for the solved record sequence. No file establishes the identifier encoding of the construction-history partition of such a stream (see `asm-open-items.md` BE-04). A stream with no history boundary extends its solved record sequence to EOF; its last record can end at EOF without a record terminator. The Design segment directory name does not select the BREP identifier encoding.
 

@@ -377,6 +377,27 @@ impl<'a, 'd> Ctx<'a, 'd> {
     }
 }
 
+fn has_compacted_member(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
+    fn member_key(id: &str) -> Option<&str> {
+        id.strip_prefix("f3d:")
+            .and_then(|rest| rest.split_once('@').map(|(key, _)| key))
+    }
+    let mut all_members = crate::history_records::fast_map::FastSet::default();
+    let mut full_members = crate::history_records::fast_map::FastSet::default();
+    for (arena, records) in namespace.arenas() {
+        let never_linked = native::F3dNative::is_never_linked_source_backed(arena.as_str());
+        for record in records {
+            if let Some(key) = member_key(record.id()) {
+                all_members.insert(key);
+                if never_linked {
+                    full_members.insert(key);
+                }
+            }
+        }
+    }
+    full_members.len() < all_members.len()
+}
+
 /// Validate the `f3d` native namespace of `ir` against its decoded IR.
 pub(crate) fn validate_native(
     decode: &DecodeContext<'_>,
@@ -404,7 +425,17 @@ pub(crate) fn validate_native(
             }]);
         }
     };
-    let mut findings = validate_loaded(decode, ir, &native)?;
+    let mut findings = if !ir.fragment
+        && (native::F3dNative::is_namespace_compacted(namespace) || has_compacted_member(namespace))
+    {
+        let ctx = Ctx::new(ir, &native, decode);
+        let mut findings = Vec::new();
+        validate_design_intent_failures(&ctx, &mut findings);
+        validate_history_graphs(&ctx, &mut findings);
+        findings
+    } else {
+        validate_loaded(decode, ir, &native)?
+    };
     findings.extend(skipped.into_iter().map(|reason| Finding {
         rule: cadmpeg_ir::rule_name!("f3d/validate.skipped-native-arena-row"),
         check: Check::FragmentSkipped,

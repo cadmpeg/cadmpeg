@@ -635,7 +635,9 @@ mod tests {
         let record = cadmpeg_ir::source_fidelity::RetainedSourceRecord::from_bytes(
             "source",
             0,
-            cadmpeg_ir::source_fidelity::RetainedBytes::Inline { data: payload },
+            cadmpeg_ir::source_fidelity::RetainedBytes::Inline {
+                data: payload.into(),
+            },
         )
         .expect("source image extent");
         fidelity
