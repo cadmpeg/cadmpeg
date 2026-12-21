@@ -8,6 +8,7 @@ mod sheet_metal;
 
 mod assembly_replay;
 mod assumed_schema;
+mod blend_boundaries;
 mod blend_edge_geometry;
 mod component_mirrors;
 mod configuration_body;
@@ -822,6 +823,7 @@ mod nist_pmi_conformance;
 mod terminal_edge_ownership;
 
 mod default_properties;
+mod scrub;
 
 mod weldment_refusal;
 

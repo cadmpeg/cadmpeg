@@ -177,16 +177,30 @@ pub(super) fn pattern_body_count(list: &Ptr) -> Option<usize> {
 }
 
 /// One of a body pattern's two identifier rosters: a u32 count, that many u32,
-/// a u32 sentinel and eight zero bytes.
+/// a u32 word (i32 `-1`, `0` or another value) and eight zero bytes.
 fn pattern_body_ids(reader: &mut Reader<'_>) -> Res<Vec<V>> {
     let count = reader.u32()?;
     if count > PATTERN_BODY_ID_LIMIT {
         return Err(bad("pattern body identifier count"));
     }
     let ids = u32s(reader, count)?;
-    reader.expect_bytes(&[0xff; 4], "pattern body identifier sentinel")?;
+    reader.u32()?;
     reader.expect_zeros(8, "pattern body identifier zeros")?;
     Ok(ids)
+}
+
+/// The bytes before a body pattern's matrix index helper: the flag byte `1`, or u16 `0` and
+/// u32 `1`.
+const PATTERN_HELPER_FLAGS: [&[u8]; 2] = [&[1], &[0, 0, 1, 0, 0, 0]];
+
+/// The u16 `0` that a circular pattern writes before its axis reference, or none when the
+/// reference object follows at once.
+pub(super) fn cirpattern_axis_lead(reader: &Reader<'_>) -> usize {
+    if objat(reader, reader.p) {
+        0
+    } else {
+        2
+    }
 }
 
 /// The block of a circular pattern that writes its body identifiers: two
@@ -199,10 +213,14 @@ pub(super) fn pattern_body_block(
     let saved = reader.snapshot();
     let result = (|| -> Res<PatternBlock> {
         let first = pattern_body_ids(reader)?;
-        reader.expect_bytes(&[1], "pattern body helper flag")?;
-        if !isclass(reader, reader.p, &["moMatrixIndexHelper_c"])? {
+        let Some(flags) = PATTERN_HELPER_FLAGS.into_iter().find(|flags| {
+            reader.eq(reader.p, flags)
+                && isclass(reader, reader.p + flags.len(), &["moMatrixIndexHelper_c"])
+                    .unwrap_or(false)
+        }) else {
             return Err(bad("pattern body matrix helper"));
-        }
+        };
+        reader.skip(flags.len());
         reader.ptr(Some(&["moMatrixIndexHelper_c"]))?;
         let second = pattern_body_ids(reader)?;
         let helper_byte = reader.u8()?;
@@ -567,7 +585,7 @@ fn pattern_fields(
         let taken = reader.p >= 2
             && reader.zeros(reader.p - 2, 2)
             && isclass(reader, reader.p, &["moTempAxisRef_w"])?;
-        if !taken {
+        if !taken && cirpattern_axis_lead(reader) != 0 {
             reader.expect_bytes(&[0, 0], "cirpattern u16 0")?;
         }
         if reader.zeros(reader.p, 4) && objat(reader, reader.p + 4) {
@@ -580,9 +598,9 @@ fn pattern_fields(
         while z < PATTERN_END_GAP && reader.zeros(reader.p + z, 1) {
             z += 1;
         }
-        if z < PATTERN_END_GAP && objat(reader, reader.p + z) {
-            // The pattern ends with its axis. A temporary axis holds the
-            // axis values itself.
+        let held_axis = z < PATTERN_END_GAP && objat(reader, reader.p + z);
+        if held_axis {
+            // A temporary axis holds the axis values itself.
             if let Some(V::List(read)) = ax.value() {
                 if let [_, values @ V::List(_)] = read.as_slice() {
                     reader.note_pattern_axis(values, 0, false);
@@ -592,10 +610,19 @@ fn pattern_fields(
                 reader.note_pattern_axis_reference(axis_at);
             }
             reader.skip(z);
-            return Ok(count);
+            if !isclass(reader, reader.p, DISPLAY)? {
+                // The pattern ends with its axis.
+                return Ok(count);
+            }
+            // The pattern's display objects and its end block follow the axis.
+            display_objects(reader)?;
+            while reader.byte(reader.p)? <= 1 && isclass(reader, reader.p + 1, DISPLAY)? {
+                reader.skip(1);
+                display_objects(reader)?;
+            }
         }
         // The axis reference can end with its values, the end block following it at once.
-        if !cirpattern_end_at(reader, reader.p)? {
+        if !held_axis && !cirpattern_end_at(reader, reader.p)? {
             let tail = axistail(reader)?;
             let flag = reader.u8()?;
             if flag > 1 {

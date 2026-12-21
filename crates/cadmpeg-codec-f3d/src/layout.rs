@@ -565,7 +565,7 @@ pub(crate) mod design_parameter_tail {
 /// Spec §3.1. Record length 11 B.
 ///
 /// ```text
-/// This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 4, 5 or 6.
+/// This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6.
 /// ```
 pub(crate) mod design_parameter_wide_expression_trailer {
     /// Record length in bytes. Spec §3.1.
@@ -13666,6 +13666,21 @@ pub(crate) mod base_feature_visual_analyses {
     ];
     /// The `(offset, width)` of each field with no stated value, the header included. Spec §Records of a Base Feature design.
     pub(crate) const UNSTATED: [(usize, usize); 4] = [(0, 11), (35, 11), (56, 11), (76, 11)];
+}
+
+/// Byte offsets for the `unit_record_prefix` record.
+///
+/// Spec §Records of a Base Feature design. Record length 21 B.
+///
+/// ```text
+/// The fixed start of a unit-system record and of a ModelingLength or ModelingMass entry; the LP-ASCII key follows at offset 21.
+/// ```
+pub(crate) mod unit_record_prefix {
+    /// Offset of `zero` (`bytes[10]`). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO: usize = 11;
+    /// Stated value of `zero` (`bytes[10]`). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO_VALUE: [u8; 10] =
+        [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
 /// Byte offsets for the `base_feature_unit_system_root` record.

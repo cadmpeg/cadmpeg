@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve the complete ASM transition interval of a feature scope.
 
-use crate::history_records::states::{
-    header_previous_state_id, history_state_pair, transition_or_header_previous_state_id,
-};
+use crate::history_records::states::history_state_pair;
 use crate::history_records::AsmHistoricalEntityDelta;
 use crate::history_records::AsmHistory;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -64,6 +62,18 @@ impl OutputChain {
         if matches.next().is_some() {
             return None;
         }
+        let mut by_node = HashMap::new();
+        let mut by_id = HashMap::new();
+        for candidate in history.states() {
+            by_node
+                .entry(candidate.node_index)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(candidate.state_id));
+            by_id
+                .entry(candidate.state_id)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(candidate));
+        }
         let mut states = Vec::new();
         let mut body_deltas = Vec::new();
         let mut visited = HashSet::new();
@@ -73,21 +83,12 @@ impl OutputChain {
             }
             let transition = state.transition.as_ref()?;
             let predecessor = transition.previous_state_id?;
-            if header_previous_state_id(history, state) != Some(predecessor)
-                || transition_or_header_previous_state_id(history, state) != Some(predecessor)
-            {
+            if by_node.get(&state.next_ref?)?.as_ref()? != &predecessor {
                 return None;
             }
             states.push(state.state_id);
             body_deltas.push(&transition.topology.bodies);
-            let mut predecessors = history
-                .states()
-                .iter()
-                .filter(|candidate| candidate.state_id == predecessor);
-            state = predecessors.next()?;
-            if predecessors.next().is_some() {
-                return None;
-            }
+            state = (*by_id.get(&predecessor)?)?;
         }
         Some(Self {
             history: index,

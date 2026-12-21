@@ -129,22 +129,21 @@ fn owned_faces_in(
             return None;
         }
     }
-    let mut selected = Vec::new();
+    let mut shell_regions = std::collections::HashMap::new();
+    for shell in &ir.geometry.shells {
+        shell_regions.entry(&shell.id).or_insert(&shell.region);
+    }
+    let mut regions = std::collections::HashMap::new();
+    for region in &ir.geometry.regions {
+        regions.entry(&region.id).or_insert(region);
+    }
+    let mut selected = Vec::with_capacity(names.len());
     let mut body = None;
     for face in &ir.geometry.faces {
         let Some((family, values)) = names.remove(face.id.as_str()) else {
             continue;
         };
-        let shell = ir
-            .geometry
-            .shells
-            .iter()
-            .find(|shell| shell.id == face.shell)?;
-        let region = ir
-            .geometry
-            .regions
-            .iter()
-            .find(|region| region.id == shell.region)?;
+        let region = *regions.get(*shell_regions.get(&face.shell)?)?;
         if body.is_some_and(|body| body != &region.body) {
             return None;
         }
@@ -167,16 +166,18 @@ fn owned_faces_in(
     {
         return None;
     }
+    let body_regions = ir
+        .geometry
+        .regions
+        .iter()
+        .filter(|region| &region.body == body)
+        .map(|region| &region.id)
+        .collect::<HashSet<_>>();
     let shells = ir
         .geometry
         .shells
         .iter()
-        .filter(|shell| {
-            ir.geometry
-                .regions
-                .iter()
-                .any(|region| region.id == shell.region && &region.body == body)
-        })
+        .filter(|shell| body_regions.contains(&shell.region))
         .map(|shell| &shell.id)
         .collect::<HashSet<_>>();
     if !joined

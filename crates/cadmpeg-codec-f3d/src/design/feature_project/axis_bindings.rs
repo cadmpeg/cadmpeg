@@ -1,7 +1,7 @@
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::ids::{self, native_stream};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use std::collections::{HashMap, HashSet};
 
 pub(in crate::design) enum AxisBinding<'a> {
     OutsideAxis,
@@ -10,9 +10,9 @@ pub(in crate::design) enum AxisBinding<'a> {
 }
 
 pub(in crate::design) struct AxisBindings<'a> {
-    owners: HashMap<(&'a str, u32), Option<&'a DesignParameterOwner>>,
-    parameters: HashMap<(&'a str, u32), usize>,
-    scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
+    owners: FastMap<(&'a str, u32), Option<&'a DesignParameterOwner>>,
+    parameters: FastMap<(&'a str, u32), usize>,
+    scopes: FastMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
 }
 impl<'a> AxisBindings<'a> {
     pub(in crate::design) fn new(
@@ -24,8 +24,8 @@ impl<'a> AxisBindings<'a> {
             .iter()
             .filter(|s| s.kind() == DesignFeatureKind::WorkAxis)
             .filter_map(|s| native_stream(&s.id).map(|stream| (stream, s.record_index)))
-            .collect::<HashSet<_>>();
-        let mut scope_records = HashMap::new();
+            .collect::<FastSet<_>>();
+        let mut scope_records = FastMap::default();
         for scope in scopes {
             if let Some(stream) = native_stream(&scope.id) {
                 scope_records
@@ -41,8 +41,8 @@ impl<'a> AxisBindings<'a> {
                 axes.contains(&(stream, owner.scope_record_index()))
                     .then_some((stream, owner.record_index()))
             })
-            .collect::<HashSet<_>>();
-        let mut unique = HashMap::new();
+            .collect::<FastSet<_>>();
+        let mut unique = FastMap::default();
         for owner in owners {
             if let Some(stream) = native_stream(owner.id()) {
                 let key = (stream, owner.record_index());
@@ -54,7 +54,7 @@ impl<'a> AxisBindings<'a> {
                 }
             }
         }
-        let mut parameters = HashMap::new();
+        let mut parameters = FastMap::default();
         for parameter in native {
             let stream = native_stream(&parameter.id).unwrap_or(ids::DEFAULT_STREAM);
             *parameters

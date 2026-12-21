@@ -349,6 +349,21 @@ fn design_projection_gaps(
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
 ) -> Result<DesignProjectionGaps, CodecError> {
+    let scope_keys = native
+        .design_parameter_scopes
+        .iter()
+        .filter_map(|scope| Some((crate::ids::native_stream(&scope.id)?, scope.record_index)))
+        .collect::<std::collections::HashSet<_>>();
+    let resolved_owners = native
+        .design_parameter_owners
+        .iter()
+        .filter_map(|owner| {
+            let stream = crate::ids::native_stream(owner.id())?;
+            scope_keys
+                .contains(&(stream, owner.scope_record_index()))
+                .then_some((stream, owner.record_index()))
+        })
+        .collect::<std::collections::HashSet<_>>();
     let projected_constraint_refs = sketches
         .constraints
         .iter()
@@ -583,14 +598,7 @@ fn design_projection_gaps(
                 let Some(stream) = crate::ids::native_stream(&parameter.id) else {
                     return true;
                 };
-                !native.design_parameter_owners.iter().any(|owner| {
-                    crate::ids::native_stream(owner.id()) == Some(stream)
-                        && owner.record_index() == owner_record_index
-                        && native.design_parameter_scopes.iter().any(|scope| {
-                            crate::ids::native_stream(&scope.id) == Some(stream)
-                                && scope.record_index == owner.scope_record_index()
-                        })
-                })
+                !resolved_owners.contains(&(stream, owner_record_index))
             })
             .count(),
         untyped_parameter_units: crate::design::parameters::untyped_parameter_unit_count(
@@ -1414,6 +1422,8 @@ fn try_decode_text_model(
                     terminator: stream.terminator,
                 }),
                 sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes),
+                history_boundary: None,
+                cached_history_header: None,
             },
             decoded,
         ));
@@ -2135,20 +2145,18 @@ impl<'a> F3dDecodeSession<'a> {
         };
         let allowance = self.ctx.retained_allowance();
         let mode = prereq_mode(self.ctx, self.scan, &self.report_scope);
-        let mut prereqs = match pending {
-            Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => {
-                self.prefetched_material_assets = Some(fork.value.material_assets);
-                fork.value.prereqs
-            }
+        let BesidePrereqs {
+            mut prereqs,
+            material_assets,
+        } = match pending {
+            Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
             Some(PendingBeside::Single(fork)) if self.ctx.commit_fork(&fork) => match fork.value {
-                SingleBrepSlot::Beside(beside) => {
-                    self.prefetched_material_assets = Some(beside.material_assets);
-                    beside.prereqs
-                }
-                SingleBrepSlot::Stream(_) => prereqs::decode_with_mode(self.ctx, self.scan, mode)?,
+                SingleBrepSlot::Beside(beside) => beside,
+                SingleBrepSlot::Stream(_) => decode_beside(self.ctx, self.scan, mode)?,
             },
-            _ => prereqs::decode_with_mode(self.ctx, self.scan, mode)?,
+            _ => decode_beside(self.ctx, self.scan, mode)?,
         };
+        self.prefetched_material_assets = Some(material_assets);
         prereqs.history_retained_allowance = allowance;
         prereqs.design_body_bindings = design_body_bindings;
         self.given_up.append(&mut prereqs.given_up);
@@ -2309,7 +2317,16 @@ impl<'a> F3dDecodeSession<'a> {
                 model_body_maps_empty,
                 model_body_maps_explicitly_empty,
             } => {
-                let decoded_materials = materials::decode(self.ctx, scan)?;
+                let decoded_materials = match self.prefetched_material_assets.take() {
+                    Some(assets) => materials::bind_with_body_bindings(
+                        self.ctx,
+                        scan,
+                        assets,
+                        &prereqs.design_material_assignments,
+                        &[],
+                    )?,
+                    None => materials::decode(self.ctx, scan)?,
+                };
                 if decoded_materials.untyped_distance_properties != 0 {
                     self.untyped.insert(cadmpeg_core::decode::ArenaClass::Model);
                 }
@@ -2820,12 +2837,19 @@ pub(crate) fn finish_standalone(
     source_image: &[u8],
     prepared: StandalonePrepared<'_>,
 ) -> Result<Decoded, CodecError> {
+    let StandalonePrepared {
+        decoded,
+        body_tails,
+        histories,
+    } = prepared;
     let mut decoded = project_document(
         ctx,
-        prepared.decoded,
-        prepared.body_tails,
-        crate::design_v11::states::HistorySource::Standalone(&prepared.histories),
+        decoded,
+        body_tails,
+        crate::design_v11::states::HistorySource::Standalone(&histories),
     )?;
+    drop(histories);
+    decoded.clear_projection_inputs();
     decoded.retain_image(source_image)?;
     Ok(decoded.into_decoded())
 }
@@ -2869,7 +2893,7 @@ fn standalone(
         &decoded.ir,
         &mut decoded.body.losses,
     )?;
-    crate::xref_compose::operation_pose::project(
+    let (_, operation_protected) = crate::xref_compose::operation_pose::project_protected(
         ctx,
         &mut decoded.ir,
         &poses,
@@ -2880,7 +2904,7 @@ fn standalone(
         ctx,
         &mut decoded.ir,
         &decoded.joints,
-        &std::collections::BTreeSet::new(),
+        &operation_protected,
         &std::collections::BTreeMap::new(),
         &mut decoded.body.losses,
     )?;
@@ -2905,7 +2929,11 @@ fn standalone(
     decoded.body.losses.extend(owned);
     let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
     decoded.body.losses.extend(root_identity);
-    crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
+    crate::design::decode::units::state_document_units(
+        scan,
+        &mut decoded.ir,
+        &mut decoded.body.losses,
+    );
     Ok(decoded)
 }
 
@@ -3115,14 +3143,41 @@ fn decode_scanned_document<'a>(
         );
     }
 
-    let model_selection = crate::design::decode::body::design_model_selection(scan)?;
-    let unbound_body_bindings = crate::design::decode::body::decode_design_body_bindings(
-        ctx,
-        scan,
-        None,
-        &[],
-        &std::collections::BTreeSet::new(),
-    )?;
+    let (model_selection, unbound_body_bindings, all_body_visibility) =
+        if cadmpeg_core::parallelism() > 1 {
+            let (sel, bind, vis) = crate::scoped::scope(|scope| {
+                let sel = scope.spawn(|| crate::design::decode::body::design_model_selection(scan));
+                let vis =
+                    scope.spawn(|| crate::design::decode::body::decode_all_body_visibility(scan));
+                let bind = crate::design::decode::body::decode_design_body_bindings(
+                    ctx,
+                    scan,
+                    None,
+                    &[],
+                    &std::collections::BTreeSet::new(),
+                );
+                (
+                    sel.join()
+                        .unwrap_or_else(|_| Err(CodecError::malformed("model selection failed"))),
+                    bind,
+                    vis.join()
+                        .unwrap_or_else(|_| Err(CodecError::malformed("body visibility failed"))),
+                )
+            });
+            (sel?, bind?, Some(vis?))
+        } else {
+            (
+                crate::design::decode::body::design_model_selection(scan)?,
+                crate::design::decode::body::decode_design_body_bindings(
+                    ctx,
+                    scan,
+                    None,
+                    &[],
+                    &std::collections::BTreeSet::new(),
+                )?,
+                None,
+            )
+        };
     let model_breps = model_brep_candidates(scan, &model_selection.blob_names)?;
     let only_history_bodies = !unbound_body_bindings.is_empty()
         && unbound_body_bindings
@@ -3144,7 +3199,10 @@ fn decode_scanned_document<'a>(
         let mut brep = Brep::default();
         let mut body_visibilities = Vec::new();
         let mut decoded_brep_count = 0usize;
-        let all_body_visibility = crate::design::decode::body::decode_all_body_visibility(scan)?;
+        let all_body_visibility = match all_body_visibility {
+            Some(vis) => vis,
+            None => crate::design::decode::body::decode_all_body_visibility(scan)?,
+        };
         let mut selected_body_keys =
             std::collections::HashMap::<String, std::collections::HashSet<u64>>::new();
         let mut map_selectors =
@@ -4205,6 +4263,16 @@ pub(crate) struct AuthoredDecoded {
 }
 
 impl AuthoredDecoded {
+    fn clear_projection_inputs(&mut self) {
+        self.scope_histories = std::collections::HashMap::new();
+        self.parameters = Vec::new();
+        self.history_owners = std::collections::HashMap::new();
+        self.sketches = crate::design::sketches::Sketches::default();
+        self.tail_nodes = None;
+        self.records = crate::design_v11::records::Records::default();
+        self.joints = Vec::new();
+    }
+
     fn retain_image(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
         self.source_fidelity
             .retain_unknown_records("f3d", [preserve_source_image(bytes)])?;
@@ -4298,7 +4366,7 @@ fn decode_result(
         report
             .losses
             .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
-        crate::design::decode::units::state_document_units(scan, &mut ir);
+        crate::design::decode::units::state_document_units(scan, &mut ir, &mut report.losses);
     }
     crate::cam::project::collect(ctx, scan, &mut ir, &mut report.losses)?;
     let source = crate::report::classify_document(
@@ -4963,8 +5031,9 @@ fn decode_beside<'a>(
     scan: &ContainerScan<'a>,
     mode: prereqs::PrereqMode,
 ) -> Result<BesidePrereqs, CodecError> {
-    let prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
+    let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
     let material_assets = materials::decode_assets(ctx, scan)?;
+    prereqs.design_material_assignments = material_assets.design_assignments()?;
     Ok(BesidePrereqs {
         prereqs,
         material_assets,

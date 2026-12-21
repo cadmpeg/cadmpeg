@@ -553,7 +553,7 @@ pub(super) fn losses(
             records.selection.regions
         ),
         format!(
-            "records 198 to 203 (timeline context counter {COUNTER} = 1, owner collection, B65B5682, dependency table and persistent-id table: the Revolve's members, edges and two persistent identities in the orders f3d-open-items.md DR-882 and DR-891 state for an Extrude)"
+            "records 198 to 203 (timeline context counter {COUNTER} = 1, owner collection, B65B5682, dependency table and persistent-id table: the Revolve's members, edges and two persistent identities in the orders f3d-open-items.md DR-882 and DR-919 state for an Extrude)"
         ),
         format!(
             "records {} to {} (the allocation order of the Revolve's records: the scope, the groups and selections each followed by its own records, the AlongAngle owner, the start record with its own records, the scope's record-timestamp table, companion and tracked results, the side and body entries, then the identity wrappers, the two selection identities and the axis tracking carrier)",
@@ -587,7 +587,7 @@ pub(super) fn losses(
     }
     if ctx.sketches.len() > 1 {
         entries.push(
-            "records 199, 200 and 201 (owner collection, B65B5682 and dependency table: f3d-open-items.md DR-891's orders, stated for one Sketch item, applied item by item)".to_owned(),
+            "records 199, 200 and 201 (owner collection, B65B5682 and dependency table: f3d-open-items.md DR-919's orders, stated for one Sketch item, applied item by item)".to_owned(),
         );
     }
     cadmpeg_ir::codec::write::record_residual_unavailable(

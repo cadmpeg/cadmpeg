@@ -142,7 +142,7 @@ fn wire_self_consistency_checks_all_derived_fields() {
             "terminal_encoding" => invalid[field] = cadmpeg_core::json!("selector2"),
             "payload" => invalid["frame"][field] = cadmpeg_core::json!("090f070b26"),
             "header_token" => invalid["frame"][field] = cadmpeg_core::json!(256),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(json::from_value::<CatiaConsolidatedFourReferenceEdge>(invalid).is_err());
     }

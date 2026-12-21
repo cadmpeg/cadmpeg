@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve feature lineage to `SolidCraft` face references.
 
-use std::collections::BTreeSet;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::lower::{Lineage, ProducerMeta};
 use cadmpeg_core::{json, CodecError};
@@ -30,128 +31,170 @@ pub(super) struct ResolvedEdge {
     pub edge_ref: Option<Value>,
 }
 
-pub(super) fn resolve_edge(
-    ir: &CadIr,
-    lineage: &Lineage,
-    pick: &Picked,
-) -> Result<ResolvedEdge, CodecError> {
-    use cadmpeg_ir::design::names::NativeNameValue;
-    use cadmpeg_ir::design::selection::PickDomain;
-    use cadmpeg_ir::geometry::InlineCurve;
-    let named = resolve_edge_name(ir, lineage, pick)?;
-    let bounded = matches!(&pick.target, PickTarget::Entity(name) if matches!(unwrap_modified(name), TopoName::Bounded { .. }));
-    let name = named.as_ref().map(|(_, name)| name.clone()).or_else(|| {
-        (!bounded)
-            .then(|| {
-                pick.native.as_ref().and_then(|native| match &native.value {
-                    NativeNameValue::Text(name) if native.codec.as_str() == "solidcraft" => {
-                        Some(name.as_str().to_owned())
-                    }
-                    _ => None,
+pub(super) fn edge_resolver<'a>(
+    ir: &'a CadIr,
+    lineage: &'a Lineage,
+) -> impl Fn(&Picked) -> Result<ResolvedEdge, CodecError> + 'a {
+    let edges = OnceCell::new();
+    let curves = OnceCell::new();
+    let vertices = OnceCell::new();
+    let points = OnceCell::new();
+    move |pick| {
+        use cadmpeg_ir::design::names::NativeNameValue;
+        use cadmpeg_ir::design::selection::PickDomain;
+        use cadmpeg_ir::geometry::InlineCurve;
+        let named = resolve_edge_name(ir, lineage, pick)?;
+        let bounded = matches!(&pick.target, PickTarget::Entity(name) if matches!(unwrap_modified(name), TopoName::Bounded { .. }));
+        let name = named.as_ref().map(|(_, name)| name.clone()).or_else(|| {
+            (!bounded)
+                .then(|| {
+                    pick.native.as_ref().and_then(|native| match &native.value {
+                        NativeNameValue::Text(name) if native.codec.as_str() == "solidcraft" => {
+                            Some(name.as_str().to_owned())
+                        }
+                        _ => None,
+                    })
                 })
-            })
-            .flatten()
-    });
-    let interval = match &pick.domain {
-        Some(PickDomain::EdgeInterval { start, end }) => Some(start.get().midpoint(end.get())),
-        _ => None,
-    };
-    let witness = pick.witness.as_ref();
-    let location = witness.and_then(|w| {
-        w.point
-            .map(point)
-            .or_else(|| {
-                w.curves.first().and_then(|curve| match curve {
-                    InlineCurve::Line(line) => interval.map(|t| {
-                        let origin = point(line.origin());
-                        let direction = vec3(line.direction());
-                        std::array::from_fn(|i| origin[i] + direction[i] * t)
-                    }),
-                    InlineCurve::Circle(circle) => {
-                        let angle = interval.unwrap_or(0.0);
-                        let origin = point(circle.center());
-                        let x = vec3(*circle.frame().reference());
-                        let y = cross(vec3(*circle.frame().axis()), x);
-                        Some(std::array::from_fn(|i| {
-                            origin[i]
-                                + circle.radius().get() * (x[i] * angle.cos() + y[i] * angle.sin())
-                        }))
-                    }
-                    _ => None,
-                })
-            })
-            .or_else(|| w.frame.as_ref().map(|frame| point(frame.origin)))
-    });
-    let location = location.or_else(|| {
-        use cadmpeg_ir::design::refs::EntityRef;
-        use cadmpeg_ir::geometry::SolvedCurveGeometry;
-        use cadmpeg_ir::topology::EdgeCarrier;
-        let edge_id = pick.resolved.as_ref()?.iter().find_map(|id| match id {
-            EntityRef::Edge(id) => Some(id),
+                .flatten()
+        });
+        let interval = match &pick.domain {
+            Some(PickDomain::EdgeInterval { start, end }) => Some(start.get().midpoint(end.get())),
             _ => None,
-        })?;
-        let edge = ir.geometry.edges.iter().find(|edge| &edge.id == edge_id)?;
-        let (curve_id, interval) = match &edge.carrier {
-            EdgeCarrier::Bounded(id, range) => (id, Some(range.endpoints())),
-            EdgeCarrier::Curve(id) => (id, None),
-            _ => return None,
         };
-        let curve = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| &curve.id == curve_id)?;
-        let interval = interval.or_else(|| curve.parameter_range.map(Into::into));
-        match curve.geometry.solved()? {
-            SolvedCurveGeometry::Line(line) => {
-                let Some([a, b]) = interval else {
-                    let ends = edge.ends.as_ref()?;
-                    let vertex_point = |id| {
-                        let vertex = ir.geometry.vertices.iter().find(|v| &v.id == id)?;
-                        let position = ir.geometry.points.iter().find(|p| p.id == vertex.point)?;
-                        Some(point(position.position()))
+        let witness = pick.witness.as_ref();
+        let location = witness.and_then(|w| {
+            w.point
+                .map(point)
+                .or_else(|| {
+                    w.curves.first().and_then(|curve| match curve {
+                        InlineCurve::Line(line) => interval.map(|t| {
+                            let origin = point(line.origin());
+                            let direction = vec3(line.direction());
+                            std::array::from_fn(|i| origin[i] + direction[i] * t)
+                        }),
+                        InlineCurve::Circle(circle) => {
+                            let angle = interval.unwrap_or(0.0);
+                            let origin = point(circle.center());
+                            let x = vec3(*circle.frame().reference());
+                            let y = cross(vec3(*circle.frame().axis()), x);
+                            Some(std::array::from_fn(|i| {
+                                origin[i]
+                                    + circle.radius().get()
+                                        * (x[i] * angle.cos() + y[i] * angle.sin())
+                            }))
+                        }
+                        _ => None,
+                    })
+                })
+                .or_else(|| w.frame.as_ref().map(|frame| point(frame.origin)))
+        });
+        let location = location.or_else(|| {
+            use cadmpeg_ir::design::refs::EntityRef;
+            use cadmpeg_ir::geometry::SolvedCurveGeometry;
+            use cadmpeg_ir::topology::EdgeCarrier;
+            let edge_id = pick.resolved.as_ref()?.iter().find_map(|id| match id {
+                EntityRef::Edge(id) => Some(id),
+                _ => None,
+            })?;
+            let edge = edges
+                .get_or_init(|| {
+                    ir.geometry
+                        .edges
+                        .iter()
+                        .rev()
+                        .map(|x| (&x.id, x))
+                        .collect::<BTreeMap<_, _>>()
+                })
+                .get(edge_id)
+                .copied()?;
+            let (curve_id, interval) = match &edge.carrier {
+                EdgeCarrier::Bounded(id, range) => (id, Some(range.endpoints())),
+                EdgeCarrier::Curve(id) => (id, None),
+                _ => return None,
+            };
+            let curve = curves
+                .get_or_init(|| {
+                    ir.geometry
+                        .curves
+                        .iter()
+                        .rev()
+                        .map(|x| (&x.id, x))
+                        .collect::<BTreeMap<_, _>>()
+                })
+                .get(curve_id)
+                .copied()?;
+            let interval = interval.or_else(|| curve.parameter_range.map(Into::into));
+            match curve.geometry.solved()? {
+                SolvedCurveGeometry::Line(line) => {
+                    let Some([a, b]) = interval else {
+                        let ends = edge.ends.as_ref()?;
+                        let vertex_point = |id| {
+                            let vertex = vertices
+                                .get_or_init(|| {
+                                    ir.geometry
+                                        .vertices
+                                        .iter()
+                                        .rev()
+                                        .map(|x| (&x.id, x))
+                                        .collect::<BTreeMap<_, _>>()
+                                })
+                                .get(id)
+                                .copied()?;
+                            let position = points
+                                .get_or_init(|| {
+                                    ir.geometry
+                                        .points
+                                        .iter()
+                                        .rev()
+                                        .map(|x| (&x.id, x))
+                                        .collect::<BTreeMap<_, _>>()
+                                })
+                                .get(&vertex.point)
+                                .copied()?;
+                            Some(point(position.position()))
+                        };
+                        let start = vertex_point(&ends.start)?;
+                        let end = vertex_point(&ends.end)?;
+                        return (start != end)
+                            .then(|| std::array::from_fn(|i| start[i].midpoint(end[i])));
                     };
-                    let start = vertex_point(&ends.start)?;
-                    let end = vertex_point(&ends.end)?;
-                    return (start != end)
-                        .then(|| std::array::from_fn(|i| start[i].midpoint(end[i])));
-                };
-                if a >= b {
-                    return None;
+                    if a >= b {
+                        return None;
+                    }
+                    let t = a.midpoint(b);
+                    let origin = point(line.origin());
+                    let direction = vec3(line.direction());
+                    Some(std::array::from_fn(|i| origin[i] + direction[i] * t))
                 }
-                let t = a.midpoint(b);
-                let origin = point(line.origin());
-                let direction = vec3(line.direction());
-                Some(std::array::from_fn(|i| origin[i] + direction[i] * t))
+                SolvedCurveGeometry::Circle(circle) => {
+                    let t = match interval {
+                        Some([a, b]) if a < b => a.midpoint(b),
+                        Some(_) => return None,
+                        None if edge.ends.is_none() => 0.0,
+                        None => return None,
+                    };
+                    let center = point(circle.center());
+                    let x = vec3(*circle.frame().reference());
+                    let y = cross(vec3(*circle.frame().axis()), x);
+                    Some(std::array::from_fn(|i| {
+                        center[i] + circle.radius().get() * (x[i] * t.cos() + y[i] * t.sin())
+                    }))
+                }
+                _ => None,
             }
-            SolvedCurveGeometry::Circle(circle) => {
-                let t = match interval {
-                    Some([a, b]) if a < b => a.midpoint(b),
-                    Some(_) => return None,
-                    None if edge.ends.is_none() => 0.0,
-                    None => return None,
-                };
-                let center = point(circle.center());
-                let x = vec3(*circle.frame().reference());
-                let y = cross(vec3(*circle.frame().axis()), x);
-                Some(std::array::from_fn(|i| {
-                    center[i] + circle.radius().get() * (x[i] * t.cos() + y[i] * t.sin())
-                }))
-            }
-            _ => None,
-        }
-    });
-    let point = location
-        .filter(|p| p.iter().all(|v| v.is_finite()))
-        .ok_or_else(|| {
-            CodecError::NotImplemented("SolidCraft edge has no interior witness point".into())
-        })?;
-    Ok(ResolvedEdge {
-        body: named.map(|(body, _)| body),
-        name,
-        point,
-        edge_ref: None,
-    })
+        });
+        let point = location
+            .filter(|p| p.iter().all(|v| v.is_finite()))
+            .ok_or_else(|| {
+                CodecError::NotImplemented("SolidCraft edge has no interior witness point".into())
+            })?;
+        Ok(ResolvedEdge {
+            body: named.map(|(body, _)| body),
+            name,
+            point,
+            edge_ref: None,
+        })
+    }
 }
 
 fn fail() -> CodecError {

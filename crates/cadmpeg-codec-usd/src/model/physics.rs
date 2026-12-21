@@ -5,6 +5,8 @@
 //! angles from degrees to radians. At design depth each joint is a design
 //! `Joint` feature on the joint's local frames (`crate::joint`).
 
+mod primitive;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeDepth;
@@ -147,7 +149,7 @@ impl super::Builder<'_, '_, '_, '_> {
         key: &str,
         owner: PhysicsOwner,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        let schemas = prim.api_schemas();
+        let schemas = crate::schema::physx::applied(prim);
         let occurrence = PhysicsTarget::Occurrence {
             occurrence: crate::ids::occurrence(&prim.path),
         };

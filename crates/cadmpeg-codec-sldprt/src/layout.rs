@@ -2080,7 +2080,7 @@ pub(crate) mod constructed_reference_plane_matrix_frame {
 /// Spec §2. Record length 81 B.
 ///
 /// ```text
-/// Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
+/// Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moConstraintCoincLineParallelPlaneRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
 /// ```
 pub(crate) mod constructed_reference_plane_minimal_frame {
     /// Record length in bytes. Spec §2.
@@ -5209,6 +5209,28 @@ pub(crate) mod bend_block_trailer {
     pub(crate) const END_MARKS: usize = 55;
 }
 
+/// Byte offsets for the `bend_line_reference_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 93 B.
+pub(crate) mod bend_line_reference_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 93;
+    /// Offset of `zero` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 0;
+    /// Offset of `version` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VERSION: usize = 4;
+    /// Offset of `version_gap` (`bytes[12]`). Spec §Extrusion feature objects.
+    pub(crate) const VERSION_GAP: usize = 8;
+    /// Offset of `minus_one` (`i32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const MINUS_ONE: usize = 20;
+    /// Offset of `values_lead` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const VALUES_LEAD: usize = 24;
+    /// Offset of `values` (`bytes[56]`). Spec §Extrusion feature objects.
+    pub(crate) const VALUES: usize = 32;
+    /// Offset of `trailer` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const TRAILER: usize = 88;
+}
+
 /// Byte offsets for the `bend_flange_block_lead` record.
 ///
 /// Spec §Extrusion feature objects. Record length 47 B.
@@ -5411,6 +5433,18 @@ pub(crate) mod flat_pattern_tail_block {
     pub(crate) const MINUS_ONE: usize = 160;
     /// Offset of `end_zero` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const END_ZERO: usize = 164;
+}
+
+/// Byte offsets for the `fold_head` record.
+///
+/// Spec §Extrusion feature objects. Record length 58 B.
+///
+/// ```text
+/// The bytes a sheet-metal fold (`moFold_c`) or unfold (`moUnFold_c`) writes after its feature-object block, before its mark record.
+/// ```
+pub(crate) mod fold_head {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 58;
 }
 
 /// Byte offsets for the `ui_bend_trailer` record.

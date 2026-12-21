@@ -43,9 +43,10 @@ pub(crate) enum F3dLossCode {
     CamToolUnitUnread,
     /// A counted display override candidate fails its local grammar.
     SceneOverrideRefused,
-    /// The `AssetSettings` direction pair is neither the Y-up nor the Z-up
-    /// form, or its two copies differ; the document states no up axis.
+    /// Neither `AssetSettings` direction pair is a recognised up-axis form.
     SettingsUpAxisUnrecognized,
+    /// A recognised direction pair supplies the axis when the pairs differ.
+    SettingsUpAxisCopyAssumed,
     /// Record 0 is present in a design stream but closes no `AssetSettings`
     /// form and holds no agreeing stored pairs at the offsets of the 494-byte
     /// form, or holds another key; the document states no up axis.
@@ -64,6 +65,16 @@ pub(crate) enum F3dLossCode {
     ContourSettingsRuleReferenceAssumed,
     ContourRuleFirstRadiusAssumed,
     ContourMaterialScalarFactorAssumed,
+    /// No `AssetSettings` record that the decoder reads names a unit system
+    /// whose display length unit it reads, and the `Custom` system of the
+    /// `UnitSystems` collection supplies it.
+    SettingsLengthUnitCustomAssumed,
+    /// The registered `AssetSettings` record names no unit system whose
+    /// display length unit the decoder reads, and record 0 supplies it.
+    SettingsLengthUnitRecordZeroAssumed,
+    /// The preset unit-system record that record 0 names does not hold ten
+    /// zero bytes after its header, and its key supplies the unit.
+    SettingsLengthUnitPrefixAssumed,
     ContourInlineThicknessAssumed,
     ContourDistanceDatabaseUnitAssumed,
     ContourCachedOwnerDistanceAssumed,
@@ -159,6 +170,10 @@ pub(crate) enum F3dLossCode {
     /// third pad byte after two point references, and that project to a
     /// planar sketch entity, are read as fixed lines.
     SketchFixedLineAssumed,
+    /// Planar sketches with a scope placement frame whose translation is
+    /// neither the foot of the design origin nor a `WorkPlane` origin with the
+    /// same normal start their coordinates at the stored translation.
+    SketchOriginAssumed,
     /// A `Linear Dimension*` annotation frame that stores one curve operand
     /// and no null locus is read as the single-source offset form.
     SketchOffsetOneOperandAssumed,
@@ -281,6 +296,9 @@ pub(crate) enum F3dLossCode {
     /// Projected Design assembly joints assumed active because no suppression
     /// byte of their motion record was read.
     AssemblyJointActivationAssumed,
+    /// Rigid-group members whose stored pose disagrees with the frame that the
+    /// other members share, placed in the shared frame.
+    AssemblyRigidGroupMajorityAssumed,
     /// Projected Design assembly joints whose motion record stores a
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
@@ -674,6 +692,10 @@ pub(crate) enum F3dLossCode {
     /// An evaluation before an unread timeline item that moves, creates, or
     /// re-owns occurrences takes the current poses and occurrence membership.
     HistoryStatePosesAssumed,
+    /// The state after a timeline item that creates, moves, or re-owns
+    /// occurrences and stores no history state is taken to be the state of
+    /// each history at the item, which no assembly item changes.
+    HistoryStateHeld,
     /// The state after a timeline item is taken from the chain of the
     /// history that the walk places it in, which its scope tail does not
     /// state.
@@ -707,6 +729,7 @@ pub(crate) enum F3dLossCode {
     /// the one distinct assignment of edges that two of each member's faces
     /// share.
     HistoricalEdgeSelectionFirstSidePairAssumed,
+    HistoricalEdgeSelectionSideNeighborAssumed,
     /// A Chamfer face member keeps a loop edge of its face whose continuity
     /// with the adjacent face is undetermined, with the assumption that the
     /// edge is sharp.
@@ -804,7 +827,6 @@ pub(crate) enum F3dLossCode {
     /// An Extrude profile names a Sketch entity that the Design stream does not register.
     FeatureExtrudeProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
-    FeatureExtrudeSymmetricDistanceAssumed,
     /// A symmetric Extrude lacks both a native measurement word and a stored-state cap-plane proof.
     FeatureExtrudeSymmetricMeasureUnstated,
     FeatureExtrudeAuxiliarySelectionNative,
@@ -856,6 +878,10 @@ pub(crate) enum F3dLossCode {
     FeatureProfileDensificationCapped,
     /// Extrude profile selections skipped a self-crossing loop split at a local cap.
     FeatureProfileCrossingLoopCapped,
+    /// Extrude profile selections took bounded faces of the curve arrangement as the region.
+    FeatureProfileArrangementRegionAssumed,
+    /// Extrude profile selections took the region set whose boundary equals an after-state cap.
+    FeatureProfileAfterStateCapAssumed,
     /// Extrude profile selections split a self-crossing loop by curve-use counts alone.
     FeatureProfileCrossingLoopAssumed,
     FeatureProfileCoincidentDirectionAssumed,
@@ -1108,6 +1134,7 @@ pub(crate) enum F3dLossCode {
     FeatureShellGroupRolesAssumed,
     /// A compact, marked, or counted `Shell` prefix stores an offset-21 Boolean whose Shell option is unresolved.
     FeatureShellPrefixFlagAssumed,
+    FeatureShellSlotOrderAssumed,
     /// `SurfaceTrim` group members without a decoded operand record project by group role.
     FeatureTrimMemberTypeAssumed,
     /// An Extrude bounded-face operand drops fallback faces that one recipe operand contradicts.
@@ -1430,6 +1457,7 @@ impl F3dLossCode {
             Self::CamToolUnitAssumed => "cam.tool-unit-assumed",
             Self::CamToolUnitUnread => "cam.tool-unit-unread",
             Self::SceneOverrideRefused => "scene.override-refused",
+            Self::SettingsUpAxisCopyAssumed => "settings.up-axis-copy-assumed",
             Self::SettingsUpAxisUnrecognized => "settings.up-axis-unrecognized",
             Self::SettingsUpAxisRecordUnreadable => "settings.up-axis-record-unreadable",
             Self::SceneVisibilityNative => "scene.visibility-native",
@@ -1449,6 +1477,9 @@ impl F3dLossCode {
             Self::ContourMaterialScalarFactorAssumed => {
                 "feature.contour-material-scalar-factor-assumed"
             }
+            Self::SettingsLengthUnitCustomAssumed => "settings.length-unit-custom-assumed",
+            Self::SettingsLengthUnitRecordZeroAssumed => "settings.length-unit-record-zero-assumed",
+            Self::SettingsLengthUnitPrefixAssumed => "settings.length-unit-prefix-assumed",
             Self::ContourInlineThicknessAssumed => "feature.contour-inline-thickness-assumed",
             Self::ContourDistanceDatabaseUnitAssumed => {
                 "feature.contour-distance-database-unit-assumed"
@@ -1516,6 +1547,7 @@ impl F3dLossCode {
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
             Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
+            Self::SketchOriginAssumed => "sketch.origin-assumed",
             Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
@@ -1587,6 +1619,7 @@ impl F3dLossCode {
             Self::AssemblyJointMotionUndecoded => "assembly.joint-motion-undecoded",
             Self::AssemblyJointRestUnprojected => "assembly.joint-rest-unprojected",
             Self::AssemblyDesignJointUnprojected => "assembly.design-joint-unprojected",
+            Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
@@ -1844,6 +1877,7 @@ impl F3dLossCode {
             Self::HistoryStateMemberBodyInherited => "history.state-member-body-inherited",
             Self::HistoryStateNameInherited => "history.state-name-inherited",
             Self::HistoryStatePosesAssumed => "history.state-poses-assumed",
+            Self::HistoryStateHeld => "history.state-held",
             Self::HistoryStateInferred => "history.state-inferred",
             Self::HistorySketchOwnerAssumed => "history.sketch-owner-assumed",
             Self::HistoryMemberComponentUnstated => "history.member-component-unstated",
@@ -1862,6 +1896,9 @@ impl F3dLossCode {
             }
             Self::HistoricalEdgeSelectionLeftoverAssumed => {
                 "history.edge-selection-leftover-assumed"
+            }
+            Self::HistoricalEdgeSelectionSideNeighborAssumed => {
+                "history.edge-selection-side-neighbor-assumed"
             }
             Self::HistoricalEdgeSelectionFirstSidePairAssumed => {
                 "history.edge-selection-first-side-pair-assumed"
@@ -1919,9 +1956,6 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeProfileSketchAbsent => "feature.extrude-profile-sketch-absent",
             Self::FeatureExtrudeSurfaceProfileAssumed => "feature.extrude-surface-profile-assumed",
-            Self::FeatureExtrudeSymmetricDistanceAssumed => {
-                "feature.extrude-symmetric-distance-assumed"
-            }
             Self::FeatureExtrudeSymmetricMeasureUnstated => {
                 "feature.extrude-symmetric-measure-unstated"
             }
@@ -1965,6 +1999,10 @@ impl F3dLossCode {
             Self::FeatureProfileCrossingRunsCapped => "feature.profile-crossing-runs-capped",
             Self::FeatureProfileDensificationCapped => "feature.profile-densification-capped",
             Self::FeatureProfileCrossingLoopCapped => "feature.profile-crossing-loop-capped",
+            Self::FeatureProfileArrangementRegionAssumed => {
+                "feature.profile-arrangement-region-assumed"
+            }
+            Self::FeatureProfileAfterStateCapAssumed => "feature.profile-after-state-cap-assumed",
             Self::FeatureProfileCrossingLoopAssumed => "feature.profile-crossing-loop-assumed",
             Self::FeatureProfileLoopFlagsAssumed => "feature.profile-loop-flags-assumed",
             Self::FeatureProfileCoincidentDirectionAssumed => {
@@ -2205,6 +2243,7 @@ impl F3dLossCode {
             Self::FeatureShellTableMembersAssumed => "feature.shell-table-members-assumed",
             Self::FeatureShellRemovedFacesAssumed => "feature.shell-removed-faces-assumed",
             Self::FeatureShellGroupRolesAssumed => "feature.shell-group-roles-assumed",
+            Self::FeatureShellSlotOrderAssumed => "feature.shell-slot-order-assumed",
             Self::FeatureShellPrefixFlagAssumed => "feature.shell-prefix-flag-assumed",
             Self::FeatureTrimMemberTypeAssumed => "feature.trim-member-type-assumed",
             Self::FeatureExtrudeTargetDisputed => "feature.extrude-target-disputed",
@@ -2389,6 +2428,7 @@ impl F3dLossCode {
             Self::CamParameterUnitUnread => Severity::Warning,
             Self::CamToolUnitAssumed => Severity::Warning,
             Self::CamToolUnitUnread => Severity::Warning,
+            Self::SettingsUpAxisCopyAssumed => Severity::Warning,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => Severity::Warning,
@@ -2425,6 +2465,9 @@ impl F3dLossCode {
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
+            Self::SettingsLengthUnitCustomAssumed => Severity::Warning,
+            Self::SettingsLengthUnitRecordZeroAssumed => Severity::Warning,
+            Self::SettingsLengthUnitPrefixAssumed => Severity::Warning,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
             Self::DimensionPairedFlagUnread => Severity::Info,
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
@@ -2526,6 +2569,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -2582,6 +2626,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
+            | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -2736,6 +2781,7 @@ impl F3dLossCode {
             | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
+            | Self::HistoryStateHeld
             | Self::HistoryStateInferred
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
@@ -2747,6 +2793,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
+            | Self::HistoricalEdgeSelectionSideNeighborAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -2785,7 +2832,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
-            | Self::FeatureExtrudeSymmetricDistanceAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
@@ -2816,6 +2862,8 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingRunsCapped
             | Self::FeatureProfileDensificationCapped
             | Self::FeatureProfileCrossingLoopCapped
+            | Self::FeatureProfileArrangementRegionAssumed
+            | Self::FeatureProfileAfterStateCapAssumed
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
@@ -2961,6 +3009,7 @@ impl F3dLossCode {
             | Self::FeatureShellTableMembersAssumed
             | Self::FeatureShellRemovedFacesAssumed
             | Self::FeatureShellGroupRolesAssumed
+            | Self::FeatureShellSlotOrderAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
@@ -3074,6 +3123,7 @@ impl F3dLossCode {
             Self::CamParameterUnitUnread => LossTaxonomy::ObjectRecordsUntransferred,
             Self::CamToolUnitAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CamToolUnitUnread => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::SettingsUpAxisCopyAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => LossTaxonomy::RecordNotTyped,
@@ -3102,6 +3152,9 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => LossTaxonomy::FeatureHistoryRetained,
+            Self::SettingsLengthUnitCustomAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::SettingsLengthUnitRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::SettingsLengthUnitPrefixAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => {
                 LossTaxonomy::FeatureHistoryRetained
             }
@@ -3147,6 +3200,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -3371,6 +3425,7 @@ impl F3dLossCode {
             | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
+            | Self::HistoryStateHeld
             | Self::HistoryStateInferred
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
@@ -3382,6 +3437,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
+            | Self::HistoricalEdgeSelectionSideNeighborAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -3415,7 +3471,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
-            | Self::FeatureExtrudeSymmetricDistanceAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
@@ -3446,6 +3501,8 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingRunsCapped
             | Self::FeatureProfileDensificationCapped
             | Self::FeatureProfileCrossingLoopCapped
+            | Self::FeatureProfileArrangementRegionAssumed
+            | Self::FeatureProfileAfterStateCapAssumed
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
@@ -3591,6 +3648,7 @@ impl F3dLossCode {
             | Self::FeatureShellTableMembersAssumed
             | Self::FeatureShellRemovedFacesAssumed
             | Self::FeatureShellGroupRolesAssumed
+            | Self::FeatureShellSlotOrderAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
@@ -3606,6 +3664,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
+            | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -3849,6 +3908,7 @@ mod tests {
                 "cam.tool-unit-unread",
                 "scene.override-refused",
                 "settings.up-axis-unrecognized",
+                "settings.up-axis-copy-assumed",
                 "settings.up-axis-record-unreadable",
                 "scene.visibility-native",
                 "settings.up-axis-record-zero-assumed",
@@ -3859,6 +3919,9 @@ mod tests {
                 "feature.contour-settings-rule-reference-assumed",
                 "feature.contour-rule-first-radius-assumed",
                 "feature.contour-material-scalar-factor-assumed",
+                "settings.length-unit-custom-assumed",
+                "settings.length-unit-record-zero-assumed",
+                "settings.length-unit-prefix-assumed",
                 "feature.contour-inline-thickness-assumed",
                 "feature.contour-distance-database-unit-assumed",
                 "feature.contour-cached-owner-distance-assumed",
@@ -3913,6 +3976,7 @@ mod tests {
                 "sketch.curve-tail-construction-assumed",
                 "sketch.ellipse-construction-assumed",
                 "sketch.fixed-line-assumed",
+                "sketch.origin-assumed",
                 "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",
@@ -3970,6 +4034,7 @@ mod tests {
                 "assembly.joint-rest-unprojected",
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
+                "assembly.rigid-group-majority-assumed",
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
@@ -4155,6 +4220,7 @@ mod tests {
                 "history.state-member-body-inherited",
                 "history.state-name-inherited",
                 "history.state-poses-assumed",
+                "history.state-held",
                 "history.state-inferred",
                 "history.sketch-owner-assumed",
                 "history.member-component-unstated",
@@ -4167,6 +4233,7 @@ mod tests {
                 "history.edge-selection-deleted-set-assumed",
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
+                "history.edge-selection-side-neighbor-assumed",
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-face-member-changed-face-assumed",
                 "history.edge-history-inferred",
@@ -4207,7 +4274,6 @@ mod tests {
                 "feature.extrude-profile-group-union-assumed",
                 "feature.extrude-profile-sketch-absent",
                 "feature.extrude-surface-profile-assumed",
-                "feature.extrude-symmetric-distance-assumed",
                 "feature.extrude-symmetric-measure-unstated",
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",
@@ -4238,6 +4304,8 @@ mod tests {
                 "feature.profile-crossing-runs-capped",
                 "feature.profile-densification-capped",
                 "feature.profile-crossing-loop-capped",
+                "feature.profile-arrangement-region-assumed",
+                "feature.profile-after-state-cap-assumed",
                 "feature.profile-crossing-loop-assumed",
                 "feature.profile-coincident-direction-assumed",
                 "feature.profile-coincident-boundary-assumed",
@@ -4383,6 +4451,7 @@ mod tests {
                 "feature.shell-removed-faces-assumed",
                 "feature.shell-group-roles-assumed",
                 "feature.shell-prefix-flag-assumed",
+                "feature.shell-slot-order-assumed",
                 "feature.trim-member-type-assumed",
                 "feature.face-operand-fallback-contradicted",
                 "feature.face-operand-fallback-replaced-by-recipe-edge",

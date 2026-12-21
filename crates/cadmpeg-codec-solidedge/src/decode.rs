@@ -34,16 +34,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description())
         }),
     );
+    let mut body_keys = std::collections::BTreeMap::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();
     let drawing = crate::drawing::is_drawing(ctx, &snapshot)?;
     if !ctx.container_only() && drawing {
         crate::drawing::project(ctx, &snapshot, &mut ir, &mut body.losses)?;
+        ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
     }
     if !ctx.container_only() && !drawing {
+        let member = container::DocStreams::select(ctx, &snapshot, &mut body.losses)?;
         let definition = root_definition();
         let mut product = ProductDefinition::root(definition.clone(), ExternalDocument::default());
-        let cluster = match snapshot.stream(settings::CLUSTER_STREAM) {
-            Some(entry) => match snapshot.open(ctx, entry) {
+        let cluster = match member.stream(settings::CLUSTER_STREAM) {
+            Some(entry) => match member.open(ctx, entry) {
                 Ok(cluster) => Ok(cluster),
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => Err(format!(
@@ -72,34 +75,24 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         ir.model.product_definitions.push(product);
         let design = ctx.depth() >= DecodeDepth::Design;
         if design {
-            sheet_metal::project_rule(ctx, &snapshot, &definition, &mut ir, &mut body.losses)?;
+            sheet_metal::project_rule(ctx, &member, &definition, &mut ir, &mut body.losses)?;
         }
         if let Err(reason) = &cluster {
-            assembly::cluster_unread(&snapshot, reason, &mut body.losses);
+            assembly::cluster_unread(&member, reason, &mut body.losses);
         }
         if let Ok(cluster) = cluster {
             assembly::project(
                 ctx,
-                &snapshot,
+                &member,
                 cluster,
                 &definition,
                 &mut ir,
                 &mut body.losses,
             )?;
-            if design {
-                features::project(
-                    ctx,
-                    &snapshot,
-                    cluster,
-                    &definition,
-                    &mut ir,
-                    &mut body.losses,
-                )?;
-            }
         }
         sheet_metal::complete_scope(&mut ir);
-        let displays = match snapshot.stream(parts_lite::STREAM) {
-            Some(entry) => match snapshot.open(ctx, entry) {
+        let displays = match member.stream(parts_lite::STREAM) {
+            Some(entry) => match member.open(ctx, entry) {
                 Ok(stream) => {
                     if stream.window().is_empty() {
                         body.losses.push(SolidEdgeLossCode::BodyDisplayUnread.note(
@@ -125,7 +118,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             let CompoundEntry::Stream(entry) = entry else {
                 continue;
             };
-            if !partition::is_primary(entry.path()) {
+            if !member
+                .relative(entry.path())
+                .is_some_and(partition::is_primary)
+            {
                 continue;
             }
             found = true;
@@ -242,6 +238,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     candidate.native,
                     |_| Ok(Ok::<_, CodecError>(())),
                 )??;
+                body_keys.extend(brep::body_keys(&records, stream));
                 stored_resolutions.extend(resolutions);
                 Ok::<_, CodecError>(())
             })?;
@@ -264,6 +261,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             body.losses.push(
                 SolidEdgeLossCode::BodiesPending.note("document has no primary partition stream"),
             );
+        }
+        if let Ok(cluster) = cluster {
+            if design {
+                features::project(
+                    ctx,
+                    &member,
+                    cluster,
+                    &definition,
+                    &body_keys,
+                    &mut ir,
+                    &mut body.losses,
+                )?;
+            }
         }
         let mut layers = dialect::layers();
         for message in cadmpeg_parasolid::push_extras(

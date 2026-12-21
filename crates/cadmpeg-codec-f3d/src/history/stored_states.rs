@@ -332,8 +332,26 @@ impl HeadBodies<'_> {
         body_keys: &'b [cadmpeg_asm::brep::records::BodyNativeKey],
     ) -> Result<BTreeMap<u64, &'b BodyId>, String> {
         let mut bodies = BTreeMap::new();
+        let mut candidates = BTreeMap::<_, Vec<_>>::new();
+        for body in body_keys {
+            let ordinal = u64::from(body.body_ordinal);
+            candidates.entry(ordinal).or_default().push(body);
+            if let Some(native) = body
+                .asm_body_key
+                .filter(|&native| !self.ordinal_keys && native != ordinal)
+            {
+                candidates.entry(native).or_default().push(body);
+            }
+        }
         for key in self.keys {
-            match crate::brep::resolve_map_selector(body_keys.iter(), *key, self.ordinal_keys) {
+            let Some(matches) = candidates.get(key) else {
+                continue;
+            };
+            match crate::brep::resolve_map_selector(
+                matches.iter().copied(),
+                *key,
+                self.ordinal_keys,
+            ) {
                 Ok(Some(body)) => {
                     bodies.insert(*key, body);
                 }
@@ -421,30 +439,18 @@ impl StateReader {
             patch: std::cell::RefCell::default(),
             prior: std::cell::RefCell::default(),
             sequence: std::cell::Cell::new(0),
+            unit_workers: if max_workers > 1 {
+                (max_workers / 2).max(1)
+            } else {
+                1
+            },
             #[cfg(test)]
             last: std::cell::RefCell::default(),
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
-        let active_records = usize::try_from(active_count).ok();
-        let mem_budget: usize = 576 << 20;
-        let wave_width =
-            active_records
-                .and_then(|n| n.checked_mul(4096))
-                .map_or(1, |est_worker_bytes| {
-                    let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
-                        max_workers.min(8)
-                    } else {
-                        max_workers
-                    };
-                    (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
-                });
-        let min_parallel_wants = if active_records.is_some_and(|n| (512..=20_000).contains(&n)) {
-            4
-        } else {
-            8
-        };
-        if wave_width > 1 && wanted.len() >= min_parallel_wants {
+        let (wave_width, min_parallel_wants) = parallel_wave_plan(active_count, max_workers);
+        if wave_width > 1 && min_parallel_wants.is_some_and(|min| wanted.len() >= min) {
             return self.read_parallel(
                 ctx,
                 &ParallelInput {
@@ -647,7 +653,12 @@ impl StateReader {
             tolerances: &'a Tolerances,
         }
         impl DecoderFactory<'_> {
-            fn make<'b>(&'b self, budget: &'b WorkBudget, seq: u64) -> StateDecoder<'b> {
+            fn make<'b>(
+                &'b self,
+                budget: &'b WorkBudget,
+                seq: u64,
+                unit_workers: usize,
+            ) -> StateDecoder<'b> {
                 StateDecoder {
                     blob: self.blob,
                     prefix: self.prefix,
@@ -660,6 +671,7 @@ impl StateReader {
                     patch: std::cell::RefCell::default(),
                     prior: std::cell::RefCell::default(),
                     sequence: std::cell::Cell::new(seq),
+                    unit_workers: unit_workers.max(1),
                     #[cfg(test)]
                     last: std::cell::RefCell::default(),
                     #[cfg(test)]
@@ -682,10 +694,11 @@ impl StateReader {
             tolerances: &self.tolerances,
         };
 
-        let head_decoder = factory.make(&self.work, 0);
+        let head_unit_workers = (workers / 2).max(1);
+        let head_decoder = factory.make(&self.work, 0, head_unit_workers);
         let wave_width = workers.max(2);
-        let seg_min = if active_count <= 20_000 { 2 } else { 6 };
-        let seg_size = (wanted.len() / (2 * wave_width)).clamp(seg_min, 16);
+        let seg_min = 16;
+        let seg_size = wanted.len().div_ceil(wave_width).max(seg_min);
         let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
         let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
         for want in wanted {
@@ -839,7 +852,7 @@ impl StateReader {
                                   commit_stopped: &mut Option<String>,
                                   unread: &mut Option<String>|
          -> Result<(), CodecError> {
-            let serial_decoder = factory.make(&self.work, seg.first_seq);
+            let serial_decoder = factory.make(&self.work, seg.first_seq, head_unit_workers);
             let mut versions = seg.start_versions.clone();
             for item in &seg.items {
                 if sink.done() {
@@ -894,7 +907,7 @@ impl StateReader {
                            compactor: Option<&dyn StepCompactor>|
          -> Option<SegmentOutput> {
             let noop_budget = WorkBudget::new(usize::MAX);
-            let local_decoder = factory.make(&noop_budget, seg.first_seq);
+            let local_decoder = factory.make(&noop_budget, seg.first_seq, 1);
             let mut versions = seg.start_versions.clone();
             let mut outcomes: Vec<SegmentItemOutcome> = Vec::with_capacity(seg.items.len());
             let mut seg_stopped: Option<String> = None;
@@ -1272,7 +1285,7 @@ impl StateReader {
         }
 
         if fell_back_to_serial && !sink.done() && !stop_emitting && !walker_exhausted {
-            let tail_decoder = factory.make(&self.work, next_seq);
+            let tail_decoder = factory.make(&self.work, next_seq, head_unit_workers);
             while !sink.done() {
                 let Some(index) = walker.next_step() else {
                     break;
@@ -1454,6 +1467,8 @@ struct StateDecoder<'a> {
     prior: std::cell::RefCell<Option<StateRecords>>,
     /// The sequence number of the next records.
     sequence: std::cell::Cell<u64>,
+    /// Maximum nested unit workers for cold or unsplit state decodes.
+    unit_workers: usize,
     /// The records of the last decoded state.
     #[cfg(test)]
     last: std::cell::RefCell<Option<Topology>>,
@@ -1676,7 +1691,7 @@ impl StateDecoder<'_> {
         let units = &mut patch.get_or_insert_with(patch::Patch::default).units;
         let arena = DecodeArena::new();
         let decoded = ctx.try_transaction(&arena, |attempt| {
-            units.decode_delta(
+            units.decode_delta_with_workers(
                 attempt,
                 table,
                 delta,
@@ -1687,6 +1702,7 @@ impl StateDecoder<'_> {
                     stream: self.blob.stream,
                     format: crate::ids::ID_FORMAT,
                 },
+                self.unit_workers,
             )
         });
         if let Ok(Decoded { graph, origins }) = decoded {
@@ -1956,7 +1972,7 @@ impl StateDecoder<'_> {
 /// The state id of each `delta_state` of the history of `blob` and the
 /// native id of its record, read from the state headers.
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
-    let history = super::decode_header_index(blob.bytes, blob.stream, blob.width)?;
+    let history = super::decode_header_index_from(blob.bytes, blob.stream, blob.width, 0)?;
     Some(
         history
             .states()
@@ -2000,5 +2016,41 @@ impl Ambiguous {
     /// The first ambiguous slot, with the state that updates it twice.
     fn first(&self) -> Option<(i64, i64)> {
         self.0.iter().next().map(|(slot, by)| (*slot, *by))
+    }
+}
+
+fn parallel_wave_plan(active_count: i64, max_workers: usize) -> (usize, Option<usize>) {
+    let active_records = usize::try_from(active_count).ok();
+    let mem_budget: usize = 576 << 20;
+    let wave_width =
+        active_records
+            .and_then(|n| n.checked_mul(4096))
+            .map_or(1, |est_worker_bytes| {
+                let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
+                    max_workers.min(8)
+                } else {
+                    max_workers
+                };
+                (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
+            });
+    let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(24));
+    (wave_width, min_parallel_wants)
+}
+
+#[cfg(test)]
+mod wave_plan_tests {
+    use super::parallel_wave_plan;
+
+    #[test]
+    fn large_active_histories_respect_memory_budget() {
+        let (w200, _) = parallel_wave_plan(200_000, 16);
+        assert_eq!(w200, 0);
+
+        let (w50, min50) = parallel_wave_plan(50_000, 16);
+        assert_eq!(w50, 2);
+        assert_eq!(min50, Some(24));
+
+        let (w1, _) = parallel_wave_plan(10_000, 1);
+        assert_eq!(w1, 1);
     }
 }

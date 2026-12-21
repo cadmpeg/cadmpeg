@@ -4830,6 +4830,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
         }
     }
     let mut regions: Vec<Region> = Vec::new();
+    let mut region_indices = HashMap::<_, usize>::new();
 
     for (component, shell) in grouping.shells.iter().enumerate() {
         let region_label = shell.region;
@@ -4869,9 +4870,10 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             Vec::new(),
             shell_free_vertices,
         ));
-        if let Some(region) = regions.iter_mut().find(|region| region.id == region_id) {
-            region.push_shell(shell_id);
+        if let Some(&index) = region_indices.get(&region_id) {
+            regions[index].push_shell(shell_id);
         } else {
+            region_indices.insert(region_id.clone(), regions.len());
             regions.push(Region::new(region_id, body_id.clone(), vec![shell_id]));
         }
     }
@@ -5551,30 +5553,30 @@ fn region_shell_groups(
     }
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep region face groups")?;
-    let mut grouped = HashMap::new();
-    for face in 0..raw.faces.len() {
-        let mut bounded_region = None;
-        let mut bounded_count = 0;
-        for region in resolved
-            .face_sides
-            .iter()
-            .filter(|side| side.face == face)
-            .filter_map(|side| side.region)
-            .filter(|region| {
-                raw.regions
-                    .get(*region)
-                    .is_some_and(|item| item.region_type == 1)
-            })
-        {
-            bounded_region = Some(region);
-            bounded_count += 1;
-        }
-        if bounded_count != 1 {
+    // Temporarily store the unique bounded region until shell IDs are assigned.
+    face_groups.fill(usize::MAX);
+    for side in &resolved.face_sides {
+        let Some(region) = side.region.filter(|&index| {
+            raw.regions
+                .get(index)
+                .is_some_and(|item| item.region_type == 1)
+        }) else {
+            continue;
+        };
+        let Some(slot) = face_groups.get_mut(side.face) else {
+            continue;
+        };
+        if *slot != usize::MAX {
             return region_shell_groups_without_records(ctx, components);
         }
-        if let Some(region) = bounded_region {
-            push_group_face(&mut grouped, (region, components[face]), face);
+        *slot = region;
+    }
+    let mut grouped = HashMap::new();
+    for (face, &region) in face_groups.iter().enumerate() {
+        if region == usize::MAX {
+            return region_shell_groups_without_records(ctx, components);
         }
+        push_group_face(&mut grouped, (region, components[face]), face);
     }
     let grouped = ordered_group_faces(grouped);
     let mut shells = Vec::new();
@@ -6202,7 +6204,7 @@ pub(crate) fn seal_for_test(
     struct TestBackend(Decoded);
 
     impl CodecBackend for TestBackend {
-        const FORMAT: FormatId = FormatId::new(crate::dialect::registry_ids::FORMAT);
+        const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
 
         fn detect_impl(
             &self,
@@ -6217,7 +6219,7 @@ pub(crate) fn seal_for_test(
             _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
             _root: cadmpeg_core::decode::View<'_>,
         ) -> Result<cadmpeg_ir::ContainerSummary, cadmpeg_core::CodecError> {
-            unreachable!("test backend is decode-only")
+            panic!("test backend is decode-only")
         }
 
         fn decode_impl(

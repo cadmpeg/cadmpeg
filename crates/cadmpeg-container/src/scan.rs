@@ -316,7 +316,8 @@ impl<'a, 'b> ScanZip<'a, 'b> {
             let size = (end - reader.position()).min(4096);
             self.budget.retain(u64_from_index(size))?;
             bytes
-                .try_reserve_exact(size)
+                .try_reserve(size)
+                .or_else(|_| bytes.try_reserve_exact(size))
                 .map_err(|_| StopReason::RetainedBytes)?;
             bytes.extend_from_slice(reader.take(size)?.window());
         }

@@ -334,7 +334,7 @@ fn fan_out<'i, I: Sync, T: Send>(
     fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
 ) -> Vec<Forked<T>> {
     let no_task = None::<fn(&DecodeContext<'_>) -> Option<()>>;
-    ctx.fan_out(pool, options, items, weigh, fork, no_task).0
+    ctx.fan_out(pool, options, items, weigh, &fork, no_task).0
 }
 
 /// Commits `forks` in order, then runs the items past the last committed

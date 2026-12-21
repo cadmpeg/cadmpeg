@@ -1,0 +1,504 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::{decode::DecodeContext, json, CodecError};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::{ids::ProductDefinitionId, CadIr};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{cross, optional_rows, point as xyz, rows, text, unit, vector, Inputs};
+use crate::loss::OnshapeLossCode;
+use crate::reader::id;
+
+impl Inputs<'_> {
+    pub(in crate::reader) fn evaluations(
+        &self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        scope: &ProductDefinitionId,
+    ) -> Result<(), CodecError> {
+        let current: Vec<Value> = ir
+            .design
+            .scopes
+            .iter()
+            .filter(|s| s.definition == *scope)
+            .flat_map(|s| &s.current)
+            .filter_map(|state| json::to_value(&state.at).ok())
+            .collect();
+        let mut emitted: Vec<Value> = Vec::new();
+        let mut partial = false;
+        let mut assumed = BTreeSet::new();
+        let mut base: Option<(String, Resolved, Names)> = None;
+        let mut previous = json!({"kind":"start","value":id("container", "Part Studio")});
+        for (ordinal, feature) in self.features.iter().enumerate() {
+            let Some(native) = feature.get("featureId").and_then(Value::as_str) else {
+                continue;
+            };
+            let feature_id = id("feature", native);
+            let Some(decoded) = ir
+                .design
+                .features
+                .iter()
+                .find(|f| f.id.as_str() == feature_id)
+            else {
+                continue;
+            };
+            let changes_state = !decoded.definition.operation.cannot_change_state()
+                && !matches!(decoded.suppressed, Some(Dimension::Literal(true)));
+            if self.indices.contains(&ordinal)
+                && !current.contains(&previous)
+                && !emitted.contains(&previous)
+            {
+                emitted.push(previous.clone());
+                let result = self
+                    .bundle
+                    .json(&format!("{}/bodydetails/{ordinal}.json", self.prefix))
+                    .map_err(|e| e.to_string())
+                    .and_then(|response| {
+                        crate::reader::microversion(response, "microversionId", self.mid)?;
+                        records(
+                            response,
+                            scope,
+                            &mut self.sampling_report.borrow_mut(),
+                            &mut assumed,
+                        )
+                    });
+                match result {
+                    Ok((records, owners, names)) => {
+                        if !partial
+                            && records
+                                .get("bodies")
+                                .and_then(Value::as_array)
+                                .is_some_and(|b| !b.is_empty())
+                        {
+                            partial = true;
+                            self.sampling_report.borrow_mut().push_coded(
+                                "Part Studio rollback states",
+                                OnshapeLossCode::EvaluationBoundaryPartial,
+                                "rollback evaluation groups each body in one general region and shell; face boundaries are not stated; an edge that lists no end vertices takes its stated start and end points, and an edge on an open carrier that states neither is left out",
+                            );
+                        }
+                        let count = records.as_object().map_or(0, |arenas| {
+                            arenas
+                                .values()
+                                .filter_map(Value::as_array)
+                                .map(Vec::len)
+                                .sum::<usize>()
+                        });
+                        ctx.charge_entities(
+                            cadmpeg_core::decode::u64_from_index(count) + 1,
+                            "Onshape rollback evaluation",
+                        )?;
+                        let evaluation_id = id("evaluation", &format!("{}:{ordinal}", self.prefix));
+                        let resolved = resolve(&records);
+                        let (state_base, delta, removed, owners) =
+                            chain(base.as_ref(), &resolved, &records, &owners);
+                        let name_delta = name_delta(base.as_ref().map(|(_, _, n)| n), &names);
+                        let evaluation = json!({
+                            "id":evaluation_id,
+                            "scope":scope,"of":{"kind":"state","value":previous},
+                            "status":"current","content":{"base":state_base,
+                            "delta":{"records":delta,"removed":removed,"names":name_delta,"owners":owners,
+                            "members":{},"instance_bodies":[],"poses":[]}}
+                        });
+                        base = Some((evaluation_id, resolved, names));
+                        ir.design.evaluations.push(
+                            json::from_value(evaluation)
+                                .map_err(|e| CodecError::malformed(e.to_string()))?,
+                        );
+                    }
+                    Err(reason) => self.sampling_report.borrow_mut().push_coded(
+                        native,
+                        OnshapeLossCode::EvaluationUnresolved,
+                        reason,
+                    ),
+                }
+            }
+            if changes_state {
+                previous = json!({"kind":"after","value":{"kind":"feature","value":feature_id}});
+            }
+        }
+        for code in assumed {
+            let detail = match code {
+                OnshapeLossCode::EvaluationFaceSenseAssumed => "a rollback face takes the reversed sense where its orientation is false and the forward sense otherwise; the relation of orientation to the surface normal is assumed",
+                OnshapeLossCode::EvaluationReferenceDirectionAssumed => "a rollback plane, cylinder, or circle stores no in-plane or reference direction; the reader takes the axis crossed with the x axis, or with the y axis where the absolute x component of the axis is 0.9 or more",
+                _ => "a rollback cylinder takes its stored axis as the cylinder axis",
+            };
+            self.sampling_report.borrow_mut().push_coded(
+                "Part Studio rollback states",
+                code,
+                detail,
+            );
+        }
+        Ok(())
+    }
+}
+
+fn records(
+    response: &Value,
+    scope: &ProductDefinitionId,
+    report: &mut crate::reader::Report,
+    assumed: &mut BTreeSet<OnshapeLossCode>,
+) -> Result<(Value, Value, Names), String> {
+    let mut topology = cadmpeg_ir::document::Topology::default();
+    let mut owners = serde_json::Map::new();
+    let mut names = Names::new();
+    let mut name = |kind: &str, entity: &str, native: &str| {
+        let entity = json!({"kind":kind,"value":entity});
+        names.insert(
+            (
+                name_rank(kind),
+                entity["value"].as_str().unwrap_or_default().to_owned(),
+            ),
+            (
+                entity,
+                json!({"native":{"codec":crate::dialect::registry_ids::FORMAT,
+                "value":{"kind":"text","value":native}}}),
+            ),
+        );
+    };
+    for body in rows(response, "bodies")? {
+        let native = text(body, "id")?;
+        let body_id = id("body", native);
+        let region = id("region", native);
+        let shell = id("shell", native);
+        owners.insert(body_id.clone(), json!(scope));
+        name("body", &body_id, native);
+        add(&mut topology.bodies, json!({"id":body_id,"kind":"general"}))?;
+        add(
+            &mut topology.regions,
+            json!({"id":region,"body":body_id,"shells":[shell]}),
+        )?;
+        let mut vertices = std::collections::BTreeSet::new();
+        for vertex in optional_rows(body, "vertices")? {
+            let native = text(vertex, "id")?;
+            let position = vector(
+                vertex
+                    .get("point")
+                    .ok_or("rollback vertex point is missing")?,
+                1000.0,
+            )?;
+            add(
+                &mut topology.points,
+                json!({"id":id("point", native),"position":xyz(position)}),
+            )?;
+            add(
+                &mut topology.vertices,
+                json!({"id":id("vertex", native),"point":id("point", native)}),
+            )?;
+            name("vertex", &id("vertex", native), native);
+            vertices.insert(native);
+        }
+        let mut members = Vec::new();
+        for edge in optional_rows(body, "edges")? {
+            let edge_native = text(edge, "id")?;
+            let edge_id = id("edge", edge_native);
+            let curve_id = id("curve", text(edge, "id")?);
+            let curve = edge.get("curve").unwrap_or(&Value::Null);
+            let geometry = retained_carrier(curve, false, report, assumed);
+            let ends = match optional_rows(edge, "vertices")?
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<Vec<_>>>()
+                .as_deref()
+            {
+                Some([start, end]) if vertices.contains(start) && vertices.contains(end) => {
+                    json!({"start":id("vertex", start),"end":id("vertex", end)})
+                }
+                Some([closed]) if vertices.contains(closed) => {
+                    json!({"start":id("vertex", closed),"end":id("vertex", closed)})
+                }
+                _ => Value::Null,
+            };
+            let circle = geometry.pointer("/value/kind").and_then(Value::as_str) == Some("circle");
+            let ends = if ends.is_null() {
+                match stated_ends(edge)? {
+                    Some((start, end)) if !(circle && start == end) => {
+                        let mut minted = Vec::new();
+                        for (role, position) in [("start", start), ("end", end)] {
+                            let native = format!("{edge_native}/{role}");
+                            add(
+                                &mut topology.points,
+                                json!({"id":id("point", &native),"position":xyz(position)}),
+                            )?;
+                            add(
+                                &mut topology.vertices,
+                                json!({"id":id("vertex", &native),"point":id("point", &native)}),
+                            )?;
+                            minted.push(id("vertex", &native));
+                        }
+                        json!({"start":minted[0],"end":minted[1]})
+                    }
+                    _ => Value::Null,
+                }
+            } else {
+                ends
+            };
+            if ends.is_null() && !circle {
+                continue;
+            }
+            add(
+                &mut topology.curves,
+                json!({"id":curve_id,"geometry":geometry}),
+            )?;
+            let mut record = json!({"id":edge_id,"carrier":{"curve":curve_id}});
+            if !ends.is_null() {
+                record["ends"] = ends;
+            }
+            name("edge", &edge_id, edge_native);
+            add(&mut topology.edges, record)?;
+            members.push(json!({"kind":"wire_edge","id":edge_id}));
+        }
+        add(
+            &mut topology.shells,
+            json!({"id":shell,"region":region,"members":members,"unstated":"members"}),
+        )?;
+        for face in optional_rows(body, "faces")? {
+            let face_native = text(face, "id")?;
+            let face_id = id("face", face_native);
+            name("face", &face_id, face_native);
+            let surface_id = id("surface", text(face, "id")?);
+            let surface = face.get("surface").unwrap_or(&Value::Null);
+            add(
+                &mut topology.surfaces,
+                json!({"id":surface_id,"geometry":retained_carrier(surface, true, report, assumed)}),
+            )?;
+            add(
+                &mut topology.faces,
+                json!({"id":face_id,"shell":shell,"surface":surface_id,
+                "sense":sense(face, assumed),
+                "loops":{"kind":"partial_unspecified","loops":[]}}),
+            )?;
+        }
+    }
+    Ok((
+        json::to_value(topology).map_err(|e| e.to_string())?,
+        Value::Object(owners),
+        names,
+    ))
+}
+
+type Ends = ([f64; 3], [f64; 3]);
+
+/// The start and end points in millimetres that an edge's geometry states.
+fn stated_ends(edge: &Value) -> Result<Option<Ends>, String> {
+    let Some(geometry) = edge.get("geometry") else {
+        return Ok(None);
+    };
+    match (geometry.get("startPoint"), geometry.get("endPoint")) {
+        (Some(start), Some(end)) => Ok(Some((vector(start, 1000.0)?, vector(end, 1000.0)?))),
+        _ => Ok(None),
+    }
+}
+
+fn add<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, value: Value) -> Result<(), String> {
+    arena.push(json::from_value(value).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn carrier(
+    row: &Value,
+    surface: bool,
+    assumed: &mut BTreeSet<OnshapeLossCode>,
+) -> Result<Value, String> {
+    let point = |key| {
+        vector(
+            row.get(key).ok_or("rollback carrier point is missing")?,
+            1000.0,
+        )
+    };
+    let direction = |key| {
+        unit(vector(
+            row.get(key)
+                .ok_or("rollback carrier direction is missing")?,
+            1.0,
+        )?)
+    };
+    let reference = |axis: [f64; 3]| {
+        unit(cross(
+            axis,
+            if axis[0].abs() < 0.9 {
+                [1.0, 0.0, 0.0]
+            } else {
+                [0.0, 1.0, 0.0]
+            },
+        ))
+    };
+    let kind = text(row, "type")?;
+    match (surface, kind) {
+        (true, "PLANE" | "CYLINDER") | (false, "CIRCLE") => {
+            assumed.insert(OnshapeLossCode::EvaluationReferenceDirectionAssumed);
+        }
+        _ => {}
+    }
+    if surface && kind == "CYLINDER" {
+        assumed.insert(OnshapeLossCode::EvaluationCylinderAxisAssumed);
+    }
+    let geometry = match (surface, kind) {
+        (true, "PLANE") => {
+            let normal = direction("normal")?;
+            json!({"kind":"plane","origin":xyz(point("origin")?),"normal":xyz(normal),"u_axis":xyz(reference(normal)?)})
+        }
+        (true, "CYLINDER") => {
+            let axis = direction("axis")?;
+            json!({"kind":"cylinder","origin":xyz(point("origin")?),"axis":xyz(axis),"ref_direction":xyz(reference(axis)?),"radius":crate::reader::number(row,"radius")?*1000.0})
+        }
+        (false, "LINE") => {
+            json!({"kind":"line","origin":xyz(point("origin")?),"direction":xyz(direction("direction")?)})
+        }
+        (false, "CIRCLE") => {
+            let axis = if row.get("normal").is_some() {
+                direction("normal")?
+            } else {
+                direction("direction")?
+            };
+            json!({"kind":"circle","center":xyz(point("origin")?),"axis":xyz(axis),"ref_direction":xyz(reference(axis)?),"radius":crate::reader::number(row,"radius")?*1000.0})
+        }
+        _ => return Err("rollback carrier type is not supported".into()),
+    };
+    Ok(json!({"kind":"solved","value":geometry}))
+}
+
+fn retained_carrier(
+    row: &Value,
+    surface: bool,
+    report: &mut crate::reader::Report,
+    assumed: &mut BTreeSet<OnshapeLossCode>,
+) -> Value {
+    let mut found = BTreeSet::new();
+    let result = carrier(row, surface, &mut found);
+    if result.is_ok() {
+        assumed.append(&mut found);
+    }
+    result.unwrap_or_else(|reason| {
+        report.push_coded(
+            "rollback carrier",
+            OnshapeLossCode::EvaluationUnresolved,
+            reason,
+        );
+        json!({"kind":"solved","value":{"kind":"unknown"}})
+    })
+}
+
+fn sense(face: &Value, assumed: &mut BTreeSet<OnshapeLossCode>) -> &'static str {
+    assumed.insert(OnshapeLossCode::EvaluationFaceSenseAssumed);
+    if face.get("orientation").and_then(Value::as_bool) == Some(false) {
+        "reversed"
+    } else {
+        "forward"
+    }
+}
+
+/// Each arena's records of one state by id.
+type Resolved = BTreeMap<String, BTreeMap<String, Value>>;
+
+/// The name entries of one state: the entity and its entry, in `EntityRef` order.
+type Names = BTreeMap<(u8, String), (Value, Value)>;
+
+/// The rank of a record kind in `EntityRef` variant order.
+fn name_rank(kind: &str) -> u8 {
+    match kind {
+        "body" => 0,
+        "face" => 1,
+        "edge" => 2,
+        _ => 3,
+    }
+}
+
+/// The name table entries of a state against its base's: each new or changed
+/// entry, and `null` for each entry only the base holds.
+fn name_delta(base: Option<&Names>, names: &Names) -> Value {
+    let empty = Names::new();
+    let before = base.unwrap_or(&empty);
+    let mut delta: BTreeMap<&(u8, String), Value> = names
+        .iter()
+        .filter(|(key, entry)| before.get(*key) != Some(*entry))
+        .map(|(key, (entity, entry))| (key, json!([entity, entry])))
+        .collect();
+    delta.extend(
+        before
+            .iter()
+            .filter(|(key, _)| !names.contains_key(*key))
+            .map(|(key, (entity, _))| (key, json!([entity, null]))),
+    );
+    Value::Array(delta.into_values().collect())
+}
+
+fn resolve(records: &Value) -> Resolved {
+    records
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(arena, rows)| {
+            let rows = rows
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| Some((row.get("id")?.as_str()?.to_owned(), row.clone())))
+                .collect();
+            (arena.clone(), rows)
+        })
+        .collect()
+}
+
+/// The base, records, removed list, and owners of a state stored in full,
+/// based on the nearest earlier stored state and sharing each record whose
+/// id and content that state holds.
+fn chain(
+    base: Option<&(String, Resolved, Names)>,
+    resolved: &Resolved,
+    records: &Value,
+    owners: &Value,
+) -> (Value, Value, Vec<Value>, Value) {
+    let Some((base_id, earlier, _)) = base else {
+        return (
+            json!({"kind":"empty"}),
+            records.clone(),
+            Vec::new(),
+            owners.clone(),
+        );
+    };
+    let empty = BTreeMap::new();
+    let mut delta = serde_json::Map::new();
+    for (arena, rows) in resolved {
+        let before = earlier.get(arena).unwrap_or(&empty);
+        let changed: Vec<Value> = rows
+            .iter()
+            .filter(|(id, row)| before.get(id.as_str()) != Some(*row))
+            .map(|(_, row)| row.clone())
+            .collect();
+        delta.insert(arena.clone(), Value::Array(changed));
+    }
+    let mut removed = Vec::new();
+    let mut owner_delta = serde_json::Map::new();
+    for (arena, rows) in earlier {
+        let now = resolved.get(arena).unwrap_or(&empty);
+        for id in rows.keys().filter(|id| !now.contains_key(*id)) {
+            removed.push(json!({"kind":record_kind(arena),"value":id}));
+            if arena == "bodies" {
+                owner_delta.insert(id.clone(), Value::Null);
+            }
+        }
+    }
+    let before = earlier.get("bodies").unwrap_or(&empty);
+    for (body, owner) in owners.as_object().into_iter().flatten() {
+        if !before.contains_key(body) {
+            owner_delta.insert(body.clone(), owner.clone());
+        }
+    }
+    (
+        json!({"kind":"evaluation","value":base_id}),
+        Value::Object(delta),
+        removed,
+        Value::Object(owner_delta),
+    )
+}
+
+fn record_kind(arena: &str) -> &str {
+    match arena {
+        "bodies" => "body",
+        "vertices" => "vertex",
+        other => other.strip_suffix('s').unwrap_or(other),
+    }
+}

@@ -1206,3 +1206,12 @@ fn ambiguous_assignments_do_not_trigger_the_fallback() {
     assert!(!super::has_assignment(2, 2, |_, d| d == 0));
     assert!(super::has_assignment(0, 0, |_, _| false));
 }
+
+#[test]
+fn a_line_to_plane_distance_is_a_length_relation() {
+    assert_eq!(
+        super::relation_kind("sgLine3DPlaneDist"),
+        Some(ArchiveParameterClass::Length)
+    );
+    assert!(crate::carchive::rules::rule("sgLine3DPlaneDist").is_some());
+}

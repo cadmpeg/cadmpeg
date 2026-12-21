@@ -232,6 +232,22 @@ fn a_part_unit_component_keeps_its_part_form_outside_a_mate() {
     assert!(super::super::rules::feature::unitcomponent(&mut reader).is_err());
 }
 
+/// A unit component that opens with u16 `4` writes 41 bytes before its sixteen `ff` bytes.
+#[test]
+fn a_unit_component_opening_with_four_writes_41_bytes_before_its_ff_run() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut body = 4_u16.to_le_bytes().to_vec();
+    body.extend_from_slice(&0x0401_u16.to_le_bytes());
+    body.extend_from_slice(&[0; 41]);
+    body.extend_from_slice(&[0xff; 16]);
+    body.extend_from_slice(&[0; 20]);
+    let mut reader = Reader::new(&ctx, &body, 0, HashMap::new(), 0, Some(18000));
+    super::super::rules::feature::unitcomponent(&mut reader).expect("unit component");
+    assert_eq!(reader.p, body.len());
+}
+
 #[test]
 fn a_component_chain_reads_its_block_and_version() {
     let arena = DecodeArena::new();

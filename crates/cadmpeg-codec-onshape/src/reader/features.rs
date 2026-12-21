@@ -132,6 +132,44 @@ fn present_scope(feature: &Value, key: &str) -> Reading<bool> {
     }
 }
 
+pub(super) fn body_face_profile(feature: &Value, key: &str) -> Reading<bool> {
+    if !rows(feature, "parameters")?
+        .iter()
+        .any(|p| p.get("parameterId").and_then(Value::as_str) == Some(key))
+    {
+        return Ok(false);
+    }
+    let queries = rows(parameter(feature, key)?, "queries")?;
+    Ok(!queries.is_empty()
+        && queries.iter().all(|query| {
+            query
+                .get("queryString")
+                .and_then(Value::as_str)
+                .is_some_and(|script| {
+                    ["CAP_FACE", "SWEPT_FACE", "SPLIT"]
+                        .iter()
+                        .any(|form| script.contains(form))
+                        && script.contains("makeQuery")
+                        && !script.contains("SKETCH_REGION")
+                })
+        }))
+}
+
+pub(super) fn face_profile(
+    feature: &Value,
+    ordinal: usize,
+    inputs: &topology::Inputs<'_>,
+) -> Reading<()> {
+    let state = load(inputs, ordinal, feature)?;
+    let faces = state
+        .selection(feature, "entities", topology::OperandKind::Face)
+        .map_err(|refusal| Refusal::new(Cause::BodyFaceProfile, refusal.reason))?;
+    state
+        .require_profile_plane(&faces)
+        .map_err(|reason| Refusal::new(Cause::BodyFaceProfile, reason))?;
+    Ok(())
+}
+
 pub(super) fn profile(
     feature: &Value,
     key: &str,
@@ -217,7 +255,11 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
         {
             return Err("filtered inner sketch regions are not supported yet".into());
         }
-        return Ok(super::regions::filtered_profile(&sketch, inputs)?);
+        let stored = query
+            .get("deterministicIds")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        return Ok(super::regions::filtered_profile(&sketch, stored, inputs)?);
     }
     Ok(Profile::Sketch(sketch))
 }
@@ -575,7 +617,12 @@ pub(super) fn validate_dependencies(
     report: &mut Report,
     name: &str,
 ) -> Reading<ValidatedDependencies> {
+    let body_faces = matches!(operation, Operation::Extrude { .. })
+        && value(source, "bodyType") != Some("THIN")
+        && body_face_profile(source, "entities")?;
+    let source_feature = source;
     let mut superseded = 0usize;
+    let mut stored_sketch_plane = false;
     let mut dependencies =
         std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::new();
     let mut identities = super::design::DependencyIdentities::default();
@@ -647,6 +694,7 @@ pub(super) fn validate_dependencies(
             Operation::Hole => key == "scope" || key == hole_profile,
             Operation::StoredGeometry
             | Operation::Variable
+            | Operation::Helix
             | Operation::Cut
             | Operation::Native => false,
         };
@@ -666,6 +714,7 @@ pub(super) fn validate_dependencies(
                         push_unique(&mut identities.operation_ids, full);
                         let native = full
                             .strip_suffix(".wireOp")
+                            .or_else(|| full.strip_suffix(".opHelix"))
                             .ok_or("the sweep path producer is unresolved")?;
                         reference(native)?;
                         dependencies
@@ -677,7 +726,7 @@ pub(super) fn validate_dependencies(
             }
             continue;
         }
-        for source in rows(parameter, "queries")? {
+        'queries: for source in rows(parameter, "queries")? {
             let named = super::query::resolved_leaves(&region_query(source))?;
             let mut explicit = Vec::new();
             for operand in &named {
@@ -720,6 +769,9 @@ pub(super) fn validate_dependencies(
                 }
                 (Operation::Fillet { .. } | Operation::Chamfer { .. }, "entities") => {
                     Some(topology::OperandKind::Edge)
+                }
+                (Operation::Extrude { .. }, "entities") if body_faces => {
+                    Some(topology::OperandKind::Face)
                 }
                 (Operation::Shell, "entities") => Some(topology::OperandKind::Face),
                 (Operation::Revolve, "axis")
@@ -776,8 +828,28 @@ pub(super) fn validate_dependencies(
                 if leaf_ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
                 }
+                let face_axis = matches!((operation, key), (Operation::Revolve, "axis"));
                 for selected in leaf_ids {
-                    let producer = inputs.producer(ordinal, selected, kind)?;
+                    let producer = match inputs.producer(ordinal, selected, kind) {
+                        Err(reason) if face_axis => inputs
+                            .producer(ordinal, selected, topology::OperandKind::Face)
+                            .map_err(|_| reason)?,
+                        Err(reason)
+                            if matches!((operation, key), (Operation::Sketch, "sketchPlane"))
+                                && matches!(
+                                    reason.as_str(),
+                                    "feature dependency topology producer is unresolved"
+                                        | "feature dependency topology id has no rollback producer"
+                                )
+                                && inputs
+                                    .sketch_plane(text(source_feature, "featureId")?)?
+                                    .is_some() =>
+                        {
+                            stored_sketch_plane = true;
+                            continue 'queries;
+                        }
+                        found => found?,
+                    };
                     superseded += explicit
                         .iter()
                         .filter(|named| {
@@ -810,6 +882,9 @@ pub(super) fn validate_dependencies(
                 }
             } else {
                 producers = explicit;
+                if producers.is_empty() && !leaf_ids.is_empty() {
+                    producers = same_id_producers(parameter, &leaf_ids)?;
+                }
                 for producer in &producers {
                     dependencies
                         .entry(key.to_owned())
@@ -837,6 +912,20 @@ pub(super) fn validate_dependencies(
             }
         }
     }
+    if stored_sketch_plane {
+        report.push_coded(
+            name,
+            crate::loss::OnshapeLossCode::SketchFaceProducerUnresolved,
+            "the sketch face's producing feature is not resolved; kept the stored sketch plane; placement does not follow edits of that face",
+        );
+    }
+    if body_faces {
+        report.push_coded(
+            name,
+            crate::loss::OnshapeLossCode::ExtrudeFaceOrientationAssumed,
+            "assumed that face orientation true keeps the surface normal and false reverses it",
+        );
+    }
     if superseded > 0 {
         report.push_coded(
             name,
@@ -848,6 +937,36 @@ pub(super) fn validate_dependencies(
         producers: dependencies,
         identities,
     })
+}
+
+/// The producers that the other queries of `parameter` name for the same deterministic ids. An id
+/// names one entity, so a query that this reader cannot state shares the producer of a stated
+/// query with the same ids.
+fn same_id_producers(parameter: &Value, ids: &[&str]) -> Reading<Vec<String>> {
+    let mut producers = Vec::new();
+    for source in rows(parameter, "queries")? {
+        let Ok(stored) = rows(source, "deterministicIds") else {
+            continue;
+        };
+        let stored: Vec<_> = stored.iter().filter_map(Value::as_str).collect();
+        if stored != ids {
+            continue;
+        }
+        let Ok(leaves) = super::query::resolved_leaves(&region_query(source)) else {
+            continue;
+        };
+        for leaf in &leaves {
+            let Ok(operations) = rows(leaf, "operationId") else {
+                continue;
+            };
+            for full in operations.iter().filter_map(Value::as_str) {
+                if let Some((native, _)) = full.rsplit_once('.') {
+                    push_unique(&mut producers, native);
+                }
+            }
+        }
+    }
+    Ok(producers)
 }
 
 /// Refuse a negative revolve angle.
@@ -1073,9 +1192,22 @@ pub(super) fn map(
             if !matches!(value(feature, "bodyType"), Some("SOLID" | "THIN")) {
                 return Err("non-solid extrudes are not supported yet".into());
             }
-            let profile = profile(feature, if thin { "wallShape" } else { "entities" }, inputs)?;
+            let face_profile = !thin && body_face_profile(feature, "entities")?;
+            let profile = if face_profile {
+                self::face_profile(feature, ordinal, inputs)?;
+                None
+            } else {
+                Some(profile(
+                    feature,
+                    if thin { "wallShape" } else { "entities" },
+                    inputs,
+                )?)
+            };
             let profile = if thin {
-                Profile::Entities(super::thin::profile(profile, &inputs.sketches.borrow())?)
+                Some(Profile::Entities(super::thin::profile(
+                    profile.ok_or("thin profile is missing")?,
+                    &inputs.sketches.borrow(),
+                )?))
             } else {
                 profile
             };
@@ -1105,7 +1237,13 @@ pub(super) fn map(
                             .into());
                     }
                     let state = scoped.map_or_else(|| load(inputs, ordinal, feature), Ok)?;
-                    let face = state.next_face(feature, &profile, &inputs.sketches.borrow())?;
+                    let face = state.next_face(
+                        feature,
+                        profile
+                            .as_ref()
+                            .ok_or("UP_TO_NEXT from a body face is not supported yet")?,
+                        &inputs.sketches.borrow(),
+                    )?;
                     state.require_planes(&face)?;
                     End::Face(face)
                 }
@@ -1132,6 +1270,7 @@ pub(super) fn map(
             Ok(Operation::Extrude { end })
         }
         "sweep" => super::sweep::map(feature, inputs),
+        "helix" => Ok(Operation::Helix),
         "revolve" => {
             if value(feature, "bodyType") != Some("SOLID") {
                 return Err("non-solid revolves are not supported yet".into());
@@ -1184,7 +1323,7 @@ pub(super) fn map(
         }
         kind @ ("fillet" | "chamfer") => {
             if kind == "fillet"
-                && (value(feature, "crossSection") != Some("CIRCULAR")
+                && (!circular_section(feature)
                     || value(feature, "filletType").is_some_and(|s| s != "EDGE"))
             {
                 return Err("only circular constant-radius edge fillets are supported yet".into());
@@ -1406,7 +1545,9 @@ fn hole(
         };
         if (tip - std::f64::consts::PI).abs() < DRILL_TIP_ANGLE_TOLERANCE {
         } else if tip > 0.0 && tip < std::f64::consts::PI {
-            required_boolean(feature, "depthToTip")?;
+            if !tip_angle_omitted(feature) {
+                required_boolean(feature, "depthToTip")?;
+            }
         } else {
             return Err("this drill point angle is not supported yet".into());
         }
@@ -1513,15 +1654,11 @@ fn specification(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or("the hole standard is missing")?;
-    let hand = text(standard, "hand")?;
-    if !matches!(hand, "left" | "right") {
+    if standard.get("hand").is_some() && !matches!(text(standard, "hand")?, "left" | "right") {
         return Err("thread hand is unresolved".into());
     }
     super::boolean_field(standard, "modeled")?;
     super::boolean_field(standard, "cosmetic")?;
-    if standard.get("modeled").is_none() || standard.get("cosmetic").is_none() {
-        return Err("hole standard modeled and cosmetic facts are unresolved".into());
-    }
     if tapped {
         thread(feature, standard, history, report)?;
     }
@@ -1534,7 +1671,7 @@ fn thread(
     history: &History,
     report: &mut Report,
 ) -> Reading<()> {
-    if !enabled(feature, "isTappedThrough")? {
+    if !enabled(feature, "isTappedThrough")? && parameter(feature, "tappedDepth").is_ok() {
         length(feature, "tappedDepth", history)?;
     }
     if let Some(source_pitch) = standard.get("pitch") {
@@ -1556,11 +1693,29 @@ fn thread(
     Ok(())
 }
 
+/// Whether a hole record states no drill-point row at all: the reader takes
+/// the 118 degree Onshape default drill point, measured to the shoulder.
+pub(super) fn tip_angle_omitted(feature: &Value) -> bool {
+    let stated = |key| {
+        rows(feature, "parameters").is_ok_and(|rows| {
+            rows.iter()
+                .any(|row| row.get("parameterId").and_then(Value::as_str) == Some(key))
+        })
+    };
+    !["tipAngleStyle", "tipAngle", "tipAngleV2"]
+        .into_iter()
+        .any(stated)
+}
+
+/// The drill-point angle of a blind hole that states no tip row.
+pub(super) const DEFAULT_DRILL_POINT_DEGREES: f64 = 118.0;
+
 pub(super) fn tip_angle_preset(feature: &Value) -> Option<f64> {
     let degrees: f64 = match value(feature, "tipAngleStyle") {
         Some("FLAT") => 180.0,
         Some("DEGREE118") => 118.0,
         Some("DEGREE135") => 135.0,
+        None if tip_angle_omitted(feature) => DEFAULT_DRILL_POINT_DEGREES,
         _ => return None,
     };
     Some(degrees.to_radians())
@@ -1608,3 +1763,12 @@ pub(super) fn pitch_mm(source: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether the fillet `feature` has the circular cross section: stated, or
+/// absent on a constant-radius fillet, where the enumeration defaults to it.
+pub(super) fn circular_section(feature: &Value) -> bool {
+    match value(feature, "crossSection") {
+        Some(section) => section == "CIRCULAR",
+        None => enabled(feature, "isVariable") == Ok(false),
+    }
+}

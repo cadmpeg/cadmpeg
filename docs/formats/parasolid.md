@@ -137,6 +137,7 @@ base types are:
 
 | Type | Name | Effective fields in wire order |
 | ---: | --- | --- |
+| 10 | ASSEMBLY | the base fields with pointers `mesh` 1006 and `polyline` 1008 inserted after `point` and pointer `mesh_offset_data` 206 appended |
 | 12 | BODY | `highest_node_id` u32; pointers `attributes_features` 1019, `attribute_chains` 70, `surface` 1006, `curve` 1008, `point` 29, `mesh` 1006, `polyline` 1008, `key` 102; reals `res_size`, `res_linear`; pointers `ref_instance` 11, `next` 12, `previous` 12; byte `state`; pointer `owner` 1040; bytes `body_type`, `nom_geom_state`; pointers `shell` 13, `boundary_surface` 1006, `boundary_curve` 1008, `boundary_point` 29, `boundary_mesh` 1006, `boundary_polyline` 1008, `region` 19, `edge` 16, `vertex` 18; u32 `index_map_offset`; pointers `index_map` 82, `node_id_index_map` 82, `schema_embedding_map` 82, `child` 12; u32 `lowest_node_id`; pointer `mesh_offset_data` 206 |
 | 19 | REGION | the base fields, then pointer `owner` 12 |
 | 38 | INTERSECTION | the base fields, then pointer `intersection_data` 204 |
@@ -1378,6 +1379,12 @@ torus:    Y = A×X;  P = C_mm + (R + r·cos v)·(cos u · X + sin u · Y) + r·s
 **UV validation.** The first and last evaluated UV samples reproduce the term endpoints within `1e-6` mm.
 
 **Type-59 BLEND_BOUND (`0x003b`)** contains the XMT, five common-header references, sense, `boundary_index` (0/1), and `blend_surface_ref` to a BLEND_SURF construction surface. The optional `0xff` after the tag is an envelope escape. The typed source record retains every field, the escape form, and the inflated-stream offset. For participating support `A`, `B.support_refs[1 - boundary_index] == A`. `B.support_refs[boundary_index]` identifies the support that closes the blend rolling-ball law at the cap.
+
+The curve of a BLEND_BOUND is the boundary of its blend surface at
+`v = boundary_index`. For a solved NURBS cache clamped at `v = 0` and `v = 1`,
+the first or last control column, with its weights, is the exact boundary
+curve of that cache. The boundary curve has the cache's u degree, knots,
+and periodicity.
 
 ### 6.4 TRIMMED_CURVE (133) and SP_CURVE (137)
 

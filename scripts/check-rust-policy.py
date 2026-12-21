@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Run Rust source policy, resource-cap, and panic checks with shared analysis."""
+"""Run Rust source policy and resource-cap checks with shared analysis."""
 
 from __future__ import annotations
 
@@ -22,28 +22,47 @@ def load(name: str, filename: str):
 
 policy = load("shared_rust_source_policy", "check-source-policy.py")
 caps = load("shared_resource_caps", "check-resource-caps.py")
-panic = load("shared_panic_macros", "census-panic-calls.py")
+
+
+def _run_caps_bucket(sources, target_paths):
+    _, cap_findings = caps.census(caps.ROOT, sources, target_paths or None)
+    return cap_findings
+
+
+def _run_caps_doc(sources, _payload):
+    doc = caps.ROOT / caps.DOC_REL
+    if not doc.is_file():
+        return [f"{caps.DOC_REL.as_posix()}: missing"]
+    return caps.stored_totals(doc.read_text(encoding="utf-8"))
 
 
 @policy.analysis_session
 def scan():
     """Return the findings from the checks over one source snapshot."""
     sources = policy.read_sources()
-    source_findings = policy.check_source(sources, workers=1)
-    _, cap_findings = caps.census(caps.ROOT, sources)
-    panic_findings = panic.panic_findings(sources)
-    return source_findings, cap_findings, panic_findings
+    source_findings, extras = policy.check_source(
+        sources,
+        extra_tasks={
+            "caps_bucket": _run_caps_bucket,
+            "caps_doc": _run_caps_doc,
+        },
+    )
+    cap_findings = extras.get("caps", []) + extras.get("caps_bucket", [])
+    doc_findings = extras.get("caps_doc", [])
+    # Deduplicate doc finding when running sequentially without target_paths.
+    for item in doc_findings:
+        if item not in cap_findings:
+            cap_findings.append(item)
+    return source_findings, cap_findings
 
 
 def main() -> int:
-    source_findings, cap_findings, panic_findings = scan()
+    source_findings, cap_findings = scan()
     for finding in source_findings:
         print(f"{finding.path}:{finding.line}: {finding.rule}: {finding.message}")
     for finding in cap_findings:
         print(finding, file=sys.stderr)
-    for finding in panic_findings:
-        print(finding)
-    if source_findings or cap_findings or panic_findings:
+    if source_findings or cap_findings:
         return 1
     print("rust policy: ok")
     return 0

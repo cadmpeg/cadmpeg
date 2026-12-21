@@ -372,6 +372,7 @@ pub(super) fn relation_kind(name: &str) -> Option<ArchiveParameterClass> {
         | "sgOffsetDim"
         | "sgSkOffsetDim"
         | "sgPoint3DPlaneDist"
+        | "sgLine3DPlaneDist"
         | "sg3DPlane3DPlaneDist"
         | "sgCircleDim" => ArchiveParameterClass::Length,
         "sgAnglDim" | "sgValG3Dim" => ArchiveParameterClass::Angle,

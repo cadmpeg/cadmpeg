@@ -812,7 +812,7 @@ impl Units {
         rebuilt: &MarkSet<SlotId>,
         mut next: FastMap<SlotId, BuiltFaceUnit>,
         transitions: &mut UnitTransitions,
-        dirty_new_anchors: &[(SlotId, SlotId)],
+        dirty_new_anchors: &FastSet<(SlotId, SlotId)>,
         post_dirty_pids: &mut Vec<PartId>,
     ) {
         post_dirty_pids.clear();
@@ -1878,6 +1878,88 @@ struct ContainerUnit {
     kept_faces: Vec<i64>,
 }
 
+fn build_container_units(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    bodies: &[SlotId],
+    saved_limit: Option<i64>,
+    unit_scratch: &mut MarkSet<SlotId>,
+    pending_scratch: &mut Vec<SlotId>,
+) -> Vec<Option<ContainerUnit>> {
+    if bodies.len() >= 16 && cadmpeg_core::parallelism::available_helpers() >= 1 {
+        let slot_cap = interner.len();
+        let pool = std::sync::Mutex::new(Vec::<(MarkSet<SlotId>, Vec<SlotId>)>::new());
+        let built = cadmpeg_core::parallelism::Schedule::default().ordered(
+            bodies.len(),
+            |at| {
+                let body = bodies[at];
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    unit_scratch,
+                    pending_scratch,
+                ))
+            },
+            || Some(&pool),
+            |pool, at| {
+                let body = bodies[at];
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                let (mut unit, mut pending) = pool
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pop()
+                    .unwrap_or_else(|| (MarkSet::with_capacity(slot_cap), Vec::new()));
+                let res = Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    &mut unit,
+                    &mut pending,
+                ));
+                pool.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((unit, pending));
+                res
+            },
+        );
+        built.serial.into_iter().chain(built.parallel).collect()
+    } else {
+        bodies
+            .iter()
+            .map(|&body| {
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    unit_scratch,
+                    pending_scratch,
+                ))
+            })
+            .collect()
+    }
+}
+
 /// Container closure follows complete chains, but does not enter face loops.
 fn container_unit(
     live: &Live<'_>,
@@ -2851,6 +2933,12 @@ enum ContainerOutcome {
     Multi,
 }
 
+enum InertClass {
+    Inert,
+    NeedsSubtypeAdmission,
+    Read,
+}
+
 struct PreparedIncremental {
     reason: Option<&'static str>,
     container: ContainerOutcome,
@@ -2903,12 +2991,13 @@ struct Binder<'a> {
     seen_faces_scratch: MarkSet<SlotId>,
     affected_bodies_scratch: MarkSet<SlotId>,
     old_inert_scratch: MarkSet<SlotId>,
+    inert_subtype_admit_scratch: Vec<SlotId>,
     old_container_covered_scratch: MarkSet<SlotId>,
     container_keys_scratch: MarkSet<SlotId>,
     old_changed_edges_scratch: MarkSet<SlotId>,
     unit_transitions: UnitTransitions,
     post_dirty_pids: Vec<PartId>,
-    dirty_new_anchors: Vec<(SlotId, SlotId)>,
+    dirty_new_anchors: FastSet<(SlotId, SlotId)>,
     wires_pending: Vec<SlotId>,
 }
 
@@ -2989,12 +3078,13 @@ impl<'a> Binder<'a> {
             seen_faces_scratch: MarkSet::with_capacity(cap),
             affected_bodies_scratch: MarkSet::with_capacity(cap),
             old_inert_scratch: MarkSet::with_capacity(cap),
+            inert_subtype_admit_scratch: Vec::new(),
             old_container_covered_scratch: MarkSet::with_capacity(cap),
             container_keys_scratch: MarkSet::with_capacity(cap),
             old_changed_edges_scratch: MarkSet::with_capacity(cap),
             unit_transitions: UnitTransitions::default(),
             post_dirty_pids: Vec::new(),
-            dirty_new_anchors: Vec::new(),
+            dirty_new_anchors: FastSet::default(),
             wires_pending: Vec::new(),
         }
     }
@@ -3303,9 +3393,13 @@ impl<'a> Binder<'a> {
         self.def_starts_valid = true;
     }
 
+    /// Expands `changed` with every unchanged record whose subtype references
+    /// resolve differently after the change. When decoding against the fixed
+    /// archive-wide `source_subtypes` table, a definition edit or insertion
+    /// moves no other record's resolution, so changes stay local.
     fn resolution_changes_into<V: SlotVersions>(&mut self, changed: &[SlotId], versions: &V) {
         self.expanded_scratch.clear();
-        if !self.definitions_changed_ids(changed, versions) {
+        if self.source_subtypes.is_some() || !self.definitions_changed_ids(changed, versions) {
             self.expanded_scratch.extend(changed.iter().copied());
             return;
         }
@@ -3508,8 +3602,15 @@ impl<'a> Binder<'a> {
             self.orphan_containers.insert(id);
         }
         let bodies = self.live.kind("body").to_vec();
-        for body in bodies {
-            let unit = self.build_container_unit(body);
+        let built = build_container_units(
+            &self.live,
+            &self.interner,
+            &bodies,
+            self.saved_limit,
+            &mut self.container_unit_scratch,
+            &mut self.container_pending_scratch,
+        );
+        for (body, unit) in bodies.into_iter().zip(built) {
             self.replace_container_diff(body, unit);
         }
         self.free_edges.clear();
@@ -3744,6 +3845,7 @@ impl<'a> Binder<'a> {
             return ContainerOutcome::Multi;
         }
         self.container_keys_scratch.clear();
+        let mut to_build = Vec::new();
         for i in 0..count {
             let body = self.affected_bodies_scratch.items()[i];
             if let Some(old) = self.containers.get(&body) {
@@ -3753,7 +3855,17 @@ impl<'a> Binder<'a> {
                     continue;
                 }
             }
-            let new_unit = self.build_container_unit(body);
+            to_build.push(body);
+        }
+        let built = build_container_units(
+            &self.live,
+            &self.interner,
+            &to_build,
+            self.saved_limit,
+            &mut self.container_unit_scratch,
+            &mut self.container_pending_scratch,
+        );
+        for (body, new_unit) in to_build.into_iter().zip(built) {
             if let Some(ref unit) = new_unit {
                 self.container_keys_scratch
                     .extend(unit.slots.iter().copied());
@@ -3988,28 +4100,32 @@ impl<'a> Binder<'a> {
         }
     }
 
-    /// Whether no walk reads the record of `slot` after the change. Every
-    /// record's subtype references are admitted, so a record with one is
-    /// read.
-    fn new_inert_id<V: SlotVersions>(
+    /// How the decode treats an uncovered slot after the change.
+    fn new_inert_class<V: SlotVersions>(
         &self,
         id: SlotId,
         versions: &V,
         free_edges: &MarkSet<SlotId>,
         covered: impl Fn(SlotId) -> bool,
-    ) -> bool {
+    ) -> InertClass {
         let Some(record) = self.live.table_get(id) else {
-            return true;
+            return InertClass::Inert;
         };
         let covered =
             |id: SlotId| covered(id) || self.wires.contains(id) || free_edges.contains(id);
+        if covered(id) || !self.inert_id(record, covered) {
+            return InertClass::Read;
+        }
         let slot = self.interner.slot(id);
-        versions
+        if versions
             .revision_of(slot)
             .and_then(|revision| self.revision_subtypes.get(&revision))
-            .is_none_or(|meta| meta.references.is_empty())
-            && !covered(id)
-            && self.inert_id(record, covered)
+            .is_some_and(|meta| !meta.references.is_empty())
+        {
+            InertClass::NeedsSubtypeAdmission
+        } else {
+            InertClass::Inert
+        }
     }
 
     #[cfg(test)]
@@ -4132,18 +4248,20 @@ impl<'a> Binder<'a> {
                 }
             }
             if let Some(new_unit) = new {
+                let mut by_anchor = FastMap::default();
+                if let Some(old_unit) = old {
+                    for &pid in &old_unit.parts {
+                        if let Some(part) = self.units.part(pid) {
+                            by_anchor.entry(part.anchor).or_insert(pid);
+                        }
+                    }
+                }
                 for built_part in &new_unit.parts {
                     if whole || sorted_meets_mark(&built_part.slots, &self.all_targets_scratch) {
-                        if let Some(old_pid) = old.and_then(|old_unit| {
-                            old_unit.parts.iter().copied().find(|&pid| {
-                                self.units
-                                    .part(pid)
-                                    .is_some_and(|p| p.anchor == built_part.anchor)
-                            })
-                        }) {
+                        if let Some(&old_pid) = by_anchor.get(&built_part.anchor) {
                             self.dirty_scratch.insert(old_pid);
                         } else {
-                            self.dirty_new_anchors.push((face, built_part.anchor));
+                            self.dirty_new_anchors.insert((face, built_part.anchor));
                         }
                     }
                 }
@@ -4179,16 +4297,32 @@ impl<'a> Binder<'a> {
                     .contains(id)
         };
         let free_edges = std::cell::OnceCell::new();
-        let old_covered = self.expanded_scratch.items().iter().all(|&id| {
-            covered(id)
-                || (self.old_inert_scratch.contains(id)
-                    && self.new_inert_id(
-                        id,
-                        versions,
-                        free_edges.get_or_init(|| self.free_edge_slots()),
-                        covered,
-                    ))
-        });
+        self.inert_subtype_admit_scratch.clear();
+        let mut old_covered = true;
+        for &id in self.expanded_scratch.items() {
+            if covered(id) {
+                continue;
+            }
+            if !self.old_inert_scratch.contains(id) {
+                old_covered = false;
+                break;
+            }
+            match self.new_inert_class(
+                id,
+                versions,
+                free_edges.get_or_init(|| self.free_edge_slots()),
+                covered,
+            ) {
+                InertClass::Inert => {}
+                InertClass::NeedsSubtypeAdmission => {
+                    self.inert_subtype_admit_scratch.push(id);
+                }
+                InertClass::Read => {
+                    old_covered = false;
+                    break;
+                }
+            }
+        }
         let mut old_edge_ownership: FastMap<SlotId, bool> = FastMap::default();
         if let Some(limit) = self.saved_limit {
             self.seen_faces_scratch.clear();
@@ -4523,7 +4657,12 @@ impl<'a> Binder<'a> {
             .items()
             .iter()
             .filter(|&&id| self.live.contains(id))
-            .count();
+            .count()
+            + self
+                .inert_subtype_admit_scratch
+                .iter()
+                .filter(|&&id| !self.input_scratch.contains(id) && self.live.contains(id))
+                .count();
         let container_cost = if prepared.fast_containers {
             0
         } else {
@@ -4548,7 +4687,7 @@ impl<'a> Binder<'a> {
         {
             return Some(Err(OverBudget));
         }
-        let input_records = sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        let input_records = self.input_and_admit_records();
         let container = match prepared.container {
             ContainerOutcome::None => ParallelContainerPlan::None,
             ContainerOutcome::Borrowed(body) => {
@@ -4661,6 +4800,31 @@ impl<'a> Binder<'a> {
         })
     }
 
+    /// Input records for an incremental decode, including uncovered inert
+    /// records whose subtype references must still be admitted.
+    fn input_and_admit_records(&self) -> Vec<&'a Record> {
+        if self.inert_subtype_admit_scratch.is_empty() {
+            return sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        }
+        let mut records: Vec<(i64, &'a Record)> = self
+            .input_scratch
+            .items()
+            .iter()
+            .chain(
+                self.inert_subtype_admit_scratch
+                    .iter()
+                    .filter(|&&id| !self.input_scratch.contains(id)),
+            )
+            .filter_map(|&id| {
+                self.live
+                    .table_get(id)
+                    .map(|record| (self.interner.slot(id), record))
+            })
+            .collect();
+        records.sort_unstable_by_key(|&(slot, _)| slot);
+        records.into_iter().map(|(_, record)| record).collect()
+    }
+
     /// Every live record, in slot order.
     fn ordered_records(&self) -> Vec<&'a Record> {
         if self.interner.has_overflow() {
@@ -4713,7 +4877,7 @@ impl<'a> Binder<'a> {
                     .with_save_format_version(version),
             );
         }
-        let input_records = sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        let input_records = self.input_and_admit_records();
         let Some(part) = decode_record_list(
             ctx,
             &input_records,

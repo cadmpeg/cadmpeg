@@ -31,7 +31,7 @@ fn line_side(origin: Point2, direction: Point2) -> IntcurveSupportSide {
 fn line_direction(side: &IntcurveSupportSide) -> Point2 {
     match &side.pcurve.as_ref().expect("pcurve").geometry {
         PcurveGeometry::Line(line) => *line.direction().as_raw(),
-        _ => unreachable!("line pcurves only"),
+        _ => panic!("line pcurves only"),
     }
 }
 
@@ -178,7 +178,7 @@ fn context_families_reverse_about_zero_and_back() {
                 assert_eq!(payload.base_range().endpoints(), [0.0, 3.0]);
                 assert_eq!([payload.shift().get(), payload.scale().get()], [0.5, 2.0]);
             }
-            _ => unreachable!("only context families are built"),
+            _ => panic!("only context families are built"),
         }
         reversed.reverse_support_contexts().expect("reversible");
         assert_eq!(reversed, original);

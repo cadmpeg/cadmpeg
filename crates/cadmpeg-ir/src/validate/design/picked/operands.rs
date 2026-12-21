@@ -112,6 +112,7 @@ fn connector_selections(connector: &JointConnector) -> Vec<&OrderedSelection> {
         JointConnector::Frame(frame) => input_selections(&frame.inputs),
         JointConnector::Plane(plane) => input_selections(&plane.inputs),
         JointConnector::Axis(axis) => input_selections(&axis.inputs),
+        JointConnector::Direction(direction) => input_selections(&direction.inputs),
         JointConnector::Point(point) => input_selections(&point.inputs),
         JointConnector::Entity(selection) => vec![selection],
     }

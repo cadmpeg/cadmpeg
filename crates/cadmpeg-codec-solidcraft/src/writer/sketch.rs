@@ -30,21 +30,17 @@ fn position(point: cadmpeg_ir::units::FinitePoint2) -> [f64; 2] {
 }
 
 #[derive(Default)]
-struct Points(Vec<[f64; 2]>, bool);
+struct Points(Vec<[f64; 2]>, BTreeMap<[u64; 2], usize>);
 
 impl Points {
     fn add(&mut self, point: [f64; 2]) -> usize {
-        if let Some(index) =
-            self.0.iter().enumerate().find_map(|(i, existing)| {
-                (i >= usize::from(self.1) && *existing == point).then_some(i)
-            })
-        {
-            index
-        } else {
+        // Finite coordinates compare equal across the two signed zero encodings.
+        let key = point.map(|v| if v == 0.0 { 0 } else { v.to_bits() });
+        *self.1.entry(key).or_insert_with(|| {
             let index = self.0.len();
             self.0.push(point);
             index
-        }
+        })
     }
 
     fn weld(
@@ -191,6 +187,7 @@ pub(super) struct SketchEntityMap(pub(super) BTreeMap<SketchEntityId, EntityIndi
 
 #[derive(Default)]
 pub(super) struct EntityIndices {
+    source: usize,
     pub(super) curve: Option<usize>,
     pub(super) curve_id: Option<String>,
     pub(super) point: Option<usize>,
@@ -471,8 +468,12 @@ fn snap_line_ends_onto_rounds(
     }
 }
 
-fn planar_of<'a>(ir: &'a CadIr, id: &SketchEntityId) -> Option<&'a PlanarCurve> {
-    let entity = ir.design.sketch_entities.iter().find(|e| &e.id == id)?;
+fn planar_of<'a>(
+    ir: &'a CadIr,
+    map: &SketchEntityMap,
+    id: &SketchEntityId,
+) -> Option<&'a PlanarCurve> {
+    let entity = ir.design.sketch_entities.get(map.0.get(id)?.source)?;
     match &entity.definition {
         EntityDefinition::Free(curve) => Some(curve),
         EntityDefinition::Defined { .. } => None,
@@ -507,7 +508,7 @@ fn dist_end(
         let at = match operand {
             Operand::Frame(PrincipalEntity::Origin) => [0.0, 0.0],
             Operand::Entity(id) => {
-                let PlanarCurve::Point(point) = planar_of(ir, id)? else {
+                let PlanarCurve::Point(point) = planar_of(ir, map, id)? else {
                     return None;
                 };
                 position(*point)
@@ -520,7 +521,7 @@ fn dist_end(
         return None;
     };
     let index = map.curve(operand)?;
-    match planar_of(ir, id)? {
+    match planar_of(ir, map, id)? {
         PlanarCurve::Line { start, end } => Some(DistEnd::Line {
             index,
             a: position(*start),
@@ -1475,11 +1476,17 @@ pub(super) fn record(
         plane_ref =
             Some(principal_origin_plane(plane).ok_or_else(|| refuse("has an unresolved plane"))?);
     }
-    let mut points = Points(vec![[0.0, 0.0]], true);
+    let mut points = Points(vec![[0.0, 0.0]], BTreeMap::new());
     let mut curves = Vec::new();
     let mut entities = SketchEntityMap::default();
     let mut text = OmittedText::default();
-    for entity in ir.design.sketch_entities.iter().filter(|e| e.sketch == *id) {
+    for (source, entity) in ir
+        .design
+        .sketch_entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.sketch == *id)
+    {
         let geometry = match &entity.definition {
             EntityDefinition::Free(geometry) => geometry,
             EntityDefinition::Defined { form, solved } => {
@@ -1516,6 +1523,7 @@ pub(super) fn record(
             end = spline_end;
         }
         let indices = EntityIndices {
+            source,
             curve: Some(curve_index),
             curve_id: Some(curve_id.clone()),
             point: None,
@@ -1533,7 +1541,13 @@ pub(super) fn record(
         check_text_references(ir, id, &mut text)?;
     }
     let mut claimed = BTreeSet::new();
-    for entity in ir.design.sketch_entities.iter().filter(|e| e.sketch == *id) {
+    for (source, entity) in ir
+        .design
+        .sketch_entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.sketch == *id)
+    {
         let EntityDefinition::Free(PlanarCurve::Point(position_value)) = &entity.definition else {
             continue;
         };
@@ -1593,6 +1607,7 @@ pub(super) fn record(
         entities.0.insert(
             entity.id.clone(),
             EntityIndices {
+                source,
                 point: Some(point),
                 ..EntityIndices::default()
             },
@@ -2705,7 +2720,7 @@ mod tests {
         assert_eq!(kind["center"], "origin");
         assert_eq!(kind["count"], 4);
         let SketchRelation::Pattern(pattern) = &mut ir.design.sketch_constraints[0].relation else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         pattern.instances[0].suppressed = Some(true);
         refused(&ir);
@@ -2760,7 +2775,7 @@ mod tests {
             circle([0.0, 0.0], 1.0),
         ]);
         let SketchRelation::Offset(offset) = &mut ir.design.sketch_constraints[0].relation else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         offset.distance = Dimension::Literal(Length::new(1.0e9).unwrap());
         refused(&ir);

@@ -73,8 +73,9 @@ pub(crate) enum UpAxisRead {
     RecordZeroAssumed { axis: UpAxis, record: u32 },
     /// Both stored pairs agree and are one of the two stored forms.
     Stated(UpAxis),
-    /// The record holds a pair that is not one of the two forms, or its two
-    /// copies differ. The first copy is named.
+    /// A recognised pair supplies the axis when the stored pairs differ.
+    Assumed { axis: UpAxis, copy: u8 },
+    /// Neither stored pair is a recognised form. The first pair is named.
     Unrecognized {
         front: [f64; 3],
         up: [f64; 3],
@@ -240,7 +241,8 @@ fn holds_settings_key(bytes: &[u8], at: usize) -> bool {
 /// What one stream states for `registration`. A registered record other
 /// than 0 is read at its own index. Where that record is missing or
 /// unreadable, the record-0 rule of `read_stream` still supplies a stated
-/// axis as `RecordZeroAssumed` or a pair that is neither form; otherwise the
+/// axis as `RecordZeroAssumed`, a recognised copy as `Assumed`, or a pair that
+/// is neither form; otherwise the
 /// stream states `RegisteredRecordUnreadable`. Record 0 and an unregistered
 /// stream take the record-0 rule.
 fn read_registered_stream(
@@ -254,7 +256,9 @@ fn read_registered_stream(
                     Some(UpAxisRead::Stated(axis)) => {
                         UpAxisRead::RecordZeroAssumed { axis, record }
                     }
-                    Some(read @ UpAxisRead::Unrecognized { .. }) => read,
+                    Some(read @ (UpAxisRead::Assumed { .. } | UpAxisRead::Unrecognized { .. })) => {
+                        read
+                    }
                     _ => UpAxisRead::RegisteredRecordUnreadable { record },
                 },
                 Some(read) => read,
@@ -291,13 +295,21 @@ fn read_stream_record(bytes: &[u8], record: u32) -> Option<UpAxisRead> {
     }
     Some(candidates.iter().find_map(|at| pairs(bytes, *at)).map_or(
         UpAxisRead::RecordUnreadable,
-        |(first, second)| match stated((first, second)) {
-            Some(axis) => UpAxisRead::Stated(axis),
-            None => UpAxisRead::Unrecognized {
-                front: first.0,
-                up: first.1,
-                copies_agree: same(first.0, second.0) && same(first.1, second.1),
-            },
+        |(first, second)| {
+            if let Some(axis) = stated((first, second)) {
+                UpAxisRead::Stated(axis)
+            } else if let Some((axis, copy)) = form(first)
+                .map(|axis| (axis, 1))
+                .or_else(|| form(second).map(|axis| (axis, 2)))
+            {
+                UpAxisRead::Assumed { axis, copy }
+            } else {
+                UpAxisRead::Unrecognized {
+                    front: first.0,
+                    up: first.1,
+                    copies_agree: same(first.0, second.0) && same(first.1, second.1),
+                }
+            }
         },
     ))
 }
@@ -336,6 +348,12 @@ pub(crate) fn apply(read: UpAxisRead, up_axis: &mut Option<UpAxis>, losses: &mut
     match read {
         UpAxisRead::Absent => {}
         UpAxisRead::Stated(axis) => *up_axis = Some(axis),
+        UpAxisRead::Assumed { axis, copy } => {
+            *up_axis = Some(axis);
+            losses.push(F3dLossCode::SettingsUpAxisCopyAssumed.note(format!(
+                "AssetSettings direction pairs differ; assume recognised copy {copy} states the document up axis"
+            )));
+        }
         UpAxisRead::RecordUnreadable => {
             *up_axis = None;
             losses.push(F3dLossCode::SettingsUpAxisRecordUnreadable.note(

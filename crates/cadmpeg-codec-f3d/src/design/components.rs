@@ -347,12 +347,37 @@ fn agreed_fallback_bodies(
             .or_insert(true);
         *entry &= placed;
     }
-    let cluster_definition = |body: &BodyId| {
-        definitions
-            .values()
-            .find(|definition| definition.bodies.contains(body))
-            .map(|definition| definition.id.as_str())
-    };
+    let mut clusters = BTreeMap::new();
+    for definition in definitions.values() {
+        for body in &definition.bodies {
+            clusters.entry(body).or_insert(definition.id.as_str());
+        }
+    }
+    let mut owners = BTreeMap::new();
+    for sibling in sources.body_bindings {
+        let Some(stream) = crate::ids::native_stream(sibling.id()) else {
+            continue;
+        };
+        let Some(owner) = sibling.component_owner.as_ref() else {
+            continue;
+        };
+        let Some(record) = owner.component_for(sibling.entity_suffix) else {
+            continue;
+        };
+        let definition = sources
+            .components
+            .get(stream)
+            .and_then(|components| components.roots.get(&record))
+            .map_or_else(
+                || crate::ids::neutral_component_record_id(stream, record),
+                |root| crate::record_ids::neutral_component_id(&root.context_uuid),
+            );
+        let summary = owners
+            .entry((stream, sibling.blob_name()))
+            .or_insert_with(|| (definition.as_str().to_owned(), false, true));
+        summary.1 |= summary.0 != definition.as_str();
+        summary.2 &= at_identity.get(definition.as_str()) == Some(&true);
+    }
     let mut agreed = BTreeSet::new();
     for binding in sources.body_bindings {
         let (Some(body), None) = (binding.body.as_ref(), binding.component_owner.as_ref()) else {
@@ -363,36 +388,14 @@ fn agreed_fallback_bodies(
         }
         let (Some(stream), Some(cluster)) = (
             crate::ids::native_stream(binding.id()),
-            cluster_definition(body),
+            clusters.get(body).copied(),
         ) else {
             continue;
         };
-        let mut candidates = BTreeSet::from([cluster.to_owned()]);
-        for sibling in sources.body_bindings.iter().filter(|other| {
-            other.blob_name() == binding.blob_name()
-                && crate::ids::native_stream(other.id()) == Some(stream)
-        }) {
-            let Some(owner) = sibling.component_owner.as_ref() else {
-                continue;
-            };
-            let Some(record) = owner.component_for(sibling.entity_suffix) else {
-                continue;
-            };
-            let definition = sources
-                .components
-                .get(stream)
-                .and_then(|components| components.roots.get(&record))
-                .map_or_else(
-                    || crate::ids::neutral_component_record_id(stream, record),
-                    |root| crate::record_ids::neutral_component_id(&root.context_uuid),
-                );
-            candidates.insert(definition.as_str().to_owned());
-        }
-        if candidates.len() > 1
-            && candidates
-                .iter()
-                .all(|candidate| at_identity.get(candidate.as_str()) == Some(&true))
-        {
+        let Some((first, multiple, placed)) = owners.get(&(stream, binding.blob_name())) else {
+            continue;
+        };
+        if (*multiple || first != cluster) && *placed && at_identity.get(cluster) == Some(&true) {
             agreed.insert(body.clone());
         }
     }
@@ -2134,9 +2137,23 @@ impl<'a> Projector<'a> {
 
     fn every_body_has_a_definition(&self) -> bool {
         let mut owned = BTreeSet::new();
-        for (stream, components) in self.sources.components {
-            for root in components.roots.values() {
-                owned.extend(self.definition_bodies(stream, root.root_entity));
+        for binding in self.sources.body_bindings {
+            let Some(components) = crate::ids::native_stream(binding.id())
+                .and_then(|stream| self.sources.components.get(stream))
+            else {
+                continue;
+            };
+            let resolved = match &binding.component_owner {
+                Some(owner) => owner
+                    .component_for(binding.entity_suffix)
+                    .is_some_and(|record| components.roots.contains_key(&record)),
+                None => {
+                    !binding.component_owner_unresolved
+                        && components.cluster_owner(binding.entity_suffix).is_some()
+                }
+            };
+            if resolved {
+                owned.extend(binding.body.iter().cloned());
             }
         }
         self.sources.bodies.is_some_and(|bodies| {

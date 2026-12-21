@@ -60,7 +60,10 @@ enum EdgeOutputs {
 
 /// The admitted features by identity; `None` marks an identity that two or
 /// more features carry.
-type AdmittedFeatures<'f> = BTreeMap<&'f str, Option<&'f FeatureRecord>>;
+struct AdmittedFeatures<'f> {
+    features: &'f [FeatureRecord],
+    positions: &'f BTreeMap<String, Option<usize>>,
+}
 
 impl<'a, 's> FeatureOutputIndex<'a, 's> {
     pub(in super::super) fn new(scan: &'a ContainerScan<'s>, ir: &'a CadIr) -> Self {
@@ -108,19 +111,47 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
         features: &[FeatureRecord],
         feature_id: u32,
     ) -> Result<Vec<BodyId>, CodecError> {
-        let admitted = admitted_features(features);
+        let mut positions = BTreeMap::new();
+        Self::index_features(&mut positions, features, 0);
+        let admitted = AdmittedFeatures {
+            features,
+            positions: &positions,
+        };
         feature_output_bodies_with_history(ctx, self, &admitted, feature_id, &mut BTreeSet::new())
     }
 
-    /// The output bodies of each of `features` when they are admitted, in their
-    /// order; `None` for a feature whose identity is not numbered.
-    pub(in super::super) fn outputs_of_each(
+    /// Extend the identity index after an append. Duplicates invalidate earlier lookups.
+    pub(in super::super) fn index_features(
+        positions: &mut BTreeMap<String, Option<usize>>,
+        features: &[FeatureRecord],
+        start: usize,
+    ) -> bool {
+        let mut duplicate = false;
+        for (at, feature) in features.iter().enumerate().skip(start) {
+            positions
+                .entry(feature.id.as_str().to_owned())
+                .and_modify(|slot| {
+                    *slot = None;
+                    duplicate = true;
+                })
+                .or_insert(Some(at));
+        }
+        duplicate
+    }
+
+    /// Recompute only the suffix, resolving producers against the entire history.
+    pub(in super::super) fn outputs_of_each_from(
         &self,
         ctx: &DecodeContext<'_>,
         features: &[FeatureRecord],
+        positions: &BTreeMap<String, Option<usize>>,
+        start: usize,
     ) -> Result<Vec<Option<Vec<BodyId>>>, CodecError> {
-        let admitted = admitted_features(features);
-        features
+        let admitted = AdmittedFeatures {
+            features,
+            positions,
+        };
+        features[start..]
             .iter()
             .map(|feature| {
                 crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
@@ -201,10 +232,6 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
     }
 }
 
-fn admitted_features(features: &[FeatureRecord]) -> AdmittedFeatures<'_> {
-    unique_by_identity(features, |feature| feature.id.as_str())
-}
-
 fn unique_by_identity<'a, T>(
     items: impl IntoIterator<Item = &'a T>,
     identity: impl Fn(&'a T) -> &'a str,
@@ -263,9 +290,10 @@ fn generated_input_output_bodies(
     visiting: &mut BTreeSet<u32>,
 ) -> Result<Vec<BodyId>, CodecError> {
     let feature_id_text = format!("creo:model:feature#{feature_id}");
-    let Some(feature) = admitted.get(feature_id_text.as_str()).copied().flatten() else {
+    let Some(&Some(at)) = admitted.positions.get(feature_id_text.as_str()) else {
         return Ok(Vec::new());
     };
+    let feature = &admitted.features[at];
     drop(feature_id_text);
     let producers = feature
         .operation

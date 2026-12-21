@@ -72,7 +72,7 @@ fn work_plane_refuses_nonzero_axis_states_and_direction_controls() {
             0 => candidate.fields.z_flip.value = 1,
             1 => candidate.fields.axis_flipped.as_mut().unwrap().value = 1,
             2 => candidate.fields.use_u_direction.as_mut().unwrap().value = 2,
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         let mut scope = scope(&placement);
         let losses = super::bind(std::slice::from_mut(&mut scope), &[candidate]);
@@ -101,7 +101,7 @@ fn work_plane_modern_frames_refuse_unchecked_periodic_and_direction_modes_with_l
                 1 => candidate.fields.use_u_direction.as_mut().unwrap().value = 2,
                 2 => candidate.fields.z_flip.value = 1,
                 3 => candidate.fields.axis_flipped.as_mut().unwrap().value = 1,
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
             let mut scope = crate::test_support::work_plane::scope(&candidate);
             let losses = super::bind(std::slice::from_mut(&mut scope), &[candidate]);
@@ -824,4 +824,77 @@ fn work_plane_keeps_a_construction_bound_on_its_solved_frame_only() {
     );
     assert_eq!(moved.work_plane_construction(), None);
     assert_eq!(moved.work_plane_frame(), Some(&frame));
+}
+
+#[test]
+fn a_scope_explicit_sketch_at_a_work_plane_origin_measures_from_the_foot() {
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement, SketchPlacementMatrix,
+    };
+    use crate::test_support::work_plane::{placements, scope};
+    let placement = placements()
+        .into_iter()
+        .find(|placement| {
+            placement.fields.ref_type.value != 5
+                && super::super::checked_solved_frame(placement).is_some()
+        })
+        .expect("a checked work plane placement");
+    let plane = super::super::checked_solved_frame(&placement)
+        .unwrap()
+        .value
+        .rows();
+    let scope = scope(&placement);
+    // The sketch shares the plane's origin and normal and turns its in-plane
+    // axes by a quarter turn.
+    let mut turned = plane;
+    for row in &mut turned {
+        let (x, y) = (row[0], row[1]);
+        row[0] = y;
+        row[1] = -x;
+    }
+    let mut moved = plane;
+    moved[0][3] += 1.0;
+    let sketch = |id: &str,
+                  form: fn(SketchPlacementMatrix) -> DesignSketchFrameForm,
+                  rows: [[f64; 4]; 4]| {
+        DesignSketchPlacement {
+            frame: DesignSketchFrame::new(0, form(SketchPlacementMatrix::try_from(rows).unwrap()))
+                .unwrap(),
+            id: format!(
+                "{}:design-sketch-placement#{id}",
+                crate::ids::native_stream(&placement.id).unwrap()
+            ),
+            scope_record_index: Some(10),
+            entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
+                .unwrap(),
+            visibility: None,
+            display_name: None,
+            class_tag: crate::records::references::DesignClassTag::try_from("293".to_owned())
+                .unwrap(),
+            record_index: 11,
+            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                "261".to_owned(),
+            )
+            .unwrap(),
+        }
+    };
+    let member = |transform| DesignSketchFrameForm::MemberExplicit {
+        paired_byte_offset: 600,
+        transform,
+        typed_reference: false,
+    };
+    let sketches = [
+        sketch("1", DesignSketchFrameForm::ScopeExplicit, turned),
+        sketch("2", member, turned),
+        sketch("3", DesignSketchFrameForm::ScopeExplicit, moved),
+    ];
+    let foot = super::foot_origin_placements(
+        &sketches,
+        std::slice::from_ref(&scope),
+        std::slice::from_ref(&placement),
+    );
+    assert_eq!(
+        foot.into_iter().collect::<Vec<_>>(),
+        [sketches[0].id.clone()]
+    );
 }

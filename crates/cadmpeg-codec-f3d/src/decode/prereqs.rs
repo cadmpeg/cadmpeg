@@ -230,12 +230,22 @@ fn decode_history_index(
 ) -> Result<Vec<crate::history_records::AsmHistory>, CodecError> {
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let headers = crate::history::map_headers(&breps, |brep| {
-        let bytes = scan.entry_bytes(&brep.name)?;
-        Ok::<_, CodecError>(crate::history::decode_header_index(
-            bytes,
-            &brep.name,
-            history_ref_width(brep),
-        ))
+        if let Some(cached) = &brep.cached_history_header {
+            return Ok(match cached {
+                container::CachedHistoryHeader::Decoded(header) => Some(
+                    crate::history::history_from_cached_header(header, &brep.name),
+                ),
+                container::CachedHistoryHeader::Absent => None,
+            });
+        }
+        scan.with_entry_bytes(&brep.name, |bytes| {
+            Ok(crate::history::decode_header_index_from(
+                bytes,
+                &brep.name,
+                history_ref_width(brep),
+                brep.history_boundary.unwrap_or(0),
+            ))
+        })
     });
     let mut history_index = Vec::new();
     for header in headers {
@@ -256,7 +266,6 @@ fn read(
         history_index,
         primary_given_up,
         recipes,
-        materials,
         types,
         parameters,
         headers,
@@ -285,11 +294,10 @@ fn read(
         } else {
             Ok(Vec::new())
         });
-        let primary_given_up = scan_on!(11, || {
+        let primary_given_up = scan_on!(2, || {
             crate::design::decode::meta::primary_frames_given_up(scan)
         });
-        let materials = scan_on!(1, || crate::materials::decode_design_assignments(scan));
-        let types = scan_on!(2, || crate::design::decode::meta::decode_types(scan));
+        let types = scan_on!(1, || crate::design::decode::meta::decode_types(scan));
         let recipes = scan_on!(3, || if geometry_only {
             Ok(Vec::new())
         } else {
@@ -336,7 +344,6 @@ fn read(
             history_index(),
             primary_given_up(),
             recipes(),
-            materials(),
             types(),
             parameters(),
             headers(),
@@ -350,7 +357,6 @@ fn read(
     let history_index = history_index?;
     let primary_given_up = primary_given_up?;
     let construction_recipes = recipes?;
-    let design_material_assignments = materials?;
     let design_types = types?;
     let crate::design::decode::parameters::DecodedParameters {
         parameters: design_parameters,
@@ -550,7 +556,7 @@ fn read(
     Ok(ProductPrereqs {
         given_up,
         construction_recipes,
-        design_material_assignments,
+        design_material_assignments: Vec::new(),
         design_types,
         design_parameters,
         design_parameter_unparsed,

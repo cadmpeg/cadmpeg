@@ -223,7 +223,7 @@ pub(crate) struct FeatureGeometryTable {
 }
 
 /// Namespace of IDs affected by a procedural feature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum AffectedIdKind {
     /// `geoms_affected` geometry identifiers.
     Geometry,
@@ -1275,14 +1275,16 @@ fn explicit_replay_pair_before_suffix(
     }
     let edges = arrays.pop()?;
     let geometry = arrays.pop()?;
+    // Array ends can pass the next opener (an id byte may itself be an opener),
+    // so opener order does not order the ranges: reject an inverted range.
     let pair_prefix = if let Some(preceding) = arrays.last() {
-        replay_array_separator(&row.body[preceding.2..geometry.0])
+        replay_array_separator(row.body.get(preceding.2..geometry.0)?)
     } else {
         geometry.0 > 0 && row.body[geometry.0 - 1] == psb::token::COMPOUND_CLOSE
     };
     pair_prefix.then_some(())?;
-    replay_array_separator(&row.body[geometry.2..edges.0]).then_some(())?;
-    replay_array_trailer(&row.body[edges.2..suffix]).then_some(())?;
+    replay_array_separator(row.body.get(geometry.2..edges.0)?).then_some(())?;
+    replay_array_trailer(row.body.get(edges.2..suffix)?).then_some(())?;
     Some(Ok((
         ReplayAffectedPair {
             geometry_ids: geometry.1,
@@ -1533,6 +1535,16 @@ pub(crate) fn surface_merge_replay_affected_ids(
 ) -> Result<Vec<FeatureSurfaceMergeAffectedIds>, CodecError> {
     let mut result = Vec::new();
     let mut extents = BTreeMap::<usize, [Option<u32>; 3]>::new();
+    let mut arrays = BTreeMap::new();
+    for record in named {
+        let ids = Some(record.ids.as_slice());
+        let agreed = arrays
+            .entry((record.feature_id, record.kind))
+            .or_insert(ids);
+        if *agreed != ids {
+            *agreed = None;
+        }
+    }
     for row in rows {
         if row.root_schema_class != Some(SchemaClass::SurfaceMerge) {
             continue;
@@ -1542,10 +1554,11 @@ pub(crate) fn surface_merge_replay_affected_ids(
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
         };
         let named_arrays = [
-            agreed_feature_affected_ids(named, row.feature_id, AffectedIdKind::Geometry),
-            agreed_feature_affected_ids(named, row.feature_id, AffectedIdKind::Edges),
-            agreed_feature_affected_ids(named, row.feature_id, AffectedIdKind::Quilts),
-        ];
+            AffectedIdKind::Geometry,
+            AffectedIdKind::Edges,
+            AffectedIdKind::Quilts,
+        ]
+        .map(|kind| arrays.get(&(row.feature_id, kind)).copied().flatten());
         if let [Some(geometry), Some(edges), Some(quilts)] = named_arrays {
             let (Ok(geometry_count), Ok(edge_count), Ok(quilt_count)) = (
                 u32::try_from(geometry.len()),

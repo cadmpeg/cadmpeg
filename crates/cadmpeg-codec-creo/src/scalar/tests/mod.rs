@@ -1851,3 +1851,88 @@ fn surface_row_frame_lanes_decode_near_zero_tokens_and_preceding_zeros() {
         assert_eq!(torus.get()[1].to_bits(), bits);
     }
 }
+
+#[test]
+fn cylinder_rotation_reads_tiny_surface_literals_and_pcurve_constants() {
+    let cache = ScalarCache::default();
+    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
+        &[0x39, 0x08, 0x00],
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::CylinderRotation,
+    )
+    .expect("cylinder rotation tiny literal");
+    assert_eq!((repeat, end), (1, 3));
+    assert!(value.is_finite() && value < 0.0);
+
+    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
+        &[0x02, 0x11, 0xbd, 0xe6, 0x08],
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::Pcurve,
+    )
+    .expect("pcurve constant replacement");
+    assert_eq!((repeat, end), (1, 5));
+    assert_eq!(
+        value.to_bits(),
+        f64::from_be_bytes([0x40, 0x09, 0x21, 0xfb, 0x54, 0xbd, 0xe6, 0x08]).to_bits()
+    );
+
+    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
+        &[0x41, 0xcf, 0x65, 0x3d, 0x46, 0x90, 0xbc, 0x40],
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::CylinderRotation,
+    )
+    .expect("cylinder rotation negative 41 literal");
+    assert_eq!((repeat, end), (1, 8));
+    assert_eq!(value.to_bits(), 0xbfcf_653d_4690_bc40);
+}
+
+#[test]
+fn lattice_form_three_consumes_four_bytes() {
+    let (value, end) = crate::scalar::grouped_lattice_literal(&[0x26, 0x2e, 0x6e, 0x3d, 0xfb], 0)
+        .expect("four-byte lattice form 3");
+    assert_eq!(end, 4);
+    assert_eq!(
+        value.to_bits(),
+        f64::from_be_bytes([0x3e, 0x2e, 0x6e, 0x3d, 0, 0, 0, 0]).to_bits()
+    );
+}
+
+#[test]
+fn two_chart_scalar_streams_read_section_full_width_scalar() {
+    let bytes = [0xed, 0xb9, 0xf4, 0, 0, 0, 0, 0, 0x14];
+    let cache = ScalarCache::default();
+    let legacy = crate::scalar::decode_stateful_scalar_run(
+        &bytes,
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::LegacyTwoChart,
+    )
+    .expect("legacy two-chart full-width scalar");
+    assert_eq!(
+        (legacy.0.to_bits(), legacy.1, legacy.2),
+        (0xb9f4_0000_0000_0014, 1, 9)
+    );
+    let angular =
+        crate::scalar::sweep::run(&bytes, 0, None, &cache).expect("angular full-width scalar");
+    assert_eq!(
+        (angular.0.to_bits(), angular.1, angular.2),
+        (0xb9f4_0000_0000_0014, 1, 9)
+    );
+    let nan = [0xed, 0x7f, 0xf8, 0, 0, 0, 0, 0, 0];
+    assert!(crate::scalar::decode_stateful_scalar_run(
+        &nan,
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::LegacyTwoChart,
+    )
+    .is_none());
+    assert!(crate::scalar::sweep::run(&nan, 0, None, &cache).is_none());
+}

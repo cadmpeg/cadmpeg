@@ -281,3 +281,82 @@ fn an_edge_reference_reads_no_guid_after_its_trailer() {
     assert_eq!(value.get("guid"), &V::None);
     assert_eq!(end, bytes.len() - AFTER.len() - tail.len());
 }
+
+/// `zeros` zero bytes, version 7000, four zero bytes and a byte that ends the trailer's run.
+fn trailer(zeros: usize) -> Vec<u8> {
+    let mut bytes = vec![0; zeros];
+    bytes.extend_from_slice(&7000_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0, 0, 0, 9]);
+    bytes
+}
+
+fn lead_of(bytes: &[u8]) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(18000));
+    super::trailer_lead(&reader)
+}
+
+#[test]
+fn a_reference_trailer_can_write_two_or_four_zero_bytes_before_its_version() {
+    assert_eq!(lead_of(&trailer(8)), Some(8));
+    assert_eq!(lead_of(&trailer(2)), Some(2));
+    assert_eq!(lead_of(&trailer(4)), Some(4));
+    assert_eq!(lead_of(&trailer(1)), None);
+    let mut bytes = trailer(2);
+    bytes[6] = 1;
+    assert_eq!(lead_of(&bytes), None);
+}
+
+/// A reference's handle block of the form that opens with ten zero bytes: an identifier, u32 `0`,
+/// i32 `-1`, u32 `0`, `run` in place of the -12345 run and u32 `0`, the version `version`, twelve
+/// zero bytes and i32 `-1`.
+fn handle_block(run: [u32; 3], version: u32) -> Vec<u8> {
+    let mut bytes = vec![0; 10];
+    for word in [0x65_u32, 0, u32::MAX, 0] {
+        bytes.extend(word.to_le_bytes());
+    }
+    for word in run {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([0; 4]);
+    bytes.extend(version.to_le_bytes());
+    bytes.extend([0; 12]);
+    bytes.extend([0xff; 4]);
+    bytes
+}
+
+fn handle_block_end(bytes: &[u8]) -> Result<usize, Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(14000));
+    super::refblock(&mut reader).map(|()| reader.p)
+}
+
+#[test]
+fn a_handle_block_can_write_three_words_in_place_of_its_minus_12345_run() {
+    let minus = 0xffff_cfc7_u32;
+    for run in [[minus; 3], [0x44, 2, 0]] {
+        let bytes = handle_block(run, 14000);
+        assert_eq!(handle_block_end(&bytes), Ok(bytes.len()), "{run:?}");
+    }
+    assert!(handle_block_end(&handle_block([0x44, 2, 0], 13)).is_err());
+}
+
+#[test]
+fn only_the_ten_zero_form_takes_three_words_in_place_of_its_minus_12345_run() {
+    // The form that opens with zero bytes, u32 `1`, u32 `0`, an identifier and twelve zero bytes.
+    let mut bytes = vec![0; 4];
+    for word in [1_u32, 0, 0x65] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([0; 12]);
+    for word in [0x44_u32, 2, 0, 0, 14000] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([0; 12]);
+    bytes.extend([0xff; 4]);
+    assert!(handle_block_end(&bytes).is_err());
+}

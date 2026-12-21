@@ -2,8 +2,9 @@
 //! Certify a Join whose blind end is buried in existing material.
 
 use super::{
-    face_cap, oriented_loops, outlines_agree, parallel_plane, sample_regions, trimmed_selection,
-    unique_state, Agreement, Cap, ParallelPlane, Piece, PlaneFrame, PARALLEL_CAP,
+    face_cap_indexed, oriented_loops_indexed, outlines_agree, parallel_plane_indexed,
+    sample_regions, trimmed_selection, unique_state, Agreement, Cap, HistoricalTopologyIndex,
+    ParallelPlane, Piece, PlaneFrame, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
@@ -162,9 +163,10 @@ fn closed(topology: &AsmHistoricalTopology, body: i64) -> bool {
     let Some(faces) = body_faces(topology, body) else {
         return false;
     };
+    let index = HistoricalTopologyIndex::new(topology);
     let mut edges = HashMap::new();
     for face in faces {
-        let Some(loops) = oriented_loops(topology, face) else {
+        let Some(loops) = oriented_loops_indexed(&index, face) else {
             return false;
         };
         if loops.is_empty() {
@@ -182,6 +184,7 @@ fn same_edge_geometry(
     after: &AsmHistoricalTopology,
     edge: i64,
     tolerance: f64,
+    indexes: &[HistoricalTopologyIndex<'_>; 2],
     before_loops: &mut FaceLoopCache,
     after_loops: &mut FaceLoopCache,
 ) -> bool {
@@ -242,19 +245,19 @@ fn same_edge_geometry(
             u,
             v: normal.cross(u),
         };
-        let read = |topology: &AsmHistoricalTopology, cache: &mut FaceLoopCache| {
+        let read = |index: &HistoricalTopologyIndex<'_>, cache: &mut FaceLoopCache| {
             let loops = cache
                 .entry(relation.owner_ref)
-                .or_insert_with(|| oriented_loops(topology, relation.owner_ref))
+                .or_insert_with(|| oriented_loops_indexed(index, relation.owner_ref))
                 .as_ref()?;
             let mut matching = loops.iter().flatten().filter(|(id, _, _)| *id == edge);
             let &(_, from, to) = matching.next()?;
             if matching.next().is_some() {
                 return None;
             }
-            let (piece, measured) = super::edge_piece(
+            let (piece, measured) = super::edge_piece_indexed(
                 &frame,
-                topology,
+                index,
                 relation.owner_ref,
                 edge,
                 (from, to),
@@ -262,7 +265,10 @@ fn same_edge_geometry(
             )?;
             measured.is_none().then_some(piece)
         };
-        let (Some(a), Some(b)) = (read(before, before_loops), read(after, after_loops)) else {
+        let (Some(a), Some(b)) = (
+            read(&indexes[0], before_loops),
+            read(&indexes[1], after_loops),
+        ) else {
             return false;
         };
         return a.covered_by(&[&b], tolerance) && b.covered_by(&[&a], tolerance);
@@ -296,6 +302,10 @@ fn unchanged_faces_agree(
             && !transition.records.inserted.contains(&slot)
             && !transition.records.deleted.contains(&slot)
     };
+    let indexes = [
+        HistoricalTopologyIndex::new(before),
+        HistoricalTopologyIndex::new(after),
+    ];
     let mut before_loops = HashMap::new();
     let mut after_loops = HashMap::new();
     for face in faces {
@@ -394,6 +404,7 @@ fn unchanged_faces_agree(
                         after,
                         step.edge,
                         tolerance,
+                        &indexes,
                         &mut before_loops,
                         &mut after_loops,
                     )
@@ -454,14 +465,18 @@ fn unchanged_faces_agree(
     true
 }
 
-fn face_envelope(topology: &AsmHistoricalTopology, face: i64) -> Option<&AsmHistoricalEnvelope> {
+fn face_envelope<'a>(
+    topology: &'a AsmHistoricalTopology,
+    index: &HistoricalTopologyIndex<'_>,
+    face: i64,
+) -> Option<&'a AsmHistoricalEnvelope> {
     let bounds = unique(
         topology
             .face_envelopes
             .iter()
             .filter(|row| row.entity == face),
     )?;
-    let mut boundary: Vec<_> = oriented_loops(topology, face)?
+    let mut boundary: Vec<_> = oriented_loops_indexed(index, face)?
         .into_iter()
         .flatten()
         .map(|(edge, _, _)| edge)
@@ -502,9 +517,10 @@ fn filled(
     let Some(faces) = body_faces(topology, body) else {
         return false;
     };
+    let index = HistoricalTopologyIndex::new(topology);
     let mut edges = HashMap::new();
     for face in faces {
-        let Some(bounds) = face_envelope(topology, face) else {
+        let Some(bounds) = face_envelope(topology, &index, face) else {
             return false;
         };
         let Some(bounds) = Box3::of(frame, bounds) else {
@@ -516,7 +532,7 @@ fn filled(
         {
             return false;
         }
-        let Some(loops) = oriented_loops(topology, face) else {
+        let Some(loops) = oriented_loops_indexed(&index, face) else {
             return false;
         };
         if loops.is_empty() {
@@ -648,8 +664,9 @@ fn outside_agrees(
     ];
     let mut planes: Vec<PlaneEdges> = Vec::new();
     for (side, (topology, faces)) in sides.into_iter().enumerate() {
+        let topology_index = HistoricalTopologyIndex::new(topology);
         for face in faces {
-            let Some(bounds) = face_envelope(topology, *face) else {
+            let Some(bounds) = face_envelope(topology, &topology_index, *face) else {
                 return false;
             };
             let Some(envelope) = Box3::of(frame, bounds) else {
@@ -706,7 +723,7 @@ fn outside_agrees(
                 }
             };
             let target = &mut planes[index];
-            let Some(loops) = oriented_loops(topology, *face) else {
+            let Some(loops) = oriented_loops_indexed(&topology_index, *face) else {
                 return false;
             };
             for (edge, from, to) in loops.into_iter().flatten() {
@@ -749,9 +766,9 @@ fn outside_agrees(
                     {
                         return false;
                     }
-                    let Some((piece, measured)) = super::edge_piece(
+                    let Some((piece, measured)) = super::edge_piece_indexed(
                         &target.frame,
-                        topology,
+                        &topology_index,
                         *face,
                         edge,
                         (from, to),
@@ -952,12 +969,13 @@ pub(in crate::design::profile_select) fn candidate(
     }
     let mut found = None;
     let mut attempted = false;
+    let index = HistoricalTopologyIndex::new(after);
     for face in &after_changed {
-        if !matches!(parallel_plane(after, *face, frame.normal), ParallelPlane::At(point) if (frame.height(point) - span.0).abs() <= tolerance)
+        if !matches!(parallel_plane_indexed(&index, *face, frame.normal), ParallelPlane::At(point) if (frame.height(point) - span.0).abs() <= tolerance)
         {
             continue;
         }
-        let Some(cap) = face_cap(&frame, after, *face, tolerance) else {
+        let Some(cap) = face_cap_indexed(&frame, &index, *face, tolerance) else {
             continue;
         };
         let Some((prism, outline)) = rectangle(&cap, span, tolerance) else {

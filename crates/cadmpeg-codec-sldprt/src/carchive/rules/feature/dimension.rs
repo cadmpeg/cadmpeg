@@ -126,10 +126,11 @@ const REF_DIM_EXTRA_ZERO_VERSION: u32 = 19000;
 /// The zero bytes at the end of a `moRefDim2E_c` object.
 const REF_DIM_END_ZEROS: usize = 9;
 
-/// `moRefDimHandle_c`: the dimension handle's prefix and a `moRefDim2E_c` object that the handle opens in place.
+/// `moRefDimHandle_c`: the dimension handle's prefix and a `moRefDim2E_c` (two entities) or
+/// `moRefDim1E_c` (one entity) object that the handle opens in place.
 pub(crate) fn refdimhandle(r: &mut Reader<'_>) -> Res<V> {
     dimhandle_prefix(r)?;
-    let dimension = r.ptr(Some(&["moRefDim2E_c"]))?;
+    let dimension = r.ptr(Some(&["moRefDim2E_c", "moRefDim1E_c"]))?;
     Ok(V::from(dimension))
 }
 
@@ -379,6 +380,9 @@ const SK_DIM_HANDLE_SPLINE_REACH: usize = 512;
 /// one, before its last `CString`.
 const SK_DIM_HANDLE_LONG_TAIL: usize = 4;
 
+/// The largest u16 that ends a sketch dimension handle's entity handle list.
+const SK_DIM_UNIT_END_MAX: u16 = 2;
+
 /// The zero bytes before a sketch dimension handle's entity handle list.
 const SK_DIM_UNIT_LEAD: usize = 6;
 
@@ -392,6 +396,26 @@ const SK_DIM_UNIT_WORD_MAX: u16 = 16;
 /// The most zero bytes between that list's words and the strings.
 const SK_DIM_UNIT_TAIL_REACH: usize = 32;
 
+/// The most zero bytes before a sketch dimension handle's late unit words.
+const SK_DIM_UNIT_LATE_REACH: usize = 64;
+
+/// Where the strings start after the late form of an entity handle list's end: zero bytes, three
+/// non-zero u16 flags and ten zero bytes.
+pub(crate) fn late_unit_words_end(r: &Reader<'_>) -> Option<usize> {
+    (0..=SK_DIM_UNIT_LATE_REACH)
+        .step_by(2)
+        .find(|&z| {
+            r.zeros(r.p, z)
+                && (0..3).all(|i| {
+                    r.pu16(r.p + z + 2 * i)
+                        .is_ok_and(|w| w != 0 && w <= SK_DIM_UNIT_WORD_MAX)
+                })
+                && r.zeros(r.p + z + 6, SK_DIM_UNIT_WORDS)
+                && r.eq(r.p + z + 6 + SK_DIM_UNIT_WORDS, &FFFEFF)
+        })
+        .map(|z| r.p + z + 6 + SK_DIM_UNIT_WORDS)
+}
+
 /// The bytes between a sketch dimension handle's entity handle list words
 /// and its strings: a u32, two u16 flags and u16 `0`, as after the reference
 /// of a handle without the list; or zero bytes.
@@ -403,6 +427,10 @@ pub(crate) fn unit_list_tail(r: &mut Reader<'_>) -> Res<()> {
         && r.eq(r.p + SK_DIM_UNIT_WORDS, &FFFEFF)
     {
         r.skip(SK_DIM_UNIT_WORDS);
+        return Ok(());
+    }
+    if let Some(end) = late_unit_words_end(r) {
+        r.p = end;
         return Ok(());
     }
     let Some(z) = (0..SK_DIM_UNIT_TAIL_REACH).find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &FFFEFF))
@@ -430,7 +458,7 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
         });
         let mut units = Vec::new();
         if r.zeros(r.p, SK_DIM_UNIT_LEAD) && objat(r, r.p + SK_DIM_UNIT_LEAD + 2) {
-            // A list of entity handles, each after a u16, then u16 `0`, three
+            // A list of entity handles, each after a u16, then u16 `0`, `1` or `2`, three
             // u16 and zero bytes before the strings.
             r.skip(SK_DIM_UNIT_LEAD);
             r.st.sk.set_handle_units(true);
@@ -444,7 +472,7 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
             let read = read();
             r.st.sk.set_handle_units(false);
             read?;
-            if r.u16()? > 1 {
+            if r.u16()? > SK_DIM_UNIT_END_MAX {
                 return Err(bad(format!("dimension handle unit end at +{}", r.p - 2)));
             }
             for _ in 0..3 {

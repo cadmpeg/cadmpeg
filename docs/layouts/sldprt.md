@@ -2255,7 +2255,7 @@ Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneDa
 
 Spec §2 · layout: byte offsets · size: 81 B
 
-Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
+Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moConstraintCoincLineParallelPlaneRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs`
@@ -3521,7 +3521,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
+| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| a byte `0` or `1`, then `ff ff 00 00` \| |
 | 5 | 1 | `slot` | `u8` | little | spec | \| +5 \| one byte, `01` or `03` \| |
 | 6 | 8 | `all_ones` | `bytes[8]` | little | spec | \| +6 \| eight `ff` bytes \| |
 | 14 | 4 | `minus_one` | `f32` | little | spec | \| +14 \| little-endian f32 `-1` \| |
@@ -3544,7 +3544,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
+| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| a byte `0` or `1`, then `ff ff 00 00` \| |
 | 5 | 1 | `slot` | `u8` | little | spec | \| +5 \| one byte, `01` or `03` \| |
 | 6 | 8 | `all_ones` | `bytes[8]` | little | spec | \| +6 \| eight `ff` bytes \| |
 | 14 | 4 | `minus_one` | `f32` | little | spec | \| +14 \| little-endian f32 `-1` \| |
@@ -3564,7 +3564,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
+| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| a byte `0` or `1`, then `ff ff 00 00` \| |
 
 Unstated regions:
 
@@ -4664,10 +4664,10 @@ Parsed by:
 | 87 | 24 | `translation` | `f64[3]` | little | spec | Metres; the sketch origin is -M * t. |
 | 111 | 8 | `scale` | `f64` | little | spec | follow the homogeneous scale `1` |
 | 119 | 3 | `second_marker` | `bytes[3]` | little | spec | the frame is followed by `00 01 00` and a second frame before the trailer |
-| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1` · value `1` |
+| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a translation in metres whose third component is zero and f64 `1` · value `1` |
 | 123 | 72 | `second_basis` | `f64[9]` | little | spec | The identity or a half turn about one axis of the first frame. |
-| 195 | 24 | `second_translation` | `f64[3]` | little | spec | Zero. |
-| 219 | 8 | `second_scale` | `f64` | little | spec | in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1` |
+| 195 | 24 | `second_translation` | `f64[3]` | little | spec | Metres; the third component is zero. |
+| 219 | 8 | `second_scale` | `f64` | little | spec | in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a translation in metres whose third component is zero and f64 `1` |
 | 227 | 1 | `trailer_reserved` | `u8` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
 | 228 | 4 | `trailer_kind` | `u32` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
 | 232 | 4 | `trailer_sentinel` | `u32` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
@@ -5451,6 +5451,23 @@ Parsed by:
 | 51 | 4 | `word` | `u32` | little | spec | 26 zero bytes, a u32 word of `0` or `1` |
 | 55 | 12 | `end_marks` | `bytes[12]` | n/a | spec | a u32 word of `0` or `1` and twelve `ff` bytes |
 
+## `bend_line_reference_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 93 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/bend_data.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero` | `u32` | little | spec | u32 `0`, the version · value `0` |
+| 4 | 4 | `version` | `u32` | little | spec | the version, twelve zero bytes |
+| 8 | 12 | `version_gap` | `bytes[12]` | n/a | spec | twelve zero bytes, i32 `-1` |
+| 20 | 4 | `minus_one` | `i32` | little | spec | i32 `-1`, eight zero bytes · value `-1` |
+| 24 | 8 | `values_lead` | `bytes[8]` | n/a | spec | eight zero bytes, seven f64 |
+| 32 | 56 | `values` | `bytes[56]` | n/a | spec | seven f64 (the point, the direction and one more value) |
+| 88 | 5 | `trailer` | `bytes[5]` | n/a | spec | and five zero bytes |
+
 ## `bend_flange_block_lead`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 47 B
@@ -5642,6 +5659,23 @@ Parsed by:
 Unstated regions:
 
 - `0..128` (128 B): f64 values; the rule reads no field of them (DR-1174 holds the 104-byte form).
+
+## `fold_head`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 58 B
+
+The bytes a sheet-metal fold (`moFold_c`) or unfold (`moUnFold_c`) writes after its feature-object block, before its mark record.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sheetmetal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 14 | `zero_lead` | `bytes[14]` | n/a | spec | fourteen zero bytes and three little-endian u32 |
+
+Unstated regions:
+
+- `14..58` (44 B): Three little-endian u32 with zero bytes between them; the specification does not give their offsets, and the rule reads no field of them.
 
 ## `ui_bend_trailer`
 
@@ -6306,7 +6340,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff`, eight zero bytes, and one native byte · value `4294967295` |
+| 0 | 4 | `word` | `u32` | little | spec | a u32 word (`0xffffffff`, `0` or another value) |
 | 4 | 8 | `zeros` | `bytes[8]` | little | spec | eight zero bytes, and one native byte |
 | 12 | 1 | `native_byte` | `u8` | little | spec | one native byte |
 

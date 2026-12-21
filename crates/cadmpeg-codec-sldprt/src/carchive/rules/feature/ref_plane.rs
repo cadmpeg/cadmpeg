@@ -51,6 +51,7 @@ pub(crate) const CONSTRAINTPLN: &[&str] = &[
     "moConstraintCoincTwoPointsPerpPlnRefplaneData_c",
     "moConstraintCoincLinePerpLineRefplaneData_c",
     "moConstraintPerpPlnTanOneCylinderRefplaneData_c",
+    "moConstraintPrllPlnTanOneCylinderRefplaneData_c",
     "moConstraintTanCylAtAnglePlaneRefplaneData_c",
     "moConstraintCoincLineTanOneCylinderRefplaneData_c",
     "moConstraintCoincPointPerpTwoPlnsRefplaneData_c",
@@ -64,6 +65,25 @@ pub(crate) const REFPLN: &[&str] = &[
     "moRefAtAngleData_c",
     "moRefThreePtsData_c",
 ];
+
+/// The plane-data classes that are in neither `CONSTRAINTPLN` nor `REFPLN`.
+const PLANE_DATA: &[&str] = &[
+    "moDefaultRefPlnData_c",
+    "moFaceRefPlnData_c",
+    "moAbsoluteRefPlnData_c",
+    "moFixedRefPlnData_c",
+];
+
+/// `PLNDATA`: the object at `at` is of one of the four plane-data classes, of `CONSTRAINTPLN` or
+/// of `REFPLN`.
+pub(crate) fn plndata_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
+    for names in [PLANE_DATA, CONSTRAINTPLN, REFPLN] {
+        if isclass(reader, at, names)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 /// `moRefPlane_c`, `moRefAxis_c` (both called with `c` = `moRefPlane_c`).
 pub(crate) fn refplane(r: &mut Reader<'_>, c: &str) -> Res<V> {
@@ -175,6 +195,13 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
         r.st.sk.set_byref(true);
         let mut refs = byref_refs(r);
         while let Ok(count) = refs {
+            if let Some(end) = bare_face_end(r)? {
+                // A face written without its reference class, in its in-context form: the last
+                // reference.
+                r.p = end;
+                refs = Ok(count + 1);
+                break;
+            }
             let bare = r.zeros(r.p + 46, PLANE_REF_BARE_ZEROS)
                 && objat(r, r.p + 46 + PLANE_REF_BARE_ZEROS + 24);
             if r.eq(r.p, &[0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
@@ -306,6 +333,27 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             // The plane is the stream's last object.
             return Ok(done);
         }
+        if r.zeros(r.p, 2) && r.eq(r.p + 2, &[1, 0]) && objat(r, r.p + 4) {
+            // u16 `0`, u16 `1`, a component and a copy of the face's geometry,
+            // up to the next named object.
+            let start = r.p;
+            r.skip(4);
+            let component = r.ptr(None)?;
+            let Some(next) = named_object_after_values(r, r.p, PLANE_REF_GEOMETRY_REACH)? else {
+                return Err(bad(format!(
+                    "plane by references: component tail at {start}"
+                )));
+            };
+            if r.find(&[0xff, 0xff, 0x01, 0x00], r.p, next).is_some() {
+                return Err(bad(format!(
+                    "plane by references: object in the face geometry at {start}"
+                )));
+            }
+            r.p = next;
+            let mut done = done;
+            done.set("component", V::from(component));
+            return Ok(done);
+        }
         let values = 8 * PLANE_REF_TAIL_VALUES;
         let short = 4 + values + PLANE_REF_SHORT_TAIL;
         let tail = if r.zeros(r.p, 4) && objat(r, r.p + 4 + values + PLANE_REF_TAIL) {
@@ -416,6 +464,25 @@ fn byref_tail_at(r: &Reader<'_>, at: usize) -> Option<usize> {
 }
 
 /// The f64 values at the end of a plane by references.
+/// How far a plane tail's copy of the face geometry can run.
+const PLANE_REF_GEOMETRY_REACH: usize = 2048;
+
+/// The first named object within `reach` bytes of `from`. The values before it can hold the bytes
+/// of a known class tag, which no object of the values opens and which this search passes.
+fn named_object_after_values(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
+    let limit = from + reach;
+    let mut at = from;
+    while at < limit {
+        let Some(found) = super::next_object_within(r, at, limit - at)? else {
+            return Ok(None);
+        };
+        if super::next_named_object(r, found, 1)?.is_some() {
+            return Ok(Some(found));
+        }
+        at = found + 1;
+    }
+    Ok(None)
+}
 const PLANE_REF_TAIL_VALUES: usize = 7;
 
 /// The bytes after those values before the next object.
@@ -437,6 +504,48 @@ pub(super) fn byref_flag_tail_at(r: &Reader<'_>, at: usize) -> bool {
         && r.eq(at + 4, &[1, 0, 0, 0])
         && r.zeros(at + 8, BYREF_FLAG_TAIL - 8)
         && objat(r, at + BYREF_FLAG_TAIL)
+}
+
+/// The zero bytes between a bare face's context component and its i32 `-1`.
+const BARE_FACE_CONTEXT_ZEROS: usize = 12;
+/// The f64 of a bare face's plane before its frame: a box, a point and a normal.
+const BARE_FACE_PLANE_VALUES: usize = 10;
+
+/// Whether u16 `0`, u16 `1` and a context component stand at `at`.
+pub(super) fn bare_face_context_at(r: &Reader<'_>, at: usize) -> bool {
+    r.zeros(at, 2)
+        && r.eq(at + 2, &[1, 0])
+        && r.tagged_class_at(at + 4)
+            .is_some_and(|c| &**c == "moContextChainComponent_c")
+}
+
+/// Where a plane's face reference written without its reference class ends: u16 `0`, a
+/// `moCompFace_c`, u16 `0`, u16 `1` and a context component, twelve zero bytes and i32 `-1`, the
+/// box, point and normal (ten f64), a flag byte, twelve f64 (three when the flag is `0`) and f64
+/// `1`. `None`, with the reader where it was, when that form does not stand at the reader.
+pub(super) fn bare_face_end(r: &mut Reader<'_>) -> Res<Option<usize>> {
+    if !(r.zeros(r.p, 2) && isclass(r, r.p + 2, &["moCompFace_c"])?) {
+        return Ok(None);
+    }
+    let snapshot = r.snapshot();
+    r.skip(2);
+    r.ptr(None)?;
+    if bare_face_context_at(r, r.p) {
+        r.skip(4);
+        r.ptr(None)?;
+        if r.zeros(r.p, BARE_FACE_CONTEXT_ZEROS) && r.ffs(r.p + BARE_FACE_CONTEXT_ZEROS, 4) {
+            r.skip(BARE_FACE_CONTEXT_ZEROS + 4);
+            f64s(r, BARE_FACE_PLANE_VALUES)?;
+            let flag = r.u8()?;
+            f64s(r, if flag != 0 { 12 } else { 3 })?;
+            if flag <= 1 && r.f64()? == 1.0 {
+                let end = r.p;
+                return Ok(Some(end));
+            }
+        }
+    }
+    r.restore(snapshot);
+    Ok(None)
 }
 
 fn byref_refs(r: &mut Reader<'_>) -> Res<usize> {
@@ -493,9 +602,17 @@ const PLANE_GEOM_CURVE_VALUES: usize = 5;
 /// `moConstraintRefplaneInterfaceData_c`.
 /// `moRefPlaneAngleGeom_c`: the plane geometry, then the angle (an f64) and a zero byte when an
 /// object follows them.
+/// Whether an angle plane's angle stands at the reader's position: a finite f64 and a byte `0`
+/// or `1`, then the next object.
+fn angle_at(r: &Reader<'_>) -> bool {
+    r.pf64(r.p).is_ok_and(f64::is_finite)
+        && r.byte(r.p + 8).is_ok_and(|flag| flag <= 1)
+        && objat(r, r.p + 9)
+}
+
 pub(crate) fn angleplanegeom(r: &mut Reader<'_>) -> Res<V> {
     let mut n = planegeom(r)?;
-    if r.zeros(r.p + 8, 1) && objat(r, r.p + 9) && r.pf64(r.p)?.is_finite() {
+    if angle_at(r) {
         let angle = r.f64()?;
         r.skip(1);
         n.set("angle", V::from(angle));
@@ -778,7 +895,16 @@ pub(crate) fn plndata(r: &mut Reader<'_>) -> Res<V> {
             .ok()
             .flatten()
     };
-    let Some(next) = named.or_else(unnamed) else {
+    let derived_close = || {
+        // In a reference to a source part's feature, the closing words end the plane's data.
+        r.open
+            .iter()
+            .any(|(class, _)| &**class == "moDerivedFeatRef_w")
+            .then(|| r.find(&PLANE_DATA_CLOSE, r.p, r.p + PLANE_DATA_VALUES_REACH))
+            .flatten()
+            .map(|words| words + PLANE_DATA_CLOSE.len())
+    };
+    let Some(next) = named.or_else(unnamed).or_else(derived_close) else {
         return Err(bad(format!("plane data values at +{}", r.p)));
     };
     let values = r.slice(r.p, next - r.p).to_vec();
@@ -934,3 +1060,6 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(V::map([("values", list(v)), ("planes", list(planes))]))
 }
+
+#[cfg(test)]
+mod tests;

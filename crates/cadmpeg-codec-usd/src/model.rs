@@ -634,7 +634,7 @@ impl Builder<'_, '_, '_, '_> {
                 .push(format!("{}: the transform is not finite", prim.path));
             Transform::identity()
         });
-        for schema in prim.api_schemas() {
+        for schema in crate::schema::physx::applied(prim) {
             if !API_SCHEMAS_READ.contains(&schema)
                 && !schema.starts_with(DRIVE_API_PREFIX)
                 && crate::schema::physx::holder(crate::schema::physx::split(schema).0).is_none()
@@ -651,6 +651,11 @@ impl Builder<'_, '_, '_, '_> {
                 if !PRIM_KEYS_READ.contains(&item.key.as_str()) {
                     *self.tallies.metadata.entry(item.key.clone()).or_default() += 1;
                 }
+            }
+        }
+        if let Some(owner) = owner {
+            if self.primitive_collider(prim, owner, &placement)? {
+                return Ok(false);
             }
         }
         let definition = self.definition_key(prim);
@@ -722,8 +727,12 @@ impl Builder<'_, '_, '_, '_> {
             self.admit("usd_occurrence")?;
         }
         for child in prim.children.clone() {
-            if folded {
-                break;
+            if folded
+                && !stage.prims.get(child).is_some_and(|child| {
+                    crate::schema::physics::is_primitive_collider(child, &mut self.issues)
+                })
+            {
+                continue;
             }
             self.prim(child, Some(&definition), &world)?;
         }
@@ -781,12 +790,15 @@ impl Builder<'_, '_, '_, '_> {
         let bodies = match (role, self.folded.get(&prim.path).copied()) {
             (Role::Group, Some(source)) => {
                 let stage = self.stage;
-                let fallbacks: Vec<usize> = prim
-                    .children
-                    .iter()
-                    .copied()
-                    .filter(|child| *child != source)
-                    .collect();
+                let mut fallbacks = Vec::new();
+                for child in prim.children.iter().copied() {
+                    let primitive = stage.prims.get(child).is_some_and(|child| {
+                        crate::schema::physics::is_primitive_collider(child, &mut self.issues)
+                    });
+                    if child != source && !primitive {
+                        fallbacks.push(child);
+                    }
+                }
                 match stage.prims.get(source) {
                     Some(source_prim) => {
                         let bodies = self.brep_array(source_prim, &fallbacks, key, true)?;
@@ -1724,7 +1736,7 @@ fn group_property_read(prim: &Prim<'_>, name: &str) -> bool {
         || name.starts_with("physics:")
         || name.starts_with("drive:")
         || name.starts_with("limit:")
-        || prim.api_schemas().iter().any(|schema| {
+        || crate::schema::physx::applied(prim).iter().any(|schema| {
             let (base, instance) = crate::schema::physx::split(schema);
             crate::schema::physx::holder(base).is_some()
                 && crate::schema::physx::namespace(base, instance)
@@ -2115,7 +2127,7 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         UsdLossCode::SolverPropertyNotTransferred,
         !tallies.solver_properties.is_empty(),
         format!(
-            "{} PhysX properties were not transferred: {}",
+            "{} solver properties were not transferred: {}",
             tallies.solver_properties.len(),
             joined(tallies.solver_properties.iter().cloned())
         ),

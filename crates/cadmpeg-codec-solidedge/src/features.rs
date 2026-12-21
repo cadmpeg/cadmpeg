@@ -3,17 +3,20 @@
 //! projected as one timeline of features that state their operation family
 //! and no operands.
 
+mod part_copy;
+
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_container::compound::CompoundSnapshot;
+use crate::container::DocStreams;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
@@ -373,14 +376,20 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMProtrusionFunction" | "JMCutoutFunction" => OperationFamily::Extrude,
         "JMRevolvedProtrusionFunction" => OperationFamily::Revolve,
         "JMMultiSweepProtrusionFunction" => OperationFamily::Sweep,
+        "JMHelixProtrusionFunction" => OperationFamily::HelicalSweep,
         "JMLoftedProtrusionFunction" => OperationFamily::Loft,
+        "JMScaleBodyFunction" => OperationFamily::TransformBodies,
         "JMHoleFunction" => OperationFamily::Hole,
         "JMRoundFunction" => OperationFamily::Fillet,
         "JMChamferFunction" => OperationFamily::Chamfer,
         "JMThinwallAssocFunctionNew" => OperationFamily::Shell,
-        "JMBaseTabFunction" | "JMFlangeFunction" | "JMMultiFlangeFunction" => {
-            OperationFamily::SheetMetal
-        }
+        "JMBaseTabFunction"
+        | "JMFlangeFunction"
+        | "JMMultiFlangeFunction"
+        | "JMBaseContourFlangeFunction"
+        | "JMHemAssocFunction"
+        | "JMUnfoldFunction"
+        | "JMRefoldFunction" => OperationFamily::SheetMetal,
         _ => return None,
     })
 }
@@ -389,7 +398,9 @@ fn function_family(function: &str) -> Option<OperationFamily> {
 fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
     let family = match kind {
         Kind::Group => Some(OperationFamily::Pattern),
+        Kind::Other(class) if class == "CLSID_JProfile" => Some(OperationFamily::Sketch),
         Kind::Function(Some(function)) => function_family(function),
+        Kind::Other(class) if class == "ReferencePlaneObject" => Some(OperationFamily::Datum),
         Kind::Function(None) | Kind::Other(_) => None,
         Kind::Folder(_) | Kind::Unreadable => return None,
     };
@@ -418,7 +429,7 @@ pub(crate) fn feature_id(object: u32) -> FeatureId {
     )
 }
 
-fn container_id() -> ContainerId {
+pub(crate) fn container_id() -> ContainerId {
     ContainerId::from(cadmpeg_ir::ids::Identity::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
         cadmpeg_ir::identity_key!("timeline"),
@@ -479,7 +490,7 @@ fn timeline(
             continue;
         }
         let (operation, unmapped) = operation(&entry.kind)?;
-        if let Some(name) = unmapped {
+        if let Some(name) = unmapped.filter(|name| name != "JMPartCopyFunction") {
             losses.push(SolidEdgeLossCode::FeatureKindUnknown.note(format!(
                 "feature object {:#x} is of kind {name}, which has no operation family; it is \
                  stated as a native operation",
@@ -704,6 +715,113 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     }
 }
 
+/// Preserve assembly copy definitions independently of the part navigator.
+fn assembly_copies(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    definition: &ProductDefinitionId,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    let listed: Vec<_> = cluster
+        .objects()
+        .filter(|object| {
+            types.class_name(object.form, object.flags) == Some("CLSID_JAssemblyCopyFeature")
+        })
+        .map(|object| Listed {
+            object: object.id,
+            kind: Kind::Other("CLSID_JAssemblyCopyFeature".into()),
+            suppressed: None,
+        })
+        .collect();
+    let Some(Timeline { mut features, .. }) = timeline(&listed, &BTreeMap::new(), losses) else {
+        return;
+    };
+    if features.is_empty() {
+        return;
+    }
+    for feature in &mut features {
+        let Some(object) = cluster
+            .objects()
+            .find(|object| feature_id(object.id) == feature.id)
+        else {
+            continue;
+        };
+        let Some((name, reference, plane)) = copy_header(object.bytes) else {
+            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            losses.push(
+                SolidEdgeLossCode::AssemblyCopyHeaderUnread.note(
+                    "an assembly copy header does not read; its name and links are not stated",
+                ),
+            );
+            continue;
+        };
+        feature.name = Some(name);
+        if let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation {
+            for (key, value) in [
+                ("copy-reference-object", reference),
+                ("mirror-plane-object", plane),
+            ] {
+                if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), key) {
+                    native_options.insert(
+                        key,
+                        NativeOption::Integer(Dimension::Literal(i64::from(value))),
+                    );
+                }
+            }
+        }
+    }
+    let id = ContainerId::from(cadmpeg_ir::ids::Identity::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+        cadmpeg_ir::identity_key!("assembly-copies"),
+    ));
+    ir.design.containers.push(Container::Unordered {
+        id: id.clone(),
+        name: None,
+        kind: UnorderedKind::Group,
+        members: features
+            .iter()
+            .map(|feature| Member::Feature(feature.id.clone()))
+            .collect(),
+    });
+    if let Some(scope) = ir
+        .design
+        .scopes
+        .iter_mut()
+        .find(|scope| &scope.definition == definition)
+    {
+        scope.roots.push(id);
+    } else {
+        ir.design.scopes.push(DesignScope {
+            definition: definition.clone(),
+            roots: vec![id],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+    }
+    ir.design.features.extend(features);
+    losses.push(SolidEdgeLossCode::AssemblyCopyOperandsPending.note("assembly copy definitions retain native object links; source selection and reversal are not decoded"));
+}
+
+fn copy_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
+    use crate::layout::{assembly_copy_header as header, assembly_copy_links as links};
+    let count = usize::try_from(View::u32_le_at(bytes, header::NAME_UNITS)?).ok()?;
+    let end = header::LEN.checked_add(count.checked_mul(2)?)?;
+    let units = (0..count)
+        .map(|unit| View::u16_le_at(bytes, header::LEN.checked_add(unit.checked_mul(2)?)?))
+        .collect::<Option<Vec<_>>>()?;
+    let name = String::from_utf16(&units).ok()?;
+    Some((
+        name,
+        View::u32_le_at(bytes, end.checked_add(links::REFERENCE)?)?,
+        View::u32_le_at(bytes, end.checked_add(links::PLANE)?)?,
+    ))
+}
+
 /// Read the feature order of the document and state it as one timeline on
 /// `definition`. A stream that does not parse adds `feature.storage-unread`.
 /// A document with feature objects and no navigator adds
@@ -711,9 +829,10 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
 /// assembly, adds nothing. Features state their family and no operands.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
+    snapshot: &DocStreams<'_, 'a>,
     cluster: View<'a>,
     definition: &ProductDefinitionId,
+    body_keys: &BTreeMap<u32, cadmpeg_ir::ids::BodyId>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -773,6 +892,7 @@ pub(crate) fn project<'a>(
             (last, listed)
         }
         Navigator::Absent => {
+            assembly_copies(&cluster, &types, definition, ir, losses);
             if has_feature_objects(&cluster, &types) {
                 losses.push(SolidEdgeLossCode::FeatureNavigatorAbsent.note(
                     "the document has feature objects and no part feature navigator; the feature \
@@ -877,14 +997,24 @@ pub(crate) fn project<'a>(
     ir.design.containers.push(container);
     ir.design.features.extend(features);
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
+    part_copy::project(ctx, snapshot, &cluster, &types, &listed, ir, losses)?;
     crate::extents::project(&cluster, &types, &listed, ir, losses);
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
+    crate::helix::project(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::project_base_tabs(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::flange::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::hem::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::contour::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::unfold::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::corner::project(&cluster, &types, &listed, ir, losses);
     crate::lofts::project(&cluster, &types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
+    crate::construction_features::project(&cluster, &types, &listed, ir, losses);
+    crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
+    crate::scale::project(&cluster, &types, &listed, body_keys, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
-    crate::sketches::name_untyped_profiles(&listed, ir);
+    crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);
     let pending = ir
         .design
         .features

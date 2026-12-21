@@ -15,7 +15,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, Face};
 use cadmpeg_ir::units::Tolerances;
-use std::sync::{atomic::AtomicU64, Arc};
+use std::sync::{
+    atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
+    Arc,
+};
 
 use super::prereqs::{
     append_related_record_headers, collect_related_indices, history_ref_width, ProductPrereqs,
@@ -461,30 +464,33 @@ fn decode_asm_history(
     budget: &mut BindingBudget<'_>,
     given_up: &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 ) -> Result<Option<AsmHistory>, CodecError> {
-    let bytes = scan.entry_bytes(&history_brep.name)?;
-    match crate::history::decode_with_budget(
-        ctx,
-        bytes,
+    scan.with_entry_bytes(
         &history_brep.name,
-        history_ref_width(history_brep),
-        budget,
-    ) {
-        Ok(history) => Ok(history),
-        Err(failure) => {
-            given_up.push(scan.give_up_entry_span(
-                ctx,
-                &history_brep.name,
-                HISTORY_PART,
-                failure.start..bytes.len(),
-                [cadmpeg_core::decode::ArenaClass::Design],
-                (
-                    cadmpeg_ir::unknown::part::Cause::Unreadable.of(&failure.error),
-                    failure.error,
-                ),
-            )?);
-            Ok(None)
-        }
-    }
+        |bytes| match crate::history::decode_with_budget_from(
+            ctx,
+            bytes,
+            &history_brep.name,
+            history_ref_width(history_brep),
+            history_brep.history_boundary.unwrap_or(0),
+            budget,
+        ) {
+            Ok(history) => Ok(history),
+            Err(failure) => {
+                given_up.push(scan.give_up_entry_span_bytes(
+                    ctx,
+                    (&history_brep.name, bytes),
+                    HISTORY_PART,
+                    failure.start..bytes.len(),
+                    [cadmpeg_core::decode::ArenaClass::Design],
+                    (
+                        cadmpeg_ir::unknown::part::Cause::Unreadable.of(&failure.error),
+                        failure.error,
+                    ),
+                )?);
+                Ok(None)
+            }
+        },
+    )
 }
 
 #[derive(Default)]
@@ -558,7 +564,13 @@ fn decode_histories(
     workers: usize,
     bindings: &[crate::records::bodies::DesignBodyBinding],
 ) -> Result<Histories, CodecError> {
-    const WINDOW: u64 = 64 * 1024 * 1024;
+    struct OuterGuard<'a>(&'a AtomicUsize);
+    impl Drop for OuterGuard<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Relaxed);
+        }
+    }
+    const WINDOW: u64 = 128 * 1024 * 1024;
     // Only a single-pair history-only result can supply a Derived Base snapshot.
     let snapshots = bindings
         .iter()
@@ -575,11 +587,8 @@ fn decode_histories(
         .rposition(|brep| brep.uncompressed_len <= WINDOW)
         .map_or(0, |last| last + 1);
     let heavy_inner_workers = (workers / 2).max(1);
-    let light_inner_workers = if workers <= 1 {
-        1
-    } else {
-        (workers / workers.min(end).max(1)).clamp(2, 4)
-    };
+    let started_outer = AtomicUsize::new(0);
+    let active_outer = AtomicUsize::new(0);
     let mut order: Vec<usize> = (0..end).collect();
     order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
     let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
@@ -594,14 +603,20 @@ fn decode_histories(
         &order,
         |&index| breps[index].uncompressed_len,
         |local, &index| {
+            let started = started_outer.fetch_add(1, Relaxed) + 1;
+            let active = active_outer.fetch_add(1, Relaxed) + 1;
+            let _guard = OuterGuard(&active_outer);
+            let remaining = order.len() - started.min(order.len());
             let brep = &breps[index];
             let work = WorkBudget::drawing_from(&work_pool, budget.work);
             let mut retained = budget.retained;
             let mut run = Histories::default();
             let item_workers = if brep.uncompressed_len > (8 << 20) {
                 heavy_inner_workers
+            } else if active < workers && remaining < workers {
+                (workers / active).clamp(1, 4)
             } else {
-                light_inner_workers
+                1
             };
             let result = run.read_one(
                 local,
@@ -1465,6 +1480,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 asm_histories_mut,
                 geometry.primary_brep,
             );
+            for history in asm_histories_mut.iter_mut() {
+                history.release_record_archive();
+            }
             Ok((
                 scope_histories,
                 edge_groups,
@@ -1540,9 +1558,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
     );
     design.body_history_tails = body_tails;
-    for history in &mut design.asm_histories {
-        history.release_record_archive();
-    }
     let (sketches, unprofiled, sketch_losses) = sketch_result?;
     losses.extend(shell_losses);
     let unprofiled_at = losses.len();

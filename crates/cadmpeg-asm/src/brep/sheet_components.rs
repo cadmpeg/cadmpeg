@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Connected face components of sheet shells.
 
+use std::collections::HashSet;
+
 use cadmpeg_ir::ids::{FaceId, ShellId};
 use cadmpeg_ir::topology::{BodyKind, LoopBoundary, Shell};
 
@@ -16,12 +18,25 @@ fn root(parents: &mut [usize], mut node: usize) -> usize {
 }
 
 pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
-    if !out
+    let sheets: HashSet<_> = out
         .bodies
         .iter()
-        .any(|b| b.kind == BodyKind::Sheet && b.unstated.is_none())
-    {
+        .filter(|b| b.kind == BodyKind::Sheet && b.unstated.is_none())
+        .map(|b| &b.id)
+        .collect();
+    if sheets.is_empty() {
         return;
+    }
+    let regions: FastMap<_, _> = out
+        .regions
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.unstated.is_none() && sheets.contains(&r.body))
+        .map(|(i, r)| (&r.id, i))
+        .collect();
+    let mut by_shell = FastMap::<_, Vec<_>>::default();
+    for (index, face) in out.faces.iter().enumerate() {
+        by_shell.entry(&face.shell).or_default().push((index, face));
     }
     let loop_faces: FastMap<_, _> = out.loops.iter().map(|l| (&l.id, &l.face)).collect();
     let edges: FastMap<_, _> = out.edges.iter().map(|e| (&e.id, e)).collect();
@@ -50,26 +65,12 @@ pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
         if shell.unstated.is_some() || !shell.members.is_empty() {
             continue;
         }
-        let Some(region) = out
-            .regions
-            .iter()
-            .find(|r| r.id == shell.region && r.unstated.is_none())
-        else {
+        let Some(&region) = regions.get(&shell.region) else {
             continue;
         };
-        if !out
-            .bodies
-            .iter()
-            .any(|b| b.id == region.body && b.kind == BodyKind::Sheet && b.unstated.is_none())
-        {
+        let Some(faces) = by_shell.get(&shell.id) else {
             continue;
-        }
-        let faces: Vec<_> = out
-            .faces
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.shell == shell.id)
-            .collect();
+        };
         if faces.len() < 2
             || faces.iter().any(|(_, f)| {
                 f.loops
@@ -100,11 +101,12 @@ pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
             components[group].push(*face_index);
         }
         if components.len() > 1 {
-            plans.push((shell.id.clone(), shell.region.clone(), components));
+            plans.push((shell.id.clone(), region, components));
         }
     }
+    let mut additions = FastMap::<_, Vec<_>>::default();
     for (original, region, components) in plans {
-        let mut previous = original;
+        let mut added = Vec::new();
         for component in components.into_iter().skip(1) {
             let first = component[0];
             let shell_id = brep_id!(format, ShellId, "sheet-component", first);
@@ -112,12 +114,30 @@ pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
                 out.faces[index].shell = shell_id.clone();
             }
             out.shells
-                .push(Shell::new(shell_id.clone(), region.clone()));
-            if let Some(owner) = out.regions.iter_mut().find(|r| r.id == region) {
-                owner.insert_shell_after(&previous, shell_id.clone());
-            }
-            previous = shell_id;
+                .push(Shell::new(shell_id.clone(), out.regions[region].id.clone()));
+            added.push(shell_id);
         }
+        additions.entry(region).or_default().push((original, added));
+    }
+    for (index, mut added) in additions {
+        let region = &mut out.regions[index];
+        let mut positions: FastMap<_, _> = added
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| (id.clone(), i))
+            .collect();
+        let mut shells = Vec::new();
+        for id in region.stated_shells() {
+            shells.push(id.clone());
+            if let Some(i) = positions.remove(id) {
+                shells.append(&mut added[i].1);
+            }
+        }
+        // Unlisted originals append their new shells in encounter order.
+        for (_, extra) in added {
+            shells.extend(extra);
+        }
+        region.set_shells(shells);
     }
 }
 

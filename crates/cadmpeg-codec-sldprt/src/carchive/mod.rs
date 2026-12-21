@@ -414,7 +414,7 @@ fn read<'b>(
         sketch_planes: r.sketch_planes,
         texts: r.texts,
         face_refs: r.face_refs,
-        plane_face_refs: r.plane_face_refs,
+        plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
@@ -440,7 +440,7 @@ fn read<'b>(
     };
     let rest = Rest {
         mates: r.mates,
-        known: r.known,
+        known: r.known.into_map(),
         counter: r.counter,
         last_tag: r.last_tag,
     };
@@ -886,7 +886,14 @@ pub(crate) fn recover_base_body(
     let Some(search) = payload.get(name_offset..) else {
         return Ok(BaseBodyRecovery::default());
     };
-    for relative in memchr::memmem::find_iter(search, &[0, 0xff, 0xff, 0, 0]) {
+    for relative in memchr::memmem::find_iter(search, &[0xff, 0xff, 0, 0]) {
+        let Some(relative) = relative.checked_sub(1).filter(|&at| {
+            search
+                .get(at..)
+                .is_some_and(rules::feature::opens_with_tail_marker)
+        }) else {
+            continue;
+        };
         let marker = name_offset + relative;
         for (length, compact) in [(short::LEN, false), (compact::LEN, true)] {
             if !compact
@@ -962,7 +969,8 @@ fn read_base_body(
                 rules::feature::base_body::basebody_head_fields(&mut r)?,
             )
         } else {
-            rules::feature::base_body::basebody_head(&mut r)?
+            let (name, head) = rules::feature::base_body::basebody_head(&mut r)?;
+            (name, head.unwrap_or_default())
         };
         if name.as_deref() != Some(expected_name)
             || [("h", "1"), ("f", "0"), ("t", "0"), ("g", "0"), ("x", "0")]

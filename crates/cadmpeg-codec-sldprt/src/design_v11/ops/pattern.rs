@@ -234,15 +234,8 @@ impl Reader<'_> {
                 picks::text(source, None)
             });
             picks::named(seeds)
-        } else if let Some(seed) = one(&operands.seeds) {
-            if let Some(sources) = self.record.properties.get("Seeds") {
-                let selected = sources.trim().parse::<u32>().ok();
-                if !matches!((selected, seed.source_value()), (Some(stated), Some(selected)) if stated == selected)
-                {
-                    self.configuration_conflict();
-                }
-            }
-            picks::named(std::iter::once(result(seed)))
+        } else if !operands.seeds.is_empty() {
+            picks::named(operands.seeds.iter().map(|seed| result(seed)))
         } else if let Some((faces, partly)) = self.copy_face_seeds() {
             self.out.face_named_seeds.push(self.feature.id.clone());
             if partly {
@@ -396,11 +389,20 @@ impl Reader<'_> {
             .and_then(|walked| walked.axis)
             .map(|(origin, direction)| AxisValue { origin, direction })
             .or_else(|| one(&operands.axes));
+        let unstated = axis.is_none();
         let (axis, segment) = match axis {
             Some(stored) if self.copies_contradict(&stored) => {
-                self.out.contradicted_axes.push(self.feature.id.clone());
                 options.extend(stored_axis(&stored));
-                (None, None)
+                match self.copies_place(&stored) {
+                    Some(placed) => {
+                        self.out.placed_axes.push(self.feature.id.clone());
+                        (Some(placed), None)
+                    }
+                    None => {
+                        self.out.contradicted_axes.push(self.feature.id.clone());
+                        (None, None)
+                    }
+                }
             }
             axis => (axis, segment),
         };
@@ -414,12 +416,25 @@ impl Reader<'_> {
                 let picked = picks::text(&format!("{}@pattern-axis:{at}", lane.id), None)?;
                 picks::named(std::iter::once(Some(picked)))
             });
+        let axis = match axis {
+            None if unstated && reference.is_none() => {
+                let placed = self.copies_state();
+                if placed.is_some() {
+                    self.out.unstated_axes.push(self.feature.id.clone());
+                }
+                placed
+            }
+            axis => axis,
+        };
         let axis = if let Some(reference) = reference {
             let reference = self.selection(reference);
             let mut construction = picks::coincident(reference);
             construction.resolved = axis;
             construction
         } else {
+            if axis.is_none() {
+                self.unread("the axis of a circular pattern");
+            }
             self.placed("the axis reference of a circular pattern", axis)
         };
         let axis = match segment {
@@ -450,6 +465,16 @@ impl Reader<'_> {
                 self.unread("the angle of a circular pattern");
             }
             Spacing::Pitch { count, pitch }
+        } else if turn.is_some_and(|turn| turn.get() > 0.0)
+            && self
+                .value(count, &ValueKind::Integer, self::count)
+                .and_then(|value| value.0)
+                == Some(2)
+        {
+            Spacing::Pitch {
+                count: self.count(count),
+                pitch: angle.and_then(|name| self.named_size(name, &ANGLE, Angle::new)),
+            }
         } else {
             let count = self
                 .named_size(count, &ValueKind::Integer, |value| {
@@ -472,6 +497,7 @@ impl Reader<'_> {
                     option,
                 ))
             }));
+            self.unread("the spacing interpretation of a circular pattern");
             Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
         };
         PatternLayout::Circular(CircularLayout {
@@ -485,6 +511,33 @@ impl Reader<'_> {
     /// Whether the stored copies of the pattern contradict `axis`
     /// ([`copies::contradicted`]). The copies of a part with a feature that
     /// moves bodies or faces do not test it.
+    /// The axis about which the stored copies of a pattern that states no
+    /// axis stand (`copies::unstated_axis`).
+    fn copies_state(&self) -> Option<AxisValue> {
+        let source = self.record.source_value()?;
+        copies::unstated_axis(
+            source,
+            self.context.names.wrapped(),
+            self.context.names.identities(),
+            self.context.faces,
+            self.context.surfaces,
+        )
+    }
+
+    /// The axis along the direction of `axis` about which the stored copies
+    /// of the pattern stand (`copies::placed_axis`).
+    fn copies_place(&self, axis: &AxisValue) -> Option<AxisValue> {
+        let source = self.record.source_value()?;
+        copies::placed_axis(
+            axis,
+            source,
+            self.context.names.wrapped(),
+            self.context.names.identities(),
+            self.context.faces,
+            self.context.surfaces,
+        )
+    }
+
     fn copies_contradict(&self, axis: &AxisValue) -> bool {
         let Some(source) = self.record.source_value() else {
             return false;

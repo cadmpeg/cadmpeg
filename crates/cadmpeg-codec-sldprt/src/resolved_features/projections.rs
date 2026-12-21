@@ -204,6 +204,16 @@ pub(crate) fn bind_parameter_scalars<'a>(
         neutral_owners.insert(&node.id, node.native_ref.as_str());
     }
     let native_features = crate::records::HistoryFeatures::new(histories);
+    let mut by_owner = HashMap::new();
+    for (index, parameter) in parameters.iter().enumerate() {
+        if let Some(&owner) = parameter
+            .owner
+            .as_ref()
+            .and_then(|owner| neutral_owners.get(owner))
+        {
+            by_owner.entry(owner).or_insert_with(Vec::new).push(index);
+        }
+    }
     for lane in lanes {
         let stated = if lane.scalars.iter().any(|scalar| scalar.value.is_none()) {
             super::parameter_classes::stated_parameters(lane, None)
@@ -213,6 +223,12 @@ pub(crate) fn bind_parameter_scalars<'a>(
         let mut length_scalars = HashSet::new();
         let mut angle_scalars = HashSet::new();
         let mut detached_scalars = HashSet::new();
+        let mut detached_by_id = HashMap::new();
+        for scalar in &lane.scalars {
+            detached_by_id
+                .entry(scalar.id.as_str())
+                .or_insert(scalar.operands.is_empty());
+        }
         for relation in &lane.relation_instances {
             let Some(id) = relation.parameter_scalar_ref() else {
                 continue;
@@ -223,14 +239,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 &mut length_scalars
             };
             family.insert(id);
-            let mut detached = false;
-            for scalar in &lane.scalars {
-                if scalar.id == id {
-                    detached = scalar.operands.is_empty();
-                    break;
-                }
-            }
-            if detached && !detached_scalars.contains(id) {
+            if detached_by_id.get(id) == Some(&true) {
                 detached_scalars.insert(id);
             }
         }
@@ -238,6 +247,15 @@ pub(crate) fn bind_parameter_scalars<'a>(
         let mut names_by_id = HashMap::new();
         for name in &lane.names {
             names_by_id.insert(name.id.as_str(), name);
+        }
+        let mut by_name = HashMap::new();
+        for scalar in &lane.scalars {
+            if let Some(name) = names_by_id.get(scalar.name.as_str()) {
+                by_name
+                    .entry(name.value.as_str())
+                    .or_insert_with(Vec::new)
+                    .push(scalar);
+            }
         }
         let object_names = FeatureObjectNames::new(&lane.names);
         let mut starts = Vec::<(Option<u64>, &crate::records::Feature)>::new();
@@ -248,13 +266,12 @@ pub(crate) fn bind_parameter_scalars<'a>(
         starts.sort_by_key(|left| (left.0.is_none(), left.0));
         for (index, &(start, native_feature)) in starts.iter().enumerate() {
             let end = starts.get(index + 1).and_then(|next| next.0);
-            for parameter in parameters.iter_mut() {
-                let owner = parameter
-                    .owner
-                    .as_ref()
-                    .and_then(|owner| neutral_owners.get(owner))
-                    .copied();
-                if owner != Some(native_feature.id.as_str()) || parameter.native_ref.is_some() {
+            let Some(indices) = by_owner.get(native_feature.id.as_str()) else {
+                continue;
+            };
+            for &index in indices {
+                let parameter = &mut parameters[index];
+                if parameter.native_ref.is_some() {
                     continue;
                 }
                 let thin_unit = thin_revolve_scalar_unit(native_feature, &parameter.name);
@@ -276,7 +293,10 @@ pub(crate) fn bind_parameter_scalars<'a>(
                         }
                 };
                 let mut scalars = Vec::new();
-                for scalar in &lane.scalars {
+                let Some(named) = by_name.get(parameter.name.as_str()) else {
+                    continue;
+                };
+                for &scalar in named {
                     let owned = match scalar.feature_ref.as_deref() {
                         Some(owner) => owner == native_feature.id,
                         None => {

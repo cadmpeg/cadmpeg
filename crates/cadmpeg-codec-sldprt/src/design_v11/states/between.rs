@@ -4,6 +4,7 @@
 //! Feature records name persistent PMARK IDs. The linked main line supplies
 //! their regeneration order and the deltas to replay from the partition.
 
+mod caps;
 mod hole_start;
 mod join;
 mod name_order;
@@ -69,6 +70,8 @@ pub(in crate::design_v11) struct Latest<'a> {
     pub(in crate::design_v11) at: &'a Position,
     pub(in crate::design_v11) names: &'a BTreeMap<EntityRef, NameEntry>,
     pub(in crate::design_v11) evaluations: &'a mut [Evaluation],
+    /// The sketch geometry the caps of each extrusion are read against.
+    pub(in crate::design_v11) caps: Option<&'a Caps<'a>>,
 }
 
 #[derive(Default)]
@@ -81,6 +84,8 @@ pub(in crate::design_v11) struct Between {
     /// Generated-identity blend edge picks whose geometry is unavailable in
     /// the resolved input state, by feature.
     pub(in crate::design_v11) blend_unavailable: Vec<BlendUnavailable>,
+    /// The extrusions whose caps give their profile regions.
+    pub(in crate::design_v11) regions: Vec<Regions>,
     /// Hole starts whose input state carries the start list on at least one
     /// face. The later pass names a start only from the faces the current
     /// body still holds on the placement sketch's plane.
@@ -92,6 +97,17 @@ pub(in crate::design_v11) struct HoleStartCarriers {
     faces: Vec<FaceId>,
     at: Evaluated,
 }
+
+/// The profile regions of an extrusion that its caps in its own stored state
+/// bound.
+pub(in crate::design_v11) struct Regions {
+    pub(in crate::design_v11) feature: FeatureId,
+    pub(in crate::design_v11) picks: cadmpeg_ir::design::selection::OrderedSelection,
+    /// The state the caps are read in.
+    at: Evaluated,
+}
+
+pub(in crate::design_v11) use caps::Caps;
 
 pub(in crate::design_v11) struct Resolved {
     pub(in crate::design_v11) feature: FeatureId,
@@ -126,6 +142,7 @@ impl Between {
             .retain(|resolved| !elsewhere.contains(&resolved.at));
         self.blend_unavailable
             .retain(|entry| !elsewhere.contains(&entry.at));
+        self.regions.retain(|entry| !elsewhere.contains(&entry.at));
         self.hole_start_carriers
             .retain(|entry| !elsewhere.contains(&entry.at));
         let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
@@ -133,6 +150,12 @@ impl Between {
             for field in &resolved.derived {
                 annotations.derived_field(&resolved.feature, field.clone());
             }
+        }
+        for regions in &self.regions {
+            annotations.derived_field(
+                &regions.feature,
+                FieldName::from_static("definition.operation.value.profile"),
+            );
         }
         self.annotations = annotations.build();
     }
@@ -353,6 +376,7 @@ pub(in crate::design_v11) fn states(
         definition: scope.definition,
         features: scope.features,
         solves: sources.solves,
+        caps: latest.caps,
     };
     let mut between = Between::default();
     let mut output = Output {
@@ -706,6 +730,7 @@ struct Reader<'a, 'c> {
     /// The timeline.
     features: &'a [Feature],
     solves: &'a ReplaySolves,
+    caps: Option<&'a Caps<'a>>,
 }
 
 impl Reader<'_, '_> {
@@ -1009,13 +1034,30 @@ impl Reader<'_, '_> {
             if let Some(chain) = &chain {
                 let (resolved, unavailable, start_carriers) =
                     self.resolve_state(end, &feature, chain.state(), &identities)?;
+                if end.status == EvaluationStatus::Current {
+                    let held = self.features.iter().find(|held| held.id == feature);
+                    if let Some((caps, held)) = self.caps.zip(held) {
+                        if let Some(picks) = caps
+                            .regions(held, chain.state())
+                            .map_err(CodecError::ResourceLimit)?
+                        {
+                            output.between.regions.push(Regions {
+                                feature: feature.clone(),
+                                picks,
+                                at: Evaluated::State(Position::After(Member::Feature(
+                                    feature.clone(),
+                                ))),
+                            });
+                        }
+                    }
+                }
                 output.between.resolved.extend(resolved);
                 output.between.blend_unavailable.extend(unavailable);
                 output.between.hole_start_carriers.extend(start_carriers);
             }
-            let mut held = HashSet::new();
+            let mut held = HashSet::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
             topology_ids(&content.delta.records, |record| {
-                held.insert(record.as_str().to_owned());
+                held.insert(record.as_str());
             });
             output
                 .between
@@ -1275,13 +1317,14 @@ const MAX_PENDING_STATES: usize = 16;
 /// Primary partitions larger than this threshold hold large decoded state graphs,
 /// so clamp worker/pending concurrency to bound peak RSS.
 const HEAVY_PRIMARY_PARTITION_BYTES: usize = 2 * 1024 * 1024;
-const HEAVY_STATE_WORKERS: usize = 10;
-const HEAVY_PENDING_STATES: usize = 10;
+const HEAVY_STATE_WORKERS: usize = 12;
+const HEAVY_PENDING_STATES: usize = 14;
 const MEDIUM_PENDING_STATES: usize = 14;
-/// Maximum completed state outcomes buffered in `shared.done` for heavy parts.
-const HEAVY_DONE_STATES_CAP: usize = 16;
+/// Maximum completed state outcomes buffered in `shared.done` when zero-byte
+/// outcomes would otherwise bypass `DONE_RESULTS_BYTES_CAP`.
+const HEAVY_DONE_STATES_CAP: usize = 64;
 /// Maximum completed state outcomes buffered in `shared.done` for medium parts.
-const MEDIUM_DONE_STATES_CAP: usize = 20;
+const MEDIUM_DONE_STATES_CAP: usize = 64;
 /// Cap approximate heap bytes of completed outcomes buffered in `shared.done` at 64 MiB.
 const DONE_RESULTS_BYTES_CAP: usize = 64 * 1024 * 1024;
 /// Cap queued written transmit buffers at 40 MiB across pending jobs.

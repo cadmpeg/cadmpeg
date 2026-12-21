@@ -134,11 +134,13 @@ pub(crate) fn patch_line_profile(
     for ((lane, ordinal), patches) in streams {
         lanes.entry(lane).or_default().push((ordinal, patches));
     }
+    let mut staged = Vec::new();
     for (lane_id, patches) in lanes {
-        let lane = native
+        let (index, lane) = native
             .feature_input_lanes
-            .iter_mut()
-            .find(|lane| lane.id == lane_id)
+            .iter()
+            .enumerate()
+            .find(|(_, lane)| lane.id == lane_id)
             .ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed(format_args!(
                     "SLDPRT sketch lane {lane_id} is missing"
@@ -153,6 +155,7 @@ pub(crate) fn patch_line_profile(
                     && member.payload() == lane.native_payload.as_slice()
             })
         });
+        let mut edits = LaneEdits::default();
         let arena = cadmpeg_core::decode::DecodeArena::new();
         ctx.with_arena(&arena, |ctx| {
             let extracted;
@@ -171,10 +174,51 @@ pub(crate) fn patch_line_profile(
                 let stream = streams.get(ordinal).ok_or_else(|| {
                     cadmpeg_core::CodecError::malformed("SLDPRT sketch stream is missing")
                 })?;
-                edit_stream(&mut lane.native_payload, stream, &patches)?;
+                edit_stream(&lane.native_payload, stream, &patches, &mut edits)?;
             }
             Ok::<_, cadmpeg_core::CodecError>(())
         })?;
+        edits.ranges.sort_unstable_by_key(|(span, _)| span.start);
+        let mut end = 0;
+        for (span, _) in &edits.ranges {
+            if span.start < end || lane.native_payload.get(span.clone()).is_none() {
+                return Err(cadmpeg_core::CodecError::malformed(
+                    "SLDPRT sketch stream ranges overlap or leave their lane",
+                ));
+            }
+            end = span.end;
+        }
+        staged.push((index, edits));
+    }
+    for (index, edits) in staged {
+        let payload = &mut native.feature_input_lanes[index].native_payload;
+        for (at, size) in edits.sizes {
+            payload[at..at + 4].copy_from_slice(&size.to_le_bytes());
+        }
+        if edits
+            .ranges
+            .iter()
+            .all(|(span, bytes)| span.len() == bytes.len())
+        {
+            for (span, bytes) in edits.ranges {
+                payload[span].copy_from_slice(&bytes);
+            }
+        } else if edits.ranges.len() == 1 {
+            for (span, bytes) in edits.ranges {
+                payload.splice(span, bytes);
+            }
+        } else {
+            // Changing several compressed lengths must not shift the tail once per frame.
+            let mut rebuilt = Vec::with_capacity(payload.len());
+            let mut start = 0;
+            for (span, bytes) in edits.ranges {
+                rebuilt.extend_from_slice(&payload[start..span.start]);
+                rebuilt.extend_from_slice(&bytes);
+                start = span.end;
+            }
+            rebuilt.extend_from_slice(&payload[start..]);
+            **payload = rebuilt;
+        }
     }
     Ok(())
 }
@@ -409,11 +453,17 @@ fn patch_direct_curve_body(
     Ok(())
 }
 
-/// Applies `patches` to the stream `stream` of `payload`.
+#[derive(Default)]
+struct LaneEdits {
+    ranges: Vec<(std::ops::Range<usize>, Vec<u8>)>,
+    sizes: BTreeMap<usize, u32>,
+}
+
 fn edit_stream(
-    payload: &mut Vec<u8>,
+    payload: &[u8],
     stream: &crate::parasolid::ExtractedStream,
     patches: &StreamPatches,
+    edits: &mut LaneEdits,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use crate::parasolid::StreamCarrier;
     let edit_stream_bytes = |bytes: &mut [u8]| {
@@ -434,10 +484,13 @@ fn edit_stream(
         StreamCarrier::Direct => {
             let start = stream.offset;
             let end = stream.offset + stream.payload.len();
-            let bytes = payload.get_mut(start..end).ok_or_else(|| {
+            let bytes = payload.get(start..end).ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed("SLDPRT direct sketch stream leaves its lane")
             })?;
-            return edit_stream_bytes(bytes);
+            let mut edited = bytes.to_vec();
+            edit_stream_bytes(&mut edited)?;
+            edits.ranges.push((start..end, edited));
+            return Ok(());
         }
         StreamCarrier::Zlib(span) => span.clone(),
         StreamCarrier::Wrapped { frame, .. } => {
@@ -466,11 +519,22 @@ fn edit_stream(
             )
         })?;
         let at = frame.start + crate::layout::parasolid_chain_frame_header::ZLIB_MEMBER_SIZE;
-        payload[at..at + 4].copy_from_slice(&size.to_le_bytes());
+        if payload.get(at..at + 4).is_none() {
+            return Err(cadmpeg_core::CodecError::malformed(
+                "SLDPRT sketch frame size is missing",
+            ));
+        }
+        edits.sizes.insert(at, size);
         if let Some(at) = *chain_len_at {
-            let old = cadmpeg_core::decode::View::u32_le_at(payload, at).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("SLDPRT sketch chain length is missing")
-            })?;
+            // Several frames can contribute to the same chain length.
+            let old = edits
+                .sizes
+                .get(&at)
+                .copied()
+                .or_else(|| cadmpeg_core::decode::View::u32_le_at(payload, at))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("SLDPRT sketch chain length is missing")
+                })?;
             let length = u64::from(old)
                 .checked_sub(cadmpeg_core::decode::u64_from_index(span.len()))
                 .and_then(|len| len.checked_add(u64::from(size)))
@@ -480,10 +544,10 @@ fn edit_stream(
                         "SLDPRT sketch chain exceeds its length field",
                     )
                 })?;
-            payload[at..at + 4].copy_from_slice(&length.to_le_bytes());
+            edits.sizes.insert(at, length);
         }
     }
-    payload.splice(span, compressed);
+    edits.ranges.push((span, compressed));
     Ok(())
 }
 

@@ -479,21 +479,23 @@ native_record! {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", tag = "layout", deny_unknown_fields)]
 pub enum TolerantCoedgeExtension {
-    /// Releases below 215 have no fixed extension fields.
+    /// The decoder reads no extension fields after the parameter interval.
     None {},
-    /// Releases 215 through 219 carry one nullable entity reference.
+    /// One nullable entity reference follows the parameter interval; save
+    /// formats 214, 216, and 217 end the record after it, and a set reference
+    /// names an `intcurve-curve` record.
     Reference {
         /// Referenced record index; `None` is the native null reference.
         #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
         target: Option<i64>,
     },
-    /// Modern releases carry no embedded tolerant-curve payload.
+    /// A zero selector follows the reference and no curve payload follows it.
     Empty {
         /// Nullable record reference preceding the zero selector.
         #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
         target: Option<i64>,
     },
-    /// Modern releases carry one balanced embedded tolerant-curve payload.
+    /// A one selector inlines one balanced tolerant-curve payload.
     EmbeddedCurve {
         /// Nullable record reference preceding the one selector.
         #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]

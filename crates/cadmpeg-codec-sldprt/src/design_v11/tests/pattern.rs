@@ -733,6 +733,28 @@ fn patterns_without_a_seed_source_report_unread_seeds() {
 }
 
 #[test]
+fn two_circular_instances_use_the_angle_as_the_single_step() {
+    pattern(
+        "moCirPattern_c",
+        &[("D1", "2"), ("D3", "90°")],
+        Stored::default(),
+        |pattern, _, parameter| {
+            let PatternLayout::Circular(layout) = &pattern.layout else {
+                panic!("the layout is circular");
+            };
+            assert_eq!(
+                layout.angular.spacing,
+                Spacing::Pitch {
+                    count: Some(Dimension::Parameter(parameter("D1"))),
+                    pitch: Some(Dimension::Parameter(parameter("D3"))),
+                }
+            );
+            assert!(pattern.native_options.is_empty());
+        },
+    );
+}
+
+#[test]
 fn a_body_pattern_keeps_native_body_and_axis_references() {
     let stored = Stored {
         body_sources: Some((24, 2)),
@@ -1257,12 +1279,18 @@ fn copies_that_stand_about_the_walked_axis_keep_it() {
 }
 
 #[test]
-fn copies_about_another_line_leave_the_axis_its_reference_and_no_value() {
+fn copies_about_another_line_place_the_axis_through_their_centre() {
     let (pattern, notes) = copied_circular([0.0, 12.0]);
     let PatternLayout::Circular(layout) = &pattern.layout else {
         panic!("the layout is circular");
     };
-    assert_eq!(layout.axis.resolved, None);
+    let placed = layout
+        .axis
+        .resolved
+        .as_ref()
+        .expect("the copies place the axis");
+    assert!(placed.origin.get().distance(Point3::new(0.0, 12.0, 0.0)) <= 1e-9);
+    assert_eq!(placed.direction, UnitVector3::Z_AXIS);
     assert!(matches!(&layout.axis.inputs[..], [input]
         if matches!(&input.reference, Some(InputReference::Picks(selection))
             if matches!(selection.picks, Picks::Named(_)))));
@@ -1270,7 +1298,8 @@ fn copies_about_another_line_leave_the_axis_its_reference_and_no_value() {
         stored_axis_point(&pattern),
         Some(&NativeOption::Point(point(0.0, 5.0, 0.0)))
     );
-    assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisContradicted).is_some());
+    assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisFromCopies).is_some());
+    assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisContradicted).is_none());
 }
 
 #[test]
