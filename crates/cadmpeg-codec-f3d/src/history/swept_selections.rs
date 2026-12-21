@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What extrusions and revolutions select as their profiles, axes and limits.
 
+use crate::design::geometry::TrimmedSketchCache;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry, SpatialSketch};
+use crate::history_records::fast_map::FastMap;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::{HashMap, HashSet};
 
@@ -53,6 +56,51 @@ pub(crate) struct Selected {
     groups: HashMap<String, DesignGroupSelection>,
 }
 
+struct SelectionIndex<'a> {
+    sketches_by_id: FastMap<&'a SketchId, &'a Sketch>,
+    entities_by_id: FastMap<&'a SketchEntityId, &'a SketchEntity>,
+    trimmed_cache: TrimmedSketchCache,
+}
+
+impl<'a> SelectionIndex<'a> {
+    fn build(sketches: &'a [Sketch], entities: &'a [SketchEntity]) -> Self {
+        let mut sketches_by_id = FastMap::default();
+        sketches_by_id.reserve(sketches.len());
+        for sketch in sketches {
+            sketches_by_id.entry(&sketch.id).or_insert(sketch);
+        }
+        let mut entities_by_id = FastMap::default();
+        entities_by_id.reserve(entities.len());
+        for entity in entities {
+            entities_by_id.entry(entity.id()).or_insert(entity);
+        }
+        Self {
+            sketches_by_id,
+            entities_by_id,
+            trimmed_cache: TrimmedSketchCache::new(),
+        }
+    }
+}
+
+struct PendingTrimmed<'a> {
+    sketch: &'a Sketch,
+    outer: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
+    holes: Vec<Vec<crate::design::profiles::SketchProfileBoundaryUse>>,
+}
+
+enum StagedRegion {
+    Ready(SketchRegion),
+    Pending(usize),
+}
+
+enum StagedProfile {
+    Ready(DesignSelectedProfile),
+    PendingRegions {
+        sketch: SketchId,
+        regions: Vec<StagedRegion>,
+    },
+}
+
 /// What the extrusions, with the faces that some of them end at, and the
 /// revolutions select.
 pub(crate) fn read(
@@ -61,42 +109,96 @@ pub(crate) fn read(
     sources: &Sources<'_>,
 ) -> Selected {
     let mut selected = Selected::default();
+    let index = SelectionIndex::build(sources.sketches, sources.entities);
+    let mut pending = Vec::<PendingTrimmed<'_>>::new();
+    let total = extrusions.len() + revolutions.len();
+    let mut staged = Vec::with_capacity(total);
     for extrusion in extrusions {
         let planar = extrusion.profile.planar();
-        let selection = DesignSweptSelection {
-            profile: planar.and_then(|planar| profile(planar, sources)),
-            axis: None,
-            inferred: extrusion.inferred,
+        let prof = planar.and_then(|planar| profile_staged(planar, sources, &index, &mut pending));
+        let face_pick = match planar {
+            Some(PlanarProfileRef::HistoricalFaces {
+                state_id,
+                slots,
+                native,
+            }) if native.len() == 1 => Some((
+                native[0].as_str(),
+                *state_id,
+                slots.as_slice(),
+                extrusion.inferred,
+            )),
+            _ => None,
         };
-        selected.scope(extrusion.scope, selection);
-        if let Some(PlanarProfileRef::HistoricalFaces {
-            state_id,
-            slots,
-            native,
-        }) = planar
-        {
-            if let [group] = native.as_slice() {
-                selected.faces(sources, group, *state_id, slots, extrusion.inferred);
-            }
-        }
+        staged.push((extrusion.scope, prof, None, extrusion.inferred, face_pick));
     }
     for revolution in revolutions {
-        let profile = revolution.profile.as_ref();
-        let selection = DesignSweptSelection {
-            profile: profile.and_then(|planar| self::profile(planar, sources)),
-            axis: revolution.axis.clone(),
-            inferred: revolution.inferred,
+        let planar = revolution.profile.as_ref();
+        let prof = planar.and_then(|planar| profile_staged(planar, sources, &index, &mut pending));
+        let face_pick = match planar {
+            Some(PlanarProfileRef::HistoricalFaces {
+                state_id,
+                slots,
+                native,
+            }) if native.len() == 1 => Some((
+                native[0].as_str(),
+                *state_id,
+                slots.as_slice(),
+                revolution.inferred,
+            )),
+            _ => None,
         };
-        selected.scope(revolution.scope, selection);
-        if let Some(PlanarProfileRef::HistoricalFaces {
-            state_id,
-            slots,
-            native,
-        }) = profile
-        {
-            if let [group] = native.as_slice() {
-                selected.faces(sources, group, *state_id, slots, revolution.inferred);
+        staged.push((
+            revolution.scope,
+            prof,
+            revolution.axis.clone(),
+            revolution.inferred,
+            face_pick,
+        ));
+    }
+    let pending_entities = sources.entities;
+    let pending_tolerance = sources.linear_tolerance;
+    let trimmed_cache = &index.trimmed_cache;
+    let resolve_pending = |idx: usize| {
+        let item = &pending[idx];
+        crate::design::geometry::trimmed_sketch_region_cached(
+            trimmed_cache,
+            item.sketch,
+            pending_entities,
+            &item.outer,
+            &item.holes,
+            pending_tolerance,
+        )
+    };
+    let resolved_pending: Vec<Option<SketchRegion>> = if pending.len() >= 16 {
+        crate::scoped::ordered(pending.len(), resolve_pending)
+    } else {
+        (0..pending.len()).map(resolve_pending).collect()
+    };
+    for (scope, prof, axis, inferred, face_pick) in staged {
+        let prof = prof.and_then(|staged| match staged {
+            StagedProfile::Ready(prof) => Some(prof),
+            StagedProfile::PendingRegions { sketch, regions } => {
+                let regions = regions
+                    .into_iter()
+                    .map(|region| match region {
+                        StagedRegion::Ready(r) => Some(r),
+                        StagedRegion::Pending(idx) => resolved_pending[idx].clone(),
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
+                    sketch,
+                    regions,
+                }))
             }
+        });
+        let selection = DesignSweptSelection {
+            profile: prof,
+            axis,
+            inferred,
+        };
+        selected.scope(scope, selection);
+        if let Some((group, state_id, slots, inferred)) = face_pick {
+            selected.faces(sources, group, state_id, slots, inferred);
         }
     }
     let mut groups = HashMap::<_, Vec<_>>::new();
@@ -240,6 +342,7 @@ impl OperandSources<'_> {
                 regions: regions(
                     held(sketch)?,
                     (self.entities, self.arrangements, self.linear_tolerance),
+                    None,
                     selected.iter(),
                 )?,
             })),
@@ -318,6 +421,7 @@ impl OperandSources<'_> {
                 regions: self::regions(
                     held,
                     (self.entities, self.arrangements, self.linear_tolerance),
+                    None,
                     regions.iter(),
                 )?,
                 sketch: sketch.clone(),
@@ -355,6 +459,7 @@ impl OperandSources<'_> {
                 regions: regions(
                     sketch,
                     (self.entities, self.arrangements, self.linear_tolerance),
+                    None,
                     &loops,
                 )?,
                 sketch: id,
@@ -458,25 +563,79 @@ fn member_slots(
         .collect()
 }
 
-fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSelectedProfile> {
-    let held = |id: &SketchId| sources.sketches.iter().find(|sketch| sketch.id == *id);
+fn profile_staged<'a>(
+    profile: &PlanarProfileRef,
+    sources: &Sources<'_>,
+    index: &SelectionIndex<'a>,
+    pending: &mut Vec<PendingTrimmed<'a>>,
+) -> Option<StagedProfile> {
+    let held = |id: &SketchId| index.sketches_by_id.get(id).copied();
     match profile {
-        PlanarProfileRef::Sketch(sketch) => Some(DesignSelectedProfile::Sketch(sketch.clone())),
+        PlanarProfileRef::Sketch(sketch) => Some(StagedProfile::Ready(
+            DesignSelectedProfile::Sketch(sketch.clone()),
+        )),
         PlanarProfileRef::SketchRegions {
             sketch,
             regions: selected,
-        } => Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
-            sketch: sketch.clone(),
-            regions: regions(
-                held(sketch)?,
-                (
-                    sources.entities,
-                    sources.arrangements,
-                    sources.linear_tolerance,
-                ),
-                selected.iter(),
-            )?,
-        })),
+        } => {
+            let sketch_ref = held(sketch)?;
+            let mut staged_regions = Vec::with_capacity(selected.len());
+            for region in selected {
+                match region {
+                    SketchProfileRegion::Loops { loops } => {
+                        let ring_fn = |idx: u32| ring(sketch_ref, usize::try_from(idx).ok()?);
+                        staged_regions.push(StagedRegion::Ready(SketchRegion {
+                            outer: ring_fn(loops.outer())?,
+                            holes: loops
+                                .holes()
+                                .iter()
+                                .map(|idx| ring_fn(*idx))
+                                .collect::<Option<_>>()?,
+                        }));
+                    }
+                    SketchProfileRegion::Trimmed {
+                        outer_boundary,
+                        hole_boundaries,
+                    } => {
+                        let outer = whole_circle_boundary_indexed(
+                            outer_boundary,
+                            sources.entities,
+                            Some(&index.entities_by_id),
+                        );
+                        let holes = hole_boundaries
+                            .iter()
+                            .map(|hole| {
+                                whole_circle_boundary_indexed(
+                                    hole,
+                                    sources.entities,
+                                    Some(&index.entities_by_id),
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        if let Some(region) = sources
+                            .arrangements
+                            .get(sources.entities, &sketch_ref.id)
+                            .ok()
+                            .and_then(|arrangement| arrangement.region(&outer, &holes).ok())
+                        {
+                            staged_regions.push(StagedRegion::Ready(region));
+                        } else {
+                            let idx = pending.len();
+                            pending.push(PendingTrimmed {
+                                sketch: sketch_ref,
+                                outer,
+                                holes,
+                            });
+                            staged_regions.push(StagedRegion::Pending(idx));
+                        }
+                    }
+                }
+            }
+            Some(StagedProfile::PendingRegions {
+                sketch: sketch.clone(),
+                regions: staged_regions,
+            })
+        }
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
             let held = held(sketch)?;
             let regions =
@@ -490,13 +649,15 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
             if !all_leaf_unique {
                 return None;
             }
-            Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
-                sketch: sketch.clone(),
-                regions,
-            }))
+            Some(StagedProfile::Ready(DesignSelectedProfile::Regions(
+                DesignSelectedRegions {
+                    sketch: sketch.clone(),
+                    regions,
+                },
+            )))
         }
-        PlanarProfileRef::SketchEntities { entities, .. } => Some(DesignSelectedProfile::Entities(
-            entities.iter().cloned().collect(),
+        PlanarProfileRef::SketchEntities { entities, .. } => Some(StagedProfile::Ready(
+            DesignSelectedProfile::Entities(entities.iter().cloned().collect()),
         )),
         _ => None,
     }
@@ -506,8 +667,10 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
 fn regions<'a>(
     sketch: &Sketch,
     (entities, arrangements, tolerance): (&[SketchEntity], &Arrangements, f64),
+    index: Option<&SelectionIndex<'_>>,
     selected: impl IntoIterator<Item = &'a SketchProfileRegion>,
 ) -> Option<Vec<SketchRegion>> {
+    let entities_by_id = index.map(|idx| &idx.entities_by_id);
     selected
         .into_iter()
         .map(|region| match region {
@@ -526,28 +689,45 @@ fn regions<'a>(
                 outer_boundary,
                 hole_boundaries,
             } => {
-                let outer = whole_circle_boundary(outer_boundary, entities);
+                let outer = whole_circle_boundary_indexed(outer_boundary, entities, entities_by_id);
                 let holes = hole_boundaries
                     .iter()
-                    .map(|hole| whole_circle_boundary(hole, entities))
+                    .map(|hole| whole_circle_boundary_indexed(hole, entities, entities_by_id))
                     .collect::<Vec<_>>();
                 arrangements
                     .get(entities, &sketch.id)
                     .ok()
                     .and_then(|arrangement| arrangement.region(&outer, &holes).ok())
-                    .or_else(|| {
-                        crate::design::geometry::trimmed_sketch_region(
+                    .or_else(|| match index {
+                        Some(idx) => crate::design::geometry::trimmed_sketch_region_cached(
+                            &idx.trimmed_cache,
+                            sketch,
+                            entities,
+                            &outer,
+                            &holes,
+                            tolerance,
+                        ),
+                        None => crate::design::geometry::trimmed_sketch_region(
                             sketch, entities, &outer, &holes, tolerance,
-                        )
+                        ),
                     })
             }
         })
         .collect()
 }
 
+#[cfg(test)]
 fn whole_circle_boundary(
     boundary: &[crate::design::profiles::SketchProfileBoundaryUse],
     entities: &[SketchEntity],
+) -> Vec<crate::design::profiles::SketchProfileBoundaryUse> {
+    whole_circle_boundary_indexed(boundary, entities, None)
+}
+
+fn whole_circle_boundary_indexed(
+    boundary: &[crate::design::profiles::SketchProfileBoundaryUse],
+    entities: &[SketchEntity],
+    entities_by_id: Option<&FastMap<&SketchEntityId, &SketchEntity>>,
 ) -> Vec<crate::design::profiles::SketchProfileBoundaryUse> {
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use std::f64::consts::TAU;
@@ -556,15 +736,25 @@ fn whole_circle_boundary(
     let Some(first) = boundary.first() else {
         return unchanged();
     };
-    if !entities.iter().any(|entity| {
-        entity.id() == &first.entity
-            && matches!(
+    let is_circle = match entities_by_id {
+        Some(by_id) => by_id.get(&first.entity).is_some_and(|entity| {
+            matches!(
                 entity.geometry,
                 SketchGeometry::Curve(PlanarCurve::Circle { .. })
             )
-    }) || boundary
-        .iter()
-        .any(|usage| usage.entity != first.entity || usage.reversed != first.reversed)
+        }),
+        None => entities.iter().any(|entity| {
+            entity.id() == &first.entity
+                && matches!(
+                    entity.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Circle { .. })
+                )
+        }),
+    };
+    if !is_circle
+        || boundary
+            .iter()
+            .any(|usage| usage.entity != first.entity || usage.reversed != first.reversed)
     {
         return unchanged();
     }

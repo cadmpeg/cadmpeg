@@ -72,6 +72,7 @@ type TailRecords = FastMap<i64, TailRecord>;
 #[derive(Default)]
 pub(crate) struct MaterializedTopologies {
     states: Mutex<StateCache>,
+    replay_gate: Mutex<()>,
     order: OnceLock<Result<Option<Vec<usize>>, AsmTransitionError>>,
     unique_state_ids: OnceLock<bool>,
     validity_and_retained: OnceLock<(Vec<bool>, Vec<bool>)>,
@@ -104,6 +105,11 @@ const RECENT_TOPOLOGIES: usize = 4;
 /// request then applies at most this many transitions.
 const CHECKPOINT_SPACING: usize = 32;
 
+/// Maximum number of checkpoint snapshots retained per long history to bound
+/// peak memory.
+// resource-cap: MAX_CHECKPOINTS = 4
+const MAX_CHECKPOINTS: usize = 4;
+
 /// The materialized member states. A state stays materialized while a caller
 /// holds it, while it is among the latest materializations, or while it is a
 /// checkpoint of a long history. A history of at most
@@ -115,6 +121,7 @@ struct StateCache {
     failed: Vec<bool>,
     recent: VecDeque<(usize, Arc<AsmHistoricalTopology>)>,
     checkpoints: BTreeMap<usize, Arc<AsmHistoricalTopology>>,
+    checkpoint_order: VecDeque<usize>,
 }
 
 impl StateCache {
@@ -124,6 +131,7 @@ impl StateCache {
             self.failed = vec![false; self.held.len()];
             self.recent.clear();
             self.checkpoints.clear();
+            self.checkpoint_order.clear();
         }
         self
     }
@@ -134,6 +142,13 @@ impl StateCache {
             *held = Arc::downgrade(topology);
         }
         self.checkpoints.insert(index, Arc::clone(topology));
+        self.checkpoint_order.retain(|&existing| existing != index);
+        self.checkpoint_order.push_back(index);
+        while self.checkpoint_order.len() > MAX_CHECKPOINTS {
+            if let Some(evicted) = self.checkpoint_order.pop_front() {
+                self.checkpoints.remove(&evicted);
+            }
+        }
     }
 
     fn get(&self, index: usize) -> Option<Arc<AsmHistoricalTopology>> {
@@ -167,6 +182,7 @@ impl StateCache {
         }
         self.recent.retain(|&(recent, _)| recent != index);
         self.checkpoints.remove(&index);
+        self.checkpoint_order.retain(|&existing| existing != index);
     }
 }
 
@@ -2002,6 +2018,24 @@ impl AsmHistory {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
         };
+        {
+            let mut cache = lock();
+            let cache = cache.sized(self.states.len());
+            if cache.failed[index] {
+                return None;
+            }
+            if let Some(found) = cache.get(index) {
+                cache.keep(index, &found);
+                return self.in_scope(found);
+            }
+        }
+        // Single-flight gate prevents parallel callers on a cache miss from
+        // redundantly replaying the same history suffix simultaneously.
+        let _gate = self
+            .materialized
+            .replay_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let (base, older) = {
             let mut cache = lock();
             let cache = cache.sized(self.states.len());
