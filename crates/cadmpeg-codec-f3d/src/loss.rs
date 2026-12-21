@@ -823,7 +823,6 @@ pub(crate) enum F3dLossCode {
     /// An Extrude profile names a Sketch entity that the Design stream does not register.
     FeatureExtrudeProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
-    FeatureExtrudeSymmetricDistanceAssumed,
     /// A symmetric Extrude lacks both a native measurement word and a stored-state cap-plane proof.
     FeatureExtrudeSymmetricMeasureUnstated,
     FeatureExtrudeAuxiliarySelectionNative,
@@ -1945,9 +1944,6 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeProfileSketchAbsent => "feature.extrude-profile-sketch-absent",
             Self::FeatureExtrudeSurfaceProfileAssumed => "feature.extrude-surface-profile-assumed",
-            Self::FeatureExtrudeSymmetricDistanceAssumed => {
-                "feature.extrude-symmetric-distance-assumed"
-            }
             Self::FeatureExtrudeSymmetricMeasureUnstated => {
                 "feature.extrude-symmetric-measure-unstated"
             }
@@ -2818,7 +2814,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
-            | Self::FeatureExtrudeSymmetricDistanceAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
@@ -3454,7 +3449,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
-            | Self::FeatureExtrudeSymmetricDistanceAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
@@ -4254,7 +4248,6 @@ mod tests {
                 "feature.extrude-profile-group-union-assumed",
                 "feature.extrude-profile-sketch-absent",
                 "feature.extrude-surface-profile-assumed",
-                "feature.extrude-symmetric-distance-assumed",
                 "feature.extrude-symmetric-measure-unstated",
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",

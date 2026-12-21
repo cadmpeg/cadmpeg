@@ -153,7 +153,7 @@ Common input admission flags:
 cadmpeg dump bracket.f3d -o bracket.cadir.json
 ```
 
-Without `-o`, or with `-o -`, artifact-producing commands write the artifact to stdout and diagnostics to stderr. An input path `-` reads stdin, up to 4 GiB, on every command that takes one input file. Formats that detection names only by their extension need `--input-format` on stdin.
+Without `-o`, or with `-o -`, artifact-producing commands write the artifact to stdout and diagnostics to stderr. An input path `-` reads stdin, up to 4 GiB, on every command that takes one input file except `query`. Formats that detection names only by their extension need `--input-format` on stdin. `query` reads a JSON artifact on `-` up to 256 MiB and rejects `--input-format` on `-` (pass a file path with `--input-format` for native formats).
 
 The terminal shows one summary line each for decode losses, decode notes, export losses, and check entity counts. `-v` (`--verbose`) on `convert`, `edit`, `dump`, `check`, and `measure` prints the full listings.
 
@@ -369,7 +369,7 @@ Without `--evaluation` or `--config`, `measure` measures the document as loaded.
 Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), Parasolid (`.x_b`/`.x_t`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`, Alibre `.AD_PRT`/`.AD_ASM`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), SolidCraft (`.solidcraft`/`.sc`), and CADIR JSON.
 
 - Pass `--input-format` (`--from`) to bypass format detection.
-- Single-file commands accept `--input FILE` as an alias for the positional input; two-file commands (`diff`, `inspect cmp`, `inspect extract`) require positional arguments.
+- Single-file commands accept `--input FILE` as an alias for the positional input; two-file commands (`diff`, `inspect cmp`, `inspect extract`) and `query` views require positional arguments.
 
 Output formats:
 
@@ -440,8 +440,11 @@ Inspect arena counts, records, and group aggregations:
 cadmpeg query counts corpus/alibre/box.stp
 cadmpeg query summary corpus/alibre/box.stp --from step
 cadmpeg query item bracket.cadir.json geometry.faces FACE_ID
+cadmpeg query item bracket.cadir.json --arena faces FACE_ID
+cadmpeg query item corpus/alibre/box.stp --arena faces --all
 cadmpeg query item corpus/alibre/box.stp geometry.faces --where sense=forward --head 5
 cadmpeg query group corpus/alibre/box.stp geometry.coedges --by sense
+cadmpeg query group corpus/alibre/box.stp --arena coedges --by sense
 cadmpeg query group corpus/alibre/box.stp geometry.faces --by sense --where sense=forward --json
 ```
 
@@ -449,7 +452,7 @@ Traverse references, join arenas, and trace parameter/feature dependents:
 
 ```sh
 cadmpeg query graph bracket.cadir.json design.features ID --hops 1
-cadmpeg query graph bracket.cadir.json geometry.bodies ID --reverse --hops 3
+cadmpeg query graph bracket.cadir.json --arena bodies ID --reverse --hops 3
 cadmpeg query join bracket.cadir.json model.occurrences model.product_definitions \
   --left-key prototype --right-key id
 cadmpeg query dependents corpus/f3d/join_absorbs_new_body.f3d --parameter d9
@@ -484,11 +487,11 @@ cadmpeg query fidelity part.cadir.fidelity.json --stream S -o s.bin
 | --- | --- | --- | --- |
 | `summary` | Report, CADIR, sidecar, native CAD | TSV | Also accepts `formats --json`, `dialects --json`, `inspect cmp --json`, and `measure --json`. A native file shows its decode loss count and each dialect once. A `--from cadir` read of a CADIR file gives the same summary as detection. A report shows its `dry_run`, `planned_outputs`, and `edit` sections, and names each other top-level section with its size. TSV prints a structured value as flat text; `--json` keeps the structure. |
 | `counts` (`arenas`) | Report, CADIR, native CAD | TSV | Lists arena sizes across `geometry`, `model`, `design`, `process`, and `native.<codec>`, or `entity_counts` on a check report. |
-| `item` (`record`) | CADIR, native CAD | JSON (or TSV with `--fields`) | Looks up records by exact ID or unique suffix across `<home>.<arena>` or `native.<codec>.<arena>` (bare arena names resolve to their home). With no ID, prints the first record, or every record that matches `--where`; `--head N` prints the first `N`. |
-| `group` | CADIR, native CAD | TSV | Counts records in one arena by the scalar at `--by PATH`. |
-| `graph` | CADIR, native CAD | JSON | Walks ID references (`--hops N` default `1`, `0` starts only; `--follow PATH,...`; `--reverse`; `--max-paths` default `10000` truncates with stderr note and exits `0`). |
+| `item` (`record`) | CADIR, native CAD | JSON (or TSV with `--fields`) | Looks up records by exact ID or unique suffix across `<home>.<arena>` or `native.<codec>.<arena>` (positional ARENA or `--arena ARENA`). A unique bare `<arena>` name resolves to its home (including `names` for `design.names`); ambiguous bare names `features`, `parameters`, and `programs` require `design.<name>` or `process.<name>`. With no ID, prints the first record (with a stderr note when more exist), or every record that matches `--where`; `--head N` prints the first `N` and `--all` prints every record. |
+| `group` | CADIR, native CAD | TSV | Counts records in one arena (positional ARENA or `--arena ARENA`) by the scalar at `--by PATH`. |
+| `graph` | CADIR, native CAD | JSON | Walks ID references from positional ARENA or `--arena ARENA` (`--hops N` default `1`, `0` starts only; `--follow PATH,...`; `--reverse`; `--max-paths` default `10000` truncates with stderr note and exits `0`). |
 | `join` | CADIR, native CAD | JSON | Matches two arenas on `--left-key` and `--right-key` (`matched`, `unmatched`, or `all`). `--right-file` joins across two documents (`--from-right` / `--input-format-right` forces its format). |
-| `schema` | Compile-time, sidecar, CADIR, native CAD | TSV / JSON Schema | `schema` and `schema types [ARENA]` print neutral IR types; `schema sidecar` prints sidecar shape; `schema file FILE [ARENA]` infers paths, types, samples, and `relation` (`id`, `ref`, `refs`). `--raw` prints compiled JSON Schema without an envelope (conflicts with `--json`; refused with an arena name or `schema file`). |
+| `schema` | Compile-time, sidecar, CADIR, native CAD | TSV / JSON Schema | `schema` and `schema types [ARENA]` print neutral IR types; `schema sidecar` prints sidecar shape; `schema file FILE [ARENA]` (or `--arena ARENA`) infers paths, types, samples, and `relation` (`id`, `ref`, `refs`). `--raw` prints compiled JSON Schema without an envelope (conflicts with `--json`; refused with an arena name or `schema file`). |
 | `coverage`, `losses` | Report, decode sidecar | TSV | Projects decode coverage or codec losses. |
 | `findings` | `check` or `convert` report | TSV | Projects validation findings. `index` is the finding's position in the report, the value `repro --finding` takes. |
 | `fidelity` | Decode sidecar | TSV / raw bytes | Lists retained source records; `--stream NAME -o FILE` reassembles that stream byte-exactly and refuses gapped or extent-only records. |
@@ -513,7 +516,7 @@ In `item` and `group`, `--where PATH=VALUE` (repeatable; all predicates must mat
 - Double-quoted values are always JSON strings (`"true"`, `"null"`, `"42"`, `""`).
 - A missing field matches nothing, including `null`. A path step through an array reads that key of each element; the predicate holds when one of the values matches.
 - A path that reaches no value in any record of the arena exits `2` and lists the fields the records carry. This holds for `--where`, `--fields`, and `--by`. Every path that `query schema file` lists selects and groups.
-- In `item`, `--where` without an ID returns every match. An existing ID that fails `--where` exits `2` with an error naming the record. `--fields a,b.c` projects TSV columns.
+- In `item`, `--where` without an ID returns every match, `--all` prints every record (conflicts with `--head` and record IDs), and omitting IDs, `--where`, `--head`, and `--all` prints the first record with a stderr note when more exist. An existing ID that fails `--where` exits `2` with an error naming the record. `--fields a,b.c` projects TSV columns.
 - A filter with no match prints the header and `(no matching records)` on stderr.
 
 In `group --by PATH`, TSV columns are `value`, `kind`, and `count`, sorted by count descending, then kind, then value text. A record counts once in each distinct value its path reaches. `--json` outputs `total_records`, `matched_records`, and `groups` (`value`, `kind`, `count`):

@@ -17,7 +17,7 @@ use serde_json::Value;
 use cadmpeg_ir::ids::is_valid_identity;
 
 use super::document::CadirDocument;
-use super::item::{field_cell, ArenaTarget};
+use super::item::{did_you_mean, field_cell, ParsedArena};
 use super::{cell, print_json};
 use crate::application::refusal::ApplicationError;
 
@@ -27,26 +27,31 @@ const EXAMPLE_MAX: usize = 80;
 /// Infers a field table from a CADIR document or a native CAD file.
 pub(super) fn run(
     inputs: &InputCatalog,
-    file: &str,
+    file: &Path,
     arena: Option<&str>,
     json: bool,
     decode: &super::load::QueryDecodeArgs,
 ) -> Result<(), ApplicationError> {
-    let target = arena
-        .map(ArenaTarget::parse)
-        .transpose()
-        .map_err(ApplicationError::from)?;
-    let doc = CadirDocument::open(inputs, Path::new(file), decode, "schema")?;
-    project(target, json, &doc).map_err(ApplicationError::from)
+    let doc = CadirDocument::open(inputs, file, decode, "schema")?;
+    project(arena, json, &doc).map_err(ApplicationError::from)
 }
 
-fn project(target: Option<ArenaTarget>, json: bool, doc: &CadirDocument) -> Result<()> {
-    let Some(target) = target else {
+fn project(arena: Option<&str>, json: bool, doc: &CadirDocument) -> Result<()> {
+    let Some(spec) = arena else {
         bail!("{}", need_arena_message(&doc.addressable()));
+    };
+    let target = match ParsedArena::parse(spec)? {
+        ParsedArena::Target(target) => target,
+        ParsedArena::UnknownBare(name) => {
+            bail!("{}", unknown_arena_message(&name, &doc.addressable()));
+        }
     };
 
     let Some(arena_rec) = doc.arenas().iter().find(|arena| arena.target == target) else {
-        bail!("{}", unknown_arena_message(&target, &doc.addressable()));
+        bail!(
+            "{}",
+            unknown_arena_message(&target.dotted(), &doc.addressable())
+        );
     };
 
     let entry_count = cadmpeg_core::decode::u64_from_index(arena_rec.records.len());
@@ -311,11 +316,14 @@ fn need_arena_message(addressable: &[(String, u64)]) -> String {
     )
 }
 
-fn unknown_arena_message(target: &ArenaTarget, addressable: &[(String, u64)]) -> String {
+fn unknown_arena_message(requested: &str, addressable: &[(String, u64)]) -> String {
+    let names: Vec<String> = addressable.iter().map(|(name, _)| name.clone()).collect();
+    let hint = did_you_mean(requested, &names)
+        .map(|suggestion| format!(" {suggestion};"))
+        .unwrap_or_default();
     format!(
-        "unknown arena {}; addressable arenas in this document:\n{}infer fields \
+        "unknown arena {requested};{hint} addressable arenas in this document:\n{}infer fields \
          with `cadmpeg query schema file FILE ARENA` using a name from the table",
-        target.dotted(),
         format_inventory(addressable)
     )
 }

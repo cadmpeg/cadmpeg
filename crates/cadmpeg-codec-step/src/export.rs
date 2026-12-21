@@ -120,8 +120,54 @@ pub(crate) fn write_step_outcome_with_workers(
             extra_curves_doc: None,
         },
         context,
-        workers,
+        WriteRun::new(workers),
     )
+}
+
+#[cfg(test)]
+pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
+    ir: &CadIr,
+    w: &mut (impl Write + ?Sized),
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+    workers: usize,
+    pole_budget: usize,
+) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
+    write_step_outcome_inner(
+        ir,
+        w,
+        schema,
+        opts,
+        OverlayInput {
+            recovered_edges: HashSet::new(),
+            edge_overrides: &[],
+            coedge_overrides: &[],
+            extra_curves_doc: None,
+        },
+        context,
+        WriteRun {
+            workers,
+            pole_budget: Some(pole_budget),
+        },
+    )
+}
+
+#[derive(Clone, Copy)]
+struct WriteRun {
+    workers: usize,
+    #[cfg(test)]
+    pole_budget: Option<usize>,
+}
+
+impl WriteRun {
+    fn new(workers: usize) -> Self {
+        Self {
+            workers,
+            #[cfg(test)]
+            pole_budget: None,
+        }
+    }
 }
 
 pub(crate) struct EdgeRecoveryOverlay {
@@ -159,7 +205,7 @@ pub(crate) fn write_step_outcome(
             extra_curves_doc: None,
         },
         context,
-        cadmpeg_core::parallelism(),
+        WriteRun::new(cadmpeg_core::parallelism()),
     )
 }
 
@@ -189,7 +235,7 @@ pub(crate) fn write_step_outcome_overlay(
             extra_curves_doc: extra_doc.as_ref(),
         },
         context,
-        cadmpeg_core::parallelism(),
+        WriteRun::new(cadmpeg_core::parallelism()),
     )
 }
 
@@ -200,7 +246,7 @@ fn write_step_outcome_inner(
     opts: &StepWriteOptions,
     overlay: OverlayInput<'_>,
     context: &cadmpeg_core::decode::DecodeContext<'_>,
-    workers: usize,
+    run: WriteRun,
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     // STEP holds no cage, so a cage body is not written as an empty shell
     // either (§5.6); the cage's `geometry.subd-omitted` loss names both.
@@ -217,13 +263,17 @@ fn write_step_outcome_inner(
         overlay.extra_curves_doc,
         context,
     )?;
+    #[cfg(test)]
+    if let Some(poles) = run.pole_budget {
+        b.approximations = b.approximations.with_pole_budget(poles);
+    }
     b.model_name = &opts.product_name;
     b.preserve_source_product_ids = opts.preserve_source_product_ids;
     b.cage_bodies = cage_bodies;
     if let Some(note) = dangling {
         b.losses.push(note);
     }
-    b.build_with_workers(workers);
+    b.build_with_workers(run.workers);
     if let Some(error) = b.precompute_error.take() {
         return Err(error);
     }
@@ -242,7 +292,7 @@ fn write_step_outcome_inner(
 
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
-    emitter.write_data_with_workers(workers, w)?;
+    emitter.write_data_with_workers(run.workers, w)?;
     writeln!(w, "ENDSEC;")?;
     writeln!(w, "END-ISO-10303-21;")?;
     Ok(outcome)

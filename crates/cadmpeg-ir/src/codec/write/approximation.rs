@@ -591,6 +591,15 @@ impl<'a> Approximator<'a> {
         }
     }
 
+    /// Overrides the remaining pole budget for this approximator, clamped to
+    /// the default cap.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_pole_budget(mut self, poles: usize) -> Self {
+        self.budget.poles = poles.min(MAX_POLES);
+        self
+    }
+
     /// The sampled residual limit in model length units.
     pub fn residual_limit(&self) -> f64 {
         self.ir.tolerances.linear.get() * TOLERANCE_FRACTION

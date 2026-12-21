@@ -13,7 +13,7 @@ use crate::query_support::write;
 const CADIR_DOC: &str = r#"{
   "ir_version": "11",
   "geometry": {"faces": [{"id": "f1"}, {"id": "f2"}], "edges": []},
-  "model": {"features": []},
+  "design": {"features": []},
   "native": {"fcstd": {"objects": [1, 2, 3]}}
 }"#;
 
