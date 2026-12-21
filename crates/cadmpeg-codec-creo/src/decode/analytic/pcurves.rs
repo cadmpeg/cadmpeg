@@ -2113,27 +2113,6 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                     continue;
                 }
             }
-            // A paired cylinder intersection is admitted as a NURBS carrier by
-            // the native B-rep transfer when its endpoint candidate fails.
-            let paired_cylinders = samples.faces.map(|face| {
-                model_surfaces
-                    .unique(face)
-                    .map(|surface| source_carriers.surface_geometry(surface))
-            });
-            if let [Some(first_surface), Some(second_surface)] = paired_cylinders {
-                if let Some(endpoints) = reconciled_endpoints.get(&curve_id).copied() {
-                    if crate::decode::surfaces::brep::cylinder_intersection::carrier(
-                        ctx,
-                        samples,
-                        [first_surface, second_surface],
-                        endpoints,
-                    )?
-                    .is_some()
-                    {
-                        continue;
-                    }
-                }
-            }
             losses.push(crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.note(format!(
                 "Curve {curve_id} chart on face {face_id} has samples outside its analytic candidate; its sampled path remains native"
             )));
@@ -3362,7 +3341,7 @@ mod tests {
     }
 
     #[test]
-    fn paired_cylinder_sampled_paths_leave_no_sampled_carrier_loss() {
+    fn paired_cylinder_sampled_paths_emit_loss_without_admitted_topology() {
         let large = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -3381,7 +3360,11 @@ mod tests {
             .map(|index| {
                 let u = std::f64::consts::PI * (1.0 - f64::from(index) / 23.0);
                 let x = 2.5 - 1.2 * u.cos();
-                let z = -1.5 - 1.2 * u.sin();
+                let z = if matches!(index, 0 | 23) {
+                    -1.5
+                } else {
+                    -1.5 - 1.2 * u.sin()
+                };
                 let y = -(100.0 - x * x).sqrt();
                 [[y.atan2(x), z], [u, 8.0 - y]]
             })
@@ -3421,9 +3404,15 @@ mod tests {
         .expect("inspect paired cylinder samples");
         assert!(transferred.is_empty());
         assert!(ir.geometry.curves.is_empty());
-        assert!(losses.iter().all(|loss| {
-            loss.code != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
-        }));
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| {
+                    loss.code == crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
+                })
+                .count(),
+            1
+        );
     }
 
     #[test]

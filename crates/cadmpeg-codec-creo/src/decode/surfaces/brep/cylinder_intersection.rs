@@ -727,7 +727,7 @@ fn general_cylinder_curve(
     Ok(None)
 }
 
-pub(in crate::decode) fn carrier(
+pub(super) fn carrier(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
     surfaces: [&SurfaceGeometry; 2],

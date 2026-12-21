@@ -54,7 +54,7 @@ use crate::decode::analytic::vertices::{
 use super::{fc05_cap_pair_model_frame, fc05_model_frame, NativeSurfaceNamespaces};
 
 mod cone_generator;
-pub(in crate::decode) mod cylinder_intersection;
+mod cylinder_intersection;
 mod regions;
 
 const EPS_PARAMETER_AGREE: f64 = 1.0e-9;
@@ -2765,6 +2765,14 @@ pub(in super::super) fn transfer_native_brep(
                         witness,
                         Exactness::Derived,
                     )?;
+                    if witness == "paired_cylinder_intersection" {
+                        let prefix = format!("Curve {} chart on face ", row.id);
+                        losses.retain(|loss| {
+                            loss.code
+                                != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
+                                || !loss.message.starts_with(&prefix)
+                        });
+                    }
                     model_curve_counts.insert(row.id, 1);
                     proved_cylinder_intersections.insert(row.id);
                     continue;
