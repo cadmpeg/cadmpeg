@@ -2383,9 +2383,13 @@ support-triple production's inherited-slot reading.
 Each matrix column is a signed model basis vector. Column zero is the first
 parameter direction, column one is the second parameter direction, and column
 two is the plane normal. The normal equals the cross product of the first two
-columns. Slots nine through eleven are the parameter-chart origin. Origin
-scalars use the signed first-coordinate lane at all three positions, including
-positive `2d`, negative `46`, and the positive DICT exponent lattice.
+columns. A compact support body whose middle column is zero and whose outer
+columns are equal-length orthogonal directions uses this matrix-column layout.
+Slots nine through eleven are the parameter-chart origin. Origin scalars use
+the signed first-coordinate lane at all three positions, including positive
+`2d`, negative `46`, and the positive DICT exponent lattice. Plane-support
+origin slots also read constant-replacement heads `00..02`; selector `0c`
+states 0.1 and replaces the low one, two, or three IEEE bytes.
 The repeat tokens keep their repeat meaning in the origin slots; `18` is an
 explicit zero there.
 
