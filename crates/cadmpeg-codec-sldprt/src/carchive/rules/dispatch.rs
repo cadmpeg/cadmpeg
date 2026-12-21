@@ -330,7 +330,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moTableFolder_c" => |r| feature::nonefolder(r, "moTableFolder_c"),
         "moGeneralCurveRef_w" => |r| sketch::sketchextref(r),
         "moLoftSynchRef_c" => |r| sketch::sketchextref(r),
-        "moHelix_c" => |r| feature::helix(r),
+        "moHelix_c" => |r| feature::helix::helix(r),
         "moHem_c" => |r| feature::hem(r),
         "moEdgeData_c" => |r| feature::single_object(r),
         "moMPLEdgeElem" => |r| feature::single_object(r),
@@ -469,6 +469,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moOffsetRefSurface_c" => |r| feature::surfacefeature(r),
         "moSolidToSheetMetal_c" => |r| feature::framedfeature(r),
         "moSingleBendData_c" => |r| feature::bend_data::singlebenddata(r),
+        "moTwoAxisRefPointData_c" | "moAxisSurfaceRefPointData_c" => {
+            |r| feature::axis::tworefpoint(r)
+        }
         "moCosmeticThread_c" | "moDerivedCosmeticThread_c" => |r| feature::framedfeature(r),
         "moSplit_c" | "moCreateAssemFeat_c" => |r| feature::framedfeature(r),
         "moSplitItem_c" => |r| feature::split_item(r),

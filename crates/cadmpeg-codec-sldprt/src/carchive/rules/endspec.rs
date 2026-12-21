@@ -122,7 +122,11 @@ const UPTOFACE_FLAG: [u8; 1] = [1];
 pub(crate) fn uptoface(reader: &mut Reader<'_>) -> Res<()> {
     let lead = uptoface_lead(reader).unwrap_or(UPTOFACE_LEAD.len());
     reader.skip(lead);
-    let target = reader.ptr(None)?;
+    let outer = reader.st.sk.uptoface_target();
+    reader.st.sk.set_uptoface_target(true);
+    let target = reader.ptr(None);
+    reader.st.sk.set_uptoface_target(outer);
+    let target = target?;
     if target.obj_class() == Some("moPlaneRef_w") && reader.zeros(reader.p, 4) {
         // A plane target: its handle block and box stand in the plane, and
         // u32 `0` comes before the tail.
@@ -167,6 +171,17 @@ pub(crate) fn uptoface(reader: &mut Reader<'_>) -> Res<()> {
 
 /// An up-to-face block's 71-byte tail: `01 00 00`, its values, u32 `0` or
 /// `1` at +59 and eight zero bytes.
+/// The bytes of an up-to-face block's tail.
+pub(crate) const UPTOFACE_TAIL: usize = 71;
+
+/// Whether an up-to-face block's tail stands at `at`: `01 00 00`, u32 `0` or `1` at +59 and eight
+/// zero bytes.
+pub(crate) fn uptoface_tail_at(reader: &Reader<'_>, at: usize) -> bool {
+    reader.eq(at, &[1, 0, 0])
+        && reader.pu32(at + 59).is_ok_and(|w| w <= 1)
+        && reader.zeros(at + 63, 8)
+}
+
 pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
     if reader.eq(reader.p, &UPTOFACE_SHORT_LEAD)
         && objat(reader, reader.p + UPTOFACE_SHORT_LEAD.len())
@@ -174,7 +189,7 @@ pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
         // No tail: a further up-to-face block follows with the short lead.
         return uptoface(reader);
     }
-    let t = reader.slice(reader.p, 71);
+    let t = reader.slice(reader.p, UPTOFACE_TAIL);
     let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
     if sub(0, 3) != [1, 0, 0]
         || !(sub(59, 63) == [1, 0, 0, 0] || sub(59, 63) == [0, 0, 0, 0])
@@ -194,7 +209,7 @@ pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
         }
         return Err(bad(format!("up-to-face block tail at +{}", reader.p)));
     }
-    reader.skip(71);
+    reader.skip(UPTOFACE_TAIL);
     Ok(())
 }
 

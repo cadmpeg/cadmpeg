@@ -919,6 +919,37 @@ fn an_elliptical_arc_keeps_its_start_and_end_parameters() {
 }
 
 #[test]
+fn a_wrapped_single_turn_elliptical_arc_is_admitted_and_multi_turn_is_refused() {
+    let pi = std::f64::consts::PI;
+    let tau = std::f64::consts::TAU;
+    for [start, end] in [[1.5 * pi, 2.5 * pi], [tau, tau + 0.5 * pi]] {
+        let mut values = CLOCKWISE_FULL_ELLIPSE;
+        values[11] = start;
+        values[12] = end;
+        let geometry = decode_elliptical_arc(&ellipse_payload(values), 0)
+            .expect("ellipse parse")
+            .expect("wrapped elliptical arc");
+        let SketchCurveGeometry::Ellipse {
+            start_parameter,
+            end_parameter,
+            ..
+        } = geometry
+        else {
+            panic!("ellipse geometry");
+        };
+        assert_eq!([start_parameter.get(), end_parameter.get()], [start, end]);
+    }
+    for [start, end] in [[0.0, 1.5 * tau], [2.2 * tau, 2.4 * tau], [tau, tau]] {
+        let mut values = CLOCKWISE_FULL_ELLIPSE;
+        values[11] = start;
+        values[12] = end;
+        assert!(decode_elliptical_arc(&ellipse_payload(values), 0)
+            .expect("ellipse parse")
+            .is_none());
+    }
+}
+
+#[test]
 fn an_ellipse_payload_outside_the_class_rules_has_no_geometry() {
     let mut skewed = CLOCKWISE_FULL_ELLIPSE;
     skewed[6] = 1.0;
