@@ -24,11 +24,60 @@ use super::roster::{
 use super::trimmed_face::Source;
 use super::{boundary, fit, CadIr, Patch, Stream};
 
+fn identity_token(record: &ConsolidatedRecord) -> Option<usize> {
+    if u8::from(record.width()) != 4 {
+        return None;
+    }
+    let token = usize::try_from(record.header_token()).ok()?;
+    (token != 0).then_some(token)
+}
+
+fn signed_header_delta(record: &ConsolidatedRecord) -> Option<i64> {
+    let width = usize::from(u8::from(record.width()));
+    let raw = record.header_token().to_le_bytes();
+    let bytes = raw.get(..width)?;
+    if bytes.len() == 4 && bytes[0] == 0x0e {
+        let value = crate::wire::bytes::u32_le_24(bytes, 1)?;
+        return Some(-(i64::from(value) + 1));
+    }
+    let mut at = 0;
+    let reference = allocation_reference(bytes, &mut at)?;
+    if at != bytes.len() {
+        return None;
+    }
+    match reference.encoding {
+        AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
+            Some(i64::from(reference.value))
+        }
+        AllocationReferenceEncoding::OwnedChild
+        | AllocationReferenceEncoding::TaggedU8
+        | AllocationReferenceEncoding::TaggedU16
+        | AllocationReferenceEncoding::TaggedU24 => Some(-(i64::from(reference.value) + 1)),
+        AllocationReferenceEncoding::Selector2 => None,
+    }
+}
+
+fn apply_signed_delta(address: usize, delta: i64) -> Option<usize> {
+    if delta >= 0 {
+        address.checked_add(usize::try_from(delta).ok()?)
+    } else {
+        address.checked_sub(usize::try_from(delta.unsigned_abs()).ok()?)
+    }
+}
+
 pub(super) fn root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
+    root_with_header(record, bytes, allocation_width(bytes, record).is_some())
+}
+
+fn identity_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
+    root_with_header(record, bytes, identity_token(record).is_some())
+}
+
+fn root_with_header(record: &ConsolidatedRecord, bytes: &[u8], header_ok: bool) -> bool {
     if record.family() != Family::B
         || record.flag() != Flag::Flag13
         || record.class() != 0x5b
-        || allocation_width(bytes, record).is_none()
+        || !header_ok
     {
         return false;
     }
@@ -64,13 +113,21 @@ pub(super) fn root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
 }
 
 pub(super) fn backward_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
+    backward_root_with_header(record, bytes, allocation_width(bytes, record).is_some())
+}
+
+fn identity_backward_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
+    backward_root_with_header(record, bytes, identity_token(record).is_some())
+}
+
+fn backward_root_with_header(record: &ConsolidatedRecord, bytes: &[u8], header_ok: bool) -> bool {
     record.family() == Family::B
         && record.flag() == Flag::Flag13
         && record.class() == 0x5b
         && payload(bytes, record)
             .and_then(backward_shell_distance)
             .is_some()
-        && allocation_width(bytes, record).is_some()
+        && header_ok
 }
 
 fn increasing_slots(
@@ -261,11 +318,20 @@ fn roster(bytes: &[u8], family: Family) -> Option<(Vec<usize>, &[u8])> {
     None
 }
 
+fn header_steps(bytes: &[u8], frame: &ConsolidatedRecord, journal: Journal) -> bool {
+    match journal {
+        Journal::Compact => allocation_width(bytes, frame).is_some(),
+        Journal::Signed => signed_header_delta(frame).is_some(),
+        Journal::Identity => identity_token(frame).is_some(),
+    }
+}
+
 fn allocation_run_start(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     source: usize,
     seed: usize,
+    journal: Journal,
 ) -> Option<usize> {
     let mut starts = records
         .iter()
@@ -275,7 +341,7 @@ fn allocation_run_start(
     let mut position = start;
     while position < seed {
         let next = parse_consolidated_allocation_record(bytes, position, bytes.len())
-            .filter(|frame| allocation_width(bytes, frame).is_some());
+            .filter(|frame| header_steps(bytes, frame, journal));
         if let Some(frame) = next {
             position = frame.source_range().end;
         } else {
@@ -286,10 +352,20 @@ fn allocation_run_start(
     (position == seed).then_some(start)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Journal {
+    Compact,
+    Signed,
+    Identity,
+}
+
 struct Allocations {
     starts: Vec<usize>,
+    end_index: BTreeMap<usize, usize>,
+    duplicate_ends: BTreeSet<usize>,
     records: Vec<ConsolidatedRecord>,
     limit: usize,
+    journal: Journal,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -306,8 +382,15 @@ struct GroupFaces {
 }
 
 impl Allocations {
+    #[cfg(test)]
     fn read(bytes: &[u8], start: usize, end: Option<usize>) -> Self {
+        Self::read_journal(bytes, start, end, Journal::Compact)
+    }
+
+    fn read_journal(bytes: &[u8], start: usize, end: Option<usize>, journal: Journal) -> Self {
         let mut starts = Vec::new();
+        let mut end_index = BTreeMap::new();
+        let mut duplicate_ends = BTreeSet::new();
         let mut records = Vec::new();
         let mut position = start;
         let mut limit = 0usize;
@@ -317,21 +400,32 @@ impl Allocations {
             if end.is_none() && (root(&frame, bytes) || frame.class() == 0x65) {
                 break;
             }
-            let Some(width) = allocation_width(bytes, &frame) else {
-                break;
-            };
-            let Some(end) = limit.checked_add(width) else {
+            let Some(next) = (match journal {
+                Journal::Compact => {
+                    allocation_width(bytes, &frame).and_then(|width| limit.checked_add(width))
+                }
+                Journal::Signed => {
+                    signed_header_delta(&frame).and_then(|delta| apply_signed_delta(limit, delta))
+                }
+                Journal::Identity => identity_token(&frame).filter(|&token| token > limit),
+            }) else {
                 break;
             };
             position = frame.source_range().end;
             starts.push(limit);
+            if end_index.insert(next, records.len()).is_some() {
+                duplicate_ends.insert(next);
+            }
             records.push(frame);
-            limit = end;
+            limit = next;
         }
         Self {
             starts,
+            end_index,
+            duplicate_ends,
             records,
             limit,
+            journal,
         }
     }
 
@@ -444,10 +538,10 @@ impl Allocations {
     }
 
     fn ending_before(&self, end: usize) -> Option<usize> {
-        if end == self.limit {
-            return self.records.len().checked_sub(1);
+        if self.duplicate_ends.contains(&end) {
+            return None;
         }
-        self.starts.binary_search(&end).ok()?.checked_sub(1)
+        self.end_index.get(&end).copied()
     }
 
     fn after(&self, index: usize) -> usize {
@@ -773,22 +867,157 @@ fn selected_groups(
     records: &[ConsolidatedRecord],
     selection: &crate::container::body_selection::BodySelection,
 ) -> Result<Option<SelectedGroups>, cadmpeg_core::CodecError> {
-    let source = selection.source;
-    let extents = &sources[source];
+    let extents = &sources[selection.source];
     let bytes = logical_bytes(ctx, data, extents)?;
+    let allocation_starts = allocation_record_starts(&bytes);
+    for journal in [Journal::Compact, Journal::Signed, Journal::Identity] {
+        match selected_groups_in_journal(
+            &bytes,
+            extents,
+            records,
+            selection,
+            journal,
+            &allocation_starts,
+        ) {
+            JournalSelection::Resolved(selected) => return Ok(Some(selected)),
+            JournalSelection::Competing => return Ok(None),
+            JournalSelection::Unmapped => {}
+        }
+    }
+    Ok(selected_groups_by_identity_tokens(
+        &bytes,
+        extents,
+        selection,
+        &allocation_starts,
+    ))
+}
+
+fn selected_groups_by_identity_tokens(
+    bytes: &[u8],
+    extents: &[SourceExtent],
+    selection: &crate::container::body_selection::BodySelection,
+    allocation_starts: &[usize],
+) -> Option<SelectedGroups> {
+    if selection.allocation_ends.is_empty() {
+        return None;
+    }
+    let mut by_token = BTreeMap::<usize, Vec<usize>>::new();
+    for &start in allocation_starts {
+        let Some(frame) = parse_consolidated_allocation_record(bytes, start, bytes.len()) else {
+            continue;
+        };
+        if !matches!(frame.family(), Family::A | Family::B)
+            || frame.class() != 0x5b
+            || frame.flag() != Flag::Flag13
+        {
+            continue;
+        }
+        let Some(token) = identity_token(&frame) else {
+            continue;
+        };
+        by_token.entry(token).or_default().push(start);
+    }
+    let mut groups = BTreeSet::new();
+    let mut indices = Vec::new();
+    for &end in &selection.allocation_ends {
+        let starts = by_token.get(&end)?;
+        if starts.len() != 1 {
+            return None;
+        }
+        groups.insert(starts[0]);
+        indices.push(starts[0]);
+    }
+    let journal_start = allocation_starts.first().copied().unwrap_or(0);
+    let alloc =
+        Allocations::read_journal(bytes, journal_start, Some(bytes.len()), Journal::Identity);
+    let mut legacy_bodies = BTreeSet::new();
+    let mut legacy_roots = BodyRoots::new();
+    for start in indices {
+        let Some(index) = alloc
+            .records
+            .iter()
+            .position(|record| record.source_range().start == start)
+        else {
+            continue;
+        };
+        let next = index + 1;
+        if payload(bytes, &alloc.records[index])
+            .and_then(shell_slots)
+            .as_deref()
+            == Some(&[0])
+            && alloc
+                .records
+                .get(next..next + 3)
+                .is_some_and(|r| legacy_body(r, bytes))
+        {
+            if let Some(body) = file_offset(extents, alloc.records[next].byte_offset()) {
+                legacy_bodies.insert((selection.source, body));
+                if let Some(root) = file_offset(extents, alloc.records[index].byte_offset()) {
+                    legacy_roots
+                        .entry((selection.source, body))
+                        .or_default()
+                        .insert(root);
+                }
+            }
+        }
+    }
+    Some(SelectedGroups {
+        source: selection.source,
+        groups,
+        allocation: Rc::new(alloc),
+        legacy_bodies,
+        legacy_roots,
+        all_hidden: false,
+    })
+}
+
+fn allocation_record_starts(bytes: &[u8]) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut position = 0usize;
+    while position < bytes.len() {
+        if let Some(frame) = parse_consolidated_allocation_record(bytes, position, bytes.len()) {
+            starts.push(position);
+            position = frame.source_range().end;
+        } else {
+            position += 1;
+        }
+    }
+    starts
+}
+
+enum JournalSelection {
+    Resolved(SelectedGroups),
+    Competing,
+    Unmapped,
+}
+
+fn selected_groups_in_journal(
+    bytes: &[u8],
+    extents: &[SourceExtent],
+    records: &[ConsolidatedRecord],
+    selection: &crate::container::body_selection::BodySelection,
+    journal: Journal,
+    allocation_starts: &[usize],
+) -> JournalSelection {
+    let source = selection.source;
     let mut selected = None;
     let mut end = 0;
-    let starts = std::iter::once(0).chain(
-        records
-            .iter()
-            .filter(|r| r.source_index() == source)
-            .map(|r| r.source_range().start),
-    );
+    let mut starts = std::iter::once(0)
+        .chain(
+            records
+                .iter()
+                .filter(|r| r.source_index() == source)
+                .map(|r| r.source_range().start),
+        )
+        .chain(allocation_starts.iter().copied())
+        .collect::<Vec<_>>();
+    starts.sort_unstable();
+    starts.dedup();
     for start in starts {
         if start < end {
             continue;
         }
-        let alloc = Allocations::read(&bytes, start, Some(bytes.len()));
+        let alloc = Allocations::read_journal(bytes, start, Some(bytes.len()), journal);
         end = alloc
             .records
             .last()
@@ -817,14 +1046,14 @@ fn selected_groups(
         let mut legacy_roots = BodyRoots::new();
         for index in indices {
             let next = index + 1;
-            if payload(&bytes, &alloc.records[index])
+            if payload(bytes, &alloc.records[index])
                 .and_then(shell_slots)
                 .as_deref()
                 == Some(&[0])
                 && alloc
                     .records
                     .get(next..next + 3)
-                    .is_some_and(|r| legacy_body(r, &bytes))
+                    .is_some_and(|r| legacy_body(r, bytes))
             {
                 if let Some(body) = file_offset(extents, alloc.records[next].byte_offset()) {
                     legacy_bodies.insert((source, body));
@@ -837,7 +1066,7 @@ fn selected_groups(
         if let Some(prior) = &selected {
             let prior: &SelectedGroups = prior;
             if prior.groups != groups {
-                return Ok(None);
+                return JournalSelection::Competing;
             }
         }
         selected = Some(SelectedGroups {
@@ -849,7 +1078,7 @@ fn selected_groups(
             all_hidden: selection.allocation_ends.is_empty(),
         });
     }
-    Ok(selected)
+    selected.map_or(JournalSelection::Unmapped, JournalSelection::Resolved)
 }
 
 pub(super) fn patches(
@@ -929,7 +1158,15 @@ pub(super) fn patches(
             continue;
         };
         let group = &group;
-        if !root(group, bytes) && !backward_root(group, bytes) {
+        let journal = selected
+            .as_ref()
+            .filter(|selected| selected.source == source)
+            .map_or(Journal::Compact, |selected| selected.allocation.journal);
+        let identity = journal == Journal::Identity;
+        if !root(group, bytes)
+            && !backward_root(group, bytes)
+            && !(identity && (identity_root(group, bytes) || identity_backward_root(group, bytes)))
+        {
             if selected
                 .as_ref()
                 .is_some_and(|s| s.source == source && s.groups.contains(&start))
@@ -939,12 +1176,25 @@ pub(super) fn patches(
                     let run_start = *allocation_starts
                         .entry((source, group.source_range().start))
                         .or_insert_with(|| {
-                            allocation_run_start(bytes, records, source, group.source_range().start)
-                                .unwrap_or(group.source_range().start)
+                            allocation_run_start(
+                                bytes,
+                                records,
+                                source,
+                                group.source_range().start,
+                                journal,
+                            )
+                            .unwrap_or(group.source_range().start)
                         });
                     let alloc =
                         Rc::clone(run_allocations.entry((source, run_start)).or_insert_with(
-                            || Rc::new(Allocations::read(bytes, run_start, Some(bytes.len()))),
+                            || {
+                                Rc::new(Allocations::read_journal(
+                                    bytes,
+                                    run_start,
+                                    Some(bytes.len()),
+                                    journal,
+                                ))
+                            },
                         ));
                     if let Ok(group_index) = alloc
                         .records
@@ -982,7 +1232,8 @@ pub(super) fn patches(
         let governing = selected
             .as_ref()
             .filter(|s| s.source == source && !s.all_hidden);
-        let backward = backward_root(group, bytes);
+        let backward =
+            backward_root(group, bytes) || (identity && identity_backward_root(group, bytes));
         let mut end_anchored = backward;
         let (run_key, alloc, members, group_containers) = if backward {
             let seed = records
@@ -996,12 +1247,13 @@ pub(super) fn patches(
                     frames[0].source_range().start
                 });
             let start = *allocation_starts.entry((source, seed)).or_insert_with(|| {
-                allocation_run_start(bytes, records, source, seed).unwrap_or(seed)
+                allocation_run_start(bytes, records, source, seed, journal).unwrap_or(seed)
             });
-            let alloc = Rc::new(Allocations::read(
+            let alloc = Rc::new(Allocations::read_journal(
                 bytes,
                 start,
                 Some(group.source_range().end),
+                journal,
             ));
             let members = alloc.backward_faces(bytes, group);
             (None, alloc, members, BTreeMap::new())
@@ -1009,8 +1261,14 @@ pub(super) fn patches(
             let run_start = *allocation_starts
                 .entry((source, group.source_range().start))
                 .or_insert_with(|| {
-                    allocation_run_start(bytes, records, source, group.source_range().start)
-                        .unwrap_or(group.source_range().start)
+                    allocation_run_start(
+                        bytes,
+                        records,
+                        source,
+                        group.source_range().start,
+                        journal,
+                    )
+                    .unwrap_or(group.source_range().start)
                 });
             let alloc = governing.map_or_else(
                 || {
@@ -1018,7 +1276,12 @@ pub(super) fn patches(
                         run_allocations
                             .entry((source, run_start))
                             .or_insert_with(|| {
-                                Rc::new(Allocations::read(bytes, run_start, Some(bytes.len())))
+                                Rc::new(Allocations::read_journal(
+                                    bytes,
+                                    run_start,
+                                    Some(bytes.len()),
+                                    journal,
+                                ))
                             }),
                     )
                 },
@@ -1538,6 +1801,69 @@ mod tests {
     }
 
     #[test]
+    fn visible_body_addresses_follow_signed_header_deltas() {
+        let bytes = [
+            0xb2, 0x13, 0x5b, 1, 0x09, 0x81, 0xb2, 0x03, 0x25, 1, 0x03, 0x00, 0xb2, 0x13, 0x5b, 1,
+            0x09, 0x81,
+        ];
+        let compact = Allocations::read(&bytes, 0, Some(bytes.len()));
+        assert!(selected_indices(&compact, &[3]).is_none());
+        let signed = Allocations::read_journal(&bytes, 0, Some(bytes.len()), Journal::Signed);
+        assert_eq!(selected_indices(&signed, &[3]), Some(vec![2]));
+        assert_eq!(selected_indices(&signed, &[2]), Some(vec![0]));
+        assert!(selected_indices(&signed, &[1]).is_none());
+    }
+
+    #[test]
+    fn visible_body_addresses_follow_identity_header_tokens() {
+        let mut bytes = vec![0xb5, 0x13, 0x5b, 1, 2, 0, 0, 0, 0x81];
+        bytes.extend([0xb5, 0x03, 0x18, 1, 3, 0, 0, 0, 0x00]);
+        bytes.extend([0xb5, 0x13, 0x5b, 1, 5, 0, 0, 0, 0x81]);
+        let compact = Allocations::read(&bytes, 0, Some(bytes.len()));
+        assert!(selected_indices(&compact, &[5]).is_none());
+        let identity = Allocations::read_journal(&bytes, 0, Some(bytes.len()), Journal::Identity);
+        assert_eq!(selected_indices(&identity, &[2, 5]), Some(vec![0, 2]));
+        assert!(selected_indices(&identity, &[3]).is_none());
+        assert!(selected_indices(&identity, &[4]).is_none());
+        let mut prefixed = vec![0xff, 0xff];
+        prefixed.extend(bytes.clone());
+        let sources = vec![vec![
+            SourceExtent::within(&prefixed, 0, prefixed.len()).expect("source")
+        ]];
+        let records = crate::wire::records::consolidated_records_in_sources(&prefixed, &sources)
+            .expect("records");
+        let selection = crate::container::body_selection::BodySelection {
+            source: 0,
+            allocation_ends: vec![2, 5],
+        };
+        crate::test_support::with_service_context(|ctx| {
+            let selected = selected_groups(ctx, &prefixed, &sources, &records, &selection)
+                .expect("selection")
+                .expect("resolved");
+            assert_eq!(selected.groups, [2, 2 + 9 + 9].into_iter().collect());
+        });
+        let mut gapped = bytes.clone();
+        gapped.push(0xff);
+        let second = gapped.len();
+        gapped.extend([0xb5, 0x13, 0x5b, 1, 8, 0, 0, 0, 0x81]);
+        let sources = vec![vec![
+            SourceExtent::within(&gapped, 0, gapped.len()).expect("source")
+        ]];
+        let records = crate::wire::records::consolidated_records_in_sources(&gapped, &sources)
+            .expect("records");
+        let selection = crate::container::body_selection::BodySelection {
+            source: 0,
+            allocation_ends: vec![2, 8],
+        };
+        crate::test_support::with_service_context(|ctx| {
+            let selected = selected_groups(ctx, &gapped, &sources, &records, &selection)
+                .expect("selection")
+                .expect("resolved");
+            assert_eq!(selected.groups, [0, second].into_iter().collect());
+        });
+    }
+
+    #[test]
     fn resolved_visible_list_omits_unnamed_sheet_root() {
         let mut bytes = vec![0xb2, 0x13, 0x5b, 29, 5, 0x81, 0x09, 5, 1];
         bytes.extend([0; 24]);
@@ -1596,7 +1922,7 @@ mod tests {
         assert!(partial.backward_faces(&bytes, &group).is_none());
         let complete = Allocations::read(&bytes, 0, Some(bytes.len()));
         assert_eq!(
-            allocation_run_start(&bytes, &complete.records, 0, seed),
+            allocation_run_start(&bytes, &complete.records, 0, seed, Journal::Compact),
             Some(0)
         );
         assert_eq!(
@@ -1611,7 +1937,10 @@ mod tests {
         let records = [0, 6].map(|offset| {
             parse_consolidated_record(&bytes, offset, bytes.len()).expect("native frame")
         });
-        assert_eq!(allocation_run_start(&bytes, &records, 0, 6), Some(6));
+        assert_eq!(
+            allocation_run_start(&bytes, &records, 0, 6, Journal::Compact),
+            Some(6)
+        );
     }
 
     #[test]
