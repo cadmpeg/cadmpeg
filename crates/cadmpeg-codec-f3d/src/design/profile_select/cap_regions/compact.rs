@@ -200,7 +200,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
 /// The pieces of the outline between the part of `plane` that the transition
 /// changed and the part it left, when they cover the boundaries of the
 /// `covered` regions exactly. `None` when they do not.
-fn changed_outline(
+pub(super) fn changed_outline(
     plane: &PlaneSides,
     sampled: &[super::Sampled<'_>],
     covered: &[usize],

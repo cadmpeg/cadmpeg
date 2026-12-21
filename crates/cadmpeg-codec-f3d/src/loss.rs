@@ -879,6 +879,8 @@ pub(crate) enum F3dLossCode {
     FeatureProfileArrangementRegionAssumed,
     /// Extrude profile selections took the region set whose boundary equals an after-state cap.
     FeatureProfileAfterStateCapAssumed,
+    /// Extrude profile selections took the regions over which the transition changed parallel planes.
+    FeatureProfileChangedRegionAssumed,
     /// Extrude profile selections split a self-crossing loop by curve-use counts alone.
     FeatureProfileCrossingLoopAssumed,
     FeatureProfileCoincidentDirectionAssumed,
@@ -1999,6 +2001,7 @@ impl F3dLossCode {
                 "feature.profile-arrangement-region-assumed"
             }
             Self::FeatureProfileAfterStateCapAssumed => "feature.profile-after-state-cap-assumed",
+            Self::FeatureProfileChangedRegionAssumed => "feature.profile-changed-region-assumed",
             Self::FeatureProfileCrossingLoopAssumed => "feature.profile-crossing-loop-assumed",
             Self::FeatureProfileLoopFlagsAssumed => "feature.profile-loop-flags-assumed",
             Self::FeatureProfileCoincidentDirectionAssumed => {
@@ -2859,6 +2862,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingLoopCapped
             | Self::FeatureProfileArrangementRegionAssumed
             | Self::FeatureProfileAfterStateCapAssumed
+            | Self::FeatureProfileChangedRegionAssumed
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
@@ -3497,6 +3501,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingLoopCapped
             | Self::FeatureProfileArrangementRegionAssumed
             | Self::FeatureProfileAfterStateCapAssumed
+            | Self::FeatureProfileChangedRegionAssumed
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
@@ -4299,6 +4304,7 @@ mod tests {
                 "feature.profile-crossing-loop-capped",
                 "feature.profile-arrangement-region-assumed",
                 "feature.profile-after-state-cap-assumed",
+                "feature.profile-changed-region-assumed",
                 "feature.profile-crossing-loop-assumed",
                 "feature.profile-coincident-direction-assumed",
                 "feature.profile-coincident-boundary-assumed",

@@ -730,7 +730,7 @@ fn plane_faces_from(faces: &[PlaneFace], mut next: i64) -> AsmHistoricalTopology
 }
 
 /// A history whose state 2 follows state 1.
-fn cut_history(
+pub(super) fn cut_history(
     before: AsmHistoricalTopology,
     after: AsmHistoricalTopology,
 ) -> crate::history_records::AsmHistory {

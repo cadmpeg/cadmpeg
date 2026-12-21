@@ -25,6 +25,7 @@
 //! circular arc is compared with the cap at sample points, and the selection
 //! reports `feature.profile-cap-outline-assumed`.
 
+pub(super) mod changed;
 pub(super) mod compact;
 pub(super) mod joined;
 pub(super) mod overlap;

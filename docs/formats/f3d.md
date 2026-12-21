@@ -4722,6 +4722,8 @@ Decoded curve members constrain the chosen outline. Admit a region set only when
 
 The fallback records `feature.profile-arrangement-region-assumed` and `feature.profile-after-state-cap-assumed`. Sampled cap carriers also record `feature.profile-cap-carrier-assumed` and `feature.profile-cap-outline-assumed`. Stored selection resolution runs first. Native records remain available.
 
+A region selection whose members all name curves of the `Sketch`, and whose rings match no unique region, takes its regions from the transition into the stored state after the Extrude. On each plane parallel to the `Sketch` that holds a changed face, the material of the changed faces before the transition and after it differs over the regions of the profile. A face that the transition trims holds the regions around the profile on both sides. The selection is the union of the regions over which a changed plane differs. The outline of the difference on each changed plane must equal the outline of the regions it covers, every changed face on these planes must have a proven cap, and each named curve must bound the selection an odd number of times. An Intersect changes the regions outside its profile and stays native. The reading records `feature.profile-changed-region-assumed`. A selection with a member identity that the `Sketch` does not hold stays with the stale-identity rule.
+
 A profile selection of an `Extrude`, a `Loft` profile section, or a `Face` source pair that selects no region of its `Sketch` stays a native pick within that `Sketch`. The decoder records `feature.profile-region-unresolved` with one of these causes:
 
 - The members reference curve identities absent from the `Sketch`.

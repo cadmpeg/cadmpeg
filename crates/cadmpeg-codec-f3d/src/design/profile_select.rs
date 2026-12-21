@@ -1405,32 +1405,11 @@ fn bind_one_extrude_profile_selection_indexed(
                     resolution.scope_histories,
                     resolution.histories,
                 );
-                let required = scope
-                    .extrude_profile()
-                    .and_then(|operand| {
-                        let stream = native_stream(&scope.id)?;
-                        let suffix = u32::try_from(operand.entity_id.suffix()).ok()?;
-                        let regions = operand.planar_region_selection()?.resolution_regions()?;
-                        Some(
-                            regions
-                                .iter()
-                                .flat_map(|region| &region.members)
-                                .filter_map(|member| {
-                                    sketch_profile_member_entity_indexed(
-                                        stream,
-                                        suffix,
-                                        member,
-                                        sketch,
-                                        curve_resolution.curve_identities,
-                                        curve_resolution.sketch_entities,
-                                        fast,
-                                    )
-                                    .cloned()
-                                })
-                                .collect::<HashSet<_>>(),
-                        )
-                    })
-                    .unwrap_or_default();
+                let required = named_region_entities(scope, sketch, curve_resolution, fast)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .flatten()
+                    .collect();
                 let proven = cap_regions::after_state_selection_with_fallback(
                     sketch,
                     resolution.scoped(histories),
@@ -1450,6 +1429,39 @@ fn bind_one_extrude_profile_selection_indexed(
                         ));
                         losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
                             format!("Feature {feature_id} selects the unique arrangement region set whose boundary equals its after-state travel cap.")
+                        ));
+                    }
+                }
+            }
+        }
+
+        if let (ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. }), Some(sketch)) =
+            (&*profile, planar_source)
+        {
+            let histories =
+                histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let previous =
+                crate::history_records::states::effective_scope_previous_history_state_id(
+                    scope, histories,
+                );
+            let named = named_region_entities(scope, sketch, curve_resolution, fast)
+                .and_then(|named| named.into_iter().collect::<Option<HashSet<_>>>());
+            if let (Some(states), Some(named)) = (scope.history_state_id().zip(previous), named) {
+                let proven = cap_regions::changed::changed_selection(
+                    sketch,
+                    resolution.scoped(histories),
+                    states,
+                    travel,
+                    &named,
+                )?;
+                if let Some(ResolvedProfileSelection::Regions(regions)) = proven {
+                    if let Ok(selected) =
+                        PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
+                    {
+                        *profile = ProfileRef::Planar(selected);
+                        *inferred = true;
+                        losses.push(crate::loss::F3dLossCode::FeatureProfileChangedRegionAssumed.note(
+                            format!("Feature {feature_id} selects the arrangement regions over which its stored transition changes the planes parallel to its Sketch, because its region selection names no unique region.")
                         ));
                     }
                 }
@@ -1536,6 +1548,39 @@ fn bind_one_extrude_profile_selection_indexed(
         *inferred |= resolution.profile_work.assumptions() != assumptions;
     }
     Ok(())
+}
+
+/// The curve of `sketch` that each member of the region selection of the
+/// profile operand of `scope` names, `None` for a member whose identity the
+/// sketch does not hold once. `None` when the scope stores no region selection.
+fn named_region_entities(
+    scope: &DesignParameterScope,
+    sketch: &crate::design::sketches::Sketch,
+    curve_resolution: &SketchCurveSelectionResolution<'_>,
+    fast: Option<&ExtrudeFastIndex<'_>>,
+) -> Option<Vec<Option<cadmpeg_ir::design::ids::SketchEntityId>>> {
+    let operand = scope.extrude_profile()?;
+    let stream = native_stream(&scope.id)?;
+    let suffix = u32::try_from(operand.entity_id.suffix()).ok()?;
+    let regions = operand.planar_region_selection()?.resolution_regions()?;
+    Some(
+        regions
+            .iter()
+            .flat_map(|region| &region.members)
+            .map(|member| {
+                sketch_profile_member_entity_indexed(
+                    stream,
+                    suffix,
+                    member,
+                    sketch,
+                    curve_resolution.curve_identities,
+                    curve_resolution.sketch_entities,
+                    fast,
+                )
+                .cloned()
+            })
+            .collect(),
+    )
 }
 
 fn sorted(
