@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use std::io::{Cursor, Write};
 
 use crate::loss::F3dLossCode;
 use crate::test_support::lp_utf16;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::F3dCodec;
 
 fn decode_parameters(records: &[(u32, &str, &str)]) -> DecodeResult {
     let mut bulk = Vec::new();
@@ -40,7 +41,9 @@ fn decode_parameters(records: &[(u32, &str, &str)]) -> DecodeResult {
         .unwrap();
     zip.write_all(&bulk).unwrap();
     let archive = zip.finish().unwrap().into_inner();
-    let decoded = crate::test_support::native_fixture::decode_full(&archive);
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .unwrap();
     assert_eq!(
         crate::test_support::native_fixture::f3d_native(decoded.ir())
             .design_parameters

@@ -4,8 +4,9 @@
 
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
+use std::io::Cursor;
 
-use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -17,6 +18,7 @@ use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_subset_curve_smbh;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_configuration;
+use crate::F3dCodec;
 
 fn is_subset(procedural: &ProceduralCurve) -> bool {
     matches!(
@@ -136,15 +138,16 @@ fn agree(written: &serde_json::Value, stated: &serde_json::Value) -> bool {
 /// The source-less document of a design holding the configuration rule
 /// `name`.
 fn with_configuration_rule(name: &str) -> CadIr {
-    let decoded = crate::test_support::native_fixture::decode_full_with_options(
-        &f3d_with_configuration(
-            &synthetic_geometry_smbh(),
-            name,
-            br#"{"when":"width > 20 mm","activate":"wide"}"#,
-        ),
-        &DecodeOptions::default(),
-    )
-    .expect("a configuration rule decodes");
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_configuration(
+                &synthetic_geometry_smbh(),
+                name,
+                br#"{"when":"width > 20 mm","activate":"wide"}"#,
+            )),
+            &DecodeOptions::default(),
+        )
+        .expect("a configuration rule decodes");
     let (mut ir, _, _) = decoded.into_parts();
     ir.source = None;
     ir.set_native_unknowns(

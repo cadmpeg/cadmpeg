@@ -564,10 +564,10 @@ fn source_image_compaction_omits_redundant_arenas_and_provenance() {
     let full = crate::test_support::native_fixture::decode_full(&source);
     let full_ns = full.ir().native.namespace("f3d").expect("full f3d native");
     assert!(
-        full_ns.arenas().contains_key("edge_continuities"),
-        "full decode retains edge_continuities"
+        full_ns.arenas().contains_key("asm_history_records"),
+        "full decode retains asm_history_records"
     );
-    for rec in &full_ns.arenas()["edge_continuities"] {
+    for rec in &full_ns.arenas()["asm_history_records"] {
         assert!(
             !fidelity.annotations.provenance.contains_key(rec.id()),
             "omitted record `{}` must have no provenance entry",
@@ -577,7 +577,8 @@ fn source_image_compaction_omits_redundant_arenas_and_provenance() {
     let neutral = cadmpeg_ir::validate_neutral(&ir).expect("validate neutral");
     assert!(neutral.is_ok(), "{neutral:#?}");
     crate::test_support::with_decode_context(|ctx| {
-        let findings = crate::validate::validate_native(ctx, &ir).expect("validate native");
+        let findings = crate::validate::validate_native_with_source(ctx, &ir, Some(&fidelity))
+            .expect("validate native");
         assert!(
             findings
                 .iter()

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::BTreeMap;
+use std::io::Cursor;
 
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::records::recipes::CreationTimestamp;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
@@ -35,7 +37,9 @@ fn timestamp_patch_keeps_identity_after_native_storage_sorts_records() {
         .plan(EncodeInput::new(&source, None))
         .and_then(|plan| plan.write_to(&mut bytes))
         .expect("encode two timestamp carriers");
-    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the generated carriers");
     let (mut target, _, fidelity) = decoded.into_parts();
     let expected = {
         let mut native = f3d_native_mut(&mut target);
@@ -81,7 +85,9 @@ fn timestamp_patch_keeps_identity_after_native_storage_sorts_records() {
         report.write_path(),
         cadmpeg_ir::report::export::WritePath::Patched { .. }
     ));
-    let result = crate::test_support::native_fixture::decode_full(&patched);
+    let result = F3dCodec
+        .decode(&mut Cursor::new(patched), &DecodeOptions::default())
+        .expect("decode patched timestamp carriers");
     let actual = f3d_native(result.ir())
         .creation_timestamps
         .into_iter()

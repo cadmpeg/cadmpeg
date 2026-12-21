@@ -34,7 +34,9 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 #[test]
 fn brep_less_part_reports_an_absent_stream_not_a_failed_decode() {
     let archive = f3d_without_brep("part-design", "part.f3d", &[]);
-    let decoded = crate::test_support::native_fixture::decode_full(&archive);
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .unwrap();
     let message = |code: LossKind| {
         let loss = decoded
             .report()
@@ -170,7 +172,9 @@ fn a_text_carrier_with_geometry_decodes_through_the_shared_brep_path() {
     zip.write_all(text.as_bytes()).unwrap();
     let archive = zip.finish().unwrap().into_inner();
 
-    let decoded = crate::test_support::native_fixture::decode_full(&archive);
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .unwrap();
     let kernel = decoded
         .report()
         .dialects()
@@ -520,7 +524,9 @@ fn empty_model_maps_do_not_decode_or_blame_a_sketch_snapshot() {
         assert!(selection.explicitly_empty);
         assert!(selection.blob_names.is_empty());
     });
-    let decoded = crate::test_support::native_fixture::decode_full(&archive);
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .unwrap();
     assert!(decoded.ir().geometry.bodies.is_empty());
     assert!(decoded.ir().geometry.curves.is_empty());
     assert!(decoded
@@ -557,7 +563,9 @@ fn model_brep_reports_distinguish_failed_and_successful_empty_decodes() {
         (empty, "decoded successfully"),
     ] {
         let archive = crate::test_support::zip_fixture::f3d_with_smbh(&stream);
-        let decoded = crate::test_support::native_fixture::decode_full(&archive);
+        let decoded = F3dCodec
+            .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+            .unwrap();
         let losses = &decoded.report().losses;
         let geometry = losses
             .iter()
@@ -583,7 +591,9 @@ fn a_parameter_only_design_stream_decodes_as_an_empty_design() {
         &snapshot,
         &[],
     );
-    let decoded = crate::test_support::native_fixture::decode_full(&archive);
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .unwrap();
     let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     assert_eq!(native.design_parameter_scopes.len(), 1);
     assert_eq!(native.design_parameters.len(), 1);

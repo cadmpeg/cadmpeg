@@ -6,7 +6,7 @@
 use std::io::{Cursor, Write};
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point3;
@@ -25,13 +25,14 @@ use crate::F3dCodec;
 const SKETCHED: &[u8] = include_bytes!("../../tests/golden/fixtures/design_sketch_constraints.f3d");
 
 fn decode(archive: &[u8]) -> CadIr {
-    crate::test_support::native_fixture::decode_full_with_options(
-        archive,
-        &DecodeOptions::default(),
-    )
-    .expect("F3D decode")
-    .ir()
-    .clone()
+    F3dCodec
+        .decode(
+            &mut Cursor::new(archive.to_vec()),
+            &DecodeOptions::default(),
+        )
+        .expect("F3D decode")
+        .ir()
+        .clone()
 }
 
 fn write(ir: &CadIr) -> (ExportReport, Vec<u8>) {

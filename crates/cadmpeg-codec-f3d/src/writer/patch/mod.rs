@@ -524,6 +524,14 @@ pub(crate) fn write_semantic(
         }
     }
     let mut stated = target.clone();
+    if target_was_compacted {
+        if let Some(namespace) = stated.native.0.get_mut("f3d") {
+            namespace.arenas_mut().retain(|name, records| {
+                !crate::native::F3dNative::is_source_backed_arena(name.as_str())
+                    || !records.is_empty()
+            });
+        }
+    }
     for document in [&mut supported_target, &mut stated] {
         document.design = cadmpeg_ir::document::Design::default();
     }

@@ -5282,7 +5282,7 @@ pub(crate) fn compact_root_source_backed(ir: &mut CadIr, reference: &CadIr) {
                 "asm_bulletin_boards" | "asm_entity_changes" | "asm_history_records"
             ) && supplied_arenas.contains(name.as_str())
             {
-                return true;
+                return !records.is_empty();
             }
             if supplied_arenas.contains(name.as_str()) {
                 records.retain(|record| {

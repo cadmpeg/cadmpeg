@@ -5,7 +5,7 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::generated_configuration_document;
@@ -22,8 +22,11 @@ const ENTRY: &str = "FusionAssetName[Active]/DesignConfigurationTable.123.dsgcfg
 
 /// `archive` decoded, with no source and no unknown native records.
 fn source_less(archive: Vec<u8>) -> cadmpeg_ir::CadIr {
-    let decoded =
-        EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&archive));
+    let decoded = EditableDecodeResult::from(
+        F3dCodec
+            .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+            .expect("configuration decode"),
+    );
     unsourced(decoded.ir())
 }
 
@@ -77,7 +80,9 @@ pub(super) fn write_and_decode(
         .plan(EncodeInput::new(ir, None))
         .and_then(|plan| plan.write_to(&mut bytes))
         .expect("source-less write");
-    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("source-less round trip");
     (report, decoded)
 }
 
@@ -449,9 +454,11 @@ fn two_populated_tables_and_a_root_record_are_written_as_the_decoder_states_them
 /// the sidecar as without it (cadir-v11.md W2).
 #[test]
 fn a_document_read_from_cadir_writes_its_tables_with_and_without_the_sidecar() {
-    let decoded = EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(
-        &configured(),
-    ));
+    let decoded = EditableDecodeResult::from(
+        F3dCodec
+            .decode(&mut Cursor::new(configured()), &DecodeOptions::default())
+            .expect("configuration decode"),
+    );
     let mut read = decoded.ir().clone();
     crate::test_support::native_fixture::update_f3d_native(&mut read, |native| {
         let configuration = &mut native.design_configurations[0];
@@ -469,7 +476,9 @@ fn a_document_read_from_cadir_writes_its_tables_with_and_without_the_sidecar() {
         matches!(path, cadmpeg_ir::report::export::WritePath::Patched { .. }),
         "{path:?}"
     );
-    let round_trip = crate::test_support::native_fixture::decode_full(&bytes);
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("patched round trip");
     assert_eq!(f3d_native(round_trip.ir()).design_configurations, expected);
     let (_, generated) = write_and_decode(&unsourced(&read));
     assert_eq!(
@@ -530,11 +539,15 @@ fn designed_with(document: &impl serde::Serialize) -> Vec<u8> {
 #[test]
 fn an_active_configuration_row_is_kept_by_replay() {
     let decoded = EditableDecodeResult::from(
-        crate::test_support::native_fixture::decode_full_with_options(
-            &with_root_segment(designed(), root_record(*b"256", ROOT_RECORD, "1", "a")),
-            &DecodeOptions::default(),
-        )
-        .expect("design decode"),
+        F3dCodec
+            .decode(
+                &mut Cursor::new(with_root_segment(
+                    designed(),
+                    root_record(*b"256", ROOT_RECORD, "1", "a"),
+                )),
+                &DecodeOptions::default(),
+            )
+            .expect("design decode"),
     );
     let ir = decoded.ir().clone();
     let stored = f3d_native(&ir).design_configurations.clone();
@@ -548,15 +561,20 @@ fn an_active_configuration_row_is_kept_by_replay() {
         "{:#?}",
         report.losses
     );
-    let round_trip = crate::test_support::native_fixture::decode_full(&bytes);
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("patched round trip");
     assert_eq!(f3d_native(round_trip.ir()).design_configurations, stored);
 }
 
 /// A configuration table with no feature column is retained by replay.
 #[test]
 fn a_configuration_without_a_feature_column_is_kept_by_replay() {
-    let decoded =
-        EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&designed()));
+    let decoded = EditableDecodeResult::from(
+        F3dCodec
+            .decode(&mut Cursor::new(designed()), &DecodeOptions::default())
+            .expect("design decode"),
+    );
     let ir = decoded.ir().clone();
     let stored = f3d_native(&ir).design_configurations.clone();
     let id = crate::ids::neutral_configuration_id(ENTRY, "b");
@@ -568,7 +586,9 @@ fn a_configuration_without_a_feature_column_is_kept_by_replay() {
         "{:#?}",
         report.losses
     );
-    let round_trip = crate::test_support::native_fixture::decode_full(&bytes);
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("patched round trip");
     assert_eq!(f3d_native(round_trip.ir()).design_configurations, stored);
 }
 
@@ -577,7 +597,9 @@ fn a_configuration_without_a_feature_column_is_kept_by_replay() {
 #[test]
 fn a_feature_column_keeps_its_cells_when_the_scope_is_omitted() {
     use crate::test_support::configuration_table::{bool_cell, object_target};
-    let plain = crate::test_support::native_fixture::decode_full(DESIGN);
+    let plain = F3dCodec
+        .decode(&mut Cursor::new(DESIGN), &DecodeOptions::default())
+        .expect("design decode");
     let (scope, _feature) = f3d_native(plain.ir())
         .design_parameter_scopes
         .iter()
