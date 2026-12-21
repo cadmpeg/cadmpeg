@@ -3,9 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::tessellation::{
@@ -42,6 +44,12 @@ struct EmittedFace {
 struct FaceOwner {
     face: FaceId,
     body: BodyId,
+    plane: Option<FacePlane>,
+}
+
+struct FacePlane {
+    origin: [f64; 3],
+    normal: [f64; 3],
 }
 
 struct Coordinates<'a> {
@@ -69,9 +77,17 @@ pub(crate) fn attach(file: &[u8], main: &[u8], ir: &mut CadIr, report: &mut Deco
         return;
     }
     let owners = face_owners(ir);
+    let point_run_spine = crate::families::standard::point_run::display_spine(main);
     let mut skipped = 0u64;
     let coordinates = Coordinates { table: &table };
     for (run_index, run) in runs.iter().enumerate() {
+        if point_run_spine
+            .as_ref()
+            .is_some_and(|spine| spine.face_count == run.trims.len())
+            && !owners.contains_key("catia:point_run")
+        {
+            continue;
+        }
         let mut faces = addressed_faces(run, &coordinates, &mut skipped);
         if faces.is_empty() {
             continue;
@@ -82,7 +98,11 @@ pub(crate) fn attach(file: &[u8], main: &[u8], ir: &mut CadIr, report: &mut Deco
             .filter(|other| other.trims.len() == face_count)
             .count();
         if let Some(group) = matching_group(&owners, face_count, runs_of_count) {
-            assign_owners(&mut faces, group);
+            if group.values().any(|owner| owner.plane.is_some()) {
+                assign_point_run_owners(&mut faces, group, &coordinates);
+            } else {
+                assign_owners(&mut faces, group);
+            }
         }
         let pieces = partition(faces);
         let multiple = pieces.len() > 1;
@@ -120,19 +140,35 @@ fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
         if face_count == 0 {
             continue;
         }
-        let Some((edges, header, width)) = edge_walk(bytes, range.end) else {
-            continue;
-        };
-        if parse_vertex_table(bytes, header).is_none() {
+        if let Some((edges, header, width)) = edge_walk(bytes, range.end) {
+            if parse_vertex_table(bytes, header).is_none() {
+                continue;
+            }
+            let Some(trims) = parse_trim_chain(bytes, range.start, face_count, width) else {
+                continue;
+            };
+            if trims.len() != face_count {
+                continue;
+            }
+            runs.push(ParsedRun { trims, edges });
             continue;
         }
-        let Some(trims) = parse_trim_chain(bytes, range.start, face_count, width) else {
+        let Some(spine) = crate::families::standard::point_run::display_spine(bytes) else {
+            continue;
+        };
+        if range.start != spine.face_start || face_count != spine.face_count {
+            continue;
+        }
+        let Some(trims) = parse_trim_chain(bytes, range.start, face_count, 1) else {
             continue;
         };
         if trims.len() != face_count {
             continue;
         }
-        runs.push(ParsedRun { trims, edges });
+        runs.push(ParsedRun {
+            trims,
+            edges: Vec::new(),
+        });
     }
     runs
 }
@@ -216,6 +252,7 @@ fn face_owners(ir: &CadIr) -> BTreeMap<String, BTreeMap<u32, FaceOwner>> {
                 FaceOwner {
                     face: face.id.clone(),
                     body: body.clone(),
+                    plane: face_plane(ir, face),
                 },
             )
             .is_some()
@@ -235,6 +272,12 @@ fn standard_face_ordinal(id: &str) -> Option<(&str, u32)> {
             return None;
         };
         return Some(("catia:standard", ordinal));
+    }
+    if let Some(ordinal) = id.strip_prefix("catia:point_run:face#") {
+        let Ok(ordinal) = ordinal.parse() else {
+            return None;
+        };
+        return Some(("catia:point_run", ordinal));
     }
     let (prefix, ordinal) = id.rsplit_once("/face#")?;
     let population = prefix.strip_prefix("catia:standard:population-")?;
@@ -283,6 +326,116 @@ fn assign_owners(faces: &mut [EmittedFace], group: &BTreeMap<u32, FaceOwner>) {
         face.face = Some(owner.face.clone());
         face.body = Some(owner.body.clone());
     }
+}
+
+fn assign_point_run_owners(
+    faces: &mut [EmittedFace],
+    group: &BTreeMap<u32, FaceOwner>,
+    coordinates: &Coordinates<'_>,
+) {
+    let mut used = BTreeSet::new();
+    for face in faces {
+        let Some(ordinal) = unique_plane_face(face, group, coordinates) else {
+            continue;
+        };
+        if !used.insert(ordinal) {
+            continue;
+        }
+        let Ok(key) = u32::try_from(ordinal) else {
+            continue;
+        };
+        let Some(owner) = group.get(&key) else {
+            continue;
+        };
+        face.ordinal = ordinal;
+        face.face = Some(owner.face.clone());
+        face.body = Some(owner.body.clone());
+    }
+}
+
+fn unique_plane_face(
+    face: &EmittedFace,
+    group: &BTreeMap<u32, FaceOwner>,
+    coordinates: &Coordinates<'_>,
+) -> Option<usize> {
+    let mut found = None;
+    for (ordinal, owner) in group {
+        let plane = owner.plane.as_ref()?;
+        if !triangles_on_plane(&face.triangles, plane, coordinates) {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = usize::try_from(*ordinal).ok();
+    }
+    found
+}
+
+fn triangles_on_plane(
+    triangles: &[[u32; 3]],
+    plane: &FacePlane,
+    coordinates: &Coordinates<'_>,
+) -> bool {
+    if triangles.is_empty() {
+        return false;
+    }
+    triangles.iter().all(|triangle| {
+        triangle.iter().all(|handle| {
+            coordinates
+                .lookup(*handle)
+                .is_some_and(|point| on_plane(point, plane))
+        })
+    })
+}
+
+fn on_plane(point: [f64; 3], plane: &FacePlane) -> bool {
+    let gap = (point[0] - plane.origin[0]) * plane.normal[0]
+        + (point[1] - plane.origin[1]) * plane.normal[1]
+        + (point[2] - plane.origin[2]) * plane.normal[2];
+    ulps(gap.abs(), point, plane.origin) <= 1.0
+}
+
+fn f32_ulp(value: f64) -> f64 {
+    let Some(magnitude) = f32_from_f64(value.abs()) else {
+        return f64::INFINITY;
+    };
+    let Ok(exponent) = u8::try_from((magnitude.to_bits() >> 23) & 0xff) else {
+        return f64::INFINITY;
+    };
+    if exponent == 0 {
+        return f64::from(f32::from_bits(1));
+    }
+    let unbiased = i32::from(exponent) - 127 - 23;
+    2.0_f64.powi(unbiased)
+}
+
+fn ulps(distance: f64, point: [f64; 3], anchor: [f64; 3]) -> f64 {
+    let mut scale = 1.0_f64;
+    for coordinate in point.into_iter().chain(anchor) {
+        scale = scale.max(coordinate.abs());
+    }
+    distance / f32_ulp(scale)
+}
+
+fn face_plane(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> Option<FacePlane> {
+    if !face.id.as_str().starts_with("catia:point_run:face#") {
+        return None;
+    }
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face.surface)?;
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
+        return None;
+    };
+    let origin = plane.origin().get();
+    let normal = plane.frame().axis().as_raw();
+    Some(FacePlane {
+        origin: [origin.x, origin.y, origin.z],
+        normal: [normal.x, normal.y, normal.z],
+    })
 }
 
 fn partition(faces: Vec<EmittedFace>) -> Vec<Vec<EmittedFace>> {
@@ -1045,5 +1198,185 @@ mod tests {
                 loss.code != CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()
             }));
         });
+    }
+
+    const CUBE: [[f32; 3]; 8] = [
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [10.0, 10.0, 0.0],
+        [0.0, 10.0, 0.0],
+        [0.0, 0.0, 10.0],
+        [10.0, 0.0, 10.0],
+        [10.0, 10.0, 10.0],
+        [0.0, 10.0, 10.0],
+    ];
+    const CUBE_EDGES: [(usize, usize); 12] = [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (3, 0),
+        (4, 5),
+        (5, 6),
+        (6, 7),
+        (7, 4),
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7),
+    ];
+    const CUBE_FACES: [[u8; 4]; 6] = [
+        [0, 1, 2, 3],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [0, 3, 7, 4],
+    ];
+
+    const CUBE_FRAMES: [[f32; 3]; 6] = [
+        [0.0, 0.0, -1.0],
+        [0.0, 0.0, 1.0],
+        [0.0, -1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [-1.0, 0.0, 0.0],
+    ];
+
+    fn cube_frame_handle_trim(normal: [f32; 3], handles: [u8; 4]) -> Vec<u8> {
+        let mut record = vec![0x01, 0x4a, 0x01, 0xff, 0x04, 0x00, 0x00, 0x00];
+        record.extend_from_slice(&f32s(&normal));
+        record.push(0x04);
+        record.extend_from_slice(&handles);
+        record
+    }
+
+    fn cube_point_run_streams(vis_order: &[usize; 8]) -> (Vec<u8>, Vec<u8>) {
+        let mut main = Vec::new();
+        for (handles, normal) in CUBE_FACES.into_iter().zip(CUBE_FRAMES) {
+            let mapped = handles.map(|handle| {
+                vis_order
+                    .iter()
+                    .position(|&corner| corner == usize::from(handle))
+                    .map(|index| u8::try_from(index).expect("handle"))
+                    .expect("corner")
+            });
+            main.extend(cube_frame_handle_trim(normal, mapped));
+        }
+        for _ in 0..6 {
+            main.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0x01, 0x02, 0x03, 0x04]);
+        }
+        main.extend_from_slice(&[0x01, 0x01, 0x0c]);
+        for (start, end) in CUBE_EDGES {
+            main.extend_from_slice(&[0x03, 0x02, 0x01]);
+            main.extend_from_slice(&f32s(&CUBE[start]));
+            main.extend_from_slice(&f32s(&CUBE[end]));
+        }
+        main.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+        main.extend_from_slice(&[0x01, 0x06, 0x08]);
+        for corner in CUBE {
+            main.extend_from_slice(&[0x05, 0x08, 0x01]);
+            main.extend_from_slice(&f32s(&corner));
+        }
+        let centers: [[f32; 3]; 6] = [
+            [5.0, 5.0, 0.0],
+            [5.0, 5.0, 10.0],
+            [5.0, 0.0, 5.0],
+            [10.0, 5.0, 5.0],
+            [5.0, 10.0, 5.0],
+            [0.0, 5.0, 5.0],
+        ];
+        let mut surfaces = Vec::new();
+        for (index, center) in centers.into_iter().enumerate() {
+            let tag = u32::try_from(index).unwrap_or(0).saturating_add(1);
+            let mut record = vec![0; crate::layout::analytic_surface_plane::LEN];
+            record[..4].copy_from_slice(&tag.to_le_bytes());
+            record[4] = 0x02;
+            record[5] = 0x00;
+            record[6] = 0x33;
+            record[7] = 0x32;
+            record[48] = 0x01;
+            let mut cursor = 32;
+            for coordinate in center {
+                record[cursor..cursor + 4].copy_from_slice(&coordinate.to_le_bytes());
+                cursor += 4;
+            }
+            surfaces.extend(record);
+        }
+        (main, surfaces)
+    }
+
+    fn counted_mode1(points: &[[f32; 3]]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01]);
+        bytes.push(u8::try_from(points.len()).expect("count"));
+        bytes.push(u8::try_from(points.len()).expect("count"));
+        bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
+        for point in points {
+            bytes.extend_from_slice(&f32s(point));
+        }
+        bytes
+    }
+
+    fn decode_point_run_mesh(vis_order: &[usize; 8]) -> cadmpeg_ir::codec::Decoded {
+        let (mut main, surfaces) = cube_point_run_streams(vis_order);
+        let points: Vec<[f32; 3]> = vis_order.iter().map(|&index| CUBE[index]).collect();
+        main.extend_from_slice(&counted_mode1(&points));
+        let file =
+            crate::test_support::test_container::standard_catpart_from_streams(&main, &surfaces);
+        crate::test_support::with_service_context(|ctx| {
+            crate::decode::decode(ctx, cadmpeg_core::decode::View::over_retained(&file))
+                .expect("decode the point-run fixture")
+        })
+    }
+
+    fn assert_point_run_mesh_keys(decoded: &cadmpeg_ir::codec::Decoded) {
+        assert_eq!(decoded.ir.geometry.faces.len(), 6);
+        assert_eq!(decoded.ir.model.tessellations.len(), 1);
+        let mesh = &decoded.ir.model.tessellations[0];
+        assert_eq!(
+            mesh.of.body().map(cadmpeg_ir::ids::BodyId::as_str),
+            Some("catia:point_run:body#0")
+        );
+        assert_eq!(mesh.triangle_groups().len(), 6);
+        let mut keyed = mesh
+            .triangle_groups()
+            .iter()
+            .map(|group| {
+                group
+                    .face
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::FaceId::as_str)
+                    .expect("face")
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+        keyed.sort();
+        assert_eq!(
+            keyed,
+            [
+                "catia:point_run:face#0",
+                "catia:point_run:face#1",
+                "catia:point_run:face#2",
+                "catia:point_run:face#3",
+                "catia:point_run:face#4",
+                "catia:point_run:face#5",
+            ]
+        );
+        assert!(decoded.body.losses.iter().all(|loss| {
+            loss.code != CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()
+                && loss.code != CatiaLossCode::GeometryDisplayMeshTableUnreadable.kind()
+        }));
+    }
+
+    #[test]
+    fn a_point_run_solid_keys_its_display_mesh_to_its_faces() {
+        let decoded = decode_point_run_mesh(&[0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_point_run_mesh_keys(&decoded);
+    }
+
+    #[test]
+    fn a_permuted_visualization_table_still_keys_point_run_faces_by_plane() {
+        let decoded = decode_point_run_mesh(&[7, 6, 5, 4, 3, 2, 1, 0]);
+        assert_point_run_mesh_keys(&decoded);
     }
 }
