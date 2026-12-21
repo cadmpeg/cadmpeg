@@ -276,8 +276,8 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
 }
 
 /// The role counts of one Sweep construction form, before its body group.
-/// The path-group counts of a Sweep with one profile group and no guide
-/// surface.
+/// The path-group counts of a Sweep with one profile group and no closed
+/// guide-surface group.
 const SWEEP_GUIDELESS_PATH_COUNTS: [usize; 2] = [1, 2];
 
 /// Whether closed groups, given as `(closed, expected)` counts per role, can
