@@ -6408,23 +6408,33 @@ fn nonlinear_jacobian_rows(
     residuals: &[SolveResidual],
     mut evaluate: impl FnMut(&[f64]) -> Result<Option<Vec<SolveResidual>>, cadmpeg_core::CodecError>,
 ) -> Result<Option<Vec<AffineEquationRow>>, cadmpeg_core::CodecError> {
-    let mut rows = Vec::new();
-    for (row_index, residual) in residuals.iter().enumerate() {
-        let mut coefficients = Vec::new();
-        for column in 0..variable_count {
-            let step = NONLINEAR_SOLVE_DERIVATIVE_STEP * point[column].abs().max(1.0);
-            let mut plus = ctx.alloc_filled(point.len(), 0.0, "creo nonlinear positive probe")?;
-            let mut minus = ctx.alloc_filled(point.len(), 0.0, "creo nonlinear negative probe")?;
-            plus.copy_from_slice(point);
-            minus.copy_from_slice(point);
-            plus[column] += step;
-            minus[column] -= step;
-            let Some(plus_residuals) = evaluate(&plus)? else {
-                return Ok(None);
-            };
-            let Some(minus_residuals) = evaluate(&minus)? else {
-                return Ok(None);
-            };
+    let mut rows: Vec<_> = residuals
+        .iter()
+        .map(|_| AffineEquationRow {
+            coefficients: Vec::new(),
+            rhs: 0.0,
+        })
+        .collect();
+    if rows.is_empty() || variable_count == 0 {
+        return Ok(Some(rows));
+    }
+    let mut plus = ctx.alloc_filled(point.len(), 0.0, "creo nonlinear positive probe")?;
+    let mut minus = ctx.alloc_filled(point.len(), 0.0, "creo nonlinear negative probe")?;
+    plus.copy_from_slice(point);
+    minus.copy_from_slice(point);
+    for column in 0..variable_count {
+        let step = NONLINEAR_SOLVE_DERIVATIVE_STEP * point[column].abs().max(1.0);
+        plus[column] += step;
+        minus[column] -= step;
+        let Some(plus_residuals) = evaluate(&plus)? else {
+            return Ok(None);
+        };
+        let Some(minus_residuals) = evaluate(&minus)? else {
+            return Ok(None);
+        };
+        plus[column] = point[column];
+        minus[column] = point[column];
+        for (row_index, residual) in residuals.iter().enumerate() {
             let Some(plus_residual) = plus_residuals.get(row_index) else {
                 return Ok(None);
             };
@@ -6440,12 +6450,8 @@ fn nonlinear_jacobian_rows(
             if !derivative.is_finite() {
                 return Ok(None);
             }
-            coefficients.push(derivative);
+            rows[row_index].coefficients.push(derivative);
         }
-        rows.push(AffineEquationRow {
-            coefficients,
-            rhs: 0.0,
-        });
     }
     Ok(Some(rows))
 }

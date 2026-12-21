@@ -499,27 +499,33 @@ impl<'a> Container<'a> {
                     let bytes = view.window();
                     let bytes: &'a [u8] = bytes;
                     let (sections, _) = parse_framed_section_cache(bytes, &self.entries, false)?;
-                    FramedSectionCache::Borrowed { sections }
+                    FramedSectionCache::Borrowed {
+                        sections,
+                        history: OnceLock::new(),
+                    }
                 }
                 SourceImage::Owned(bytes) => {
                     let (sections, layouts) =
                         parse_framed_section_cache(bytes, &self.entries, true)?;
                     drop(sections);
-                    FramedSectionCache::Owned { layouts }
+                    FramedSectionCache::Owned {
+                        layouts,
+                        history: OnceLock::new(),
+                    }
                 }
             };
             self.om_section_cache.get_or_init(|| cache)
         };
         let mut result = Vec::new();
         match framed_cache {
-            FramedSectionCache::Borrowed { sections } => {
+            FramedSectionCache::Borrowed { sections, .. } => {
                 for (entry_index, section) in sections {
                     if let Some(entry) = EntryRef::new(&self.entries, *entry_index) {
                         result.push((entry, section.clone()));
                     }
                 }
             }
-            FramedSectionCache::Owned { layouts } => {
+            FramedSectionCache::Owned { layouts, .. } => {
                 for (entry_index, layout) in layouts {
                     if let Some(entry) = EntryRef::new(&self.entries, *entry_index) {
                         result.push((entry, layout.materialize()));
@@ -1159,11 +1165,29 @@ pub(crate) enum IndexedSectionCache<'a> {
 #[derive(Debug, Clone)]
 pub(crate) enum FramedSectionCache<'a> {
     Borrowed {
+        history: OnceLock<Vec<HistorySection>>,
         sections: Vec<(usize, crate::om::Section<'a>)>,
     },
     Owned {
+        history: OnceLock<Vec<HistorySection>>,
         layouts: Vec<(usize, crate::om::cache::SectionLayout)>,
     },
+}
+
+/// Position in `om_sections()` and original canonical ordinal (including gaps).
+#[derive(Debug, Clone)]
+pub(crate) struct HistorySection {
+    pub(crate) ordinal: usize,
+    pub(crate) position: usize,
+    pub(crate) link_id: String,
+}
+
+impl FramedSectionCache<'_> {
+    pub(crate) fn history(&self) -> &OnceLock<Vec<HistorySection>> {
+        match self {
+            Self::Borrowed { history, .. } | Self::Owned { history, .. } => history,
+        }
+    }
 }
 
 type FramedSections<'a> = Vec<(usize, crate::om::Section<'a>)>;

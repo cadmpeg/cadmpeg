@@ -3,7 +3,7 @@
 
 use super::super::{
     changed_planes, face_cap_indexed, oriented_loops_indexed, outlines_agree,
-    parallel_plane_indexed, sample_regions, sole, unique_state, Agreement, Cap,
+    parallel_plane_indexed, sample_regions, sole_indexed, unique_state, Agreement, Cap,
     HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Sampled, SIDE_OFFSET,
 };
 use super::{deleted_sides, inserted_sides_agree, split_piece};
@@ -12,7 +12,9 @@ use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::Sketch;
-use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
+#[cfg(test)]
+use crate::history_records::AsmHistoricalTopology;
+use crate::history_records::AsmHistoricalTransition;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
@@ -112,13 +114,17 @@ fn unchanged_face(
         HistoricalTopologyIndex::new(before),
         HistoricalTopologyIndex::new(after),
     ];
-    unchanged_face_indexed(&indexes, before, after, transition, face)
+    unchanged_face_indexed(
+        &indexes,
+        &transition.records.updated.iter().copied().collect(),
+        transition,
+        face,
+    )
 }
 
 fn unchanged_face_indexed(
     indexes: &[HistoricalTopologyIndex<'_>; 2],
-    before: &AsmHistoricalTopology,
-    after: &AsmHistoricalTopology,
+    updated: &std::collections::HashSet<i64>,
     transition: &AsmHistoricalTransition,
     face: i64,
 ) -> bool {
@@ -137,108 +143,53 @@ fn unchanged_face_indexed(
         if old_loops != new_loops {
             return None;
         }
-        let old = sole(before.face_surfaces.iter().filter(|row| row.entity == face)).ok()??;
-        let new = sole(after.face_surfaces.iter().filter(|row| row.entity == face)).ok()??;
-        if old != new {
-            return None;
-        }
-        let surface = old.carrier;
-        let planes = before
-            .surface_planes
-            .iter()
-            .filter(|row| row.surface == surface)
-            .count();
-        let cylinders = before
-            .surface_cylinders
-            .iter()
-            .filter(|row| row.surface == surface)
-            .count();
-        if !matches!((planes, cylinders), (1, 0) | (0, 1)) {
-            return None;
-        }
-        if transition.records.updated.contains(&surface)
-            || before
-                .surface_planes
-                .iter()
-                .filter(|row| row.surface == surface)
-                .collect::<Vec<_>>()
-                != after
-                    .surface_planes
-                    .iter()
-                    .filter(|row| row.surface == surface)
-                    .collect::<Vec<_>>()
-            || before
-                .surface_cylinders
-                .iter()
-                .filter(|row| row.surface == surface)
-                .collect::<Vec<_>>()
-                != after
-                    .surface_cylinders
-                    .iter()
-                    .filter(|row| row.surface == surface)
-                    .collect::<Vec<_>>()
+        let [left, right] = indexes;
+        let surface = sole_indexed(&left.face_surfaces, face).ok()??;
+        let plane = sole_indexed(&left.surface_planes, surface).ok()?;
+        let cylinders = left.surface_cylinders.get(&surface);
+        if updated.contains(&surface)
+            || sole_indexed(&right.face_surfaces, face).ok()?? != surface
+            || !matches!(
+                (plane, cylinders.map(Vec::len)),
+                (Some(_), None) | (None, Some(1))
+            )
+            || plane != sole_indexed(&right.surface_planes, surface).ok()?
+            || cylinders != right.surface_cylinders.get(&surface)
         {
             return None;
         }
-        let old = sole(before.face_loops.iter().filter(|row| row.owner_ref == face)).ok()??;
-        let new = sole(after.face_loops.iter().filter(|row| row.owner_ref == face)).ok()??;
-        if old != new || old.member_refs.is_empty() {
+        let old = sole_indexed(&left.face_loops, face).ok()??;
+        let new = sole_indexed(&right.face_loops, face).ok()??;
+        if old != new || old.is_empty() {
             return None;
         }
-        for loop_ in &old.member_refs {
-            if transition.records.updated.contains(loop_) {
+        for loop_ in old {
+            if updated.contains(loop_) {
                 return None;
             }
-            let old = sole(
-                before
-                    .loop_coedges
-                    .iter()
-                    .filter(|row| row.owner_ref == *loop_),
-            )
-            .ok()??;
-            let new = sole(
-                after
-                    .loop_coedges
-                    .iter()
-                    .filter(|row| row.owner_ref == *loop_),
-            )
-            .ok()??;
-            if old != new || old.member_refs.is_empty() {
+            let old = sole_indexed(&left.loop_coedges, *loop_).ok()??;
+            let new = sole_indexed(&right.loop_coedges, *loop_).ok()??;
+            if old != new || old.is_empty() {
                 return None;
             }
-            for coedge in &old.member_refs {
-                let old = sole(
-                    before
-                        .coedge_topology
-                        .iter()
-                        .filter(|row| row.coedge == *coedge),
-                )
-                .ok()??;
-                let new = sole(
-                    after
-                        .coedge_topology
-                        .iter()
-                        .filter(|row| row.coedge == *coedge),
-                )
-                .ok()??;
-                if old.edge != new.edge || transition.records.updated.contains(&old.edge) {
+            for coedge in old {
+                let old = sole_indexed(&left.coedge_by_id, *coedge).ok()??;
+                let new = sole_indexed(&right.coedge_by_id, *coedge).ok()??;
+                if old.edge != new.edge || updated.contains(&old.edge) {
                     return None;
                 }
                 let edge = old.edge;
-                let old =
-                    sole(before.edge_curves.iter().filter(|row| row.entity == edge)).ok()??;
-                let new =
-                    sole(after.edge_curves.iter().filter(|row| row.entity == edge)).ok()??;
+                let old = sole_indexed(&left.edge_curves, edge).ok()??;
+                let new = sole_indexed(&right.edge_curves, edge).ok()??;
                 if old != new {
                     return None;
                 }
-                let curve = old.carrier?;
-                if transition.records.updated.contains(&curve) {
+                let curve = old?;
+                if updated.contains(&curve) {
                     return None;
                 }
-                let old =
-                    sole(before.curve_axes.iter().filter(|row| row.curve == curve)).ok()??;
-                let new = sole(after.curve_axes.iter().filter(|row| row.curve == curve)).ok()??;
+                let old = sole_indexed(&left.curve_axes, curve).ok()??;
+                let new = sole_indexed(&right.curve_axes, curve).ok()??;
                 if old != new {
                     return None;
                 }
@@ -276,9 +227,10 @@ pub(super) fn added_candidate(
         HistoricalTopologyIndex::new(before),
         HistoricalTopologyIndex::new(after),
     ];
+    let updated = transition.records.updated.iter().copied().collect();
     faces
         .updated
-        .retain(|face| !unchanged_face_indexed(&indexes, before, after, transition, *face));
+        .retain(|face| !unchanged_face_indexed(&indexes, &updated, transition, *face));
     let old: Vec<_> = faces
         .deleted
         .iter()

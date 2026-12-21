@@ -520,16 +520,17 @@ impl<'ir> FaceInput<'_, 'ir> {
             face.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
         )
         .max(fit);
-        let deviation = |edge: &str| {
-            boundary
-                .iter()
-                .flat_map(|boundary| &boundary.resolved.loops)
-                .filter_map(|resolution| resolution.outcome.as_ref().ok())
-                .flat_map(|resolved| &resolved.deviations)
-                .filter(|(id, _)| *id == edge)
-                .map(|(_, amount)| *amount)
-                .fold(0.0, f64::max)
-        };
+        let mut deviations: FastMap<&str, f64> = crate::fast_map();
+        for &(id, amount) in boundary
+            .iter()
+            .flat_map(|boundary| &boundary.resolved.loops)
+            .filter_map(|resolution| resolution.outcome.as_ref().ok())
+            .flat_map(|resolved| &resolved.deviations)
+        {
+            let largest = deviations.entry(id).or_default();
+            *largest = largest.max(amount);
+        }
+        let deviation = |edge: &str| deviations.get(edge).copied().unwrap_or_default();
         let trims = match &boundary {
             Ok(_) => coedges
                 .iter()
@@ -1408,6 +1409,12 @@ impl<'ir> FaceInput<'_, 'ir> {
             let mut seam_length = Some(0.0);
             let mut seams = BTreeSet::new();
             let mut coedges = Vec::new();
+            let mut sources = crate::fast_map();
+            for piece in resolved.into_iter().flat_map(|r| &r.pieces) {
+                if let Some(coedge) = piece.coedge {
+                    sources.entry(coedge.id.as_str()).or_insert(piece.uv_source);
+                }
+            }
             for coedge in &resolution.coedges {
                 let edge = self.edges.get(coedge.edge.as_str());
                 let edge_length = edge
@@ -1421,13 +1428,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                 } else {
                     length = length.zip(edge_length).map(|(sum, value)| sum + value);
                 }
-                let uv_source = resolved.and_then(|resolved| {
-                    resolved
-                        .pieces
-                        .iter()
-                        .find(|piece| piece.coedge.is_some_and(|piece| piece.id == coedge.id))
-                        .map(|piece| piece.uv_source)
-                });
+                let uv_source = sources.get(coedge.id.as_str()).copied();
                 coedges.push(CoedgeMeasures {
                     coedge: coedge.id.as_str().to_owned(),
                     edge: coedge.edge.as_str().to_owned(),

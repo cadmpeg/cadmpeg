@@ -1540,12 +1540,19 @@ fn decode_container<'a>(
             )));
         }
         // A pattern whose suppression operand fails its check is kept.
+        let patterns: std::collections::HashSet<_> = feature_inventory
+            .pattern_features
+            .iter()
+            .map(|pattern| {
+                (
+                    pattern.identity.segment_token.as_str(),
+                    pattern.identity.record_ordinal,
+                )
+            })
+            .collect();
         let (kept, refused): (Vec<_>, Vec<_>) =
             feature_inventory.issues.iter().partition(|issue| {
-                feature_inventory.pattern_features.iter().any(|pattern| {
-                    pattern.identity.segment_token == issue.segment_token
-                        && pattern.identity.record_ordinal == issue.record_ordinal
-                })
+                patterns.contains(&(issue.segment_token.as_str(), issue.record_ordinal))
             });
         if !kept.is_empty() {
             losses.push(InventorLossCode::FeatureRecordMalformed.note(format!(

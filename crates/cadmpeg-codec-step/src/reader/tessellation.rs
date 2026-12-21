@@ -216,6 +216,13 @@ pub(super) fn decode(
         }
     }
     let mut surface_positions = None;
+    let exact_definitions = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|row| !row.bodies.is_empty())
+        .map(|row| row.id.clone())
+        .collect::<BTreeSet<_>>();
     for (&id, record) in exchange.records() {
         let Some(entity) = TriangulatedEntity::of(record) else {
             continue;
@@ -501,12 +508,7 @@ pub(super) fn decode(
                 faces: Vec::new(),
             },
             (None, Some(definition)) => {
-                let exact = ir
-                    .model
-                    .product_definitions
-                    .iter()
-                    .find(|row| row.id == definition)
-                    .is_some_and(|row| !row.bodies.is_empty())
+                let exact = exact_definitions.contains(&definition)
                     || item_bodies.get(&id).is_some_and(|bodies| bodies.len() > 1);
                 if exact {
                     Meshed::Display { definition }

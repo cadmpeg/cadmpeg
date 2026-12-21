@@ -383,13 +383,15 @@ impl SourceUnitCarriers {
         if let (Some(scale), EdgeCarrier::Bounded(curve_id, interval)) =
             (self.length_scale_mm, &mut edge.carrier)
         {
-            let curve = ir
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == *curve_id);
+            let curve = self.curves.get(curve_id).or_else(|| {
+                ir.geometry
+                    .curves
+                    .iter()
+                    .find(|curve| curve.id == *curve_id)
+                    .map(|curve| &curve.geometry)
+            });
             let parameter_scale = curve
-                .and_then(|curve| self.curve_geometry(curve).solved())
+                .and_then(CurveGeometry::solved)
                 .map(|geometry| {
                     crate::decode::build::units::curve_parameter_scale(ctx, geometry, scale)
                 })
@@ -428,13 +430,15 @@ impl SourceUnitCarriers {
         mut coedge: Coedge,
     ) -> Result<(), CodecError> {
         if let (Some(scale), Some(use_curve)) = (self.length_scale_mm, &mut coedge.use_curve) {
-            let curve = ir
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == use_curve.curve);
+            let curve = self.curves.get(&use_curve.curve).or_else(|| {
+                ir.geometry
+                    .curves
+                    .iter()
+                    .find(|curve| curve.id == use_curve.curve)
+                    .map(|curve| &curve.geometry)
+            });
             let parameter_scale = curve
-                .and_then(|curve| self.curve_geometry(curve).solved())
+                .and_then(CurveGeometry::solved)
                 .map(|geometry| {
                     crate::decode::build::units::curve_parameter_scale(ctx, geometry, scale)
                 })

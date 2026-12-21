@@ -13,8 +13,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::history::classify::{
-    feature_family, feature_input_class, feature_tree_node_role, is_chamfer, is_extrude, is_fillet,
-    is_offset_plane, HistoryMetadata,
+    feature_family, feature_input_class, is_chamfer, is_extrude, is_fillet, is_offset_plane,
+    HistoryMetadata, HistoryRoles,
 };
 use crate::history::literals::{
     dimension_display, format_angle_rad, format_f64_literal, format_length_mm,
@@ -96,13 +96,14 @@ pub(crate) fn owners(
     let mut names = HashMap::new();
     let mut globals = HashSet::new();
     for history in histories {
+        let roles = HistoryRoles::new(&history.features);
         let metadata = HistoryMetadata::new(&history.features);
         for feature in &history.features {
             if metadata.contains(feature) {
                 continue;
             }
             let id = neutral_feature_id(&feature.id)?;
-            let role = feature_tree_node_role(feature, &history.features);
+            let role = roles.role(feature);
             if role == Some(TreeNodeRole::Equations) {
                 globals.insert(id.clone());
             }

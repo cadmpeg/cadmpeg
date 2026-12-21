@@ -481,14 +481,23 @@ fn build(
     let mut crack_merged_points = 0;
     if adjacency.open_edges > 0 || adjacency.non_manifold_edges > 0 {
         let t_tolerance = T_JUNCTION_TOLERANCE_MM.max(tolerance);
-        let repaired = repair::split_t_junctions(&mesh.pos, &mesh.tris, t_tolerance)?;
+        let repaired =
+            repair::split_with_adjacency(&mesh.pos, &mesh.tris, t_tolerance, &mut adjacency)?;
         let mut tris = repaired.tris;
         t_junction_splits += repaired.splits;
         let mut changed = repaired.splits > 0;
-        if adjacency::build(&tris)?.open_edges > 0 {
+        if adjacency.open_edges > 0 {
             let crack_tolerance = CRACK_TOLERANCE_MM.max(tolerance);
-            if let Some(merged) = repair::close_cracks(&mesh.pos, &tris, crack_tolerance)? {
-                let again = repair::split_t_junctions(&mesh.pos, &merged.tris, t_tolerance)?;
+            if let Some(merged) =
+                repair::close_cracks(&mesh.pos, &tris, crack_tolerance, &adjacency.twin)?
+            {
+                adjacency = adjacency::build(&merged.tris)?;
+                let again = repair::split_with_adjacency(
+                    &mesh.pos,
+                    &merged.tris,
+                    t_tolerance,
+                    &mut adjacency,
+                )?;
                 tris = again.tris;
                 t_junction_splits += again.splits;
                 crack_merged_points = merged.splits;
@@ -497,7 +506,9 @@ fn build(
         }
         if changed {
             mesh = mesh.with_triangles(&tris)?;
-            adjacency = adjacency::build(&mesh.tris)?;
+            if mesh.tris != tris {
+                adjacency = adjacency::build(&mesh.tris)?;
+            }
         }
     }
     if adjacency.non_manifold_edges > 0 {

@@ -42,7 +42,7 @@
 //! operation of a member of the scope's root `Group` (§5.2): the node that
 //! binds it, else one minted for it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::design::construction::{
@@ -1734,14 +1734,13 @@ fn settle(
     constraints: &mut [SketchConstraint<Planar>],
 ) -> Vec<(bool, DimensionCircle)> {
     let mut circles = Vec::new();
+    let mut index = RelationNames::default();
     for (entity, reading) in entities.iter().zip(readings) {
         let Some(reading) = reading else {
             continue;
         };
         let id = entity.id();
-        let naming = (0..constraints.len())
-            .filter(|at| names(&constraints[*at].relation, id))
-            .collect::<Vec<_>>();
+        let naming = index.naming(constraints, id);
         let listed = |at: &[usize]| {
             at.iter()
                 .map(|at| constraints[*at].id.as_str().to_owned())
@@ -1760,6 +1759,7 @@ fn settle(
                     let redirected = listed(&naming);
                     for at in &naming {
                         redirect(&mut constraints[*at].relation, id, curve);
+                        index.refresh(*at, &constraints[*at].relation);
                     }
                     Outcome::Redirected(redirected)
                 } else {
@@ -1780,21 +1780,69 @@ fn settle(
     circles
 }
 
-/// Whether `relation` names `entity` anywhere among its operands; `true`
-/// where the relation does not serialize, so no circle a relation may name
-/// is left out.
-fn names(relation: &SketchRelation<Planar>, entity: &SketchEntityId) -> bool {
-    fn mentions(value: &serde_json::Value, id: &str) -> bool {
-        match value {
-            serde_json::Value::String(text) => text == id,
-            serde_json::Value::Array(items) => items.iter().any(|item| mentions(item, id)),
-            serde_json::Value::Object(fields) => fields.values().any(|item| mentions(item, id)),
-            _ => false,
+#[derive(Default)]
+struct RelationNames {
+    strings: Vec<HashSet<String>>,
+    positions: HashMap<String, BTreeSet<usize>>,
+    unknown: BTreeSet<usize>,
+}
+
+impl RelationNames {
+    fn naming(
+        &mut self,
+        constraints: &[SketchConstraint<Planar>],
+        id: &SketchEntityId,
+    ) -> Vec<usize> {
+        if self.strings.is_empty() {
+            self.strings.resize_with(constraints.len(), HashSet::new);
+            for (at, constraint) in constraints.iter().enumerate() {
+                self.refresh(at, &constraint.relation);
+            }
+        }
+        match self.positions.get(id.as_str()) {
+            Some(found) => found.union(&self.unknown).copied().collect(),
+            None => self.unknown.iter().copied().collect(),
         }
     }
-    match cadmpeg_core::serde_erase::to_json_value(relation) {
-        Ok(value) => mentions(&value, entity.as_str()),
-        Err(_) => true,
+
+    fn names(&self, at: usize, id: &SketchEntityId) -> bool {
+        self.unknown.contains(&at) || self.strings[at].contains(id.as_str())
+    }
+
+    fn refresh(&mut self, at: usize, relation: &SketchRelation<Planar>) {
+        fn collect(value: serde_json::Value, strings: &mut HashSet<String>) {
+            match value {
+                serde_json::Value::String(text) => {
+                    strings.insert(text);
+                }
+                serde_json::Value::Array(items) => {
+                    for item in items {
+                        collect(item, strings);
+                    }
+                }
+                serde_json::Value::Object(fields) => {
+                    for (_, field) in fields {
+                        collect(field, strings);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for old in self.strings[at].drain() {
+            if let Some(found) = self.positions.get_mut(&old) {
+                found.remove(&at);
+            }
+        }
+        let Ok(value) = cadmpeg_core::serde_erase::to_json_value(relation) else {
+            // Unserializable relations may name any entity.
+            self.unknown.insert(at);
+            return;
+        };
+        self.unknown.remove(&at);
+        collect(value, &mut self.strings[at]);
+        for text in &self.strings[at] {
+            self.positions.entry(text.clone()).or_default().insert(at);
+        }
     }
 }
 

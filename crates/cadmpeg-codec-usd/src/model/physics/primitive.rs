@@ -144,6 +144,7 @@ impl crate::model::Builder<'_, '_, '_, '_> {
         let data = crate::schema::physics::collision(prim, &mut self.issues);
         let material = self.physics_material(prim)?;
         let id = crate::ids::collider(&prim.path);
+        self.colliders.insert(id.clone());
         self.ir.model.colliders.push(Collider {
             id: id.clone(),
             target: PhysicsTarget::Definition {

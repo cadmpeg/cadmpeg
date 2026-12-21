@@ -258,28 +258,45 @@ impl Facts {
             .collect()
     }
 
-    /// The number of records of this decode that state `fact`.
-    pub(super) fn count(&self, fact: &Fact, compared: Compared) -> usize {
-        self.facts
-            .values()
-            .filter(|own| {
-                own.arena == fact.arena && same(own.value(compared), fact.value(compared))
-            })
-            .count()
+    pub(super) fn buckets(&self, compared: Compared) -> FactBuckets<'_> {
+        FactBuckets::new(self.facts.values(), compared)
     }
 
-    /// The number of the records `ids` of this decode that state `fact`.
-    pub(super) fn count_among<'a>(
-        &self,
-        fact: &Fact,
+    pub(super) fn claimed<'a>(
+        &'a self,
         ids: impl IntoIterator<Item = &'a String>,
-    ) -> usize {
-        let compared = Compared::Regenerated;
-        ids.into_iter()
-            .filter_map(|id| self.facts.get(id))
-            .filter(|own| {
-                own.arena == fact.arena && same(own.value(compared), fact.value(compared))
-            })
+    ) -> FactBuckets<'a> {
+        FactBuckets::new(
+            ids.into_iter().filter_map(|id| self.facts.get(id)),
+            Compared::Regenerated,
+        )
+    }
+}
+
+pub(super) struct FactBuckets<'a> {
+    compared: Compared,
+    arenas: BTreeMap<&'a str, Vec<&'a Value>>,
+}
+
+impl<'a> FactBuckets<'a> {
+    fn new(facts: impl Iterator<Item = &'a Fact>, compared: Compared) -> Self {
+        let mut arenas = BTreeMap::<&str, Vec<&Value>>::new();
+        for fact in facts {
+            arenas
+                .entry(&fact.arena)
+                .or_default()
+                .push(fact.value(compared));
+        }
+        Self { compared, arenas }
+    }
+
+    pub(super) fn count(&self, fact: &Fact) -> usize {
+        let value = fact.value(self.compared);
+        self.arenas
+            .get(fact.arena.as_str())
+            .into_iter()
+            .flatten()
+            .filter(|own| same(own, value))
             .count()
     }
 }
@@ -478,6 +495,12 @@ pub(super) fn appearance_values(ir: &CadIr) -> BTreeMap<String, Value> {
 pub(super) fn binding_values(ir: &CadIr, charged: &Charged) -> BTreeMap<String, Value> {
     let geometry = cadmpeg_core::serde_erase::json::to_value(&ir.geometry).unwrap();
     let records = geometry_records(&geometry);
+    let mut colors = BTreeMap::new();
+    for appearance in &ir.model.appearances {
+        colors
+            .entry(appearance.id.as_str())
+            .or_insert(appearance.base_color);
+    }
     ir.model
         .appearance_bindings
         .iter()
@@ -486,12 +509,7 @@ pub(super) fn binding_values(ir: &CadIr, charged: &Charged) -> BTreeMap<String, 
             let fields = value.as_object_mut().unwrap();
             fields.remove("id");
             fields.remove("native_ref");
-            let color = ir
-                .model
-                .appearances
-                .iter()
-                .find(|appearance| appearance.id == binding.appearance)
-                .and_then(|appearance| appearance.base_color);
+            let color = colors.get(binding.appearance.as_str()).copied().flatten();
             fields.insert(
                 "appearance".to_owned(),
                 cadmpeg_core::serde_erase::json::to_value(color).unwrap(),

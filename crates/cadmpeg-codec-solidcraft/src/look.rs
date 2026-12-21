@@ -237,17 +237,17 @@ impl<'a> Looks<'a> {
                 cadmpeg_ir::Exactness::Inferred,
             )?;
         }
-        let materials: Vec<String> = self
+        let materials: BTreeSet<&str> = self
             .materials
             .into_iter()
             .flat_map(Map::values)
-            .filter_map(|name| name.as_str().map(str::to_owned))
+            .filter_map(Value::as_str)
             .collect();
         for user in self.user_materials {
             let Some(name) = user.get("name").and_then(Value::as_str) else {
                 continue;
             };
-            if materials.iter().any(|material| material == name) {
+            if materials.contains(name) {
                 self.material(name);
             }
             let mut record = json!({"id": id("material", name), "name": name});

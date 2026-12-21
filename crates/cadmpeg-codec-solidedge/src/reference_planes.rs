@@ -74,6 +74,13 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for entry in listed {
         if !matches!(&entry.kind, Kind::Other(class) if class == "ReferencePlaneObject") {
             continue;
@@ -84,11 +91,9 @@ pub(crate) fn project(
             .and_then(|object| plane(&object));
         match result {
             Ok(plane) => {
-                if let Some(feature) = ir
-                    .design
-                    .features
-                    .iter_mut()
-                    .find(|feature| feature.id == feature_id(entry.object))
+                if let Some(feature) = feature_indices
+                    .get(&feature_id(entry.object))
+                    .and_then(|&i| ir.design.features.get_mut(i))
                 {
                     feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
                         element: DatumElement::Plane(plane),
@@ -109,11 +114,9 @@ pub(crate) fn project(
                 }
             }
             Err(reason) => {
-                if let Some(feature) = ir
-                    .design
-                    .features
-                    .iter_mut()
-                    .find(|f| f.id == feature_id(entry.object))
+                if let Some(feature) = feature_indices
+                    .get(&feature_id(entry.object))
+                    .and_then(|&i| ir.design.features.get_mut(i))
                 {
                     if let Some(kind) =
                         CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "ReferencePlaneObject")

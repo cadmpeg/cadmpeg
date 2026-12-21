@@ -14,7 +14,7 @@ use cadmpeg_ir::topology::{Body, BodyKind, LoopBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
 
 #[derive(Default)]
-struct Shapes<'a> {
+pub(super) struct Index<'a> {
     vertices_by_id: BTreeMap<&'a str, usize>,
     points_by_id: BTreeMap<&'a str, usize>,
     edges_by_id: BTreeMap<&'a str, usize>,
@@ -23,6 +23,11 @@ struct Shapes<'a> {
     surfaces_by_id: BTreeMap<&'a str, usize>,
     loops_by_id: BTreeMap<&'a str, usize>,
     coedges_by_id: BTreeMap<&'a str, usize>,
+    faces: BTreeMap<&'a str, Vec<usize>>,
+    regions: BTreeMap<&'a str, Vec<usize>>,
+}
+struct Shapes<'a> {
+    index: &'a Index<'a>,
     records: Vec<(String, Vec<(usize, Sense)>)>,
     ids: BTreeMap<String, usize>,
     held: BTreeSet<String>,
@@ -48,11 +53,13 @@ impl Shapes<'_> {
             return Ok(*index);
         }
         let vertex = self
+            .index
             .vertices_by_id
             .get(id)
             .map(|&i| &ir.geometry.vertices[i])
             .ok_or_else(|| unsupported("missing vertex"))?;
         let point = self
+            .index
             .points_by_id
             .get(vertex.point.as_str())
             .map(|&i| &ir.geometry.points[i])
@@ -72,6 +79,7 @@ impl Shapes<'_> {
             return Ok(*index);
         }
         let edge = self
+            .index
             .edges_by_id
             .get(id)
             .map(|&i| &ir.geometry.edges[i])
@@ -80,6 +88,7 @@ impl Shapes<'_> {
             .curve()
             .ok_or_else(|| unsupported("edge has no curve"))?;
         let curve = self
+            .index
             .curves_by_id
             .get(curve_id.as_str())
             .map(|&i| &ir.geometry.curves[i])
@@ -194,6 +203,7 @@ impl Shapes<'_> {
 
     fn shell(&mut self, ir: &CadIr, id: &str, reversed: bool) -> Result<usize, CodecError> {
         let shell = self
+            .index
             .shells_by_id
             .get(id)
             .map(|&i| &ir.geometry.shells[i])
@@ -202,11 +212,14 @@ impl Shapes<'_> {
             return Err(unsupported("partial shell or non-face shell members"));
         }
         let mut faces = Vec::new();
-        for face in ir.geometry.faces.iter().filter(|f| f.shell == shell.id) {
+        let index = self.index;
+        for &i in index.faces.get(shell.id.as_str()).into_iter().flatten() {
+            let face = &ir.geometry.faces[i];
             if face.loops.is_partial() {
                 return Err(unsupported("partial face boundary"));
             }
             let surface = self
+                .index
                 .surfaces_by_id
                 .get(face.surface.as_str())
                 .map(|&i| &ir.geometry.surfaces[i])
@@ -285,6 +298,7 @@ impl Shapes<'_> {
             let mut wires = Vec::new();
             for loop_id in face.loops.stated() {
                 let boundary = self
+                    .index
                     .loops_by_id
                     .get(loop_id.as_str())
                     .map(|&i| &ir.geometry.loops[i])
@@ -298,6 +312,7 @@ impl Shapes<'_> {
                 let mut edges = Vec::new();
                 for id in ring.coedges() {
                     let coedge = self
+                        .index
                         .coedges_by_id
                         .get(id.as_str())
                         .map(|&i| &ir.geometry.coedges[i])
@@ -382,11 +397,18 @@ fn frame(point: cadmpeg_ir::math::Point3, frame: &OrthonormalFrame3) -> String {
     )
 }
 
-pub(super) fn body(ir: &CadIr, body: &Body) -> Result<(Vec<u8>, BTreeSet<String>), CodecError> {
-    if body.unstated.is_some() {
-        return Err(unsupported("partial body"));
+pub(super) fn index(ir: &CadIr) -> Index<'_> {
+    let mut faces = BTreeMap::<_, Vec<_>>::new();
+    let mut regions = BTreeMap::<_, Vec<_>>::new();
+    for (i, f) in ir.geometry.faces.iter().enumerate() {
+        faces.entry(f.shell.as_str()).or_default().push(i);
     }
-    let mut shapes = Shapes {
+    for (i, r) in ir.geometry.regions.iter().enumerate() {
+        regions.entry(r.body.as_str()).or_default().push(i);
+    }
+    Index {
+        faces,
+        regions,
         vertices_by_id: ir
             .geometry
             .vertices
@@ -451,10 +473,27 @@ pub(super) fn body(ir: &CadIr, body: &Body) -> Result<(Vec<u8>, BTreeSet<String>
             .rev()
             .map(|(i, item)| (item.id.as_str(), i))
             .collect(),
-        ..Shapes::default()
+    }
+}
+pub(super) fn body(
+    index: &Index<'_>,
+    ir: &CadIr,
+    body: &Body,
+) -> Result<(Vec<u8>, BTreeSet<String>), CodecError> {
+    if body.unstated.is_some() {
+        return Err(unsupported("partial body"));
+    }
+    let mut shapes = Shapes {
+        index,
+        records: Vec::new(),
+        ids: BTreeMap::new(),
+        held: BTreeSet::new(),
+        curves: Vec::new(),
+        surfaces: Vec::new(),
     };
     let mut regions = Vec::new();
-    for region in ir.geometry.regions.iter().filter(|r| r.body == body.id) {
+    for &i in index.regions.get(body.id.as_str()).into_iter().flatten() {
+        let region = &ir.geometry.regions[i];
         if region.unstated.is_some() {
             return Err(unsupported("partial region"));
         }

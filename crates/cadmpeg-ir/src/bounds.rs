@@ -934,34 +934,35 @@ pub(crate) fn unstate_outside(
 ) -> Result<Vec<Unstated>, cadmpeg_core::CodecError> {
     let mut unstated = Vec::new();
     let mut fields = Vec::new();
+    let mut names = None;
     for (place, bound) in outside.iter().rev() {
         let what = match (place.field.as_str(), place.entry) {
             ("design.names", Some(entry)) => {
-                let mut entries = ir.design.names.entries().clone();
-                let Some((entity, mut stated)) = entries
-                    .iter()
-                    .nth(entry)
-                    .map(|(entity, stated)| (entity.clone(), stated.clone()))
-                else {
+                let (keys, entries) = names.get_or_insert_with(|| {
+                    let entries = ir.design.names.entries();
+                    (entries.keys().cloned().collect::<Vec<_>>(), entries.clone())
+                });
+                let Some(entity) = keys.get(entry) else {
+                    continue;
+                };
+                let Some(stated) = entries.get_mut(entity) else {
                     continue;
                 };
                 let what = if stated.native.is_some() {
                     stated.name = None;
-                    entries.insert(entity.clone(), stated);
                     format!(
                         "the name of {} with its native name alone, since its name {}",
                         entity.id(),
                         bound.describe()
                     )
                 } else {
-                    entries.remove(&entity);
+                    entries.remove(entity);
                     format!(
                         "no name of {}, since its name {}",
                         entity.id(),
                         bound.describe()
                     )
                 };
-                ir.design.names = entries.into();
                 what
             }
             (field, _) => {
@@ -973,6 +974,9 @@ pub(crate) fn unstate_outside(
             field: place.field.clone(),
             what,
         });
+    }
+    if let Some((_, entries)) = names {
+        ir.design.names = entries.into();
     }
     unstate(ir, &fields)?;
     Ok(unstated)

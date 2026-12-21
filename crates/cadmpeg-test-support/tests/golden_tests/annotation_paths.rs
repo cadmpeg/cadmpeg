@@ -18,7 +18,7 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::{Annotations, CadIr};
 use serde_json::Value;
 
-use super::{collect_documents, golden_files, states_native_elision};
+use super::{collect_documents, parsed_goldens, states_native_elision};
 
 /// The member, beside a document root, that holds its source fidelity.
 const SOURCE_FIDELITY_KEY: &str = "source_fidelity";
@@ -64,19 +64,17 @@ fn every_golden_annotation_key_names_a_record_of_its_document() {
 fn golden_findings(selected: impl Fn(&Finding, &BTreeSet<&str>) -> bool) -> Vec<String> {
     let mut validated = 0_usize;
     let mut kept = Vec::new();
-    for path in golden_files() {
-        let text = std::fs::read_to_string(&path).expect("read golden");
-        let golden: Value = serde_json::from_str(&text).expect("parse golden");
+    for (path, golden) in parsed_goldens() {
         let mut roots = Vec::new();
-        collect_documents(&golden, &mut String::new(), &mut roots, &mut Vec::new());
+        collect_documents(golden, &mut String::new(), &mut roots, &mut Vec::new());
         for (pointer, ir) in roots {
             if states_native_elision(ir) {
                 continue;
             }
-            let Some(annotations) = sibling_annotations(&golden, &pointer, &path) else {
+            let Some(annotations) = sibling_annotations(golden, &pointer, path) else {
                 continue;
             };
-            let retained = sibling_retained_ids(&golden, &pointer);
+            let retained = sibling_retained_ids(golden, &pointer);
             let ir = from_json_value::<CadIr>(ir).unwrap_or_else(|error| {
                 panic!(
                     "{} at {pointer} does not read back: {error}",

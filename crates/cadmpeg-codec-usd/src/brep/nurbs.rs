@@ -632,8 +632,10 @@ impl<const N: usize> Nurbs<N> {
         interior.dedup();
         let mut removed = 0;
         for value in interior {
-            let last = knots.iter().rposition(|knot| *knot == value)?;
-            let multiplicity = knots.iter().filter(|knot| **knot == value).count();
+            let first = knots.partition_point(|k| *k < value);
+            let end = knots.partition_point(|k| *k <= value);
+            let last = end.checked_sub(1)?;
+            let multiplicity = end - first;
             removed += remove_knot(
                 self.degree,
                 &mut knots,

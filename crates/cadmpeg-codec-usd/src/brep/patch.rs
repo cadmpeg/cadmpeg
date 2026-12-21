@@ -436,7 +436,11 @@ impl Builder<'_> {
 
     /// Adds the loop of parameter-space curves `curves` and returns its
     /// index. `edges` holds the edges of the face so far.
-    fn add_loop(&mut self, curves: &[Nurbs<2>], edges: &mut Vec<usize>) -> Result<usize, String> {
+    fn add_loop(
+        &mut self,
+        curves: &[Nurbs<2>],
+        edges: &mut std::collections::HashMap<[usize; 2], Vec<usize>>,
+    ) -> Result<usize, String> {
         let spaces = curves
             .iter()
             .map(|curve| lifted(self.surface, curve))
@@ -461,13 +465,18 @@ impl Builder<'_> {
                 poles.push((oriented.len().checked_sub(1), from, pcurve.1));
                 continue;
             }
-            let seam = edges.iter().copied().find(|edge| {
-                let record = &self.brep.edges[*edge];
-                record.vertices == [to, from]
-                    && record.curve.is_some_and(|(_, known)| {
-                        self.opposite(&self.brep.nurbs_curves[known], space)
-                    })
-            });
+            let seam = edges
+                .get(&[to, from])
+                .into_iter()
+                .flatten()
+                .copied()
+                .find(|edge| {
+                    let record = &self.brep.edges[*edge];
+                    record.vertices == [to, from]
+                        && record.curve.is_some_and(|(_, known)| {
+                            self.opposite(&self.brep.nurbs_curves[known], space)
+                        })
+                });
             let edge = match seam {
                 Some(edge) => edge,
                 None => {
@@ -484,7 +493,10 @@ impl Builder<'_> {
                         same_sense: true,
                         tolerance: (gap > self.brep.tolerance).then_some(gap),
                     });
-                    edges.push(self.brep.edges.len() - 1);
+                    edges
+                        .entry([from, to])
+                        .or_default()
+                        .push(self.brep.edges.len() - 1);
                     self.brep.edges.len() - 1
                 }
             };
@@ -538,7 +550,7 @@ fn topology(
         },
     };
     for (index, loops) in faces.iter().enumerate() {
-        let mut edges = Vec::new();
+        let mut edges = std::collections::HashMap::new();
         let records = loops
             .iter()
             .map(|curves| builder.add_loop(curves, &mut edges))
@@ -606,7 +618,7 @@ pub(crate) fn bounded(patch: &PatchData) -> Result<Bounded, String> {
                     brep,
                     trims: Trims::Read { region_assumed },
                     range_ignored,
-                })
+                });
             }
             Err(reason) => Trims::Dropped(reason),
         }

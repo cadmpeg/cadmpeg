@@ -718,18 +718,21 @@ fn nested_attributes_inherit_their_topology_owner() {
     let targets = HashMap::from([(3, expected.clone())]);
 
     assert_eq!(
-        inherited_attribute_target(7, &records, &targets),
+        inherited_attribute_target(7, &records, &targets, &mut Default::default()),
         Some(expected.clone())
     );
     assert_eq!(
-        inherited_attribute_target(8, &records, &targets),
+        inherited_attribute_target(8, &records, &targets, &mut Default::default()),
         Some(expected)
     );
 
     let cycle_left = current_attribute(9, 10);
     let cycle_right = legacy_attribute(10, 9);
     let cycle = super::FastMap::from_iter([(9, &cycle_left), (10, &cycle_right)]);
-    assert_eq!(inherited_attribute_target(9, &cycle, &targets), None);
+    assert_eq!(
+        inherited_attribute_target(9, &cycle, &targets, &mut Default::default()),
+        None
+    );
 }
 
 #[test]

@@ -632,11 +632,12 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
                 .flat_map(|document| document.states.iter().map(|state| state.id.as_str())),
         )
         .collect::<HashSet<_>>();
+    let mut seen_references = HashSet::new();
     let mut expected_references = HashMap::<String, Vec<String>>::new();
     for property in &properties {
         for entry_name in property.side_entries() {
             let owners = expected_references.entry(entry_name.clone()).or_default();
-            if !owners.contains(&property.id) {
+            if seen_references.insert((entry_name.as_str(), property.id.as_str())) {
                 owners.push(property.id.clone());
             }
         }
@@ -644,7 +645,7 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
     for property in &gui_properties {
         for entry_name in &property.side_entries {
             let owners = expected_references.entry(entry_name.clone()).or_default();
-            if !owners.contains(&property.id) {
+            if seen_references.insert((entry_name.as_str(), property.id.as_str())) {
                 owners.push(property.id.clone());
             }
         }
@@ -653,7 +654,7 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
         for state in &document.states {
             for entry_name in &state.side_entries {
                 let owners = expected_references.entry(entry_name.clone()).or_default();
-                if !owners.contains(&state.id) {
+                if seen_references.insert((entry_name.as_str(), state.id.as_str())) {
                     owners.push(state.id.clone());
                 }
             }

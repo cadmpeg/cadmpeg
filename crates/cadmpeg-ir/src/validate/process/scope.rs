@@ -234,20 +234,13 @@ fn check_record<'w, 'a>(
         check_path(records, scope, path, moved, id, findings);
     }
     if let Some(definition) = records.design.definitions.get(scope) {
+        let enclosing = super::walk::enclosing(&record.found.workpieces);
         for (at, anchor, pick) in record.found.anchored_picks() {
             if pick.context.is_some() {
                 continue;
             }
-            let index = record
-                .found
-                .workpieces
-                .iter()
-                .filter(|(parent, _)| {
-                    at.strip_prefix(parent.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-                })
-                .max_by_key(|(parent, _)| parent.len())
-                .and_then(|(_, index)| index.and_then(|index| usize::try_from(index).ok()));
+            let index =
+                enclosing(at).and_then(|index| index.and_then(|index| usize::try_from(index).ok()));
             let workpieces = index.map_or_else(Vec::new, |index| {
                 setups
                     .iter()

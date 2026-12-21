@@ -59,7 +59,7 @@ fn sectioned_area_pattern_plane(
 }
 
 fn sectioned_area_curves_coplanar(
-    ir: &CadIr,
+    index: &ModelIndex<'_>,
     sequences: impl Iterator<Item = u32>,
     pattern_plane: (Point3, Vector3),
     resolution: f64,
@@ -68,7 +68,6 @@ fn sectioned_area_curves_coplanar(
     if !resolution.is_finite() || resolution < 0.0 {
         return Ok(false);
     }
-    let index = ModelIndex::new_model_only(ir);
     let identity = Transform::identity();
     let mut active = BTreeSet::new();
     for sequence in sequences {
@@ -86,7 +85,7 @@ fn sectioned_area_curves_coplanar(
         };
         let valid = curve_geometry_coplanar(
             geometry,
-            &index,
+            index,
             identity,
             pattern_plane,
             resolution,
@@ -970,7 +969,7 @@ struct SectionedAreaContext {
 }
 
 fn sectioned_area_valid(
-    ir: &CadIr,
+    index: &ModelIndex<'_>,
     record: &ParameterRecord,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     form: i64,
@@ -1021,7 +1020,7 @@ fn sectioned_area_valid(
     } else if let Some(pattern_plane) =
         sectioned_area_pattern_plane(record, transform, length_factor)
     {
-        sectioned_area_curves_coplanar(ir, definition_sequences, pattern_plane, resolution, ctx)?
+        sectioned_area_curves_coplanar(index, definition_sequences, pattern_plane, resolution, ctx)?
     } else {
         false
     };
@@ -1060,6 +1059,7 @@ pub(super) fn project(
     let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
+    let index = std::cell::LazyCell::new(|| ModelIndex::new_model_only(ir));
 
     for (entry, kind) in directory
         .iter()
@@ -1132,7 +1132,7 @@ pub(super) fn project(
                             AnnotationKind::SectionedArea => {
                                 if let Some(transform) = resolved_transform {
                                     sectioned_area_valid(
-                                        ir,
+                                        &index,
                                         record,
                                         &entries,
                                         entry.form,

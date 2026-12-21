@@ -742,6 +742,17 @@ impl<'a> OperandSlots<'a> {
                 .entry(key)
                 .or_insert(slots.map(|slots| (slots, false)));
         }
+        let mut assumptions = std::collections::HashMap::new();
+        for operand in &records.design_edge_operands {
+            if let Some(stream) = native_stream(&operand.id)
+                .filter(|_| crate::design::edge_resolve::side_neighbor_assumed(operand))
+            {
+                assumptions
+                    .entry((stream, operand.scope_record_index, operand.record_index()))
+                    .or_insert_with(Vec::new)
+                    .push(operand);
+            }
+        }
         for (key, slot) in unique(records.design_edge_operands.iter().filter_map(|operand| {
             let stream = native_stream(&operand.id)?;
             let key = (stream, operand.scope_record_index, operand.record_index());
@@ -760,16 +771,8 @@ impl<'a> OperandSlots<'a> {
             ))
         })) {
             if let Some((_, true)) = slot {
-                for operand in &records.design_edge_operands {
-                    if (
-                        native_stream(&operand.id),
-                        operand.scope_record_index,
-                        operand.record_index(),
-                    ) == (Some(key.0), key.1, key.2)
-                        && crate::design::edge_resolve::side_neighbor_assumed(operand)
-                    {
-                        crate::design::edge_resolve::note_side_neighbor_assumption(operand, losses);
-                    }
+                for operand in assumptions.get(&key).into_iter().flatten() {
+                    crate::design::edge_resolve::note_side_neighbor_assumption(operand, losses);
                 }
             }
             edges

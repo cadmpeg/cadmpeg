@@ -711,6 +711,7 @@ fn property_losses(records: &[SceneRecord], losses: &mut Vec<LossNote>) {
 /// record holds before its matrix.
 fn embedded_set(
     ir: &mut CadIr,
+    body_positions: &std::collections::HashMap<BodyId, usize>,
     record: &SceneRecord,
     bodies: &[BodyId],
     losses: &mut Vec<LossNote>,
@@ -722,7 +723,10 @@ fn embedded_set(
     if let ([body], true) = (bodies, *class == placement::BODY_SET_CLASS) {
         if let Some((_, PropertyValue::Text(name))) = set.iter().find(|(key, _)| key == "PartName")
         {
-            if let Some(target) = ir.geometry.bodies.iter_mut().find(|item| item.id == *body) {
+            if let Some(target) = body_positions
+                .get(body)
+                .and_then(|&at| ir.geometry.bodies.get_mut(at))
+            {
                 target.name = Some(name.clone());
                 named = Some("PartName");
             }
@@ -906,6 +910,10 @@ fn place(
         "IronCAD part and assembly definitions and occurrences",
     )?;
     matrix_losses(scene, losses);
+    let mut body_positions = std::collections::HashMap::new();
+    for (at, body) in ir.geometry.bodies.iter().enumerate() {
+        body_positions.entry(body.id.clone()).or_insert(at);
+    }
     let mut part_owners: Vec<Option<usize>> = vec![None; results.len()];
     let mut assembly_owners: Vec<Option<usize>> = vec![None; tree_assemblies.len()];
     for (position, (record, place)) in scene.iter().zip(places).enumerate() {
@@ -970,7 +978,8 @@ fn place(
                     Some(id) => id.clone(),
                     None => {
                         let owner = part_owners[result].map_or(record, |position| &scene[position]);
-                        let id = part_definition(ir, owner, result, bodies, losses);
+                        let id =
+                            part_definition(ir, &body_positions, owner, result, bodies, losses);
                         definitions[result] = Some(id.clone());
                         id
                     }
@@ -1011,6 +1020,7 @@ fn place(
 /// described by `record`.
 fn part_definition(
     ir: &mut CadIr,
+    body_positions: &std::collections::HashMap<BodyId, usize>,
     record: &SceneRecord,
     result: usize,
     bodies: &[BodyId],
@@ -1024,7 +1034,7 @@ fn part_definition(
     let mut definition = ProductDefinition::new(definition_id.clone(), Storage::Embedded);
     definition.kind = Some(ProductDefinitionKind::Part);
     definition.source_name = Some(record.name.clone());
-    embedded_set(ir, record, bodies, losses);
+    embedded_set(ir, body_positions, record, bodies, losses);
     definition.bodies = bodies.to_vec();
     part_properties(record, &mut definition);
     if let Some(mass) = mass_properties(record, &definition_id, key) {

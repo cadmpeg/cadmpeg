@@ -36,6 +36,7 @@ pub(super) fn check_appearance_attributes_with<'ir>(
         .filter(|definition| !definition.occurrences.is_empty())
         .map(|definition| definition.id.as_str())
         .collect();
+    let mut arenas = ArenaIds::new();
     let mut stated = std::collections::HashMap::new();
     for binding in &ir.model.appearance_bindings {
         let owner = binding.id.as_str();
@@ -69,7 +70,7 @@ pub(super) fn check_appearance_attributes_with<'ir>(
                         ),
                     );
                 }
-                record(ir, findings, owner, arena, id.as_str());
+                record(ir, &mut arenas, findings, owner, arena, id.as_str());
             }
             _ => {}
         }
@@ -153,7 +154,7 @@ pub(super) fn check_appearance_attributes_with<'ir>(
     for attribute in &ir.model.attributes {
         let owner = attribute.id.as_str();
         if let AttributeTarget::Record { arena, id } = &attribute.target.entity {
-            record(ir, findings, owner, arena, id.as_str());
+            record(ir, &mut arenas, findings, owner, arena, id.as_str());
         } else if let Some((kind, id)) =
             unresolved_target(&attribute.target.entity, ids, records, &model)
         {
@@ -279,17 +280,14 @@ fn unresolved_target<'t>(
     (!found).then_some((kind, id))
 }
 
+type ArenaIds<'a> = std::collections::HashMap<&'static str, std::collections::HashSet<&'a str>>;
+
 macro_rules! record_arena_holds {
     (@arena $ir:ident, $arena:ident, $id:ident, $named:ident, $found:ident, $field:ident, process) => {};
     (@arena $ir:ident, $arena:ident, $id:ident, $named:ident, $found:ident, $field:ident, $home:ident) => {
         if $arena == stringify!($field) {
             $named = true;
-            $found = $found
-                || $ir
-                    .$home
-                    .$field
-                    .iter()
-                    .any(|record| ArenaRecord::record_identity(record) == $id);
+            $found.entry(stringify!($field)).or_default().extend($ir.$home.$field.iter().map(ArenaRecord::record_identity));
         }
     };
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
@@ -297,11 +295,11 @@ macro_rules! record_arena_holds {
         /// the model, or the design, and if so, whether a record of one such
         /// arena has `id`. A field name the design shares with a model arena
         /// names both.
-        fn record_arena_holds(ir: &CadIr, arena: &str, id: &str) -> Option<bool> {
+        fn record_arena_holds<'a>(ir: &'a CadIr, found: &mut ArenaIds<'a>, arena: &str, id: &str) -> Option<bool> {
             let mut named = false;
-            let mut found = false;
+            if let Some(ids) = found.get(arena) { return Some(ids.contains(id)); }
             $(record_arena_holds!(@arena ir, arena, id, named, found, $field, $home);)*
-            named.then_some(found)
+            named.then(|| found[arena].contains(id))
         }
     };
 }
@@ -309,14 +307,15 @@ crate::document::every_arena_registry!(record_arena_holds);
 
 /// A `Record` target names an arena of the model, the design, or the
 /// topology, and an id of that arena.
-fn record(
-    ir: &CadIr,
+fn record<'a>(
+    ir: &'a CadIr,
+    arenas: &mut ArenaIds<'a>,
     findings: &mut Vec<Finding>,
     owner: &str,
     arena: &cadmpeg_core::text::NonBlankString,
     id: &str,
 ) {
-    match record_arena_holds(ir, arena.as_str(), id) {
+    match record_arena_holds(ir, arenas, arena.as_str(), id) {
         None => error(
             findings,
             owner,

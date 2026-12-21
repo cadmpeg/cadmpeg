@@ -283,15 +283,48 @@ fn joint(
     }
 }
 
+#[derive(Default)]
+struct PointGrid(BTreeMap<(u64, u64), Vec<(Point2, usize)>>);
+impl PointGrid {
+    fn cell(x: f64) -> f64 {
+        (x / (2.0 * OFFSET_AGREEMENT_MM)).floor() + 0.0
+    }
+    fn neighbors(x: f64) -> impl Iterator<Item = u64> {
+        let cell = Self::cell(x);
+        [
+            Some(cell),
+            (cell - 1.0 < cell).then_some(cell - 1.0),
+            (cell + 1.0 > cell).then_some(cell + 1.0),
+        ]
+        .into_iter()
+        .flatten()
+        .map(f64::to_bits)
+    }
+    fn insert(&mut self, p: Point2, i: usize) {
+        self.0
+            .entry((Self::cell(p.x).to_bits(), Self::cell(p.y).to_bits()))
+            .or_default()
+            .push((p, i));
+    }
+    fn matches(&self, p: Point2) -> impl Iterator<Item = usize> + '_ {
+        Self::neighbors(p.x)
+            .flat_map(move |a| {
+                Self::neighbors(p.y).flat_map(move |b| self.0.get(&(a, b)).into_iter().flatten())
+            })
+            .filter_map(move |&(q, i)| (p.distance(q) <= OFFSET_AGREEMENT_MM).then_some(i))
+    }
+}
 fn order(pieces: &[Piece]) -> Result<(Vec<usize>, bool), CodecError> {
     let mut next = Vec::with_capacity(pieces.len());
     let mut incoming = BTreeSet::new();
+    let mut starts = PointGrid::default();
+    for (i, piece) in pieces.iter().enumerate() {
+        starts.insert(piece.from, i);
+    }
     for current in pieces {
         let mut successor = None;
-        for (i, other) in pieces.iter().enumerate() {
-            if current.to.distance(other.from) <= OFFSET_AGREEMENT_MM
-                && (successor.replace(i).is_some() || !incoming.insert(i))
-            {
+        for i in starts.matches(current.to) {
+            if successor.replace(i).is_some() || !incoming.insert(i) {
                 return Err(refuse("offset source chain branches"));
             }
         }
@@ -361,8 +394,8 @@ fn lower(
     let (value, param, reverse) = match &offset.distance {
         Dimension::Negated(id) => {
             let (v, p) = scalar(
-                ctx.ir,
-                ctx.names,
+                ctx.source,
+                ctx.lineage,
                 &Dimension::Parameter(id.clone()),
                 Length::get,
                 " mm",
@@ -370,7 +403,7 @@ fn lower(
             (v, p, true)
         }
         dim => {
-            let (v, p) = scalar(ctx.ir, ctx.names, dim, Length::get, " mm")?;
+            let (v, p) = scalar(ctx.source, ctx.lineage, dim, Length::get, " mm")?;
             if p.is_none() && v < 0.0 {
                 (-v, None, true)
             } else {
@@ -451,7 +484,7 @@ fn lower(
             first.start
         };
         let mut start = initial;
-        let mut nodes = Vec::new();
+        let mut nodes = PointGrid::default();
         for (i, index) in indices.iter().enumerate() {
             let current = &pieces[*index];
             let end = if let Some(next) = indices.get(i + 1) {
@@ -463,24 +496,18 @@ fn lower(
             };
             if !(start.distance(current.actual[0]) <= OFFSET_AGREEMENT_MM
                 && end.distance(current.actual[1]) <= OFFSET_AGREEMENT_MM)
-                || nodes
-                    .iter()
-                    .any(|p: &Point2| p.distance(start) <= OFFSET_AGREEMENT_MM)
+                || nodes.matches(start).next().is_some()
             {
                 return Err(refuse(
                     "offset output branches or disagrees with its signed distance",
                 ));
             }
-            nodes.push(start);
+            nodes.insert(start, i);
             start = end;
             sources.push(json!([ctx.curves[current.source]["id"], true]));
             outputs.push(&ctx.curves[current.output]["id"]);
         }
-        if !closed
-            && nodes
-                .iter()
-                .any(|p| p.distance(start) <= OFFSET_AGREEMENT_MM)
-        {
+        if !closed && nodes.matches(start).next().is_some() {
             return Err(refuse("open offset output rejoins the chain"));
         }
     }

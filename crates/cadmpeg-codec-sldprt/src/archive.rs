@@ -1126,9 +1126,12 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let pattern = clipped(payload, at, 2 + OPENING_LEN);
         let key = tag_key(payload[at], payload[at + 1]);
         let mut count = 0;
-        let mut scanned = 0_usize;
+        let sites = &self.tags[key];
+        let start = sites.partition_point(|&site| site < at);
+        // Preserve the scan budget charged for the skipped prefix.
+        let mut scanned = start;
         let mut free = at;
-        for &site in &self.tags[key] {
+        for &site in &sites[start..] {
             scanned = scanned.checked_add(1).ok_or_else(count_overflow)?;
             if site < free || payload.get(site..site + pattern.len()) != Some(pattern) {
                 continue;

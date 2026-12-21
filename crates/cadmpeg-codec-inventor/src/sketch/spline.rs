@@ -681,17 +681,11 @@ fn polynomial_at(degree: usize, knots: &[f64], points: &[Point2], t: f64) -> Opt
     if upper < degree {
         return None;
     }
-    let mut span = degree;
-    if t >= knots[upper + 1] {
-        span = upper;
+    let span = if t >= knots[degree] && t < knots[upper + 1] {
+        degree + knots[degree + 1..=upper].partition_point(|&knot| knot <= t)
     } else {
-        while span < upper && !(knots[span] <= t && t < knots[span + 1]) {
-            span += 1;
-        }
-    }
-    if span < degree {
-        return None;
-    }
+        upper
+    };
     let mut window = Vec::with_capacity(degree + 1);
     for index in span - degree..=span {
         window.push(*points.get(index)?);

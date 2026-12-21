@@ -3546,10 +3546,51 @@ impl TryFrom<FeatureBooleanOperationWire> for FeatureBooleanOperation {
     }
 }
 
-fn feature_history_sections(container: &Container) -> Result<Vec<SegmentOmLink>, CodecError> {
-    Ok(canonical_feature_history_links(segment_om_links(
-        container,
-    )?))
+pub(super) fn feature_history_sections<'a>(
+    container: &'a Container,
+    sections: &[(
+        crate::container::entry_ref::EntryRef<'_>,
+        crate::om::Section<'_>,
+    )],
+    canonical: Option<&[SegmentOmLink]>,
+) -> Result<&'a [crate::container::HistorySection], CodecError> {
+    let cache = container
+        .om_section_cache
+        .get()
+        .ok_or_else(|| CodecError::malformed("NX framed section cache not initialized"))?
+        .history();
+    if let Some(history) = cache.get() {
+        return Ok(history);
+    }
+    let computed;
+    let links = if let Some(links) = canonical {
+        links
+    } else {
+        computed = canonical_feature_history_links(segment_om_links(container)?);
+        &computed
+    };
+    Ok(cache.get_or_init(|| {
+        let mut positions = BTreeMap::new();
+        for (position, (entry, section)) in sections.iter().enumerate() {
+            let base = entry.file_span().map_or(0, |(offset, _)| offset);
+            if let Some(offset) =
+                base.checked_add(cadmpeg_core::decode::u64_from_index(section.offset))
+            {
+                positions.entry(offset).or_insert(position);
+            }
+        }
+        links
+            .iter()
+            .enumerate()
+            .filter_map(|(ordinal, link)| {
+                Some(crate::container::HistorySection {
+                    ordinal,
+                    position: *positions.get(&link.location.section_offset())?,
+                    link_id: link.id.clone(),
+                })
+            })
+            .collect()
+    }))
 }
 
 fn visit_feature_history_operation_records(
@@ -3718,18 +3759,9 @@ pub(super) fn feature_operation_labels(
     let sections = container.om_sections()?;
     let block_identities = operation_header_block_identities(container)?;
     let mut labels = Vec::new();
-    for (section_ordinal, link) in feature_history_sections(container)?.into_iter().enumerate() {
-        let Some((entry, section)) = sections.iter().find(|(entry, section)| {
-            entry.file_span().map_or(
-                Some(cadmpeg_core::decode::u64_from_index(section.offset)),
-                |(offset, _)| {
-                    offset.checked_add(cadmpeg_core::decode::u64_from_index(section.offset))
-                },
-            ) == Some(link.location.section_offset())
-        }) else {
-            continue;
-        };
-        let section_key = format!("{section_ordinal:010}");
+    for history in feature_history_sections(container, &sections, None)? {
+        let (entry, section) = &sections[history.position];
+        let section_key = format!("{:010}", history.ordinal);
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
         let records = section.operation_records_with_label_ordinals();
 
@@ -3747,7 +3779,7 @@ pub(super) fn feature_operation_labels(
                 })?;
             labels.push(FeatureOperationLabel {
                 id,
-                section_link: link.id.clone(),
+                section_link: history.link_id.clone(),
                 ordinal: ordinal_u32,
                 value: label.value.to_owned(),
                 objects: label.header.objects(),
@@ -7385,16 +7417,9 @@ fn visit_feature_history_sections(
     mut visit: impl FnMut(&crate::om::Section<'_>, &str, u64) -> Result<(), cadmpeg_core::CodecError>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let sections = container.om_sections()?;
-    for (section_ordinal, link) in feature_history_sections(container)?.into_iter().enumerate() {
-        let Some((entry, section)) = sections.iter().find(|(entry, section)| {
-            entry.file_span().map_or(
-                cadmpeg_core::decode::u64_from_index(section.offset),
-                |(offset, _)| offset + cadmpeg_core::decode::u64_from_index(section.offset),
-            ) == link.location.section_offset()
-        }) else {
-            continue;
-        };
-        let section_key = format!("{section_ordinal:010}");
+    for history in feature_history_sections(container, &sections, None)? {
+        let (entry, section) = &sections[history.position];
+        let section_key = format!("{:010}", history.ordinal);
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
         visit(section, &section_key, entry_offset)?;
     }

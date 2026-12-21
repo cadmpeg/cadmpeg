@@ -241,6 +241,22 @@ impl Plan {
                 (material.id.clone(), name)
             })
             .collect();
+        let mut by_definition: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for o in &model.occurrences {
+            by_definition.entry(&o.prototype).or_default().push(&o.id);
+        }
+        let collider_targets: BTreeMap<_, _> = model
+            .colliders
+            .iter()
+            .rev()
+            .map(|c| (&c.id, &c.target.entity))
+            .collect();
+        let roots: BTreeMap<_, _> = model
+            .articulations
+            .iter()
+            .rev()
+            .map(|a| (&a.id, &a.root.entity))
+            .collect();
         let mut add = |target: &PhysicsTarget, schema: &str, lines: Vec<String>| {
             let collision = matches!(
                 schema,
@@ -257,14 +273,8 @@ impl Plan {
                 }
                 PhysicsTarget::Body { body } => bodies.entry(body.clone()).or_default(),
                 PhysicsTarget::Definition { definition } => {
-                    let placements: Vec<OccurrenceId> = model
-                        .occurrences
-                        .iter()
-                        .filter(|occurrence| &occurrence.prototype == definition)
-                        .map(|occurrence| occurrence.id.clone())
-                        .collect();
-                    for occurrence in placements {
-                        let entry = occurrences.entry(occurrence).or_default();
+                    for &occurrence in by_definition.get(definition).into_iter().flatten() {
+                        let entry = occurrences.entry(occurrence.clone()).or_default();
                         entry.0.push(schemas(&[schema]));
                         entry.1.extend(lines.iter().cloned());
                     }
@@ -316,12 +326,8 @@ impl Plan {
                         body_velocities.insert(body.clone(), velocity);
                     }
                     PhysicsTarget::Definition { definition } => {
-                        for occurrence in model
-                            .occurrences
-                            .iter()
-                            .filter(|occurrence| &occurrence.prototype == definition)
-                        {
-                            occurrence_velocities.insert(occurrence.id.clone(), velocity);
+                        for &occurrence in by_definition.get(definition).into_iter().flatten() {
+                            occurrence_velocities.insert(occurrence.clone(), velocity);
                         }
                     }
                 }
@@ -477,16 +483,12 @@ impl Plan {
                     }
                     None
                 }
-                SolverTarget::Collider { collider } => model
-                    .colliders
-                    .iter()
-                    .find(|record| &record.id == collider)
-                    .map(|record| record.target.entity.clone()),
-                SolverTarget::Articulation { articulation } => model
-                    .articulations
-                    .iter()
-                    .find(|record| &record.id == articulation)
-                    .map(|record| record.root.entity.clone()),
+                SolverTarget::Collider { collider } => {
+                    collider_targets.get(collider).copied().cloned()
+                }
+                SolverTarget::Articulation { articulation } => {
+                    roots.get(articulation).copied().cloned()
+                }
                 SolverTarget::Joint { joint } => {
                     onto(joint_settings.entry(joint.as_str().to_owned()).or_default());
                     None

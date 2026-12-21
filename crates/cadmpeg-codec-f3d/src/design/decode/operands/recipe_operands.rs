@@ -4,7 +4,8 @@
 use super::edge_operands::edge_recipe_terminal_delta;
 use super::entity_selections::parse_entity_selection_frame;
 use super::recipe_structure::{
-    edge_recipe_local_topology_references, edge_recipe_structure, surface_patch_recipe_structure,
+    edge_recipe_local_topology_references, edge_recipe_structure_within,
+    surface_patch_recipe_structure, RECIPE_SIDE_SEARCH_WORK,
 };
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::dimension_frames::{
@@ -265,7 +266,9 @@ pub(super) fn parse_edge_operand(
             ),
         )
     })?;
-    let recipe_structure = match edge_recipe_structure(ctx, &parsed.recipe_program) {
+    let budget = cadmpeg_core::decode::WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
+    let recipe_structure = match edge_recipe_structure_within(ctx, &budget, &parsed.recipe_program)
+    {
         Ok(structure) => structure,
         Err(error) => return Some(Err(error)),
     };
@@ -339,5 +342,8 @@ pub(super) fn parse_edge_operand(
         },
     )
     .ok()
-    .map(Ok)
+    .map(|mut operand| {
+        operand.recipe_search_exhausted = budget.exhausted();
+        Ok(operand)
+    })
 }
