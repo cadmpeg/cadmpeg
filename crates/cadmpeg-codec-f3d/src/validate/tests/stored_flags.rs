@@ -109,6 +109,7 @@ fn sweep_findings(lanes: usize, operation: u64, solid: Option<u64>) -> usize {
                 draft.paired_byte_offset = draft.byte_offset + FRAME;
                 draft.payload = DesignScopePayload::Sweep(Some(DesignSweepScope {
                     construction: Some(DesignSweepConstruction {
+                        profile_scaling: None,
                         operation: DesignExtrudeOperation::Join,
                         operation_offset: start + operation,
                         values: crate::test_support::reals([1.0, 1.0, 1.0, 1.0, 0.0, 0.0])[..lanes]

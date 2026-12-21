@@ -999,6 +999,7 @@ pub(super) fn exact_path_feature_construction(
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, 6),
+                            profile_scaling: sweep_profile_scaling(bytes, op_offset),
                             solid_flag: (compact || standard)
                                 .then(|| sweep_solid_flag_offset(scope_body, op_offset))
                                 .flatten()
@@ -1034,6 +1035,7 @@ pub(super) fn exact_path_feature_construction(
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, 2),
+                            profile_scaling: None,
                             solid_flag: None,
                         },
                     ))
@@ -1058,6 +1060,34 @@ fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize) -> Option<usize> {
     .flatten()
 }
 
+/// Whether the six-lane Sweep scope whose result-operation u32 starts at
+/// `operation` names a guide-rail group.
+fn sweep_names_rail(bytes: &[u8], operation: usize) -> bool {
+    operation
+        .checked_add(six_lane_sweep::RAIL_REFERENCE)
+        .is_some_and(|at| crate::bytes::local_reference_target(bytes, at, false).is_some())
+}
+
+/// The profile scaling of a six-lane Sweep scope that names a guide rail.
+fn sweep_profile_scaling(
+    bytes: &[u8],
+    operation: usize,
+) -> Option<path_features::DesignSweepProfileScaling> {
+    use path_features::DesignSweepProfileScaling as Scaling;
+    sweep_solid_flag_offset(bytes, operation)?;
+    sweep_names_rail(bytes, operation).then_some(())?;
+    let flag = |field: usize| bytes.get(operation.checked_add(field)?).copied();
+    match (
+        flag(six_lane_sweep::SCALE_TOWARD_RAIL)?,
+        flag(six_lane_sweep::SCALE_ACROSS_RAIL)?,
+    ) {
+        (1, 1) => Some(Scaling::Scale),
+        (1, 0) => Some(Scaling::Stretch),
+        (0, 0) => Some(Scaling::None),
+        _ => None,
+    }
+}
+
 /// The section-orientation word in the body of a Sweep scope with `lanes`
 /// scalar lanes whose result-operation u32 starts at `operation`. The word is
 /// a known orientation, follows a marked reference and precedes a u32 one.
@@ -1079,9 +1109,13 @@ fn sweep_orientation(
         ),
         _ => return None,
     };
+    let rail = lanes == 6 && sweep_names_rail(bytes, operation);
+    // A present rail reference is ten bytes longer than an absent one.
+    let operation = operation.checked_add(if rail { MARKED_REFERENCE_LEN - 1 } else { 0 })?;
     let at = operation.checked_add(orientation)?;
     let value = View::u32_le_at(bytes, at)?;
-    path_features::DesignSweepOrientationKind::from_stored(value)?;
+    (path_features::DesignSweepOrientationKind::from_stored(value)?.follows_rail() == rail)
+        .then_some(())?;
     (View::u32_le_at(bytes, operation.checked_add(follow)?) == Some(follow_value)
         && bytes.get(at.checked_sub(2)?..at) == Some(&[0, 0]))
     .then_some(())?;

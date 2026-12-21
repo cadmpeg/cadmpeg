@@ -107,6 +107,7 @@ pub(super) fn fixed_kind_path_operations(
         ),
         Some(DesignPathFeatureConstruction::Sweep(
             crate::records::feature::path_features::DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::NewBody,
                 operation_offset: u64_from_index(sweep_start + 25),
                 values: crate::test_support::reals(sweep_values).to_vec(),
@@ -148,6 +149,7 @@ pub(super) fn fixed_kind_path_operations(
     {
         let value = Some(DesignPathFeatureConstruction::Sweep(
             crate::records::feature::path_features::DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::NewBody,
                 operation_offset: u64_from_index(sweep_start + 25),
                 values: crate::test_support::reals([0.0, 1.0, 0.0, 1.0, 0.0, 0.0]).to_vec(),
@@ -170,6 +172,7 @@ pub(super) fn fixed_kind_path_operations(
     {
         let value = Some(DesignPathFeatureConstruction::Sweep(
             crate::records::feature::path_features::DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::NewBody,
                 operation_offset: u64_from_index(sweep_start + 25),
                 values: crate::test_support::reals(complete_sweep_values).to_vec(),
@@ -253,6 +256,7 @@ pub(super) fn fixed_kind_path_operations(
     {
         let value = Some(DesignPathFeatureConstruction::Sweep(
             crate::records::feature::path_features::DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::Cut,
                 operation_offset: u64_from_index(sweep_start + 25),
                 values: crate::test_support::reals(complete_sweep_values).to_vec(),

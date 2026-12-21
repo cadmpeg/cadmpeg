@@ -18,7 +18,7 @@ use super::body::{output, Source, MM_PER_CM};
 use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::{
     DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape, DesignSweepOrientation,
-    DesignSweepOrientationKind,
+    DesignSweepOrientationKind, DesignSweepProfileScaling,
 };
 use crate::records::feature::scope::DesignSweepScope;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -117,11 +117,28 @@ pub(super) fn sweep(
             .and_then(DesignSweepOrientation::kind)
             .map(|kind| match kind {
                 DesignSweepOrientationKind::Parallel => SweepOrientation::Fixed,
-                DesignSweepOrientationKind::Perpendicular => SweepOrientation::FollowPath,
+                DesignSweepOrientationKind::Perpendicular
+                | DesignSweepOrientationKind::RailToPathEnd
+                | DesignSweepOrientationKind::RailFullExtent => SweepOrientation::FollowPath,
             }),
     };
     if orientation.is_none() {
         source.unstated("the orientation");
+    }
+    if rail.is_some() && construction.profile_scaling.is_none() {
+        source.unstated("the profile scaling of the guide rail");
+    }
+    let mut native_options = NativeOptions::new();
+    if rail.is_some()
+        && construction
+            .orientation
+            .and_then(DesignSweepOrientation::kind)
+            == Some(DesignSweepOrientationKind::RailFullExtent)
+    {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:sweep_rail_full_extent"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        );
     }
     let angle = |(value, record): Lane, source: &Source<'_>| {
         let value = value.get();
@@ -145,7 +162,8 @@ pub(super) fn sweep(
                 .map(Twist::Angle),
             scaling: turn
                 .and_then(|[_, _, _, taper]| angle(taper, source))
-                .map(ScalingLaw::Taper),
+                .map(ScalingLaw::Taper)
+                .or_else(|| rail_scaling(construction.profile_scaling?)),
         },
         guides: rail
             .into_iter()
@@ -162,7 +180,7 @@ pub(super) fn sweep(
         },
         transition: None,
         output: output(construction.operation, body, targets),
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     })))
 }
@@ -257,4 +275,16 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
         native_options,
         source_settings: NativeOptions::new(),
     }))
+}
+
+fn rail_scaling(scaling: DesignSweepProfileScaling) -> Option<ScalingLaw> {
+    match scaling {
+        DesignSweepProfileScaling::Scale => Some(ScalingLaw::Native(
+            cadmpeg_core::nonblank_literal!("f3d:sweep_rail_scale"),
+        )),
+        DesignSweepProfileScaling::Stretch => Some(ScalingLaw::Native(
+            cadmpeg_core::nonblank_literal!("f3d:sweep_rail_stretch"),
+        )),
+        DesignSweepProfileScaling::None => None,
+    }
 }

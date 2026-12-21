@@ -454,6 +454,7 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
         construction,
         DesignPathFeatureConstruction::Sweep(
             crate::records::feature::path_features::DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: 1_148_765,
                 values: vec![
@@ -539,6 +540,7 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
         construction,
         DesignPathFeatureConstruction::Sweep(
             crate::records::feature::path_features::DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: u64_from_index(sweep_start + 21),
                 values: vec![
