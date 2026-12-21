@@ -1389,32 +1389,6 @@ pub(crate) const PROFILE_OWNERS: &[&str] = &[
     "moRevCut_c",
 ];
 
-/// `PLNDATA` = the four plane-data classes + `CONSTRAINTPLN` + `REFPLN`.
-pub(crate) const PLNDATA: &[&str] = &[
-    "moDefaultRefPlnData_c",
-    "moFaceRefPlnData_c",
-    "moAbsoluteRefPlnData_c",
-    "moFixedRefPlnData_c",
-    "moConstraintCoincPlaneRefplaneData_c",
-    "moConstraintMidPlaneRefplaneData_c",
-    "moConstraintCoincLinePerpPlaneRefplaneData_c",
-    "moConstraintCoincTwoLinesRefplaneData_c",
-    "moConstraintCoincCurveRefplaneData_c",
-    "moConstraintCoincLineParallelPlaneRefplaneData_c",
-    "moConstraintCoincLineAtAnglePlaneRefplaneData_c",
-    "moConstraintCoincTwoPointsPerpPlnRefplaneData_c",
-    "moConstraintCoincLinePerpLineRefplaneData_c",
-    "moConstraintPerpPlnTanOneCylinderRefplaneData_c",
-    "moConstraintTanCylAtAnglePlaneRefplaneData_c",
-    "moConstraintCoincLineTanOneCylinderRefplaneData_c",
-    "moConstraintCoincPointPerpTwoPlnsRefplaneData_c",
-    "moPerLinePtRefPlnData_c",
-    "moLinePtRefPlnData_c",
-    "moFacePtRefPlnData_c",
-    "moRefAtAngleData_c",
-    "moRefThreePtsData_c",
-];
-
 /// Three i32 -12345.
 pub(crate) const M12345: [u8; 12] = [
     0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
@@ -1677,7 +1651,7 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         let kid = block_kid(reader, owner.as_ref())?;
         let plane = kid.obj_class() == Some("moRefPlane_c");
         kids.push(kid);
-        if plane && isclass(reader, reader.p, PLNDATA)? {
+        if plane && ref_plane::plndata_at(reader, reader.p)? {
             reader.ptr(None)?;
         }
         while class == "moFoldUpDownSketchFolder_c"

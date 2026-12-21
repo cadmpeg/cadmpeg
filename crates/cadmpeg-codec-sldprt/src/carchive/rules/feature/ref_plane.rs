@@ -66,6 +66,25 @@ pub(crate) const REFPLN: &[&str] = &[
     "moRefThreePtsData_c",
 ];
 
+/// The plane-data classes that are in neither `CONSTRAINTPLN` nor `REFPLN`.
+const PLANE_DATA: &[&str] = &[
+    "moDefaultRefPlnData_c",
+    "moFaceRefPlnData_c",
+    "moAbsoluteRefPlnData_c",
+    "moFixedRefPlnData_c",
+];
+
+/// `PLNDATA`: the object at `at` is of one of the four plane-data classes, of `CONSTRAINTPLN` or
+/// of `REFPLN`.
+pub(crate) fn plndata_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
+    for names in [PLANE_DATA, CONSTRAINTPLN, REFPLN] {
+        if isclass(reader, at, names)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// `moRefPlane_c`, `moRefAxis_c` (both called with `c` = `moRefPlane_c`).
 pub(crate) fn refplane(r: &mut Reader<'_>, c: &str) -> Res<V> {
     let n = feature(r, c)?;

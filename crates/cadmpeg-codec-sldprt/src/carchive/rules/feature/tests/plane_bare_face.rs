@@ -2,8 +2,11 @@
 //! plane parallel to a plane and tangent to a cylinder.
 
 use crate::carchive::reader::Reader;
-use crate::carchive::rules::feature::ref_plane::{bare_face_context_at, bare_face_end};
+use crate::carchive::rules::feature::ref_plane::{
+    bare_face_context_at, bare_face_end, plndata_at, CONSTRAINTPLN, REFPLN,
+};
 use crate::carchive::rules::rule;
+use crate::test_support::carchive::{inline_declaration, reader_over};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,4 +45,32 @@ fn a_plane_reference_without_a_bare_face_is_left_in_place() {
 #[test]
 fn a_plane_parallel_to_a_plane_and_tangent_to_a_cylinder_has_a_rule() {
     assert!(rule("moConstraintPrllPlnTanOneCylinderRefplaneData_c").is_some());
+}
+
+#[test]
+fn a_plane_parallel_to_a_plane_and_tangent_to_a_cylinder_is_plane_data() {
+    let bytes = inline_declaration("moConstraintPrllPlnTanOneCylinderRefplaneData_c");
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    assert_eq!(plndata_at(&reader_over(&ctx, &bytes), 0), Ok(true));
+}
+
+#[test]
+fn every_constraint_and_reference_plane_data_class_is_plane_data() {
+    let arena = DecodeArena::new();
+    for class in CONSTRAINTPLN.iter().chain(REFPLN) {
+        let bytes = inline_declaration(class);
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        assert_eq!(
+            plndata_at(&reader_over(&ctx, &bytes), 0),
+            Ok(true),
+            "{class}"
+        );
+    }
+    let bytes = inline_declaration("moRefPlane_c");
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    assert_eq!(plndata_at(&reader_over(&ctx, &bytes), 0), Ok(false));
 }
