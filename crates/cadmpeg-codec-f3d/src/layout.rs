@@ -1313,7 +1313,7 @@ pub(crate) mod fillet_set_variable {
 /// Spec §3.1. Record length 21 B.
 ///
 /// ```text
-/// Offsets are relative to the primary indexed header. The prologue marker and the optional flag byte place the result operation at offset 21, 22, 25, or 26.
+/// Offsets are relative to the primary indexed header. The prologue marker and the optional rounded-corner byte place the result operation at offset 21, 22, 25, or 26.
 /// ```
 pub(crate) mod thicken_scope_prologue {
     /// Record length in bytes. Spec §3.1.
@@ -7213,6 +7213,46 @@ pub(crate) mod placement_indexed_prefix {
     pub(crate) const LEN: usize = 21;
     /// Offset of `zero_prefix` (`bytes[10]`). Spec §3.1.
     pub(crate) const ZERO_PREFIX: usize = 11;
+}
+
+/// Byte offsets for the `surface_ruled_scope_header` record.
+///
+/// Spec §Assembly operands. Record length 21 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header.
+/// ```
+pub(crate) mod surface_ruled_scope_header {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 21;
+    /// Offset of `zero_run` (`bytes[9]`). Spec §Assembly operands.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `property_flag` (`u8`). Spec §Assembly operands.
+    pub(crate) const PROPERTY_FLAG: usize = 20;
+}
+
+/// Byte offsets for the `surface_ruled_controls` record.
+///
+/// Spec §Assembly operands. Record length 29 B.
+///
+/// ```text
+/// Offsets are relative to the end of the SurfaceRuled scope header.
+/// ```
+pub(crate) mod surface_ruled_controls {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 29;
+    /// Offset of `alternate_face` (`u8`). Spec §Assembly operands.
+    pub(crate) const ALTERNATE_FACE: usize = 0;
+    /// Offset of `mitered_corner` (`u8`). Spec §Assembly operands.
+    pub(crate) const MITERED_CORNER: usize = 1;
+    /// Offset of `zero_byte` (`u8`). Spec §Assembly operands.
+    pub(crate) const ZERO_BYTE: usize = 2;
+    /// Offset of `angle_owner_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const ANGLE_OWNER_REFERENCE: usize = 3;
+    /// Offset of `distance_owner_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const DISTANCE_OWNER_REFERENCE: usize = 14;
+    /// Offset of `ruled_type` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const RULED_TYPE: usize = 25;
 }
 
 /// Byte offsets for the `surface_extend_scope_prologue` record.

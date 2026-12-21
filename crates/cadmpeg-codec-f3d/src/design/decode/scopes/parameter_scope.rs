@@ -647,7 +647,7 @@ fn decode_header_chunk(
                 operation,
                 stream_types,
             )?;
-            if let scope::DesignScopePayloadMut::SurfaceRuled(operation) = scope.payload_mut() {
+            if let Some(operation) = scope.ruled_surface_operation_mut() {
                 operation.direction = direction;
             }
         }
