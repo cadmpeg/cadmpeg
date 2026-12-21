@@ -727,7 +727,9 @@ pub(crate) fn decode_named_local_system_coordinate(
 /// Prefix `0x28` supplies IEEE bytes one through seven after an implicit
 /// positive subunit high byte. DICT prefixes `0x5b..=0xa3` encode the first
 /// two IEEE bytes as `0x3f75 + prefix`; their six-byte payload supplies the
-/// remaining bytes.
+/// remaining bytes. Prefix `0x0f` is the frame-slot unit literal `1.0`, and
+/// lattice prefixes `0x19..=0x4a` that no generic form assigns take the
+/// frame-slot lattice image of §9.1, as the inline radius suffix does.
 pub(crate) fn decode_named_surface_radius(
     data: &[u8],
     offset: usize,
@@ -739,9 +741,18 @@ pub(crate) fn decode_named_surface_radius(
     if data.get(offset) == Some(&0x2d) {
         return ieee8(data, offset, 0x40);
     }
+    if data.get(offset) == Some(&0x0f) {
+        return Some((1.0, offset + 1));
+    }
     let head = *data.get(offset)?;
     if GENERIC_LANE_OPENERS.contains(&head) {
         return decode_in_lane(data, offset, cache);
+    }
+    if (0x19..=0x4a).contains(&head) {
+        let mut view = View::over_retained(data);
+        view.seek(offset)?;
+        let value = crate::assembly::frame_scalar(view.u8()?, &mut view)?;
+        return value.is_finite().then_some((value, view.read_len()));
     }
     if matches!(head, 0x5b..=0xa3) {
         return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
