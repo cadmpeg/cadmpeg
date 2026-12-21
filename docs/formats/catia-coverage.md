@@ -104,7 +104,9 @@ current levels require those matrices and representative fixtures.
   one body appearance. A population of `EC` packets transfers positionally to
   standard faces only when its cardinality and every RGBA value equal the
   governing FBB face-row population; that population supersedes an accompanying
-  `EB` binding. Appearance assets are deduplicated by RGBA value. A singular
+  `EB` binding. Each transferred standard face population takes the effective
+  colors of its source-ordered FBB face rows when the row count equals that
+  population's face count. Appearance assets are deduplicated by RGBA value. A singular
   `EC` packet accompanying an `EB` packet retains its
   color asset and remains an unresolved binding until its presentation-target
   incidence is known. Coverage counts decoded packets, unresolved
