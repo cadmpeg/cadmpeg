@@ -55,6 +55,7 @@ mod solid_primitive;
 mod sphere;
 mod split;
 mod split_face;
+mod surface_ruled;
 mod surfaces;
 mod thicken_shell;
 mod thread;

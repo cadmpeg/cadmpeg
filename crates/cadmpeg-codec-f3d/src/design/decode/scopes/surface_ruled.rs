@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `SurfaceRuled` operation scopes.
+
+use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
+use crate::bytes::local_reference_target;
+use crate::design::decode::text::fixed_guid_end;
+use crate::layout::{surface_ruled_controls as controls, surface_ruled_scope_header as header};
+use crate::metastream::IndexedRecordOffsets;
+use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::surface_ops::{
+    DesignRuledSurfaceCorner, DesignRuledSurfaceDirection, DesignRuledSurfaceMethod,
+    DesignRuledSurfaceOperation,
+};
+use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use std::collections::HashMap;
+
+const LOCAL_REFERENCE_LEN: usize = 11;
+
+/// The operation that the prefix of a `SurfaceRuled` scope stores, without the
+/// solved direction, which [`direction`] reads from its carrier record.
+pub(super) fn exact_ruled_surface_operation(
+    bytes: &[u8],
+    start: usize,
+    paired_at: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignRuledSurfaceOperation> {
+    if paired_at <= reference_count_at {
+        return None;
+    }
+    let bytes = bytes.get(..reference_count_at)?;
+    let fixed_header = bytes.get(start..)?.get(..header::LEN)?;
+    if fixed_header[header::ZERO_RUN..header::PROPERTY_FLAG] != [0; 9] {
+        return None;
+    }
+    let mut view = View::over_retained(bytes);
+    view.seek(start.checked_add(header::LEN)?)?;
+    match fixed_header[header::PROPERTY_FLAG] {
+        0 => {}
+        1 if view.u32_le()? == 0 => {}
+        _ => return None,
+    }
+    let controls_at = view.position();
+    let fixed = view.take(controls::LEN)?;
+    if fixed[controls::ZERO_BYTE] != 0 {
+        return None;
+    }
+    let alternate_face = boolean(fixed[controls::ALTERNATE_FACE])?;
+    let corner = if boolean(fixed[controls::MITERED_CORNER])? {
+        DesignRuledSurfaceCorner::Mitered
+    } else {
+        DesignRuledSurfaceCorner::Rounded
+    };
+    let method = match View::u32_le_at(fixed, controls::RULED_TYPE)? {
+        0 => DesignRuledSurfaceMethod::Normal,
+        1 => DesignRuledSurfaceMethod::Tangent,
+        2 => DesignRuledSurfaceMethod::Direction,
+        _ => return None,
+    };
+    let angle_owner_record_index =
+        local_reference_target(fixed, controls::ANGLE_OWNER_REFERENCE, false)?;
+    let distance_owner_record_index =
+        local_reference_target(fixed, controls::DISTANCE_OWNER_REFERENCE, false)?;
+    let edge_group_record_indices = references(&mut view)?;
+    if view.u32_le()? != 0 {
+        return None;
+    }
+    let auxiliary_record_indices = references(&mut view)?;
+    if view.u32_le()? != 0 {
+        return None;
+    }
+    let input_record_indices = references(&mut view)?;
+    let after_guid = fixed_guid_end(bytes, view.position())?;
+    view.seek(after_guid)?;
+    if view.take(3)? != [0; 3]
+        || !view.is_empty()
+        || reference_members.first() != Some(&distance_owner_record_index)
+        || reference_members.get(1) != Some(&angle_owner_record_index)
+        || edge_group_record_indices.is_empty()
+        || !edge_group_record_indices
+            .iter()
+            .chain(&input_record_indices)
+            .all(|record_index| reference_members.contains(record_index))
+    {
+        return None;
+    }
+    let offset = |field: usize| controls_at.checked_add(field).map(u64_from_index);
+    Some(DesignRuledSurfaceOperation {
+        method,
+        method_offset: offset(controls::RULED_TYPE)?,
+        corner,
+        corner_offset: offset(controls::MITERED_CORNER)?,
+        alternate_face,
+        alternate_face_offset: offset(controls::ALTERNATE_FACE)?,
+        angle_owner_record_index,
+        distance_owner_record_index,
+        edge_group_record_indices,
+        auxiliary_record_indices,
+        input_record_indices,
+        direction: None,
+    })
+}
+
+fn boolean(byte: u8) -> Option<bool> {
+    match byte {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// A u32 count and that many local references.
+fn references(view: &mut View<'_>) -> Option<Vec<u32>> {
+    let stored = view.u32_le()?;
+    let count = view.counted(u64::from(stored), LOCAL_REFERENCE_LEN)?.get();
+    let run = view.take(count.checked_mul(LOCAL_REFERENCE_LEN)?)?;
+    run.chunks_exact(LOCAL_REFERENCE_LEN)
+        .map(|reference| local_reference_target(reference, 0, false))
+        .collect()
+}
+
+/// The solved direction of a `Direction` operation: the point-direction record
+/// that ends the input run, whose sole input is the selection of the direction.
+pub(super) fn direction(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    operation: &DesignRuledSurfaceOperation,
+    types: &HashMap<u64, (&str, u32)>,
+) -> Result<Option<DesignRuledSurfaceDirection>, CodecError> {
+    let Some(carrier) = operation
+        .input_record_indices
+        .last()
+        .copied()
+        .filter(|_| operation.method == DesignRuledSurfaceMethod::Direction)
+    else {
+        return Ok(None);
+    };
+    let Some((guid, version)) = types.get(&u64::from(carrier)) else {
+        return Ok(None);
+    };
+    if !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) {
+        return Ok(None);
+    }
+    let mut frames = records.frames(carrier);
+    let (Some((start, end)), None) = (frames.next(), frames.next()) else {
+        return Ok(None);
+    };
+    let Some(decoded) = point_direction_carrier_at(
+        ctx,
+        bytes,
+        start,
+        PointDirectionBoundary::Indexed(end),
+        carrier,
+        *version,
+    )?
+    else {
+        return Ok(None);
+    };
+    let ([input], Some(vector)) = (decoded.inputs.as_slice(), decoded.direction) else {
+        return Ok(None);
+    };
+    let selector = input
+        .value
+        .local()
+        .filter(|_| decoded.inputs_complete)
+        .and_then(|(target, _)| u32::try_from(target).ok())
+        .filter(|target| {
+            scope
+                .reference_members()
+                .values()
+                .any(|member| member == target)
+        });
+    Ok(
+        selector.map(|selector_record_index| DesignRuledSurfaceDirection {
+            carrier_record_index: carrier,
+            selector_record_index,
+            vector,
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests;

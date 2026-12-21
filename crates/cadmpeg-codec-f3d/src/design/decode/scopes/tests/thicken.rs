@@ -213,28 +213,20 @@ fn flag_bytes_select_symmetric_sides_and_tangent_chain() {
 }
 
 #[test]
-fn six_byte_prologue_reports_only_a_set_prologue_flag() {
-    let (operation, losses) = ThickenFrame {
-        prologue: MARKER_ONE_FLAGGED,
-        ..ThickenFrame::group_first()
+fn the_byte_after_the_prologue_selects_rounded_corners() {
+    for (prologue, rounded) in [
+        (MARKER_ONE, false),
+        (MARKER_ONE_PADDED, false),
+        (MARKER_ONE_FLAGGED, true),
+    ] {
+        let (operation, losses) = ThickenFrame {
+            prologue,
+            ..ThickenFrame::group_first()
+        }
+        .decode();
+        assert_eq!(operation.unwrap().rounded_corners, rounded);
+        assert!(losses.is_empty());
     }
-    .decode();
-    assert!(operation.is_some());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureThickenFlagsAssumed.kind()
-    );
-    assert!(losses[0]
-        .message
-        .contains("prologue flag byte 01 at byte 25"));
-    let (operation, losses) = ThickenFrame {
-        prologue: MARKER_ONE_PADDED,
-        ..ThickenFrame::group_first()
-    }
-    .decode();
-    assert!(operation.is_some());
-    assert!(losses.is_empty());
 }
 
 #[test]

@@ -134,6 +134,9 @@ pub(crate) struct DesignThickenOperation {
     pub(crate) symmetric: bool,
     /// Whether the selection extends along tangent faces.
     pub(crate) tangent_chain: bool,
+    /// Whether the corners between adjacent walls are rounded.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) rounded_corners: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) group_record_indices: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

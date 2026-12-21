@@ -423,7 +423,7 @@ impl DesignSurfaceTrimOperation {
     }
 }
 
-/// Direction law encoded by a `SurfaceRuled` operation.
+/// Ruled type of a `SurfaceRuled` operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DesignRuledSurfaceMethod {
@@ -448,13 +448,13 @@ pub(crate) enum DesignRuledSurfaceCorner {
 /// Fixed construction carried by a `SurfaceRuled` scope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignRuledSurfaceOperation {
-    /// Direction law.
+    /// Ruled type.
     pub(crate) method: DesignRuledSurfaceMethod,
-    /// Byte offset of the direction-law enum.
+    /// Byte offset of the ruled-type u32.
     pub(crate) method_offset: u64,
     /// Corner construction law.
     pub(crate) corner: DesignRuledSurfaceCorner,
-    /// Byte offset of the corner-law enum.
+    /// Byte offset of the mitered-corner Boolean.
     pub(crate) corner_offset: u64,
     /// Whether the opposite incident face supplies the angle reference.
     pub(crate) alternate_face: bool,
@@ -468,8 +468,34 @@ pub(crate) struct DesignRuledSurfaceOperation {
     pub(crate) edge_group_record_indices: Vec<u32>,
     /// Ordered auxiliary selection records between the edge-group runs.
     pub(crate) auxiliary_record_indices: Vec<u32>,
-    /// Serialized direction entity identity; the all-zero UUID means absent.
-    pub(crate) direction_entity_id: Option<DesignRelaxedGuidText>,
+    /// Ordered selection inputs: an edge group that repeats the first boundary
+    /// edge, then the direction carrier of a `Direction` operation.
+    pub(crate) input_record_indices: Vec<u32>,
+    /// Solved direction of a `Direction` operation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_ruled_direction"
+    )]
+    pub(crate) direction: Option<DesignRuledSurfaceDirection>,
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_ruled_direction,
+    DesignRuledSurfaceDirection,
+    "direction"
+);
+
+/// Direction of a `SurfaceRuled` operation, read from its carrier record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignRuledSurfaceDirection {
+    /// Point-direction record that stores the vector.
+    pub(crate) carrier_record_index: u32,
+    /// Selection record that the carrier names as its input.
+    pub(crate) selector_record_index: u32,
+    /// Direction vector in model space.
+    pub(crate) vector: [FiniteReal; 3],
 }
 
 /// Boundary condition a `SurfacePatch` component imposes against its adjacent

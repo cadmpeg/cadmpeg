@@ -10,11 +10,12 @@ use crate::records::feature::scope::{
 };
 use crate::records::feature::silhouette_split::DesignSilhouetteDirection;
 use crate::records::feature::surface_ops::{
-    DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord, DesignSurfaceTrimOperation,
-    DesignSurfaceTrimOperationWire,
+    DesignRuledSurfaceDirection, DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord,
+    DesignSurfaceTrimOperation, DesignSurfaceTrimOperationWire,
 };
 use crate::records::identity::{Located, ReferenceRun};
 use crate::test_support::real;
+use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::scalar::PositiveReal;
 
@@ -475,11 +476,11 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
         distance_owner_record_index: 121,
         edge_group_record_indices: vec![100],
         auxiliary_record_indices: Vec::new(),
-        direction_entity_id: direction.then(|| {
-            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-                .to_owned()
-                .try_into()
-                .unwrap()
+        input_record_indices: vec![110, 130],
+        direction: direction.then(|| DesignRuledSurfaceDirection {
+            carrier_record_index: 130,
+            selector_record_index: 131,
+            vector: [0.0, 2.0, 0.0].map(crate::test_support::real),
         }),
     }
 }
@@ -571,7 +572,11 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
     };
     assert_eq!(
         pick.native.as_ref().unwrap().value,
-        NativeNameValue::Text(NonBlankString::new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d").unwrap())
+        NativeNameValue::Integers(vec![131])
+    );
+    assert_eq!(
+        direction.resolved,
+        UnitVector3::normalized(Vector3::new(0.0, 1.0, 0.0))
     );
     let stored = ruling(DesignRuledSurfaceMethod::Direction, false);
     assert!(ruled_surface(stored, true).lost("the direction"));

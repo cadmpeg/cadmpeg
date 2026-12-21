@@ -122,6 +122,23 @@ fn a_one_sided_thicken_states_the_side_of_its_signed_thickness() {
     }
 }
 
+#[test]
+fn a_thicken_keeps_rounded_corners_as_a_native_option() {
+    let key = cadmpeg_ir::codec_name!("f3d:rounded_corners");
+    let stated = thicken(Some(stored_thickness(0.2, false))).stated();
+    assert!(!thickened(&stated).native_options.contains_key(&key));
+    let stated = thicken(Some(DesignThickenOperation {
+        rounded_corners: true,
+        ..stored_thickness(0.2, false)
+    }))
+    .stated();
+    assert!(stated.noted(F3dLossCode::FeatureThickenRoundedCornersNative));
+    assert_eq!(
+        thickened(&stated).native_options.get(&key),
+        Some(&NativeOption::Bool(Dimension::Literal(true)))
+    );
+}
+
 /// A one-sided thicken whose parameter holds `value` and owns the thickness.
 fn bound_thicken(signed: f64, value: f64) -> Stated {
     use crate::design_v11::body::tests::{SCOPE, STREAM};

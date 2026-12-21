@@ -30,6 +30,7 @@ use crate::layout::{
     class_296_261_two_sided_to_faces_extrude_prefix as class_296_two_faces,
     legacy_class_397_symmetric_extrude_frame as class_397,
     legacy_class_415_symmetric_extrude_prefix as class_415,
+    surface_ruled_controls as ruled_controls,
 };
 use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
 use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
@@ -2523,22 +2524,17 @@ pub(super) fn validate_parameter_scopes(
             _ => true,
         } && match &scope.payload() {
             records::feature::scope::DesignScopePayload::SurfaceRuled(operation) => {
-                scope
-                    .byte_offset()
-                    .checked_add(20)
-                    .is_some_and(|expected_offset| operation.method_offset == expected_offset)
-                    && scope
-                        .byte_offset()
-                        .checked_add(27)
-                        .is_some_and(|expected_offset| {
-                            operation.alternate_face_offset == expected_offset
-                        })
-                    && scope
-                        .byte_offset()
-                        .checked_add(50)
-                        .is_some_and(|expected_offset| operation.corner_offset == expected_offset)
-                    && scope.reference_members().values().next()
-                        == Some(&operation.distance_owner_record_index)
+                [21, 25].iter().any(|controls_at| {
+                    let at = |field: usize| {
+                        scope
+                            .byte_offset()
+                            .checked_add(controls_at + cadmpeg_core::decode::u64_from_index(field))
+                    };
+                    at(ruled_controls::ALTERNATE_FACE) == Some(operation.alternate_face_offset)
+                        && at(ruled_controls::MITERED_CORNER) == Some(operation.corner_offset)
+                        && at(ruled_controls::RULED_TYPE) == Some(operation.method_offset)
+                }) && scope.reference_members().values().next()
+                    == Some(&operation.distance_owner_record_index)
                     && scope.reference_members().values().nth(1)
                         == Some(&operation.angle_owner_record_index)
                     && operation.distance_owner_record_index != operation.angle_owner_record_index
@@ -2552,15 +2548,16 @@ pub(super) fn validate_parameter_scopes(
                                 .values()
                                 .any(|value| value == record_index)
                         })
-                    && match operation.method {
-                        records::feature::surface_ops::DesignRuledSurfaceMethod::Direction => {
-                            operation.direction_entity_id.is_some()
-                        }
-                        records::feature::surface_ops::DesignRuledSurfaceMethod::Normal
-                        | records::feature::surface_ops::DesignRuledSurfaceMethod::Tangent => {
-                            operation.direction_entity_id.is_none()
-                        }
-                    }
+                    && operation.direction.as_ref().is_none_or(|direction| {
+                        operation.method
+                            == records::feature::surface_ops::DesignRuledSurfaceMethod::Direction
+                            && operation.input_record_indices.last()
+                                == Some(&direction.carrier_record_index)
+                            && scope
+                                .reference_members()
+                                .values()
+                                .any(|value| *value == direction.selector_record_index)
+                    })
             }
             _ => true,
         } && deleted_members_hold(scope, records_by_index, native_stream)

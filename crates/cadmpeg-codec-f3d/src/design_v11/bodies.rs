@@ -12,7 +12,8 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
 use cadmpeg_ir::design::ops::shared::Locus;
 use cadmpeg_ir::design::options::{
-    Boolean, BooleanOp, NativeOptions, SheetOutput, Solidify, Targets, Thickness, WallSide,
+    Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, Solidify, Targets, Thickness,
+    WallSide,
 };
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -63,6 +64,16 @@ pub(super) fn thicken(
     let mut native_options = NativeOptions::new();
     if let Some(stored) = stored {
         faces = super::body::expanded(faces, stored.tangent_chain, &mut native_options);
+        if stored.rounded_corners {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:rounded_corners"),
+                NativeOption::Bool(Dimension::Literal(true)),
+            );
+            source.assume(
+                F3dLossCode::FeatureThickenRoundedCornersNative,
+                "the rounded corners between its walls stay in the native options",
+            );
+        }
     } else {
         source.assume(
             F3dLossCode::ThickenFrameAssumed,

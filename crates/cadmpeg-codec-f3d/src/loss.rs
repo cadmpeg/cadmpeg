@@ -1121,8 +1121,8 @@ pub(crate) enum F3dLossCode {
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
     FeaturePathPatternReorderedSettingsAssumed,
-    /// A `Thicken` scope stores a prologue flag byte `1` whose Thicken setting is unresolved.
-    FeatureThickenFlagsAssumed,
+    /// A `Thicken` rounds the corners between its walls, which the neutral operation does not state.
+    FeatureThickenRoundedCornersNative,
     ThickenFrameAssumed,
     ThickenThicknessUnresolved,
     /// A `Shell` reference table stores references outside its face-group members.
@@ -2233,7 +2233,7 @@ impl F3dLossCode {
             Self::FeaturePathPatternReorderedSettingsAssumed => {
                 "feature.path-pattern-reordered-settings-assumed"
             }
-            Self::FeatureThickenFlagsAssumed => "feature.thicken-flags-assumed",
+            Self::FeatureThickenRoundedCornersNative => "feature.thicken-rounded-corners-native",
             Self::ThickenFrameAssumed => "feature.thicken-frame-assumed",
             Self::ThickenThicknessUnresolved => "feature.thicken-thickness-unresolved",
             Self::FeatureShellTableMembersAssumed => "feature.shell-table-members-assumed",
@@ -2998,7 +2998,7 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
-            | Self::FeatureThickenFlagsAssumed
+            | Self::FeatureThickenRoundedCornersNative
             | Self::ThickenThicknessUnresolved
             | Self::ThickenFrameAssumed
             | Self::FeatureShellTableMembersAssumed
@@ -3636,7 +3636,7 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
-            | Self::FeatureThickenFlagsAssumed
+            | Self::FeatureThickenRoundedCornersNative
             | Self::ThickenThicknessUnresolved
             | Self::ThickenFrameAssumed
             | Self::FeatureShellTableMembersAssumed
@@ -4437,7 +4437,7 @@ mod tests {
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",
                 "feature.path-pattern-reordered-settings-assumed",
-                "feature.thicken-flags-assumed",
+                "feature.thicken-rounded-corners-native",
                 "feature.thicken-frame-assumed",
                 "feature.thicken-thickness-unresolved",
                 "feature.shell-table-members-assumed",

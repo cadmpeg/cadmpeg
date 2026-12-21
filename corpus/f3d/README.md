@@ -227,6 +227,21 @@ Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origi
 | `symmetric_surface_revolve.f3d` | Closed rectangle at `x = 5..10 mm`, `z = 0..10 mm` | 1 surface body | `706.85835` | 4 (cylinders at radii `5` and `10 mm`, plus two planar annular faces) |
 | `open_profile_surface_revolve.f3d` | Open line from `(10, 0, 0)` to `(10, 0, 10) mm` via `createOpenProfile` | 1 surface body | `314.15927` | 1 cylindrical face |
 
+### Ruled surfaces
+
+Built through the Fusion API in Fusion `2706.1.17`. Each design has one `SurfaceRuled` with a distance of `5 mm` and an angle of `0°` that makes a new surface body. The open surface is `40 × 20 mm` on the `XZ` origin plane, and its ruled edge is the top edge at `z = 20 mm`. The box is `40 × 30 × 10 mm`.
+
+| File | Edges | Setting | Bounding box of the ruled body (mm) |
+| --- | --- | --- | --- |
+| `ruled_tangent.f3d` | Top edge of the open surface | Tangent | `(0, 0, 20)..(40, 0, 25)` |
+| `ruled_direction.f3d` | Top edge of the open surface | Direction along the `Y` origin axis | `(0, 0, 20)..(40, 5, 20)` |
+| `ruled_corner_mitered.f3d` | Top edges of the box at `y = 0` and `x = 40` | Normal, mitered corners | `(0, −5, 10)..(45, 30, 10)` |
+| `ruled_alternate_face.f3d` | Top edge of the box at `y = 0` | Normal, alternate face | `(0, 0, 10)..(40, 0, 15)` |
+
+### Thickened surfaces
+
+Built through the Fusion API in Fusion `2706.1.17`. `thicken_corner_rounded.f3d` thickens the four side faces of an open `40 × 30 × 10 mm` surface box by `2 mm` outward as a new body with rounded corners. The body has `14` faces and a volume of `2925.6637 mm³`; sharp corners give `10` faces and `2960 mm³`.
+
 ### Surface loft
 
 Built through the Fusion API in Fusion `2706.1.17`. `Sketch1` has a circle of radius `10 mm` on the `XY` plane, and `Sketch2` has a circle of radius `6 mm` on a plane offset `20 mm` from `XY`. `Loft1` is a new-body Loft of the two profiles with `isSolid = false`.
