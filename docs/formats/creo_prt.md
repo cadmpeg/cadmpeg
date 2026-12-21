@@ -759,7 +759,10 @@ A decoder must not infer the kind of a row without a materialized parameter row 
 In a named analytic surface-radius field, prefix `28` stores a positive
 eight-byte scalar: `3f` is the implicit first IEEE-754 byte and the seven bytes
 after the prefix are bytes one through seven. Prefix `2d` stores the positive
-full-width form with implicit first IEEE-754 byte `40`.
+full-width form with implicit first IEEE-754 byte `40`. Prefix `0f` stores
+`1.0`. A lattice prefix `19..4a` that no generic named-scalar form assigns
+stores the frame-slot lattice scalar of §9.1, in the same forms the inline
+radius suffix reads.
 Within `5b` through `a3`, prefixes not assigned a generic named-scalar form
 store a positive DICT scalar in seven bytes. The first two IEEE-754 bytes equal
 the big-endian integer `3f75 + prefix`; the six bytes after the prefix are
@@ -1221,7 +1224,9 @@ belongs to the unique preceding cylinder prototype with a complete named
 rotation field and positive radius. Its envelope and matrix use the same
 signed coordinate stream and corner constraints.
 
-The axis has one coordinate equal to `+1` or `-1` and two zero coordinates.
+The axis has one coordinate within `1e-9` of `+1` or `-1` and two coordinates
+within `1e-9` of zero; stored rotation components can differ from the exact
+coordinate axis by floating-point roundoff.
 Each radial corner coordinate lies between
 the stored origin coordinate minus and plus the radius. The axial corner
 pair equals the origin plus the signed axis times each axial parameter bound,

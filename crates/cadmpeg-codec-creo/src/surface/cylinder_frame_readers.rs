@@ -110,12 +110,20 @@ pub(crate) fn bounded_rotation_cylinder_frame(
     Some(frame)
 }
 
-/// Index of the coordinate axis when `axis` is exactly one `+-1` component and two zeros.
+/// Index of the coordinate axis when `axis` is one `+-1` component and two
+/// zeros, each within the surface-agreement tolerance of the exact value:
+/// stored rotation components carry floating-point roundoff.
+///
+/// The position is the first component within tolerance of unit magnitude;
+/// the remaining components must all be within tolerance of zero. A tilted
+/// axis with two sizeable components matches no index.
 fn exact_coordinate_axis(axis: [f64; 3]) -> Option<usize> {
-    let index = axis.iter().position(|value| value.abs() == 1.0)?;
+    let index = axis
+        .iter()
+        .position(|value| (value.abs() - 1.0).abs() <= EPS_SURFACE_AGREEMENT)?;
     axis.iter()
         .enumerate()
-        .all(|(i, value)| i == index || *value == 0.0)
+        .all(|(i, value)| i == index || value.abs() <= EPS_SURFACE_AGREEMENT)
         .then_some(index)
 }
 
