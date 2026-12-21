@@ -6472,7 +6472,7 @@ fn attach_standard_topology_inner(
         let mesh_propagated_endpoint_pairs = if let Some((options, ports)) =
             endpoint_options.as_ref().zip(
                 mesh_cache
-                    .edge_ports(ctx, spine)
+                    .edge_ports(ctx, spine, &edge_faces)
                     .map_err(StandardTopologyError::Codec)?,
             ) {
             let pairs = options
@@ -6518,7 +6518,7 @@ fn attach_standard_topology_inner(
         if let (Some(options), Some(ports)) = (
             constrained_endpoint_options.as_mut(),
             mesh_cache
-                .edge_ports(ctx, spine)
+                .edge_ports(ctx, spine, &edge_faces)
                 .map_err(StandardTopologyError::Codec)?,
         ) {
             let pruned = if deferred_port_edges.iter().any(|deferred| *deferred) {
@@ -6577,7 +6577,7 @@ fn attach_standard_topology_inner(
         }
         let fbb_mesh_ports = if edge_table_form == EdgeTableForm::FbbOnly {
             mesh_cache
-                .edge_ports(ctx, spine)
+                .edge_ports(ctx, spine, &edge_faces)
                 .map_err(StandardTopologyError::Codec)?
         } else {
             None
@@ -6996,7 +6996,7 @@ fn attach_standard_topology_inner(
             return Ok(None);
         }
         if let Some(options) = constrained_endpoint_options.as_ref() {
-            if let Some(ports) = mesh_cache.edge_ports(ctx, spine)? {
+            if let Some(ports) = mesh_cache.edge_ports(ctx, spine, &edge_faces)? {
                 let candidate = fbb::parse_standard_port_endpoint_candidates(
                     ctx,
                     spine,

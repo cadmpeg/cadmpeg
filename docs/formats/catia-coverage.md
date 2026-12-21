@@ -454,7 +454,9 @@ current levels require those matrices and representative fixtures.
   NURBS, and procedural carrier subsets. These are extras until every
   cumulative gate in one closed envelope passes.
 - Every standard topology attempt reports attachment or exactly one failure
-  stage. It also reports curve-support and native-endpoint-pair populations and
+  stage. A trim-handle match on a face outside the current owner pair of that
+  edge row is omitted from coverage, port collapse, and boundary runs. The
+  attempt also reports curve-support and native-endpoint-pair populations and
   partitions the final exact-pruned endpoint domains into empty, singleton, and
   multiple-choice populations with their total choice count. A mesh-quotient
   rejection reports exactly one of input structure, input cardinality,

@@ -714,6 +714,14 @@ stored endpoint relation.
 
 **Need.** A closed solid for one such framing, with the face count and the box matching the stored vertex table or the stored visualization mesh, before that framing is admitted.
 
+### SN-50. Standard boundary graph after non-owner trim matches
+
+**Question.** Which remaining trim, port, and endpoint constraints prevent a closed standard boundary graph after a trim-handle match on a non-owner face is omitted?
+
+**Known.** `catia.md` §5.4. The two `0x60` face references name the owner pair of an edge row. A repeated slot names one face until incidence closure fills the second slot. Coverage, port collapse, and boundary runs keep only trim-handle matches on those owner faces. An owner face with no exact interior match leaves that row unmatched on that face; unmatched placement then uses the rules of §5.4. The decoder emits the body only when the graph closes.
+
+**Need.** Save a part whose standard faces still give up after non-owner matches are omitted. Compare each owner face loop with the edge-row handles, the stored `0x60` curve, and the counted vertex table, then compare the closed shell with the stored visualization mesh.
+
 ### SN-48. Surfacic-rep face mesh
 
 **Question.** Which records state the triangle vertices and indices of a surfacic-rep face mesh?

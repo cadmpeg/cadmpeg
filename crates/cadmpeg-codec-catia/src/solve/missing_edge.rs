@@ -529,16 +529,18 @@ pub(crate) fn expand_deferred_edge_port_components(
 
 /// Per-spine cache of the standard trim-mesh analysis and edge ports so
 /// multiple solver and topology stages reuse one parse per spine.
+type CachedMeshEdgePorts = (Vec<[usize; 2]>, Option<Vec<[u32; 2]>>);
+
 pub(crate) struct StandardMeshCache {
     analysis: std::cell::OnceCell<Option<Arc<StandardMeshAnalysis>>>,
-    edge_ports: std::cell::OnceCell<Option<Vec<[u32; 2]>>>,
+    edge_ports: std::cell::RefCell<Option<CachedMeshEdgePorts>>,
 }
 
 impl StandardMeshCache {
     pub(crate) fn new() -> Self {
         Self {
             analysis: std::cell::OnceCell::new(),
-            edge_ports: std::cell::OnceCell::new(),
+            edge_ports: std::cell::RefCell::new(None),
         }
     }
 
@@ -558,18 +560,25 @@ impl StandardMeshCache {
         &self,
         ctx: &DecodeContext<'_>,
         bytes: &[u8],
+        edge_faces: &[[usize; 2]],
     ) -> Result<Option<Vec<[u32; 2]>>, CodecError> {
-        if let Some(cached) = self.edge_ports.get() {
-            return Ok(cached.clone());
+        if let Some((cached_faces, cached)) = self.edge_ports.borrow().as_ref() {
+            if cached_faces.as_slice() == edge_faces {
+                return Ok(cached.clone());
+            }
         }
         let computed = match self.analysis(ctx, bytes)? {
             Some(analysis) => match global_edge_port_identities(ctx, bytes)? {
-                Some(local_ports) => mesh_edge_ports(analysis, &local_ports)?,
+                Some(local_ports) => match owner_occurrences(analysis, edge_faces) {
+                    Some(owned) => mesh_edge_ports(analysis, &local_ports, &owned)?,
+                    None => None,
+                },
                 None => None,
             },
             None => None,
         };
-        Ok(self.edge_ports.get_or_init(|| computed).clone())
+        *self.edge_ports.borrow_mut() = Some((edge_faces.to_vec(), computed.clone()));
+        Ok(computed)
     }
 }
 
@@ -581,17 +590,24 @@ pub(crate) fn standard_mesh_edge_ports(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<Vec<[u32; 2]>>, CodecError> {
-    StandardMeshCache::new().edge_ports(ctx, bytes)
+    let cache = StandardMeshCache::new();
+    let Some(analysis) = cache.analysis(ctx, bytes)? else {
+        return Ok(None);
+    };
+    let Some(local_ports) = global_edge_port_identities(ctx, bytes)? else {
+        return Ok(None);
+    };
+    mesh_edge_ports(analysis, &local_ports, &analysis.occurrences)
 }
 
 fn mesh_edge_ports(
     analysis: &StandardMeshAnalysis,
     local_ports: &[[u32; 2]],
+    occurrences: &[Vec<MeshEdgeRun>],
 ) -> Result<Option<Vec<[u32; 2]>>, CodecError> {
     let edge_rows = &analysis.edge_rows;
     let cycles = &analysis.cycles;
-    let occurrences = &analysis.occurrences;
-    if local_ports.len() != edge_rows.len() {
+    if local_ports.len() != edge_rows.len() || occurrences.len() != edge_rows.len() {
         return Ok(None);
     }
     let mut union = UnionFind::new(edge_rows.len() * 2);
@@ -853,8 +869,12 @@ pub(crate) fn standard_mesh_edge_runs(
 }
 
 fn mesh_edge_runs(analysis: &StandardMeshAnalysis) -> Vec<MeshEdgeRun> {
+    mesh_edge_runs_from(&analysis.occurrences)
+}
+
+fn mesh_edge_runs_from(occurrences: &[Vec<MeshEdgeRun>]) -> Vec<MeshEdgeRun> {
     let mut runs = Vec::new();
-    for run in analysis.occurrences.iter().flatten() {
+    for run in occurrences.iter().flatten() {
         runs.push(*run);
     }
     runs.sort_by(|left, right| {
@@ -866,6 +886,31 @@ fn mesh_edge_runs(analysis: &StandardMeshAnalysis) -> Vec<MeshEdgeRun> {
         ))
     });
     runs
+}
+
+fn owner_occurrences(
+    analysis: &StandardMeshAnalysis,
+    edge_faces: &[[usize; 2]],
+) -> Option<Vec<Vec<MeshEdgeRun>>> {
+    if analysis.occurrences.len() != edge_faces.len()
+        || analysis.edge_rows.len() != edge_faces.len()
+    {
+        return None;
+    }
+    Some(
+        analysis
+            .occurrences
+            .iter()
+            .zip(edge_faces)
+            .map(|(values, faces)| {
+                values
+                    .iter()
+                    .copied()
+                    .filter(|occurrence| faces.contains(&occurrence.face))
+                    .collect()
+            })
+            .collect(),
+    )
 }
 
 /// Complete repeated standard edge-face slots from exact trim-boundary
@@ -1727,6 +1772,7 @@ enum MeshFaceAssignmentDomain {
 pub(super) struct StandardMeshBoundaryContext {
     analysis: Arc<StandardMeshAnalysis>,
     coverage: Vec<MeshFaceCoverage>,
+    local_ports: Vec<[u32; 2]>,
     edge_ports: Vec<[u32; 2]>,
     edge_runs: Vec<MeshEdgeRun>,
     cycle_lengths: Vec<Vec<usize>>,
@@ -1777,10 +1823,13 @@ impl StandardMeshBoundaryContext {
         let Some(local_ports) = solver_ports(ctx, bytes, global_handle_ports)? else {
             return Ok(None);
         };
-        let Some(edge_ports) = mesh_edge_ports(&analysis, &local_ports)? else {
+        let Some(owned) = owner_occurrences(&analysis, edge_faces) else {
             return Ok(None);
         };
-        let edge_runs = mesh_edge_runs(&analysis);
+        let Some(edge_ports) = mesh_edge_ports(&analysis, &local_ports, &owned)? else {
+            return Ok(None);
+        };
+        let edge_runs = mesh_edge_runs_from(&owned);
         let mut cycle_lengths = Vec::new();
 
         for cycles in &analysis.cycles {
@@ -1792,6 +1841,7 @@ impl StandardMeshBoundaryContext {
         Ok(Some(Self {
             analysis,
             coverage,
+            local_ports,
             edge_ports,
             edge_runs,
             cycle_lengths,
@@ -1806,11 +1856,18 @@ impl StandardMeshBoundaryContext {
         let Some(coverage) = mesh_face_coverage(ctx, &self.analysis, edge_faces)? else {
             return Ok(None);
         };
+        let Some(owned) = owner_occurrences(&self.analysis, edge_faces) else {
+            return Ok(None);
+        };
+        let Some(edge_ports) = mesh_edge_ports(&self.analysis, &self.local_ports, &owned)? else {
+            return Ok(None);
+        };
         Ok(Some(Self {
             analysis: Arc::clone(&self.analysis),
             coverage,
-            edge_ports: self.edge_ports.clone(),
-            edge_runs: self.edge_runs.clone(),
+            local_ports: self.local_ports.clone(),
+            edge_ports,
+            edge_runs: mesh_edge_runs_from(&owned),
             cycle_lengths: self.cycle_lengths.clone(),
         }))
     }
@@ -1891,8 +1948,8 @@ pub(crate) struct MeshFaceBoundaryAssignment {
 }
 
 /// Recover exact face-local mesh coverage without assigning unmatched edge rows
-/// to gaps. A result exists only for a unique trim-handle width and when every
-/// matched interior occurs on one of its two serialized incident faces.
+/// to gaps. Matches on a face outside the current owner pair of that row are
+/// omitted.
 #[cfg(test)]
 fn standard_mesh_face_coverage(
     ctx: &DecodeContext<'_>,
@@ -1912,15 +1969,11 @@ fn mesh_face_coverage(
 ) -> Result<Option<Vec<MeshFaceCoverage>>, CodecError> {
     let edge_rows = &analysis.edge_rows;
     let cycles = &analysis.cycles;
-    let occurrences = &analysis.occurrences;
-    if edge_rows.len() != edge_faces.len() {
+    let Some(owned) = owner_occurrences(analysis, edge_faces) else {
         return Ok(None);
-    }
-    if occurrences.iter().enumerate().any(|(edge, values)| {
-        values
-            .iter()
-            .any(|occurrence| !edge_faces[edge].contains(&occurrence.face))
-    }) {
+    };
+    let occurrences = &owned;
+    if edge_rows.len() != edge_faces.len() {
         return Ok(None);
     }
     let mut occurrences_by_cycle = Vec::new();
@@ -3769,7 +3822,8 @@ fn standard_mesh_assignment_corner_points(
         if edge_rows.len() != edge_points.len() || edge_rows.len() != edge_faces.len() {
             return None;
         }
-        let runs = mesh_edge_runs(analysis);
+        let owned = owner_occurrences(analysis, edge_faces)?;
+        let runs = mesh_edge_runs_from(&owned);
         let assignments = match standard_mesh_missing_edge_assignments_with_cache(
             ctx,
             bytes,
@@ -4928,7 +4982,8 @@ fn mesh_edge_ports_map_local_ports_to_vertex_indices() {
     };
 
     assert_eq!(
-        mesh_edge_ports(&analysis, &[[10, 11]]).expect("compute the mesh edge ports"),
+        mesh_edge_ports(&analysis, &[[10, 11]], &analysis.occurrences)
+            .expect("compute the mesh edge ports"),
         Some(vec![[0, 1]])
     );
 }
