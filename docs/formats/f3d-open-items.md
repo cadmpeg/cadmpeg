@@ -4566,7 +4566,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** Which boundaries define each selected-cell record?
 
-**Known.** The scope names the selected cells in an ordered reference list. The selected-cell type differs from the body-region group type.
+**Known.** The scope names the selected cells in an ordered reference list. The selected-cell type differs from the body-region group type. The sole body-recipe member of a role-`0x0000000500000000` group whose optional references are present can store an empty persistent-reference table. Such a member names no face from which a boundary of the group follows.
 
 **Need.** A relationship between each selected-cell record and the set of body and plane boundaries that enclose it.
 
@@ -4576,7 +4576,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** How do the group and plane lists select neutral tools?
 
-**Known.** A role-4 group at the start of the scope reference table contains ordered body-recipe members. The prefix stores separate group and plane lists. A body-recipe member of a role-`0x0000000500000000` group whose frame carries auxiliary path references can store an empty persistent-reference table; that member names no tool face.
+**Known.** A role-4 group at the start of the scope reference table contains ordered body-recipe members. The prefix stores separate group and plane lists.
 
 **Need.** A same-state identity join for the plane selectors and an assignment for each body-group reference outside the role-4 group.
 

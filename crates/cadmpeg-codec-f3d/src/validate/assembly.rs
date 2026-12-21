@@ -44,8 +44,8 @@ pub(super) fn body_recipe_reference_table_is_admitted(
         || boundary_fill_path_member_is_admitted(scope, group, operand)
 }
 
-/// A `BoundaryFill` body-recipe member can store an empty table when its
-/// role-`0x5` group carries auxiliary paths.
+/// The sole member of a `BoundaryFill` role-`0x5` group whose optional
+/// references are present can store an empty table.
 fn boundary_fill_path_member_is_admitted(
     scope: Option<&DesignParameterScope>,
     group: Option<&records::topology::construction::DesignConstructionOperandGroup>,
@@ -54,12 +54,9 @@ fn boundary_fill_path_member_is_admitted(
     scope.is_some_and(|scope| {
         scope.kind() == crate::records::feature::scope::DesignFeatureKind::BoundaryFill
     }) && group.is_some_and(|group| {
-        operand
-            .owner
-            .group()
-            .is_some_and(|(group_record_index, _)| group_record_index == group.record_index)
-            && group.role() == records::topology::extrude_selection::DesignOperandRole::ROLE_0X5
-            && !group.frame.auxiliary_paths().is_empty()
+        group.role() == records::topology::extrude_selection::DesignOperandRole::ROLE_0X5
+            && matches!(group.members(), [member] if member.value == operand.record_index())
+            && !group.frame.auxiliary_records.is_empty()
     })
 }
 

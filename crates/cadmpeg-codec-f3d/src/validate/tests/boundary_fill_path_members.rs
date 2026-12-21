@@ -4,80 +4,70 @@ use crate::records::{
     feature::scope::{DesignFeatureKind, DesignParameterScope},
     topology::{
         body_recipe::DesignBodyRecipeOperand,
-        construction::{
-            DesignConstructionOperandGroup, DesignConstructionOperandPath,
-            DesignConstructionOperandPathDraft, DesignConstructionOperandRole,
-            DesignConstructionPathPlacement,
-        },
+        construction::{DesignConstructionOperandGroup, DesignConstructionOperandRole},
         extrude_selection::DesignOperandRole,
     },
 };
+use cadmpeg_core::serde_erase::json;
 
-struct Member {
+const STREAM: &str = "f3d:Design/BulkStream.dat";
+
+struct Case {
     kind: DesignFeatureKind,
     role: DesignOperandRole,
-    paths: bool,
-    owner_group: u32,
+    optional_references: bool,
+    second_member: bool,
     group: bool,
 }
 
-const ADMITTED: Member = Member {
+const ADMITTED: Case = Case {
     kind: DesignFeatureKind::BoundaryFill,
     role: DesignOperandRole::ROLE_0X5,
-    paths: true,
-    owner_group: 100,
+    optional_references: true,
+    second_member: false,
     group: true,
 };
 
-fn group(role: DesignOperandRole, paths: bool) -> DesignConstructionOperandGroup {
-    let mut group = super::construction_group::native(false, false)
-        .design_construction_operand_groups
-        .remove(0);
-    group.operand_role = DesignConstructionOperandRole::Other(role);
-    if paths {
-        group
-            .frame
-            .try_set_auxiliary_paths(vec![DesignConstructionOperandPath::try_new(
-                DesignConstructionOperandPathDraft {
-                    record_index: 103,
-                    byte_offset: 1_200,
-                    class_tag: "292".to_owned().try_into().unwrap(),
-                    entity_ref: 55,
-                    entity_ref_offset: 1_257,
-                    placement: DesignConstructionPathPlacement::Compact(true),
-                    scope_record_index: 10,
-                    scope_record_index_offset: 1_270,
-                    nested_record_index: 105,
-                    nested_record_index_offset: 1_281,
-                    following_record_index: 104,
-                    following_byte_offset: 1_297,
-                    following_class_tag: "326".to_owned().try_into().unwrap(),
-                },
-            )
-            .unwrap()])
-            .unwrap();
+fn group(
+    role: DesignOperandRole,
+    optional_references: bool,
+    second_member: bool,
+) -> DesignConstructionOperandGroup {
+    let mut group = json::to_value(
+        &super::construction_group::native(false, false).design_construction_operand_groups[0],
+    )
+    .unwrap();
+    if optional_references {
+        group["frame"]["auxiliary_record_indices"] = cadmpeg_core::json!([103, 106]);
+        group["frame"]["auxiliary_record_offsets"] = cadmpeg_core::json!([1_037, 1_048]);
     }
+    if second_member {
+        group["members"] = cadmpeg_core::json!([101, 107]);
+        group["member_offsets"] = cadmpeg_core::json!([1_026, 1_037]);
+    }
+    let mut group: DesignConstructionOperandGroup = json::from_value(group).unwrap();
+    group.operand_role = DesignConstructionOperandRole::Other(role);
     group
 }
 
-fn operand(owner_group: u32) -> DesignBodyRecipeOperand {
+fn operand() -> DesignBodyRecipeOperand {
     serde_json::from_str(&format!(
-        r#"{{"id":"f3d:Design/BulkStream.dat:design-body-recipe-operand#1100","scope_record_index":10,"group_record_index":{owner_group},"group_member_ordinal":0,"record_index":101,"byte_offset":1100,"class_tag":"308","asset_id":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","asset_id_offset":1144,"context_id":"1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e","context_id_offset":1220,"references":[],"nested_record_index":104,"nested_record_index_offset":1126,"recipe_id":"recipe","next_record_index":105,"next_byte_offset":1340}}"#
+        r#"{{"id":"{STREAM}:design-body-recipe-operand#101","scope_record_index":10,"group_record_index":100,"group_member_ordinal":0,"record_index":101,"byte_offset":1100,"class_tag":"365","asset_id":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","asset_id_offset":1144,"context_id":"1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e","context_id_offset":1224,"references":[],"nested_record_index":104,"nested_record_index_offset":1126,"recipe_id":"{STREAM}:construction-recipe#0","next_record_index":105,"next_byte_offset":1400}}"#
     ))
     .unwrap()
 }
 
-fn admitted(member: Member) -> bool {
+fn admitted(case: Case) -> bool {
     let scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-        member.kind,
+        &format!("{STREAM}:design-parameter-scope#10"),
+        case.kind,
         10,
     );
-    let group = group(member.role, member.paths);
+    let group = group(case.role, case.optional_references, case.second_member);
     crate::validate::assembly::body_recipe_reference_table_is_admitted(
         Some(&scope),
-        member.group.then_some(&group),
-        &operand(member.owner_group),
+        case.group.then_some(&group),
+        &operand(),
     )
 }
 
@@ -87,16 +77,16 @@ fn a_boundary_fill_path_member_admits_an_empty_reference_table() {
 }
 
 #[test]
-fn a_boundary_fill_member_without_auxiliary_paths_refuses_an_empty_reference_table() {
-    assert!(!admitted(Member {
-        paths: false,
+fn a_boundary_fill_member_without_optional_references_refuses_an_empty_reference_table() {
+    assert!(!admitted(Case {
+        optional_references: false,
         ..ADMITTED
     }));
 }
 
 #[test]
 fn a_boundary_fill_group_of_another_role_refuses_an_empty_reference_table() {
-    assert!(!admitted(Member {
+    assert!(!admitted(Case {
         role: DesignOperandRole::BODIES_A,
         ..ADMITTED
     }));
@@ -104,24 +94,101 @@ fn a_boundary_fill_group_of_another_role_refuses_an_empty_reference_table() {
 
 #[test]
 fn a_path_member_outside_boundary_fill_refuses_an_empty_reference_table() {
-    assert!(!admitted(Member {
+    assert!(!admitted(Case {
         kind: DesignFeatureKind::Split,
         ..ADMITTED
     }));
 }
 
 #[test]
-fn a_path_member_of_another_group_refuses_an_empty_reference_table() {
-    assert!(!admitted(Member {
-        owner_group: 200,
+fn a_boundary_fill_member_beside_another_member_refuses_an_empty_reference_table() {
+    assert!(!admitted(Case {
+        second_member: true,
         ..ADMITTED
     }));
 }
 
 #[test]
 fn a_boundary_fill_member_without_its_group_refuses_an_empty_reference_table() {
-    assert!(!admitted(Member {
+    assert!(!admitted(Case {
         group: false,
         ..ADMITTED
     }));
+}
+
+fn nested_frame_findings(optional_references: bool) -> usize {
+    use crate::records::{
+        decal::DesignRecordHeader,
+        identity::{RecordedValue, ReferenceRun},
+        recipes::{
+            ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
+            ConstructionRecipeSelector,
+        },
+    };
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    let mut scope = DesignParameterScope::empty(
+        &format!("{STREAM}:design-parameter-scope#10"),
+        DesignFeatureKind::BoundaryFill,
+        10,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
+            draft.layout_fixture_references();
+            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    {
+        let mut native = crate::test_support::native_fixture::f3d_native_mut(&mut ir);
+        native.design_parameter_scopes = vec![scope];
+        native.design_construction_operand_groups = vec![group(
+            DesignOperandRole::ROLE_0X5,
+            optional_references,
+            false,
+        )];
+        native.design_record_headers = vec![DesignRecordHeader {
+            id: format!("{STREAM}:design-record-header#101"),
+            record_index: 101,
+            class_tag: "365".to_owned().try_into().unwrap(),
+            byte_offset: 1_100,
+        }];
+        native.construction_recipes = vec![ConstructionRecipe {
+            id: format!("{STREAM}:construction-recipe#0"),
+            byte_offset: 1_320,
+            kind: ConstructionRecipeKind::Body,
+            design: Some(ConstructionRecipeDesign {
+                id: RecordedValue {
+                    value: "301".into(),
+                    offset: 1_297,
+                },
+                selector: Some(ConstructionRecipeSelector {
+                    value: 105,
+                    byte_offset: 1_300,
+                }),
+            }),
+            recipe_index: 0,
+            record_index: Some(RecordedValue {
+                value: 104,
+                offset: 0,
+            }),
+        }];
+        native.design_body_recipe_operands = vec![operand()];
+    }
+    let findings = crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
+    });
+    findings
+        .iter()
+        .filter(|finding| {
+            finding.message == "Fusion Design body recipe operand has an invalid nested frame"
+        })
+        .count()
+}
+
+#[test]
+fn validation_admits_an_empty_table_through_the_owner_group_of_a_boundary_fill_member() {
+    assert_eq!(nested_frame_findings(true), 0);
+    assert_eq!(nested_frame_findings(false), 1);
 }
