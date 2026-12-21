@@ -3547,6 +3547,8 @@ The deltas transmit also stores the states before the current mark. The deltas o
 
 The decoder states a base-body feature of kind `Imported` as an imported stored feature with no body binding. A lone import does so only when it owns the current bodies (its `LocalBodies` streams); a part with several imports states each of them, as their bodies can merge into the deltas of the features after them.
 
+The decoder states a mirrored part (`moMirrorStock_c`) as a stored copy that keeps its link to the source part, with no body binding. The link's source part, configuration, mirror plane and placement are unread (`feature.mirrored-part-link-unread`).
+
 A later record names the same mark as an earlier record or a mark nearer the current mark.
 
 ## 4. Topology nodes
