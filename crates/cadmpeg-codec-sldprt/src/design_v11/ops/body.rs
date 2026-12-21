@@ -173,20 +173,6 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
                 kept: Some(Kept::All { form: None }),
             }
         }
-        Some(FeatureClass::Intersect) => {
-            // The bodies, surfaces and planes an intersect meets form regions; it keeps the
-            // regions it does not exclude.
-            reader.unread("the regions an intersect keeps");
-            SplitMode::ByTools {
-                targets: Some(reader.unread_picks("the bodies of an intersect")),
-                tools: SplitTool::Geometry {
-                    tools: reader.unread_picks("the surfaces and planes of an intersect"),
-                    extend: None,
-                },
-                method: None,
-                kept: None,
-            }
-        }
         Some(FeatureClass::CutWithSurface) => {
             let selections = read.faces(reader.record);
             let pair = match selections.as_slice() {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operations of surfaces and curves: thickens, offsets, extensions,
-//! knits, patches, ruled surfaces, and curve features.
+//! knits, patches, ruled surfaces, boundary fills, and curve features.
 
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -8,8 +8,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
 use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::surface::{
-    CurveDefinition, CurveFeature, Extend, ExtendLimit, ImplicitSection, ImplicitSweep, Knit,
-    Patch, PatchBounds, PatchEdge,
+    BoundaryFill, CurveDefinition, CurveFeature, Extend, ExtendLimit, ImplicitSection,
+    ImplicitSweep, Knit, Patch, PatchBounds, PatchEdge,
 };
 use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
@@ -109,6 +109,23 @@ pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
         healing: None,
         federation: None,
         output: UNREAD_OUTPUT,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+/// An intersect (`moSculpt_c`): its tools partition space into cells and it
+/// keeps the cells it does not exclude.
+pub(super) fn boundary_fill(mut reader: Reader<'_>) -> FeatureOperation {
+    reader.unread("the merge and the consumed surfaces of an intersect");
+    FeatureOperation::BoundaryFill(Box::new(BoundaryFill {
+        tools: reader.unread_picks("the tools of an intersect"),
+        cells: vec![reader.unread_picks("the cells an intersect keeps")],
+        regions: None,
+        cap_planar: None,
+        merge: None,
+        tools_after: None,
+        boolean: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
