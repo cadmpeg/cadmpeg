@@ -27,6 +27,7 @@ const TYPE_OFFSET: usize = 25;
 const TYPE_VERTICAL: u32 = 49;
 const TYPE_HORIZONTAL: u32 = 50;
 const TYPE_PARALLEL: u32 = 46;
+// resource-cap: MAX_GROUP = 2
 const MAX_GROUP: u32 = 16;
 
 /// Transfer compact sketch constraints whose type and operands close.
