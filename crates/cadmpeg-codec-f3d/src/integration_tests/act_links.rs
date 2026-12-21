@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::export::WritePath;
 
 use crate::test_support::act_links::f3d_with_act_component_links;
@@ -14,9 +12,7 @@ use crate::F3dCodec;
 fn component_link_root_counts_are_findings_after_a_complete_decode() {
     for links in [vec![(4, 0)], vec![(3, 0), (3, 1)], vec![(3, 1), (4, 0)]] {
         let source = f3d_with_act_component_links(&links);
-        let decoded = F3dCodec
-            .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-            .unwrap();
+        let decoded = crate::test_support::native_fixture::decode_full(&source);
         assert!(!decoded.ir().geometry.bodies.is_empty());
         let native = f3d_native(decoded.ir());
         assert_eq!(native.act_component_links.len(), links.len());
@@ -56,12 +52,11 @@ fn component_link_root_counts_are_findings_after_a_complete_decode() {
 
 #[test]
 fn non_root_component_link_references_patch_and_decode_without_coercion() {
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_act_component_links(&[(4, 0)])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_act_component_links(&[(4, 0)]),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
     let (mut ir, _, fidelity) = decoded.into_parts();
     update_f3d_native(&mut ir, |native| {
         let link = &mut native.act_component_links[0];
@@ -78,9 +73,7 @@ fn non_root_component_link_references_patch_and_decode_without_coercion() {
         .write_to(&mut bytes)
         .unwrap();
     assert!(matches!(report.write_path(), WritePath::Patched { .. }));
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     let native = f3d_native(decoded.ir());
     let link = &native.act_component_links[0];
     assert_eq!(link.references.tracked_entity, 5);
@@ -91,12 +84,11 @@ fn non_root_component_link_references_patch_and_decode_without_coercion() {
 
 #[test]
 fn single_body_component_link_has_no_unresolved_placement_loss() {
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_act_component_links(&[(4, 0)])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_act_component_links(&[(4, 0)]),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert!(decoded
         .report()
@@ -108,12 +100,11 @@ fn single_body_component_link_has_no_unresolved_placement_loss() {
 
 #[test]
 fn multiple_component_links_keep_unread_product_roles_as_a_loss() {
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_act_component_links(&[(3, 0), (4, 0)])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_with_act_component_links(&[(3, 0), (4, 0)]),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
     assert!(decoded
         .report()
         .losses

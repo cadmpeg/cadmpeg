@@ -717,3 +717,309 @@ fn a_zero_based_one_side_edge_names_its_operand_state_and_slot() {
         .message
         .contains("zero-based prefix-reference ordinals"));
 }
+
+#[test]
+fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling() {
+    use crate::history_records::{
+        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag,
+        AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+    use crate::records::dimensions::DesignRecipeReference;
+    use crate::records::feature::scope::DesignFeatureKind;
+    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use crate::records::topology::edge_recipe::{
+        DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
+    };
+
+    let member_stream = "f3d:member-a.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
+    let make_scope = |kind| {
+        let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+            &format!("{member_stream}:design-parameter-scope#10"),
+            kind,
+            10,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(5);
+                draft.previous_history_state_id = Some(4);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        scope
+    };
+    let make_operand = || {
+        let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand =
+            json::from_value(cadmpeg_core::json!({
+                "id": format!("{member_stream}:design-edge-operand#20"),
+                "scope_record_index": 10,
+                "scope_reference_ordinal": 0,
+                "record_index": 20,
+                "byte_offset": 0,
+                "class_tag": "350",
+                "paired_byte_offset": 16,
+                "paired_class_tag": "260",
+                "recipe_record_index": 23,
+                "recipe_record_byte_offset": 32,
+                "recipe_id": format!("{member_stream}:construction-recipe#23"),
+                "recipe_prefix_offset": 43,
+                "recipe_prefix_bytes": "",
+                "recipe_references": [],
+                "recipe_program_offset": 0,
+                "recipe_program": [1],
+                "changed_boundary_edge_slots": [],
+                "deleted_boundary_edge_slots": [],
+                "next_record_index": 24,
+                "next_byte_offset": 160
+            }))
+            .expect("edge operand");
+        operand.recipe_references = vec![
+            DesignRecipeReference {
+                selector: 1,
+                selector_offset: 100,
+                token: "6".to_owned(),
+                token_integer: 0,
+                token_offset: 108,
+                design_reference: 303,
+                design_reference_offset: 116,
+                candidate_faces: Vec::new(),
+                candidate_edges: Vec::new(),
+                alternate_selector_faces: Vec::new(),
+                alternate_selector_edges: Vec::new(),
+                operand_offset: Some(100),
+            },
+            DesignRecipeReference {
+                selector: 1,
+                selector_offset: 120,
+                token: "2".to_owned(),
+                token_integer: 0,
+                token_offset: 128,
+                design_reference: 303,
+                design_reference_offset: 136,
+                candidate_faces: Vec::new(),
+                candidate_edges: Vec::new(),
+                alternate_selector_faces: Vec::new(),
+                alternate_selector_edges: Vec::new(),
+                operand_offset: Some(120),
+            },
+        ];
+        operand.recipe_structure = Some(DesignEdgeRecipeStructure {
+            root: 2,
+            sides: vec![
+                DesignTopologyRecipeSide {
+                    header_value: 0,
+                    payload_prefix: vec![0],
+                    scalars: vec![1, 2],
+                    entries: Vec::new(),
+                },
+                DesignTopologyRecipeSide {
+                    header_value: 0,
+                    payload_prefix: vec![0],
+                    scalars: vec![2, 1],
+                    entries: Vec::new(),
+                },
+            ],
+        });
+        operand
+    };
+    let state = |parent: &str, state_id, topology, next_ref| {
+        (
+            AsmDeltaState {
+                id: format!("{parent}:state#{state_id}"),
+                parent: parent.to_owned(),
+                byte_offset: 0,
+                state_id,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref,
+                node_index: state_id,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(topology),
+            Vec::new(),
+        )
+    };
+    let tag = |entity_ref, token: &str| AsmHistoricalPersistentSubentityTag {
+        entity_ref,
+        entity_kind: AsmHistoricalEntityKind::Face,
+        selector: 1,
+        token: token.to_owned(),
+        token_integer: 0,
+        design_references: vec![303],
+        ordinal: 0,
+    };
+    let sibling_topology = || AsmHistoricalTopology {
+        faces: vec![10, 20],
+        edges: vec![30, 31, 32],
+        face_loops: vec![
+            AsmHistoricalRelation {
+                owner_ref: 10,
+                member_refs: vec![100],
+            },
+            AsmHistoricalRelation {
+                owner_ref: 20,
+                member_refs: vec![200],
+            },
+        ],
+        loop_coedges: vec![
+            AsmHistoricalRelation {
+                owner_ref: 100,
+                member_refs: vec![300, 301],
+            },
+            AsmHistoricalRelation {
+                owner_ref: 200,
+                member_refs: vec![302, 303],
+            },
+        ],
+        coedge_topology: vec![
+            AsmHistoricalCoedge {
+                coedge: 300,
+                owner_loop: 100,
+                edge: 30,
+                next: 301,
+                previous: 301,
+                radial_next: 300,
+            },
+            AsmHistoricalCoedge {
+                coedge: 301,
+                owner_loop: 100,
+                edge: 31,
+                next: 300,
+                previous: 300,
+                radial_next: 302,
+            },
+            AsmHistoricalCoedge {
+                coedge: 302,
+                owner_loop: 200,
+                edge: 31,
+                next: 303,
+                previous: 303,
+                radial_next: 301,
+            },
+            AsmHistoricalCoedge {
+                coedge: 303,
+                owner_loop: 200,
+                edge: 32,
+                next: 302,
+                previous: 302,
+                radial_next: 303,
+            },
+        ],
+        persistent_subentity_tags: vec![tag(10, "6"), tag(20, "2")],
+        ..AsmHistoricalTopology::default()
+    };
+
+    let own_id =
+        "f3d:member-a.f3d@FusionAssetName[Active]/Breps.BlobParts/BREP.own.smbh:asm-history#1";
+    let own_history = crate::test_support::history::history(
+        own_id.to_owned(),
+        0,
+        None,
+        false,
+        vec![
+            state(own_id, 4, AsmHistoricalTopology::default(), None),
+            state(own_id, 5, AsmHistoricalTopology::default(), Some(4)),
+        ],
+    );
+    let sibling_id =
+        "f3d:member-a.f3d@FusionAssetName[Active]/Breps.BlobParts/BREP.sib.smbh:asm-history#2";
+    let sibling_history = crate::test_support::history::history(
+        sibling_id.to_owned(),
+        0,
+        None,
+        false,
+        vec![state(sibling_id, 7, sibling_topology(), None)],
+    );
+    let sibling_dup_id =
+        "f3d:member-a.f3d@FusionAssetName[Active]/Breps.BlobParts/BREP.dup.smbh:asm-history#3";
+    let sibling_dup_history = crate::test_support::history::history(
+        sibling_dup_id.to_owned(),
+        0,
+        None,
+        false,
+        vec![state(sibling_dup_id, 8, sibling_topology(), None)],
+    );
+    let other_member_id =
+        "f3d:member-b.f3d@FusionAssetName[Active]/Breps.BlobParts/BREP.other.smbh:asm-history#4";
+    let other_member_history = crate::test_support::history::history(
+        other_member_id.to_owned(),
+        0,
+        None,
+        false,
+        vec![state(other_member_id, 9, sibling_topology(), None)],
+    );
+
+    // Positive: unique sibling history in the same member binds edge 31 and its source.
+    let scope = make_scope(DesignFeatureKind::RPattern);
+    let scope_histories = HashMap::from([(scope.id.clone(), own_history.id.clone())]);
+    let mut operand = make_operand();
+    let histories = vec![own_history.clone(), sibling_history.clone()];
+    bind_edge_operand_history_candidates(
+        std::slice::from_mut(&mut operand),
+        std::slice::from_ref(&scope),
+        &[],
+        crate::history::binding_histories::BindingHistories::Shared(&histories),
+        &scope_histories,
+    )
+    .unwrap();
+    assert_eq!(operand.resolved_edge_slot, Some(31));
+    assert_eq!(operand.resolved_edge_source.as_deref(), Some("sib.smbh"));
+    assert_eq!(operand.recipe_state_id, Some(7));
+
+    // Negative: two matching sibling histories in the same member stay unresolved.
+    let mut ambiguous = make_operand();
+    let histories = vec![own_history.clone(), sibling_history, sibling_dup_history];
+    bind_edge_operand_history_candidates(
+        std::slice::from_mut(&mut ambiguous),
+        std::slice::from_ref(&scope),
+        &[],
+        crate::history::binding_histories::BindingHistories::Shared(&histories),
+        &scope_histories,
+    )
+    .unwrap();
+    assert_eq!(ambiguous.resolved_edge_slot, None);
+    assert_eq!(ambiguous.resolved_edge_source, None);
+
+    // Negative: matching history in a different archive member stays unresolved.
+    let mut cross_member = make_operand();
+    let histories = vec![own_history.clone(), other_member_history];
+    bind_edge_operand_history_candidates(
+        std::slice::from_mut(&mut cross_member),
+        std::slice::from_ref(&scope),
+        &[],
+        crate::history::binding_histories::BindingHistories::Shared(&histories),
+        &scope_histories,
+    )
+    .unwrap();
+    assert_eq!(cross_member.resolved_edge_slot, None);
+    assert_eq!(cross_member.resolved_edge_source, None);
+
+    // Negative: non-pattern scope kinds stay unresolved.
+    let fillet_scope = make_scope(DesignFeatureKind::Fillet);
+    let fillet_histories = HashMap::from([(fillet_scope.id.clone(), own_history.id.clone())]);
+    let mut fillet_operand = make_operand();
+    let histories = vec![
+        own_history,
+        crate::test_support::history::history(
+            sibling_id.to_owned(),
+            0,
+            None,
+            false,
+            vec![state(sibling_id, 7, sibling_topology(), None)],
+        ),
+    ];
+    bind_edge_operand_history_candidates(
+        std::slice::from_mut(&mut fillet_operand),
+        std::slice::from_ref(&fillet_scope),
+        &[],
+        crate::history::binding_histories::BindingHistories::Shared(&histories),
+        &fillet_histories,
+    )
+    .unwrap();
+    assert_eq!(fillet_operand.resolved_edge_slot, None);
+    assert_eq!(fillet_operand.resolved_edge_source, None);
+}

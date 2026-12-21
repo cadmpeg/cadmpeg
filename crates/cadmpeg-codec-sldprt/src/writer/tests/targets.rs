@@ -106,7 +106,7 @@ fn explicit_cross_dialect_transcode_synthesizes_without_consuming_present_image(
     let record = RetainedSourceRecord::from_bytes(
         "sldprt",
         0,
-        cadmpeg_ir::source_fidelity::RetainedBytes::Inline { data },
+        cadmpeg_ir::source_fidelity::RetainedBytes::Inline { data: data.into() },
     )
     .expect("source image extent");
     fidelity

@@ -3,22 +3,16 @@
 //! component with one Copy/Paste Bodies.
 
 use std::collections::HashMap;
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::design_facts::{operation, pick_records, rows, wire};
-use crate::F3dCodec;
 
 /// The decode of a corpus file, after checking that the neutral model
 /// validates and that the paste resolves its sources and inserts its copies
 /// with a construction.
 fn decoded(bytes: &[u8]) -> cadmpeg_ir::DecodeResult {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+    let result = crate::test_support::native_fixture::decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let code = F3dLossCode::FeaturePasteSourcesUnresolved.kind();
