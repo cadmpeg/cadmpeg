@@ -371,7 +371,6 @@ struct Walker<'a> {
     file: &'a str,
     text: &'a str,
     scope: Vec<String>,
-    test_modules: Vec<String>,
 }
 
 impl Walker<'_> {
@@ -445,11 +444,6 @@ impl Walker<'_> {
     fn items(&mut self, items: &[Item], index: &mut Index) {
         for item in items {
             if is_test_cfg(item_attrs(item)) {
-                if let Item::Mod(module) = item {
-                    if module.content.is_none() {
-                        self.test_modules.push(module.ident.to_string());
-                    }
-                }
                 continue;
             }
             match item {
@@ -1211,6 +1205,19 @@ fn index(root: &Path) -> Index {
     index
 }
 
+fn collect_test_modules(items: &[Item], names: &mut Vec<String>) {
+    for item in items {
+        let Item::Mod(module) = item else { continue };
+        if is_test_cfg(&module.attrs) {
+            if module.content.is_none() {
+                names.push(module.ident.to_string());
+            }
+        } else if let Some((_, nested)) = &module.content {
+            collect_test_modules(nested, names);
+        }
+    }
+}
+
 /// Indexes one crate's non-test sources, given as `(relative path, text)`.
 fn index_sources(sources: &[(String, String)], index: &mut Index) {
     let mut parsed = Vec::new();
@@ -1219,20 +1226,15 @@ fn index_sources(sources: &[(String, String)], index: &mut Index) {
         parsed.push((relative, text, file));
     }
     let mut excluded = Vec::new();
-    for (relative, text, file) in &parsed {
-        let mut walker = Walker {
-            file: relative,
-            text,
-            scope: Vec::new(),
-            test_modules: Vec::new(),
-        };
-        walker.items(&file.items, &mut Index::default());
+    for (relative, _, file) in &parsed {
+        let mut modules = Vec::new();
+        collect_test_modules(&file.items, &mut modules);
         let dir = if relative.ends_with("/lib.rs") || relative.ends_with("/mod.rs") {
             relative.rsplit_once('/').unwrap().0.to_owned()
         } else {
             relative.trim_end_matches(".rs").to_owned()
         };
-        for module in walker.test_modules {
+        for module in modules {
             excluded.push(format!("{dir}/{module}.rs"));
             excluded.push(format!("{dir}/{module}/"));
         }
@@ -1248,7 +1250,6 @@ fn index_sources(sources: &[(String, String)], index: &mut Index) {
             file: relative,
             text,
             scope: Vec::new(),
-            test_modules: Vec::new(),
         };
         walker.items(&file.items, index);
     }

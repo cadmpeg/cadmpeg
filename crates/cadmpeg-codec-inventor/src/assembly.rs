@@ -345,13 +345,12 @@ pub(crate) fn project_occurrences(
     let mut unbuilt_placements = Vec::new();
     let mut suppressed_flagged = 0;
 
+    let resolve = crate::native::ufrx::occurrence_resolver(external_references);
     for source in ufrx_occurrences {
         if source.is_document_entry() {
             continue;
         }
-        let Some(reference) =
-            crate::native::ufrx::resolve_occurrence_reference(source, external_references)
-        else {
+        let Some(reference) = resolve(source) else {
             count_unresolved(
                 &mut unresolved_placements,
                 UnresolvedCause::ExternalReference,

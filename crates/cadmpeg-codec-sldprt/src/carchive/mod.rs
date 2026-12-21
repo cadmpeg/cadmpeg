@@ -414,7 +414,7 @@ fn read<'b>(
         sketch_planes: r.sketch_planes,
         texts: r.texts,
         face_refs: r.face_refs,
-        plane_face_refs: r.plane_face_refs,
+        plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),

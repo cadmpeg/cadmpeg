@@ -4830,6 +4830,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
         }
     }
     let mut regions: Vec<Region> = Vec::new();
+    let mut region_indices = HashMap::<_, usize>::new();
 
     for (component, shell) in grouping.shells.iter().enumerate() {
         let region_label = shell.region;
@@ -4869,9 +4870,10 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             Vec::new(),
             shell_free_vertices,
         ));
-        if let Some(region) = regions.iter_mut().find(|region| region.id == region_id) {
-            region.push_shell(shell_id);
+        if let Some(&index) = region_indices.get(&region_id) {
+            regions[index].push_shell(shell_id);
         } else {
+            region_indices.insert(region_id.clone(), regions.len());
             regions.push(Region::new(region_id, body_id.clone(), vec![shell_id]));
         }
     }

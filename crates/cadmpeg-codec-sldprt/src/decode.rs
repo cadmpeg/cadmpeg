@@ -2427,8 +2427,9 @@ fn push_display_meshes_with_schedule(
         eligible_features,
     } = target;
     let mut display_appearances = DisplayAppearanceIndex::from_ir(ir);
-    let feature_appearance_sources = crate::appearance::feature_assignments(scan)
-        .into_iter()
+    let features = crate::appearance::feature_assignments(scan);
+    let feature_appearance_sources = features
+        .iter()
         .map(|assignment| assignment.feature_source_id)
         .collect::<BTreeSet<_>>();
     let mut matched_feature_sources = BTreeSet::new();
@@ -2473,7 +2474,7 @@ fn push_display_meshes_with_schedule(
         }
         let resolved = crate::appearance::resolve_display_appearances(
             ctx,
-            scan,
+            &features,
             display,
             &display_faces,
             eligible_features,
@@ -5537,6 +5538,17 @@ pub(crate) fn brep_local_sha256(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<S
     model
         .appearance_bindings
         .clone_from(&ir.model.appearance_bindings);
+    model
+        .appearance_bindings
+        .retain(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)));
+    let used: std::collections::HashSet<_> = model
+        .appearance_bindings
+        .iter()
+        .map(|binding| &binding.appearance)
+        .collect();
+    model
+        .appearances
+        .retain(|appearance| used.contains(&appearance.id));
     brep_partition_sha256(ctx, ir.tolerances, geometry, model).0
 }
 
@@ -5554,12 +5566,16 @@ fn brep_local_sha256_in_place(
 ) -> Result<String, CodecError> {
     use std::mem::take;
 
+    let used: std::collections::HashSet<_> = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
+        .map(|binding| &binding.appearance)
+        .collect();
     let mut appearance_partition =
         digest_partition::DigestPartition::split(&mut ir.model.appearances, |appearance| {
-            ir.model.appearance_bindings.iter().any(|binding| {
-                matches!(binding.target.entity, AppearanceTarget::Face(_))
-                    && binding.appearance == appearance.id
-            })
+            used.contains(&appearance.id)
         });
     let mut binding_partition =
         digest_partition::DigestPartition::split(&mut ir.model.appearance_bindings, |binding| {
@@ -5756,8 +5772,6 @@ fn brep_partition_sha256(
     cadmpeg_ir::document::Topology,
     cadmpeg_ir::document::Model,
 ) {
-    use cadmpeg_ir::appearance::AppearanceTarget;
-
     let mut normalized = CadIr::empty();
     normalized.tolerances = tolerances;
     normalized.geometry = geometry;
@@ -5765,16 +5779,6 @@ fn brep_partition_sha256(
     normalized.geometry.bodies.iter_mut().for_each(|body| {
         body.name = None;
         body.color = None;
-    });
-    normalized
-        .model
-        .appearance_bindings
-        .retain(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)));
-    let bindings = &normalized.model.appearance_bindings;
-    normalized.model.appearances.retain(|appearance| {
-        bindings
-            .iter()
-            .any(|binding| binding.appearance == appearance.id)
     });
     (
         cadmpeg_ir::hash::canonical_json_sha256(ctx, &normalized).map_err(Into::into),
@@ -5841,10 +5845,10 @@ fn build_container_report(
     if !geometry_given_up {
         losses.push(
             SldprtLossCode::GeometryParasolidNotTransferred.note(format!(
-            "Parasolid B-rep geometry was not transferred: no partition/deltas stream resolved \
+                "Parasolid B-rep geometry was not transferred: no partition/deltas stream resolved \
              into a topology graph. {payload_sources} payload source(s) were enumerated, \
              {parasolid_sources} carrying Parasolid streams."
-        )),
+            )),
         );
         losses.push(SldprtLossCode::TopologyGraphNotTransferred.note(
             "B-rep topology graph (body/region/shell/face/loop/coedge/edge/vertex) was not built \
