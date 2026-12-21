@@ -463,7 +463,7 @@ current levels require those matrices and representative fixtures.
   trim frame at the plane record's bounding-sphere center when that reading
   closes, and otherwise the plane of the trim record's vertex handles when
   that reading closes. The face loop is the degree-2 cycle of the edges on
-  the plane. Any other point-run table stays unresolved (SN-46).
+  the plane. The count-header kind of a `03 <n> 01` table is `0x01` or `0x02`. Any other point-run table stays unresolved (SN-46).
 - E5 plane carriers store a unit orthogonal frame in the class-`0xc8` record.
   A full-rank endpoint set still solves an orthonormal least-squares frame
   within `2e-3` mm, and a rank-one diameter set still uses the known normal
