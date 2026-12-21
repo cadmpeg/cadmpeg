@@ -3244,6 +3244,13 @@ fn try_decode_standard_population(
             }
         }
     }
+    if topology_attached {
+        if let Err(error) =
+            crate::families::standard::shell_gauge::orient_closed_shell_gauges(ctx, &mut ir)
+        {
+            return Some(Err(error));
+        }
+    }
     if let Err(error) = link_payload_carriers(&ir, &mut unknowns[payload_index], &mut annotations) {
         return Some(Err(error));
     }
