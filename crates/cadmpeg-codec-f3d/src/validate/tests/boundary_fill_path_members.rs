@@ -15,7 +15,7 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 struct Case {
     kind: DesignFeatureKind,
     role: DesignOperandRole,
-    optional_references: bool,
+    optional_references: usize,
     second_member: bool,
     group: bool,
 }
@@ -23,24 +23,24 @@ struct Case {
 const ADMITTED: Case = Case {
     kind: DesignFeatureKind::BoundaryFill,
     role: DesignOperandRole::ROLE_0X5,
-    optional_references: true,
+    optional_references: 2,
     second_member: false,
     group: true,
 };
 
 fn group(
     role: DesignOperandRole,
-    optional_references: bool,
+    optional_references: usize,
     second_member: bool,
 ) -> DesignConstructionOperandGroup {
     let mut group = json::to_value(
         &super::construction_group::native(false, false).design_construction_operand_groups[0],
     )
     .unwrap();
-    if optional_references {
-        group["frame"]["auxiliary_record_indices"] = cadmpeg_core::json!([103, 106]);
-        group["frame"]["auxiliary_record_offsets"] = cadmpeg_core::json!([1_037, 1_048]);
-    }
+    let indices = &[103_u32, 106][..optional_references];
+    let offsets = &[1_037_u64, 1_048][..optional_references];
+    group["frame"]["auxiliary_record_indices"] = cadmpeg_core::json!(indices);
+    group["frame"]["auxiliary_record_offsets"] = cadmpeg_core::json!(offsets);
     if second_member {
         group["members"] = cadmpeg_core::json!([101, 107]);
         group["member_offsets"] = cadmpeg_core::json!([1_026, 1_037]);
@@ -79,7 +79,15 @@ fn a_boundary_fill_path_member_admits_an_empty_reference_table() {
 #[test]
 fn a_boundary_fill_member_without_optional_references_refuses_an_empty_reference_table() {
     assert!(!admitted(Case {
-        optional_references: false,
+        optional_references: 0,
+        ..ADMITTED
+    }));
+}
+
+#[test]
+fn a_boundary_fill_member_with_one_optional_reference_refuses_an_empty_reference_table() {
+    assert!(!admitted(Case {
+        optional_references: 1,
         ..ADMITTED
     }));
 }
@@ -116,7 +124,7 @@ fn a_boundary_fill_member_without_its_group_refuses_an_empty_reference_table() {
     }));
 }
 
-fn nested_frame_findings(optional_references: bool) -> usize {
+fn nested_frame_findings(optional_references: usize) -> usize {
     use crate::records::{
         decal::DesignRecordHeader,
         identity::{RecordedValue, ReferenceRun},
@@ -189,6 +197,6 @@ fn nested_frame_findings(optional_references: bool) -> usize {
 
 #[test]
 fn validation_admits_an_empty_table_through_the_owner_group_of_a_boundary_fill_member() {
-    assert_eq!(nested_frame_findings(true), 0);
-    assert_eq!(nested_frame_findings(false), 1);
+    assert_eq!(nested_frame_findings(2), 0);
+    assert_eq!(nested_frame_findings(0), 1);
 }

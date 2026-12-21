@@ -44,7 +44,7 @@ pub(super) fn body_recipe_reference_table_is_admitted(
         || boundary_fill_path_member_is_admitted(scope, group, operand)
 }
 
-/// The sole member of a `BoundaryFill` role-`0x5` group whose optional
+/// The sole member of a `BoundaryFill` role-`0x5` group whose two optional
 /// references are present can store an empty table.
 fn boundary_fill_path_member_is_admitted(
     scope: Option<&DesignParameterScope>,
@@ -56,7 +56,7 @@ fn boundary_fill_path_member_is_admitted(
     }) && group.is_some_and(|group| {
         group.role() == records::topology::extrude_selection::DesignOperandRole::ROLE_0X5
             && matches!(group.members(), [member] if member.value == operand.record_index())
-            && !group.frame.auxiliary_records.is_empty()
+            && group.frame.auxiliary_records.len() == 2
     })
 }
 
