@@ -528,6 +528,31 @@ fn check_families(pass: &Pass<'_>, findings: &[Finding]) {
     );
 }
 
+/// The rule families of the passes that read stored states.
+const STATE_READERS: &[&str] = &["geometry_payloads", "referential_integrity", "products"];
+
+/// Builds what the passes that `scope` selects share and what is itself built
+/// in parallel, before any pass runs on a worker.
+///
+/// A worker that waits for a nested parallel call may take another pass
+/// meanwhile. Were the call made inside a [`std::sync::OnceLock`], a pass that
+/// needs the same value would wait for its own thread, and the run would never
+/// end.
+fn warm_shared(
+    workers: usize,
+    ids: &crate::index::ModelIndex<'_>,
+    scope: Scope<'_>,
+    states: impl FnOnce(),
+) {
+    if workers < 2 {
+        return;
+    }
+    ids.warm_identities();
+    if scope.runs(STATE_READERS) {
+        states();
+    }
+}
+
 fn validate_model_with_index<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
@@ -539,11 +564,19 @@ fn validate_model_with_index<'ir>(
 
     let mut findings = Vec::new();
     let design_records = std::sync::Arc::new(design::records::DesignRecords::new(ir));
-    // Built by the first pass that reads stored states.
-    let state_records = std::sync::OnceLock::new();
+    // Built once for the passes that read stored states.
+    let state_records: std::sync::OnceLock<std::sync::Arc<design::states::States<'_>>> =
+        std::sync::OnceLock::new();
     let states = || -> &std::sync::Arc<design::states::States<'_>> {
+        debug_assert!(
+            state_records.get().is_some() || RUNNING.with(|running| running.borrow().is_none()),
+            "a parallel pass reads stored states that no family in STATE_READERS names"
+        );
         state_records.get_or_init(|| std::sync::Arc::new(design::states::States::new(ir)))
     };
+    warm_shared(cadmpeg_core::parallelism(), ids, scope, || {
+        states();
+    });
     let doc_records = std::sync::OnceLock::new();
     let appearance_findings = std::sync::OnceLock::new();
     let get_appearance_findings = || -> &Vec<Finding> {
@@ -716,32 +749,32 @@ fn check_topology_rules(
         .then_some(1);
     let passes = vec![
         Pass::new(&["topology"], move |_, findings| {
-            check_coedge_pairing(ir, findings)
+            check_coedge_pairing(ir, findings, item_workers)
         })
         .first(),
         Pass::plain(&["topology"], move |findings| {
-            check_child_list_reciprocity(ir, findings);
+            check_child_list_reciprocity(ir, findings, item_workers);
         })
         .first(),
         Pass::plain(&["topology"], move |findings| {
             check_closed_edges(ir, findings);
         }),
         Pass::plain(&["topology"], move |findings| {
-            check_shell_connectivity(index, findings);
+            check_shell_connectivity(index, findings, item_workers);
         })
         .first(),
         Pass::plain(&["topology"], move |findings| {
             check_loopless_faces(index, findings);
         }),
         Pass::plain(&["topology"], move |findings| {
-            check_solid_edge_uses(index, findings);
+            check_solid_edge_uses(index, findings, item_workers);
         })
         .first(),
         Pass::plain(&["topology"], move |findings| {
             check_partial_topology(ir, findings);
         }),
         Pass::plain(&["topology"], move |findings| {
-            check_wire_topology(ir, findings);
+            check_wire_topology(ir, findings, item_workers);
         })
         .first(),
         Pass::new(
@@ -857,6 +890,9 @@ fn validate_with_annotations<'a>(
     staged.sort_unstable();
     let all_ids = IndexWithStaged { index: ids, staged };
     if record_count(ids.ir()) >= EAGER_RECORDS && cadmpeg_core::parallelism() > 1 {
+        // The annotation task and the model's own warm-up both read the
+        // universe; see [`warm_shared`].
+        ids.warm_identities();
         let checkpoint = ctx.checkpoint();
         let ann_out = std::sync::Mutex::new(None);
         let ann_task = || {
@@ -1146,6 +1182,91 @@ mod pass_tests {
         let mut findings = Vec::new();
         let result = run_passes_on(&ctx, scope, passes(), &mut findings, schedule);
         (result, findings, ctx.usage())
+    }
+
+    /// The states that passes share are built before a parallel run that
+    /// reads them, and are left to the first reader in a serial run.
+    #[test]
+    fn shared_states_are_built_before_parallel_passes() {
+        const PHYSICS: &[crate::report::check::RuleName] = &[crate::rule_name!("physics.test")];
+        const PRODUCTS: &[crate::report::check::RuleName] = &[crate::rule_name!("products.test")];
+        let ir = crate::CadIr::empty();
+        let index = crate::index::ModelIndex::build(&ir);
+        for (workers, what, scope, expected) in [
+            (4, "all", Scope::All, 1),
+            (
+                4,
+                "products",
+                Scope::Route(&Admission::new(PRODUCTS, false)),
+                1,
+            ),
+            (
+                4,
+                "physics",
+                Scope::Route(&Admission::new(PHYSICS, false)),
+                0,
+            ),
+            (1, "all", Scope::All, 0),
+        ] {
+            let mut built = 0;
+            super::warm_shared(workers, &index, scope, || built += 1);
+            assert_eq!(built, expected, "{workers} workers, {what}");
+        }
+    }
+
+    /// Validation of a document with several design scopes returns, however
+    /// its passes meet on the pool's workers. The runs are in a child process,
+    /// which sets its own thread count and can be stopped when it hangs.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn validation_of_several_scopes_always_returns() {
+        const CHILD: &str = "CADMPEG_TEST_VALIDATE_SCOPES";
+        const ROUNDS: usize = 200;
+        const LIMIT: Duration = Duration::from_secs(120);
+        if std::env::var_os(CHILD).is_some() {
+            let mut ir = crate::validate::design::fixture::document();
+            let scope = ir.design.scopes[0].clone();
+            ir.design.scopes.extend(vec![scope; 63]);
+            let point = ir.geometry.points[0].clone();
+            ir.geometry
+                .points
+                .extend((0..super::EAGER_RECORDS).map(|at| {
+                    let mut point = point.clone();
+                    point.id = crate::validate::design::fixture::id("point", &at.to_string());
+                    point
+                }));
+            for _ in 0..ROUNDS {
+                let arena = DecodeArena::new();
+                let policy = DecodePolicy::default();
+                let ctx = DecodeContext::for_loaded_input(&arena, &policy, 1_000_000).unwrap();
+                super::validate_neutral_for_decode(&ctx, &ir).unwrap();
+            }
+            return;
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "validate::pass_tests::validation_of_several_scopes_always_returns",
+            ])
+            .env(CHILD, "1")
+            .env(cadmpeg_core::parallelism::THREADS_ENV, "32")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if started.elapsed() > LIMIT {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let status = status.expect("validation did not return: its passes wait for each other");
+        assert!(status.success(), "{status}");
     }
 
     /// Passes run on worker threads report the findings, charges and
