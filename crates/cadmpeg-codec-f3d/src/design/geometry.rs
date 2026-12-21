@@ -3675,6 +3675,7 @@ fn sketch_arrangement_faces_with_nodes(
     let mut endpoint_nodes = HashSet::new();
     let mut pending = Vec::<(SketchProfileBoundaryUse, usize)>::new();
     let mut circles = Vec::new();
+    let mut closed_nurbs = Vec::new();
     let mut candidate_uses = Vec::new();
     if all_curves || sketch.profiles.is_empty() {
         for entity in work
@@ -3719,11 +3720,25 @@ fn sketch_arrangement_faces_with_nodes(
             continue;
         }
         let range = geometric!(sketch_geometry_parameter_range(&entity.geometry));
-        for point in [
+        let start_node = arrangement_node(
+            &mut nodes,
             geometric!(sketch_geometry_point(&entity.geometry, range[0], ctx)?),
+            tolerance,
+        );
+        let end_node = arrangement_node(
+            &mut nodes,
             geometric!(sketch_geometry_point(&entity.geometry, range[1], ctx)?),
-        ] {
-            endpoint_nodes.insert(arrangement_node(&mut nodes, point, tolerance));
+            tolerance,
+        );
+        endpoint_nodes.insert(start_node);
+        endpoint_nodes.insert(end_node);
+        if start_node == end_node
+            && matches!(
+                &entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Nurbs(_))
+            )
+        {
+            closed_nurbs.push((index, range));
         }
         let id = entity.id().clone();
         pending.push((
@@ -3788,6 +3803,43 @@ fn sketch_arrangement_faces_with_nodes(
                 },
                 curve,
             ));
+        }
+    }
+    for (index, range) in closed_nurbs {
+        let entity = &entities[index];
+        // A closed nonperiodic NURBS with only its coinciding endpoint node
+        // deduplicates to a single parameter in `split_parameters_for_nodes`,
+        // returning `None`; treat both `None` and `< 3` parameters as needing
+        // a synthetic interior split node so it forms two distinct-node edges.
+        let parameters = arrangement_split_parameters_with_context(
+            &entity.geometry,
+            range,
+            &nodes,
+            tolerance,
+            ctx,
+        )?;
+        if parameters.is_some_and(|parameters| parameters.len() >= 3) {
+            continue;
+        }
+        let mut added = false;
+        for fraction in [0.5, 0.25, 0.75] {
+            let ordinary = range[0] + (range[1] - range[0]) * fraction;
+            let parameter = if ordinary.is_finite() {
+                ordinary
+            } else {
+                geometric!(cadmpeg_ir::math::interpolate(range[0], range[1], fraction)).get()
+            };
+            let point = geometric!(sketch_geometry_point(&entity.geometry, parameter, ctx)?);
+            let count = nodes.len();
+            let node = arrangement_node(&mut nodes, point, tolerance);
+            if nodes.len() > count {
+                synthetic_nodes.push(node);
+                added = true;
+                break;
+            }
+        }
+        if !added {
+            return Ok(None);
         }
     }
     let mut split_pending = Vec::new();

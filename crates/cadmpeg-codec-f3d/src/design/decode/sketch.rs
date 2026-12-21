@@ -4423,7 +4423,7 @@ fn push_unlisted_group_member_loss(
     )));
 }
 
-const SKETCH_POINT_TYPE_GUID: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
+pub(crate) const SKETCH_POINT_TYPE_GUID: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
 pub(crate) const CURRENT_SKETCH_POINT_TYPE: (&str, u32, &str) =
     (SKETCH_POINT_TYPE_GUID, 11, "Geometry");
 const DERIVED_SKETCH_POINT_TYPE: (&str, u32, &str) =
@@ -5228,6 +5228,15 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
     planar_curve_tail_for_payload(payload, geometry_offset, PLANAR_ANALYTIC_PAYLOAD_LEN)
 }
 
+#[cfg(test)]
+pub(crate) fn planar_curve_tail_for_test(
+    payload: &[u8],
+    geometry_offset: usize,
+    payload_len: usize,
+) -> Option<PlanarCurveTail> {
+    planar_curve_tail_for_payload(payload, geometry_offset, payload_len)
+}
+
 fn planar_curve_tail_for_payload(
     payload: &[u8],
     geometry_offset: usize,
@@ -5245,7 +5254,7 @@ fn planar_curve_tail_for_payload(
         cursor += 11;
     }
     if !(1..=3).contains(&references) {
-        return None;
+        return inline_guid_control_frame_tail(payload, start);
     }
     let pad = if references == 1 { 5 } else { 3 };
     let pad_bytes = tail.get(cursor..cursor + pad)?;
@@ -5279,6 +5288,47 @@ fn planar_curve_tail_for_payload(
             }),
         short: false,
         fixed: (references == 2).then_some(fixed == 1),
+    })
+}
+
+/// Read a planar line tail whose two point references carry an inline
+/// sketch-point type GUID: two 51-byte entries (`0x01`, u32 record index,
+/// four zero bytes, u32 length `36`, ASCII `SKETCH_POINT_TYPE_GUID`, two zero
+/// bytes) followed by pad `[1, 0, 0]`, three zero opaque bytes, zero marker,
+/// zero u32 lane, zero flag byte, and trailing byte `1`. That form marks a
+/// spline control-frame line, which is construction geometry and bounds no
+/// profile loop.
+fn inline_guid_control_frame_tail(payload: &[u8], start: usize) -> Option<PlanarCurveTail> {
+    const GUID_BYTES: &[u8] = SKETCH_POINT_TYPE_GUID.as_bytes();
+    const GUID_LEN: u32 = 36;
+    const REF_LEN: usize = 51;
+    const TRAILER: [u8; 13] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+
+    let tail = payload.get(start..)?;
+    let mut cursor = 0usize;
+    for _ in 0..2 {
+        let entry = tail.get(cursor..cursor + REF_LEN)?;
+        if entry[0] != 1
+            || View::u32_le_at(entry, 1)? == 0
+            || entry[5..9] != [0; 4]
+            || View::u32_le_at(entry, 9)? != GUID_LEN
+            || &entry[13..49] != GUID_BYTES
+            || entry[49..51] != [0; 2]
+        {
+            return None;
+        }
+        cursor += REF_LEN;
+    }
+    // pad = [1, 0, 0], opaque = [0, 0, 0], marker = 0, lane = 0 (u32),
+    // flag = 0, followed by byte 1.
+    if tail.get(cursor..cursor + TRAILER.len()) != Some(&TRAILER[..]) {
+        return None;
+    }
+    Some(PlanarCurveTail {
+        marker: 0,
+        construction: Some(true),
+        short: false,
+        fixed: Some(false),
     })
 }
 
