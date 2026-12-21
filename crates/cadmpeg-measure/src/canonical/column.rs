@@ -4007,6 +4007,14 @@ impl CurveSpanPower {
         Some(speeds)
     }
 
+    /// Evaluate local position and first derivative in pure IEEE-754 binary64
+    /// Horner form (no FMA), guarded by the `5e-13` reference-scale L1 error
+    /// bound for both position and derivative.
+    #[inline]
+    pub(crate) fn point_and_tangent(&self, t: f64) -> Option<(Point3, Vector3)> {
+        self.sample_local(t)
+    }
+
     #[inline]
     pub(crate) fn sample_local(&self, t: f64) -> Option<(Point3, Vector3)> {
         if !self.usable {

@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Radial-ring, child-list, wire ownership and shell connectivity checks.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
 
 use crate::document::CadIr;
 use crate::geometry::SurfaceGeometry;
 use crate::index::identities::BorrowedIdentities;
-use crate::index::{ModelIndex, StandardIndex};
+use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use crate::report::{
     check::{Check, Finding},
     Severity,
@@ -14,11 +19,46 @@ use crate::report::{
 use crate::topology::RegionUnstated;
 use crate::validate::{record_finding, record_related_finding};
 
-#[derive(Clone, Copy)]
-enum RadialStatus {
-    Closed(usize),
-    DoesNotClose,
-    CrossesEdge,
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
+type FastSet<K> = HashSet<K, FastBuildHasher>;
+
+const STATUS_UNCLASSIFIED: u8 = 0;
+const STATUS_DOES_NOT_CLOSE: u8 = 1;
+const STATUS_CROSSES_EDGE: u8 = 2;
+const STATUS_CLOSED_OTHER: u8 = 3;
+const STATUS_CLOSED_TWO: u8 = 4;
+
+const PARALLEL_THRESHOLD: usize = 8192;
+
+fn run_indexed_chunks<T: Send>(
+    total: usize,
+    chunk_size: usize,
+    workers: usize,
+    f: impl Fn(usize, usize) -> T + Sync,
+) -> Vec<T> {
+    let chunk_count = total.div_ceil(chunk_size);
+    if chunk_count <= 1 || workers <= 1 {
+        return vec![f(0, total)];
+    }
+    let next = AtomicUsize::new(0);
+    let out: Mutex<Vec<Option<T>>> = Mutex::new((0..chunk_count).map(|_| None).collect());
+    let helper = || loop {
+        let idx = next.fetch_add(1, Ordering::Relaxed);
+        if idx >= chunk_count {
+            break;
+        }
+        let start = idx * chunk_size;
+        let end = (start + chunk_size).min(total);
+        let value = f(start, end);
+        out.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[idx] = Some(value);
+    };
+    cadmpeg_core::parallelism::join_pool(workers.min(chunk_count) - 1, &helper, helper);
+    out.into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// Each coedge is in a ring of coedges of its edge that closes, and the two of
@@ -29,12 +69,20 @@ pub(in crate::validate) fn check_coedge_pairing(
     ir: &CadIr,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    let by_id = BorrowedIdentities::build(|add| {
-        for coedge in &ir.geometry.coedges {
-            add(coedge.id.as_str(), coedge);
-        }
-    });
-    let partial_shells: std::collections::HashSet<&str> = ir
+    let coedges = &ir.geometry.coedges;
+    let n = coedges.len();
+    if n == 0 {
+        return Ok(());
+    }
+    let workers = cadmpeg_core::parallelism();
+    let mut by_id: FastMap<&str, u32> =
+        HashMap::with_capacity_and_hasher(n, FastBuildHasher::default());
+    for (idx, coedge) in coedges.iter().enumerate() {
+        let idx_u32 = u32::try_from(idx)
+            .map_err(|_| CodecError::malformed("coedge count exceeds dense index capacity"))?;
+        by_id.insert(coedge.id.as_str(), idx_u32);
+    }
+    let partial_shells: FastSet<&str> = ir
         .geometry
         .shells
         .iter()
@@ -48,259 +96,375 @@ pub(in crate::validate) fn check_coedge_pairing(
                 .map(|face| face.shell.as_str()),
         )
         .collect();
-    let partial_faces: std::collections::HashSet<&str> = ir
-        .geometry
-        .faces
-        .iter()
-        .filter(|face| partial_shells.contains(face.shell.as_str()))
-        .map(|face| face.id.as_str())
-        .collect();
-    let partial_loops: std::collections::HashSet<&str> = ir
-        .geometry
-        .loops
-        .iter()
-        .filter(|loop_| partial_faces.contains(loop_.face.as_str()))
-        .map(|loop_| loop_.id.as_str())
-        .collect();
-    let mut statuses = BorrowedIdentities::new();
-    for coedge in &ir.geometry.coedges {
-        let start = coedge.id.as_str();
-        if statuses.contains(start) {
-            continue;
+    let partial_loops: FastSet<&str> = if partial_shells.is_empty() {
+        FastSet::default()
+    } else {
+        let partial_faces: FastSet<&str> = ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| partial_shells.contains(face.shell.as_str()))
+            .map(|face| face.id.as_str())
+            .collect();
+        if partial_faces.is_empty() {
+            FastSet::default()
+        } else {
+            ir.geometry
+                .loops
+                .iter()
+                .filter(|loop_| partial_faces.contains(loop_.face.as_str()))
+                .map(|loop_| loop_.id.as_str())
+                .collect()
         }
-        let expected_edge = &coedge.edge;
-        let mut path = Vec::<&str>::new();
-        let mut positions = BorrowedIdentities::new();
-        let mut current = start;
-        loop {
-            if let Some(status) = statuses.get(current).copied() {
-                let status = match status {
-                    RadialStatus::Closed(_) => RadialStatus::DoesNotClose,
-                    status => status,
-                };
-                for member in path {
-                    statuses.insert(member, status);
-                }
-                break;
-            }
-            if let Some(&cycle_start) = positions.get(current) {
-                let cycle_len = path.len() - cycle_start;
-                for &member in &path[cycle_start..] {
-                    statuses.insert(member, RadialStatus::Closed(cycle_len));
-                }
-                for &member in &path[..cycle_start] {
-                    statuses.insert(member, RadialStatus::DoesNotClose);
-                }
-                break;
-            }
-            positions.insert(current, path.len());
-            path.push(current);
-            let Some(current_coedge) = by_id.get(current) else {
-                for member in path {
-                    statuses.insert(member, RadialStatus::DoesNotClose);
-                }
-                break;
-            };
-            let Some(next) = by_id.get(current_coedge.radial_next.as_str()) else {
-                for member in path {
-                    statuses.insert(member, RadialStatus::DoesNotClose);
-                }
-                break;
-            };
-
-            if next.edge != *expected_edge {
-                for member in path {
-                    statuses.insert(member, RadialStatus::CrossesEdge);
-                }
-                break;
-            }
-            current = next.id.as_str();
-        }
-    }
-    for coedge in &ir.geometry.coedges {
-        let owner = Some(coedge.id.as_str());
-        let status = statuses
-            .get(coedge.id.as_str())
-            .copied()
-            .ok_or_else(|| CodecError::malformed("radial ring has no classified status"))?;
-        match status {
-            RadialStatus::CrossesEdge => {
-                record_finding(
-                    findings,
-                    Check::CoedgePairing,
-                    Severity::Error,
-                    owner,
-                    crate::rule!(
-                        "topology.radial-ring-crosses-edges",
-                        "radial ring crosses edges"
-                    ),
-                );
-                record_finding(
-                    findings,
-                    Check::CoedgePairing,
-                    Severity::Error,
-                    owner,
-                    crate::rule!(
-                        "topology.radial-ring-does-not-close",
-                        "radial ring does not close"
-                    ),
-                );
-            }
-            RadialStatus::DoesNotClose => {
-                record_finding(
-                    findings,
-                    Check::CoedgePairing,
-                    Severity::Error,
-                    owner,
-                    crate::rule!(
-                        "topology.radial-ring-does-not-close",
-                        "radial ring does not close"
-                    ),
-                );
-            }
-            RadialStatus::Closed(2) => {
-                if let Some(other) = by_id.get(coedge.radial_next.as_str()) {
-                    let partial = [coedge, other]
-                        .iter()
-                        .any(|coedge| partial_loops.contains(coedge.owner_loop.as_str()));
-                    if other.sense == coedge.sense && !partial {
-                        record_finding(
-                            findings,
-                            Check::CoedgePairing,
-                            Severity::Warning,
-                            owner,
-                            crate::rule!(
-                                "topology.two-member-radial-ring-equal-coedge",
-                                "two-member radial ring has equal coedge senses"
-                            ),
-                        );
+    };
+    let (radial_next, same_edge): (Vec<u32>, Vec<bool>) = if n >= PARALLEL_THRESHOLD && workers > 1
+    {
+        let chunks = run_indexed_chunks(n, 4096, workers, |start, end| {
+            let mut nexts = Vec::with_capacity(end - start);
+            let mut same = Vec::with_capacity(end - start);
+            for coedge in &coedges[start..end] {
+                match by_id.get(coedge.radial_next.as_str()).copied() {
+                    Some(next_idx) => {
+                        let next_coedge = &coedges[index_from_u32(next_idx)];
+                        nexts.push(next_idx);
+                        same.push(next_coedge.edge == coedge.edge);
+                    }
+                    None => {
+                        nexts.push(u32::MAX);
+                        same.push(false);
                     }
                 }
             }
-            RadialStatus::Closed(_) => {}
+            (nexts, same)
+        });
+        let mut nexts = Vec::with_capacity(n);
+        let mut same = Vec::with_capacity(n);
+        for (mut c_nexts, mut c_same) in chunks {
+            nexts.append(&mut c_nexts);
+            same.append(&mut c_same);
         }
+        (nexts, same)
+    } else {
+        let mut nexts = Vec::with_capacity(n);
+        let mut same = Vec::with_capacity(n);
+        for coedge in coedges {
+            match by_id.get(coedge.radial_next.as_str()).copied() {
+                Some(next_idx) => {
+                    let next_coedge = &coedges[index_from_u32(next_idx)];
+                    nexts.push(next_idx);
+                    same.push(next_coedge.edge == coedge.edge);
+                }
+                None => {
+                    nexts.push(u32::MAX);
+                    same.push(false);
+                }
+            }
+        }
+        (nexts, same)
+    };
+    drop(by_id);
+
+    let mut statuses: Vec<u8> = std::iter::repeat_n(STATUS_UNCLASSIFIED, n).collect();
+    let mut path: Vec<u32> = Vec::new();
+    let mut pos_stamp: Vec<(u32, u32)> = std::iter::repeat_n((0, 0), n).collect();
+    let mut epoch = 0_u32;
+    for start in 0..n {
+        if statuses[start] != STATUS_UNCLASSIFIED {
+            continue;
+        }
+        if epoch == u32::MAX {
+            pos_stamp.fill((0, 0));
+            epoch = 1;
+        } else {
+            epoch += 1;
+        }
+        path.clear();
+        let Ok(mut current) = u32::try_from(start) else {
+            return Err(CodecError::malformed("coedge index exceeds dense capacity"));
+        };
+        loop {
+            let cur_idx = index_from_u32(current);
+            let existing = statuses[cur_idx];
+            if existing != STATUS_UNCLASSIFIED {
+                let status = if existing >= STATUS_CLOSED_OTHER {
+                    STATUS_DOES_NOT_CLOSE
+                } else {
+                    existing
+                };
+                for &member in &path {
+                    statuses[index_from_u32(member)] = status;
+                }
+                break;
+            }
+            if pos_stamp[cur_idx].0 == epoch {
+                let cycle_start = index_from_u32(pos_stamp[cur_idx].1);
+                let cycle_len = path.len() - cycle_start;
+                let cycle_status = if cycle_len == 2 {
+                    STATUS_CLOSED_TWO
+                } else {
+                    STATUS_CLOSED_OTHER
+                };
+                for &member in &path[cycle_start..] {
+                    statuses[index_from_u32(member)] = cycle_status;
+                }
+                for &member in &path[..cycle_start] {
+                    statuses[index_from_u32(member)] = STATUS_DOES_NOT_CLOSE;
+                }
+                break;
+            }
+            let pos_u32 = u32::try_from(path.len())
+                .map_err(|_| CodecError::malformed("radial ring exceeds dense index capacity"))?;
+            pos_stamp[cur_idx] = (epoch, pos_u32);
+            path.push(current);
+            let next = radial_next[cur_idx];
+            if next == u32::MAX {
+                for &member in &path {
+                    statuses[index_from_u32(member)] = STATUS_DOES_NOT_CLOSE;
+                }
+                break;
+            }
+            if !same_edge[cur_idx] {
+                for &member in &path {
+                    statuses[index_from_u32(member)] = STATUS_CROSSES_EDGE;
+                }
+                break;
+            }
+            current = next;
+        }
+    }
+
+    let emit_range = |start: usize, end: usize, out: &mut Vec<Finding>| {
+        for idx in start..end {
+            let coedge = &coedges[idx];
+            let owner = Some(coedge.id.as_str());
+            match statuses[idx] {
+                STATUS_CROSSES_EDGE => {
+                    record_finding(
+                        out,
+                        Check::CoedgePairing,
+                        Severity::Error,
+                        owner,
+                        crate::rule!(
+                            "topology.radial-ring-crosses-edges",
+                            "radial ring crosses edges"
+                        ),
+                    );
+                    record_finding(
+                        out,
+                        Check::CoedgePairing,
+                        Severity::Error,
+                        owner,
+                        crate::rule!(
+                            "topology.radial-ring-does-not-close",
+                            "radial ring does not close"
+                        ),
+                    );
+                }
+                STATUS_DOES_NOT_CLOSE => {
+                    record_finding(
+                        out,
+                        Check::CoedgePairing,
+                        Severity::Error,
+                        owner,
+                        crate::rule!(
+                            "topology.radial-ring-does-not-close",
+                            "radial ring does not close"
+                        ),
+                    );
+                }
+                STATUS_CLOSED_TWO => {
+                    let next_idx = radial_next[idx];
+                    if next_idx != u32::MAX {
+                        let other = &coedges[index_from_u32(next_idx)];
+                        let partial = !partial_loops.is_empty()
+                            && (partial_loops.contains(coedge.owner_loop.as_str())
+                                || partial_loops.contains(other.owner_loop.as_str()));
+                        if other.sense == coedge.sense && !partial {
+                            record_finding(
+                                out,
+                                Check::CoedgePairing,
+                                Severity::Warning,
+                                owner,
+                                crate::rule!(
+                                    "topology.two-member-radial-ring-equal-coedge",
+                                    "two-member radial ring has equal coedge senses"
+                                ),
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    if n >= PARALLEL_THRESHOLD && workers > 1 {
+        let chunks = run_indexed_chunks(n, 4096, workers, |start, end| {
+            let mut local = Vec::new();
+            emit_range(start, end, &mut local);
+            local
+        });
+        for mut chunk in chunks {
+            findings.append(&mut chunk);
+        }
+    } else {
+        emit_range(0, n, findings);
     }
     Ok(())
 }
 
 pub(in crate::validate) fn check_wire_topology(ir: &CadIr, findings: &mut Vec<Finding>) {
-    let coedge_edges = BorrowedIdentities::build(|add| {
-        for coedge in &ir.geometry.coedges {
-            add(coedge.edge.as_str(), ());
+    let workers = cadmpeg_core::parallelism();
+    let mut coedge_edges: FastSet<&str> =
+        HashSet::with_capacity_and_hasher(ir.geometry.coedges.len(), FastBuildHasher::default());
+    for coedge in &ir.geometry.coedges {
+        coedge_edges.insert(coedge.edge.as_str());
+    }
+    let mut edge_vertices: FastSet<&str> =
+        HashSet::with_capacity_and_hasher(ir.geometry.edges.len() * 2, FastBuildHasher::default());
+    for edge in &ir.geometry.edges {
+        for vertex in edge.vertices() {
+            edge_vertices.insert(vertex.as_str());
         }
-    });
-    let edge_vertices = BorrowedIdentities::build(|add| {
-        for edge in &ir.geometry.edges {
-            for vertex in edge.vertices() {
-                add(vertex.as_str(), ());
-            }
+    }
+    let mut loop_vertices: FastSet<&str> = FastSet::default();
+    for loop_ in &ir.geometry.loops {
+        for vertex in loop_.vertices() {
+            loop_vertices.insert(vertex.as_str());
         }
-    });
-    let loop_vertices = BorrowedIdentities::build(|add| {
-        for loop_ in &ir.geometry.loops {
-            for vertex in loop_.vertices() {
-                add(vertex.as_str(), ());
-            }
-        }
-    });
-    let wire_owners = BorrowedIdentities::build(|add| {
-        for shell in &ir.geometry.shells {
-            for edge in shell.wire_edges() {
-                add(edge.as_str(), ());
-            }
-        }
-    });
-    let free_owners = BorrowedIdentities::build(|add| {
-        for shell in &ir.geometry.shells {
-            for vertex in shell.free_vertices() {
-                add(vertex.as_str(), ());
-            }
-        }
-    });
+    }
+    let mut wire_owners: FastMap<&str, u32> = FastMap::default();
+    let mut free_owners: FastMap<&str, u32> = FastMap::default();
     for shell in &ir.geometry.shells {
         for edge in shell.wire_edges() {
-            if coedge_edges.contains(edge.as_str()) {
-                record_finding(
-                    findings,
-                    Check::WireTopology,
-                    Severity::Error,
-                    Some(shell.id.as_str()),
-                    crate::rule!(
-                        "topology.wire-edge-also-referenced-coedge",
-                        "wire edge is also referenced by a coedge"
-                    ),
-                );
-            }
+            *wire_owners.entry(edge.as_str()).or_insert(0) += 1;
         }
         for vertex in shell.free_vertices() {
-            if edge_vertices.contains(vertex.as_str()) {
+            *free_owners.entry(vertex.as_str()).or_insert(0) += 1;
+        }
+    }
+    let emit_shells = |start: usize, end: usize, out: &mut Vec<Finding>| {
+        for shell in &ir.geometry.shells[start..end] {
+            for edge in shell.wire_edges() {
+                if coedge_edges.contains(edge.as_str()) {
+                    record_finding(
+                        out,
+                        Check::WireTopology,
+                        Severity::Error,
+                        Some(shell.id.as_str()),
+                        crate::rule!(
+                            "topology.wire-edge-also-referenced-coedge",
+                            "wire edge is also referenced by a coedge"
+                        ),
+                    );
+                }
+            }
+            for vertex in shell.free_vertices() {
+                if edge_vertices.contains(vertex.as_str()) {
+                    record_finding(
+                        out,
+                        Check::WireTopology,
+                        Severity::Error,
+                        Some(shell.id.as_str()),
+                        crate::rule!(
+                            "topology.free-vertex-also-referenced-edge",
+                            "free vertex is also referenced by an edge"
+                        ),
+                    );
+                }
+            }
+        }
+    };
+    if ir.geometry.shells.len() >= PARALLEL_THRESHOLD && workers > 1 {
+        for mut chunk in run_indexed_chunks(ir.geometry.shells.len(), 2048, workers, |s, e| {
+            let mut local = Vec::new();
+            emit_shells(s, e, &mut local);
+            local
+        }) {
+            findings.append(&mut chunk);
+        }
+    } else {
+        emit_shells(0, ir.geometry.shells.len(), findings);
+    }
+    let emit_edges = |start: usize, end: usize, out: &mut Vec<Finding>| {
+        for edge in &ir.geometry.edges[start..end] {
+            if !coedge_edges.contains(edge.id.as_str())
+                && wire_owners.get(edge.id.as_str()).copied().unwrap_or(0) != 1
+            {
                 record_finding(
-                    findings,
+                    out,
                     Check::WireTopology,
                     Severity::Error,
-                    Some(shell.id.as_str()),
+                    Some(edge.id.as_str()),
                     crate::rule!(
-                        "topology.free-vertex-also-referenced-edge",
-                        "free vertex is also referenced by an edge"
+                        "topology.wire-edge-must-belong-exactly-one",
+                        "wire edge must belong to exactly one shell"
                     ),
                 );
             }
         }
-    }
-    for edge in &ir.geometry.edges {
-        if !coedge_edges.contains(edge.id.as_str())
-            && wire_owners.match_count(edge.id.as_str()) != 1
-        {
-            record_finding(
-                findings,
-                Check::WireTopology,
-                Severity::Error,
-                Some(edge.id.as_str()),
-                crate::rule!(
-                    "topology.wire-edge-must-belong-exactly-one",
-                    "wire edge must belong to exactly one shell"
-                ),
-            );
+    };
+    if ir.geometry.edges.len() >= PARALLEL_THRESHOLD && workers > 1 {
+        for mut chunk in run_indexed_chunks(ir.geometry.edges.len(), 4096, workers, |s, e| {
+            let mut local = Vec::new();
+            emit_edges(s, e, &mut local);
+            local
+        }) {
+            findings.append(&mut chunk);
         }
+    } else {
+        emit_edges(0, ir.geometry.edges.len(), findings);
     }
-    for vertex in &ir.geometry.vertices {
-        let owner_count = free_owners.match_count(vertex.id.as_str());
-        if owner_count > 1
-            || (!edge_vertices.contains(vertex.id.as_str())
-                && !loop_vertices.contains(vertex.id.as_str())
-                && owner_count != 1)
-        {
-            record_finding(
-                findings,
-                Check::WireTopology,
-                Severity::Error,
-                Some(vertex.id.as_str()),
-                crate::rule!(
-                    "topology.free-vertex-must-belong-exactly-one",
-                    "free vertex must belong to exactly one shell"
-                ),
-            );
-        }
-    }
-    let region_bodies = BorrowedIdentities::build(|add| {
-        for region in &ir.geometry.regions {
-            add(region.id.as_str(), region.body.as_str());
-        }
-    });
-    let shell_bodies = BorrowedIdentities::build(|add| {
-        for shell in &ir.geometry.shells {
-            if let Some(body) = region_bodies.get(shell.region.as_str()) {
-                add(shell.id.as_str(), body);
+    let emit_vertices = |start: usize, end: usize, out: &mut Vec<Finding>| {
+        for vertex in &ir.geometry.vertices[start..end] {
+            let owner_count = free_owners.get(vertex.id.as_str()).copied().unwrap_or(0);
+            if owner_count > 1
+                || (!edge_vertices.contains(vertex.id.as_str())
+                    && !loop_vertices.contains(vertex.id.as_str())
+                    && owner_count != 1)
+            {
+                record_finding(
+                    out,
+                    Check::WireTopology,
+                    Severity::Error,
+                    Some(vertex.id.as_str()),
+                    crate::rule!(
+                        "topology.free-vertex-must-belong-exactly-one",
+                        "free vertex must belong to exactly one shell"
+                    ),
+                );
             }
         }
-    });
-    let bodies_with_faces = BorrowedIdentities::build(|add| {
-        for face in &ir.geometry.faces {
-            if let Some(body) = shell_bodies.get(face.shell.as_str()) {
-                add(body, ());
-            }
+    };
+    if ir.geometry.vertices.len() >= PARALLEL_THRESHOLD && workers > 1 {
+        for mut chunk in run_indexed_chunks(ir.geometry.vertices.len(), 4096, workers, |s, e| {
+            let mut local = Vec::new();
+            emit_vertices(s, e, &mut local);
+            local
+        }) {
+            findings.append(&mut chunk);
         }
-    });
+    } else {
+        emit_vertices(0, ir.geometry.vertices.len(), findings);
+    }
+    let mut region_bodies: FastMap<&str, &str> =
+        HashMap::with_capacity_and_hasher(ir.geometry.regions.len(), FastBuildHasher::default());
+    for region in &ir.geometry.regions {
+        region_bodies.insert(region.id.as_str(), region.body.as_str());
+    }
+    let mut shell_bodies: FastMap<&str, &str> =
+        HashMap::with_capacity_and_hasher(ir.geometry.shells.len(), FastBuildHasher::default());
+    for shell in &ir.geometry.shells {
+        if let Some(&body) = region_bodies.get(shell.region.as_str()) {
+            shell_bodies.insert(shell.id.as_str(), body);
+        }
+    }
+    let mut bodies_with_faces: FastSet<&str> =
+        HashSet::with_capacity_and_hasher(ir.geometry.bodies.len(), FastBuildHasher::default());
+    for face in &ir.geometry.faces {
+        if let Some(&body) = shell_bodies.get(face.shell.as_str()) {
+            bodies_with_faces.insert(body);
+        }
+    }
     for body in &ir.geometry.bodies {
         if body.kind == crate::topology::BodyKind::Wire
             && bodies_with_faces.contains(body.id.as_str())
@@ -324,6 +488,15 @@ pub(in crate::validate) fn check_wire_topology(ir: &CadIr, findings: &mut Vec<Fi
 /// `members` name a cage names nothing else, holds no face, and is the only
 /// shell of its body's only region (§5.6).
 fn check_cage_shells(ir: &CadIr, findings: &mut Vec<Finding>) {
+    let has_any_cage = !ir.geometry.subds.is_empty()
+        || ir
+            .geometry
+            .shells
+            .iter()
+            .any(|shell| shell.subds().next().is_some());
+    if !has_any_cage {
+        return;
+    }
     let cage_owners = BorrowedIdentities::build(|add| {
         for shell in &ir.geometry.shells {
             for cage in shell.subds() {
@@ -345,14 +518,20 @@ fn check_cage_shells(ir: &CadIr, findings: &mut Vec<Finding>) {
             );
         }
     }
-    let face_shells = BorrowedIdentities::build(|add| {
-        for face in &ir.geometry.faces {
-            add(face.shell.as_str(), ());
-        }
-    });
+    let mut face_shells = BorrowedIdentities::new();
+    for face in &ir.geometry.faces {
+        face_shells.insert(face.shell.as_str(), ());
+    }
+    let mut distinct_regions = BorrowedIdentities::new();
+    for shell in &ir.geometry.shells {
+        distinct_regions.insert(shell.region.as_str(), ());
+    }
+    let each_region_one_shell = distinct_regions.len() == ir.geometry.shells.len();
     let region_shells = BorrowedIdentities::build(|add| {
-        for shell in &ir.geometry.shells {
-            add(shell.region.as_str(), ());
+        if !each_region_one_shell {
+            for shell in &ir.geometry.shells {
+                add(shell.region.as_str(), ());
+            }
         }
     });
     let region_bodies = BorrowedIdentities::build(|add| {
@@ -397,7 +576,9 @@ fn check_cage_shells(ir: &CadIr, findings: &mut Vec<Finding>) {
         let only_region = region_bodies
             .get(shell.region.as_str())
             .is_none_or(|body| body_regions.match_count(body) == 1);
-        if region_shells.match_count(shell.region.as_str()) > 1 || !only_region {
+        let shared_region =
+            !each_region_one_shell && region_shells.match_count(shell.region.as_str()) > 1;
+        if shared_region || !only_region {
             record_finding(
                 findings,
                 Check::WireTopology,
@@ -412,133 +593,304 @@ fn check_cage_shells(ir: &CadIr, findings: &mut Vec<Finding>) {
     }
 }
 
+/// Checks whether `item` was already seen, using a linear scan for small
+/// lists (`<= 8`) and a reused `FastSet` for larger ones.
+#[inline]
+fn dup_check<'a>(
+    item: &'a str,
+    small: &mut Vec<&'a str>,
+    large: &mut FastSet<&'a str>,
+    use_large: bool,
+) -> bool {
+    if use_large {
+        !large.insert(item)
+    } else if small.contains(&item) {
+        true
+    } else {
+        small.push(item);
+        false
+    }
+}
+
 /// Each stored child list names children whose parent pointer names its
 /// owner, and each child is listed by the owner its parent pointer names: a
 /// region's `shells`, a face's `loops`, and a loop ring's `coedges` (D29). A
 /// shell's `members` name each wire edge, free vertex, and cage once.
 pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &mut Vec<Finding>) {
-    let shell_regions = BorrowedIdentities::build(|add| {
-        for shell in &ir.geometry.shells {
-            add(shell.id.as_str(), shell.region.as_str());
-        }
-    });
-    let loop_faces = BorrowedIdentities::build(|add| {
-        for loop_ in &ir.geometry.loops {
-            add(loop_.id.as_str(), loop_.face.as_str());
-        }
-    });
-    let coedge_loops = BorrowedIdentities::build(|add| {
-        for coedge in &ir.geometry.coedges {
-            add(coedge.id.as_str(), coedge.owner_loop.as_str());
-        }
-    });
-    let mut listed_shells = BorrowedIdentities::new();
-    for region in &ir.geometry.regions {
-        let marked = matches!(
-            region.unstated,
-            Some(RegionUnstated::Exterior { .. } | RegionUnstated::Unclassified { .. })
-        );
-        let mut seen = BorrowedIdentities::new();
-        for shell in region.stated_shells() {
-            if marked && seen.insert(shell.as_str(), ()).is_some() {
-                record_finding(
-                    findings,
-                    Check::ReferentialIntegrity,
-                    Severity::Error,
-                    Some(region.id.as_str()),
-                    crate::rule!(
-                        "topology.region-mark-names-shell-twice-one",
-                        "region's mark names shell `{}` twice, or one its `shells` names",
-                        shell.as_str()
-                    ),
-                );
-            }
-            listed_shells.insert(shell.as_str(), region.id.as_str());
-            if shell_regions
-                .get(shell.as_str())
-                .is_some_and(|owner| *owner != region.id.as_str())
-            {
-                reciprocity_error(findings, region.id.as_str(), "shell", shell.as_str());
+    let run_regions_shells = || -> (Vec<Finding>, Vec<Finding>) {
+        let mut parent_out = Vec::new();
+        let mut child_out = Vec::new();
+        let shells = &ir.geometry.shells;
+        let mut shell_idx: FastMap<&str, u32> =
+            HashMap::with_capacity_and_hasher(shells.len(), FastBuildHasher::default());
+        let mut has_dup = false;
+        for (i, shell) in shells.iter().enumerate() {
+            if let Ok(i_u32) = u32::try_from(i) {
+                if shell_idx.insert(shell.id.as_str(), i_u32).is_some() {
+                    has_dup = true;
+                }
             }
         }
-    }
-    let mut listed_loops = BorrowedIdentities::new();
-    for face in &ir.geometry.faces {
-        let mut seen = BorrowedIdentities::new();
-        for loop_ in face.loops.stated() {
-            listed_loops.insert(loop_.as_str(), face.id.as_str());
-            if seen.insert(loop_.as_str(), ()).is_some() {
-                record_finding(
-                    findings,
-                    Check::ReferentialIntegrity,
-                    Severity::Error,
-                    Some(face.id.as_str()),
-                    crate::rule!(
-                        "topology.face-lists-loop-more-once",
-                        "face lists loop `{}` more than once",
-                        loop_.as_str()
-                    ),
-                );
-            }
-            if loop_faces
-                .get(loop_.as_str())
-                .is_some_and(|owner| *owner != face.id.as_str())
-            {
-                reciprocity_error(findings, face.id.as_str(), "loop", loop_.as_str());
-            }
-        }
-    }
-    let mut listed_coedges = BorrowedIdentities::new();
-    for loop_ in &ir.geometry.loops {
-        for coedge in loop_.coedges() {
-            listed_coedges.insert(coedge.as_str(), loop_.id.as_str());
-            if coedge_loops
-                .get(coedge.as_str())
-                .is_some_and(|owner| *owner != loop_.id.as_str())
-            {
-                reciprocity_error(findings, loop_.id.as_str(), "coedge", coedge.as_str());
-            }
-        }
-    }
-    for shell in &ir.geometry.shells {
-        if listed_shells.get(shell.id.as_str()) != Some(&shell.region.as_str()) {
-            unlisted_error(findings, shell.id.as_str(), "region", shell.region.as_str());
-        }
-        let mut seen = BorrowedIdentities::new();
-        for member in shell
-            .members
-            .iter()
-            .map(crate::topology::ShellMember::as_str)
-        {
-            if seen.insert(member, ()).is_some() {
-                record_finding(
-                    findings,
-                    Check::WireTopology,
-                    Severity::Error,
-                    Some(shell.id.as_str()),
-                    crate::rule!(
-                        "topology.shell-lists-member-more-once",
-                        "shell lists member `{member}` more than once"
-                    ),
-                );
-            }
-        }
-    }
-    for loop_ in &ir.geometry.loops {
-        if listed_loops.get(loop_.id.as_str()) != Some(&loop_.face.as_str()) {
-            unlisted_error(findings, loop_.id.as_str(), "face", loop_.face.as_str());
-        }
-    }
-    for coedge in &ir.geometry.coedges {
-        if listed_coedges.get(coedge.id.as_str()) != Some(&coedge.owner_loop.as_str()) {
-            unlisted_error(
-                findings,
-                coedge.id.as_str(),
-                "loop",
-                coedge.owner_loop.as_str(),
+        let mut listed: Vec<Option<&str>> = vec![None; shells.len()];
+        let mut small = Vec::with_capacity(8);
+        let mut large: FastSet<&str> = FastSet::default();
+        for region in &ir.geometry.regions {
+            let marked = matches!(
+                region.unstated,
+                Some(RegionUnstated::Exterior { .. } | RegionUnstated::Unclassified { .. })
             );
+            let mut count = 0_usize;
+            if marked {
+                count = region.stated_shells().count();
+                if count > 8 {
+                    large.clear();
+                } else {
+                    small.clear();
+                }
+            }
+            let use_large = count > 8;
+            for shell in region.stated_shells() {
+                let s_id = shell.as_str();
+                if marked && dup_check(s_id, &mut small, &mut large, use_large) {
+                    record_finding(
+                        &mut parent_out,
+                        Check::ReferentialIntegrity,
+                        Severity::Error,
+                        Some(region.id.as_str()),
+                        crate::rule!(
+                            "topology.region-mark-names-shell-twice-one",
+                            "region's mark names shell `{s_id}` twice, or one its `shells` names"
+                        ),
+                    );
+                }
+                if let Some(&idx) = shell_idx.get(s_id) {
+                    let slot = index_from_u32(idx);
+                    listed[slot] = Some(region.id.as_str());
+                    if shells[slot].region.as_str() != region.id.as_str() {
+                        reciprocity_error(&mut parent_out, region.id.as_str(), "shell", s_id);
+                    }
+                }
+            }
         }
-    }
+        for (i, shell) in shells.iter().enumerate() {
+            let slot = if has_dup {
+                shell_idx
+                    .get(shell.id.as_str())
+                    .copied()
+                    .map_or(i, index_from_u32)
+            } else {
+                i
+            };
+            if listed[slot] != Some(shell.region.as_str()) {
+                unlisted_error(
+                    &mut child_out,
+                    shell.id.as_str(),
+                    "region",
+                    shell.region.as_str(),
+                );
+            }
+            let m_len = shell.members.len();
+            if m_len > 1 {
+                let use_large = m_len > 8;
+                if use_large {
+                    large.clear();
+                } else {
+                    small.clear();
+                }
+                for member in shell
+                    .members
+                    .iter()
+                    .map(crate::topology::ShellMember::as_str)
+                {
+                    if dup_check(member, &mut small, &mut large, use_large) {
+                        record_finding(
+                            &mut child_out,
+                            Check::WireTopology,
+                            Severity::Error,
+                            Some(shell.id.as_str()),
+                            crate::rule!(
+                                "topology.shell-lists-member-more-once",
+                                "shell lists member `{member}` more than once"
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        (parent_out, child_out)
+    };
+
+    let run_faces_loops = || -> (Vec<Finding>, Vec<Finding>) {
+        let mut parent_out = Vec::new();
+        let mut child_out = Vec::new();
+        let loops = &ir.geometry.loops;
+        let mut loop_idx: FastMap<&str, u32> =
+            HashMap::with_capacity_and_hasher(loops.len(), FastBuildHasher::default());
+        let mut has_dup = false;
+        for (i, loop_) in loops.iter().enumerate() {
+            if let Ok(i_u32) = u32::try_from(i) {
+                if loop_idx.insert(loop_.id.as_str(), i_u32).is_some() {
+                    has_dup = true;
+                }
+            }
+        }
+        let mut listed: Vec<Option<&str>> = vec![None; loops.len()];
+        let mut small = Vec::with_capacity(8);
+        let mut large: FastSet<&str> = FastSet::default();
+        for face in &ir.geometry.faces {
+            let stated = face.loops.stated();
+            let use_large = stated.clone().nth(8).is_some();
+            if use_large {
+                large.clear();
+            } else {
+                small.clear();
+            }
+            for loop_ in stated {
+                let l_id = loop_.as_str();
+                if dup_check(l_id, &mut small, &mut large, use_large) {
+                    record_finding(
+                        &mut parent_out,
+                        Check::ReferentialIntegrity,
+                        Severity::Error,
+                        Some(face.id.as_str()),
+                        crate::rule!(
+                            "topology.face-lists-loop-more-once",
+                            "face lists loop `{l_id}` more than once"
+                        ),
+                    );
+                }
+                if let Some(&idx) = loop_idx.get(l_id) {
+                    let slot = index_from_u32(idx);
+                    listed[slot] = Some(face.id.as_str());
+                    if loops[slot].face.as_str() != face.id.as_str() {
+                        reciprocity_error(&mut parent_out, face.id.as_str(), "loop", l_id);
+                    }
+                }
+            }
+        }
+        for (i, loop_) in loops.iter().enumerate() {
+            let slot = if has_dup {
+                loop_idx
+                    .get(loop_.id.as_str())
+                    .copied()
+                    .map_or(i, index_from_u32)
+            } else {
+                i
+            };
+            if listed[slot] != Some(loop_.face.as_str()) {
+                unlisted_error(
+                    &mut child_out,
+                    loop_.id.as_str(),
+                    "face",
+                    loop_.face.as_str(),
+                );
+            }
+        }
+        (parent_out, child_out)
+    };
+
+    let run_loops_coedges = || -> (Vec<Finding>, Vec<Finding>) {
+        let mut parent_out = Vec::new();
+        let mut child_out = Vec::new();
+        let coedges = &ir.geometry.coedges;
+        let mut coedge_idx: FastMap<&str, u32> =
+            HashMap::with_capacity_and_hasher(coedges.len(), FastBuildHasher::default());
+        let mut has_dup = false;
+        for (i, coedge) in coedges.iter().enumerate() {
+            if let Ok(i_u32) = u32::try_from(i) {
+                if coedge_idx.insert(coedge.id.as_str(), i_u32).is_some() {
+                    has_dup = true;
+                }
+            }
+        }
+        let mut listed: Vec<Option<&str>> = vec![None; coedges.len()];
+        for loop_ in &ir.geometry.loops {
+            for coedge in loop_.coedges() {
+                let c_id = coedge.as_str();
+                if let Some(&idx) = coedge_idx.get(c_id) {
+                    let slot = index_from_u32(idx);
+                    listed[slot] = Some(loop_.id.as_str());
+                    if coedges[slot].owner_loop.as_str() != loop_.id.as_str() {
+                        reciprocity_error(&mut parent_out, loop_.id.as_str(), "coedge", c_id);
+                    }
+                }
+            }
+        }
+        for (i, coedge) in coedges.iter().enumerate() {
+            let slot = if has_dup {
+                coedge_idx
+                    .get(coedge.id.as_str())
+                    .copied()
+                    .map_or(i, index_from_u32)
+            } else {
+                i
+            };
+            if listed[slot] != Some(coedge.owner_loop.as_str()) {
+                unlisted_error(
+                    &mut child_out,
+                    coedge.id.as_str(),
+                    "loop",
+                    coedge.owner_loop.as_str(),
+                );
+            }
+        }
+        (parent_out, child_out)
+    };
+
+    let total = ir.geometry.coedges.len() + ir.geometry.loops.len() + ir.geometry.faces.len();
+    let workers = cadmpeg_core::parallelism();
+    let (mut d0, mut d1, mut d2) = if total >= 4096 && workers >= 2 {
+        let next = AtomicUsize::new(0);
+        let slot0 = Mutex::new(None);
+        let slot1 = Mutex::new(None);
+        let slot2 = Mutex::new(None);
+        let worker = || loop {
+            match next.fetch_add(1, Ordering::Relaxed) {
+                0 => {
+                    *slot0
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(run_regions_shells());
+                }
+                1 => {
+                    *slot1
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(run_faces_loops());
+                }
+                2 => {
+                    *slot2
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(run_loops_coedges());
+                }
+                _ => break,
+            }
+        };
+        cadmpeg_core::parallelism::join_pool(workers.min(3) - 1, &worker, worker);
+        (
+            slot0
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_default(),
+            slot1
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_default(),
+            slot2
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_default(),
+        )
+    } else {
+        (run_regions_shells(), run_faces_loops(), run_loops_coedges())
+    };
+    findings.append(&mut d0.0);
+    findings.append(&mut d1.0);
+    findings.append(&mut d2.0);
+    findings.append(&mut d0.1);
+    findings.append(&mut d1.1);
+    findings.append(&mut d2.1);
 }
 
 fn reciprocity_error(findings: &mut Vec<Finding>, owner: &str, kind: &str, child: &str) {
@@ -620,128 +972,273 @@ pub(in crate::validate) fn check_closed_edges(ir: &CadIr, findings: &mut Vec<Fin
     }
 }
 
-/// An edge or vertex that faces share.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Incidence<'ir> {
-    Edge(&'ir str),
-    Vertex(&'ir str),
-}
-
-fn insert_incidence<'ir>(
-    incidences: &mut BorrowedIdentities<'ir, Vec<Incidence<'ir>>>,
-    face: &'ir str,
-    incidence: Incidence<'ir>,
-) {
-    if let Some(face_incidences) = incidences.get_mut(face) {
-        face_incidences.push(incidence);
-    } else {
-        incidences.insert(face, vec![incidence]);
-    }
-}
-
 /// The root of `node`, halving the path on the way.
-fn component_root(parents: &mut [usize], mut node: usize) -> usize {
-    while parents[node] != node {
-        parents[node] = parents[parents[node]];
-        node = parents[node];
+fn component_root(parents: &mut [u32], mut node: u32) -> u32 {
+    let mut idx = index_from_u32(node);
+    while parents[idx] != node {
+        let p_idx = index_from_u32(parents[idx]);
+        let grand = parents[p_idx];
+        parents[idx] = grand;
+        node = grand;
+        idx = index_from_u32(node);
     }
     node
 }
 
-/// Whether `faces` form one component when two faces are joined by every
-/// edge or vertex they share.
-fn faces_connected<'ir>(
-    faces: &BorrowedIdentities<'ir>,
-    incidences: &BorrowedIdentities<'ir, Vec<Incidence<'ir>>>,
-) -> bool {
-    let mut parents: Vec<usize> = (0..faces.len()).collect();
-    let mut components = faces.len();
-    let mut first_faces = std::collections::HashMap::new();
-    for (face_index, face) in faces.identities().enumerate() {
-        for incidence in incidences.get(face).into_iter().flatten() {
-            let first = *first_faces.entry(*incidence).or_insert(face_index);
-            let (first, current) = (
-                component_root(&mut parents, first),
-                component_root(&mut parents, face_index),
-            );
-            if first != current {
-                parents[current] = first;
-                components -= 1;
-            }
-        }
-    }
-    components <= 1
-}
+const VERTEX_TAG: u64 = 1_u64 << 63;
 
 pub(in crate::validate) fn check_shell_connectivity(
     index: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) {
     let ir = index.ir();
-    let loop_faces = |id: &str| {
-        index
-            .loops(id, StandardIndex)
-            .map(|loop_| loop_.face.as_str())
-    };
-    let mut incidences = BorrowedIdentities::new();
+    let faces = &ir.geometry.faces;
+    let face_count = faces.len();
+    if face_count == 0 {
+        return;
+    }
+    let mut face_idx_by_id: FastMap<&str, u32> =
+        HashMap::with_capacity_and_hasher(face_count, FastBuildHasher::default());
+    for (i, face) in faces.iter().enumerate() {
+        if let Ok(i_u32) = u32::try_from(i) {
+            face_idx_by_id.insert(face.id.as_str(), i_u32);
+        }
+    }
+    let mut edge_ids: FastMap<&str, u32> =
+        HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
+    let mut next_edge_id = 0_u32;
+    let mut vertex_ids: FastMap<&str, u32> =
+        HashMap::with_capacity_and_hasher(ir.geometry.vertices.len(), FastBuildHasher::default());
+    let mut next_vertex_id = 0_u32;
+    let mut pairs: Vec<(u32, u64)> =
+        Vec::with_capacity(ir.geometry.coedges.len() * 3 + ir.geometry.loops.len());
     for coedge in &ir.geometry.coedges {
-        let Some(face) = loop_faces(coedge.owner_loop.as_str()) else {
+        let Some(face_str) = index
+            .loops(coedge.owner_loop.as_str(), StandardIndex)
+            .map(|loop_| loop_.face.as_str())
+        else {
             continue;
         };
-        insert_incidence(&mut incidences, face, Incidence::Edge(coedge.edge.as_str()));
+        let Some(&f_idx) = face_idx_by_id.get(face_str) else {
+            continue;
+        };
+        let e_id = *edge_ids.entry(coedge.edge.as_str()).or_insert_with(|| {
+            let id = next_edge_id;
+            next_edge_id += 1;
+            id
+        });
+        pairs.push((f_idx, u64::from(e_id)));
         if let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) {
             for vertex in edge.vertices() {
-                insert_incidence(&mut incidences, face, Incidence::Vertex(vertex.as_str()));
+                let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
+                    let id = next_vertex_id;
+                    next_vertex_id += 1;
+                    id
+                });
+                pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
             }
         }
     }
     for loop_ in &ir.geometry.loops {
-        let Some(face) = loop_faces(loop_.id.as_str()) else {
+        let Some(face_str) = index
+            .loops(loop_.id.as_str(), StandardIndex)
+            .map(|l| l.face.as_str())
+        else {
+            continue;
+        };
+        let Some(&f_idx) = face_idx_by_id.get(face_str) else {
             continue;
         };
         match &loop_.boundary {
             crate::topology::LoopBoundary::Vertex { vertex, .. } => {
-                insert_incidence(&mut incidences, face, Incidence::Vertex(vertex.as_str()));
+                let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
+                    let id = next_vertex_id;
+                    next_vertex_id += 1;
+                    id
+                });
+                pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
             }
             crate::topology::LoopBoundary::Ring(ring) => {
                 for use_ in ring.vertex_uses() {
-                    insert_incidence(
-                        &mut incidences,
-                        face,
-                        Incidence::Vertex(use_.vertex.as_str()),
-                    );
+                    let v_id = *vertex_ids.entry(use_.vertex.as_str()).or_insert_with(|| {
+                        let id = next_vertex_id;
+                        next_vertex_id += 1;
+                        id
+                    });
+                    pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
                 }
             }
         }
     }
+    // Build CSR of incidences per dense face index.
+    let mut offsets: Vec<u32> = std::iter::repeat_n(0_u32, face_count + 1).collect();
+    for &(f_idx, _) in &pairs {
+        offsets[index_from_u32(f_idx) + 1] += 1;
+    }
+    let mut running = 0_u32;
+    for slot in &mut offsets[1..] {
+        running += *slot;
+        *slot = running;
+    }
+    let mut csr = vec![0_u64; pairs.len()];
+    let mut cursor = offsets[..face_count].to_vec();
+    for (f_idx, inc) in pairs {
+        let f_pos = index_from_u32(f_idx);
+        let dst = index_from_u32(cursor[f_pos]);
+        csr[dst] = inc;
+        cursor[f_pos] += 1;
+    }
     let child_lists = index.child_lists();
-    for shell in &ir.geometry.shells {
-        let Some(shell_faces) = child_lists.complete_shell_faces(&shell.id) else {
-            continue;
-        };
-        if shell_faces.len() < 2
-            || shell_faces.iter().any(|face| {
-                face.loops
-                    .boundary()
-                    .is_none_or(crate::topology::FaceBoundary::is_empty)
-            })
-        {
-            continue;
+    let shells = &ir.geometry.shells;
+    let workers = cadmpeg_core::parallelism();
+    let dense_edge_len = index_from_u32(next_edge_id);
+    let dense_vert_len = index_from_u32(next_vertex_id);
+    let run_range = |start: usize, end: usize, out: &mut Vec<Finding>| {
+        let mut owned: Vec<u32> = Vec::new();
+        let mut owned_set: FastSet<u32> = FastSet::default();
+        let mut parents: Vec<u32> = Vec::new();
+        let mut first_map: FastMap<u64, u32> = FastMap::default();
+        let mut first_edge: Vec<(u32, u32)> = Vec::new();
+        let mut first_vert: Vec<(u32, u32)> = Vec::new();
+        let mut epoch = 0_u32;
+        for shell in &shells[start..end] {
+            let Some(shell_faces) = child_lists.complete_shell_faces(&shell.id) else {
+                continue;
+            };
+            if shell_faces.len() < 2
+                || shell_faces.iter().any(|face| {
+                    face.loops
+                        .boundary()
+                        .is_none_or(crate::topology::FaceBoundary::is_empty)
+                })
+            {
+                continue;
+            }
+            owned.clear();
+            let use_set = shell_faces.len() > 8;
+            if use_set {
+                owned_set.clear();
+            }
+            for face in shell_faces {
+                let Some(&f_idx) = face_idx_by_id.get(face.id.as_str()) else {
+                    continue;
+                };
+                if use_set {
+                    if owned_set.insert(f_idx) {
+                        owned.push(f_idx);
+                    }
+                } else if !owned.contains(&f_idx) {
+                    owned.push(f_idx);
+                }
+            }
+            let num_owned = owned.len();
+            if num_owned <= 1 {
+                continue;
+            }
+            let Ok(num_owned_u32) = u32::try_from(num_owned) else {
+                continue;
+            };
+            parents.clear();
+            parents.extend(0..num_owned_u32);
+            let mut components = num_owned;
+            let use_dense = num_owned >= 128 && dense_edge_len + dense_vert_len <= 1_000_000;
+            if use_dense {
+                if first_edge.is_empty() {
+                    first_edge.resize(dense_edge_len, (0, 0));
+                    first_vert.resize(dense_vert_len, (0, 0));
+                }
+                if epoch == u32::MAX {
+                    first_edge.fill((0, 0));
+                    first_vert.fill((0, 0));
+                    epoch = 1;
+                } else {
+                    epoch += 1;
+                }
+                for (local_i, &f_idx) in owned.iter().enumerate() {
+                    let Ok(local_u32) = u32::try_from(local_i) else {
+                        break;
+                    };
+                    let f_pos = index_from_u32(f_idx);
+                    let r_start = index_from_u32(offsets[f_pos]);
+                    let r_end = index_from_u32(offsets[f_pos + 1]);
+                    for &inc in &csr[r_start..r_end] {
+                        let first = if (inc & VERTEX_TAG) != 0 {
+                            let Ok(raw_id) = u32::try_from(inc & !VERTEX_TAG) else {
+                                continue;
+                            };
+                            let id = index_from_u32(raw_id);
+                            let entry = &mut first_vert[id];
+                            if entry.0 == epoch {
+                                entry.1
+                            } else {
+                                *entry = (epoch, local_u32);
+                                local_u32
+                            }
+                        } else {
+                            let Ok(raw_id) = u32::try_from(inc) else {
+                                continue;
+                            };
+                            let id = index_from_u32(raw_id);
+                            let entry = &mut first_edge[id];
+                            if entry.0 == epoch {
+                                entry.1
+                            } else {
+                                *entry = (epoch, local_u32);
+                                local_u32
+                            }
+                        };
+                        let r1 = component_root(&mut parents, first);
+                        let r2 = component_root(&mut parents, local_u32);
+                        if r1 != r2 {
+                            parents[index_from_u32(r2)] = r1;
+                            components -= 1;
+                        }
+                    }
+                }
+            } else {
+                first_map.clear();
+                for (local_i, &f_idx) in owned.iter().enumerate() {
+                    let Ok(local_u32) = u32::try_from(local_i) else {
+                        break;
+                    };
+                    let f_pos = index_from_u32(f_idx);
+                    let r_start = index_from_u32(offsets[f_pos]);
+                    let r_end = index_from_u32(offsets[f_pos + 1]);
+                    for &inc in &csr[r_start..r_end] {
+                        let first = *first_map.entry(inc).or_insert(local_u32);
+                        let r1 = component_root(&mut parents, first);
+                        let r2 = component_root(&mut parents, local_u32);
+                        if r1 != r2 {
+                            parents[index_from_u32(r2)] = r1;
+                            components -= 1;
+                        }
+                    }
+                }
+            }
+            if components > 1 {
+                record_finding(
+                    out,
+                    Check::ShellTopology,
+                    Severity::Error,
+                    Some(shell.id.as_str()),
+                    crate::rule!(
+                        "topology.shell-faces-disconnected-through-shared-edges",
+                        "shell faces are disconnected through shared edges or vertices"
+                    ),
+                );
+            }
         }
-        let mut owned = BorrowedIdentities::new();
-        owned.extend_unique(shell_faces.iter().map(|face| face.id.as_str()));
-        if !faces_connected(&owned, &incidences) {
-            record_finding(
-                findings,
-                Check::ShellTopology,
-                Severity::Error,
-                Some(shell.id.as_str()),
-                crate::rule!(
-                    "topology.shell-faces-disconnected-through-shared-edges",
-                    "shell faces are disconnected through shared edges or vertices"
-                ),
-            );
+    };
+    if shells.len() >= 128 && workers > 1 {
+        for mut chunk in run_indexed_chunks(shells.len(), 64, workers, |s, e| {
+            let mut local = Vec::new();
+            run_range(s, e, &mut local);
+            local
+        }) {
+            findings.append(&mut chunk);
         }
+    } else {
+        run_range(0, shells.len(), findings);
     }
 }
 
@@ -758,7 +1255,7 @@ pub(in crate::validate) fn check_solid_edge_uses(
     use crate::topology::{BodyKind, EdgeCarrier};
     let geometry = &index.ir().geometry;
     let child_lists = index.child_lists();
-    let degenerate: std::collections::HashSet<&str> = geometry
+    let degenerate: FastSet<&str> = geometry
         .curves
         .iter()
         .filter(|curve| {
@@ -770,8 +1267,8 @@ pub(in crate::validate) fn check_solid_edge_uses(
         .map(|curve| curve.id.as_str())
         .collect();
     let mut bodies = Vec::new();
-    let mut face_bodies: std::collections::HashMap<&str, Vec<usize>> =
-        std::collections::HashMap::new();
+    let mut face_bodies: FastMap<&str, Vec<usize>> = FastMap::default();
+    let mut faces: FastSet<&str> = FastSet::default();
     for body in geometry
         .bodies
         .iter()
@@ -780,7 +1277,7 @@ pub(in crate::validate) fn check_solid_edge_uses(
         let Some(regions) = child_lists.complete_body_regions(&body.id) else {
             continue;
         };
-        let mut faces = std::collections::HashSet::new();
+        faces.clear();
         let complete = regions.iter().all(|region| {
             child_lists.complete_shells(region).is_some_and(|shells| {
                 shells.iter().all(|shell| {
@@ -798,12 +1295,17 @@ pub(in crate::validate) fn check_solid_edge_uses(
         if !complete {
             continue;
         }
-        for face in faces {
-            face_bodies.entry(face).or_default().push(bodies.len());
+        let body_idx = bodies.len();
+        for &face in &faces {
+            face_bodies.entry(face).or_default().push(body_idx);
         }
         bodies.push(body);
     }
-    let mut uses = vec![std::collections::BTreeMap::<&str, usize>::new(); bodies.len()];
+    if bodies.is_empty() {
+        return;
+    }
+    let mut uses: Vec<FastMap<&str, usize>> =
+        (0..bodies.len()).map(|_| FastMap::default()).collect();
     for coedge in &geometry.coedges {
         let Some(owners) = index
             .loops(coedge.owner_loop.as_str(), StandardIndex)
@@ -812,11 +1314,18 @@ pub(in crate::validate) fn check_solid_edge_uses(
             continue;
         };
         for &owner in owners {
-            *uses[owner].entry(coedge.edge.as_str()).or_default() += 1;
+            *uses[owner].entry(coedge.edge.as_str()).or_insert(0) += 1;
         }
     }
-    for (body, uses) in bodies.into_iter().zip(uses) {
-        for (edge, count) in uses {
+    let emit_body = |body: &crate::topology::Body,
+                     body_uses: &FastMap<&str, usize>,
+                     out: &mut Vec<Finding>| {
+        let mut single_edges: Vec<&str> = body_uses
+            .iter()
+            .filter_map(|(&edge, &count)| (count == 1).then_some(edge))
+            .collect();
+        single_edges.sort_unstable();
+        for edge in single_edges {
             let curved =
                 index
                     .edges(edge, StandardIndex)
@@ -826,9 +1335,9 @@ pub(in crate::validate) fn check_solid_edge_uses(
                         }
                         EdgeCarrier::Free | EdgeCarrier::Endpoints(_) => false,
                     });
-            if count == 1 && curved {
+            if curved {
                 super::super::record_related_finding(
-                    findings,
+                    out,
                     Check::ShellTopology,
                     Severity::Warning,
                     edge,
@@ -836,6 +1345,22 @@ pub(in crate::validate) fn check_solid_edge_uses(
                     crate::rule!("topology.edge-used-once-faces-solid-body", "edge is used once by the faces of solid body {}; a solid's faces use each of its edges at least twice", body.id.as_str()),
                 );
             }
+        }
+    };
+    let workers = cadmpeg_core::parallelism();
+    if bodies.len() >= 16 && workers > 1 {
+        for mut chunk in run_indexed_chunks(bodies.len(), 8, workers, |s, e| {
+            let mut local = Vec::new();
+            for i in s..e {
+                emit_body(bodies[i], &uses[i], &mut local);
+            }
+            local
+        }) {
+            findings.append(&mut chunk);
+        }
+    } else {
+        for (body, body_uses) in bodies.iter().zip(&uses) {
+            emit_body(body, body_uses, findings);
         }
     }
 }
