@@ -177,18 +177,12 @@ impl Members<'_> {
             .then_some(())
     }
 
-    fn boolean(&mut self) -> Option<bool> {
-        match self.0.u8()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
-    }
-
     /// A marked reference, or the zero byte of an absent one.
     fn reference(&mut self) -> Option<Option<u32>> {
-        if !self.boolean()? {
-            return Some(None);
+        match self.0.u8()? {
+            0 => return Some(None),
+            1 => {}
+            _ => return None,
         }
         let target = self.0.u32_le()?;
         self.zeros(REFERENCE_LEN - 5)?;
@@ -209,16 +203,23 @@ impl Members<'_> {
 
 fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     let mut view = View::over_retained(bytes);
-    view.seek(start.checked_add(INDEXED_HEADER_LEN)?)?;
+    view.seek(start)?;
+    let head = view.take(flags::LEN)?;
+    if head[flags::ZERO_RUN_10..flags::TWO_OFFSETS] != [0; 10] || head[flags::ZERO_BYTE] != 0 {
+        return None;
+    }
+    let flag = |at: usize| match head[at] {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    let two_offsets = flag(flags::TWO_OFFSETS)?;
+    let chordal = flag(flags::CHORDAL)?;
+    let constant = flag(flags::CONSTANT)?;
+    let reversed = flag(flags::OFFSET_REVERSAL)?;
+    let curvature_continuity = flag(flags::CURVATURE_CONTINUITY)?;
+    let tangent_chain = flag(flags::TANGENT_CHAIN)?;
     let mut members = Members(view);
-    members.zeros(flags::TWO_OFFSETS - INDEXED_HEADER_LEN)?;
-    let two_offsets = members.boolean()?;
-    let chordal = members.boolean()?;
-    let constant = members.boolean()?;
-    let reversed = members.boolean()?;
-    let curvature_continuity = members.boolean()?;
-    let tangent_chain = members.boolean()?;
-    members.zeros(1)?;
     let chord = members.reference()?;
     let group_record_index = members.reference()??;
     members.zeros(1)?;
