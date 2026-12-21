@@ -4566,7 +4566,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** Which boundaries define each selected-cell record?
 
-**Known.** The scope names the selected cells in an ordered reference list. The selected-cell type differs from the body-region group type.
+**Known.** The scope names the selected cells in an ordered reference list. The selected-cell type differs from the body-region group type. The sole body-recipe member of a role-`0x0000000500000000` group whose two optional references are present can store an empty persistent-reference table. Such a member names no face from which a boundary of the group follows.
 
 **Need.** A relationship between each selected-cell record and the set of body and plane boundaries that enclose it.
 

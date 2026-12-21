@@ -418,7 +418,10 @@ pub(super) fn validate_face_operands<'a>(
                                 operand.recipe_kind
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
-                            Some(design::DesignFeatureFamily::CircularPattern) => {
+                            Some(
+                                design::DesignFeatureFamily::CircularPattern
+                                    | design::DesignFeatureFamily::RectangularPattern,
+                            ) => {
                                 group.is_some_and(|group| {
                                     group.role() == DesignOperandRole::BODIES_B
                                 }) && operand.recipe_kind

@@ -250,7 +250,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         | "moPLineProjIdRep_c"
         | "moPLineSurfIdRep_c"
         | "moPerBodyChooserDataWithFileName_c" => NativeClassKind::Auxiliary,
-        "moSweep_c" => NativeClassKind::Sweep,
+        "moSweep_c" | "moWeldMemberFeat_c" => NativeClassKind::Sweep,
         "moSweepCut_c" => NativeClassKind::SweepCut,
         "moSweepRefSurface_c" => NativeClassKind::SweepReferenceSurface,
         "moBlend_c" | "moNetBlend_c" => NativeClassKind::Loft,
@@ -661,6 +661,7 @@ mod tests {
             ("moBlendRefSurface_c", FeatureClass::Loft),
             ("moNetBlend_c", FeatureClass::Loft),
             ("moSweepThread_c", FeatureClass::Thread),
+            ("moWeldMemberFeat_c", FeatureClass::Sweep),
             ("moExtruRefSurface_c", FeatureClass::Extrude),
             ("moCirPattern_c", FeatureClass::Pattern),
             ("moCoordSys_c", FeatureClass::CoordinateSystem),

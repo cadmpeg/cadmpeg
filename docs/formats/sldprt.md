@@ -2776,7 +2776,9 @@ are `sldprt:sheet_metal` (`moSheetMetal_c`, `moTemplateSheetMetal_c`),
 not bound takes the kind of a classed record of its history: a record with the
 type token of a `moSheetMetal_c` record is a body record, and a record whose
 type token, up to its `<`, is that of a `moUiBend_c` record is a flattened
-bend. The decoder charges `design.sheet-kind-native` for these features.
+bend. A record of the type token `Tab` in a history that holds a
+`moSMBaseFlange_c` record is a base flange added to an existing sheet
+(`sldprt:base_flange`). The decoder charges `design.sheet-kind-native` for these features.
 
 A base flange consumes the `moProfileFeature_c` object that is the nearest
 object before it in the object stream. Objects are ordered by the offset of the
@@ -3571,6 +3573,8 @@ The decoder states a boundary feature (`moNetBlend_c`) as a loft whose sections 
 A weldment feature (`moWeldmentFeature_c`) keeps its native kind with the `weldment` timeline marker, and a save-bodies feature (`moCreateAssemFeat_c`) with the `body_export` marker. Neither changes a body.
 
 The decoder states a mirrored part (`moMirrorStock_c`) as a stored copy that keeps its link to the source part, with no body binding. The link's source part, configuration, mirror plane and placement are unread (`feature.mirrored-part-link-unread`).
+
+The decoder states a structural member (`moWeldMemberFeat_c`) as a sweep whose profile (a weldment library profile), path segments, profile placement, trims and merged segments are unread.
 
 A later record names the same mark as an earlier record or a mark nearer the current mark.
 
