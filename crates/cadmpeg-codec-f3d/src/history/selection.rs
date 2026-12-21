@@ -1173,9 +1173,6 @@ pub(crate) fn bind_selection_history(
             selection.historical_face_candidates = candidates;
         }
     }
-    for history in histories {
-        history.clear_topologies();
-    }
 }
 
 /// Resolve persistent circular-pattern axis identities in the feature input topology.
@@ -2596,10 +2593,6 @@ pub(crate) fn bind_edge_identity_history(
                     return;
                 };
                 let previous_state_id = previous_state.state_id;
-                let mut current_topologies: FastMap<
-                    i64,
-                    Option<std::sync::Arc<crate::history_records::AsmHistoricalTopology>>,
-                > = FastMap::default();
                 let mut treatment_candidates_by_current =
                     FastMap::<i64, Option<EdgeTreatmentTransitionCandidates>>::default();
                 for (position, scope, current_state_id) in group {
@@ -2615,27 +2608,41 @@ pub(crate) fn bind_edge_identity_history(
                         let cached = treatment_candidates_by_current
                             .entry(current_state_id)
                             .or_insert_with(|| {
-                                let result_arc = current_topologies
-                                    .entry(current_state_id)
-                                    .or_insert_with(|| {
-                                        let mut current_states = history
-                                            .states()
-                                            .iter()
-                                            .filter(|state| state.state_id == current_state_id);
-                                        let current_state = current_states.next()?;
-                                        if current_states.next().is_some()
-                                            || !history_state_reaches(
-                                                history,
-                                                current_state,
-                                                previous_state_id,
-                                            )
-                                        {
-                                            return None;
-                                        }
-                                        history.topology(current_state)
-                                    })
-                                    .clone();
-                                let result = result_arc.as_deref()?;
+                                let mut current_states = history
+                                    .states()
+                                    .iter()
+                                    .filter(|state| state.state_id == current_state_id);
+                                let current_state = current_states.next()?;
+                                if current_states.next().is_some()
+                                    || !history_state_reaches(
+                                        history,
+                                        current_state,
+                                        previous_state_id,
+                                    )
+                                {
+                                    return None;
+                                }
+                                let stepped = current_state
+                                    .transition
+                                    .as_ref()
+                                    .filter(|t| t.previous_state_id == Some(previous_state_id))
+                                    .and_then(|transition| {
+                                        let mut next = topology.clone();
+                                        transition
+                                            .apply_topology_without_envelopes(&mut next)
+                                            .ok()?;
+                                        (history.topology_scope
+                                            != crate::history_records::AsmTopologyScope::Retained
+                                            || next.has_retained_rows())
+                                        .then_some(next)
+                                    });
+                                let held_arc;
+                                let result = if let Some(ref next) = stepped {
+                                    next
+                                } else {
+                                    held_arc = history.topology(current_state)?;
+                                    held_arc.as_ref()
+                                };
                                 let mut treatment_cache =
                                     super::treatment_index::TreatmentCache::default();
                                 let mut preceding_faces = FastSet::default();

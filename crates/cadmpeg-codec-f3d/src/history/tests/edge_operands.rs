@@ -253,8 +253,9 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                 loops: vec![100, 200],
                 edges: vec![30, 31, 32],
                 coedges: vec![300, 301, 302, 303],
-                face_loops: vec![relation(10, vec![100]), relation(20, vec![200])],
-                loop_coedges: vec![relation(100, vec![300, 301]), relation(200, vec![302, 303])],
+                face_loops: vec![relation(10, vec![100]), relation(20, vec![200])].into(),
+                loop_coedges: vec![relation(100, vec![300, 301]), relation(200, vec![302, 303])]
+                    .into(),
                 persistent_subentity_tags: [(10, "first"), (20, "second")]
                     .into_iter()
                     .map(|(entity_ref, token)| AsmHistoricalPersistentSubentityTag {
@@ -453,12 +454,14 @@ fn first_side_faces_share_the_operand_edge(
             edge_curves: vec![AsmHistoricalOptionalCarrierBinding {
                 entity: 60,
                 carrier: Some(600),
-            }],
+            }]
+            .into(),
             curve_axes: vec![AsmHistoricalCurveAxis {
                 curve: 600,
                 origin: Point3::new(-5.0, 0.0, 0.0),
                 direction: Vector3::new(0.0, 1.0, 0.0),
-            }],
+            }]
+            .into(),
             ..Default::default()
         };
         let mut rows = Vec::new();
@@ -612,8 +615,8 @@ fn side_one_support_faces_prove_an_edge_on_the_candidate_face_boundaries_and_inf
         loops: vec![100, 200],
         edges: vec![30, 31, 32],
         coedges: vec![300, 301, 302, 303],
-        face_loops: vec![relation(10, vec![100]), relation(20, vec![200])],
-        loop_coedges: vec![relation(100, vec![300, 301]), relation(200, vec![302, 303])],
+        face_loops: vec![relation(10, vec![100]), relation(20, vec![200])].into(),
+        loop_coedges: vec![relation(100, vec![300, 301]), relation(200, vec![302, 303])].into(),
         ..Default::default()
     };
     for (coedge, owner_loop, edge, neighbour, radial_next) in [
@@ -864,7 +867,8 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
                 owner_ref: 20,
                 member_refs: vec![200],
             },
-        ],
+        ]
+        .into(),
         loop_coedges: vec![
             AsmHistoricalRelation {
                 owner_ref: 100,
@@ -874,7 +878,8 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
                 owner_ref: 200,
                 member_refs: vec![302, 303],
             },
-        ],
+        ]
+        .into(),
         coedge_topology: vec![
             AsmHistoricalCoedge {
                 coedge: 300,
@@ -908,8 +913,9 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
                 previous: 302,
                 radial_next: 303,
             },
-        ],
-        persistent_subentity_tags: vec![tag(10, "6"), tag(20, "2")],
+        ]
+        .into(),
+        persistent_subentity_tags: vec![tag(10, "6"), tag(20, "2")].into(),
         ..AsmHistoricalTopology::default()
     };
 

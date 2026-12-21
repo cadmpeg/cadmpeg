@@ -261,7 +261,6 @@ fn collect_with_work(
                 }
             }
             drop(window);
-            history.clear_topologies();
             (!local.exhausted()).then_some(group_tails)
         });
         if results.iter().all(Option::is_some) && work.charge_by(limit - pool.remaining()) {
@@ -275,9 +274,6 @@ fn collect_with_work(
         }
     }
     let tails = collect_group(changes, histories, &jobs, work);
-    for history in histories {
-        history.clear_topologies();
-    }
     BodyHistoryTails { tails, unread }
 }
 

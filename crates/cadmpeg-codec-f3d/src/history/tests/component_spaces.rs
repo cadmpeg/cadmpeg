@@ -192,7 +192,8 @@ fn historical_recipe_join_unions_fragments_without_raw_selector_equality() {
         tag(AsmHistoricalEntityKind::Face, 11, 9, vec![301]),
         tag(AsmHistoricalEntityKind::Face, 12, 7, vec![302]),
         tag(AsmHistoricalEntityKind::Edge, 20, 11, vec![301]),
-    ];
+    ]
+    .into();
     let mut reference = crate::records::dimensions::DesignRecipeReference {
         selector: 0x0100_0080,
         selector_offset: 0,
@@ -300,12 +301,14 @@ fn corner_recipe_intersects_vertex_sets_across_fragment_unions() {
             relation(10, vec![100]),
             relation(11, vec![101]),
             relation(12, vec![102]),
-        ],
+        ]
+        .into(),
         loop_coedges: vec![
             relation(100, vec![200]),
             relation(101, vec![201]),
             relation(102, vec![202]),
-        ],
+        ]
+        .into(),
         coedge_topology: [(200, 100, 20), (201, 101, 21), (202, 102, 22)]
             .into_iter()
             .map(|(coedge, owner_loop, edge)| AsmHistoricalCoedge {

@@ -101,9 +101,14 @@ impl std::fmt::Debug for MaterializedTopologies {
 const RECENT_TOPOLOGIES: usize = 4;
 
 /// A long history keeps every state it materializes whose position in the
-/// chain, counted from the oldest state, is a multiple of this spacing. A
-/// request then applies at most this many transitions.
+/// chain, counted from the oldest state, is a multiple of its adaptive spacing,
+/// up to [`MAX_CHECKPOINTS`] checkpoints.
 const CHECKPOINT_SPACING: usize = 32;
+const MAX_CHECKPOINTS: usize = 8;
+
+pub(crate) fn checkpoint_spacing(states_len: usize) -> usize {
+    (states_len / MAX_CHECKPOINTS).clamp(CHECKPOINT_SPACING, 128)
+}
 
 /// The materialized member states. A state stays materialized while a caller
 /// holds it, while it is among the latest materializations, or while it is a
@@ -116,6 +121,7 @@ struct StateCache {
     failed: Vec<bool>,
     recent: VecDeque<(usize, Arc<AsmHistoricalTopology>)>,
     checkpoints: BTreeMap<usize, Arc<AsmHistoricalTopology>>,
+    checkpoint_pos: BTreeMap<usize, usize>,
 }
 
 impl StateCache {
@@ -125,16 +131,55 @@ impl StateCache {
             self.failed = vec![false; self.held.len()];
             self.recent.clear();
             self.checkpoints.clear();
+            self.checkpoint_pos.clear();
         }
         self
     }
 
-    /// Keep `topology` as the checkpoint at `index`.
-    fn checkpoint(&mut self, index: usize, topology: &Arc<AsmHistoricalTopology>) {
+    /// Keep `topology` as the checkpoint at `index` (oldest-first `rank`),
+    /// bounding retained checkpoints to [`MAX_CHECKPOINTS`] by evicting the
+    /// interior checkpoint whose removal minimizes the maximum gap.
+    fn checkpoint(&mut self, index: usize, rank: usize, topology: &Arc<AsmHistoricalTopology>) {
         if let Some(held) = self.held.get_mut(index) {
             *held = Arc::downgrade(topology);
         }
+        if !self.checkpoints.contains_key(&index) {
+            while self.checkpoints.len() >= MAX_CHECKPOINTS {
+                let mut entries: Vec<(usize, usize)> = self
+                    .checkpoint_pos
+                    .iter()
+                    .map(|(&idx, &pos)| (pos, idx))
+                    .collect();
+                entries.push((rank, index));
+                entries.sort_unstable_by_key(|&(pos, idx)| (pos, idx));
+                let mut best: Option<(usize, usize, usize)> = None;
+                for j in 1..entries.len() - 1 {
+                    let (_, idx) = entries[j];
+                    if idx == index {
+                        continue;
+                    }
+                    let gap = entries[j + 1].0.saturating_sub(entries[j - 1].0);
+                    let candidate = (gap, entries[j].0, idx);
+                    if best.is_none_or(|cur| candidate < cur) {
+                        best = Some(candidate);
+                    }
+                }
+                let evict = best.map(|(_, _, idx)| idx).or_else(|| {
+                    entries
+                        .iter()
+                        .rev()
+                        .find(|&&(_, idx)| idx != index)
+                        .map(|&(_, idx)| idx)
+                });
+                let Some(evict) = evict else {
+                    break;
+                };
+                self.checkpoints.remove(&evict);
+                self.checkpoint_pos.remove(&evict);
+            }
+        }
         self.checkpoints.insert(index, Arc::clone(topology));
+        self.checkpoint_pos.insert(index, rank);
     }
 
     fn get(&self, index: usize) -> Option<Arc<AsmHistoricalTopology>> {
@@ -168,6 +213,7 @@ impl StateCache {
         }
         self.recent.retain(|&(recent, _)| recent != index);
         self.checkpoints.remove(&index);
+        self.checkpoint_pos.remove(&index);
     }
 }
 
@@ -418,6 +464,17 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
 
     fn apply(&self, family: &mut Vec<R>) -> Result<(), AsmTransitionError> {
         self.apply_inner(family, false)
+    }
+
+    fn apply_inner_shared(
+        &self,
+        family: &mut crate::history_records::SharedVec<R>,
+        trusted_sorted: bool,
+    ) -> Result<(), AsmTransitionError> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        self.apply_inner(family, trusted_sorted)
     }
 
     fn apply_inner(
@@ -855,7 +912,7 @@ impl AsmHistoricalTransition {
         self.apply_topology_inner(topology, true, true)
     }
 
-    fn apply_topology_without_envelopes(
+    pub(crate) fn apply_topology_without_envelopes(
         &self,
         topology: &mut AsmHistoricalTopology,
     ) -> Result<(), AsmTransitionError> {
@@ -958,40 +1015,40 @@ impl AsmHistoricalTransition {
         )?;
         self.rows
             .surface_radii
-            .apply_inner(&mut topology.surface_radii, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.surface_radii, trusted_sorted)?;
         self.rows
             .surface_cylinders
-            .apply_inner(&mut topology.surface_cylinders, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.surface_cylinders, trusted_sorted)?;
         self.rows
             .surface_planes
-            .apply_inner(&mut topology.surface_planes, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.surface_planes, trusted_sorted)?;
         self.rows
             .surface_cones
-            .apply_inner(&mut topology.surface_cones, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.surface_cones, trusted_sorted)?;
         self.rows
             .surface_axes
-            .apply_inner(&mut topology.surface_axes, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.surface_axes, trusted_sorted)?;
         self.rows
             .curve_axes
-            .apply_inner(&mut topology.curve_axes, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.curve_axes, trusted_sorted)?;
         self.rows
             .body_regions
-            .apply_inner(&mut topology.body_regions, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.body_regions, trusted_sorted)?;
         self.rows
             .region_shells
-            .apply_inner(&mut topology.region_shells, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.region_shells, trusted_sorted)?;
         self.rows
             .shell_faces
-            .apply_inner(&mut topology.shell_faces, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.shell_faces, trusted_sorted)?;
         self.rows
             .shell_wire_edges
-            .apply_inner(&mut topology.shell_wire_edges, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.shell_wire_edges, trusted_sorted)?;
         self.rows
             .shell_free_vertices
-            .apply_inner(&mut topology.shell_free_vertices, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.shell_free_vertices, trusted_sorted)?;
         self.rows
             .body_design_links
-            .apply_inner(&mut topology.body_design_links, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.body_design_links, trusted_sorted)?;
         if include_envelopes {
             if !self.rows.face_envelopes.is_empty() {
                 self.rows
@@ -1006,40 +1063,40 @@ impl AsmHistoricalTransition {
         }
         self.rows
             .face_loops
-            .apply_inner(&mut topology.face_loops, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.face_loops, trusted_sorted)?;
         self.rows
             .loop_coedges
-            .apply_inner(&mut topology.loop_coedges, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.loop_coedges, trusted_sorted)?;
         self.rows
             .coedge_topology
-            .apply_inner(&mut topology.coedge_topology, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.coedge_topology, trusted_sorted)?;
         self.rows
             .edge_vertices
-            .apply_inner(&mut topology.edge_vertices, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.edge_vertices, trusted_sorted)?;
         self.rows
             .face_surfaces
-            .apply_inner(&mut topology.face_surfaces, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.face_surfaces, trusted_sorted)?;
         self.rows
             .face_senses
-            .apply_inner(&mut topology.face_senses, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.face_senses, trusted_sorted)?;
         self.rows
             .vertex_points
-            .apply_inner(&mut topology.vertex_points, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.vertex_points, trusted_sorted)?;
         self.rows
             .edge_curves
-            .apply_inner(&mut topology.edge_curves, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.edge_curves, trusted_sorted)?;
         self.rows
             .coedge_pcurves
-            .apply_inner(&mut topology.coedge_pcurves, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.coedge_pcurves, trusted_sorted)?;
         self.rows
             .point_positions
-            .apply_inner(&mut topology.point_positions, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.point_positions, trusted_sorted)?;
         self.rows
             .edge_samples
-            .apply_inner(&mut topology.edge_samples, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.edge_samples, trusted_sorted)?;
         self.rows
             .face_samples
-            .apply_inner(&mut topology.face_samples, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.face_samples, trusted_sorted)?;
         let tags = &self.rows.persistent_subentity_tags;
         if !tags.is_empty() {
             if tags.set.iter().any(|group| {
@@ -1452,6 +1509,7 @@ fn reserve_topology_prefix(
         topology.face_samples.len(),
         topology.persistent_subentity_tags.len(),
     ];
+    let start = cur;
     let mut peak = cur;
 
     for &ordinal in ordinals_newest_first.iter().rev() {
@@ -1693,9 +1751,11 @@ fn reserve_topology_prefix(
 
     macro_rules! finish_reserve {
         ($field:ident, $idx:expr) => {
-            if let Some(extra) = peak[$idx].checked_sub(topology.$field.len()) {
-                if extra > 0 {
-                    drop(topology.$field.try_reserve(extra));
+            if peak[$idx] > start[$idx] && peak[$idx] > topology.$field.capacity() {
+                if let Some(extra) = peak[$idx].checked_sub(topology.$field.len()) {
+                    if extra > 0 {
+                        drop(topology.$field.try_reserve(extra));
+                    }
                 }
             }
         };
@@ -1898,14 +1958,15 @@ impl AsmHistory {
     }
 
     pub(crate) fn retain_topology_and_checkpoints(&mut self, index: usize, position: usize) {
+        let spacing = checkpoint_spacing(self.states.len());
         let cache = self
             .materialized
             .states
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner);
-        if position.is_multiple_of(CHECKPOINT_SPACING) {
+        if position.is_multiple_of(spacing) {
             if let Some(topology) = cache.get(index) {
-                cache.checkpoint(index, &topology);
+                cache.checkpoint(index, position, &topology);
             }
         }
         cache.recent.retain(|&(ordinal, _)| ordinal == index);
@@ -2002,6 +2063,7 @@ impl AsmHistory {
                 .unwrap_or((None, order.len()));
             Ok(Err(pair))
         };
+        let spacing = checkpoint_spacing(self.states.len());
         let mut gate_guard = None;
         let (base, older) = {
             let (mut base, mut older) = {
@@ -2015,10 +2077,7 @@ impl AsmHistory {
             // Serialize only long cold-start replays that span more than one
             // checkpoint interval so parallel callers reuse populated
             // checkpoints without blocking short concurrent replays.
-            if older
-                .checked_sub(position)
-                .is_some_and(|gap| gap > CHECKPOINT_SPACING)
-            {
+            if older.checked_sub(position).is_some_and(|gap| gap > spacing) {
                 let guard = self
                     .materialized
                     .replay_gate
@@ -2033,10 +2092,7 @@ impl AsmHistory {
                         older = pair.1;
                     }
                 }
-                if older
-                    .checked_sub(position)
-                    .is_some_and(|gap| gap > CHECKPOINT_SPACING)
-                {
+                if older.checked_sub(position).is_some_and(|gap| gap > spacing) {
                     gate_guard = Some(guard);
                 }
             }
@@ -2044,7 +2100,7 @@ impl AsmHistory {
         };
         let checkpointed = |at: usize| {
             self.states.len() > KEEP_MATERIALIZED_MAX_STATES
-                && (order.len() - 1 - at).is_multiple_of(CHECKPOINT_SPACING)
+                && (order.len() - 1 - at).is_multiple_of(spacing)
         };
         let mut checkpoints = Vec::new();
         let built = (|| {
@@ -2057,16 +2113,21 @@ impl AsmHistory {
                 transition
                     .apply_topology_without_envelopes(&mut materialized)
                     .ok()?;
-                if offset != 0 && checkpointed(position + offset) {
-                    checkpoints.push((ordinal, Arc::new(materialized.clone())));
+                let at = position + offset;
+                if offset != 0 && checkpointed(at) {
+                    checkpoints.push((
+                        ordinal,
+                        order.len() - 1 - at,
+                        Arc::new(materialized.clone()),
+                    ));
                 }
             }
             Some(Arc::new(materialized))
         })();
         let mut cache = lock();
         let cache = cache.sized(self.states.len());
-        for (ordinal, checkpoint) in &checkpoints {
-            cache.checkpoint(*ordinal, checkpoint);
+        for (ordinal, rank, checkpoint) in &checkpoints {
+            cache.checkpoint(*ordinal, *rank, checkpoint);
         }
         drop(gate_guard);
         let Some(built) = built else {
@@ -2076,7 +2137,7 @@ impl AsmHistory {
         let topology = cache.get(index).unwrap_or(built);
         cache.keep(index, &topology);
         if checkpointed(position) {
-            cache.checkpoint(index, &topology);
+            cache.checkpoint(index, order.len() - 1 - position, &topology);
         }
         self.in_scope(topology)
     }
@@ -2595,17 +2656,9 @@ impl AsmHistory {
 
     /// Drop all cached state topology materializations while retaining
     /// immutable chain metadata and the cached record archive.
+    #[cfg(test)]
     pub(crate) fn release_topologies(&mut self) {
         self.materialized.states = Mutex::default();
-    }
-
-    /// Clear cached state topology materializations through a shared handle.
-    pub(crate) fn clear_topologies(&self) {
-        *self
-            .materialized
-            .states
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = StateCache::default();
     }
 
     /// Drop all derived caches (used when `states` itself is mutated).

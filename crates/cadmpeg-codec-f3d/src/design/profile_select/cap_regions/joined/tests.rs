@@ -70,8 +70,8 @@ fn notch_depth(cut: f64, newer: bool, bottom: f64) -> AsmHistoricalTopology {
         bodies: vec![1],
         regions: vec![2],
         shells: vec![3],
-        body_regions: vec![relation(1, vec![2])],
-        region_shells: vec![relation(2, vec![3])],
+        body_regions: vec![relation(1, vec![2])].into(),
+        region_shells: vec![relation(2, vec![3])].into(),
         ..AsmHistoricalTopology::default()
     };
     for (i, point) in points.iter().enumerate() {
@@ -199,7 +199,7 @@ fn notch_depth(cut: f64, newer: bool, bottom: f64) -> AsmHistoricalTopology {
             high,
         });
     }
-    topology.shell_faces = vec![relation(3, topology.faces.clone())];
+    topology.shell_faces = vec![relation(3, topology.faces.clone())].into();
     topology.faces.sort_unstable();
     topology.surfaces.sort_unstable();
     topology.loops.sort_unstable();
