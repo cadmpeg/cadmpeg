@@ -130,7 +130,16 @@ fn matrix_atom(view: &mut View<'_>) -> Option<f64> {
         }
         0x40..=0x5f | 0xc0..=0xdf => {
             let [first, second, third, fourth] = view.array::<4>()?;
-            let bytes = [first - 0x10, second, third, fourth, 0, 0, 0, 0];
+            let bytes = [
+                first - 0x10,
+                second,
+                third,
+                third,
+                third,
+                third,
+                third,
+                fourth,
+            ];
             // endian-exception: reconstructed-scalar
             f64::from_be_bytes(bytes) / 4.0
         }
