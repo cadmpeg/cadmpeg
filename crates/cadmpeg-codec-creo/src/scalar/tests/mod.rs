@@ -1925,4 +1925,14 @@ fn two_chart_scalar_streams_read_section_full_width_scalar() {
         (angular.0.to_bits(), angular.1, angular.2),
         (0xb9f4_0000_0000_0014, 1, 9)
     );
+    let nan = [0xed, 0x7f, 0xf8, 0, 0, 0, 0, 0, 0];
+    assert!(crate::scalar::decode_stateful_scalar_run(
+        &nan,
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::LegacyTwoChart,
+    )
+    .is_none());
+    assert!(crate::scalar::sweep::run(&nan, 0, None, &cache).is_none());
 }

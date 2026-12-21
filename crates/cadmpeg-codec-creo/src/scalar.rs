@@ -512,13 +512,6 @@ pub(crate) fn decode_tabulated_cylinder_first_coordinate(
     if head == 0x41 {
         return ieee8(data, offset, 0x3f);
     }
-    if head == 0xed {
-        let payload = data.get(offset + 1..offset + 9)?;
-        return Some((
-            cadmpeg_core::decode::View::f64_be_at(payload, 0)?,
-            offset + 9,
-        ));
-    }
     if matches!(head, 0x2c | 0x4e..=0x4f | 0x52 | 0x54 | 0x58..=0x5a) {
         return ieee7(data, offset, 0x3f);
     }
@@ -2900,6 +2893,14 @@ pub(crate) fn decode_stateful_scalar_run(
     kind: StatefulScalarKind,
 ) -> Option<(f64, usize, usize)> {
     let token = *body.get(cursor)?;
+    if matches!(
+        kind,
+        StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+    ) && token == 0xed
+    {
+        let (value, end) = decode_section_full_width_scalar(body, cursor)?;
+        return value.is_finite().then_some((value, 1, end));
+    }
     if matches!(kind, StatefulScalarKind::CylinderRotation) && matches!(token, 0x19 | 0x32) {
         let (value, end) = ieee8(body, cursor, if token == 0x19 { 0x3c } else { 0xbc })?;
         return value.is_finite().then_some((value, 1, end));

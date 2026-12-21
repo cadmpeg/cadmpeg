@@ -63,11 +63,6 @@ pub(crate) fn run(
         image[1..].copy_from_slice(view.take(7)?);
         return Some((View::f64_be_at(&image, 0)?, 1, cursor + 8));
     }
-    if token == 0xed {
-        let mut image = [0; 8];
-        image.copy_from_slice(view.take(8)?);
-        return Some((View::f64_be_at(&image, 0)?, 1, cursor + 9));
-    }
     if token == 0xea {
         let mut image = [0; 8];
         image[..3].copy_from_slice(view.take(3)?);
