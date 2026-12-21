@@ -160,6 +160,15 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Ribs and webs
+
+Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.
+
+| File | Profile curves | Thickness (mm) | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: | ---: |
+| `rib_two_lines.f3d` | two connected lines, one chain | `4` | `11250` | 12 |
+| `web_two_chains.f3d` | two separate chains of two connected lines | `2` | `11040` | 23 |
+
 ### Coils
 
 Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.
