@@ -4562,6 +4562,16 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder uses the support frame directly for the compact form and composes it on the left of the local matrix for the expanded and typed forms. Both readings report `feature.cylinder-local-frame-assumed`. The native construction retains the counted reference and any local matrix.
 
+### DR-4116. Cylinder references outside the five cylinder members
+
+**Question.** What do the ordered references outside the five cylinder members and the optional counted run of a matrix-form `CylinderPrimitive` name?
+
+**Known.** A seven-member table holds a two-member group, and the counted reference names its first member. An eight-member join table holds three references before the cylinder members, and its optional counted run names the first of them; its counted reference names no ordered reference.
+
+**Need.** Controlled saves of a cylinder joined to one body, joined to two bodies, and cut from a body, with the target bodies read back.
+
+**Note.** The decoder reads the cylinder members, the counted reference and the matrix, and keeps the other references in the ordered reference table.
+
 ### DR-596. BoundaryFill cell geometry
 
 **Question.** Which boundaries define each selected-cell record?
