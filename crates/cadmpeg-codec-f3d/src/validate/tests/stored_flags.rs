@@ -47,6 +47,9 @@ fn loft_findings(operation: u64, closed: Option<u64>, solid: Option<u64>, listed
                     rail_groups: Vec::new(),
                     closed_flag: closed.map(|offset| flag(start + offset)),
                     solid_flag: solid.map(|offset| flag(start + offset)),
+                    merge_flag: None,
+                    first_condition: None,
+                    last_condition: None,
                 }));
                 draft.layout_fixture_tail();
             })

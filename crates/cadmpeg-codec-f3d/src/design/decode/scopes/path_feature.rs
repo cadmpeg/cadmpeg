@@ -585,13 +585,62 @@ pub(super) fn loft_lists_loss(
     })
 }
 
-/// The section list and the rail list of a Loft scope body that starts at
-/// `body`, with the offset of the six bytes after the rail list.
-fn loft_scope_lists(
-    bytes: &[u8],
-    scope: &DesignParameterScope,
-    body: usize,
-) -> Option<(Vec<u32>, Vec<u32>, usize)> {
+/// The lists and the end conditions of a Loft scope body.
+struct LoftBody {
+    sections: Vec<u32>,
+    rails: Vec<u32>,
+    /// Offset of the six bytes after the rail list.
+    trailer: usize,
+    first_condition: Option<path_features::DesignLoftEndCondition>,
+    last_condition: Option<path_features::DesignLoftEndCondition>,
+}
+
+/// The end-condition block of a Loft scope body.
+struct LoftEnd {
+    /// The condition, in a body form that has the condition word.
+    condition: Option<path_features::DesignLoftEndCondition>,
+}
+
+/// The end-condition block at `at`: the head, the angle reference, the
+/// condition word of a body form that has one, and the weight reference.
+fn loft_end_condition(bytes: &[u8], at: &mut usize, stated: bool) -> Option<LoftEnd> {
+    let owner = |at: &mut usize| -> Option<Option<u32>> {
+        if bytes.get(*at)? == &0 {
+            *at += 1;
+            return Some(None);
+        }
+        let reference = crate::bytes::take_reference(bytes, at)?;
+        Some(
+            reference
+                .local()
+                .and_then(|(target, _)| u32::try_from(target).ok()),
+        )
+    };
+    let alignment = View::u32_le_at(bytes, at.checked_add(loft_body::THIRD_WORD)?)?;
+    *at = at.checked_add(loft_body::LEN)?;
+    let angle_owner = owner(at)?;
+    let word = if stated {
+        let value = View::u32_le_at(bytes, *at)?;
+        let offset = u64::try_from(*at).ok()?;
+        *at += 4;
+        Some((value, offset))
+    } else {
+        None
+    };
+    let weight_owner = owner(at)?;
+    Some(LoftEnd {
+        condition: word.map(|(value, offset)| path_features::DesignLoftEndCondition {
+            alignment,
+            value,
+            offset,
+            angle_owner,
+            weight_owner,
+        }),
+    })
+}
+
+/// The reading of the Loft scope body that starts at `body`.
+fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> Option<LoftBody> {
     let members = scope.reference_members().values().collect::<Vec<_>>();
     let counted = |at: &mut usize| -> Option<Vec<u32>> {
         let count = usize::try_from(View::u32_le_at(bytes, *at)?).ok()?;
@@ -606,14 +655,9 @@ fn loft_scope_lists(
         }
         Some(targets)
     };
-    let reading = |selector: bool| -> Option<(Vec<u32>, Vec<u32>, usize)> {
-        let mut at = body.checked_add(loft_body::LEN)?;
-        crate::bytes::take_reference(bytes, &mut at)?;
-        if selector {
-            View::u32_le_at(bytes, at)?;
-            at += 4;
-        }
-        crate::bytes::take_reference(bytes, &mut at)?;
+    let reading = |stated: bool| -> Option<LoftBody> {
+        let mut at = body;
+        let last_condition = loft_end_condition(bytes, &mut at, stated)?.condition;
         let rails = counted(&mut at)?;
         let trailer = at;
         at = at.checked_add(loft_trailer::LEN)?;
@@ -626,7 +670,14 @@ fn loft_scope_lists(
             && sections
                 .iter()
                 .all(|section| in_table(section.checked_add(1))))
-        .then_some((sections, rails, trailer))
+        .then(|| LoftBody {
+            sections,
+            rails,
+            trailer,
+            first_condition: loft_end_condition(bytes, &mut at, stated)
+                .and_then(|end| end.condition),
+            last_condition,
+        })
     };
     match (reading(true), reading(false)) {
         (Some(lists), None) | (None, Some(lists)) => Some(lists),
@@ -823,11 +874,10 @@ pub(super) fn exact_path_feature_construction(
                 .map(DesignPathFeatureConstruction::Revolve)
         }
         DesignFeatureFamily::Loft => {
-            let compact = bytes
-                .get(start + compact_loft::ZERO_RUN_10..start + compact_loft::ONE_RUN_4)
+            let compact = bytes.get(start + compact_loft::ZERO_RUN_10..start + compact_loft::FLAGS)
                 == Some(&[0; 10])
                 && bytes
-                    .get(start + compact_loft::ONE_RUN_4..start + compact_loft::OPERATION)
+                    .get(start + compact_loft::FLAGS..start + compact_loft::OPERATION)
                     .is_some_and(|flags| flags.iter().all(|&flag| flag <= 1))
                 && bytes.get(start + compact_loft::ZERO_FLAG) == Some(&0)
                 && View::u32_le_at(bytes, start + compact_loft::ALL_ONES) == Some(u32::MAX);
@@ -904,11 +954,11 @@ pub(super) fn exact_path_feature_construction(
             .into_iter()
             .flatten()
             .find_map(|(offset, reference_target, body, states_flags)| {
-                let (section_records, rail_groups, trailer) =
-                    match loft_scope_lists(bytes, scope, start + body) {
-                        Some((sections, rails, trailer)) => (sections, rails, Some(trailer)),
-                        None => (Vec::new(), Vec::new(), None),
-                    };
+                let read = loft_scope_body(bytes, scope, start + body);
+                let trailer = read.as_ref().map(|read| read.trailer);
+                let (section_records, rail_groups) = read
+                    .map(|read| (read.sections, read.rails))
+                    .unwrap_or_default();
                 let flag = |trailer: usize, field: usize| {
                     let at = trailer.checked_add(field)?;
                     Some(path_features::DesignStoredFlag {
@@ -916,8 +966,9 @@ pub(super) fn exact_path_feature_construction(
                         offset: u64::try_from(at).ok()?,
                     })
                 };
-                let body_trailer =
-                    loft_scope_lists(scope_body, scope, start + body).map(|(_, _, at)| at);
+                let bounded = loft_scope_body(scope_body, scope, start + body)
+                    .filter(|bounded| Some(bounded.trailer) == trailer);
+                let body_trailer = bounded.as_ref().map(|bounded| bounded.trailer);
                 let flags = trailer
                     .filter(|trailer| states_flags && body_trailer == Some(*trailer))
                     .and_then(|trailer| {
@@ -935,6 +986,19 @@ pub(super) fn exact_path_feature_construction(
                         rail_groups,
                         closed_flag: flags.map(|(closed, _)| closed),
                         solid_flag: flags.map(|(_, solid)| solid),
+                        merge_flag: match offset {
+                            compact_loft::OPERATION => {
+                                flag(start, compact_loft::MERGE_TANGENT_EDGES)
+                            }
+                            standard_loft::OPERATION => {
+                                flag(start, standard_loft::MERGE_TANGENT_EDGES)
+                            }
+                            _ => None,
+                        },
+                        first_condition: bounded
+                            .as_ref()
+                            .and_then(|bounded| bounded.first_condition),
+                        last_condition: bounded.as_ref().and_then(|bounded| bounded.last_condition),
                     },
                 ))
             })

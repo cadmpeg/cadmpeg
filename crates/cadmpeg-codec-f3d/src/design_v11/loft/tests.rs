@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::swept::{Loft, SectionForm, Spine};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
+use cadmpeg_ir::design::ops::swept::{Loft, PointCondition, SectionForm, Spine};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, SectionCondition, Targets};
+use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
+use super::END_CONDITION;
+use crate::design_v11::body::tests::{
+    group, names, reference, scope, Document, Stated, SCOPE, STREAM,
+};
+use crate::design_v11::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::DesignLoftConstruction;
+use crate::records::feature::path_features::{DesignLoftConstruction, DesignLoftEndCondition};
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -33,6 +40,39 @@ fn guided(
     centerline: Option<u64>,
     groups: impl IntoIterator<Item = DesignConstructionOperandGroup>,
 ) -> Stated {
+    let sharp = |section: Option<&u32>, groups: &[DesignConstructionOperandGroup]| {
+        let is_point = groups.iter().any(|group| {
+            section.is_some_and(|section| group.record_index == section + 1)
+                && group.role() == POINT
+        });
+        Some(ended(if is_point { 4 } else { 0 }))
+    };
+    let groups = groups.into_iter().collect::<Vec<_>>();
+    let conditions = [
+        sharp(records.first(), &groups),
+        sharp(records.last(), &groups),
+    ];
+    guided_document(records, rails, centerline, conditions, groups).stated()
+}
+
+/// A stored end condition without parameters.
+fn ended(value: u32) -> DesignLoftEndCondition {
+    DesignLoftEndCondition {
+        alignment: 0,
+        value,
+        offset: 80,
+        angle_owner: None,
+        weight_owner: None,
+    }
+}
+
+fn guided_document(
+    records: &[u32],
+    rails: &[u32],
+    centerline: Option<u64>,
+    conditions: [Option<DesignLoftEndCondition>; 2],
+    groups: impl IntoIterator<Item = DesignConstructionOperandGroup>,
+) -> Document {
     let mut scope = scope(DesignFeatureKind::Loft);
     if let DesignScopePayloadMut::Loft(slot) = scope.payload_mut() {
         *slot = Some(DesignLoftConstruction {
@@ -43,9 +83,12 @@ fn guided(
             rail_groups: rails.to_vec(),
             closed_flag: None,
             solid_flag: None,
+            merge_flag: None,
+            first_condition: conditions[0],
+            last_condition: conditions[1],
         });
     }
-    Document::new([scope]).groups(groups).stated()
+    Document::new([scope]).groups(groups)
 }
 
 fn loft(stated: &Stated) -> &Loft {
@@ -158,6 +201,172 @@ fn a_sole_rail_list_entry_is_a_rail_and_role_0x7_is_charged() {
     }
 }
 
+/// The Loft of two profiles whose first section has the parameters
+/// `Start Weight` and `Start TakeOff Angle` and whose last section is free.
+#[test]
+fn a_direction_condition_states_the_angle_and_the_weight_of_its_own_section() {
+    let mut document = guided_document(
+        &[99, 109],
+        &[],
+        None,
+        [
+            Some(DesignLoftEndCondition {
+                angle_owner: Some(63),
+                weight_owner: Some(60),
+                ..ended(3)
+            }),
+            Some(ended(0)),
+        ],
+        [
+            group(0, 100, &[101], PROFILE),
+            group(2, 110, &[111], PROFILE),
+            group(7, 140, &[141], BODIES),
+        ],
+    );
+    for (record, role, quantity, value) in [
+        (60, "Start Weight", Quantity::REAL, 1.0),
+        (
+            63,
+            "Start TakeOff Angle",
+            Quantity::ANGLE,
+            std::f64::consts::FRAC_PI_3,
+        ),
+    ] {
+        let value = crate::test_support::real(value);
+        document = document.parameter(
+            role,
+            ValueKind::Quantity(quantity),
+            ParameterValue::Number(value),
+        );
+        let ordinal = document.parameters.len() - 1;
+        let native = format!("{STREAM}:design-parameter#{record}");
+        document.parameters[ordinal].native_ref =
+            cadmpeg_ir::native::native_record_id(native.clone());
+        document.places.insert(
+            native,
+            OwnerPlace {
+                list: (STREAM.to_owned(), SCOPE),
+                ordinal: u32::try_from(ordinal).unwrap(),
+                owner_index: record,
+                evaluated: value,
+            },
+        );
+    }
+    let stated = document.stated();
+    assert!(stated.complete());
+    let loft = loft(&stated);
+    assert_eq!(
+        loft.sections[0].condition,
+        Some(SectionCondition::NormalToProfile {
+            angle: Some(Dimension::Parameter(document.parameters[1].id.clone())),
+            weight: Some(Dimension::Parameter(document.parameters[0].id.clone())),
+        })
+    );
+    assert_eq!(
+        loft.sections[1].condition,
+        Some(SectionCondition::Free { support: None })
+    );
+}
+
+#[test]
+fn an_end_condition_that_is_not_read_is_unstated_and_charged() {
+    let stated = |first, last_role, last| {
+        guided_document(
+            &[99, 109],
+            &[],
+            None,
+            [first, last],
+            [
+                group(0, 100, &[101], PROFILE),
+                group(2, 110, &[111], last_role),
+                group(7, 140, &[141], BODIES),
+            ],
+        )
+        .stated()
+    };
+    for first in [None, Some(ended(4)), Some(ended(6))] {
+        let stated = stated(first, PROFILE, Some(ended(0)));
+        assert!(stated.marked);
+        assert!(stated.lost(END_CONDITION));
+        let loft = loft(&stated);
+        assert_eq!(loft.sections[0].condition, None);
+        assert_eq!(
+            loft.sections[1].condition,
+            Some(SectionCondition::Free { support: None })
+        );
+    }
+    for (value, condition) in [
+        (
+            1,
+            SectionCondition::Tangent {
+                support: None,
+                weight: None,
+                flip: None,
+            },
+        ),
+        (
+            2,
+            SectionCondition::Curvature {
+                support: None,
+                weight: None,
+                flip: None,
+            },
+        ),
+    ] {
+        let stated = stated(Some(ended(value)), PROFILE, Some(ended(0)));
+        assert!(stated.lost("the weight of a section"));
+        assert_eq!(loft(&stated).sections[0].condition, Some(condition));
+    }
+    let aligned = DesignLoftEndCondition {
+        alignment: 2,
+        ..ended(0)
+    };
+    let aligned = stated(Some(aligned), PROFILE, Some(ended(0)));
+    assert!(aligned.lost("the edge alignment of a section (DR-331)"));
+    let unweighted = stated(Some(ended(0)), POINT, Some(ended(5)));
+    assert!(unweighted.lost("the weight of a point section"));
+    assert_eq!(
+        loft(&unweighted).end.as_ref().unwrap().condition,
+        Some(PointCondition::Tangent { weight: None })
+    );
+    let sharp = stated(Some(ended(0)), POINT, Some(ended(4)));
+    assert!(sharp.complete());
+    assert_eq!(
+        loft(&sharp).end.as_ref().unwrap().condition,
+        Some(PointCondition::Sharp)
+    );
+}
+
+#[test]
+fn a_loft_states_its_tangent_edge_merge_flag() {
+    use crate::records::feature::path_features::DesignStoredFlag;
+    for (value, expected) in [(0, Some(false)), (1, Some(true)), (7, None)] {
+        let mut document = guided_document(
+            &[99, 109],
+            &[],
+            None,
+            [Some(ended(0)); 2],
+            [
+                group(0, 100, &[101], PROFILE),
+                group(2, 110, &[111], PROFILE),
+                group(7, 140, &[141], BODIES),
+            ],
+        );
+        let DesignScopePayloadMut::Loft(Some(stored)) =
+            document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("a loft scope")
+        };
+        stored.merge_flag = Some(DesignStoredFlag { value, offset: 28 });
+        let stated = document.stated();
+        assert_eq!(stated.complete(), expected.is_some());
+        assert_eq!(
+            loft(&stated).shape.merge_tangent_faces,
+            expected.map(Dimension::Literal)
+        );
+    }
+}
+
 #[test]
 fn an_operand_of_a_loft_that_is_not_read_is_named() {
     let stated = lofted(
@@ -208,6 +417,9 @@ fn a_loft_states_closed_and_its_body_form_from_its_stored_flags() {
                 rail_groups: Vec::new(),
                 closed_flag: closed.map(|value| DesignStoredFlag { value, offset: 56 }),
                 solid_flag: solid.map(|value| DesignStoredFlag { value, offset: 57 }),
+                merge_flag: None,
+                first_condition: None,
+                last_condition: None,
             });
         }
         let stated = Document::new([scope])
@@ -475,6 +687,9 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
                 rail_groups: Vec::new(),
                 closed_flag: None,
                 solid_flag: None,
+                merge_flag: None,
+                first_condition: None,
+                last_condition: None,
             });
         }
         loft_scope.group_profiles.push(DesignGroupProfile {
@@ -555,6 +770,9 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
                 rail_groups: Vec::new(),
                 closed_flag: None,
                 solid_flag: None,
+                merge_flag: None,
+                first_condition: None,
+                last_condition: None,
             });
         }
         loft_scope.group_profiles.push(DesignGroupProfile {
@@ -699,6 +917,9 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
                 rail_groups: Vec::new(),
                 closed_flag: None,
                 solid_flag: None,
+                merge_flag: None,
+                first_condition: None,
+                last_condition: None,
             });
         }
         loft_scope.group_profiles.extend([

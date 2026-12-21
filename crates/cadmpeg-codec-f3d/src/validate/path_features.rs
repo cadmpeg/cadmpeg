@@ -159,6 +159,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                     .is_ok()
                     || loft_lists_fit_with_unclosed(construction, &groups, unclosed))
                     && loft_flags_hold(scope, construction)
+                    && loft_conditions_hold(scope, construction)
             }
             records::feature::scope::DesignScopePayload::Sweep(Some(
                 records::feature::scope::DesignSweepScope {
@@ -414,6 +415,30 @@ fn loft_flags_hold(
         }
         _ => false,
     }
+}
+
+/// Whether the condition word of each Loft end lies between the result
+/// operation and the reference table, and the scope lists its owners.
+fn loft_conditions_hold(
+    scope: &records::feature::scope::DesignParameterScope,
+    construction: &records::feature::path_features::DesignLoftConstruction,
+) -> bool {
+    [construction.first_condition, construction.last_condition]
+        .into_iter()
+        .flatten()
+        .all(|condition| {
+            condition.offset > construction.operation_offset
+                && condition.offset < scope.reference_count_offset()
+                && [condition.angle_owner, condition.weight_owner]
+                    .into_iter()
+                    .flatten()
+                    .all(|owner| {
+                        scope
+                            .reference_members()
+                            .values()
+                            .any(|member| *member == owner)
+                    })
+        })
 }
 
 /// Whether the solid flag of a Sweep construction is absent, or a byte of the

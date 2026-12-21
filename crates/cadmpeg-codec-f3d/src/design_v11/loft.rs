@@ -2,18 +2,20 @@
 //! Lofts in the v11 design layer (§6.3).
 
 use cadmpeg_ir::design::construction::{Relation, Subject};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{
-    Guide, Loft, LoftShape, PointSection, Section, SectionForm, Spine,
+    Guide, Loft, LoftShape, PointCondition, PointSection, Section, SectionForm, Spine,
 };
-use cadmpeg_ir::design::options::{NativeOptions, Targets};
+use cadmpeg_ir::design::options::{NativeOptions, SectionCondition, Targets};
 use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::body::{construction, input, output, Source};
 use crate::design::feature_project::sweep_loft::{loft_groups, LoftGroups};
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::DesignLoftConstruction;
+use crate::records::feature::path_features::{DesignLoftConstruction, DesignLoftEndCondition};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
@@ -33,17 +35,22 @@ pub(super) fn loft(
     let is_point =
         |group: &DesignConstructionOperandGroup| group.role() == DesignOperandRole::ROLE_0X21;
     let (start, sections) = match sections.as_slice() {
-        [first, rest @ ..] if is_point(first) => (Some(point(first, source)), rest),
+        [first, rest @ ..] if is_point(first) => {
+            (Some(point(first, stored.first_condition, source)), rest)
+        }
         all => (None, all),
     };
     let (end, sections) = match sections {
-        [rest @ .., last] if is_point(last) => (Some(point(last, source)), rest),
+        [rest @ .., last] if is_point(last) => {
+            (Some(point(last, stored.last_condition, source)), rest)
+        }
         all => (None, all),
     };
     if sections.iter().any(|group| is_point(group)) {
         source.unstated("a point between two sections");
     }
-    let sections = sections
+    let (open_start, open_end) = (start.is_none(), end.is_none());
+    let mut sections: Vec<Section> = sections
         .iter()
         .filter(|group| !is_point(group))
         .map(|group| Section {
@@ -58,18 +65,31 @@ pub(super) fn loft(
             spine_point: None,
         })
         .collect();
+    if let Some(first) = sections.first_mut().filter(|_| open_start) {
+        first.condition = section_condition(stored.first_condition, source);
+    }
+    if let Some(last) = sections.last_mut().filter(|_| open_end) {
+        last.condition = section_condition(stored.last_condition, source);
+    }
     let body = source.stored_form(stored.operation, stored.solid_flag);
     let closed = match stored
         .closed_flag
         .map(crate::records::feature::path_features::DesignStoredFlag::set)
     {
-        Some(Some(closed)) => Some(cadmpeg_ir::design::dimension::Dimension::Literal(closed)),
+        Some(Some(closed)) => Some(Dimension::Literal(closed)),
         Some(None) => {
             source.unstated("the closed setting");
             None
         }
         None => None,
     };
+    let merge_tangent = stored.merge_flag.and_then(|flag| {
+        let merge = flag.set();
+        if merge.is_none() {
+            source.unstated("the tangent-edge merge setting");
+        }
+        merge
+    });
     let targets = match stored.operation {
         DesignExtrudeOperation::NewBody => Targets::unread(Anchor::Input),
         _ => Targets::Selected(source.role_members(
@@ -121,7 +141,7 @@ pub(super) fn loft(
             ruled: None,
             closed,
             relimit: None,
-            merge_tangent_faces: None,
+            merge_tangent_faces: merge_tangent.map(Dimension::Literal),
             smoothing: None,
             section_law: None,
         },
@@ -131,7 +151,103 @@ pub(super) fn loft(
     })))
 }
 
-fn point(group: &DesignConstructionOperandGroup, source: &mut Source<'_>) -> PointSection {
+const CONDITION_FREE: u32 = 0;
+const CONDITION_TANGENT: u32 = 1;
+const CONDITION_SMOOTH: u32 = 2;
+const CONDITION_DIRECTION: u32 = 3;
+const CONDITION_POINT_SHARP: u32 = 4;
+const CONDITION_POINT_TANGENT: u32 = 5;
+const END_CONDITION: &str = "an end condition of its sections (DR-331)";
+
+/// The parameter of `quantity` that the owner record `record` holds.
+fn owned<T>(
+    record: Option<u32>,
+    quantity: Quantity,
+    operand: &'static str,
+    source: &mut Source<'_>,
+) -> Option<Dimension<T>> {
+    let parameter = record
+        .and_then(|record| source.owner(record, &ValueKind::Quantity(quantity)))
+        .map(|parameter| Dimension::Parameter(parameter.id.clone()));
+    if parameter.is_none() {
+        source.unstated(operand);
+    }
+    parameter
+}
+
+fn section_condition(
+    stored: Option<DesignLoftEndCondition>,
+    source: &mut Source<'_>,
+) -> Option<SectionCondition> {
+    let Some(stored) = stored else {
+        source.unstated(END_CONDITION);
+        return None;
+    };
+    if stored.alignment != 0 {
+        source.unstated("the edge alignment of a section (DR-331)");
+    }
+    let weight = |source: &mut Source<'_>| {
+        owned(
+            stored.weight_owner,
+            Quantity::REAL,
+            "the weight of a section",
+            source,
+        )
+    };
+    match stored.value {
+        CONDITION_FREE => Some(SectionCondition::Free { support: None }),
+        CONDITION_TANGENT => Some(SectionCondition::Tangent {
+            support: None,
+            weight: weight(source),
+            flip: None,
+        }),
+        CONDITION_SMOOTH => Some(SectionCondition::Curvature {
+            support: None,
+            weight: weight(source),
+            flip: None,
+        }),
+        CONDITION_DIRECTION => Some(SectionCondition::NormalToProfile {
+            angle: owned(
+                stored.angle_owner,
+                Quantity::ANGLE,
+                "the takeoff angle of a section",
+                source,
+            ),
+            weight: weight(source),
+        }),
+        _ => {
+            source.unstated(END_CONDITION);
+            None
+        }
+    }
+}
+
+fn point_condition(
+    stored: Option<DesignLoftEndCondition>,
+    source: &mut Source<'_>,
+) -> Option<PointCondition> {
+    match stored {
+        Some(stored) if stored.value == CONDITION_POINT_SHARP => Some(PointCondition::Sharp),
+        Some(stored) if stored.value == CONDITION_POINT_TANGENT => Some(PointCondition::Tangent {
+            weight: owned(
+                stored.weight_owner,
+                Quantity::REAL,
+                "the weight of a point section",
+                source,
+            ),
+        }),
+        _ => {
+            source.unstated(END_CONDITION);
+            None
+        }
+    }
+}
+
+fn point(
+    group: &DesignConstructionOperandGroup,
+    condition: Option<DesignLoftEndCondition>,
+    source: &mut Source<'_>,
+) -> PointSection {
     let selection = source.members(Some(group), "a point section");
     let resolved = source.read.point_position(&selection);
     PointSection {
@@ -142,7 +258,7 @@ fn point(group: &DesignConstructionOperandGroup, source: &mut Source<'_>) -> Poi
             )],
             resolved,
         ),
-        condition: None,
+        condition: point_condition(condition, source),
     }
 }
 
