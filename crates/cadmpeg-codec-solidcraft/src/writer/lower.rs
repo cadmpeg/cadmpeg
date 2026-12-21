@@ -207,12 +207,14 @@ impl Lineage {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct LoweredParameter {
     pub name: String,
     pub expression: String,
     pub unit: Option<&'static str>,
 }
 
+#[derive(Clone)]
 pub(super) struct LoweredFeature {
     pub feature: Feature,
     pub id: u64,

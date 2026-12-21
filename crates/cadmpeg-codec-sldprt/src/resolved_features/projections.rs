@@ -668,16 +668,20 @@ fn owned_driving_scalars<'a>(
 ) -> HashMap<ParameterId, Option<RelationDriver<'a>>> {
     let mut drivers = HashMap::<ParameterId, Option<RelationDriver<'a>>>::new();
     for lane in lanes {
+        let mut scalars = HashMap::new();
+        for scalar in &lane.scalars {
+            scalars
+                .entry(scalar.id.as_str())
+                .and_modify(|unique| *unique = None)
+                .or_insert(Some(scalar));
+        }
         for relation in &lane.relation_instances {
             let Some(Some(parameter)) = ownership.get(&relation.id) else {
                 continue;
             };
             let candidate = (|| {
                 let source = relation.parameter_scalar_ref()?;
-                let mut matches = lane.scalars.iter().filter(|scalar| scalar.id == source);
-                let (Some(scalar), None) = (matches.next(), matches.next()) else {
-                    return None;
-                };
+                let scalar = scalars.get(source).copied().flatten()?;
                 (scalar.role == FeatureInputScalarRole::Driving
                     && scalar.feature_ref.as_deref() == Some(relation.feature_ref.as_str())
                     && scalar.parent == lane.id

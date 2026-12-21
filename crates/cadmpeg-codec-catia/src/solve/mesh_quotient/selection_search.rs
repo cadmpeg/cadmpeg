@@ -354,8 +354,7 @@ impl MeshSelectionSearch<'_, '_> {
             if self.selected[face].is_some() {
                 continue;
             }
-            let before = quotient.clone();
-            let mut changed = false;
+            let mut before = None;
             let deterministic = self.assignments[face].len() == 1
                 && self.assignments[face][0]
                     .boundaries
@@ -401,17 +400,17 @@ impl MeshSelectionSearch<'_, '_> {
                 if quotient.union.find(left)? == quotient.union.find(right)? {
                     continue;
                 }
+                before.get_or_insert_with(|| quotient.clone());
                 let Some(root) = quotient.merge(left, right)? else {
                     return Ok(false);
                 };
                 if !quotient.propagate_component_edge_domains(root, self.edge_candidates, None)? {
                     return Ok(false);
                 }
-                changed = true;
             }
-            if !changed {
+            let Some(before) = before else {
                 continue;
-            }
+            };
             let changed_edges = changed_quotient_edges(&before, quotient)?;
             for (dependent, assignments) in self.assignments.iter().enumerate() {
                 if self.selected[dependent].is_none()
@@ -1272,14 +1271,13 @@ impl MeshSelectionSearch<'_, '_> {
                     }),
             );
         }
-        let mut index = 0;
-        while index < options.len() {
-            if options[index].2.root_count()? < self.vertex_points.len() {
-                options.remove(index);
-            } else {
-                index += 1;
+        for option in &mut options {
+            if option.2.root_count()? < self.vertex_points.len() {
+                // Mark rejected choices for stable, linear compaction.
+                option.0 = usize::MAX;
             }
         }
+        options.retain(|option| option.0 != usize::MAX);
         if options.is_empty() {
             return Ok(());
         }

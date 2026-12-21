@@ -135,10 +135,26 @@ pub fn lower_subset_curves(ir: &CadIr, lower: impl Fn(&Curve) -> bool) -> Subset
         owners: ir.geometry.procedural_curve_owners(),
         curves: BTreeMap::new(),
         constructions: BTreeMap::new(),
+        edges: BTreeMap::new(),
+        uses: BTreeMap::new(),
+        coedges: BTreeMap::new(),
+        segments: BTreeMap::new(),
     };
+    for (i, edge) in ir.geometry.edges.iter().enumerate() {
+        if let Some(id) = edge.curve() {
+            index.edges.entry(id).or_default().push(i);
+        }
+    }
+    for (i, coedge) in ir.geometry.coedges.iter().enumerate() {
+        index.coedges.entry(&coedge.edge).or_default().push(i);
+        if let Some(use_curve) = &coedge.use_curve {
+            index.uses.entry(&use_curve.curve).or_default().push(i);
+        }
+    }
     // Preserve first-match lookup, but update every matching construction.
     for (i, curve) in ir.geometry.curves.iter().enumerate() {
         index.curves.entry(&curve.id).or_insert(i);
+        index.index_segments(i, &curve.geometry);
     }
     for (i, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
         index
@@ -172,7 +188,7 @@ pub fn lower_subset_curves(ir: &CadIr, lower: impl Fn(&Curve) -> bool) -> Subset
     }
     let mut lowered = ir.clone();
     for lowering in lowerings {
-        apply(&mut lowered, lowering, &index);
+        apply(&mut lowered, lowering, &mut index);
     }
     SubsetLowering {
         ir: Cow::Owned(lowered),
@@ -184,6 +200,23 @@ struct SubsetIndex<'a> {
     owners: crate::document::ProceduralOwners<'a, CurveId>,
     curves: BTreeMap<&'a CurveId, usize>,
     constructions: BTreeMap<&'a ProceduralCurveId, Vec<usize>>,
+    edges: BTreeMap<&'a CurveId, Vec<usize>>,
+    uses: BTreeMap<&'a CurveId, Vec<usize>>,
+    coedges: BTreeMap<&'a EdgeId, Vec<usize>>,
+    segments: BTreeMap<CurveId, BTreeSet<(usize, usize)>>,
+}
+
+impl SubsetIndex<'_> {
+    fn index_segments(&mut self, position: usize, geometry: &CurveGeometry) {
+        if let Some(SolvedCurveGeometry::Composite { segments, .. }) = geometry.solved() {
+            for (i, segment) in segments.iter().enumerate() {
+                self.segments
+                    .entry(segment.curve.clone())
+                    .or_default()
+                    .insert((position, i));
+            }
+        }
+    }
 }
 
 fn subset_owner<'ir>(
@@ -262,21 +295,16 @@ fn lowering(
             .map_or([0.0, span], IncreasingParameterInterval::endpoints),
     )?;
     let mut edge_ranges = BTreeMap::new();
-    for edge in &ir.geometry.edges {
-        if let Some(range) = edge
-            .param_range()
-            .filter(|_| edge.curve() == Some(&curve.id))
-        {
+    for &i in index.edges.get(&curve.id).into_iter().flatten() {
+        let edge = &ir.geometry.edges[i];
+        if let Some(range) = edge.param_range() {
             edge_ranges.insert(edge.id.clone(), map.interval(range.get())?);
         }
     }
     let mut use_ranges = BTreeMap::new();
-    for coedge in &ir.geometry.coedges {
-        if let Some(use_curve) = coedge
-            .use_curve
-            .as_ref()
-            .filter(|use_curve| use_curve.curve == curve.id)
-        {
+    for &i in index.uses.get(&curve.id).into_iter().flatten() {
+        let coedge = &ir.geometry.coedges[i];
+        if let Some(use_curve) = &coedge.use_curve {
             use_ranges.insert(
                 coedge.id.clone(),
                 map.interval(use_curve.parameter_range.endpoints())?,
@@ -295,7 +323,7 @@ fn lowering(
     }))
 }
 
-fn apply(ir: &mut CadIr, lowering: Lowering, index: &SubsetIndex<'_>) {
+fn apply(ir: &mut CadIr, lowering: Lowering, index: &mut SubsetIndex<'_>) {
     let Lowering {
         curve,
         construction,
@@ -310,6 +338,7 @@ fn apply(ir: &mut CadIr, lowering: Lowering, index: &SubsetIndex<'_>) {
         let carrier = &mut ir.geometry.curves[position];
         if let CurveGeometry::Procedural { cache, .. } = &mut carrier.geometry {
             *cache = Some(geometry);
+            index.index_segments(position, &carrier.geometry);
         }
         carrier.parameter_range = IncreasingParameterInterval::new(carrier_range.endpoints());
     }
@@ -320,10 +349,8 @@ fn apply(ir: &mut CadIr, lowering: Lowering, index: &SubsetIndex<'_>) {
         );
     }
     let mut reversed = BTreeSet::new();
-    for edge in &mut ir.geometry.edges {
-        if edge.curve() != Some(&curve) {
-            continue;
-        }
+    for &i in index.edges.get(&curve).into_iter().flatten() {
+        let edge = &mut ir.geometry.edges[i];
         if let Some(range) = edge_ranges.get(&edge.id) {
             edge.set_param_range(Some(*range));
         }
@@ -334,13 +361,17 @@ fn apply(ir: &mut CadIr, lowering: Lowering, index: &SubsetIndex<'_>) {
             reversed.insert(edge.id.clone());
         }
     }
-    for coedge in &mut ir.geometry.coedges {
-        if reversed.contains(&coedge.edge) {
+    for edge in reversed {
+        for &i in index.coedges.get(&edge).into_iter().flatten() {
+            let coedge = &mut ir.geometry.coedges[i];
             coedge.sense = match coedge.sense {
                 Sense::Forward => Sense::Reversed,
                 Sense::Reversed => Sense::Forward,
             };
         }
+    }
+    for &i in index.uses.get(&curve).into_iter().flatten() {
+        let coedge = &mut ir.geometry.coedges[i];
         if let (Some(use_curve), Some(range)) = (
             coedge
                 .use_curve
@@ -352,7 +383,8 @@ fn apply(ir: &mut CadIr, lowering: Lowering, index: &SubsetIndex<'_>) {
         }
     }
     if !map.forward {
-        for carrier in &mut ir.geometry.curves {
+        for &(position, i) in index.segments.get(&curve).into_iter().flatten() {
+            let carrier = &mut ir.geometry.curves[position];
             let (CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. })
             | CurveGeometry::Procedural {
                 cache: Some(SolvedCurveGeometry::Composite { segments, .. }),
@@ -361,7 +393,8 @@ fn apply(ir: &mut CadIr, lowering: Lowering, index: &SubsetIndex<'_>) {
             else {
                 continue;
             };
-            for segment in segments.iter_mut().filter(|segment| segment.curve == curve) {
+            // A later cache replacement can invalidate an earlier segment entry.
+            if let Some(segment) = segments.get_mut(i).filter(|segment| segment.curve == curve) {
                 segment.same_sense = !segment.same_sense;
             }
         }

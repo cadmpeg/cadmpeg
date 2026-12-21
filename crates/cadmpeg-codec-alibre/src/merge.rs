@@ -215,11 +215,9 @@ fn merge_design(
             $(for entity in $field {
                 target.$field.push(rescope_design_record(rewrite, &entity)?);
             })*
-            let mut combined = target.names.entries().clone();
-            for (entity, name) in names.entries() {
-                let (entity, name) = rescope_design_record(rewrite, &(entity, name))?;
-                combined.insert(entity, name);
-            }
+            let additions = names.entries().iter().map(|(entity,name)| rescope_design_record(rewrite,&(entity,name))).collect::<Result<Vec<_>,_>>()?;
+            let mut combined = std::mem::take(&mut target.names).into_entries();
+            combined.extend(additions);
             target.names = combined.into();
         }};
     }

@@ -93,6 +93,15 @@ pub(crate) fn resolve_operation_selections(
             .all(|body| body_ids.contains(body.as_str()))
             .then(|| outputs.clone())
     };
+    let mut unique = FastMap::default();
+    for p in properties {
+        if p.name == "Shape" || (p.name == "Edges" && p.type_name == "Part::PropertyFilletEdges") {
+            unique
+                .entry((p.owner.as_str(), p.name.as_str()))
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(p));
+        }
+    }
     let resolver = Resolver {
         by_id: properties
             .iter()
@@ -100,7 +109,7 @@ pub(crate) fn resolve_operation_selections(
             .map(|p| (p.id.as_str(), p))
             .collect(),
         shapes: shapes_by_owner(properties),
-        properties,
+        unique,
         occurrences: occurrences_by_key::<FastBuildHasher>(occurrences),
         precedes: &precedes,
         faces,
@@ -127,7 +136,7 @@ fn shapes_by_owner(properties: &[PropertyRecord]) -> FastMap<&str, &PropertyReco
 struct Resolver<'a> {
     by_id: FastMap<&'a str, &'a PropertyRecord>,
     shapes: FastMap<&'a str, &'a PropertyRecord>,
-    properties: &'a [PropertyRecord],
+    unique: FastMap<(&'a str, &'a str), Option<&'a PropertyRecord>>,
     occurrences: FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
     /// Whether the second object is a dependency of the first and comes
     /// before it.
@@ -241,12 +250,7 @@ impl Resolver<'_> {
         if base.name != "Base" || base.type_name != "App::PropertyLink" {
             return None;
         }
-        let edges = crate::native::unique_property(self.properties.iter(), |property| {
-            property.owner == base.owner
-                && property.name == "Edges"
-                && property.type_name == "Part::PropertyFilletEdges"
-        });
-        edges.ok().flatten()?;
+        self.unique.get(&(base.owner.as_str(), "Edges"))?.as_ref()?;
         let [Some(link)] = base.links() else {
             return None;
         };
@@ -257,11 +261,7 @@ impl Resolver<'_> {
         {
             return None;
         }
-        let shape = crate::native::unique_property(self.properties.iter(), |property| {
-            Some(property.owner.as_str()) == Some(target) && property.name == "Shape"
-        })
-        .ok()
-        .flatten()?;
+        let shape = self.unique.get(&(target, "Shape")).copied().flatten()?;
         numbers
             .iter()
             .map(|number| self.entity(shape, "Edge", usize::try_from(*number).ok()?, &self.edges))

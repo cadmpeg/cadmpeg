@@ -562,15 +562,15 @@ pub(crate) fn registered_asset_settings(
 /// One live Design record selected by the primary index and resolved through
 /// its segment-local class tag.
 #[derive(Clone)]
-pub(in crate::design::decode) struct DesignPrimaryFrame<'a> {
-    pub(super) entity_id: u64,
+pub(crate) struct DesignPrimaryFrame<'a> {
+    pub(crate) entity_id: u64,
     pub(super) class_tag: crate::records::references::DesignClassTag,
     pub(super) start: usize,
     /// End of the primary class-member sequence: the secondary nested header,
     /// or `end` when the record has none.
     pub(super) member_end: usize,
     pub(super) end: usize,
-    pub(super) design_type: &'a SegmentTypeData,
+    pub(crate) design_type: &'a SegmentTypeData,
 }
 
 pub(super) fn dynamic_type<'a>(
@@ -822,7 +822,7 @@ pub(super) fn unambiguous_design_primary_frames<'a>(
     Ok(filter_unambiguous_design_primary_frames(frames, meta))
 }
 
-pub(super) fn scan_unambiguous_design_primary_frames<'a>(
+pub(crate) fn scan_unambiguous_design_primary_frames<'a>(
     scan: &ContainerScan,
     bulk_entry_name: &str,
     meta: &'a crate::metastream::MetaStream,
@@ -1611,7 +1611,7 @@ pub(crate) fn decode_feature_timelines(
     for entry in scan.entries.iter().filter(|entry| {
         super::sheet_metal_settings::is_settings_stream(scan, entry, ContainerRole::Metastream)
     }) {
-        let meta = crate::metastream::parse(scan.entry_bytes(&entry.name)?, &entry.name)?;
+        let meta = scan.parsed_metastream(&entry.name)?;
         if !scan.is_design_stream(entry, ContainerRole::Metastream)
             && !super::sheet_metal_settings::has_supported_settings(&meta)
         {

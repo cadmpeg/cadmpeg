@@ -2155,8 +2155,11 @@ fn patch_retained_swobjects_metadata(
 
     let mut written = BTreeMap::<String, Vec<String>>::new();
     let mut payloads = HashMap::new();
-    for (name, payload) in sections.iter_mut() {
-        payloads.entry(name.as_str()).or_insert(payload);
+    if !attributes.is_empty() {
+        payloads.reserve(sections.len());
+        for (name, payload) in sections.iter_mut() {
+            payloads.entry(name.as_str()).or_insert(payload);
+        }
     }
     for (stream, offset, attribute) in attributes {
         let id = attribute.id.as_str();

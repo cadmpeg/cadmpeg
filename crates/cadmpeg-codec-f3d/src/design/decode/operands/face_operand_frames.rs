@@ -294,12 +294,18 @@ pub(crate) fn parse_face_operand(
     let recipe_prefix_bytes = recipe_prefix_bytes.to_vec();
     let program_kind = face_recipe_program_kind(&recipe_program)?;
     let recipe_program_offset = u64::try_from(recipe_program_at).ok()?;
-    let recipe_nodes =
-        match face_recipe_nodes(ctx, &recipe_program, recipe_program_at, program_kind) {
-            Ok(Some(nodes)) => nodes,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
+    let mut exhausted = 0;
+    let recipe_nodes = match face_recipe_nodes(
+        ctx,
+        &recipe_program,
+        recipe_program_at,
+        program_kind,
+        &mut exhausted,
+    ) {
+        Ok(Some(nodes)) => nodes,
+        Ok(None) => return None,
+        Err(error) => return Some(Err(error)),
+    };
     let recipe_id = recipe.id.clone();
     let id = design_record_id(
         stream
@@ -344,7 +350,8 @@ pub(crate) fn parse_face_operand(
         next_record_index,
         next_byte_offset,
     })
-    .and_then(|operand| {
+    .and_then(|mut operand| {
+        operand.recipe_search_exhaustions = exhausted;
         operand.with_registered_recipe_frame(registered_frame.and_then(|frame| frame.recipe_frame))
     })
     .ok()

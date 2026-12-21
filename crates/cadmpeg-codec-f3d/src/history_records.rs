@@ -461,9 +461,68 @@ pub(crate) struct AsmHistoricalEnvelope {
     pub(crate) high: Point3,
 }
 
+/// Reference-counted envelope list shared across historical snapshots.
+#[derive(Debug, Clone)]
+pub(crate) struct SharedEnvelopeVec(std::sync::Arc<Vec<AsmHistoricalEnvelope>>);
+
+impl Default for SharedEnvelopeVec {
+    fn default() -> Self {
+        Self(std::sync::Arc::new(Vec::new()))
+    }
+}
+
+impl std::ops::Deref for SharedEnvelopeVec {
+    type Target = Vec<AsmHistoricalEnvelope>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SharedEnvelopeVec {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl From<Vec<AsmHistoricalEnvelope>> for SharedEnvelopeVec {
+    fn from(rows: Vec<AsmHistoricalEnvelope>) -> Self {
+        Self(std::sync::Arc::new(rows))
+    }
+}
+
+impl IntoIterator for SharedEnvelopeVec {
+    type Item = AsmHistoricalEnvelope;
+    type IntoIter = std::vec::IntoIter<AsmHistoricalEnvelope>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        std::sync::Arc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
+impl FromIterator<AsmHistoricalEnvelope> for SharedEnvelopeVec {
+    fn from_iter<T: IntoIterator<Item = AsmHistoricalEnvelope>>(rows: T) -> Self {
+        Self(std::sync::Arc::new(rows.into_iter().collect()))
+    }
+}
+
+impl Serialize for SharedEnvelopeVec {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_ref().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedEnvelopeVec {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::<AsmHistoricalEnvelope>::deserialize(deserializer)
+            .map(std::sync::Arc::new)
+            .map(Self)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub(crate) struct AsmHistoricalEnvelopeCache<T = Vec<AsmHistoricalEnvelope>>(T);
+pub(crate) struct AsmHistoricalEnvelopeCache<T = SharedEnvelopeVec>(T);
 
 impl<T> PartialEq for AsmHistoricalEnvelopeCache<T> {
     fn eq(&self, _: &Self) -> bool {
@@ -485,11 +544,23 @@ impl<T> std::ops::DerefMut for AsmHistoricalEnvelopeCache<T> {
     }
 }
 
-impl<T> From<T> for AsmHistoricalEnvelopeCache<T> {
+impl From<Vec<AsmHistoricalEnvelope>> for AsmHistoricalEnvelopeCache {
+    fn from(rows: Vec<AsmHistoricalEnvelope>) -> Self {
+        Self(rows.into())
+    }
+}
+
+impl<T> From<T> for AsmHistoricalEnvelopeCache<T>
+where
+    T: AsmHistoricalEnvelopeDeltaMarker,
+{
     fn from(rows: T) -> Self {
         Self(rows)
     }
 }
+
+pub(crate) trait AsmHistoricalEnvelopeDeltaMarker {}
+impl AsmHistoricalEnvelopeDeltaMarker for AsmHistoricalRowDelta<AsmHistoricalEnvelope> {}
 
 impl<T: IntoIterator> IntoIterator for AsmHistoricalEnvelopeCache<T> {
     type Item = T::Item;
@@ -627,6 +698,34 @@ pub(crate) struct HistoricalEdgeCarrier {
     pub(crate) range: cadmpeg_ir::topology::ParameterInterval,
 }
 
+/// Reference-counted NURBS carrier curve shared across historical snapshots.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SharedHistoricalNurbsCurve(
+    pub(crate) std::sync::Arc<cadmpeg_ir::geometry::nurbs::NurbsCurve>,
+);
+
+impl std::ops::Deref for SharedHistoricalNurbsCurve {
+    type Target = cadmpeg_ir::geometry::nurbs::NurbsCurve;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Serialize for SharedHistoricalNurbsCurve {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_ref().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedHistoricalNurbsCurve {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        cadmpeg_ir::geometry::nurbs::NurbsCurve::deserialize(deserializer)
+            .map(std::sync::Arc::new)
+            .map(Self)
+    }
+}
+
 /// Shape of a historical edge's carrier curve.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -637,7 +736,7 @@ pub(crate) enum HistoricalEdgeCurve {
     Ellipse(cadmpeg_ir::geometry::analytic::EllipseCurve),
     Parabola(cadmpeg_ir::geometry::analytic::ParabolaCurve),
     Hyperbola(cadmpeg_ir::geometry::analytic::HyperbolaCurve),
-    Nurbs(cadmpeg_ir::geometry::nurbs::NurbsCurve),
+    Nurbs(SharedHistoricalNurbsCurve),
 }
 
 impl HistoricalEdgeCurve {
@@ -654,7 +753,9 @@ impl HistoricalEdgeCurve {
             Solved::Ellipse(curve) => Some(Self::Ellipse(*curve)),
             Solved::Parabola(curve) => Some(Self::Parabola(*curve)),
             Solved::Hyperbola(curve) => Some(Self::Hyperbola(*curve)),
-            Solved::Nurbs(curve) => Some(Self::Nurbs(curve.clone())),
+            Solved::Nurbs(curve) => Some(Self::Nurbs(SharedHistoricalNurbsCurve(
+                std::sync::Arc::new(curve.clone()),
+            ))),
             Solved::Degenerate(_)
             | Solved::Composite { .. }
             | Solved::Polyline(_)

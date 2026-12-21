@@ -622,7 +622,10 @@ impl<'a> Reduction<'a> {
         }
         for (cam, reason) in [
             (true, "that require retained CAM documents"),
-            (false, "that the source-less generator has no form for (ACT records and mesh-surface sentinels need the retained MetaStream registry and ASM record)"),
+            (
+                false,
+                "that the source-less generator has no form for (ACT records and mesh-surface sentinels need the retained MetaStream registry and ASM record)",
+            ),
         ] {
             let dropped = self.remove_native_arenas(|arena| {
                 UNWRITTEN_ARENAS.contains(&arena) && arena.starts_with("cam_") == cam
@@ -2722,10 +2725,14 @@ pub(super) fn geometry_records_outside(
     let mut arenas = Vec::new();
     macro_rules! list {
         ($($field:ident),*) => {$(
+            let mut by_id = std::collections::HashMap::new();
+            for row in &kept.$field {
+                by_id.entry(row.id.as_str()).or_insert_with(Vec::new).push(row);
+            }
             let outside = geometry
                 .$field
                 .iter()
-                .filter(|row| !kept.$field.contains(row))
+                .filter(|row| !by_id.get(row.id.as_str()).is_some_and(|rows| rows.contains(row)))
                 .map(|row| row.id.as_str())
                 .collect::<Vec<_>>();
             if !outside.is_empty() {

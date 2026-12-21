@@ -165,19 +165,19 @@ use super::om::{
     external_reference_tail_reference_pairs, external_references, field_definitions,
     material_texture_catalog_entries, object_record_handle_pairs, object_records,
     object_references, om_record_areas, operation_state_counters, operation_state_groups,
-    operation_state_journal_groups, operation_state_messages, operation_state_slot_lanes,
-    operation_state_statuses, part_attributes, part_color_tables, persistent_handles,
-    rmfastload_object_id_table, store_headers, string_values, ClassDefinition, Configuration,
-    ConfigurationAttributeUse, DataBlock, DataBlockColumnIndexTable,
-    DataBlockControlClassReference, DataBlockControlForm, DataBlockControlHandlePair,
-    DataBlockControlIndexValue, DataBlockControlReference, DataBlockControlValue,
-    DataBlockReference, ExpressionDeclaration, ExternalReference, ExternalReferenceEmptyRecord,
-    ExternalReferenceIndexedRecord, ExternalReferenceRecord, ExternalReferenceRecordChild,
-    ExternalReferenceRecordStringUse, ExternalReferenceTailReferencePair, FieldDefinition,
-    IdentityBoundedSection, MaterialTextureCatalogEntry, ObjectRecord, ObjectRecordHandlePair,
-    ObjectReference, OmAuditTrailRow, OmOperationStateCounter, OmOperationStateMessage,
-    OmRecordArea, ParameterFormula, PartAttribute, PartColorDefinition, PartColorTable,
-    PersistentHandle, RmFastLoadObjectId, RmFastLoadObjectIdTable, StoreHeader, StringValue,
+    operation_state_journal_groups, operation_state_messages, operation_state_status_rows,
+    part_attributes, part_color_tables, persistent_handles, rmfastload_object_id_table,
+    store_headers, string_values, ClassDefinition, Configuration, ConfigurationAttributeUse,
+    DataBlock, DataBlockColumnIndexTable, DataBlockControlClassReference, DataBlockControlForm,
+    DataBlockControlHandlePair, DataBlockControlIndexValue, DataBlockControlReference,
+    DataBlockControlValue, DataBlockReference, ExpressionDeclaration, ExternalReference,
+    ExternalReferenceEmptyRecord, ExternalReferenceIndexedRecord, ExternalReferenceRecord,
+    ExternalReferenceRecordChild, ExternalReferenceRecordStringUse,
+    ExternalReferenceTailReferencePair, FieldDefinition, IdentityBoundedSection,
+    MaterialTextureCatalogEntry, ObjectRecord, ObjectRecordHandlePair, ObjectReference,
+    OmAuditTrailRow, OmOperationStateCounter, OmOperationStateMessage, OmRecordArea,
+    ParameterFormula, PartAttribute, PartColorDefinition, PartColorTable, PersistentHandle,
+    RmFastLoadObjectId, RmFastLoadObjectIdTable, StoreHeader, StringValue,
 };
 use super::parasolid::{
     parasolid_attribute_class_uses, parasolid_attribute_definitions,
@@ -203,9 +203,9 @@ use super::parasolid::{
 };
 use super::rmfastload_storage::RmFastLoadStorage;
 use super::segments::{
-    segment_body_bindings, segment_body_lineage_statuses, segment_index_rows, segment_om_links,
-    segment_stream_links, SegmentBodyBinding, SegmentBodyLineageStatus, SegmentIndexRow,
-    SegmentOmLink, SegmentStreamLink,
+    segment_body_bindings, segment_body_lineage_statuses, segment_index_rows, segment_stream_links,
+    SegmentBodyBinding, SegmentBodyLineageStatus, SegmentIndexRow, SegmentOmLink,
+    SegmentStreamLink,
 };
 use super::structure::{
     fast_load_component_object_groups, fast_load_component_roster, FastLoadComponentObjectGroup,
@@ -817,7 +817,7 @@ impl NativeModel {
         };
         let data_block_object_frames = data_block_object_frames(ctx, container)?;
         let segment_index_rows = segment_index_rows(ctx, container)?;
-        let segment_om_links = segment_om_links(container)?;
+        let om_index = super::om::OmLinkIndex::new(container)?;
         let segment_stream_links = segment_stream_links(ctx, container, streams)?;
         let mut linked_deltas = BTreeSet::new();
         for link in segment_stream_links
@@ -903,14 +903,16 @@ impl NativeModel {
             &parasolid_entity_51_records,
             &parasolid_attribute_class_uses,
         );
-        let om_record_areas = om_record_areas(container)?;
-        let audit_trail_rows = audit_trail_rows(container)?;
-        let operation_state_journal_groups = operation_state_journal_groups(container)?;
-        let operation_state_counters = operation_state_counters(container)?;
-        let operation_state_groups = operation_state_groups(ctx, container)?;
-        let operation_state_messages = operation_state_messages(ctx, container)?;
-        let operation_state_statuses = operation_state_statuses(ctx, container)?;
-        let operation_state_slot_lanes = operation_state_slot_lanes(ctx, container)?;
+        let om_record_areas = om_record_areas(&om_index)?;
+        let audit_trail_rows = audit_trail_rows(&om_index);
+        let operation_state_journal_groups = operation_state_journal_groups(&om_index);
+        let operation_state_counters = operation_state_counters(&om_index);
+        let operation_state_groups = operation_state_groups(ctx, &om_index)?;
+        let operation_state_messages = operation_state_messages(ctx, &om_index)?;
+        let (operation_state_statuses, operation_state_slot_lanes) =
+            operation_state_status_rows(ctx, &om_index)?;
+        let segment_om_links = om_index.into_links();
+
         let feature_operation_records = feature_operation_records(container)?;
         let feature_unlabeled_operation_records =
             feature_unlabeled_operation_records(ctx, container)?;
@@ -997,7 +999,9 @@ impl NativeModel {
             feature_input_block_identity_groups(&feature_input_blocks);
         let display_jt_indices = display_jt_indices(ctx, container)?;
         let display_jt_documents = display_jt_documents(ctx, container, &display_jt_indices)?;
-        let display_jt_segments = display_jt_segments(ctx, container, &display_jt_documents)?;
+        let mut jt_inflations = super::display_jt::DisplayJtInflations::default();
+        let display_jt_segments =
+            display_jt_segments(&mut jt_inflations, ctx, container, &display_jt_documents)?;
         let display_jt_shape_lod_elements =
             display_jt_shape_lod_elements(ctx, container, &display_jt_segments)?;
         let display_jt_tri_strip_lod_headers =
@@ -1073,51 +1077,81 @@ impl NativeModel {
             &display_jt_coordinate_array_headers,
         )?;
         let (display_jt_compressed_elements, display_jt_compressed_element_sequences) =
-            display_jt_compressed_element_sequences(ctx, container, &display_jt_segments)?;
-        let display_jt_string_property_atoms =
-            display_jt_string_property_atoms(ctx, container, &display_jt_segments)?;
-        let display_jt_shape_lod_bindings =
-            display_jt_shape_lod_bindings(ctx, container, &display_jt_segments)?;
-        let display_jt_base_node_data =
-            display_jt_base_node_data(ctx, container, &display_jt_segments, &display_jt_documents)?;
-        let display_jt_group_node_data = display_jt_group_node_data(
+            display_jt_compressed_element_sequences(
+                &mut jt_inflations,
+                ctx,
+                container,
+                &display_jt_segments,
+            )?;
+        let display_jt_string_property_atoms = display_jt_string_property_atoms(
+            &mut jt_inflations,
+            ctx,
+            container,
+            &display_jt_segments,
+        )?;
+        let display_jt_shape_lod_bindings = display_jt_shape_lod_bindings(
+            &mut jt_inflations,
+            ctx,
+            container,
+            &display_jt_segments,
+        )?;
+        let display_jt_base_node_data = display_jt_base_node_data(
+            &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
             &display_jt_documents,
         )?;
-        let display_jt_instance_nodes =
-            display_jt_instance_nodes(ctx, container, &display_jt_segments, &display_jt_documents)?;
+        let display_jt_group_node_data = display_jt_group_node_data(
+            &mut jt_inflations,
+            ctx,
+            container,
+            &display_jt_segments,
+            &display_jt_documents,
+        )?;
+        let display_jt_instance_nodes = display_jt_instance_nodes(
+            &mut jt_inflations,
+            ctx,
+            container,
+            &display_jt_segments,
+            &display_jt_documents,
+        )?;
         let display_jt_geometric_transform_attributes = display_jt_geometric_transform_attributes(
+            &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
             &display_jt_documents,
         )?;
         let display_jt_material_attributes = display_jt_material_attributes(
+            &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
             &display_jt_documents,
         )?;
         let display_jt_partition_nodes = display_jt_partition_nodes(
+            &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
             &display_jt_documents,
         )?;
         let display_jt_range_lod_nodes = display_jt_range_lod_nodes(
+            &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
             &display_jt_documents,
         )?;
         let display_jt_tri_strip_shape_nodes = display_jt_tri_strip_shape_nodes(
+            &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
             &display_jt_documents,
         )?;
+        drop(jt_inflations);
         let feature_datum_csys_constructions = feature_datum_csys_constructions(container)?;
         let feature_datum_csys_payloads =
             feature_datum_csys_payloads(container, &feature_datum_csys_constructions)?;

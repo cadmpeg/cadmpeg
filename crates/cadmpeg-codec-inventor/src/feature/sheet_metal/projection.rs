@@ -581,6 +581,9 @@ pub(in crate::feature) fn reject_unresolved_inputs(
     inventory: &FeatureInventory,
     refusals: &mut Refusals,
 ) -> Result<usize, CodecError> {
+    let sources = source_index(inventory);
+    let properties = property_index(inventory);
+    let generators = generator_index(inventory);
     let producers: HashMap<_, _> = projected
         .iter()
         .filter(|item| item.neutral && item.result.is_some())
@@ -600,8 +603,12 @@ pub(in crate::feature) fn reject_unresolved_inputs(
             EdgeRead::Generated { edges, .. } => {
                 edges.iter().all(|edge| earlier(edge.feature.as_str()))
             }
-            EdgeRead::Historical { .. } => historical_producers(&item.node, inventory)?
-                .is_some_and(|features| features.iter().all(|feature| earlier(feature.as_str()))),
+            EdgeRead::Historical { .. } => {
+                historical_producers(&item.node, inventory, &sources, &properties, &generators)?
+                    .is_some_and(|features| {
+                        features.iter().all(|feature| earlier(feature.as_str()))
+                    })
+            }
             EdgeRead::Native(_) => false,
         };
         if complete {
@@ -612,7 +619,7 @@ pub(in crate::feature) fn reject_unresolved_inputs(
             &item.node,
             PlateRefusal::InputProducer,
         );
-        retain_native(ctx, item, operations, inventory)?;
+        retain_native(ctx, item, operations, &sources)?;
         rejected += 1;
     }
     Ok(rejected)
@@ -624,20 +631,18 @@ pub(in crate::feature) fn reject_unresolved_inputs(
 fn historical_producers(
     plate: &Node,
     inventory: &FeatureInventory,
+    sources: &HashMap<String, &PmDcFeature>,
+    properties: &HashMap<(&str, u32), &PmDcFeatureProperty>,
+    by_source: &HashMap<(&str, u32), Option<&crate::record_identity::RecordIdentity>>,
 ) -> Result<Option<Vec<FeatureId>>, CodecError> {
-    let Some(source) = inventory
-        .features
-        .iter()
-        .find(|source| source.id() == plate.record)
-    else {
+    let Some(&source) = sources.get(&plate.record) else {
         return Ok(None);
     };
     let token = source.identity.segment_token.as_str();
     let Some(selected) = operands::selection_sources(source, |reference| {
-        inventory.properties.iter().find(|property| {
-            property.identity.segment_token.as_str() == token
-                && Some(property.identity.record_ordinal) == reference.record_ordinal()
-        })
+        properties
+            .get(&(token, reference.record_ordinal()?))
+            .copied()
     }) else {
         return Ok(None);
     };
@@ -651,22 +656,7 @@ fn historical_producers(
             return Ok(None);
         };
         for generator in generators {
-            let in_segment = |identity: &crate::record_identity::RecordIdentity, source: u32| {
-                identity.segment_token.as_str() == token && source == *generator
-            };
-            let mut records = inventory
-                .features
-                .iter()
-                .filter(|record| in_segment(&record.identity, record.header.source_index))
-                .map(|record| &record.identity)
-                .chain(
-                    inventory
-                        .pattern_features
-                        .iter()
-                        .filter(|record| in_segment(&record.identity, record.header.source_index))
-                        .map(|record| &record.identity),
-                );
-            let (Some(identity), None) = (records.next(), records.next()) else {
+            let Some(&Some(identity)) = by_source.get(&(token, *generator)) else {
                 return Ok(None);
             };
             features.push(crate::feature::history_feature_id(identity)?);
@@ -729,17 +719,54 @@ impl Refusals {
     }
 }
 
+fn source_index(inventory: &FeatureInventory) -> HashMap<String, &PmDcFeature> {
+    inventory
+        .features
+        .iter()
+        .rev()
+        .map(|f| (f.id().clone(), f))
+        .collect()
+}
+
+fn property_index(inventory: &FeatureInventory) -> HashMap<(&str, u32), &PmDcFeatureProperty> {
+    inventory
+        .properties
+        .iter()
+        .rev()
+        .map(|p| {
+            (
+                (p.identity.segment_token.as_str(), p.identity.record_ordinal),
+                p,
+            )
+        })
+        .collect()
+}
+
+fn generator_index(
+    inventory: &FeatureInventory,
+) -> HashMap<(&str, u32), Option<&crate::record_identity::RecordIdentity>> {
+    unique_index(
+        inventory
+            .features
+            .iter()
+            .map(|f| (&f.identity, f.header.source_index))
+            .chain(
+                inventory
+                    .pattern_features
+                    .iter()
+                    .map(|f| (&f.identity, f.header.source_index)),
+            )
+            .map(|(id, source)| ((id.segment_token.as_str(), source), id)),
+    )
+}
+
 fn retain_native(
     ctx: &DecodeContext<'_>,
     item: &mut HistoryItem<'_>,
     operations: &mut Operations,
-    inventory: &FeatureInventory,
+    sources: &HashMap<String, &PmDcFeature>,
 ) -> Result<(), CodecError> {
-    if !inventory
-        .features
-        .iter()
-        .any(|source| source.id() == item.node.record)
-    {
+    if !sources.contains_key(&item.node.record) {
         return Err(CodecError::malformed(
             "Inventor sheet-metal feature has no source record",
         ));
@@ -758,22 +785,44 @@ pub(in crate::feature) fn reject_incomplete_pairs(
     inventory: &FeatureInventory,
     refusals: &mut Refusals,
 ) -> Result<usize, CodecError> {
-    let pairs: HashSet<_> = projected.iter().filter_map(|plate| {
-        if !plate.neutral || !matches!(plate.operation(operations), Some(Operation::AttachedPlate { .. })) {
-            return None;
+    let sources: HashMap<_, _> = inventory
+        .features
+        .iter()
+        .map(|f| (f.id().clone(), f))
+        .collect();
+    let mut by_plate = HashMap::<_, Vec<_>>::new();
+    for item in projected.iter().filter(|item| item.neutral) {
+        if let Some(Operation::Bend(bend)) = item.operation(operations) {
+            by_plate
+                .entry(bend.plate.clone())
+                .or_default()
+                .push((item.node.ordinal, item.node.id.clone()));
         }
-        let mut bends = projected.iter().filter(|bend| bend.neutral && bend.node.ordinal > plate.node.ordinal
-            && matches!(bend.operation(operations), Some(Operation::Bend(bend)) if bend.plate == plate.node.id));
-        let bend = bends.next()?;
-        bends.next().is_none().then_some((plate.node.id.clone(), bend.node.id.clone()))
-    }).collect();
+    }
+    let mut plates = HashSet::new();
+    let mut bends = HashSet::new();
+    for plate in projected.iter().filter(|item| item.neutral) {
+        if !matches!(
+            plate.operation(operations),
+            Some(Operation::AttachedPlate { .. })
+        ) {
+            continue;
+        }
+        let mut later = by_plate
+            .get(&plate.node.id)
+            .into_iter()
+            .flatten()
+            .filter(|(ordinal, _)| *ordinal > plate.node.ordinal);
+        if let (Some((_, bend)), None) = (later.next(), later.next()) {
+            plates.insert(plate.node.id.clone());
+            bends.insert(bend.clone());
+        }
+    }
     let mut rejected = 0;
     for item in projected {
         let complete = match item.operation(operations) {
-            Some(Operation::AttachedPlate { .. }) => {
-                pairs.iter().any(|(plate, _)| *plate == item.node.id)
-            }
-            Some(Operation::Bend(_)) => pairs.iter().any(|(_, bend)| *bend == item.node.id),
+            Some(Operation::AttachedPlate { .. }) => plates.contains(&item.node.id),
+            Some(Operation::Bend(_)) => bends.contains(&item.node.id),
             _ => continue,
         };
         if !complete {
@@ -782,7 +831,7 @@ pub(in crate::feature) fn reject_incomplete_pairs(
                 &item.node,
                 PlateRefusal::BendPair,
             );
-            retain_native(ctx, item, operations, inventory)?;
+            retain_native(ctx, item, operations, &sources)?;
             rejected += 1;
         }
     }
@@ -804,32 +853,43 @@ pub(in crate::feature) fn project_bends(
         })?;
         Some(((token, member.bend), member.plate))
     }));
+    let sources: HashMap<_, _> = inventory
+        .features
+        .iter()
+        .rev()
+        .map(|f| {
+            (
+                (f.identity.segment_token.as_str(), f.identity.record_ordinal),
+                f,
+            )
+        })
+        .collect();
+    let mut positions = HashMap::<_, Vec<_>>::new();
+    for (at, item) in projected.iter().enumerate() {
+        positions
+            .entry(item.node.record.clone())
+            .or_default()
+            .push(at);
+    }
     let mut added = 0;
     for ((token, bend), plate) in pairs {
         let Some(plate) = plate else {
             continue;
         };
-        let Some(plate_source) = inventory.features.iter().find(|source| {
-            source.identity.segment_token.as_str() == token
-                && source.identity.record_ordinal == plate
-        }) else {
-            continue;
-        };
-        let Some(bend_source) = inventory.features.iter().find(|source| {
-            source.identity.segment_token.as_str() == token
-                && source.identity.record_ordinal == bend
-        }) else {
-            continue;
-        };
-        let Some(plate_position) = projected
-            .iter()
-            .position(|item| item.node.record == plate_source.id() && item.neutral)
+        let (Some(&plate_source), Some(&bend_source)) =
+            (sources.get(&(token, plate)), sources.get(&(token, bend)))
         else {
             continue;
         };
-        let Some(bend_position) = projected
-            .iter()
-            .position(|item| item.node.record == bend_source.id() && !item.neutral)
+        let position = |source: &PmDcFeature, neutral| {
+            positions
+                .get(&source.id().clone())?
+                .iter()
+                .copied()
+                .find(|&at| projected[at].neutral == neutral)
+        };
+        let (Some(plate_position), Some(bend_position)) =
+            (position(plate_source, true), position(bend_source, false))
         else {
             continue;
         };

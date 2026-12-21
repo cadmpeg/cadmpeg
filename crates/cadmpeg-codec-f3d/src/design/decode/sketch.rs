@@ -4213,6 +4213,17 @@ fn collect_sketch_geometry_groups(
             .collect(),
         given_up: Vec::new(),
     };
+    let containers: HashSet<_> = frames
+        .iter()
+        .filter(|frame| {
+            frame
+                .design_type
+                .type_guid
+                .as_str()
+                .eq_ignore_ascii_case(SKETCH_CONTAINER_TYPE_GUID)
+        })
+        .map(|frame| frame.entity_id)
+        .collect();
     for frame in frames
         .iter()
         .filter(|frame| is_sketch_geometry_group_type(frame.design_type))
@@ -4243,14 +4254,7 @@ fn collect_sketch_geometry_groups(
             let (_, base) = super::meta::dynamic_type(meta, &nested.class_tag)?;
             if nested.record_index != index
                 || !matches_sketch_type(base, SKETCH_GEOMETRY_GROUP_BASE_TYPE)
-                || !frames.iter().any(|owner| {
-                    owner.entity_id == u64::from(group.sketch)
-                        && owner
-                            .design_type
-                            .type_guid
-                            .as_str()
-                            .eq_ignore_ascii_case(SKETCH_CONTAINER_TYPE_GUID)
-                })
+                || !containers.contains(&u64::from(group.sketch))
             {
                 return None;
             }
@@ -4952,7 +4956,7 @@ pub(crate) fn bind_sketch_graph(
     relations: &mut [SketchRelation],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut sketch_owners = HashMap::new();
+    let mut sketch_owners = HashMap::<&str, HashMap<u32, &str>>::new();
     for entity in entities.iter().filter(|entity| entity.in_sketch_module()) {
         let (Some(scope), Ok(suffix)) = (
             native_stream(&entity.id),
@@ -4960,7 +4964,10 @@ pub(crate) fn bind_sketch_graph(
         ) else {
             continue;
         };
-        sketch_owners.insert((scope, suffix), entity.entity_id.as_str());
+        sketch_owners
+            .entry(scope)
+            .or_default()
+            .insert(suffix, entity.entity_id.as_str());
     }
 
     let mut scoped_relations = Vec::new();
@@ -4971,7 +4978,10 @@ pub(crate) fn bind_sketch_graph(
                 relation.record_index
             ))
         })?;
-        let Some(owner) = sketch_owners.get(&(scope, relation.owner_reference)) else {
+        let Some(owner) = sketch_owners
+            .get(scope)
+            .and_then(|by_id| by_id.get(&relation.owner_reference))
+        else {
             relation.owner_entity_id = None;
             losses.push(F3dLossCode::SketchRelationOwnerUnresolved.note(format!(
                 "Sketch relation {} in {scope} retains unresolved owner {}",
@@ -5034,8 +5044,8 @@ pub(crate) fn bind_sketch_graph(
         });
     for (scope, record_index, owner_reference) in direct_owners {
         if let Some((owner_scope, _)) = sketch_owners
-            .keys()
-            .find(|(owner_scope, owner)| *owner_scope == scope && *owner == owner_reference)
+            .get_key_value(scope)
+            .filter(|(_, by_id)| by_id.contains_key(&owner_reference))
         {
             owners.insert((*owner_scope, record_index), owner_reference);
         }

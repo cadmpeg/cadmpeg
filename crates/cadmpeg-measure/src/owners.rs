@@ -15,8 +15,19 @@ use cadmpeg_ir::CadIr;
 pub(crate) struct Owners<'ir> {
     pub(crate) ir: &'ir CadIr,
     pub(crate) index: ModelIndex<'ir>,
+    inner: std::sync::Arc<OwnerIndex<'ir>>,
     pub(crate) sampled:
         Option<&'ir BTreeMap<String, (cadmpeg_ir::geometry::SolvedSurfaceGeometry, f64)>>,
+}
+impl<'ir> std::ops::Deref for Owners<'ir> {
+    type Target = OwnerIndex<'ir>;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+#[derive(Default)]
+pub(crate) struct OwnerIndex<'ir> {
+    pub(crate) surface_faces: crate::FastMap<&'ir str, Vec<&'ir Face>>,
     /// Coedges of each edge, in coedge arena order.
     edge_coedges: HashMap<&'ir str, Vec<&'ir Coedge>, FastBuildHasher>,
     /// Edges of each body, sorted.
@@ -30,12 +41,28 @@ pub(crate) struct Owners<'ir> {
 }
 
 impl<'ir> Owners<'ir> {
+    pub(crate) fn with_samples<'a>(
+        &'a self,
+        sampled: &'a BTreeMap<String, (cadmpeg_ir::geometry::SolvedSurfaceGeometry, f64)>,
+    ) -> Owners<'a> {
+        Owners {
+            ir: self.ir,
+            index: ModelIndex::new_model_only(self.ir),
+            inner: self.inner.clone(),
+            sampled: Some(sampled),
+        }
+    }
+
     pub(crate) fn new(ir: &'ir CadIr) -> Self {
         let geometry = &ir.geometry;
         let mut owners = Self {
             ir,
             index: ModelIndex::new_model_only(ir),
             sampled: None,
+            inner: std::sync::Arc::default(),
+        };
+        let mut maps = OwnerIndex {
+            surface_faces: crate::fast_map(),
             edge_coedges: HashMap::with_capacity_and_hasher(
                 geometry.edges.len(),
                 FastBuildHasher::default(),
@@ -48,18 +75,23 @@ impl<'ir> Owners<'ir> {
             body_vertices: BTreeMap::new(),
             body_faces: BTreeMap::new(),
         };
+        for face in &geometry.faces {
+            maps.surface_faces
+                .entry(face.surface.as_str())
+                .or_default()
+                .push(face);
+        }
         for coedge in &geometry.coedges {
-            owners
-                .edge_coedges
+            maps.edge_coedges
                 .entry(coedge.edge.as_str())
                 .or_default()
                 .push(coedge);
         }
         for body in &geometry.bodies {
             let id = body.id.as_str();
-            owners.body_edges.insert(id, Vec::new());
-            owners.body_vertices.insert(id, Vec::new());
-            owners.body_faces.insert(id, Vec::new());
+            maps.body_edges.insert(id, Vec::new());
+            maps.body_vertices.insert(id, Vec::new());
+            maps.body_faces.insert(id, Vec::new());
         }
         for shell in &geometry.shells {
             let Some(body) = owners.shell_body(shell.id.as_str()) else {
@@ -91,33 +123,34 @@ impl<'ir> Owners<'ir> {
                     shell_vertices.extend(edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
                 }
             }
-            if let Some(list) = owners.body_faces.get_mut(body) {
+            if let Some(list) = maps.body_faces.get_mut(body) {
                 list.extend(shell_faces);
             }
-            if let Some(list) = owners.body_edges.get_mut(body) {
+            if let Some(list) = maps.body_edges.get_mut(body) {
                 list.extend(shell_edges);
             }
-            if let Some(list) = owners.body_vertices.get_mut(body) {
+            if let Some(list) = maps.body_vertices.get_mut(body) {
                 list.extend(shell_vertices);
             }
         }
-        for list in owners.body_faces.values_mut() {
+        for list in maps.body_faces.values_mut() {
             list.sort_unstable();
             list.dedup();
         }
-        for list in owners.body_edges.values_mut() {
+        for list in maps.body_edges.values_mut() {
             list.sort_unstable();
             list.dedup();
         }
-        for list in owners.body_vertices.values_mut() {
+        for list in maps.body_vertices.values_mut() {
             list.sort_unstable();
             list.dedup();
         }
-        for (body, edges) in &owners.body_edges {
+        for (body, edges) in &maps.body_edges {
             for edge in edges {
-                owners.edge_owner.entry(*edge).or_insert(*body);
+                maps.edge_owner.entry(*edge).or_insert(*body);
             }
         }
+        owners.inner = std::sync::Arc::new(maps);
         owners
     }
 

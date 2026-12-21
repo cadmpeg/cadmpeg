@@ -84,7 +84,30 @@ pub(crate) fn bind(
         repeats: vec![false; records.len()],
         unmatched_paths: vec![false; records.len()],
     };
-    let mut assembly_objects: Vec<(usize, usize)> = Vec::new();
+    let mut ending = HashMap::<_, Vec<usize>>::new();
+    let mut objects_by_end = HashMap::<_, Vec<u32>>::new();
+    for object in &scene {
+        if object.kind == ObjectKind::Assembly {
+            objects_by_end
+                .entry(object.end)
+                .or_default()
+                .push(object.id);
+        }
+    }
+    let mut ids = Vec::with_capacity(assemblies.len());
+    for (at, tree) in assemblies.iter().enumerate() {
+        let end = u64_from_index(tree.end);
+        let bucket = ending.entry(end).or_default();
+        ids.push(
+            objects_by_end
+                .get(&end)
+                .and_then(|objects| objects.get(bucket.len()))
+                .copied(),
+        );
+        bucket.push(at);
+    }
+    let mut taken = HashMap::new();
+    let mut bound = HashMap::new();
     for (position, record) in records.iter().enumerate() {
         let order = if record.role == Role::Assembly && !record.copy {
             [ObjectKind::Assembly, ObjectKind::Body]
@@ -113,16 +136,28 @@ pub(crate) fn bind(
         let object = scene[at];
         binding.places[position] = match object.kind {
             ObjectKind::Body => {
-                let (place, unmatched) = part(record, object, &scene, results, assemblies);
+                let (place, unmatched) =
+                    part(record, object, &scene, results, assemblies, &index, &ids);
                 binding.unmatched_paths[position] = unmatched;
                 place
             }
             ObjectKind::Assembly => {
-                let place = assembly(record, object, &assembly_objects, &scene, assemblies);
-                if let (Some(Place::Assembly(tree)), false) = (place, record.copy) {
-                    assembly_objects.push((at, tree));
+                let trees = ending.get(&object.end).map_or(&[][..], Vec::as_slice);
+                let key = (object.name.as_str(), object.end);
+                if record.copy {
+                    bound
+                        .get(&key)
+                        .or_else(|| trees.first())
+                        .copied()
+                        .map(Place::Assembly)
+                } else {
+                    let rank = taken.entry(object.end).or_insert(0usize);
+                    trees.get(*rank).map(|&tree| {
+                        *rank += 1;
+                        bound.entry(key).or_insert(tree);
+                        Place::Assembly(tree)
+                    })
                 }
-                place
             }
             ObjectKind::Other => None,
         };
@@ -207,22 +242,11 @@ fn result_at(results: &[ResultSpan], end: u64) -> Option<usize> {
 /// The identifiers of the assembly objects that hold a pair in tree
 /// assembly `tree`, from the root down. Assembly nodes that end at one offset
 /// take the assembly objects with that end in the order the nodes end.
-fn ancestry(tree: Option<usize>, scene: &[&SceneObject], assemblies: &[Assembly]) -> Vec<u32> {
-    let id_of = |index: usize| {
-        let end = u64_from_index(assemblies[index].end);
-        let rank = (0..index)
-            .filter(|earlier| u64_from_index(assemblies[*earlier].end) == end)
-            .count();
-        scene
-            .iter()
-            .filter(|object| object.kind == ObjectKind::Assembly && object.end == end)
-            .nth(rank)
-            .map(|object| object.id)
-    };
+fn ancestry(tree: Option<usize>, tree_ids: &[Option<u32>], assemblies: &[Assembly]) -> Vec<u32> {
     let mut ids = Vec::new();
     let mut at = tree;
     while let Some(index) = at {
-        ids.extend(id_of(index));
+        ids.extend(tree_ids[index]);
         at = assemblies[index].parent;
     }
     ids.reverse();
@@ -240,6 +264,8 @@ fn part(
     scene: &[&SceneObject],
     results: &[ResultSpan],
     assemblies: &[Assembly],
+    index: &Index<'_>,
+    tree_ids: &[Option<u32>],
 ) -> (Option<Place>, bool) {
     if let Some(result) = result_at(results, object.end) {
         return (Some(Place::Part(result)), false);
@@ -247,12 +273,16 @@ fn part(
     let resolved = record.paths.iter().find_map(|path| {
         let (&source, prefix) = path.split_last()?;
         let sources = || {
-            scene
-                .iter()
-                .filter(|item| item.kind == ObjectKind::Body && item.id == source)
+            index
+                .by_id
+                .get(&source)
+                .into_iter()
+                .flatten()
+                .map(|&at| scene[at])
+                .filter(|item| item.kind == ObjectKind::Body)
                 .filter_map(|item| result_at(results, item.end).map(|result| (item, result)))
         };
-        let placed = |result: usize| ancestry(results[result].assembly, scene, assemblies);
+        let placed = |result: usize| ancestry(results[result].assembly, tree_ids, assemblies);
         let matched = sources().find(|(_, result)| placed(*result) == prefix);
         let unmatched = matched.is_none();
         matched
@@ -261,36 +291,6 @@ fn part(
             .map(|(_, result)| (Place::Part(result), unmatched))
     });
     resolved.map_or((None, false), |(place, unmatched)| (Some(place), unmatched))
-}
-
-/// The tree assembly of a record bound to an assembly object. Assembly nodes
-/// that end at one offset take the assembly objects with that end in the
-/// order the nodes end. A copy takes the assembly of the bound object with
-/// its name and end.
-fn assembly(
-    record: &SceneRecord,
-    object: &SceneObject,
-    bound: &[(usize, usize)],
-    scene: &[&SceneObject],
-    assemblies: &[Assembly],
-) -> Option<Place> {
-    let ending: Vec<usize> = (0..assemblies.len())
-        .filter(|at| u64_from_index(assemblies[*at].end) == object.end)
-        .collect();
-    if record.copy {
-        let source = bound
-            .iter()
-            .find(|(at, _)| scene[*at].name == object.name && scene[*at].end == object.end);
-        return source
-            .map(|(_, tree)| *tree)
-            .or_else(|| ending.first().copied())
-            .map(Place::Assembly);
-    }
-    let taken = bound
-        .iter()
-        .filter(|(at, _)| scene[*at].end == object.end)
-        .count();
-    ending.get(taken).copied().map(Place::Assembly)
 }
 
 #[cfg(test)]

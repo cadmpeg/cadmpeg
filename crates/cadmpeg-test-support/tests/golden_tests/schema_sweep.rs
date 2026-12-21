@@ -15,7 +15,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 
-use super::{collect_documents, golden_files, hand_written_documents, states_native_elision};
+use super::{collect_documents, hand_written_documents, parsed_goldens, states_native_elision};
 
 #[test]
 fn sidecar_class_sets_have_unique_members_in_schema() {
@@ -140,11 +140,9 @@ const INTERIM_SECOND_SPELLINGS: &[&str] = &[
 /// document.
 fn documents() -> Vec<Value> {
     let mut documents = Vec::new();
-    for path in golden_files() {
-        let text = std::fs::read_to_string(&path).expect("read golden");
-        let golden: Value = serde_json::from_str(&text).expect("parse golden");
+    for (_, golden) in parsed_goldens() {
         let mut roots = Vec::new();
-        collect_documents(&golden, &mut String::new(), &mut roots, &mut Vec::new());
+        collect_documents(golden, &mut String::new(), &mut roots, &mut Vec::new());
         documents.extend(
             roots
                 .into_iter()

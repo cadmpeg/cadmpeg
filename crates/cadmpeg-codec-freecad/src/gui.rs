@@ -1039,16 +1039,12 @@ fn append_native_provider(
             property_nodes.len()
         )));
     }
+    let mut seen_names = std::collections::HashSet::new();
     for (property_order, property) in property_nodes.into_iter().enumerate() {
         let property_name = property.attribute("name").ok_or_else(|| {
             CodecError::malformed(format_args!("ViewProvider {name} property has no name"))
         })?;
-        if properties
-            .iter()
-            .rev()
-            .take(property_order)
-            .any(|record| record.owner == id && record.name == property_name)
-        {
+        if !seen_names.insert(property_name) {
             return Err(CodecError::Malformed(
                 "ViewProvider has duplicate property names".into(),
             ));

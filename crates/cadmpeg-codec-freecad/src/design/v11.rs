@@ -285,7 +285,14 @@ pub(crate) fn project(
     }
     let scope = sketches::Scope {
         ctx,
-        parameters: &document.read.parameters,
+        parameters: document
+            .read
+            .parameters
+            .iter()
+            .rev()
+            .filter_map(|p| Some(((p.owner.as_ref()?, p.name.as_str()), p)))
+            .collect(),
+        by_object: objects.iter().rev().map(|o| (o.id().as_str(), o)).collect(),
         stored: stored_sketches,
         source: &source,
         objects,
@@ -326,8 +333,13 @@ pub(crate) fn project(
         .map(|feature| feature.id.clone())
         .collect::<BTreeSet<_>>();
     let operation_context = operations::Context {
-        parameters: &parameters,
-        sketches: &sketches.sketches,
+        parameters: &operations::index(&parameters),
+        sketches: sketches
+            .sketches
+            .iter()
+            .rev()
+            .map(|s| (s.id.as_str(), s))
+            .collect(),
         source: &source,
         features: &history.features,
         stated_features: &stated_features,

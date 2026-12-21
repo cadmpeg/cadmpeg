@@ -58,6 +58,7 @@ pub(super) fn repeats(
     constraints: &mut Vec<SketchConstraint<Planar>>,
 ) -> Vec<Repeated> {
     let mut repeated = Vec::new();
+    let mut index = super::RelationNames::default();
     let mut tied = HashSet::new();
     for dropped in entities {
         let id = dropped.id();
@@ -81,18 +82,16 @@ pub(super) fn repeats(
         }) else {
             continue;
         };
-        let naming = constraints
+        let naming = index.naming(constraints, id);
+        if !naming
             .iter()
-            .filter(|constraint| super::names(&constraint.relation, id))
-            .collect::<Vec<_>>();
-        if !naming.iter().all(|constraint| {
-            bare(&constraint.relation) && super::names(&constraint.relation, kept.id())
-        }) {
+            .all(|&at| bare(&constraints[at].relation) && index.names(at, kept.id()))
+        {
             continue;
         }
         let ties = naming
             .iter()
-            .map(|constraint| constraint.id.clone())
+            .map(|&at| constraints[at].id.clone())
             .collect::<Vec<_>>();
         tied.extend(ties.iter().cloned());
         repeated.push(Repeated {
@@ -125,6 +124,7 @@ pub(super) fn built_lines(
         _ => None,
     };
     let mut built = Vec::new();
+    let mut index = super::RelationNames::default();
     for dropped in entities {
         let id = dropped.id();
         let Some([start, end]) = ends(dropped) else {
@@ -149,17 +149,12 @@ pub(super) fn built_lines(
         let (Some((kept, along)), None) = (stored.next(), stored.next()) else {
             continue;
         };
-        let naming = constraints
-            .iter()
-            .enumerate()
-            .filter(|(_, constraint)| super::names(&constraint.relation, id))
-            .map(|(at, _)| at)
-            .collect::<Vec<_>>();
+        let naming = index.naming(constraints, id);
         let moved = naming
             .iter()
             .map(|&at| {
                 let relation = &constraints[at].relation;
-                if super::names(relation, kept.id())
+                if index.names(at, kept.id())
                     || (!along && matches!(relation, SketchRelation::Angle { .. }))
                 {
                     return None;
@@ -173,6 +168,7 @@ pub(super) fn built_lines(
         let mut relations = Vec::with_capacity(naming.len());
         for (at, relation) in naming.into_iter().zip(moved) {
             constraints[at].relation = relation;
+            index.refresh(at, &constraints[at].relation);
             relations.push(constraints[at].id.clone());
         }
         built.push(BuiltLine {

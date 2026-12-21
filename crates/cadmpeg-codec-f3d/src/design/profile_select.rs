@@ -1345,7 +1345,10 @@ fn bind_one_extrude_profile_selection_indexed(
             _ => None,
         };
         planar_source = planar_source.or_else(|| {
-            final_sketch.and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
+            final_sketch.and_then(|id| match fast {
+                Some(fast) => fast.sketches_by_id.get(id.as_str()).copied(),
+                None => sketches.iter().find(|sketch| sketch.id == *id),
+            })
         });
         if planar_source.is_none() {
             if let Some((operand, stream)) = scope.extrude_profile().zip(native_stream(&scope.id)) {
@@ -1355,7 +1358,10 @@ fn bind_one_extrude_profile_selection_indexed(
                 });
                 if let (Some(placement), None) = (placements.next(), placements.next()) {
                     let id = crate::record_ids::neutral_sketch_id(placement);
-                    planar_source = sketches.iter().find(|sketch| sketch.id == id);
+                    planar_source = match fast {
+                        Some(fast) => fast.sketches_by_id.get(id.as_str()).copied(),
+                        None => sketches.iter().find(|sketch| sketch.id == id),
+                    };
                 }
             }
         }
@@ -1371,14 +1377,16 @@ fn bind_one_extrude_profile_selection_indexed(
                             .iter()
                             .map(|hole| hole.to_vec())
                             .collect::<Vec<_>>();
-                        crate::design::geometry::trimmed_sketch_region(
-                            sketch,
-                            resolution.entities,
-                            outer_boundary,
-                            &holes,
-                            resolution.linear_tolerance,
-                        )
-                        .is_none()
+                        resolution
+                            .profile_work
+                            .trimmed_sketch_region(
+                                sketch,
+                                resolution.entities,
+                                outer_boundary,
+                                &holes,
+                                resolution.linear_tolerance,
+                            )
+                            .is_none()
                     }
                     crate::design::profiles::SketchProfileRegion::Loops { .. } => false,
                 })
@@ -1423,22 +1431,14 @@ fn bind_one_extrude_profile_selection_indexed(
                         )
                     })
                     .unwrap_or_default();
-                let mut proven = cap_regions::after_state_selection(
+                let proven = cap_regions::after_state_selection_with_fallback(
                     sketch,
                     resolution.scoped(histories),
                     state,
                     &offsets,
                     &required,
+                    true,
                 )?;
-                if proven.is_none() && !offsets.is_empty() {
-                    proven = cap_regions::after_state_selection(
-                        sketch,
-                        resolution.scoped(histories),
-                        state,
-                        &[],
-                        &required,
-                    )?;
-                }
                 if let Some(ResolvedProfileSelection::Regions(regions)) = proven {
                     if let Ok(selected) =
                         PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
@@ -1908,12 +1908,12 @@ fn historical_face_profile_selection(
     let Some((history, state)) = states.next() else {
         return Ok(None);
     };
-    let Some(topology) = history.topology(state) else {
-        return Ok(None);
-    };
     if states.next().is_some() {
         return Ok(None);
     }
+    let Some(topology) = history.topology(state) else {
+        return Ok(None);
+    };
     let Some(stream) = groups.first().and_then(|group| native_stream(&group.id)) else {
         return Ok(None);
     };
@@ -6075,6 +6075,19 @@ fn profile_curve_selection_candidates(
     {
         return None;
     }
+    let mut by_primary = std::collections::HashMap::new();
+    let mut counts = std::collections::HashMap::new();
+    for curve in resolution.curve_identities.iter().filter(|curve| {
+        native_stream(&curve.id) == Some(stream) && curve.owner_reference == Some(owner_reference)
+    }) {
+        by_primary
+            .entry(curve.primary_id.get())
+            .or_insert_with(Vec::new)
+            .push(curve);
+        *counts
+            .entry((curve.primary_id.get(), curve.secondary_id))
+            .or_insert(0usize) += 1;
+    }
     let mut curves = Vec::new();
     for loop_ in selections
         .iter()
@@ -6082,32 +6095,18 @@ fn profile_curve_selection_candidates(
     {
         let mut candidates = Vec::new();
         for entry in &loop_.entries {
-            let matches: Vec<_> = resolution
-                .curve_identities
-                .iter()
+            let matches = by_primary
+                .get(&entry.primary_id)
+                .into_iter()
+                .flatten()
                 .filter(|curve| {
-                    native_stream(&curve.id) == Some(stream)
-                        && curve.owner_reference == Some(owner_reference)
-                        && curve.primary_id.get() == entry.primary_id
-                        && (entry.secondary_id == 0 || curve.secondary_id == entry.secondary_id)
-                })
-                .collect();
+                    entry.secondary_id == 0 || curve.secondary_id == entry.secondary_id
+                });
             // A curve record projects under its record index when several
             // records of the Sketch carry its identity pair.
             let ids: Vec<_> = matches
-                .iter()
                 .map(|curve| {
-                    let shared = resolution
-                        .curve_identities
-                        .iter()
-                        .filter(|other| {
-                            native_stream(&other.id) == Some(stream)
-                                && other.owner_reference == Some(owner_reference)
-                                && other.primary_id == curve.primary_id
-                                && other.secondary_id == curve.secondary_id
-                        })
-                        .count()
-                        > 1;
+                    let shared = counts[&(curve.primary_id.get(), curve.secondary_id)] > 1;
                     if shared {
                         crate::ids::neutral_sketch_record_id(&sketch, curve.record_index)
                     } else {
@@ -6126,16 +6125,23 @@ fn profile_curve_selection_candidates(
         }
         curves.extend(candidates);
     }
-    if curves.iter().flatten().any(|curve| {
-        !resolution.sketch_entities.iter().any(|entity| {
+    let entities: std::collections::HashSet<_> = resolution
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
             entity.sketch == sketch
-                && entity.id() == curve
                 && !matches!(
                     entity.geometry,
                     SketchGeometry::Curve(PlanarCurve::Point(_))
                 )
         })
-    }) {
+        .map(super::sketches::SketchEntity::id)
+        .collect();
+    if curves
+        .iter()
+        .flatten()
+        .any(|curve| !entities.contains(curve))
+    {
         return None;
     }
     Some((sketch, curves))
@@ -6608,19 +6614,15 @@ fn explicit_region_matching_loop_index(
     if exp_members.is_empty() {
         return None;
     }
+    let mut expected = exp_members.to_vec();
+    expected.sort_unstable();
     let mut matching = sketch.profiles.iter().enumerate().filter(|(_, loop_uses)| {
-        loop_uses.len() == exp_members.len()
-            && exp_members.iter().all(|entity| {
-                let exp_count = exp_members
-                    .iter()
-                    .filter(|candidate| *candidate == entity)
-                    .count();
-                let loop_count = loop_uses
-                    .iter()
-                    .filter(|use_| &use_.entity == *entity)
-                    .count();
-                exp_count == loop_count
-            })
+        if loop_uses.len() != expected.len() {
+            return false;
+        }
+        let mut actual: Vec<_> = loop_uses.iter().map(|usage| &usage.entity).collect();
+        actual.sort_unstable();
+        actual == expected
     });
     let (index, _) = matching.next()?;
     if matching.next().is_some() {

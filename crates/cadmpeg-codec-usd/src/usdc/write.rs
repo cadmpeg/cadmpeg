@@ -307,14 +307,17 @@ impl Crate {
     /// joined into one field. A key with no USDC form is left out.
     fn metadata(&mut self, items: &[MetaItem], anchor: &str) -> Result<Fields, CodecError> {
         let mut keys: Vec<&str> = Vec::new();
+        let mut groups: FastMap<&str, Vec<&MetaItem>> = FastMap::default();
         for item in items {
-            if !keys.contains(&item.key.as_str()) {
+            let group = groups.entry(item.key.as_str()).or_default();
+            group.push(item);
+            if group.len() == 1 {
                 keys.push(&item.key);
             }
         }
         let mut out = Vec::new();
         for key in keys {
-            let group: Vec<&MetaItem> = items.iter().filter(|item| item.key == key).collect();
+            let group = groups.remove(key).unwrap_or_default();
             let fields = self.metadata_field(key, &group, anchor);
             if let Some(fields) = self.or_left_out(fields, || format!("{anchor} metadata {key}"))? {
                 out.extend(fields);
@@ -555,8 +558,11 @@ impl Crate {
             .map(|child| child.name.clone())
             .collect();
         let mut properties: Vec<String> = Vec::new();
+        let mut groups: FastMap<&str, Vec<&PropertySpec>> = FastMap::default();
         for property in &body.properties {
-            if !properties.iter().any(|name| name == property.name()) {
+            let group = groups.entry(property.name()).or_default();
+            group.push(property);
+            if group.len() == 1 {
                 properties.push(property.name().to_owned());
             }
         }
@@ -584,11 +590,7 @@ impl Crate {
             self.prim(child, path)?;
         }
         for name in &properties {
-            let statements: Vec<&PropertySpec> = body
-                .properties
-                .iter()
-                .filter(|property| property.name() == name)
-                .collect();
+            let statements = groups.remove(name.as_str()).unwrap_or_default();
             self.property(&statements, path)?;
         }
         for set in &body.variant_sets {

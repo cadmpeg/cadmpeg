@@ -52,11 +52,29 @@ use tokens::{binding_macro, position, spelled_uses, FileTokens, MacroTree, Posit
 mod holders;
 mod macro_paths;
 mod tokens;
+mod unread_impls;
 mod uses;
 
 pub(crate) use holders::check_newtype_holders;
 pub(crate) use uses::initializer_items;
 use uses::{span_text, transcribed_items};
+
+fn identifiers(stream: &TokenStream) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut pending = vec![stream.clone()];
+    while let Some(stream) = pending.pop() {
+        for token in stream {
+            match token {
+                proc_macro2::TokenTree::Group(group) => pending.push(group.stream()),
+                proc_macro2::TokenTree::Ident(ident) => {
+                    names.insert(ident.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+    names
+}
 
 /// The source roots of the three wire crates.
 const WIRE_ROOTS: [&str; 3] = [
@@ -248,6 +266,10 @@ struct TraitIndex {
     tokens: Vec<(String, FileTokens)>,
     /// `(file_index, tree_index)` into `tokens` for each token spelled inside a `MacroTree`.
     trees_by_token: HashMap<String, Vec<(usize, usize)>>,
+    definitions_by_name: HashMap<String, Vec<(usize, usize)>>,
+    implementing_macros: HashSet<String>,
+    unread_headers_by_token: HashMap<String, Vec<(usize, usize)>>,
+    initializers_by_token: HashMap<String, Vec<usize>>,
     /// The tokens of every const and static initializer, with the file and
     /// module it is written in; the census reads the uses they spell in place.
     initializers: Vec<(String, Vec<String>, TokenStream)>,
@@ -362,8 +384,38 @@ impl TraitIndex {
                 .or_default()
                 .push(use_index);
         }
-        for (file_index, (_, found)) in index.tokens.iter().enumerate() {
+        for (i, (_, _, stream)) in index.initializers.iter().enumerate() {
+            for token in identifiers(stream) {
+                index
+                    .initializers_by_token
+                    .entry(token)
+                    .or_default()
+                    .push(i);
+            }
+        }
+        for (file_index, (relative, found)) in index.tokens.iter().enumerate() {
+            for (i, header) in found.impl_headers.iter().enumerate() {
+                if !index.read_impls.contains(&(relative.clone(), header.at)) {
+                    for token in identifiers(&header.trait_stream) {
+                        index
+                            .unread_headers_by_token
+                            .entry(token)
+                            .or_default()
+                            .push((file_index, i));
+                    }
+                }
+            }
             for (tree_index, tree) in found.trees.iter().enumerate() {
+                if tree.kind == TreeKind::Definition {
+                    index
+                        .definitions_by_name
+                        .entry(tree.name.clone())
+                        .or_default()
+                        .push((file_index, tree_index));
+                    if tree.tokens.iter().any(|token| token == "impl") {
+                        index.implementing_macros.insert(tree.name.clone());
+                    }
+                }
                 let mut seen = HashSet::new();
                 for token in &tree.tokens {
                     if seen.insert(token.as_str()) {
@@ -501,13 +553,22 @@ impl TraitIndex {
         }
     }
 
-    /// Every `macro_rules!` tree of the wire crates.
-    fn definitions(&self) -> Vec<&MacroTree> {
-        self.tokens
-            .iter()
-            .flat_map(|(_, found)| &found.trees)
-            .filter(|tree| tree.kind == TreeKind::Definition)
-            .collect()
+    /// Include every same-named definition and its transitive macro calls.
+    fn definitions(&self, name: &str) -> Vec<&MacroTree> {
+        let mut pending = vec![name];
+        let mut seen = HashSet::new();
+        let mut definitions = Vec::new();
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name) {
+                continue;
+            }
+            for &(file, tree) in self.definitions_by_name.get(name).into_iter().flatten() {
+                let definition = &self.tokens[file].1.trees[tree];
+                pending.extend(definition.calls.iter().map(String::as_str));
+                definitions.push(definition);
+            }
+        }
+        definitions
     }
 
     /// `name` and every name a wire-crate `use` renames it to, transitively.
@@ -931,7 +992,6 @@ impl Declarations {
         let Some(slot) = parameter_slot(site.generics, label) else {
             return Err(format!("{label} is no type parameter of {owner}"));
         };
-        let definitions = index.definitions();
         let mut candidate_trees = BTreeSet::new();
         for name in &names {
             if let Some(hits) = index.trees_by_token.get(name) {
@@ -947,7 +1007,9 @@ impl Declarations {
             let unread = match tree.kind {
                 TreeKind::Attribute => true,
                 TreeKind::Definition => transcribed_items(&tree.stream).is_none(),
-                TreeKind::Call => binding_macro(&tree.name, &definitions, &mut Vec::new()),
+                TreeKind::Call => {
+                    binding_macro(&tree.name, &index.definitions(&tree.name), &mut Vec::new())
+                }
             };
             if unread {
                 return Err(format!(
@@ -1081,9 +1143,14 @@ impl Declarations {
                     )
                 })
             });
-        let initializers = index
-            .initializers
+        let initializers = names
             .iter()
+            .filter_map(|name| index.initializers_by_token.get(name))
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|i| &index.initializers[i])
             .map(|(relative, scope, stream)| (relative.clone(), scope.clone(), stream, None));
         let (mut stated, mut optional, mut concrete) = (false, false, false);
         for (relative, scope, stream, tree) in calls.chain(initializers) {
@@ -1464,130 +1531,6 @@ impl Declarations {
             .insert(assoc_key, optional);
         Ok(optional)
     }
-
-    /// Why an impl of the trait named `name` outside the wire crates' sources
-    /// is unread, or `None`.
-    ///
-    /// Only an impl in a wire crate's `src` is read; one in another crate,
-    /// in `examples/`, in `benches/` or in a build script states a type the
-    /// census does not read. The trait is named by `name` and by every name a
-    /// `use` there or in the wire crates renames it to. An impl of it, a
-    /// macro token tree that names it, and a source that names it and does
-    /// not parse each leave it unread.
-    fn foreign_impl(&self, trait_declaration: &Declaration) -> Option<String> {
-        if let Some(found) = self.foreign.borrow().get(trait_declaration) {
-            return found.clone();
-        }
-        let name = trait_declaration.name.as_str();
-        let index = self.trait_index();
-        let definitions = index.definitions();
-        let mut names = index.renamed(name);
-        let mut scanned: BTreeMap<String, std::rc::Rc<Option<FileTokens>>> = BTreeMap::new();
-        let mut found = None;
-        let foreign = self.foreign_sources();
-        let mut edges = index.rename_edges.clone();
-        let mut frontier = names.clone();
-        'renames: while !frontier.is_empty() {
-            let mut added = false;
-            for (relative, text) in foreign {
-                if scanned.contains_key(relative) {
-                    continue;
-                }
-                let Some(named) = frontier.iter().find(|named| text.contains(named.as_str()))
-                else {
-                    continue;
-                };
-                let entry = {
-                    let existing = self.foreign_scanned.borrow().get(relative).cloned();
-                    match existing {
-                        Some(cached) => cached,
-                        None => {
-                            let parsed = syn::parse_file(text).ok().and_then(|parsed| {
-                                tokens::scan(text, &[], &test_module_spans(&parsed.items))
-                            });
-                            let rc = std::rc::Rc::new(parsed);
-                            self.foreign_scanned
-                                .borrow_mut()
-                                .insert(relative.clone(), std::rc::Rc::clone(&rc));
-                            rc
-                        }
-                    }
-                };
-                if entry.is_none() {
-                    found = Some(format!(
-                        "{relative}, which names {named} and does not parse,"
-                    ));
-                    break 'renames;
-                }
-                if let Some(tokens) = entry.as_ref() {
-                    for (original, alias) in &tokens.renames {
-                        edges
-                            .entry(original.clone())
-                            .or_default()
-                            .push(alias.clone());
-                        added = true;
-                    }
-                }
-                scanned.insert(relative.clone(), entry);
-            }
-            if !added {
-                break;
-            }
-            let previous: HashSet<_> = names.into_iter().collect();
-            names = renamed(name, &edges);
-            frontier = names
-                .iter()
-                .filter(|n| !previous.contains(*n))
-                .cloned()
-                .collect();
-        }
-        if found.is_none() {
-            found = scanned.iter().find_map(|(relative, entry)| {
-                let tokens = entry.as_ref().as_ref()?;
-                if let Some((named, header)) = tokens.impl_headers.iter().find_map(|header| {
-                    Some((
-                        self.foreign_header_names_trait(header, trait_declaration, &names)?,
-                        header,
-                    ))
-                }) {
-                    return Some(format!("an impl of {named} at {relative}:{}", header.at.0));
-                }
-                let (tree, named) = tokens.trees.iter().find_map(|tree| {
-                    Some((
-                        tree,
-                        self.foreign_tree_names_trait(tree, trait_declaration, &names)?,
-                    ))
-                })?;
-                let implementing = tree.kind == TreeKind::Call
-                    && definitions
-                        .iter()
-                        .copied()
-                        .chain(
-                            scanned
-                                .values()
-                                .filter_map(|rc| rc.as_ref().as_ref())
-                                .flat_map(|scan| &scan.trees),
-                        )
-                        .any(|defined| {
-                            defined.kind == TreeKind::Definition
-                                && defined.name == tree.name
-                                && defined.tokens.iter().any(|token| token == "impl")
-                        });
-                Some(if implementing {
-                    format!(
-                        "{}, which names {named} and whose macro spells impl,",
-                        tree.describe(relative)
-                    )
-                } else {
-                    format!("{}, which names {named},", tree.describe(relative))
-                })
-            });
-        }
-        self.foreign
-            .borrow_mut()
-            .insert(trait_declaration.clone(), found.clone());
-        found
-    }
 }
 
 /// The deepest chain of aliases and impl-stated types the census follows.
@@ -1605,72 +1548,6 @@ struct Site<'a> {
     /// The struct, enum or alias whose `generics` these are, whose uses state
     /// what fills them.
     owner: Option<&'a Declaration>,
-}
-
-impl TraitIndex {
-    /// Why a wire-crate impl of a trait named by one of `names` is not one
-    /// the census reads, or `None`.
-    ///
-    /// The census expands no macro. A token tree naming the trait can expand
-    /// to an impl no parsed item states: a `macro_rules!` body, a call (to a
-    /// renamed macro, to one that calls another, or to one from another
-    /// crate), and an attribute a derive or attribute macro reads. An impl
-    /// header the item walk does not reach, such as one in a block, is unread
-    /// too.
-    fn unread_impls(
-        &self,
-        declarations: &Declarations,
-        trait_declaration: &Declaration,
-        names: &[String],
-    ) -> Option<String> {
-        let definitions = self.definitions();
-        for (relative, found) in &self.tokens {
-            for tree in &found.trees {
-                let Some(named) =
-                    declarations.tree_names_declaration(relative, tree, trait_declaration, names)
-                else {
-                    continue;
-                };
-                let spells_impl =
-                    |tree: &MacroTree| tree.tokens.iter().any(|token| token == "impl");
-                let why = match tree.kind {
-                    TreeKind::Definition if spells_impl(tree) => format!(
-                        "the macro at {relative}:{} spells impl and {named}",
-                        tree.line
-                    ),
-                    TreeKind::Call
-                        if definitions
-                            .iter()
-                            .any(|defined| defined.name == tree.name && spells_impl(defined)) =>
-                    {
-                        format!(
-                            "{} names {named} and the macro spells impl",
-                            tree.describe(relative)
-                        )
-                    }
-                    _ => format!(
-                        "{} names {named}, and the census does not expand it",
-                        tree.describe(relative)
-                    ),
-                };
-                return Some(format!("{why}, so an impl it expands is unread"));
-            }
-            for header in &found.impl_headers {
-                let Some(named) =
-                    declarations.header_names_trait(relative, header, trait_declaration, names)
-                else {
-                    continue;
-                };
-                if !self.read_impls.contains(&(relative.clone(), header.at)) {
-                    return Some(format!(
-                        "the impl of {named} at {relative}:{} sits where the census reads no impl, so its types are unread",
-                        header.at.0
-                    ));
-                }
-            }
-        }
-        None
-    }
 }
 
 /// The impl parameter of `written` that `ty` names bare.

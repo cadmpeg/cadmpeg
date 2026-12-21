@@ -153,14 +153,27 @@ pub(crate) fn transfer(
         &ir.geometry.coedges[starts.coedges..],
         losses,
     );
-    close_radial_rings(&mut ir.geometry.coedges);
-    let referenced_pcurves = referenced_pcurve_ids(&ir.geometry.coedges);
-    ir.geometry
-        .pcurves
-        .retain(|pcurve| referenced_pcurves.contains(&pcurve.id));
+    let coedges = &mut ir.geometry.coedges[starts.coedges..];
+    close_radial_rings(coedges);
+    let referenced_pcurves = referenced_pcurve_ids(coedges);
+    retain_suffix(&mut ir.geometry.pcurves, starts.pcurves, |pcurve| {
+        referenced_pcurves.contains(&pcurve.id)
+    });
     Ok(occurrences)
 }
 
+fn retain_suffix<T>(items: &mut Vec<T>, start: usize, mut keep: impl FnMut(&T) -> bool) {
+    let mut dest = start;
+    for i in start..items.len() {
+        if keep(&items[i]) {
+            if dest != i {
+                items.swap(dest, i);
+            }
+            dest += 1;
+        }
+    }
+    items.truncate(dest);
+}
 /// The lengths of the topology arenas whose ids a repeated shape listing can
 /// restate, before one payload is transferred.
 struct RepeatableStarts {
@@ -168,6 +181,7 @@ struct RepeatableStarts {
     shells: usize,
     faces: usize,
     loops: usize,
+    pcurves: usize,
     coedges: usize,
 }
 
@@ -178,6 +192,7 @@ impl RepeatableStarts {
             shells: ir.geometry.shells.len(),
             faces: ir.geometry.faces.len(),
             loops: ir.geometry.loops.len(),
+            pcurves: ir.geometry.pcurves.len(),
             coedges: ir.geometry.coedges.len(),
         }
     }
@@ -1498,7 +1513,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             _ => {
                 return Err(CodecError::Malformed(
                     "non-polygon edge representation reached polygon transfer".into(),
-                ))
+                ));
             }
         };
         let id = Self::polygon_curve_id(edge, ordinal, false)?;
@@ -2238,8 +2253,12 @@ fn pcurve_loss(
     error: Option<&PcurveGeometryError>,
 ) -> LossNote {
     let message = match error {
-        Some(error) => format!("payload {payload_id} curve2ds index {curve_index} could not enter neutral geometry: {error}"),
-        None => format!("payload {payload_id} curve2ds index {curve_index} could not enter neutral geometry"),
+        Some(error) => format!(
+            "payload {payload_id} curve2ds index {curve_index} could not enter neutral geometry: {error}"
+        ),
+        None => format!(
+            "payload {payload_id} curve2ds index {curve_index} could not enter neutral geometry"
+        ),
     };
     FreecadLossCode::PcurveNotTransferred.note(message)
 }
@@ -2680,6 +2699,7 @@ fn retain_free_vertex_incidence(
     {
         return;
     }
+    let mut with_faces = None;
     let mut removed_shells = HashSet::default();
     for shell in &mut ir.geometry.shells[starts.shells..] {
         let before = shell.members.len();
@@ -2698,14 +2718,24 @@ fn retain_free_vertex_incidence(
         });
         if shell.members.len() != before
             && shell.members.is_empty()
-            && !ir.geometry.faces.iter().any(|face| face.shell == shell.id)
+            && !with_faces
+                .get_or_insert_with(|| {
+                    ir.geometry.faces[starts.faces..]
+                        .iter()
+                        .map(|face| &face.shell)
+                        .collect::<HashSet<_>>()
+                })
+                .contains(&shell.id)
         {
             removed_shells.insert(shell.id.clone());
         }
     }
-    ir.geometry
-        .shells
-        .retain(|shell| !removed_shells.contains(&shell.id));
+    if removed_shells.is_empty() {
+        return;
+    }
+    retain_suffix(&mut ir.geometry.shells, starts.shells, |shell| {
+        !removed_shells.contains(&shell.id)
+    });
     let mut removed_regions = HashSet::default();
     for region in &mut ir.geometry.regions[starts.regions..] {
         let before = region.stated_shells().count();
@@ -2714,9 +2744,11 @@ fn retain_free_vertex_incidence(
             removed_regions.insert(region.id.clone());
         }
     }
-    ir.geometry
-        .regions
-        .retain(|region| !removed_regions.contains(&region.id));
+    if !removed_regions.is_empty() {
+        retain_suffix(&mut ir.geometry.regions, starts.regions, |region| {
+            !removed_regions.contains(&region.id)
+        });
+    }
 }
 
 fn retain_wire_edges(coedges: &[Coedge], edges: &mut Vec<EdgeId>) {

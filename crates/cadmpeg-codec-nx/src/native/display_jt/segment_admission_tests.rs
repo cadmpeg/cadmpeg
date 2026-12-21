@@ -16,6 +16,40 @@ fn compressed_member() -> Vec<u8> {
 }
 
 #[test]
+fn display_jt_cache_charges_each_read_even_for_a_warm_segment() {
+    let member = compressed_member();
+    let mut data = member.clone();
+    data.extend_from_slice(&member);
+    let root = View::over_retained(&data);
+    let first = root.child(0, member.len()).unwrap();
+    let second = root.child(member.len(), data.len()).unwrap();
+    let payload = b"DisplayJT payload".as_slice();
+    crate::test_support::with_decode_context_over(
+        &data,
+        |policy| policy.limits.max_decompressed_bytes_total = 51,
+        |ctx| {
+            let mut cache = super::DisplayJtInflations::default();
+            let second_offset = u64::try_from(member.len()).unwrap();
+            for (offset, source) in [(0, first), (0, first), (second_offset, second)] {
+                assert_eq!(
+                    super::inflate_display_jt(&mut cache, offset, ctx, source)
+                        .unwrap()
+                        .map(|entry| entry.bytes.as_slice()),
+                    Some(payload)
+                );
+            }
+            assert_eq!(cache.len(), 2);
+            assert!(matches!(
+                super::inflate_display_jt(&mut cache, 0, ctx, first),
+                Err(CodecError::ResourceLimit(limit))
+                    if limit.dimension == ResourceDimension::DecompressedBytes
+            ));
+            assert_eq!(cache.len(), 2);
+        },
+    );
+}
+
+#[test]
 fn display_jt_inflate_propagates_expansion_limit() {
     let member = compressed_member();
     let source = View::over_retained(&member);
@@ -26,14 +60,22 @@ fn display_jt_inflate_propagates_expansion_limit() {
             policy.limits.max_decompressed_bytes_total = 16;
         },
         |ctx| {
-            let error = super::inflate_display_jt(ctx, source).unwrap_err();
+            let error =
+                super::inflate_display_jt(&mut super::DisplayJtInflations::new(), 0, ctx, source)
+                    .err()
+                    .expect("expansion must be refused");
             assert!(matches!(error, CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::DecompressedBytes));
             crate::test_support::with_decode_context(|service| {
                 assert_eq!(
-                    super::inflate_display_jt(service, source)
-                        .unwrap()
-                        .as_deref(),
+                    super::inflate_display_jt(
+                        &mut super::DisplayJtInflations::new(),
+                        0,
+                        service,
+                        source
+                    )
+                    .unwrap()
+                    .map(|entry| entry.bytes.as_slice()),
                     Some(b"DisplayJT payload".as_slice())
                 );
             });
@@ -59,13 +101,24 @@ fn display_jt_segment_entity_refuses_before_identity_and_record_allocation() {
                 policy.limits.max_entities = 0;
             },
             |ctx| {
-                let error = super::display_jt_segments(ctx, &container, &documents).unwrap_err();
+                let error = super::display_jt_segments(
+                    &mut super::DisplayJtInflations::default(),
+                    ctx,
+                    &container,
+                    &documents,
+                )
+                .unwrap_err();
                 assert!(matches!(error, CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::Entities
             && limit.operation == "store DisplayJT segment"));
                 crate::test_support::with_decode_context(|service| {
-                    let segments =
-                        super::display_jt_segments(service, &container, &documents).unwrap();
+                    let segments = super::display_jt_segments(
+                        &mut super::DisplayJtInflations::default(),
+                        service,
+                        &container,
+                        &documents,
+                    )
+                    .unwrap();
                     assert_eq!(segments.len(), 1);
                 });
             },
@@ -173,10 +226,16 @@ fn legacy_display_jt_expands_the_logical_container_member() {
                 documents[0].source_offset,
                 u64::try_from(physical_start + 28).unwrap()
             );
-            let segments = super::display_jt_segments(ctx, &container, &documents).unwrap();
+            let mut cache = super::DisplayJtInflations::default();
+            let segments =
+                super::display_jt_segments(&mut cache, ctx, &container, &documents).unwrap();
+            assert_eq!(cache.len(), 1);
             assert_eq!(segments.len(), 1);
-            let (elements, sequences) =
-                super::display_jt_compressed_element_sequences(ctx, &container, &segments).unwrap();
+            let (elements, sequences) = super::display_jt_compressed_element_sequences(
+                &mut cache, ctx, &container, &segments,
+            )
+            .unwrap();
+            assert_eq!(cache.len(), 1);
             assert_eq!((elements.len(), sequences.len()), (1, 1));
             assert_eq!(elements[0].object_id, 5);
         },

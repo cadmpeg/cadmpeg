@@ -33,6 +33,9 @@ use cadmpeg_ir::ids::CurveId;
 /// Callers retain format-specific edit selection and pass each selected record
 /// to the typed field writers.
 pub struct AsmEditSet {
+    positions: std::sync::OnceLock<crate::brep::FastMap<usize, usize>>,
+    senses: std::sync::OnceLock<crate::brep::FastMap<i64, u8>>,
+    definitions: std::sync::OnceLock<Vec<(usize, usize, String)>>,
     records: Vec<Record>,
     ref_width: RefWidth,
 }
@@ -170,7 +173,13 @@ impl AsmEditSet {
 
     /// Build a context from an already framed record partition.
     pub fn from_framed(records: Vec<Record>, ref_width: RefWidth) -> Self {
-        Self { records, ref_width }
+        Self {
+            records,
+            ref_width,
+            positions: std::sync::OnceLock::new(),
+            senses: std::sync::OnceLock::new(),
+            definitions: std::sync::OnceLock::new(),
+        }
     }
 
     /// The framed solved records in record-table order.
@@ -180,7 +189,16 @@ impl AsmEditSet {
 
     /// Find one solved record by its record-table index.
     pub fn record(&self, index: usize) -> Option<&Record> {
-        self.records.iter().find(|record| record.index == index)
+        self.positions
+            .get_or_init(|| {
+                let mut map = crate::brep::FastMap::default();
+                for (pos, record) in self.records.iter().enumerate() {
+                    map.entry(record.index).or_insert(pos);
+                }
+                map
+            })
+            .get(&index)
+            .map(|&pos| &self.records[pos])
     }
 
     /// Locate a payload value token and require its exact tag.
@@ -670,7 +688,11 @@ impl AsmEditSet {
         // The decoder states the support contexts of a reversed cache on `-t`;
         // the record stores them on the subtype parameter.
         let mut stored;
-        let definition = if crate::brep::geometry::carrier_cache_reversed(&self.records, record) {
+        let definition = if crate::brep::geometry::carrier_cache_reversed(
+            self.senses
+                .get_or_init(|| crate::brep::geometry::curve_senses(&self.records)),
+            record,
+        ) {
             stored = definition.clone();
             if stored.reverse_support_contexts().is_some() {
                 &stored
@@ -1034,7 +1056,7 @@ impl AsmEditSet {
     ) -> Result<(), CodecError> {
         match edit {
             PcurveEdit::Inline(edit) => {
-                patch_nurbs_pcurve_record(bytes, self.ref_width, &self.records, record, &edit)
+                patch_nurbs_pcurve_record(bytes, self.ref_width, self, record, &edit)
             }
             PcurveEdit::Ref { uv_offset } => {
                 patch_ref_pcurve_contract(bytes, self.ref_width, record, uv_offset)
@@ -1784,7 +1806,7 @@ impl PcurvePatchCarrier {
     fn admit(
         bytes: &[u8],
         record: &Record,
-        records: &[Record],
+        edits: &AsmEditSet,
         stream_width: RefWidth,
         edit: &InlinePcurveEdit<'_>,
     ) -> Result<Self, CodecError> {
@@ -1797,34 +1819,36 @@ impl PcurvePatchCarrier {
                         _ => None,
                     }
                     .ok_or_else(|| CodecError::malformed("pcurve subtype reference is invalid"))?;
-                    let mut definitions = records.iter().flat_map(|owner| {
-                        owner
-                            .tokens
-                            .iter()
-                            .enumerate()
-                            .filter_map(move |(position, token)| {
-                                if !matches!(token, sab::Token::SubtypeOpen) {
-                                    return None;
+                    let definitions = edits.definitions.get_or_init(|| {
+                        let mut definitions = Vec::new();
+                        for (pos, owner) in edits.records.iter().enumerate() {
+                            let mut chunk = 0;
+                            for (at, token) in owner.tokens.iter().enumerate() {
+                                if matches!(token, sab::Token::SubtypeOpen) {
+                                    if let Some(
+                                        sab::Token::Ident(name) | sab::Token::SubIdent(name),
+                                    ) = owner.tokens.get(at + 1)
+                                    {
+                                        if name != "ref" {
+                                            definitions.push((pos, chunk, name.to_string()));
+                                        }
+                                    }
                                 }
-                                let Some(sab::Token::Ident(name) | sab::Token::SubIdent(name)) =
-                                    owner.tokens.get(position + 1)
-                                else {
-                                    return None;
-                                };
-                                if name == "ref" {
-                                    return None;
-                                }
-                                let chunk = owner.tokens[..position]
-                                    .iter()
-                                    .filter(|token| !token.is_payload_ident())
-                                    .count();
-                                Some((owner, chunk, name))
-                            })
+                                chunk += usize::from(!token.is_payload_ident());
+                            }
+                        }
+                        definitions
                     });
                     let scope = definitions
-                        .nth(index)
-                        .and_then(|(owner, chunk, name)| {
-                            sab::payload_subtype_range(bytes, owner, chunk, stream_width, name)
+                        .get(index)
+                        .and_then(|(pos, chunk, name)| {
+                            sab::payload_subtype_range(
+                                bytes,
+                                &edits.records[*pos],
+                                *chunk,
+                                stream_width,
+                                name,
+                            )
                         })
                         .ok_or_else(|| {
                             CodecError::malformed(
@@ -1868,7 +1892,7 @@ impl PcurvePatchCarrier {
 fn patch_nurbs_pcurve_record(
     bytes: &mut [u8],
     stream_width: RefWidth,
-    records: &[Record],
+    edits: &AsmEditSet,
     record: &sab::Record,
     edit: &InlinePcurveEdit<'_>,
 ) -> Result<(), CodecError> {
@@ -1882,7 +1906,7 @@ fn patch_nurbs_pcurve_record(
         InlinePcurveEdit::IntcurveCache { .. } => (None, None, None),
     };
     let nurbs = edit.native_geometry();
-    let carrier = PcurvePatchCarrier::admit(bytes, record, records, stream_width, edit)?;
+    let carrier = PcurvePatchCarrier::admit(bytes, record, edits, stream_width, edit)?;
     let scope = carrier.scope();
     let layout = crate::nurbs::pcurve::final_pcurve_patch_layout(
         bytes.get(scope.clone()).ok_or_else(|| {

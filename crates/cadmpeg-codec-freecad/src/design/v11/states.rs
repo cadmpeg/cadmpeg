@@ -127,6 +127,7 @@ struct Design {
     /// Each Body member's Body and position.
     member_of: HashMap<FeatureId, (usize, usize)>,
     /// The feature of each object the design states one for.
+    no_tool_body: HashSet<FeatureId>,
     feature_of: HashMap<String, FeatureId>,
 }
 
@@ -190,6 +191,13 @@ impl Design {
             scope: scope.definition.clone(),
             bodies,
             member_of,
+            no_tool_body: ir
+                .design
+                .features
+                .iter()
+                .filter(|f| builds_tool_body(&f.definition.operation) == Some(false))
+                .map(|f| f.id.clone())
+                .collect(),
             feature_of,
         })
     }
@@ -891,10 +899,7 @@ fn home(
                 && types
                     .get(payload.owner)
                     .is_some_and(|kind| crate::design::stores_tool_body(kind))
-                && !ir.design.features.iter().any(|candidate| {
-                    &candidate.id == feature
-                        && builds_tool_body(&candidate.definition.operation) == Some(false)
-                }) =>
+                && !design.no_tool_body.contains(feature) =>
         {
             Home::Tool(feature.clone())
         }

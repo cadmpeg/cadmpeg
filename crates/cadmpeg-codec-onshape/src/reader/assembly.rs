@@ -436,6 +436,7 @@ pub(super) fn read<'a>(
         model: &mut model,
         index,
         claimed: BTreeMap::new(),
+        representation_names: BTreeMap::new(),
         bodies: &bodies,
         single_bodies: &single_bodies,
         studio_infos,
@@ -930,6 +931,7 @@ struct Structure<'a, 'ctx> {
     index: index::Index<'a>,
     /// The prototype definition and representation that lists each bound body.
     claimed: BTreeMap<BodyId, (ProductDefinitionId, Option<RepresentationRef>)>,
+    representation_names: BTreeMap<usize, BTreeMap<String, usize>>,
     bodies: &'a BTreeMap<(String, String), Option<BodyId>>,
     single_bodies: &'a BTreeMap<String, Option<BodyId>>,
     studio_infos: BTreeMap<String, StudioInfo>,
@@ -1039,6 +1041,7 @@ fn product_id(native: &str) -> Result<ProductDefinitionId, Error> {
 
 fn representation_name(
     product: &ProductDefinition,
+    names: &mut BTreeMap<String, usize>,
     part_id: Option<&str>,
     name: Option<&str>,
     body: &BodyId,
@@ -1048,20 +1051,21 @@ fn representation_name(
         .or_else(|| name.and_then(|s| NonBlankString::new(s.trim().to_owned())))
         .or_else(|| NonBlankString::new(body.as_str()))
         .ok_or_else(|| Error::Decode("part representation identity is blank".to_owned()))?;
-    let taken = |candidate: &str| {
-        product
-            .representations
-            .iter()
-            .flatten()
-            .any(|existing| existing.name.as_str() == candidate)
-    };
-    if !taken(base.as_str()) {
-        return Ok(base);
+    // Each reserved name also tracks its next untried suffix as a base.
+    if names.is_empty() {
+        for existing in product.representations.iter().flatten() {
+            names.insert(existing.name.as_str().to_owned(), 2);
+        }
     }
-    let limit = product.representations.as_ref().map_or(0, Vec::len) + 2;
-    for suffix in 2..=limit {
+    let Some(&next) = names.get(base.as_str()) else {
+        names.insert(base.as_str().to_owned(), 2);
+        return Ok(base);
+    };
+    for suffix in next..=names.len() + 2 {
         let candidate = format!("{}-{suffix}", base.as_str());
-        if !taken(&candidate) {
+        if !names.contains_key(&candidate) {
+            names.insert(base.as_str().to_owned(), suffix + 1);
+            names.insert(candidate.clone(), 2);
             return NonBlankString::new(candidate)
                 .ok_or_else(|| Error::Decode("part representation identity is blank".to_owned()));
         }
@@ -1475,8 +1479,13 @@ impl Structure<'_, '_> {
                             self.claimed.insert(body.clone(), (studio_id.clone(), None));
                             return Ok((studio_id, None));
                         }
-                        let rep_name =
-                            representation_name(studio_product, Some(part_id), name, body)?;
+                        let rep_name = representation_name(
+                            studio_product,
+                            self.representation_names.entry(position).or_default(),
+                            Some(part_id),
+                            name,
+                            body,
+                        )?;
                         studio_product
                             .representations
                             .get_or_insert_with(Vec::new)

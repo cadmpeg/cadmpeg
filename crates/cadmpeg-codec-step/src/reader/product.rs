@@ -1204,6 +1204,7 @@ fn occurrence_placements(
 
         *sibling_usage_counts.entry(pair).or_default() += 1;
     }
+    let mut mapped_by_parent = BTreeMap::new();
     for (&usage_id, usage) in usages {
         if result.contains_key(&usage_id) || ambiguous.contains_key(&usage_id) {
             continue;
@@ -1216,48 +1217,57 @@ fn occurrence_placements(
         else {
             continue;
         };
-        let mut placements = Vec::new();
-        for &parent_representation in parent_representations {
-            let Some(record) = exchange.records().get(parent_representation) else {
-                continue;
-            };
-            let Some(items) = super::representation::items(record) else {
-                continue;
-            };
-            for item_id in items {
-                let Some(item) = exchange.records().get(item_id) else {
+        let entry = mapped_by_parent.entry(usage.parent_definition);
+        if let std::collections::btree_map::Entry::Vacant(slot) = entry {
+            let mut by_child = BTreeMap::new();
+            for &parent_representation in parent_representations {
+                let Some(record) = exchange.records().get(parent_representation) else {
                     continue;
                 };
-                if item.partial("MAPPED_ITEM").is_none() {
+                let Some(items) = super::representation::items(record) else {
                     continue;
-                }
-                let (mapped_representation, transform) =
-                    match mapped_item_placement(item, exchange, geometry) {
-                        Ok(Some(placement)) => placement,
-                        Ok(None) => continue,
-                        Err(TransformError::Singular) => {
-                            losses.push(
-                                StepLossCode::DecodeWarning.note(format!(
-                                    "MAPPED_ITEM #{item_id} has a singular placement"
-                                )),
-                            );
-                            continue;
-                        }
-                        Err(error) => return Err(placement_error(error)),
+                };
+                for item_id in items {
+                    let Some(item) = exchange.records().get(item_id) else {
+                        continue;
                     };
-                let Some(mapped_definitions) =
-                    definitions_by_representation.get(&mapped_representation)
-                else {
-                    continue;
-                };
-                if mapped_definitions.len() == 1
-                    && mapped_definitions.contains(&usage.child_definition)
-                    && !placements.contains(&transform)
-                {
-                    placements.push(transform);
+                    if item.partial("MAPPED_ITEM").is_none() {
+                        continue;
+                    }
+                    let (mapped_representation, transform) =
+                        match mapped_item_placement(item, exchange, geometry) {
+                            Ok(Some(placement)) => placement,
+                            Ok(None) => continue,
+                            Err(TransformError::Singular) => {
+                                losses.push(StepLossCode::DecodeWarning.note(format!(
+                                    "MAPPED_ITEM #{item_id} has a singular placement"
+                                )));
+                                continue;
+                            }
+                            Err(error) => return Err(placement_error(error)),
+                        };
+                    let Some(mapped_definitions) =
+                        definitions_by_representation.get(&mapped_representation)
+                    else {
+                        continue;
+                    };
+                    if mapped_definitions.len() == 1 {
+                        for &child in mapped_definitions {
+                            let placements = by_child.entry(child).or_insert_with(Vec::new);
+                            if placements.len() < 2 && !placements.contains(&transform) {
+                                placements.push(transform);
+                            }
+                        }
+                    }
                 }
             }
+            slot.insert(by_child);
         }
+        let Some(placements) =
+            mapped_by_parent[&usage.parent_definition].get(&usage.child_definition)
+        else {
+            continue;
+        };
         let sibling_usage_count =
             sibling_usage_counts[&(usage.parent_definition, usage.child_definition)];
         if sibling_usage_count == 1 && placements.len() == 1 {

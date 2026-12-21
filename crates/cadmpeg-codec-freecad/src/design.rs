@@ -105,7 +105,7 @@ pub(crate) struct DesignObjects<'a> {
 
 #[derive(Clone, Copy)]
 struct DesignReferenceGraph<'a> {
-    objects: &'a [ObjectRecord],
+    objects: &'a HashMap<&'a str, &'a ObjectRecord>,
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
 }
 
@@ -159,8 +159,18 @@ pub(crate) fn transfer(
         }
     }
     let parent_map = crate::product::ParentMap::new(products, objects, &properties_by_owner);
+    let by_id = objects
+        .iter()
+        .rev()
+        .map(|o| (o.id().as_str(), o))
+        .collect::<HashMap<_, _>>();
+    let entries = entries
+        .iter()
+        .rev()
+        .map(|e| (e.name(), e.data()))
+        .collect::<HashMap<_, _>>();
     let reference_graph = DesignReferenceGraph {
-        objects,
+        objects: &by_id,
         properties_by_owner: &properties_by_owner,
     };
     let expression_objects = ExpressionObjects::new(objects, &properties_by_owner);
@@ -234,16 +244,18 @@ pub(crate) fn transfer(
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
         .collect::<HashMap<_, _>>();
+    let patterns = pattern::Index::new(objects, &properties_by_owner, &feature_ids);
     let sources = OperationSources {
         references: reference_graph,
         pattern: pattern::Sources {
             features: &feature_ids,
-            objects,
+            objects: &by_id,
+            index: &patterns,
             properties_by_owner: &properties_by_owner,
-            entries,
+            entries: &entries,
         },
         parent_map: &parent_map,
-        entries,
+        entries: &entries,
         program_version,
     };
     let mut features = Vec::new();
@@ -266,6 +278,7 @@ pub(crate) fn transfer(
             dependencies: &profile_dependencies,
             starts_body: starts_body.get(object.id().as_str()).copied(),
         };
+        let reads_start = reads.len();
         let read = if is_spreadsheet(&object.type_name) {
             append_spreadsheet(ctx, &mut reads, &mut sheets, object, &owned)?;
             Some(ReadOperation::Spreadsheet)
@@ -318,7 +331,7 @@ pub(crate) fn transfer(
             None => ReadOperation::Native(native_parameters(ctx, &owned)?),
         };
         let cleanup = cleanup.unwrap_or_default();
-        append_operation_parameters(ctx, &mut reads, object, &owned)?;
+        append_operation_parameters(ctx, &mut reads, reads_start, object, &owned)?;
         let mut shape_payloads = owned
             .iter()
             .filter(|property| property.name == "Shape")
@@ -461,7 +474,7 @@ struct OperationSources<'a, 'b> {
     references: DesignReferenceGraph<'a>,
     pattern: pattern::Sources<'a, 'b>,
     parent_map: &'a crate::product::ParentMap<'a>,
-    entries: &'a [EntryRecord<'a>],
+    entries: &'a HashMap<&'a str, &'a [u8]>,
     program_version: Option<&'a str>,
 }
 
@@ -522,12 +535,7 @@ fn read_operation(
         }
         kind if is_extrusion(kind) => {
             let normal = profile_target(owned)
-                .filter(|(_, target)| {
-                    references
-                        .objects
-                        .iter()
-                        .any(|object| object.id().as_str() == *target)
-                })
+                .filter(|(_, target)| references.objects.contains_key(*target))
                 .and_then(|(_, target)| {
                     // An object with no property has no entry in the map.
                     sketch_frame(
@@ -1037,6 +1045,8 @@ fn append_spreadsheet(
     }
     let mut cell_ids = Vec::new();
     let mut merged_ranges: Vec<SpreadsheetRange> = Vec::new();
+    let mut covered = std::collections::HashSet::new();
+    let mut large_ranges = Vec::<SpreadsheetRange>::new();
     for (index, cell) in cells
         .children()
         .filter(|node| node.has_tag_name("Cell"))
@@ -1081,10 +1091,24 @@ fn append_spreadsheet(
             parameter: id.clone(),
         });
         if let Some(range) = merged_range(cell)? {
-            if !merged_ranges
-                .iter()
-                .any(|existing| existing.contains(range.start()))
+            let start = range.start();
+            if !covered.contains(&(start.row(), start.col()))
+                && !large_ranges.iter().any(|existing| existing.contains(start))
             {
+                let end = range.end();
+                // Keep large spans compact even for extreme sheet dimensions.
+                if (u64::from(end.row() - start.row()) + 1)
+                    * (u64::from(end.col() - start.col()) + 1)
+                    <= 16
+                {
+                    for row in start.row()..=end.row() {
+                        for col in start.col()..=end.col() {
+                            covered.insert((row, col));
+                        }
+                    }
+                } else {
+                    large_ranges.push(range.clone());
+                }
                 merged_ranges.push(range);
             }
         }
@@ -1306,6 +1330,7 @@ fn range_contains_address(range: &SpreadsheetRange, address: &str) -> bool {
 fn append_operation_parameters(
     ctx: &DecodeContext<'_>,
     reads: &mut Vec<StoredParameter>,
+    reads_start: usize,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
 ) -> Result<(), CodecError> {
@@ -1361,7 +1386,7 @@ fn append_operation_parameters(
         "Factor",
     ];
     let owner = feature_id(object)?;
-    let mut known = reads
+    let mut known = reads[reads_start..]
         .iter()
         .filter(|parameter| parameter.owner.as_ref() == Some(&owner))
         .map(|parameter| parameter.name.clone())
@@ -1951,6 +1976,14 @@ fn parse_sketch(
         }
     }
     if let Some(references) = property(properties, "ExternalGeometry") {
+        let existing = read_entities
+            .iter()
+            .filter_map(|e| {
+                e.id.as_str()
+                    .rsplit_once(":external:")
+                    .map(|(_, n)| n.to_owned())
+            })
+            .collect::<std::collections::HashSet<_>>();
         for (external_index, reference) in references.links().iter().enumerate() {
             if matched_references.contains(&external_index) {
                 continue;
@@ -1961,11 +1994,7 @@ fn parse_sketch(
             let Some(target_object) = reference.object() else {
                 continue;
             };
-            let numeric_suffix = format!(":external:{external_index}");
-            let entity_kind = if read_entities
-                .iter()
-                .any(|entity| entity.id.as_str().ends_with(&numeric_suffix))
-            {
+            let entity_kind = if existing.contains(&external_index.to_string()) {
                 "external-link"
             } else {
                 "external"
@@ -2041,11 +2070,12 @@ fn parse_sketch(
             Some(object.id().to_owned()),
         ));
     }
+    let index = EntityIndex::new(&read_entities);
     let ParsedConstraints {
         stored: constraints,
         parameters,
-    } = parse_constraints(ctx, object, properties, &read_entities, losses)?;
-    note_native_records(&read_entities, &constraints, native);
+    } = parse_constraints(ctx, object, properties, &index, losses)?;
+    note_native_records(&index, &constraints, native);
     let frame = sketch_frame(properties);
     Ok(SketchTransfer {
         stored: StoredSketch {
@@ -2061,14 +2091,38 @@ fn parse_sketch(
     })
 }
 
+struct EntityIndex<'a> {
+    ordered: &'a [ReadEntity],
+    by_id: HashMap<&'a SketchEntityId, &'a ReadEntity>,
+    references: HashMap<&'a str, &'a ReadEntity>,
+}
+impl<'a> EntityIndex<'a> {
+    fn new(ordered: &'a [ReadEntity]) -> Self {
+        let mut by_id = HashMap::new();
+        let mut references = HashMap::new();
+        for entity in ordered {
+            by_id.entry(&entity.id).or_insert(entity);
+            let id = entity.id.as_str();
+            if let Some(i) = id.rfind(":external:").or_else(|| id.rfind(":reference-")) {
+                references.entry(&id[i..]).or_insert(entity);
+            }
+        }
+        Self {
+            ordered,
+            by_id,
+            references,
+        }
+    }
+}
+
 /// Notes the elements and the constraints of one sketch that are kept native.
 fn note_native_records(
-    entities: &[ReadEntity],
+    entities: &EntityIndex<'_>,
     constraints: &[StoredConstraint],
     losses: &mut SketchLosses,
 ) {
     use crate::loss::FreecadLossCode;
-    for entity in entities {
+    for entity in entities.ordered {
         let ReadGeometry::Curve(SketchCurve::Native { native_kind }) = &entity.geometry else {
             continue;
         };
@@ -2114,7 +2168,7 @@ fn constraint_kind_name(stored: &StoredConstraint) -> &'static str {
 fn constraint_loci(
     code: Option<i64>,
     operands: &[StoredOperand],
-    entities: &[ReadEntity],
+    entities: &EntityIndex<'_>,
 ) -> (Vec<SketchLocus>, bool) {
     let mut loci = operands
         .iter()
@@ -2122,10 +2176,7 @@ fn constraint_loci(
         .collect::<Vec<_>>();
     let complete = loci.len() == operands.len();
     if matches!(code, Some(7 | 8)) && operands.len() == 1 && loci.len() == 1 {
-        if let Some(root) = entities
-            .iter()
-            .find(|entity| entity.id.as_str().ends_with(":reference-root-point"))
-        {
+        if let Some(root) = entities.references.get(":reference-root-point") {
             loci.insert(0, SketchLocus::Entity(root.id.clone()));
         }
     }
@@ -2134,7 +2185,7 @@ fn constraint_loci(
 
 /// Whether the type of `stored` relates the operands it names. A constraint
 /// is kept native where it does not.
-fn relates(stored: &StoredConstraint, entities: &[ReadEntity]) -> bool {
+fn relates(stored: &StoredConstraint, entities: &EntityIndex<'_>) -> bool {
     let (loci, complete) = constraint_loci(stored.code, &stored.operands, entities);
     let valued = stored.parameter.is_some();
     complete
@@ -2154,14 +2205,11 @@ fn relates(stored: &StoredConstraint, entities: &[ReadEntity]) -> bool {
 
 /// Whether the third of `loci` is a line or a point that the other two can be
 /// symmetric about.
-fn mirrors(loci: &[SketchLocus], entities: &[ReadEntity]) -> bool {
+fn mirrors(loci: &[SketchLocus], entities: &EntityIndex<'_>) -> bool {
     let [_, _, third] = loci else {
         return false;
     };
-    let Some(entity) = entities
-        .iter()
-        .find(|candidate| candidate.id == *locus_entity(third))
-    else {
+    let Some(entity) = entities.by_id.get(locus_entity(third)) else {
         return false;
     };
     match third {
@@ -2216,13 +2264,14 @@ fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
 fn read_alignment(
     node: roxmltree::Node<'_, '_>,
     resolved: &[SketchLocus],
-    entities: &[ReadEntity],
+    entities: &EntityIndex<'_>,
 ) -> Option<StoredAlignment> {
     let helper = locus_entity(resolved.first()?).clone();
     let parent = locus_entity(resolved.get(1)?).clone();
     let turned = entities
-        .iter()
-        .any(|entity| entity.id == parent && entity.geometry.is_turned_ellipse());
+        .by_id
+        .get(&parent)
+        .is_some_and(|entity| entity.geometry.is_turned_ellipse());
     let kind = match int_attr(node, "InternalAlignmentType")? {
         1 if turned => 2,
         2 if turned => 1,
@@ -2712,7 +2761,7 @@ fn parse_constraints(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
-    entities: &[ReadEntity],
+    entities: &EntityIndex<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<ParsedConstraints, CodecError> {
     let Some(property) = property(properties, "Constraints") else {
@@ -2741,6 +2790,26 @@ fn parse_constraints(
     let records = direct_counted_records(xml.tree(), "ConstraintList", "Constrain", &property.id)?;
     // `FreeCAD` resolves a constraint name to the first constraint of the
     // list that stores it.
+    let mut bindings = HashMap::new();
+    if let Some(engine) = self::property(properties, "ExpressionEngine") {
+        for value in engine.values().iter().filter(|v| v.tag == "Expression") {
+            if let Some(path) = value.attributes.get("path") {
+                bindings.entry(path.as_str()).or_insert_with(|| {
+                    value
+                        .attributes
+                        .get("expression")
+                        .map(|text| (&engine.id, text))
+                });
+            }
+        }
+    }
+    let binding = |path: &str| {
+        bindings
+            .get(path)
+            .copied()
+            .flatten()
+            .map(|(id, text)| (id.clone(), text.clone()))
+    };
     let mut first_named = BTreeMap::<&str, usize>::new();
     for (index, node) in records.iter().enumerate() {
         if let Some(name) = node.attribute("Name").filter(|name| !name.is_empty()) {
@@ -2791,13 +2860,11 @@ fn parse_constraints(
                         })?),
                     };
                     let path = format!("Constraints[{index}]");
-                    let indexed = expression_binding(properties, &path);
+                    let indexed = binding(&path);
                     let named = node
                         .attribute("Name")
                         .filter(|name| first_named.get(name) == Some(&index))
-                        .and_then(|name| {
-                            expression_binding(properties, &format!(".Constraints.{name}"))
-                        });
+                        .and_then(|name| binding(&format!(".Constraints.{name}")));
                     let expression = match (indexed, named) {
                         (Some(_), Some(_)) => {
                             losses.push(
@@ -2927,7 +2994,7 @@ fn parse_constraints(
 }
 
 /// The locus a stored operand names, where the entity it names is in `entities`.
-fn operand_locus(target: &OperandTarget, entities: &[ReadEntity]) -> Option<SketchLocus> {
+fn operand_locus(target: &OperandTarget, entities: &EntityIndex<'_>) -> Option<SketchLocus> {
     match target {
         OperandTarget::Locus(locus) => Some(copy_constraint_locus(locus)),
         OperandTarget::Frame(principal) => {
@@ -2937,9 +3004,7 @@ fn operand_locus(target: &OperandTarget, entities: &[ReadEntity]) -> Option<Sket
                 PrincipalEntity::Origin => ":reference-root-point",
                 _ => return None,
             };
-            let entity = entities
-                .iter()
-                .find(|candidate| candidate.id.as_str().ends_with(suffix))?;
+            let entity = entities.references.get(suffix)?;
             Some(SketchLocus::Entity(entity.id.clone()))
         }
         OperandTarget::Unresolved(_) => None,
@@ -3383,12 +3448,12 @@ fn int_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<i64> {
 fn resolve_operand(
     entity: i64,
     position: i64,
-    entities: &[ReadEntity],
+    entities: &EntityIndex<'_>,
 ) -> Result<Option<SketchLocus>, CodecError> {
     let reference = |suffix: &str| {
         Ok(entities
-            .iter()
-            .find(|candidate| candidate.id.as_str().ends_with(suffix))
+            .references
+            .get(suffix)
             .map(|candidate| SketchLocus::Entity(candidate.id.clone())))
     };
     match (entity, position) {
@@ -3407,17 +3472,14 @@ fn resolve_operand(
             return Ok(None);
         };
         let suffix = format!(":external:{external_index}");
-        let Some(entity) = entities
-            .iter()
-            .find(|candidate| candidate.id.as_str().ends_with(&suffix))
-        else {
+        let Some(entity) = entities.references.get(suffix.as_str()) else {
             return Ok(None);
         };
         return Ok(entity.geometry.locus(entity.id.clone(), position));
     }
     let Some(entity) = usize::try_from(entity)
         .ok()
-        .and_then(|index| entities.get(index))
+        .and_then(|index| entities.ordered.get(index))
     else {
         return Ok(None);
     };
@@ -4003,7 +4065,7 @@ fn vector_list_property(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-    entries: &[EntryRecord],
+    entries: &HashMap<&str, &[u8]>,
 ) -> Result<Option<Vec<cadmpeg_ir::units::FinitePoint3>>, CodecError> {
     let Some(property) = property(properties, name) else {
         return Ok(None);
@@ -4025,11 +4087,7 @@ fn vector_list_property(
             if property.side_entries() != [file] {
                 return Ok(None);
             }
-            let Some(data) = entries
-                .iter()
-                .find(|entry| entry.name() == file)
-                .map(crate::native::EntryRecord::data)
-            else {
+            let Some(data) = entries.get(file).copied() else {
                 return Ok(None);
             };
             let mut view = View::over_retained(data);
@@ -4355,7 +4413,7 @@ fn axis_reference(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-    objects: &[ObjectRecord],
+    objects: &HashMap<&str, &ObjectRecord>,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
 ) -> Result<Option<(Point3, cadmpeg_ir::units::UnitVector3)>, CodecError> {
     if let Some(direction) = vector_property(ctx, properties, name)? {
@@ -4368,7 +4426,7 @@ fn axis_reference(
         properties, name
     ))));
     let target = required!(link.object());
-    let object = required!(objects.iter().find(|object| object.id().as_str() == target));
+    let object = required!(objects.get(target));
     let owned = required!(properties_by_owner.get(target).map(Vec::as_slice));
     let (origin, z_axis, x_axis, y_axis) = required!(placement_frame(owned));
     let direction = match object.type_name.as_str() {
@@ -4399,14 +4457,12 @@ fn axis_reference(
 fn plane_reference(
     properties: &[&PropertyRecord],
     name: &str,
-    objects: &[ObjectRecord],
+    objects: &HashMap<&str, &ObjectRecord>,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
 ) -> Option<(Point3, cadmpeg_ir::units::UnitVector3)> {
     let (link, selector) = singular_reference_link(property(properties, name)?)?;
     let target = link.object()?;
-    let object = objects
-        .iter()
-        .find(|object| object.id().as_str() == target)?;
+    let object = objects.get(target)?;
     let owned = properties_by_owner.get(target).map(Vec::as_slice)?;
     let (origin, z_axis, x_axis, y_axis) = placement_frame(owned)?;
     let normal = match object.type_name.as_str() {
@@ -4588,7 +4644,7 @@ fn integer_constraint_selector(
 fn numeric_list(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
-    entries: &[EntryRecord],
+    entries: &HashMap<&str, &[u8]>,
 ) -> Result<Option<Vec<FiniteReal>>, CodecError> {
     if property.type_name != "App::PropertyFloatList" {
         return Ok(None);
@@ -4607,11 +4663,7 @@ fn numeric_list(
             if property.side_entries() != [file] {
                 return Ok(None);
             }
-            let Some(data) = entries
-                .iter()
-                .find(|entry| entry.name() == file)
-                .map(crate::native::EntryRecord::data)
-            else {
+            let Some(data) = entries.get(file).copied() else {
                 return Ok(None);
             };
             let mut view = View::over_retained(data);

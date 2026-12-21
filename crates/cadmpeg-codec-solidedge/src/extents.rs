@@ -958,6 +958,13 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for entry in listed {
         let Kind::Function(Some(function)) = &entry.kind else {
             continue;
@@ -1085,7 +1092,10 @@ pub(crate) fn project(
         };
         match read {
             Ok(operation) => {
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&i| ir.design.features.get_mut(i))
+                {
                     feature.definition.operation = operation;
                     if unread > 0 {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
@@ -1093,7 +1103,10 @@ pub(crate) fn project(
                 }
             }
             Err(reason) => {
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&i| ir.design.features.get_mut(i))
+                {
                     feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 }
                 losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(

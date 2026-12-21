@@ -5,8 +5,8 @@
 use crate::test_support::design_facts::{bodies_after, rows, wire};
 
 /// The final body count and the history-only flag of each body-map pair.
-fn bodies(bytes: &[u8]) -> (usize, Vec<bool>) {
-    let result = crate::test_support::native_fixture::decode_full(bytes);
+fn bodies(bytes: &'static [u8]) -> (usize, Vec<bool>) {
+    let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let native = crate::test_support::native_fixture::f3d_native(result.ir());
@@ -20,8 +20,8 @@ fn bodies(bytes: &[u8]) -> (usize, Vec<bool>) {
 }
 
 /// The count of the bodies after each Extrude and Mirror, in timeline order.
-fn state_bodies(bytes: &[u8]) -> Vec<(String, usize)> {
-    let result = crate::test_support::native_fixture::decode_full(bytes);
+fn state_bodies(bytes: &'static [u8]) -> Vec<(String, usize)> {
+    let result = super::corpus_decode(bytes);
     let ir = wire(result.ir());
     let [timeline] = rows(&ir["design"]["containers"]) else {
         panic!("one timeline");

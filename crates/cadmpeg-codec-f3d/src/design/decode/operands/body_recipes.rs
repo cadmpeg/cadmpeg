@@ -70,6 +70,11 @@ pub(crate) fn decode_body_recipe_operands(
     for stream_recipes in body_recipes_by_stream.values_mut() {
         stream_recipes.sort_by_key(|recipe| recipe.byte_offset);
     }
+    let hole_scopes: std::collections::HashSet<_> = scopes
+        .iter()
+        .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole)
+        .map(|scope| (native_stream(&scope.id), scope.record_index))
+        .collect();
     let cut_scopes: HashMap<_, _> = scopes
         .iter()
         .filter(|scope| scope.is_legacy_class_330_blind_cut())
@@ -80,11 +85,7 @@ pub(crate) fn decode_body_recipe_operands(
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
-        if scopes.iter().any(|scope| {
-            scope.record_index == group.scope_record_index
-                && native_stream(&scope.id) == Some(stream)
-                && scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole
-        }) {
+        if hole_scopes.contains(&(Some(stream), group.scope_record_index)) {
             continue;
         }
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)

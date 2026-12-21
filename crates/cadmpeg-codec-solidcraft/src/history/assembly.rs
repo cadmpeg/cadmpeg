@@ -84,15 +84,17 @@ fn reaches(places: &BTreeMap<u64, BTreeSet<u64>>, from: u64, to: u64) -> bool {
 
 /// The path from the root definition to the placement `occurrence`, through
 /// the first placement of each component above it.
-fn path_to(placed: &BTreeMap<u64, Placement>, occurrence: u64) -> Option<OccurrencePath> {
+fn path_to(
+    parents: &BTreeMap<u64, (u64, u64)>,
+    placed: &BTreeMap<u64, Placement>,
+    occurrence: u64,
+) -> Option<OccurrencePath> {
     let mut steps = vec![occurrence];
     let mut component = placed.get(&occurrence)?.parent;
     while component != 0 {
-        let (above, placement) = placed
-            .iter()
-            .find(|(_, placement)| placement.target == component)?;
-        steps.push(*above);
-        component = placement.parent;
+        let &(above, parent) = parents.get(&component)?;
+        steps.push(above);
+        component = parent;
     }
     Some(OccurrencePath(
         steps
@@ -449,6 +451,15 @@ impl super::Walk<'_, '_> {
             .unwrap_or_default();
         self.ctx
             .charge_entities(u64_from_index(occurrences.len()), "solidcraft occurrences")?;
+        let mut hidden_by_root = BTreeMap::new();
+        for path in &hidden {
+            if let Some(&root) = path.first() {
+                hidden_by_root
+                    .entry(root)
+                    .or_insert_with(Vec::new)
+                    .push(path);
+            }
+        }
         let mut placed: BTreeMap<u64, Placement> = BTreeMap::new();
         let mut owner: BTreeMap<u64, Vec<OccurrenceId>> = BTreeMap::new();
         // The components each component places, to refuse a cycle.
@@ -485,10 +496,7 @@ impl super::Walk<'_, '_> {
             };
             let mut visible = None;
             let mut overrides = Vec::new();
-            for path in hidden
-                .iter()
-                .filter(|path| path.first() == Some(&occurrence_id))
-            {
+            for path in hidden_by_root.get(&occurrence_id).into_iter().flatten() {
                 if path.len() == 1 {
                     visible = Some(false);
                 } else {
@@ -563,9 +571,13 @@ impl super::Walk<'_, '_> {
             .map_or(&[][..], Vec::as_slice);
         self.ctx
             .charge_entities(u64_from_index(joints.len()), "solidcraft joints")?;
+        let mut parents = BTreeMap::new();
+        for (&id, p) in placed {
+            parents.entry(p.target).or_insert((id, p.parent));
+        }
         let operand = |origin: &Value| -> Option<JointConnector> {
             let occurrence = origin.get("occurrence")?.as_u64()?;
-            connector(&snap_frame(origin)?, path_to(placed, occurrence)?)
+            connector(&snap_frame(origin)?, path_to(&parents, placed, occurrence)?)
         };
         let mut unresolved = 0_usize;
         let mut unnamed_kind = BTreeSet::new();

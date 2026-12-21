@@ -14,7 +14,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 /// A geometric locus on a sketch entity.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum SketchLocus {
     /// The complete entity.
     Entity(SketchEntityId),

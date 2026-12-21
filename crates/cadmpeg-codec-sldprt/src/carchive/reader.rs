@@ -633,7 +633,7 @@ pub(crate) struct Reader<'b> {
     /// Whether a rule moved the read position over bytes it did not read, so
     /// objects inside those bytes have no record of their own.
     pub(crate) jumped: bool,
-    pub(crate) native_body_lists: Vec<V>,
+    pub(crate) native_body_lists: SharedMap<Vec<V>>,
     /// The body identifiers each `moHoleWzd_c` cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
@@ -800,7 +800,7 @@ pub(crate) struct Snapshot {
     names: SharedMap<HashMap<usize, String>>,
     marks: usize,
     jumped: bool,
-    native_body_lists: Vec<V>,
+    native_body_lists: SharedMap<Vec<V>>,
     hole_scopes: usize,
     cabinet_tails: usize,
     block_flags: usize,
@@ -859,7 +859,7 @@ impl<'b> Reader<'b> {
             names: SharedMap::default(),
             marks: Vec::new(),
             jumped: false,
-            native_body_lists: Vec::new(),
+            native_body_lists: SharedMap::default(),
             hole_scopes: Vec::new(),
             cabinet_tails: Vec::new(),
             block_flags: Vec::new(),

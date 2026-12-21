@@ -97,21 +97,27 @@ fn container_only_dimension_parameters(
         &native.design_dimension_locus_groups,
         &native.design_dimension_recipe_records,
     );
+    if container_only.is_empty() {
+        return std::collections::HashSet::new();
+    }
+    let mut dimensions = std::collections::HashMap::new();
+    for parameter in &native.design_parameters {
+        if parameter.kind() == crate::records::parameters::DesignParameterKind::Dimension {
+            let stream =
+                crate::ids::native_stream(&parameter.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+            dimensions
+                .entry((stream, parameter.record_index))
+                .and_modify(|unique| *unique = None)
+                .or_insert(Some(parameter));
+        }
+    }
     let mut parameters_by_id = std::collections::HashSet::new();
     for owner in &native.design_parameter_owners {
         let stream = crate::ids::native_stream(owner.id()).unwrap_or(crate::ids::DEFAULT_STREAM);
         if !container_only.contains(&(stream, owner.companion_record_index())) {
             continue;
         }
-        let mut parameters = native.design_parameters.iter().filter(|parameter| {
-            crate::ids::native_stream(&parameter.id).unwrap_or(crate::ids::DEFAULT_STREAM) == stream
-                && parameter.record_index == owner.parameter_record_index()
-                && parameter.kind() == crate::records::parameters::DesignParameterKind::Dimension
-        });
-        let Some(parameter) = parameters.next() else {
-            continue;
-        };
-        if parameters.next().is_none() {
+        if let Some(&Some(parameter)) = dimensions.get(&(stream, owner.parameter_record_index())) {
             let id = crate::record_ids::neutral_parameter_id(parameter);
             parameters_by_id.insert(id);
         }
@@ -1021,7 +1027,6 @@ fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
 
 fn report_design_projection_gaps(
     report: &mut DecodeBody,
-    ctx: &DecodeContext<'_>,
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
 ) -> Result<(), CodecError> {
@@ -1040,12 +1045,17 @@ fn report_design_projection_gaps(
             ),
         );
     }
-    let recipe_search_skips =
-        crate::design::decode::operands::recipe_structure::recipe_side_searches_exhausted(
-            ctx,
-            &native.design_edge_operands,
-            &native.design_face_operands,
-        )?;
+    let recipe_search_skips = native
+        .design_edge_operands
+        .iter()
+        .filter(|operand| operand.recipe_search_exhausted)
+        .map(|_| 1_u64)
+        .sum::<u64>()
+        + native
+            .design_face_operands
+            .iter()
+            .map(|operand| u64::from(operand.recipe_search_exhaustions))
+            .sum::<u64>();
     for cap in crate::records::feature::patterns::RectangularPatternSearchCap::ALL {
         let capped_pattern_searches = native
             .design_parameter_scopes
@@ -1501,6 +1511,7 @@ impl NativeCompact {
 struct DecodeSessionState {
     admitted_entities: u64,
     report_scope: crate::report::ReportScope,
+    model_body_count: Option<usize>,
     model_selection_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Archive entries the model selection gave up.
     given_up: Vec<GivenUpPart>,
@@ -1679,6 +1690,7 @@ impl<'a> F3dDecodeSession<'a> {
         let DecodeSessionState {
             admitted_entities: _,
             report_scope,
+            model_body_count,
             model_selection_losses,
             mut given_up,
             native_compact,
@@ -1771,6 +1783,7 @@ impl<'a> F3dDecodeSession<'a> {
                 ),
             );
         }
+        crate::report::record_body_inventory(&mut report, None, model_body_count);
         project_mesh_bodies(ctx, scan, &mut ir, &mut native, &mut report, &mut given_up)?;
         report.losses.extend(subd_losses);
         native.body_visibilities = body_visibilities;
@@ -1821,6 +1834,7 @@ impl<'a> F3dDecodeSession<'a> {
         let DecodeSessionState {
             admitted_entities,
             report_scope,
+            model_body_count,
             model_selection_losses,
             mut given_up,
             native_compact,
@@ -1842,6 +1856,7 @@ impl<'a> F3dDecodeSession<'a> {
             &mut ir.up_axis,
             &mut report.losses,
         );
+        crate::report::record_body_inventory(&mut report, None, model_body_count);
         let mesh_projection =
             project_mesh_bodies(ctx, scan, &mut ir, &mut native, &mut report, &mut given_up)?;
         let mut untyped = std::collections::BTreeSet::new();
@@ -2653,7 +2668,6 @@ impl<'a> F3dDecodeSession<'a> {
                     if history {
                         report_design_projection_gaps(
                             &mut self.report,
-                            ctx,
                             &self.native,
                             &self.sketches,
                         )?;
@@ -2695,12 +2709,7 @@ impl<'a> F3dDecodeSession<'a> {
                 reconcile_appearance_loss(&mut self.report, &self.ir, inputs.has_appearance);
                 let mesh_projection = inputs.mesh_projection;
                 if projected && history {
-                    report_design_projection_gaps(
-                        &mut self.report,
-                        ctx,
-                        &self.native,
-                        &self.sketches,
-                    )?;
+                    report_design_projection_gaps(&mut self.report, &self.native, &self.sketches)?;
                 }
                 ctx.admit_entities(
                     u64_from_index(self.ir.entity_count()),
@@ -3345,6 +3354,7 @@ fn decode_scanned_document<'a>(
                 DecodeSessionState {
                     admitted_entities,
                     report_scope,
+                    model_body_count: model_selection.body_count,
                     model_selection_losses: model_selection.losses,
                     given_up: brep_given_up,
                     native_compact,
@@ -3367,6 +3377,7 @@ fn decode_scanned_document<'a>(
             DecodeSessionState {
                 admitted_entities,
                 report_scope,
+                model_body_count: model_selection.body_count,
                 model_selection_losses: model_selection.losses,
                 given_up: brep_given_up,
                 native_compact,
@@ -3382,6 +3393,7 @@ fn decode_scanned_document<'a>(
         DecodeSessionState {
             admitted_entities,
             report_scope,
+            model_body_count: model_selection.body_count,
             model_selection_losses: model_selection.losses,
             given_up: brep_given_up,
             native_compact,
@@ -3542,11 +3554,6 @@ fn project_mesh_bodies(
     report: &mut DecodeBody,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<MeshProjection, CodecError> {
-    match crate::design::decode::body::design_model_selection(scan) {
-        Ok(selection) => crate::report::record_body_inventory(report, None, selection.body_count),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {}
-    }
     let decoded = match crate::design::decode::mesh::decode_mesh_bodies(ctx, scan) {
         Ok(decoded) => decoded,
         Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
@@ -6170,7 +6177,9 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             F3dLossCode::TopologyFaceBoundaryUnstated,
             format_args!(
                 "ASM face record {} states no loop on a {}, which no face covers whole: face {} is stated partial",
-                face.record_index, face.surface_kind, face.face.as_str()
+                face.record_index,
+                face.surface_kind,
+                face.face.as_str()
             ),
         );
     }

@@ -185,7 +185,8 @@ pub(super) struct Scope<'a> {
     pub(super) ctx: &'a DecodeContext<'a>,
     /// The parameters read from the document, for an attachment offset's
     /// bindings.
-    pub(super) parameters: &'a [StoredParameter],
+    pub(super) parameters: HashMap<(&'a FeatureId, &'a str), &'a StoredParameter>,
+    pub(super) by_object: HashMap<&'a str, &'a ObjectRecord>,
     pub(super) stored: &'a StoredSketches,
     pub(super) source: &'a Source<'a>,
     pub(super) objects: &'a [ObjectRecord],
@@ -209,6 +210,7 @@ pub(super) struct Targets {
     sketches: HashMap<String, SketchId>,
     /// The `PartDesign::Plane` objects.
     planes: HashSet<String>,
+    plane_features: HashSet<FeatureId>,
     /// The ordered container of each feature a Body holds, and its index
     /// among the container's members.
     order: HashMap<FeatureId, (ContainerId, usize)>,
@@ -265,7 +267,8 @@ pub(super) fn project(
         .then(|| sketches.get(&feature.id).copied())
         .flatten()
     };
-    let targets = Targets {
+    let mut targets = Targets {
+        plane_features: HashSet::new(),
         features: features
             .iter()
             .filter_map(|feature| {
@@ -356,6 +359,11 @@ pub(super) fn project(
             .map(|feature| feature.id.clone())
             .collect(),
     };
+    targets.plane_features = targets
+        .planes
+        .iter()
+        .filter_map(|object| targets.features.get(object).map(|(plane, _)| plane.clone()))
+        .collect();
     let mut out = Projected::default();
     for feature in features.iter_mut() {
         let Some(record) = projected(feature) else {
@@ -381,6 +389,11 @@ fn sketch(
         .iter()
         .filter(|entity| !builtin(&entity.id))
         .collect::<Vec<_>>();
+    let by_id = entities
+        .iter()
+        .rev()
+        .map(|&e| (&e.id, e))
+        .collect::<HashMap<_, _>>();
     let roles = roles(&record.constraints);
     let mut loci = Vec::new();
     for constraint in &record.constraints {
@@ -393,10 +406,10 @@ fn sketch(
                     _ => None,
                 }),
         );
-        loci.extend(ends_measured(constraint, &entities));
+        loci.extend(ends_measured(constraint, &by_id));
     }
     // A `FreeCAD` sketch stores the points of its curves in the curves.
-    let points = CurvePoints::of(scope.ctx, &loci, &entities)?;
+    let points = CurvePoints::of(scope.ctx, &loci, &by_id)?;
     let minted = points.entities(&record.id);
     let view = View {
         entities: entities
@@ -667,15 +680,18 @@ fn alignment_relation(alignment: &StoredAlignment, native_options: &mut NativeOp
 
 /// The end points of the line whose length or coordinate extent `stored`
 /// measures: `FreeCAD` measures between them (`Sketch.cpp`).
-fn ends_measured(stored: &StoredConstraint, entities: &[&ReadEntity]) -> Vec<SketchLocus> {
+fn ends_measured(
+    stored: &StoredConstraint,
+    entities: &HashMap<&SketchEntityId, &ReadEntity>,
+) -> Vec<SketchLocus> {
     let [operand] = stored.operands.as_slice() else {
         return Vec::new();
     };
     match (&stored.code, &operand.target) {
         (Some(6..=8), OperandTarget::Locus(SketchLocus::Entity(id)))
-            if entities.iter().any(|entity| {
-                &entity.id == id && matches!(entity.planar, Some(PlanarCurve::Line { .. }))
-            }) =>
+            if entities
+                .get(id)
+                .is_some_and(|entity| matches!(entity.planar, Some(PlanarCurve::Line { .. }))) =>
         {
             vec![SketchLocus::Start(id.clone()), SketchLocus::End(id.clone())]
         }
@@ -1244,9 +1260,8 @@ fn native_source(
     let mut paths = Vec::new();
     for (object, subelements) in links {
         let name = scope
-            .objects
-            .iter()
-            .find(|record| record.id() == object)
+            .by_object
+            .get(object.as_str())
             .map_or(object, |record| record.name());
         let subelements = subelements
             .iter()
@@ -1631,11 +1646,7 @@ impl Targets {
             PickTarget::Datum {
                 feature,
                 part: None,
-            } => self.planes.iter().any(|object| {
-                self.features
-                    .get(object)
-                    .is_some_and(|(plane, _)| plane == feature)
-            }),
+            } => self.plane_features.contains(feature),
             _ => false,
         }
     }
@@ -1989,10 +2000,7 @@ fn offset_bindings(
         let name = format!("AttachmentOffset.{path}");
         scope
             .parameters
-            .iter()
-            .find(|parameter| {
-                parameter.owner.as_ref() == Some(attached.feature) && parameter.name == name
-            })
+            .get(&(attached.feature, name.as_str()))
             .map(|parameter| parameter.id.clone())
     };
     let mut bindings = OffsetBindings::default();
@@ -2155,6 +2163,7 @@ fn model_operand(at: &Anchor, text: String) -> Operand<Planar> {
 /// of one sketch name: the point entity there, else a point minted for the
 /// locus. A `FreeCAD` sketch stores no separate point records.
 struct CurvePoints {
+    by_locus: HashMap<SketchLocus, usize>,
     points: Vec<HeldPoint>,
 }
 
@@ -2173,29 +2182,30 @@ impl CurvePoints {
     fn of(
         ctx: &DecodeContext<'_>,
         loci: &[SketchLocus],
-        entities: &[&ReadEntity],
+        entities: &HashMap<&SketchEntityId, &ReadEntity>,
     ) -> Result<Self, ResourceLimit> {
+        let mut by_locus = HashMap::new();
         let mut points = Vec::<HeldPoint>::new();
         for locus in loci {
             let Some(role) = point_role(locus) else {
                 continue;
             };
-            if points.iter().any(|point| &point.locus == locus) {
+            if by_locus.contains_key(locus) {
                 continue;
             }
             let Some(held) = hold(ctx, locus, role, entities)? else {
                 continue;
             };
+            by_locus.insert(locus.clone(), points.len());
             points.push(held);
         }
-        Ok(Self { points })
+        Ok(Self { by_locus, points })
     }
 
     /// The point entity that `locus` names.
     fn operand(&self, locus: &SketchLocus) -> Option<Operand<Planar>> {
         self.points
-            .iter()
-            .find(|point| &point.locus == locus)
+            .get(*self.by_locus.get(locus)?)
             .map(|point| Operand::Entity(point.entity.clone()))
     }
 
@@ -2251,10 +2261,10 @@ fn hold(
     ctx: &DecodeContext<'_>,
     locus: &SketchLocus,
     role: DefiningRole,
-    entities: &[&ReadEntity],
+    entities: &HashMap<&SketchEntityId, &ReadEntity>,
 ) -> Result<Option<HeldPoint>, ResourceLimit> {
     let curve_id = locus_curve(locus);
-    let Some(curve_entity) = entities.iter().find(|entity| &entity.id == curve_id) else {
+    let Some(curve_entity) = entities.get(curve_id) else {
         return Ok(None);
     };
     if let Some(PlanarCurve::Point(position)) = curve_entity.planar.as_ref() {
@@ -2277,7 +2287,7 @@ fn hold(
     };
     let entity = SketchEntityId::mint(format!("{}:{}", curve_id.as_str(), name))
         .ok()
-        .filter(|id| entities.iter().all(|entity| &entity.id != id));
+        .filter(|id| !entities.contains_key(id));
     Ok(entity.map(|entity| HeldPoint {
         locus: locus.clone(),
         entity,

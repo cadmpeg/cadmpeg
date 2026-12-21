@@ -413,10 +413,21 @@ fn solid_output_shape(operation: &Instance, part: &Part21) -> bool {
 
 struct Reader<'a> {
     part: &'a Part21,
+    parameter_at: BTreeMap<u32, usize>,
     sketch_at: BTreeMap<u32, usize>,
     plane_at: BTreeMap<u32, usize>,
     axis_at: BTreeMap<u32, usize>,
     history: History,
+}
+
+impl Sketch {
+    fn point_index(source: &[SketchPoint]) -> BTreeMap<u32, &SketchPoint> {
+        let mut points = BTreeMap::new();
+        for point in source {
+            points.entry(point.record).or_insert(point);
+        }
+        points
+    }
 }
 
 fn point(part: &Part21, id: u32, dims: usize) -> Result<Vec<f64>, CodecError> {
@@ -508,12 +519,7 @@ impl<'a> Reader<'a> {
     }
 
     fn parameter(&mut self, record: u32) -> Result<usize, CodecError> {
-        if let Some(at) = self
-            .history
-            .parameters
-            .iter()
-            .position(|parameter| parameter.record == record)
-        {
+        if let Some(&at) = self.parameter_at.get(&record) {
             return Ok(at);
         }
         let instance = self
@@ -567,6 +573,8 @@ impl<'a> Reader<'a> {
             }
             _ => return Err(bad("a parameter reference names another record")),
         };
+        self.parameter_at
+            .insert(record, self.history.parameters.len());
         self.history.parameters.push(Parameter {
             record,
             name,
@@ -805,8 +813,9 @@ impl<'a> Reader<'a> {
             "CONSTRAINTCONTEXTUV",
             "a block context is not a CONSTRAINTCONTEXTUV",
         )?;
+        let points = Sketch::point_index(&out.points);
         for constraint in context.arg(0).and_then(Value::refs).unwrap_or_default() {
-            match self.constraint(constraint, &out, &owner_of, &axes)? {
+            match self.constraint(constraint, &points, &owner_of, &axes)? {
                 Read::Mapped(constraint) => out.constraints.push(constraint),
                 Read::Implied => {}
                 Read::Unmapped(reason) => self.history.losses.push(
@@ -1101,7 +1110,7 @@ impl<'a> Reader<'a> {
     fn constraint(
         &self,
         record: u32,
-        sketch: &Sketch,
+        points: &BTreeMap<u32, &SketchPoint>,
         owner_of: &BTreeMap<u32, u32>,
         axes: &[(u32, SketchAxis); 2],
     ) -> Result<Read, CodecError> {
@@ -1110,7 +1119,7 @@ impl<'a> Reader<'a> {
             let members = pair.arg(0).and_then(Value::refs).unwrap_or_default();
             let value = pair.arg(2).and_then(Value::as_real);
             if let ([a, b], Some(value)) = (members.as_slice(), value) {
-                let point = |id| sketch.points.iter().find(|point| point.record == id);
+                let point = |id| points.get(&id).copied();
                 if let (Some(pa), Some(pb)) = (point(*a), point(*b)) {
                     let value = value * CM_TO_MM;
                     let measured =
@@ -1126,7 +1135,9 @@ impl<'a> Reader<'a> {
                     }
                 }
             }
-            return Ok(Read::Unmapped("CONSTRAINTDISTANCEUV needs two decoded point entities and a finite aligned distance that agrees with their separation"));
+            return Ok(Read::Unmapped(
+                "CONSTRAINTDISTANCEUV needs two decoded point entities and a finite aligned distance that agrees with their separation",
+            ));
         }
         if pair.name != "CONSTRAINTPAIRUV" {
             return Ok(Read::Unmapped("the constraint class has no reader"));
@@ -1140,7 +1151,7 @@ impl<'a> Reader<'a> {
                 "the pair kind or operands have no mapped relation",
             ));
         };
-        let point = |id: u32| sketch.points.iter().find(|point| point.record == id);
+        let point = |id: u32| points.get(&id).copied();
         let axis_of = |id: u32| {
             axes.iter()
                 .find(|(axis, _)| *axis == id)
@@ -1238,6 +1249,7 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
         .ok_or_else(|| bad("the part state context lists no states"))?;
     let mut reader = Reader {
         part,
+        parameter_at: BTreeMap::new(),
         sketch_at: BTreeMap::new(),
         plane_at: BTreeMap::new(),
         axis_at: BTreeMap::new(),
@@ -1879,6 +1891,7 @@ mod tests {
         .unwrap();
         let mut reader = Reader {
             part: &part,
+            parameter_at: BTreeMap::new(),
             sketch_at: BTreeMap::from([(2, 3)]),
             plane_at: BTreeMap::new(),
             axis_at: BTreeMap::new(),
@@ -1922,6 +1935,7 @@ mod tests {
             let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
             let mut reader = Reader {
                 part: &part,
+                parameter_at: BTreeMap::new(),
                 sketch_at: BTreeMap::new(),
                 plane_at: BTreeMap::new(),
                 axis_at: BTreeMap::new(),
@@ -1957,6 +1971,7 @@ mod tests {
             crate::part21::parse(&ctx, b"DATA; #1=OTHERCONSTRAINTUV(($),2); ENDSEC;").unwrap();
         let reader = Reader {
             part: &part,
+            parameter_at: BTreeMap::new(),
             sketch_at: BTreeMap::new(),
             plane_at: BTreeMap::new(),
             axis_at: BTreeMap::new(),
@@ -1979,12 +1994,22 @@ mod tests {
         let axes = [(3, SketchAxis::X), (4, SketchAxis::Y)];
         assert!(matches!(
             reader
-                .constraint(1, &sketch, &BTreeMap::new(), &axes)
+                .constraint(
+                    1,
+                    &Sketch::point_index(&sketch.points),
+                    &BTreeMap::new(),
+                    &axes
+                )
                 .unwrap(),
             Read::Unmapped(_)
         ));
         assert!(reader
-            .constraint(99, &sketch, &BTreeMap::new(), &axes)
+            .constraint(
+                99,
+                &Sketch::point_index(&sketch.points),
+                &BTreeMap::new(),
+                &axes
+            )
             .is_err());
     }
 
@@ -2009,6 +2034,7 @@ mod tests {
         let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
         let reader = Reader {
             part: &part,
+            parameter_at: BTreeMap::new(),
             sketch_at: BTreeMap::new(),
             plane_at: BTreeMap::new(),
             axis_at: BTreeMap::new(),
@@ -2093,6 +2119,7 @@ mod tests {
         let part = crate::part21::parse(&ctx, text).unwrap();
         let mut reader = Reader {
             part: &part,
+            parameter_at: BTreeMap::new(),
             sketch_at: BTreeMap::new(),
             plane_at: BTreeMap::new(),
             axis_at: BTreeMap::new(),
@@ -2228,6 +2255,7 @@ ENDSEC;";
         let part = crate::part21::parse(&ctx, text).unwrap();
         let mut reader = Reader {
             part: &part,
+            parameter_at: BTreeMap::new(),
             sketch_at: BTreeMap::from([(10, 0)]),
             plane_at: BTreeMap::new(),
             axis_at: BTreeMap::new(),
@@ -2264,6 +2292,7 @@ ENDSEC;";
         let part = crate::part21::parse(&ctx, b"DATA;#1=CONSTRAINTDISTANCEUV((#2,#3),$,5.,$,$,$);#4=CONSTRAINTDISTANCEUV((#2,#3),$,6.,$,$,$);#5=OTHERCONSTRAINT();ENDSEC;").unwrap();
         let reader = Reader {
             part: &part,
+            parameter_at: BTreeMap::new(),
             sketch_at: BTreeMap::new(),
             plane_at: BTreeMap::new(),
             axis_at: BTreeMap::new(),
@@ -2298,17 +2327,23 @@ ENDSEC;";
         let owners = BTreeMap::new();
         let Read::Mapped(Constraint::Distance {
             value, a: 2, b: 3, ..
-        }) = reader.constraint(1, &sketch, &owners, &axes).unwrap()
+        }) = reader
+            .constraint(1, &Sketch::point_index(&sketch.points), &owners, &axes)
+            .unwrap()
         else {
             panic!("distance");
         };
         assert!((value - 50.0).abs() < 1.0e-9);
         assert!(matches!(
-            reader.constraint(4, &sketch, &owners, &axes).unwrap(),
+            reader
+                .constraint(4, &Sketch::point_index(&sketch.points), &owners, &axes)
+                .unwrap(),
             Read::Unmapped(_)
         ));
         assert!(matches!(
-            reader.constraint(5, &sketch, &owners, &axes).unwrap(),
+            reader
+                .constraint(5, &Sketch::point_index(&sketch.points), &owners, &axes)
+                .unwrap(),
             Read::Unmapped(_)
         ));
     }

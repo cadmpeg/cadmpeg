@@ -381,29 +381,9 @@ struct ReportProbe {
     #[serde(default)]
     edit: Option<BTreeMap<String, SectionShape>>,
     /// Top-level sections this probe does not read, one shape per key.
-    #[serde(skip)]
+    #[serde(flatten)]
     other_sections: BTreeMap<String, SectionShape>,
 }
-
-/// Top-level report keys that [`ReportProbe`] reads, and the envelope keys.
-const READ_REPORT_KEYS: &[&str] = &[
-    "ir_version",
-    "command",
-    "generator",
-    "status",
-    "refusal",
-    "summary",
-    "decode_report",
-    "read_report",
-    "sidecar_stale",
-    "inputs",
-    "check_report",
-    "export",
-    "measure",
-    "dry_run",
-    "planned_outputs",
-    "edit",
-];
 
 /// The shape of one JSON value, read without materializing it.
 enum SectionShape {
@@ -1199,10 +1179,7 @@ fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
         ArtifactKind::Report => {
             let mut report: ReportProbe = json::from_slice(bytes)
                 .with_context(|| format!("parsing the command report {}", path.display()))?;
-            let mut sections: BTreeMap<String, SectionShape> = json::from_slice(bytes)
-                .with_context(|| format!("parsing the command report {}", path.display()))?;
-            sections.retain(|key, _| !READ_REPORT_KEYS.contains(&key.as_str()));
-            report.other_sections = sections;
+            report.other_sections.remove("ir_version");
             Ok(Artifact::Report(Box::new(report)))
         }
         ArtifactKind::Cadir => {

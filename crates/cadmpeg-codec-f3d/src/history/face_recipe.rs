@@ -573,7 +573,7 @@ impl FaceRecipeIndex {
         mixed_nodes::resolve_mixed_boundary_program(self, operand, work)
     }
 
-    fn resolve_loop_program(
+    pub(super) fn resolve_loop_program(
         &self,
         operand: &DesignFaceOperand,
         work: &WorkBudget,

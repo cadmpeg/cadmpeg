@@ -10,6 +10,7 @@ use crate::native::attach::feature_projection::expressions_by_id;
 use crate::native::attach::feature_projection::hole_package_projection;
 use crate::native::attach::feature_projection::native_feature_parameters;
 use crate::native::attach::feature_projection::simple_hole_operations;
+use crate::native::attach::feature_projection::HoleGeometry;
 use crate::native::attach::feature_projection::HolePackageSources;
 use crate::native::attach::feature_projection::HoleProjection;
 use crate::native::attach::feature_projection::{label_definition, LabelSources};
@@ -186,7 +187,7 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
 
     ({
         let projection = hole_package_projection(
-            &cadmpeg_ir::document::CadIr::empty(),
+            &HoleGeometry::new(&cadmpeg_ir::document::CadIr::empty()),
             &templates,
             std::slice::from_ref(&group),
             std::slice::from_ref(&use_),
@@ -214,7 +215,7 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
             })
             .collect::<Vec<_>>();
         let projection = hole_package_projection(
-            &cadmpeg_ir::document::CadIr::empty(),
+            &HoleGeometry::new(&cadmpeg_ir::document::CadIr::empty()),
             &untreated_templates,
             std::slice::from_ref(&group),
             std::slice::from_ref(&use_),
@@ -235,7 +236,7 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
         let mut mixed_templates = untreated_templates.clone();
         mixed_templates[0].start_treatment = SimpleHoleEndTreatment::Chamfer;
         let projection = hole_package_projection(
-            &cadmpeg_ir::document::CadIr::empty(),
+            &HoleGeometry::new(&cadmpeg_ir::document::CadIr::empty()),
             &mixed_templates,
             std::slice::from_ref(&group),
             std::slice::from_ref(&use_),
@@ -254,7 +255,7 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
             vec![BodyId::mint("test:model:entity#other-body").expect("identity grammar")],
         );
         let projection = hole_package_projection(
-            &cadmpeg_ir::document::CadIr::empty(),
+            &HoleGeometry::new(&cadmpeg_ir::document::CadIr::empty()),
             &templates,
             std::slice::from_ref(&group),
             std::slice::from_ref(&use_),
@@ -359,7 +360,7 @@ fn hole_package_projection_counts_uses_and_templates_over_many_packages() {
         .collect();
 
     let projection = hole_package_projection(
-        &CadIr::empty(),
+        &HoleGeometry::new(&CadIr::empty()),
         &templates,
         &groups,
         &uses,

@@ -103,19 +103,18 @@ impl<'a> Site<'_, 'a> {
         let (Some(index), Some(scope)) = (self.index, self.scope) else {
             return Vec::new();
         };
-        let configurations: Vec<&'a str> = index
-            .ir
-            .design
-            .configurations
+        let configurations = index
+            .scope_configurations
+            .get(scope)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
             .iter()
-            .filter(|configuration| configuration.scope.as_str() == scope)
-            .map(|configuration| configuration.id.as_str())
-            .collect();
+            .map(|configuration| configuration.id.as_str());
         let Some(definition) = self.definition else {
-            return if configurations.is_empty() {
+            return if configurations.len() == 0 {
                 vec![None]
             } else {
-                configurations.into_iter().map(Some).collect()
+                configurations.map(Some).collect()
             };
         };
         let Some(feature) = index.features.get(self.feature).copied() else {
@@ -136,7 +135,7 @@ impl<'a> Site<'_, 'a> {
                 .definition_in(feature, configuration, None)
                 .is_some_and(|stated| std::ptr::eq(stated, definition))
         };
-        if configurations.is_empty() {
+        if configurations.len() == 0 {
             return if in_force(None) {
                 vec![None]
             } else {
@@ -144,7 +143,6 @@ impl<'a> Site<'_, 'a> {
             };
         }
         configurations
-            .into_iter()
             .filter(|configuration| in_force(Some(configuration)))
             .map(Some)
             .collect()
