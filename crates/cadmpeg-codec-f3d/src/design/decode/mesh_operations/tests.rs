@@ -164,9 +164,35 @@ fn remesh_scope_stores_its_shape_preservation_owner_before_the_edge_length() {
     assert_eq!(
         read.fields,
         MeshOperationFields::Remesh {
+            density_owner: None,
+            preserve_sharp_edges: false,
             distribution: 0,
             shape_preservation_owner: Some(11),
-            edge_length_owner: 12,
+            edge_length_owner: Some(12),
+            target: 1,
+        }
+    );
+    assert!(read.deviations.is_empty());
+    assert_eq!(read.source_group, 8);
+}
+
+#[test]
+fn density_remesh_scope_stores_its_density_owner_first() {
+    let mut scope = record(7, 128);
+    put(&mut scope, 21, &reference(11));
+    put(&mut scope, 32, &[1]);
+    put(&mut scope, 37, &reference(12));
+    tail(&mut scope, 54, 30, 20, 8);
+    let read = read_scope(MeshOperationKind::Remesh, &scope).unwrap();
+    assert_eq!(
+        read.fields,
+        MeshOperationFields::Remesh {
+            density_owner: Some(11),
+            preserve_sharp_edges: true,
+            distribution: 0,
+            shape_preservation_owner: Some(12),
+            edge_length_owner: None,
+            target: 0,
         }
     );
     assert!(read.deviations.is_empty());
@@ -178,18 +204,21 @@ fn uniform_remesh_scope_stores_a_null_shape_preservation_reference() {
     let mut scope = record(7, 128);
     put(&mut scope, 23, &1u32.to_le_bytes());
     put(&mut scope, 29, &reference(12));
-    put(&mut scope, 40, &2u32.to_le_bytes());
+    put(&mut scope, 40, &1u32.to_le_bytes());
     tail(&mut scope, 44, 30, 20, 8);
     let read = read_scope(MeshOperationKind::Remesh, &scope).unwrap();
     assert_eq!(
         read.fields,
         MeshOperationFields::Remesh {
+            density_owner: None,
+            preserve_sharp_edges: false,
             distribution: 1,
             shape_preservation_owner: None,
-            edge_length_owner: 12,
+            edge_length_owner: Some(12),
+            target: 1,
         }
     );
-    assert_eq!(read.deviations, [("remesh-word-after-edge-length", 2)]);
+    assert!(read.deviations.is_empty());
 }
 
 #[test]
