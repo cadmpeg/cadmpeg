@@ -595,16 +595,22 @@ before it supplies boundary geometry.
 ### GS-35. Other cylinder intersection carriers
 
 **Question.** Which source fields select and parameterize cylinder
-intersection branches outside the defined tangent and equal-radius cases?
+intersection branches outside the defined tangent, equal-radius, and paired
+sample carriers?
 
 **Known.** `creo_prt.md` §3.4 defines the bounded rational quartic selected
 by paired chart samples and edge endpoints for perpendicular cylinders whose
 axis separation equals the difference of their radii. It also defines the
 elliptic arc for equal-radius cylinders with intersecting, nonparallel axes,
-selected by paired chart samples or bounded cylinder domains.
+selected by paired chart samples or bounded cylinder domains, and the sampled
+clamped cubic B-spline carrier for other nonparallel, non-tangent cylinder
+pairs selected by paired chart samples with one monotone smaller-cylinder
+angle branch and solved edge endpoints.
 
-**Need.** Establish complete carrier and branch selection for other axis
-angles, separations, and chart paths, with independent paired chart witnesses.
+**Need.** Establish complete carrier and branch selection for cylinder
+intersections without a complete paired chart sample path and solved endpoints,
+such as unequal-radius pairs selected only by bounded parameter envelopes, and
+for tangent or parallel axis cases outside the defined rules.
 
 ### GS-36. Other cone boundary carriers
 

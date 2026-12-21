@@ -985,8 +985,12 @@ neutral validation.
 An analytic carrier inferred from a sampled pcurve must contain every mapped
 source sample. A failed candidate emits
 `creo/geometry.sampled-pcurve-carrier-unresolved`; endpoint constraints and
-native samples remain retained. Synthetic coverage admits a sampled line and
-refuses an endpoint chord with a displaced interior sample.
+native samples remain retained. When native B-rep transfer later admits the
+same curve through the paired-cylinder intersection carrier, it withdraws that
+sampled-carrier loss for the admitted curve; a paired cylinder carrier that
+never reaches admission leaves the loss in place. Synthetic coverage admits a
+sampled line, refuses an endpoint chord with a displaced interior sample, and
+checks the paired-cylinder loss withdrawal and retention cases.
 
 A model curve from a row that only a complete sample count frames takes its
 placement from its incident surface charts alone. Each such transfer emits
