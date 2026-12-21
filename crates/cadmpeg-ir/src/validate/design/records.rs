@@ -135,6 +135,7 @@ pub(in crate::validate) struct DesignRecords<'a> {
     pub(in crate::validate) scope_configurations: BTreeMap<&'a str, Vec<&'a DesignConfiguration>>,
     /// The first product definition that lists each occurrence id.
     occurrence_owners: HashMap<&'a str, &'a str>,
+    state_scopes: OnceLock<HashMap<&'a str, &'a str>>,
     /// Memoized `container -> (scope, hops_to_root)`.
     container_scopes: OnceLock<HashMap<&'a str, (&'a str, usize)>>,
     /// Memoized scopes holding a feature whose `component != scope`.
@@ -269,6 +270,7 @@ impl<'a> DesignRecords<'a> {
             roots,
             scope_configurations,
             occurrence_owners,
+            state_scopes: OnceLock::new(),
             container_scopes: OnceLock::new(),
             several_scopes: OnceLock::new(),
             placed: OnceLock::new(),
@@ -604,6 +606,20 @@ impl<'a> DesignRecords<'a> {
                 .map(|occurrence| occurrence.prototype.as_str())
                 .collect()
         })
+    }
+
+    pub(super) fn state_scope(&self, owner: &str) -> Option<&'a str> {
+        let scopes = self.state_scopes.get_or_init(|| {
+            let mut scopes = HashMap::new();
+            for &scope in self.scopes.keys() {
+                for &definition in self.spanned_definitions(scope).iter() {
+                    // Keep the first scope in key order for overlapping spans.
+                    scopes.entry(definition).or_insert(scope);
+                }
+            }
+            scopes
+        });
+        scopes.get(owner).copied()
     }
 
     /// The scope's definition and the definitions it spans (§5.1).

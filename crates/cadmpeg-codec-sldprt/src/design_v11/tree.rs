@@ -21,7 +21,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::native::native_record_id;
 
 use crate::classification::TreeNodeRole;
-use crate::history::classify::{feature_tree_node_role, HistoryMetadata};
+use crate::history::classify::{HistoryMetadata, HistoryRoles};
 use crate::history::project::neutral_feature_id;
 use crate::records::{self, FeatureHistory, FeatureSource};
 
@@ -91,13 +91,14 @@ impl<'a> NativeTree<'a> {
 pub(super) fn has_members(histories: &[FeatureHistory]) -> bool {
     histories.iter().any(|history| {
         let metadata = HistoryMetadata::new(&history.features);
+        let roles = HistoryRoles::new(&history.features);
         let NativeTree { roots, children } = NativeTree::new(&history.features);
         let mut pending = roots;
         while let Some(feature) = pending.pop() {
             if metadata.contains(feature) {
                 continue;
             }
-            match feature_tree_node_role(feature, &history.features) {
+            match roles.role(feature) {
                 Some(TreeNodeRole::FeatureFolder) => {
                     pending.extend(
                         children
@@ -121,6 +122,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
     let mut emitted = HashSet::new();
     for history in histories {
         let metadata = HistoryMetadata::new(&history.features);
+        let roles = HistoryRoles::new(&history.features);
         let by_source = history
             .features
             .iter()
@@ -138,10 +140,10 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                     let nested = children.get(feature.id.as_str());
                     let nested = nested.map(Vec::as_slice).unwrap_or_default();
                     if metadata.contains(feature) {
-                        skip(nested, &children, &metadata, history, &mut timeline)?;
+                        skip(nested, &children, &metadata, &roles, &mut timeline)?;
                         continue;
                     }
-                    match feature_tree_node_role(feature, &history.features) {
+                    match roles.role(feature) {
                         Some(TreeNodeRole::FeatureFolder) => {
                             stack.push(Step::CloseFolder {
                                 first: timeline.features.len(),
@@ -156,7 +158,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                             continue;
                         }
                         Some(_) => {
-                            skip(nested, &children, &metadata, history, &mut timeline)?;
+                            skip(nested, &children, &metadata, &roles, &mut timeline)?;
                             continue;
                         }
                         None => stack.push(Step::Emit(feature, false)),
@@ -226,14 +228,12 @@ fn skip<'a>(
     nested: &[&'a records::Feature],
     children: &HashMap<&str, Vec<&'a records::Feature>>,
     metadata: &HistoryMetadata<'_>,
-    history: &FeatureHistory,
+    roles: &HistoryRoles<'_>,
     timeline: &mut Timeline,
 ) -> Result<(), CodecError> {
     let mut stack = nested.iter().rev().copied().collect::<Vec<_>>();
     while let Some(feature) = stack.pop() {
-        if !metadata.contains(feature)
-            && feature_tree_node_role(feature, &history.features).is_none()
-        {
+        if !metadata.contains(feature) && roles.role(feature).is_none() {
             timeline
                 .skipped
                 .push((feature.id.clone(), neutral_feature_id(&feature.id)?));

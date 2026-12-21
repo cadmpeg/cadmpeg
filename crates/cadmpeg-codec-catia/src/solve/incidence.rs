@@ -853,7 +853,16 @@ struct IncidenceDegreeUndo {
 }
 
 struct FaceFactorCheckpoint {
-    active: Vec<Vec<u64>>,
+    removed: Vec<(usize, usize)>,
+}
+
+impl FaceFactorCheckpoint {
+    fn restore(self, active: &mut [Vec<u64>]) {
+        for (factor, configuration) in self.removed {
+            let bits = index_from_u32(u64::BITS);
+            active[factor][configuration / bits] |= 1 << (configuration % bits);
+        }
+    }
 }
 
 enum FaceFactorRefinement {
@@ -1105,8 +1114,8 @@ impl PreparedFaceFactors {
         let Some(active) = &mut self.active else {
             return FaceFactorRefinement::Untracked;
         };
-        let checkpoint = FaceFactorCheckpoint {
-            active: active.clone(),
+        let mut checkpoint = FaceFactorCheckpoint {
+            removed: Vec::new(),
         };
         for &(edge, pair) in assigned {
             let Some(factors) = self.factors_by_edge.get(edge) else {
@@ -1115,7 +1124,7 @@ impl PreparedFaceFactors {
             for &factor in factors {
                 let face = self.factor_faces[factor];
                 let Some(configurations) = self.domains.get(face).and_then(Option::as_ref) else {
-                    self.active = Some(checkpoint.active);
+                    checkpoint.restore(active);
                     return FaceFactorRefinement::Rejected;
                 };
                 for (configuration, pairs) in configurations.iter().enumerate() {
@@ -1126,11 +1135,12 @@ impl PreparedFaceFactors {
                     {
                         continue;
                     }
+                    checkpoint.removed.push((factor, configuration));
                     active[factor][configuration / index_from_u32(u64::BITS)] &=
                         !(1 << (configuration % index_from_u32(u64::BITS)));
                 }
                 if active[factor].iter().all(|word| *word == 0) {
-                    self.active = Some(checkpoint.active);
+                    checkpoint.restore(active);
                     return FaceFactorRefinement::Rejected;
                 }
             }
@@ -1139,8 +1149,8 @@ impl PreparedFaceFactors {
     }
 
     fn restore(&mut self, checkpoint: Option<FaceFactorCheckpoint>) {
-        if let Some(checkpoint) = checkpoint {
-            self.active = Some(checkpoint.active);
+        if let (Some(checkpoint), Some(active)) = (checkpoint, &mut self.active) {
+            checkpoint.restore(active);
         }
     }
 

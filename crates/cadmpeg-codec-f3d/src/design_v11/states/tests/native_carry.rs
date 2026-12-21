@@ -539,3 +539,128 @@ fn a_disambiguated_historical_record_with_a_missing_link_ends_the_states() {
         outcome.losses
     );
 }
+
+#[test]
+fn rewrite_unknown_references_matches_identity_rewrite() {
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, PlacedCurve, PlacedSurface, ProceduralCurve, ProceduralSurface,
+        SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
+    use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+    use cadmpeg_ir::transform::Transform;
+
+    let old_a = UnknownId::mint("f3d:model:unknown#a").unwrap();
+    let old_b = UnknownId::mint("f3d:model:unknown#b").unwrap();
+    let new_a = UnknownId::mint("f3d:model:unknown#a.s0123456789abcdef").unwrap();
+    let new_b = UnknownId::mint("f3d:model:unknown#b.sfedcba9876543210").unwrap();
+
+    let topo = Topology {
+        surfaces: vec![
+            Surface {
+                id: SurfaceId::mint("f3d:model:surface#1").unwrap(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                    record: Some(old_a.clone()),
+                }),
+                source_object: None,
+            },
+            Surface {
+                id: SurfaceId::mint("f3d:model:surface#2").unwrap(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+                    PlacedSurface::try_new(
+                        Box::new(SolvedSurfaceGeometry::Unknown {
+                            record: Some(old_b.clone()),
+                        }),
+                        Transform::identity(),
+                    )
+                    .unwrap(),
+                )),
+                source_object: None,
+            },
+            Surface {
+                id: SurfaceId::mint("f3d:model:surface#3").unwrap(),
+                geometry: SurfaceGeometry::Procedural {
+                    construction: ProceduralSurfaceId::mint("f3d:model:psurface#1").unwrap(),
+                    cache: Some(SolvedSurfaceGeometry::Unknown {
+                        record: Some(old_a.clone()),
+                    }),
+                },
+                source_object: None,
+            },
+        ],
+        curves: vec![
+            Curve {
+                id: CurveId::mint("f3d:model:curve#1").unwrap(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+                    record: Some(old_b.clone()),
+                }),
+                parameter_range: None,
+                source_object: None,
+            },
+            Curve {
+                id: CurveId::mint("f3d:model:curve#2").unwrap(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+                    PlacedCurve::try_new(
+                        Box::new(SolvedCurveGeometry::Unknown {
+                            record: Some(old_a.clone()),
+                        }),
+                        Transform::identity(),
+                    )
+                    .unwrap(),
+                )),
+                parameter_range: None,
+                source_object: None,
+            },
+            Curve {
+                id: CurveId::mint("f3d:model:curve#3").unwrap(),
+                geometry: CurveGeometry::Procedural {
+                    construction: ProceduralCurveId::mint("f3d:model:pcurve#1").unwrap(),
+                    cache: Some(SolvedCurveGeometry::Unknown {
+                        record: Some(old_b.clone()),
+                    }),
+                },
+                parameter_range: None,
+                source_object: None,
+            },
+        ],
+        procedural_surfaces: vec![ProceduralSurface::new(
+            ProceduralSurfaceId::mint("f3d:model:psurface#1").unwrap(),
+            ProceduralSurfaceDefinition::Unknown {
+                record: Some(old_a.clone()),
+                cache: None,
+            },
+            None,
+        )],
+        procedural_curves: vec![ProceduralCurve::new(
+            ProceduralCurveId::mint("f3d:model:pcurve#1").unwrap(),
+            ProceduralCurveDefinition::Unknown {
+                native_kind: None,
+                record: Some(old_b.clone()),
+                cache: None,
+            },
+        )],
+        ..Topology::default()
+    };
+
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut map = IdentityMap::new(|id: &str| {
+        Ok(if id == old_a.as_str() {
+            new_a.as_str().to_owned()
+        } else if id == old_b.as_str() {
+            new_b.as_str().to_owned()
+        } else {
+            id.to_owned()
+        })
+    });
+    let expected = topo.clone().rewrite_identities(&ctx, &mut map).unwrap();
+    map.finish().unwrap();
+
+    let mut actual = topo;
+    let mut rewrites = crate::history_records::fast_map::FastMap::default();
+    rewrites.insert(old_a.as_str(), new_a.clone());
+    rewrites.insert(old_b.as_str(), new_b.clone());
+    super::super::rewrite_unknown_references(&mut actual, &rewrites).unwrap();
+    assert_eq!(actual, expected);
+}

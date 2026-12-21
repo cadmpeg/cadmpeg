@@ -4,15 +4,425 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::scope_graph::ScopeHistoryGraph;
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::{
-    effective_scope_previous_history_state_id, inserts_body, unique_history_state_pair,
-    updates_body,
+    effective_scope_previous_history_state_id, unique_history_state_pair,
 };
+#[cfg(test)]
+use crate::history_records::states::{inserts_body, updates_body};
 use crate::history_records::{AsmDeltaState, AsmHistory};
 use crate::ids::native_stream;
 use crate::native::F3dNative;
 use crate::records::feature::combine::DesignCombineForm;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+
+#[derive(Clone, Copy)]
+enum OneOrMany<T> {
+    One(T),
+    Many,
+}
+
+fn push_one_or_many<T: Copy>(slot: &mut Option<OneOrMany<T>>, value: T) {
+    *slot = match *slot {
+        None => Some(OneOrMany::One(value)),
+        Some(OneOrMany::One(_) | OneOrMany::Many) => Some(OneOrMany::Many),
+    };
+}
+
+fn unique_one<T: Copy>(entry: Option<&OneOrMany<T>>) -> Option<T> {
+    match entry {
+        Some(OneOrMany::One(value)) => Some(*value),
+        None | Some(OneOrMany::Many) => None,
+    }
+}
+
+/// Precomputed indexes for repeated [`BodyProducerIndex::read`] queries in one
+/// ownership pass.
+pub(super) struct BodyProducerIndex<'a> {
+    histories_by_id: FastMap<&'a str, &'a AsmHistory>,
+    oldest_first: FastMap<&'a str, Vec<&'a AsmDeltaState>>,
+    state_pos: FastMap<(&'a str, i64), usize>,
+    unique_states: FastMap<&'a str, HashMap<i64, Option<&'a AsmDeltaState>>>,
+    creators: FastMap<(Option<&'a str>, u32), &'a DesignParameterScope>,
+    operands_by_scope: FastMap<(Option<&'a str>, u32), Vec<i64>>,
+    inserters_all: FastMap<i64, Option<(&'a str, i64)>>,
+    inserters_in_history: FastMap<(&'a str, i64), Option<i64>>,
+    writers_in_history: FastMap<(&'a str, i64), Vec<usize>>,
+    exact_by_history_state: FastMap<(&'a str, i64), OneOrMany<&'a DesignParameterScope>>,
+    owned_by_history_state: FastMap<(&'a str, i64), OneOrMany<&'a DesignParameterScope>>,
+    exact_by_stream_history_state:
+        FastMap<(Option<&'a str>, &'a str, i64), OneOrMany<&'a DesignParameterScope>>,
+    owned_by_stream_history_state:
+        FastMap<(Option<&'a str>, &'a str, i64), OneOrMany<&'a DesignParameterScope>>,
+    unbound_by_stream_state: FastMap<(Option<&'a str>, i64), OneOrMany<&'a DesignParameterScope>>,
+}
+
+impl<'a> BodyProducerIndex<'a> {
+    pub(super) fn new(native: &'a F3dNative, graph: &ScopeHistoryGraph<'_>) -> Self {
+        let mut histories_by_id = FastMap::default();
+        let mut oldest_first = FastMap::default();
+        let mut state_pos = FastMap::default();
+        let mut unique_states = FastMap::default();
+        let mut inserters_all: FastMap<i64, Option<(&'a str, i64)>> = FastMap::default();
+        let mut inserters_in_history: FastMap<(&'a str, i64), Option<i64>> = FastMap::default();
+        let mut writers_in_history: FastMap<(&'a str, i64), Vec<usize>> = FastMap::default();
+        let mut inserted_seen: FastMap<i64, usize> = FastMap::default();
+        let mut inserted_hist_seen: FastMap<(&'a str, i64), usize> = FastMap::default();
+
+        for history in &native.asm_histories {
+            let hid = history.id.as_str();
+            let is_first = !histories_by_id.contains_key(hid);
+            histories_by_id.entry(hid).or_insert(history);
+            if is_first {
+                unique_states.insert(hid, unique_feature_history_states(history));
+                if let Some(order) = history.states_oldest_first() {
+                    let states: Vec<&'a AsmDeltaState> = order
+                        .into_iter()
+                        .filter_map(|idx| history.states().get(idx))
+                        .collect();
+                    for (pos, state) in states.iter().enumerate() {
+                        state_pos.insert((hid, state.state_id), pos);
+                        if let Some(transition) = state.transition.as_ref() {
+                            let bodies = &transition.topology.bodies;
+                            for &slot in &bodies.inserted {
+                                writers_in_history.entry((hid, slot)).or_default().push(pos);
+                            }
+                            for &slot in &bodies.updated {
+                                if bodies.inserted.binary_search(&slot).is_err() {
+                                    writers_in_history.entry((hid, slot)).or_default().push(pos);
+                                }
+                            }
+                        }
+                    }
+                    oldest_first.insert(hid, states);
+                }
+            }
+            for state in history.states() {
+                let Some(transition) = state.transition.as_ref() else {
+                    continue;
+                };
+                for &slot in &transition.topology.bodies.inserted {
+                    let count = inserted_seen.entry(slot).or_insert(0);
+                    *count += 1;
+                    if *count == 1 {
+                        inserters_all.insert(slot, Some((hid, state.state_id)));
+                    } else {
+                        inserters_all.insert(slot, None);
+                    }
+                    let hcount = inserted_hist_seen.entry((hid, slot)).or_insert(0);
+                    *hcount += 1;
+                    if *hcount == 1 {
+                        inserters_in_history.insert((hid, slot), Some(state.state_id));
+                    } else {
+                        inserters_in_history.insert((hid, slot), None);
+                    }
+                }
+            }
+        }
+
+        let mut creators = FastMap::default();
+        let mut exact_by_history_state: FastMap<
+            (&'a str, i64),
+            OneOrMany<&'a DesignParameterScope>,
+        > = FastMap::default();
+        let mut owned_by_history_state: FastMap<
+            (&'a str, i64),
+            OneOrMany<&'a DesignParameterScope>,
+        > = FastMap::default();
+        let mut exact_by_stream_history_state: FastMap<
+            (Option<&'a str>, &'a str, i64),
+            OneOrMany<&'a DesignParameterScope>,
+        > = FastMap::default();
+        let mut owned_by_stream_history_state: FastMap<
+            (Option<&'a str>, &'a str, i64),
+            OneOrMany<&'a DesignParameterScope>,
+        > = FastMap::default();
+        let mut unbound_by_stream_state: FastMap<
+            (Option<&'a str>, i64),
+            OneOrMany<&'a DesignParameterScope>,
+        > = FastMap::default();
+
+        for scope in &native.design_parameter_scopes {
+            let stream = native_stream(&scope.id);
+            creators
+                .entry((stream, scope.record_index))
+                .or_insert(scope);
+            let Some(result) = scope.history_state_id() else {
+                continue;
+            };
+            let Some(hid) = graph.history_id(scope) else {
+                let mut slot = unbound_by_stream_state.get(&(stream, result)).copied();
+                push_one_or_many(&mut slot, scope);
+                if let Some(value) = slot {
+                    unbound_by_stream_state.insert((stream, result), value);
+                }
+                continue;
+            };
+            let Some(&history) = histories_by_id.get(hid) else {
+                continue;
+            };
+            let hid = history.id.as_str();
+            let mut ex = exact_by_history_state.get(&(hid, result)).copied();
+            push_one_or_many(&mut ex, scope);
+            if let Some(value) = ex {
+                exact_by_history_state.insert((hid, result), value);
+            }
+            let mut sex = exact_by_stream_history_state
+                .get(&(stream, hid, result))
+                .copied();
+            push_one_or_many(&mut sex, scope);
+            if let Some(value) = sex {
+                exact_by_stream_history_state.insert((stream, hid, result), value);
+            }
+            let mut ow = owned_by_history_state.get(&(hid, result)).copied();
+            push_one_or_many(&mut ow, scope);
+            if let Some(value) = ow {
+                owned_by_history_state.insert((hid, result), value);
+            }
+            let mut sow = owned_by_stream_history_state
+                .get(&(stream, hid, result))
+                .copied();
+            push_one_or_many(&mut sow, scope);
+            if let Some(value) = sow {
+                owned_by_stream_history_state.insert((stream, hid, result), value);
+            }
+            if let Some(previous) =
+                effective_scope_previous_history_state_id(scope, std::slice::from_ref(history))
+            {
+                if let Some(chain) = super::output_chain::OutputChain::resolve(
+                    std::slice::from_ref(history),
+                    result,
+                    previous,
+                    Some(&history.id),
+                ) {
+                    let mut seen_states = HashSet::new();
+                    seen_states.insert(result);
+                    for owned_state in chain.states {
+                        if !seen_states.insert(owned_state) {
+                            continue;
+                        }
+                        let mut ow = owned_by_history_state.get(&(hid, owned_state)).copied();
+                        push_one_or_many(&mut ow, scope);
+                        if let Some(value) = ow {
+                            owned_by_history_state.insert((hid, owned_state), value);
+                        }
+                        let mut sow = owned_by_stream_history_state
+                            .get(&(stream, hid, owned_state))
+                            .copied();
+                        push_one_or_many(&mut sow, scope);
+                        if let Some(value) = sow {
+                            owned_by_stream_history_state.insert((stream, hid, owned_state), value);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut operands_by_scope: FastMap<(Option<&'a str>, u32), Vec<i64>> = FastMap::default();
+        for operand in &native.design_body_recipe_operands {
+            if let Some(slot) = operand.resolved_body_slot {
+                operands_by_scope
+                    .entry((native_stream(&operand.id), operand.scope_record_index))
+                    .or_default()
+                    .push(slot);
+            }
+        }
+
+        Self {
+            histories_by_id,
+            oldest_first,
+            state_pos,
+            unique_states,
+            creators,
+            operands_by_scope,
+            inserters_all,
+            inserters_in_history,
+            writers_in_history,
+            exact_by_history_state,
+            owned_by_history_state,
+            exact_by_stream_history_state,
+            owned_by_stream_history_state,
+            unbound_by_stream_state,
+        }
+    }
+
+    fn state_scope(&self, history_id: &str, state: i64) -> Option<&'a DesignParameterScope> {
+        match self.exact_by_history_state.get(&(history_id, state)) {
+            Some(entry) => unique_one(Some(entry)),
+            None => unique_one(self.owned_by_history_state.get(&(history_id, state))),
+        }
+    }
+
+    fn last_writer(
+        &self,
+        history: &'a AsmHistory,
+        scope: &DesignParameterScope,
+        slot: i64,
+    ) -> Option<i64> {
+        let result = scope.history_state_id()?;
+        let hid = history.id.as_str();
+        let states = self.oldest_first.get(hid)?;
+        let end = effective_scope_previous_history_state_id(scope, std::slice::from_ref(history))
+            .and_then(|previous| self.state_pos.get(&(hid, previous)).map(|&pos| pos + 1))
+            .or_else(|| self.state_pos.get(&(hid, result)).copied())?;
+        let writers = self.writers_in_history.get(&(hid, slot))?;
+        let idx = writers.partition_point(|&pos| pos < end);
+        let pos = *writers.get(idx.checked_sub(1)?)?;
+        Some(states[pos].state_id)
+    }
+
+    fn anywhere(&self, stream: Option<&'a str>, slot: i64) -> Option<&'a DesignParameterScope> {
+        let (ins_hid, state) = self.inserters_all.get(&slot).copied().flatten()?;
+        let exact_bound = self
+            .exact_by_stream_history_state
+            .get(&(stream, ins_hid, state));
+        let exact_unbound = self.unbound_by_stream_state.get(&(stream, state));
+        match (exact_bound, exact_unbound) {
+            (Some(entry), None) => return unique_one(Some(entry)),
+            (None, Some(entry)) => return unique_one(Some(entry)),
+            (Some(_), Some(_)) => return None,
+            (None, None) => {}
+        }
+        unique_one(
+            self.owned_by_stream_history_state
+                .get(&(stream, ins_hid, state)),
+        )
+    }
+
+    pub(super) fn read(
+        &self,
+        native: &'a F3dNative,
+        graph: &ScopeHistoryGraph<'_>,
+        scope: &'a DesignParameterScope,
+    ) -> Vec<&'a DesignParameterScope> {
+        let stream = native_stream(&scope.id);
+        let kind = scope.kind();
+        let history = graph
+            .history_id(scope)
+            .and_then(|id| self.histories_by_id.get(id).copied());
+        let mut produced = Vec::new();
+        for slot in self.slots(native, graph, scope, history) {
+            let written = history.and_then(|history| {
+                self.state_scope(history.id.as_str(), self.last_writer(history, scope, slot)?)
+            });
+            let inserted = history.and_then(|history| {
+                let state = self
+                    .inserters_in_history
+                    .get(&(history.id.as_str(), slot))
+                    .copied()
+                    .flatten()?;
+                self.state_scope(history.id.as_str(), state)
+            });
+            match kind {
+                DesignFeatureKind::Combine => produced.extend(written.or(inserted)),
+                DesignFeatureKind::Move | DesignFeatureKind::ReverseNormal => {
+                    produced.extend(written.into_iter().chain(inserted));
+                }
+                _ => produced.extend(
+                    written
+                        .into_iter()
+                        .chain(inserted.or_else(|| self.anywhere(stream, slot))),
+                ),
+            }
+        }
+        let created = scope
+            .combine_operation()
+            .into_iter()
+            .flat_map(|operation| operation.tools.iter())
+            .filter_map(|tool| {
+                self.creators
+                    .get(&(stream, tool.body_node?.creating_scope_record_index))
+                    .copied()
+            });
+        produced.extend(created);
+        produced
+    }
+
+    fn slots(
+        &self,
+        native: &'a F3dNative,
+        graph: &ScopeHistoryGraph<'_>,
+        scope: &'a DesignParameterScope,
+        history: Option<&'a AsmHistory>,
+    ) -> BTreeSet<i64> {
+        let stream = native_stream(&scope.id);
+        let mut slots = self
+            .operands_by_scope
+            .get(&(stream, scope.record_index))
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let combine = scope.combine_operation();
+        if let Some((operation, history)) = combine
+            .filter(|operation| operation.form == DesignCombineForm::OperandLists)
+            .zip(history)
+        {
+            let nodes = operation.tools.iter().map(|tool| tool.body_node);
+            let nodes = nodes.chain([operation.target_body_node]).flatten();
+            slots.extend(nodes.filter_map(|node| {
+                let creator = self
+                    .creators
+                    .get(&(stream, node.creating_scope_record_index))
+                    .copied()?;
+                (graph.history_id(creator) == Some(history.id.as_str())).then_some(())?;
+                created_body(
+                    history,
+                    creator.history_state_id()?,
+                    effective_scope_previous_history_state_id(creator, &native.asm_histories),
+                )
+            }));
+        }
+        if combine.is_none() && scope.kind() != DesignFeatureKind::Move {
+            return slots;
+        }
+        let histories = &native.asm_histories;
+        let pair = scope.history_state_id().and_then(|state| {
+            let previous = effective_scope_previous_history_state_id(scope, histories)?;
+            Some((
+                previous,
+                unique_history_state_pair(histories, state, previous)?,
+            ))
+        });
+        let Some((previous, (history, state, _))) = pair else {
+            return slots;
+        };
+        let states_owned;
+        let states = match self.unique_states.get(history.id.as_str()) {
+            Some(cached) => cached,
+            None => {
+                states_owned = unique_feature_history_states(history);
+                &states_owned
+            }
+        };
+        let Some(operation) = combine else {
+            slots.extend(singleton_body_revision_across_state_chain(
+                history, state, previous, states,
+            ));
+            return slots;
+        };
+        let target =
+            singleton_revised_input_body_across_state_chain(history, state, previous, states);
+        slots.extend(target);
+        let tools = operation
+            .tools
+            .iter()
+            .map(|tool| tool.record_index)
+            .collect::<Vec<_>>();
+        let family = stream.zip(target).and_then(|(stream, target)| {
+            combine_recipe_family_tool_slots(
+                (stream, scope.record_index),
+                &tools,
+                previous,
+                target,
+                &native.design_body_recipe_operands,
+                &native.construction_recipes,
+            )
+        });
+        slots.extend(family.into_iter().flatten());
+        slots
+    }
+}
 
 /// The scopes of the features that produce the bodies that `scope` names.
 ///
@@ -22,6 +432,7 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 /// another history by the scope that creates the tool. A pattern or a removal
 /// of a body that its history does not insert takes the one state of any
 /// history that inserts it.
+#[cfg(test)]
 pub(crate) fn read<'a>(
     native: &'a F3dNative,
     graph: &ScopeHistoryGraph<'_>,
@@ -84,6 +495,7 @@ pub(crate) fn read<'a>(
 }
 
 /// The scope of `stream` that the browser node of a body names as its creator.
+#[cfg(test)]
 fn creator<'a>(
     native: &'a F3dNative,
     stream: Option<&str>,
@@ -98,6 +510,7 @@ fn creator<'a>(
 /// The bodies that `scope` names: those that its operands resolve, the one
 /// body that a `Move` or a `Combine` revises, and those that the browser nodes
 /// or the recipe families of a `Combine` name.
+#[cfg(test)]
 fn slots(
     native: &F3dNative,
     graph: &ScopeHistoryGraph<'_>,
@@ -212,6 +625,7 @@ fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Opti
 }
 
 /// The one state of `histories` that inserts the body `slot`.
+#[cfg(test)]
 fn inserter<'a>(histories: impl IntoIterator<Item = &'a AsmHistory>, slot: i64) -> Option<i64> {
     let mut states = histories
         .into_iter()
@@ -223,6 +637,7 @@ fn inserter<'a>(histories: impl IntoIterator<Item = &'a AsmHistory>, slot: i64) 
 
 /// The last state before the interval of `scope` that inserts or updates the
 /// body `slot`.
+#[cfg(test)]
 fn last_writer(history: &AsmHistory, scope: &DesignParameterScope, slot: i64) -> Option<i64> {
     let result = scope.history_state_id()?;
     let states = history
@@ -245,6 +660,7 @@ fn last_writer(history: &AsmHistory, scope: &DesignParameterScope, slot: i64) ->
         .map(|state| state.state_id)
 }
 
+#[cfg(test)]
 fn scope_owns_state(scope: &DesignParameterScope, history: &AsmHistory, state: i64) -> bool {
     let Some(result) = scope.history_state_id() else {
         return false;
@@ -265,6 +681,7 @@ fn scope_owns_state(scope: &DesignParameterScope, history: &AsmHistory, state: i
 }
 
 /// The one scope whose stored interval owns `state` of `history`.
+#[cfg(test)]
 fn state_scope<'a>(
     native: &'a F3dNative,
     graph: &ScopeHistoryGraph<'_>,
@@ -468,8 +885,8 @@ pub(super) fn singleton_revised_input_body_across_state_chain<'a>(
         };
         current = previous;
     }
-    let input = history.topology(current)?;
-    let mut candidates = input.bodies.iter().filter(|body| revised.contains(body));
+    let input = history.body_slots(current)?;
+    let mut candidates = input.iter().filter(|body| revised.contains(body));
     let body = candidates.next().copied()?;
     candidates.next().is_none().then_some(body)
 }
@@ -480,7 +897,7 @@ pub(super) fn singleton_body_revision_across_state_chain<'a>(
     previous_state_id: i64,
     states: &HashMap<i64, Option<&'a AsmDeltaState>>,
 ) -> Option<i64> {
-    let result_topology = history.topology(state)?;
+    let result_bodies = history.body_slots(state)?;
     let mut current = state;
     let mut visited = HashSet::new();
     let mut selected = None;
@@ -506,9 +923,8 @@ pub(super) fn singleton_body_revision_across_state_chain<'a>(
         current = previous;
     }
     let body = selected?;
-    let input_topology = history.topology(current)?;
-    (result_topology.bodies.contains(&body) && input_topology.bodies.contains(&body))
-        .then_some(body)
+    let input_bodies = history.body_slots(current)?;
+    (result_bodies.contains(&body) && input_bodies.contains(&body)).then_some(body)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

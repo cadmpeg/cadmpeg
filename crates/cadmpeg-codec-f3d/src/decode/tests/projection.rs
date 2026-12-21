@@ -37,7 +37,6 @@ fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -
 fn report_gaps(report: &mut cadmpeg_ir::codec::DecodeBody, native: &F3dNative) {
     report_design_projection_gaps(
         report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
         native,
         &crate::design::sketches::Sketches::default(),
     )
@@ -147,14 +146,13 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
     // work than the cap allows.
     let mut program = vec![-1, -1, 2, 1, -1, 0, -1, 1, -1, 2, 5, -1, 7, -1];
     program.extend_from_slice(&[0; 3000]);
-    operand
-        .recipe_nodes
-        .push(crate::records::topology::face::DesignFaceRecipeNode {
-            byte_offset: 0,
-            end_byte_offset: 4 * u64::try_from(program.len()).unwrap(),
-            program,
-            recipe_structure: None,
-        });
+    let structure = crate::design::decode::operands::recipe_structure::scan_face_recipe_node(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &program,
+        &mut operand.recipe_search_exhaustions,
+    )
+    .unwrap();
+    assert!(structure.is_none());
     native.design_face_operands.push(operand);
     let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
 

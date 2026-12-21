@@ -1563,13 +1563,11 @@ impl Native {
     /// The canonical JSON text of the records of `id` in `codec`'s arena
     /// `arena`, or `None` where the arena holds none.
     pub(crate) fn record_text(&self, codec: &str, arena: &str, id: &str) -> Option<String> {
-        let copies: Vec<&NativeRecord> = self
-            .0
-            .get(codec)?
-            .arenas
-            .get(arena)?
+        let records = self.0.get(codec)?.arenas.get(arena)?;
+        let start = records.partition_point(|record| record.id() < id);
+        let copies: Vec<&NativeRecord> = records[start..]
             .iter()
-            .filter(|record| record.id() == id)
+            .take_while(|record| record.id() == id)
             .collect();
         (!copies.is_empty()).then(|| crate::give_up::record_text(&copies))
     }

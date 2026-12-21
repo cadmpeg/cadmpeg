@@ -2,12 +2,8 @@
 //! CC0 Fusion API saves of a Join Combine with one, two and three tool bodies.
 
 use std::collections::BTreeSet;
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::test_support::design_facts::{feature, operation, pick_records, wire};
-use crate::F3dCodec;
 
 #[test]
 fn a_join_combine_selects_its_target_and_tools_in_the_state_before_it() {
@@ -27,9 +23,7 @@ fn a_join_combine_selects_its_target_and_tools_in_the_state_before_it() {
         ),
     ];
     for (bytes, tools) in files {
-        let result = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode the corpus file");
+        let result = crate::test_support::native_fixture::decode_full(bytes);
         let ir = result.ir();
         let native = crate::test_support::native_fixture::f3d_native(ir);
         let mut scopes = native

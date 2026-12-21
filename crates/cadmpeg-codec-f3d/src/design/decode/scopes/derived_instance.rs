@@ -183,7 +183,7 @@ fn read_construction(
     }
     targets.sort_unstable();
     targets.dedup();
-    if !targets.contains(&primary_reference.target)
+    if targets.binary_search(&primary_reference.target).is_err()
         || placements
             .iter()
             .any(|entry| targets.binary_search(&entry.reference.target).is_err())

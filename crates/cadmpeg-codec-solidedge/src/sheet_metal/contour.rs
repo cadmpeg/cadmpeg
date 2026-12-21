@@ -50,6 +50,13 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
         let loss_start = losses.len();
         let id = feature_id(entry);
@@ -181,7 +188,10 @@ pub(crate) fn project(
         }
         let incomplete = losses.len() != loss_start;
         if incomplete {
-            if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+            if let Some(feature) = feature_indices
+                .get(&id)
+                .and_then(|&i| ir.design.features.get_mut(i))
+            {
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             }
         }
@@ -189,11 +199,9 @@ pub(crate) fn project(
             if let Some(FeatureOperation::Unresolved {
                 native_options: options,
                 ..
-            }) = ir
-                .design
-                .features
-                .iter_mut()
-                .find(|feature| feature.id == id)
+            }) = feature_indices
+                .get(&id)
+                .and_then(|&i| ir.design.features.get_mut(i))
                 .map(|feature| &mut feature.definition.operation)
             {
                 options.extend(native_options);
@@ -206,7 +214,10 @@ pub(crate) fn project(
                  neutral factor, sides and extent distance natively; its reliefs and width are not stated"
             )),
         );
-        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+        if let Some(feature) = feature_indices
+            .get(&id)
+            .and_then(|&i| ir.design.features.get_mut(i))
+        {
             if let Some(kind) = option_key(FUNCTION) {
                 feature.definition.operation = FeatureOperation::Native {
                     kind,

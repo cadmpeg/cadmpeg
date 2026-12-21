@@ -558,6 +558,10 @@ struct Writer<'ir> {
     /// The members a package holds beside the root layer, or `None` for a
     /// layer that no package holds.
     package: Option<Vec<Member>>,
+    asset_indices: FastMap<&'ir cadmpeg_ir::assets::AssetId, usize>,
+    member_indices: FastMap<u64, Vec<usize>>,
+    member_names: BTreeSet<String>,
+    member_ordinals: BTreeMap<String, usize>,
     /// The source of the files that external assets name.
     assets: Option<&'ir dyn cadmpeg_core::decode::Companions>,
     /// Millimetres per scene unit.
@@ -773,6 +777,17 @@ impl<'ir> Writer<'ir> {
             .within(cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx)),
             above_parts,
             package: None,
+            asset_indices: ir
+                .model
+                .assets
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, a)| (&a.id, i))
+                .collect(),
+            member_indices: FastMap::default(),
+            member_names: BTreeSet::new(),
+            member_ordinals: BTreeMap::new(),
             assets: None,
             millimetres_per_unit,
             metres_per_unit: metres,

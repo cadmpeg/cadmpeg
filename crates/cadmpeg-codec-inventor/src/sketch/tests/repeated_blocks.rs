@@ -2,7 +2,7 @@
 
 use cadmpeg_core::decode::unique_index;
 
-use super::super::place_block_curves;
+use super::super::{block_definition_curves, place_block_curves};
 use super::{block_definition, block_instance, half_disc_inventory, real, PmDcSketchEntityKind};
 
 pub(crate) fn repeated_block_lines(
@@ -41,7 +41,8 @@ pub(crate) fn repeated_block_lines(
         .into_iter()
         .flat_map(|(ordinal, translation)| {
             let instance = block_instance(ordinal, [0x0111, 0x00ca], &[translation, 0.0]);
-            place_block_curves(&instance, sketch, &inventory, &entities, |_| {
+            let curves = block_definition_curves(&instance, &inventory.entities);
+            place_block_curves(&instance, sketch, &curves, &entities, |_| {
                 crate::sketch::read::LineDecision::Project
             })
             .expect("placed definition")

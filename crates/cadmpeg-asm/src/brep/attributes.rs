@@ -451,7 +451,17 @@ pub fn attribute_chain_color_carrier<'a>(
     mut by_index: impl FnMut(i64) -> Option<&'a Record>,
 ) -> Option<(&'a Record, DirectAttributeColor)> {
     let mut current = entity.ref_at(0)?;
-    for _ in 0..max_steps {
+    let mut inline = [0; 8];
+    let mut overflow: super::FastSet<i64> = super::FastSet::default();
+    for step in 0..max_steps {
+        if inline[..step.min(8)].contains(&current) {
+            return None;
+        }
+        if step < 8 {
+            inline[step] = current;
+        } else if !overflow.insert(current) {
+            return None;
+        }
         let record = by_index(current)?;
         if let Some(color) = direct_attribute_color(record) {
             return Some((record, color));
@@ -497,7 +507,17 @@ pub(super) fn attribute_chain_name_with<'a>(
     mut by_index: impl FnMut(i64) -> Option<&'a Record>,
 ) -> Option<&'a str> {
     let mut current = entity.ref_at(0)?;
-    for _ in 0..max_steps {
+    let mut inline = [0; 8];
+    let mut overflow: super::FastSet<i64> = super::FastSet::default();
+    for step in 0..max_steps {
+        if inline[..step.min(8)].contains(&current) {
+            return None;
+        }
+        if step < 8 {
+            inline[step] = current;
+        } else if !overflow.insert(current) {
+            return None;
+        }
         let record: &'a Record = by_index(current)?;
         if record.name == "string_attrib-name_attrib-gen-attrib" {
             let mut values = record.tokens.iter().filter_map(|token| match token {

@@ -4,21 +4,15 @@
 //! Each save extrudes a 2 mm New Body along +Z from a profile on the root XY
 //! plane beside a plate that spans z 0..3.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{pick_records, picks, rows, scalar, wire};
-use crate::F3dCodec;
 
 /// The document, and the second Extrude. The decode charges no assumed
 /// start-offset direction.
 fn tool_extrude(bytes: &[u8]) -> (Value, Value) {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+    let result = crate::test_support::native_fixture::decode_full(bytes);
     assert!(
         !result
             .report()

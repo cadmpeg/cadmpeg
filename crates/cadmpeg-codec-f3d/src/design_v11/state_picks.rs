@@ -518,6 +518,7 @@ struct OperandSlots<'a> {
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
+    edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     group_selected: HashMap<OperandKey<'a>, GroupSelected>,
     changed_reference_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
@@ -741,6 +742,17 @@ impl<'a> OperandSlots<'a> {
                 .entry(key)
                 .or_insert(slots.map(|slots| (slots, false)));
         }
+        let mut assumptions = std::collections::HashMap::new();
+        for operand in &records.design_edge_operands {
+            if let Some(stream) = native_stream(&operand.id)
+                .filter(|_| crate::design::edge_resolve::side_neighbor_assumed(operand))
+            {
+                assumptions
+                    .entry((stream, operand.scope_record_index, operand.record_index()))
+                    .or_insert_with(Vec::new)
+                    .push(operand);
+            }
+        }
         for (key, slot) in unique(records.design_edge_operands.iter().filter_map(|operand| {
             let stream = native_stream(&operand.id)?;
             let key = (stream, operand.scope_record_index, operand.record_index());
@@ -759,16 +771,8 @@ impl<'a> OperandSlots<'a> {
             ))
         })) {
             if let Some((_, true)) = slot {
-                for operand in &records.design_edge_operands {
-                    if (
-                        native_stream(&operand.id),
-                        operand.scope_record_index,
-                        operand.record_index(),
-                    ) == (Some(key.0), key.1, key.2)
-                        && crate::design::edge_resolve::side_neighbor_assumed(operand)
-                    {
-                        crate::design::edge_resolve::note_side_neighbor_assumption(operand, losses);
-                    }
+                for operand in assumptions.get(&key).into_iter().flatten() {
+                    crate::design::edge_resolve::note_side_neighbor_assumption(operand, losses);
                 }
             }
             edges
@@ -779,6 +783,21 @@ impl<'a> OperandSlots<'a> {
                     }
                 })
                 .or_insert(slot.map(|(slot, inferred)| (vec![slot], inferred)));
+        }
+        let mut edge_sources = HashMap::new();
+        for (key, source) in unique(records.design_edge_operands.iter().filter_map(|operand| {
+            let stream = native_stream(&operand.id)?;
+            let key = (stream, operand.scope_record_index, operand.record_index());
+            if matches!(
+                member_unresolved.get(&key).map(|entry| entry.reason),
+                Some(DesignUnresolvedMemberReason::ConflictingIdentities)
+            ) {
+                return None;
+            }
+            crate::design::edge_resolve::resolved_edge_operand(operand)?;
+            Some((key, operand.resolved_edge_source.as_deref()?))
+        })) {
+            edge_sources.insert(key, source);
         }
         for (key, slot) in unique(records.design_entity_selection_operands.iter().filter_map(
             |operand| {
@@ -886,6 +905,7 @@ impl<'a> OperandSlots<'a> {
             bodies,
             faces,
             edges,
+            edge_sources,
             vertices,
             group_selected,
             changed_reference_candidates,
@@ -3186,6 +3206,16 @@ impl FeatureWalker<'_, '_> {
             return "the decoded design holds no input state for the feature".to_owned();
         }
         let key = (self.stream, self.scope_record_index, record);
+        let edge_source = if expected == ExpectedKind::Edge || expected == ExpectedKind::Any {
+            self.slots
+                .edge_sources
+                .get(&key)
+                .copied()
+                .flatten()
+                .or(self.brep_source)
+        } else {
+            self.brep_source
+        };
         if let Some((kind, slots, _)) = self.slots.resolve(key, expected).or_else(|| {
             self.slots
                 .datum_face_candidates
@@ -3193,6 +3223,11 @@ impl FeatureWalker<'_, '_> {
                 .as_ref()
                 .map(|slots| (EntityKind::Face, slots.clone(), true))
         }) {
+            let source = if kind == EntityKind::Edge {
+                edge_source
+            } else {
+                self.brep_source
+            };
             let entity = match kind {
                 EntityKind::Body => "body",
                 EntityKind::Face => "face",
@@ -3205,9 +3240,9 @@ impl FeatureWalker<'_, '_> {
                 );
             }
             for &slot in &slots {
-                let count =
-                    self.states
-                        .slot_entities(stored, self.prefix, self.brep_source, kind, slot);
+                let count = self
+                    .states
+                    .slot_entities(stored, self.prefix, source, kind, slot);
                 if count != 1 {
                     return format!(
                         "{entity} slot {slot} matches {count} {entity}s of the input state"
@@ -3290,6 +3325,20 @@ impl FeatureWalker<'_, '_> {
             }
         }
         let (kind, slots, inferred) = slot_resolution?;
+        let source = if kind == EntityKind::Edge && !asm_slot_direct {
+            u32::try_from(value)
+                .ok()
+                .and_then(|record| {
+                    self.slots
+                        .edge_sources
+                        .get(&(self.stream, self.scope_record_index, record))
+                        .copied()
+                        .flatten()
+                })
+                .or(self.brep_source)
+        } else {
+            self.brep_source
+        };
         let datum_candidates = self.datum_element
             && u32::try_from(value).ok().is_some_and(|record| {
                 self.slots.datum_face_candidates.contains_key(&(
@@ -3306,16 +3355,16 @@ impl FeatureWalker<'_, '_> {
             if self.datum_element {
                 match self
                     .states
-                    .slot_entities(stored, self.prefix, self.brep_source, kind, slot)
+                    .slot_entities(stored, self.prefix, source, kind, slot)
                 {
                     0 if datum_candidates => continue,
                     1 => {}
                     _ => return None,
                 }
             }
-            let entity =
-                self.states
-                    .match_slot(stored, self.prefix, self.brep_source, kind, slot)?;
+            let entity = self
+                .states
+                .match_slot(stored, self.prefix, source, kind, slot)?;
             if !resolved.contains(&entity) {
                 resolved.push(entity);
             }
@@ -3526,9 +3575,16 @@ impl FeatureWalker<'_, '_> {
         if stored.is_empty() {
             return None;
         }
-        let candidates =
-            self.states
-                .edge_slot_candidates(stored, self.prefix, self.brep_source, slots[0]);
+        let source = self
+            .slots
+            .edge_sources
+            .get(&key)
+            .copied()
+            .flatten()
+            .or(self.brep_source);
+        let candidates = self
+            .states
+            .edge_slot_candidates(stored, self.prefix, source, slots[0]);
         if candidates.len() > 1 {
             return Some(PickResolution::Unresolved(UnresolvedPick {
                 reason: UnresolvedPickReason::MultipleCandidates,
@@ -3538,7 +3594,7 @@ impl FeatureWalker<'_, '_> {
         if candidates.is_empty()
             && self
                 .states
-                .edge_slot_in_other_state(stored, self.prefix, self.brep_source, slots[0])
+                .edge_slot_in_other_state(stored, self.prefix, source, slots[0])
         {
             return Some(PickResolution::Unresolved(UnresolvedPick {
                 reason: UnresolvedPickReason::DifferentEvaluation,

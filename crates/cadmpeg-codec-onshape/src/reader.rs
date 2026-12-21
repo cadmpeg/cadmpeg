@@ -161,6 +161,45 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
         ),
     );
 }
+
+// Keep the existing quote-delimited byte comparison, including across writes.
+// A token longer than every occurrence ID can be discarded immediately.
+struct OccurrenceCounts<'a> {
+    counts: std::collections::HashMap<&'a [u8], usize>,
+    longest: usize,
+    token: Vec<u8>,
+    skipped: bool,
+}
+
+impl std::io::Write for OccurrenceCounts<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        for chunk in bytes.split_inclusive(|byte| *byte == b'"') {
+            let part = chunk.strip_suffix(b"\"");
+            let fragment = part.unwrap_or(chunk);
+            if fragment.len() > self.longest - self.token.len() {
+                self.skipped = true;
+            }
+            if !self.skipped {
+                self.token.extend_from_slice(fragment);
+            }
+            if part.is_some() {
+                if !self.skipped {
+                    if let Some(count) = self.counts.get_mut(self.token.as_slice()) {
+                        *count += 1;
+                    }
+                }
+                self.token.clear();
+                self.skipped = false;
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 pub(super) fn part_studio_bodies(model: &mut Model) {
     use cadmpeg_ir::products::owner;
     let rows = &model.ir.model;
@@ -216,20 +255,21 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     {
         return;
     }
-    let Ok(text) = json::to_string(&model.ir) else {
-        return;
-    };
-    let mut counts: std::collections::HashMap<_, _> = rows
+    let counts: std::collections::HashMap<_, _> = rows
         .occurrences
         .iter()
-        .map(|o| (o.id.as_str(), 0usize))
+        .map(|o| (o.id.as_str().as_bytes(), 0usize))
         .collect();
-    for token in text.split('"') {
-        if let Some(count) = counts.get_mut(token) {
-            *count += 1;
-        }
+    let mut counter = OccurrenceCounts {
+        longest: counts.keys().map(|key| key.len()).max().unwrap_or_default(),
+        counts,
+        token: Vec::new(),
+        skipped: false,
+    };
+    if json::to_writer(&mut counter, &model.ir).is_err() {
+        return;
     }
-    let named = |id: &str| counts[id];
+    let named = |id: &str| counter.counts[id.as_bytes()];
     if rows
         .occurrences
         .iter()

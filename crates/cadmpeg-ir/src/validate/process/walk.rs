@@ -51,18 +51,24 @@ pub(super) struct Found {
     pub(super) picks: Vec<(At, Picked)>,
 }
 
+/// Match strict JSON pointer ancestors, nearest first. Escaped keys contain no slash.
+pub(super) fn enclosing<'a, T>(rows: &'a [(At, T)]) -> impl Fn(&str) -> Option<&'a T> {
+    let by_path = rows
+        .iter()
+        .map(|(at, value)| (at.as_str(), value))
+        .collect::<std::collections::HashMap<_, _>>();
+    move |at| {
+        at.rmatch_indices('/')
+            .find_map(|(end, _)| by_path.get(&at[..end]).copied())
+    }
+}
+
 impl Found {
     /// Each pick that a selection holds, with that selection's anchor.
     pub(super) fn anchored_picks(&self) -> impl Iterator<Item = (&str, &Anchor, &Picked)> {
-        self.picks.iter().filter_map(|(at, pick)| {
-            let (_, anchor) = self
-                .anchors
-                .iter()
-                .filter(|(selection, _)| {
-                    at.strip_prefix(selection.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-                })
-                .max_by_key(|(selection, _)| selection.len())?;
+        let anchors = enclosing(&self.anchors);
+        self.picks.iter().filter_map(move |(at, pick)| {
+            let anchor = anchors(at)?;
             Some((at.as_str(), anchor, pick))
         })
     }

@@ -1094,6 +1094,7 @@ impl<'a> PlaneTopoState<'a> {
             let prev = self.shells.insert(key, shell.region.as_str());
             undo.upserted_shells.push((key, prev));
         }
+        let mut seen_faces = std::collections::HashSet::new();
         for face in &delta.records.faces {
             let key = face.id.as_str();
             let entry = FaceEntry {
@@ -1101,12 +1102,7 @@ impl<'a> PlaneTopoState<'a> {
                 shell: face.shell.as_str(),
             };
             let prev = self.faces.insert(key, entry);
-            if prev.is_some()
-                && undo
-                    .upserted_faces
-                    .iter()
-                    .any(|(seen_key, _)| *seen_key == key)
-            {
+            if !seen_faces.insert(key) {
                 self.has_dup_faces = true;
             }
             undo.upserted_faces.push((key, prev));

@@ -29,6 +29,13 @@ pub(super) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let feature_indices = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for entry in listed {
         if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
             continue;
@@ -49,11 +56,9 @@ pub(super) fn project(
         if types.class_name(source.form, source.flags) != Some("CLSID_JMPartReference") {
             continue;
         }
-        let Some(feature) = ir
-            .design
-            .features
-            .iter_mut()
-            .find(|f| f.id == feature_id(entry.object))
+        let Some(feature) = feature_indices
+            .get(&feature_id(entry.object))
+            .and_then(|&i| ir.design.features.get_mut(i))
         else {
             continue;
         };
@@ -155,10 +160,11 @@ pub(super) fn project(
         if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
             continue;
         }
-        if let Some(feature) = ir.design.features.iter_mut().find(|f| {
-            f.id == feature_id(entry.object)
-                && matches!(f.definition.operation, FeatureOperation::Native { .. })
-        }) {
+        if let Some(feature) = feature_indices
+            .get(&feature_id(entry.object))
+            .and_then(|&i| ir.design.features.get_mut(i))
+            .filter(|f| matches!(f.definition.operation, FeatureOperation::Native { .. }))
+        {
             feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             losses.push(SolidEdgeLossCode::FeatureKindUnknown.note("part-copy first source slot does not name a readable CLSID_JMPartReference; the operation stays native"));
         }

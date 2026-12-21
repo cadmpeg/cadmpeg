@@ -721,7 +721,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
         }
         let pattern_plane = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
         assert!(sectioned_area_curves_coplanar(
-            &ir,
+            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
             [1, 3].into_iter(),
             pattern_plane,
             0.001,
@@ -746,7 +746,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
             .unwrap();
         }
         assert!(!sectioned_area_curves_coplanar(
-            &ir,
+            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
             [1, 3].into_iter(),
             pattern_plane,
             0.001,
@@ -803,7 +803,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
             Vec::new(),
         );
         assert!(sectioned_area_valid(
-            &ir,
+            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
             &record,
             &entries,
             0,
@@ -817,7 +817,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
         )
         .unwrap());
         assert!(!sectioned_area_valid(
-            &ir,
+            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
             &record,
             &entries,
             0,
@@ -854,7 +854,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
         ])
         .expect("affine transform");
         assert!(sectioned_area_valid(
-            &ir,
+            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
             &record,
             &entries,
             0,
@@ -942,7 +942,7 @@ fn sectioned_area_form1_allows_a_null_boundary_and_requires_an_island() {
         };
 
         assert!(sectioned_area_valid(
-            &ir,
+            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
             &record(1),
             &entries,
             1,
@@ -956,7 +956,7 @@ fn sectioned_area_form1_allows_a_null_boundary_and_requires_an_island() {
         )
         .unwrap());
         assert!(!sectioned_area_valid(
-            &ir,
+            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
             &record(0),
             &entries,
             1,
@@ -970,7 +970,7 @@ fn sectioned_area_form1_allows_a_null_boundary_and_requires_an_island() {
         )
         .unwrap());
         assert!(!sectioned_area_valid(
-            &ir,
+            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
             &record(1),
             &entries,
             0,

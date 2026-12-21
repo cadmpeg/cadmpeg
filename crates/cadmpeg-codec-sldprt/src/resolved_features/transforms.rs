@@ -355,6 +355,10 @@ pub(super) fn dimensioned_circle_surface_transforms(
         normal.x * u_axis.y - normal.y * u_axis.x,
     );
     let mut targets_by_radius = HashMap::<GridCoordinate, HashSet<GridPoint>>::new();
+    let target_radii = circles
+        .iter()
+        .map(|(_, radius)| *radius)
+        .collect::<HashSet<_>>();
     for surface in surfaces {
         let Some(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = surface.geometry.solved()
         else {
@@ -371,10 +375,7 @@ pub(super) fn dimensioned_circle_surface_transforms(
             continue;
         }
         let radius_key = GridCoordinate::new(radius, quantum);
-        if !circles
-            .iter()
-            .any(|(_, candidate)| *candidate == radius_key)
-        {
+        if !target_radii.contains(&radius_key) {
             continue;
         }
         let delta = cadmpeg_ir::math::Vector3::new(

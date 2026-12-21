@@ -303,10 +303,21 @@ fn read(
     let mut moved = Vec::new();
     let mut claimed = HashMap::new();
     let mut bodies_by_owner = HashMap::new();
+    let mut owners_by_body: HashMap<&BodyId, Option<&ProductDefinitionId>> = HashMap::new();
     for definition in sources.definitions {
         bodies_by_owner
             .entry(&definition.id)
             .or_insert_with(|| definition.bodies.iter().collect::<BTreeSet<_>>());
+        for body in &definition.bodies {
+            owners_by_body
+                .entry(body)
+                .and_modify(|slot| {
+                    if *slot != Some(&definition.id) {
+                        *slot = None;
+                    }
+                })
+                .or_insert(Some(&definition.id));
+        }
     }
     for (index, feature) in features.iter_mut().enumerate() {
         feature.owner = owners.remove(&feature.scope).flatten();
@@ -334,11 +345,18 @@ fn read(
             let output_owner = if outside == 0 {
                 None
             } else {
-                let mut holders = sources.definitions.iter().filter(|definition| {
-                    outputs.iter().all(|body| definition.bodies.contains(*body))
-                });
-                match (holders.next(), holders.next()) {
-                    (Some(holder), None) => Some(holder.id.clone()),
+                let mut iter = outputs.iter();
+                let first = iter
+                    .next()
+                    .and_then(|body| owners_by_body.get(body).copied().flatten());
+                match first {
+                    Some(holder)
+                        if iter.all(|body| {
+                            owners_by_body.get(body).copied().flatten() == Some(holder)
+                        }) =>
+                    {
+                        Some(holder.clone())
+                    }
                     _ => None,
                 }
             };
@@ -412,6 +430,15 @@ fn follow_consumed_inputs(
     mut moved: Vec<(usize, ProductDefinitionId)>,
     listed: &BTreeMap<SketchId, ProductDefinitionId>,
 ) {
+    if moved.is_empty() {
+        return;
+    }
+    let mut consumers: Vec<Vec<usize>> = vec![Vec::new(); features.len()];
+    for (consumer_idx, inputs) in consumed.iter().enumerate() {
+        for &input in inputs {
+            consumers[input].push(consumer_idx);
+        }
+    }
     while let Some((feature, owner)) = moved.pop() {
         for &input in &consumed[feature] {
             let row = &features[input];
@@ -425,9 +452,9 @@ fn follow_consumed_inputs(
             }
             let elsewhere =
                 |sketch: &SketchId| listed.get(sketch).is_some_and(|holder| *holder != owner);
-            let all_consumers_moved = consumed.iter().zip(&*features).all(|(inputs, consumer)| {
-                !inputs.contains(&input) || consumer.owner.as_ref() == Some(&owner)
-            });
+            let all_consumers_moved = consumers[input]
+                .iter()
+                .all(|&consumer| features[consumer].owner.as_ref() == Some(&owner));
             if all_consumers_moved && !row.sketch.as_ref().is_some_and(elsewhere) {
                 features[input].owner = Some(owner.clone());
                 moved.push((input, owner.clone()));

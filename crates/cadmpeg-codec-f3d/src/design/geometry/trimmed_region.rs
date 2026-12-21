@@ -6,6 +6,7 @@ use super::nurbs_intersections::{split_parameters_for_spans, NurbsSpans};
 use super::{directed_angle_parameter, point_distance, point_segment_distance};
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
+use crate::history_records::fast_map::FastMap;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -14,8 +15,8 @@ use cadmpeg_ir::math::planar::line_projection_parameter;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint2;
-use std::collections::HashMap;
 use std::f64::consts::TAU;
+use std::sync::{Arc, PoisonError, RwLock};
 
 /// Largest distance in millimetres between a point and a curve for matching a
 /// curve endpoint or cut parameter.
@@ -77,6 +78,137 @@ struct RingStep<'a> {
     to: f64,
 }
 
+pub(super) struct TrimmedSketchData {
+    curves: Vec<(SketchEntityId, TrimmedCurve, [Point2; 2])>,
+    by_id: FastMap<SketchEntityId, usize>,
+    points: Vec<Point2>,
+    eps_cut: f64,
+    eps_end: f64,
+    eps_gap: f64,
+    pieces_cache: RwLock<FastMap<usize, Option<Arc<Vec<CoveredPiece>>>>>,
+}
+
+type TrimmedSketchKey = (usize, usize, usize, u64);
+type TrimmedSketchMap = FastMap<TrimmedSketchKey, Option<Arc<TrimmedSketchData>>>;
+
+/// Thread-safe cache of precomputed trimmed-sketch intersection data, keyed by
+/// `(sketch_ptr, entities_ptr, entities_len, tolerance.to_bits())`.
+#[derive(Default)]
+pub(crate) struct TrimmedSketchCache {
+    entries: RwLock<TrimmedSketchMap>,
+}
+
+impl TrimmedSketchCache {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn get_or_build(
+        &self,
+        sketch: &Sketch,
+        entities: &[SketchEntity],
+        tolerance: f64,
+    ) -> Option<Arc<TrimmedSketchData>> {
+        let key = (
+            std::ptr::from_ref(sketch).addr(),
+            entities.as_ptr().addr(),
+            entities.len(),
+            tolerance.to_bits(),
+        );
+        if let Some(hit) = self
+            .entries
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned()
+        {
+            return hit;
+        }
+        let built = TrimmedSketchData::build(sketch, entities, tolerance).map(Arc::new);
+        self.entries
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key)
+            .or_insert_with(|| built.clone())
+            .clone()
+    }
+}
+
+impl TrimmedSketchData {
+    fn build(sketch: &Sketch, entities: &[SketchEntity], tolerance: f64) -> Option<Self> {
+        let mut curves = Vec::new();
+        let mut by_id = FastMap::default();
+        for entity in entities {
+            if entity.sketch != sketch.id || entity.construction {
+                continue;
+            }
+            let Some(curve) = TrimmedCurve::from_entity(entity) else {
+                continue;
+            };
+            let bounds = curve.bounds();
+            let index = curves.len();
+            by_id.insert(entity.id().clone(), index);
+            curves.push((entity.id().clone(), curve, bounds));
+        }
+
+        let eps_cut = tolerance.max(EPS_CUT_MM);
+        let eps_end = (EPS_USE_END_FACTOR * tolerance).max(EPS_USE_END_FLOOR_MM);
+        let eps_gap = (EPS_RING_GAP_FACTOR * tolerance).max(EPS_RING_GAP_FLOOR_MM);
+
+        let work = super::ProfileGeometryWork::new();
+        let nodes = super::arrangement_intersection_nodes(sketch, entities, false, eps_cut, &work)?;
+        let points = intersection_points(&curves, nodes, eps_cut)?;
+        Some(Self {
+            curves,
+            by_id,
+            points,
+            eps_cut,
+            eps_end,
+            eps_gap,
+            pieces_cache: RwLock::default(),
+        })
+    }
+
+    fn pieces(&self, curve_index: usize) -> Option<Arc<Vec<CoveredPiece>>> {
+        if let Some(hit) = self
+            .pieces_cache
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&curve_index)
+            .cloned()
+        {
+            return hit;
+        }
+        let built = compute_pieces(
+            &self.curves,
+            curve_index,
+            &self.points,
+            self.eps_cut,
+            self.eps_end,
+        )
+        .map(Arc::new);
+        self.pieces_cache
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(curve_index)
+            .or_insert_with(|| built.clone())
+            .clone()
+    }
+
+    fn resolve(
+        &self,
+        outer: &[SketchProfileBoundaryUse],
+        holes: &[Vec<SketchProfileBoundaryUse>],
+    ) -> Option<SketchRegion> {
+        let outer = orient_ring(self, outer, false)?;
+        let holes = holes
+            .iter()
+            .map(|hole| orient_ring(self, hole, true))
+            .collect::<Option<Vec<_>>>()?;
+        Some(SketchRegion { outer, holes })
+    }
+}
+
 /// Resolves a trimmed sketch region `(outer, holes)` directly from the sketch's
 /// entities and `NurbsSpans`, returning `None` if any curve is unreadable, cuts
 /// do not match the boundary uses, or the rings do not close with nonzero area.
@@ -87,52 +219,23 @@ pub(crate) fn trimmed_sketch_region(
     holes: &[Vec<SketchProfileBoundaryUse>],
     tolerance: f64,
 ) -> Option<SketchRegion> {
-    let mut curves = Vec::new();
-    let mut by_id = HashMap::new();
-    for entity in entities {
-        if entity.sketch != sketch.id || entity.construction {
-            continue;
-        }
-        let Some(curve) = TrimmedCurve::from_entity(entity) else {
-            continue;
-        };
-        let index = curves.len();
-        by_id.insert(entity.id(), index);
-        curves.push((entity.id(), curve));
-    }
+    let data = TrimmedSketchData::build(sketch, entities, tolerance)?;
+    data.resolve(outer, holes)
+}
 
-    let eps_cut = tolerance.max(EPS_CUT_MM);
-    let eps_end = (EPS_USE_END_FACTOR * tolerance).max(EPS_USE_END_FLOOR_MM);
-    let eps_gap = (EPS_RING_GAP_FACTOR * tolerance).max(EPS_RING_GAP_FLOOR_MM);
-
-    let work = super::ProfileGeometryWork::new();
-    let nodes = super::arrangement_intersection_nodes(sketch, entities, false, eps_cut, &work)?;
-    let points = intersection_points(&curves, nodes, eps_cut)?;
-    let mut pieces_cache = HashMap::<usize, Vec<CoveredPiece>>::new();
-    let outer = orient_ring(
-        &curves,
-        &by_id,
-        &mut pieces_cache,
-        &points,
-        outer,
-        false,
-        (eps_cut, eps_end, eps_gap),
-    )?;
-    let holes = holes
-        .iter()
-        .map(|hole| {
-            orient_ring(
-                &curves,
-                &by_id,
-                &mut pieces_cache,
-                &points,
-                hole,
-                true,
-                (eps_cut, eps_end, eps_gap),
-            )
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(SketchRegion { outer, holes })
+/// Resolves a trimmed sketch region `(outer, holes)` using a shared
+/// [`TrimmedSketchCache`] so intersection nodes and cut pieces are computed
+/// once per `(sketch, entities, tolerance)`.
+pub(crate) fn trimmed_sketch_region_cached(
+    cache: &TrimmedSketchCache,
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    outer: &[SketchProfileBoundaryUse],
+    holes: &[Vec<SketchProfileBoundaryUse>],
+    tolerance: f64,
+) -> Option<SketchRegion> {
+    let data = cache.get_or_build(sketch, entities, tolerance)?;
+    data.resolve(outer, holes)
 }
 
 impl TrimmedCurve {
@@ -161,6 +264,23 @@ impl TrimmedCurve {
                 spans: NurbsSpans::build(curve)?,
             }),
             _ => None,
+        }
+    }
+
+    fn bounds(&self) -> [Point2; 2] {
+        match self {
+            Self::Line { start, end } => [
+                Point2::new(start.u.min(end.u), start.v.min(end.v)),
+                Point2::new(start.u.max(end.u), start.v.max(end.v)),
+            ],
+            Self::Circle { center, radius } | Self::Arc { center, radius, .. } => {
+                let r = *radius;
+                [
+                    Point2::new(center.u - r, center.v - r),
+                    Point2::new(center.u + r, center.v + r),
+                ]
+            }
+            Self::Nurbs { spans } => spans.bounds(),
         }
     }
 
@@ -231,33 +351,41 @@ impl TrimmedCurve {
     }
 }
 
+/// Relative coordinate slack added to bounding-box prefilters so floating-point
+/// rounding never skips a point within `eps_cut` of a curve.
+const BOX_FILTER_SCALE_SLACK: f64 = 1.0e-12;
+
+fn point_in_box(pt: Point2, [lo, hi]: [Point2; 2], eps_cut: f64) -> bool {
+    if !lo.u.is_finite()
+        || !lo.v.is_finite()
+        || !hi.u.is_finite()
+        || !hi.v.is_finite()
+        || !eps_cut.is_finite()
+    {
+        return true;
+    }
+    let scale = lo.u.abs().max(hi.u.abs()).max(lo.v.abs()).max(hi.v.abs());
+    let margin = eps_cut + scale * BOX_FILTER_SCALE_SLACK;
+    pt.u >= lo.u - margin && pt.u <= hi.u + margin && pt.v >= lo.v - margin && pt.v <= hi.v + margin
+}
+
 fn orient_ring(
-    curves: &[(&SketchEntityId, TrimmedCurve)],
-    by_id: &HashMap<&SketchEntityId, usize>,
-    pieces_cache: &mut HashMap<usize, Vec<CoveredPiece>>,
-    points: &[Point2],
+    data: &TrimmedSketchData,
     ring: &[SketchProfileBoundaryUse],
     hole: bool,
-    (eps_cut, eps_end, eps_gap): (f64, f64, f64),
 ) -> Option<Vec<BoundaryUse>> {
+    let curves = &data.curves;
+    let eps_end = data.eps_end;
+    let eps_gap = data.eps_gap;
     if ring.is_empty() {
         return None;
     }
     let mut steps = Vec::new();
     for usage in ring {
-        let curve_index = *by_id.get(&usage.entity)?;
-        if let std::collections::hash_map::Entry::Vacant(entry) = pieces_cache.entry(curve_index) {
-            entry.insert(compute_pieces(
-                curves,
-                curve_index,
-                points,
-                eps_cut,
-                eps_end,
-            )?);
-        }
-        let (_, curve) = &curves[curve_index];
-        let pieces = &pieces_cache[&curve_index];
-        let mut covered = cover_curve(curve, pieces, usage.parameter_range.endpoints(), eps_end)?;
+        let curve_index = *data.by_id.get(&usage.entity)?;
+        let pieces = data.pieces(curve_index)?;
+        let (_, curve, _) = &curves[curve_index];
+        let mut covered = cover_curve(curve, &pieces, usage.parameter_range.endpoints(), eps_end)?;
         if usage.reversed {
             covered.reverse();
         }
@@ -268,7 +396,7 @@ fn orient_ring(
                 (piece.from, piece.to)
             };
             steps.push(RingStep {
-                entity: curves[curve_index].0,
+                entity: &curves[curve_index].0,
                 curve_index,
                 fragment: piece.fragment,
                 from,
@@ -339,16 +467,16 @@ fn orient_ring(
 }
 
 fn intersection_points(
-    curves: &[(&SketchEntityId, TrimmedCurve)],
+    curves: &[(SketchEntityId, TrimmedCurve, [Point2; 2])],
     mut points: Vec<Point2>,
     eps_cut: f64,
 ) -> Option<Vec<Point2>> {
-    for (_, curve) in curves {
+    for (_, curve, _) in curves {
         if let Some(ends) = curve.endpoints() {
             points.extend(ends);
         }
     }
-    for (_, curve) in curves {
+    for (_, curve, _) in curves {
         if let TrimmedCurve::Circle { center, radius } = curve {
             let angles = super::arrangement_circle_angles(
                 &points,
@@ -373,20 +501,28 @@ fn intersection_points(
 }
 
 fn compute_pieces(
-    curves: &[(&SketchEntityId, TrimmedCurve)],
+    curves: &[(SketchEntityId, TrimmedCurve, [Point2; 2])],
     curve_index: usize,
     points: &[Point2],
     eps_cut: f64,
     eps_end: f64,
 ) -> Option<Vec<CoveredPiece>> {
-    let (_, curve) = &curves[curve_index];
+    let (_, curve, curve_bounds) = &curves[curve_index];
     let bounds = match curve {
         TrimmedCurve::Nurbs { spans } => {
-            split_parameters_for_spans(spans, curve.domain(), points, eps_cut)?
+            let filtered: Vec<Point2> = points
+                .iter()
+                .copied()
+                .filter(|&pt| point_in_box(pt, *curve_bounds, eps_cut))
+                .collect();
+            split_parameters_for_spans(spans, curve.domain(), &filtered, eps_cut)?
         }
         TrimmedCurve::Circle { center, radius } => {
             let mut cuts = Vec::new();
             for pt in points.iter().copied() {
+                if !point_in_box(pt, *curve_bounds, eps_cut) {
+                    continue;
+                }
                 if (point_distance(pt, *center) - radius).abs() <= eps_cut {
                     cuts.push((pt.v - center.v).atan2(pt.u - center.u).rem_euclid(TAU));
                 }
@@ -423,6 +559,9 @@ fn compute_pieces(
             }
             let mut params = vec![0.0, 1.0];
             for pt in points.iter().copied() {
+                if !point_in_box(pt, *curve_bounds, eps_cut) {
+                    continue;
+                }
                 if point_segment_distance(pt, (*start, *end)) <= eps_cut {
                     if let Some(p) = line_projection_parameter(*start, *end, pt) {
                         let p = p.get();
@@ -442,6 +581,9 @@ fn compute_pieces(
         } => {
             let mut params = vec![*start, *end];
             for pt in points.iter().copied() {
+                if !point_in_box(pt, *curve_bounds, eps_cut) {
+                    continue;
+                }
                 if (point_distance(pt, *center) - radius).abs() <= eps_cut {
                     let angle = (pt.v - center.v).atan2(pt.u - center.u);
                     if let Some(frac) = directed_angle_parameter(angle, *start, *end) {

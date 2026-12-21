@@ -2015,6 +2015,27 @@ pub(crate) fn project(
 
     let mut read_entities = Vec::new();
     let mut block_curves = Vec::new();
+    let mut placed_by_sketch = HashMap::<_, Vec<usize>>::new();
+    let mut definitions = HashMap::<_, Vec<_>>::new();
+    for entity in &inventory.entities {
+        if matches!(
+            entity.kind,
+            PmDcSketchEntityKind::Line { .. }
+                | PmDcSketchEntityKind::Circle { .. }
+                | PmDcSketchEntityKind::Ellipse { .. }
+        ) {
+            definitions
+                .entry((
+                    entity.identity.segment_token.as_str(),
+                    entity.sketch.index(),
+                ))
+                .or_default()
+                .push(entity);
+        }
+    }
+    for curves in definitions.values_mut() {
+        curves.sort_by_key(|entity| entity.identity.record_ordinal);
+    }
     let mut projected_edges: Vec<(String, u32)> = Vec::new();
     let mut unresolved_projection_sources = 0usize;
     let mut unresolved_entities = 0usize;
@@ -2073,14 +2094,26 @@ pub(crate) fn project(
         if curve::is_non_geometric(entity) {
             unresolved_entities += 1;
             if let Some(id) = sketch_id(sketch) {
-                let count = block_definition_curves(entity, &inventory.entities).len();
+                let curves = match entity.kind {
+                    PmDcSketchEntityKind::BlockInstance { definition, .. } => definitions
+                        .get(&(entity.identity.segment_token.as_str(), definition.index()))
+                        .map_or(&[][..], Vec::as_slice),
+                    _ => &[],
+                };
+                let count = curves.len();
                 ctx.charge_entities(
                     u64::try_from(count).map_err(CodecError::malformed)?,
                     "project Inventor sketch block curves",
                 )?;
                 if let Some((placed, native)) =
-                    place_block_curves(entity, &id, inventory, &raw_entities, line_decision)
+                    place_block_curves(entity, &id, curves, &raw_entities, line_decision)
                 {
+                    if !placed.is_empty() {
+                        placed_by_sketch
+                            .entry(id.clone())
+                            .or_default()
+                            .push(block_curves.len());
+                    }
                     block_curves.push(placed);
                     for decision in native {
                         match decision {
@@ -2239,10 +2272,8 @@ pub(crate) fn project(
             .filter(|entity| !construction_unknown(entity))
             .collect::<Vec<_>>();
         let mut loops = build_profiles(&profile_entities);
-        for placed in block_curves
-            .iter()
-            .filter(|placed| placed.first().is_some_and(|curve| curve.sketch == id))
-        {
+        for &at in placed_by_sketch.get(&id).into_iter().flatten() {
+            let placed = &block_curves[at];
             loops.extend(build_profiles(
                 &placed
                     .iter()
@@ -4539,6 +4570,7 @@ impl BlockPlacement {
 }
 
 /// The curves of a block instance's definition, in record order.
+#[cfg(test)]
 pub(crate) fn block_definition_curves<'a>(
     instance: &PmDcSketchEntity,
     entities: impl IntoIterator<Item = &'a PmDcSketchEntity>,
@@ -4652,7 +4684,7 @@ pub(crate) fn block_curve_id(
 fn place_block_curves(
     instance: &PmDcSketchEntity,
     sketch: &SketchId,
-    inventory: &SketchInventory,
+    curves: &[&PmDcSketchEntity],
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
     line_decision: impl Fn(&PmDcSketchEntity) -> read::LineDecision,
 ) -> Option<(Vec<read::ReadEntity>, Vec<read::LineDecision>)> {
@@ -4662,7 +4694,7 @@ fn place_block_curves(
     let placement = BlockPlacement::new(placement)?;
     let mut placed = Vec::new();
     let mut native = Vec::new();
-    for curve in block_definition_curves(instance, &inventory.entities) {
+    for &curve in curves {
         let decision = line_decision(curve);
         if !matches!(decision, read::LineDecision::Project) {
             native.push(decision);

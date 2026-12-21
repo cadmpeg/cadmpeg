@@ -1705,12 +1705,13 @@ fn append_legacy_brep(
             ],
         );
     }
+    let mut next_global = 0;
     for (face_index, face) in brep.faces.iter().enumerate() {
         for (loop_index, loop_record) in face.loops.iter().enumerate() {
-            let start = trim_paths
-                .iter()
-                .enumerate()
-                .find_map(|(global, path)| (*path == (face_index, loop_index, 0)).then_some(global))
+            let start = next_global;
+            next_global += loop_record.trims.len();
+            let start = (trim_paths.get(start) == Some(&(face_index, loop_index, 0)))
+                .then_some(start)
                 .ok_or_else(|| CodecError::malformed("V1 loop has no indexed trim"))?;
 
             let mut globals = Vec::new();
@@ -1752,15 +1753,13 @@ fn append_legacy_brep(
     })?;
     let mut endpoint_parents = Vec::new();
     endpoint_parents.extend(0..endpoint_count);
+    let mut next_global = 0;
     for (face_index, face) in brep.faces.iter().enumerate() {
         for (loop_index, loop_record) in face.loops.iter().enumerate() {
-            let start = face_trim_indices[face_index]
-                .iter()
-                .position(|global| {
-                    let (_, candidate_loop, candidate_trim) = trim_paths[*global];
-                    candidate_loop == loop_index && candidate_trim == 0
-                })
-                .map(|position| face_trim_indices[face_index][position])
+            let start = next_global;
+            next_global += loop_record.trims.len();
+            let start = (trim_paths.get(start) == Some(&(face_index, loop_index, 0)))
+                .then_some(start)
                 .ok_or_else(|| CodecError::Malformed("V1 loop has no indexed trim".to_string()))?;
 
             let mut globals = Vec::new();

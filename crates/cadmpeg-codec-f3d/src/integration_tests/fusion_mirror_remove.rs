@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A CC0 Fusion API save that mirrors a body and removes the original.
 
-use std::io::Cursor;
-
 use cadmpeg_core::json;
-use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::test_support::design_facts::{feature, history_graph, operation, picks, rows, wire};
-use crate::F3dCodec;
 
 #[test]
 fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
     // Fusion: Extrude1, a cut, Mirror1 of the body across YZ as a new body,
     // then RemoveBody of the original. The final model holds the copy.
     let bytes = include_bytes!("../../../../corpus/f3d/mirror_remove.f3d");
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+    let result = crate::test_support::native_fixture::decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     assert_eq!(result.ir().geometry.bodies.len(), 1);

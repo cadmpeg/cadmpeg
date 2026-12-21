@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::attach::feature_projection::hole_body_projection;
+use crate::native::attach::feature_projection::HoleGeometry;
 use crate::native::attach::feature_projection::{
     label_definition, simple_hole_operations, LabelSources,
 };
@@ -16,7 +17,7 @@ fn hole_diameters_for_operations(
     outputs: &BTreeMap<String, Vec<BodyId>>,
 ) -> BTreeMap<String, Length> {
     {
-        hole_body_projection(ir, operations, outputs)
+        hole_body_projection(&HoleGeometry::new(ir), operations, outputs)
             .map(|projection| projection.diameters)
             .unwrap_or_default()
     }

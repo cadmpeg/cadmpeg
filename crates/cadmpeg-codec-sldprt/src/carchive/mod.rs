@@ -424,7 +424,7 @@ fn read<'b>(
         base_bodies: r.base_bodies,
         marks: r.marks,
         jumped: r.jumped,
-        native_body_lists: r.native_body_lists,
+        native_body_lists: r.native_body_lists.into_map(),
         hole_scopes: r.hole_scopes,
         cabinet_tails: r.cabinet_tails,
         block_flags: r.block_flags,

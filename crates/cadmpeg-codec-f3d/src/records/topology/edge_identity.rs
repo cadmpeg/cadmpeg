@@ -470,6 +470,8 @@ pub(crate) struct DesignEdgeOperand {
     /// Standard two-side structure decoded from the recipe program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) recipe_structure: Option<DesignEdgeRecipeStructure>,
+    /// Decode-only diagnostic, omitted from the wire representation.
+    pub(crate) recipe_search_exhausted: bool,
     /// Alternate two-clause structure decoded from a `SurfacePatch` edge
     /// recipe program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -547,6 +549,11 @@ pub(crate) struct DesignEdgeOperand {
     /// intersection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resolved_edge_slot: Option<i64>,
+    /// BREP blob source holding `resolved_edge_slot` when it differs from the
+    /// owning scope's bound history (for example, a cross-body direction edge
+    /// on a rectangular pattern).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resolved_edge_source: Option<String>,
     /// Selected historical carrier axis, when exact.
     #[serde(
         flatten,
@@ -643,6 +650,8 @@ impl Serialize for DesignEdgeOperand {
             recipe_state_id: Option<i64>,
             #[serde(skip_serializing_if = "Option::is_none")]
             resolved_edge_slot: Option<i64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            resolved_edge_source: Option<&'a str>,
             #[serde(flatten)]
             resolved_axis: EdgeResolvedAxisWire,
             next_record_index: u32,
@@ -688,6 +697,7 @@ impl Serialize for DesignEdgeOperand {
             recipe_selectors: &self.recipe_selectors,
             recipe_state_id: self.recipe_state_id,
             resolved_edge_slot: self.resolved_edge_slot,
+            resolved_edge_source: self.resolved_edge_source.as_deref(),
             resolved_axis: EdgeResolvedAxisWire::from_axis(self.resolved_axis.as_ref()),
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
@@ -734,6 +744,7 @@ impl DesignEdgeOperand {
             recipe_program_offset: draft.recipe_program_offset,
             recipe_program: draft.recipe_program,
             recipe_structure: draft.recipe_structure,
+            recipe_search_exhausted: false,
             surface_patch_recipe_structure: draft.surface_patch_recipe_structure,
             local_topology_references: draft.local_topology_references,
             candidate_faces: draft.candidate_faces,
@@ -756,6 +767,7 @@ impl DesignEdgeOperand {
             recipe_selectors: draft.recipe_selectors,
             recipe_state_id: draft.recipe_state_id,
             resolved_edge_slot: draft.resolved_edge_slot,
+            resolved_edge_source: draft.resolved_edge_source,
             resolved_axis: draft.resolved_axis,
             next_record_index: draft.next_record_index,
             next_byte_offset: draft.next_byte_offset,
@@ -814,6 +826,7 @@ impl DesignEdgeOperand {
             recipe_selectors: self.recipe_selectors,
             recipe_state_id: self.recipe_state_id,
             resolved_edge_slot: self.resolved_edge_slot,
+            resolved_edge_source: self.resolved_edge_source,
             resolved_axis: self.resolved_axis,
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
@@ -975,6 +988,14 @@ pub(crate) struct DesignEdgeOperandDraft {
         deserialize_with = "deserialize_resolved_edge_slot"
     )]
     pub(crate) resolved_edge_slot: Option<i64>,
+    /// BREP blob source holding `resolved_edge_slot` when it differs from the
+    /// owning scope's bound history.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_resolved_edge_source"
+    )]
+    pub(crate) resolved_edge_source: Option<String>,
     /// Selected historical carrier axis, when exact.
     #[serde(
         flatten,
@@ -1039,6 +1060,7 @@ impl From<DesignEdgeOperand> for DesignEdgeOperandDraft {
             recipe_selectors: value.recipe_selectors,
             recipe_state_id: value.recipe_state_id,
             resolved_edge_slot: value.resolved_edge_slot,
+            resolved_edge_source: value.resolved_edge_source,
             resolved_axis: value.resolved_axis,
             next_record_index: value.next_record_index,
             next_byte_offset: value.next_byte_offset,
@@ -1112,6 +1134,12 @@ pub(crate) struct DesignEdgeTreatmentRadiusCandidate {
 }
 
 cadmpeg_core::named_optional_field!(pub(super) deserialize_resolved_edge_slot, i64, "resolved_edge_slot");
+
+cadmpeg_core::named_optional_field!(
+    deserialize_resolved_edge_source,
+    String,
+    "resolved_edge_source"
+);
 
 cadmpeg_core::named_optional_field!(
     deserialize_resolution_identity_id,

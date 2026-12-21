@@ -5,19 +5,15 @@
 use std::io::Cursor;
 
 use cadmpeg_core::json;
-use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::test_support::design_facts::{feature, operation, scalar, wire};
-use crate::F3dCodec;
 
 const EPS_HOLE_POSITION_MM: f64 = 1.0e-8;
 
 /// The decoded IR of a corpus file as JSON, after checking that the neutral
 /// model validates.
-fn decoded(bytes: &[u8]) -> serde_json::Value {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+fn decoded(bytes: &'static [u8]) -> serde_json::Value {
+    let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     wire(result.ir())
@@ -517,14 +513,9 @@ fn a_rectangular_feature_pattern_keeps_its_direction_in_the_v11_record() {
 
 #[test]
 fn an_unproved_body_seed_keeps_its_native_record_and_final_geometry() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../../corpus/f3d/symmetric_pattern_body.f3d"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode the body pattern");
+    let result = super::corpus_decode(include_bytes!(
+        "../../../../corpus/f3d/symmetric_pattern_body.f3d"
+    ));
     assert_eq!(result.ir().geometry.bodies.len(), 5);
     let feature = result
         .ir()
@@ -671,9 +662,7 @@ fn a_zero_distance_second_direction_states_no_coincident_instances() {
         ),
     ];
     for (bytes, name, count, spacing) in files {
-        let result = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode the corpus file");
+        let result = super::corpus_decode(bytes);
         let ir = wire(result.ir());
         let constructions: Vec<_> = ir["native"]["f3d"]["design_parameter_scopes"]
             .as_array()
@@ -708,9 +697,7 @@ fn pattern_intervals_leave_no_unowned_body_history() {
         include_bytes!("../../../../corpus/f3d/strip_cut.f3d"),
     ];
     for bytes in files {
-        let decoded = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let decoded = super::corpus_decode(bytes);
         for loss in &decoded.report().losses {
             assert!(
                 !matches!(

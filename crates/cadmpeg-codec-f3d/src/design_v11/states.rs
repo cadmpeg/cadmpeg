@@ -79,10 +79,14 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::{
+    CurveGeometry, PlacedCurve, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    SurfaceGeometry,
+};
+use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{RetainedSourceRecord, SourceFidelity};
@@ -97,6 +101,7 @@ use crate::design::components::HistoryPairOwner;
 use crate::geometry_admission::Note;
 use crate::history::face_resolution::historical_brep_source;
 use crate::history::stored_states::{self, Blob, Read, Want};
+use crate::history_records::fast_map::FastMap;
 use crate::loss::F3dLossCode;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::DesignScopeTailFlags;
@@ -2176,6 +2181,7 @@ impl<'r> Reader<'r, '_> {
                 fidelity,
                 native: &native,
                 carried: HashMap::new(),
+                digests: DigestCache::default(),
             }));
             let read = history.blob.with_blob(|blob| {
                 reader.read_with_workers(ctx, blob, &bodies, &wanted, &mut stepper, inner_workers)
@@ -2434,6 +2440,19 @@ impl<'r> Reader<'r, '_> {
             .min();
         let mut owed = 0_u64;
         let headed = assumed_tails(chain.entries, chain.heads);
+        let mut inert_entries: Vec<(usize, usize)> = chain
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| {
+                candidate.role == Role::Inert
+                    && !candidate.current
+                    && candidate.kind == Kind::NoState
+                    && self.ir.is_stateless(candidate.feature, configuration) == Ok(false)
+            })
+            .map(|(entry_idx, candidate)| (candidate.position, entry_idx))
+            .collect();
+        inert_entries.sort_by_key(|&(pos, entry_idx)| (pos, std::cmp::Reverse(entry_idx)));
         for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
             if depth >= limit {
@@ -2569,21 +2588,18 @@ impl<'r> Reader<'r, '_> {
             // non-current, non-suppressed inert item strictly between this entry and
             // the previously emitted (later) entry so the delta lands at the highest
             // inert item and every lower item down to `entry` shares that state.
-            let ir = self.ir;
-            let mut inerts = prev_position
-                .into_iter()
-                .flat_map(|upper| {
-                    chain.entries.iter().filter(move |candidate| {
-                        candidate.position > entry.position
-                            && candidate.position < upper
-                            && candidate.role == Role::Inert
-                            && !candidate.current
-                            && candidate.kind == Kind::NoState
-                            && ir.is_stateless(candidate.feature, configuration) == Ok(false)
-                    })
-                })
-                .collect::<Vec<_>>();
-            inerts.sort_by_key(|candidate| std::cmp::Reverse(candidate.position));
+            let inerts: Vec<_> = match prev_position {
+                Some(upper) if !inert_entries.is_empty() => {
+                    let start = inert_entries.partition_point(|&(pos, _)| pos <= entry.position);
+                    let end = inert_entries.partition_point(|&(pos, _)| pos < upper);
+                    inert_entries[start..end]
+                        .iter()
+                        .rev()
+                        .map(|&(_, entry_idx)| &chain.entries[entry_idx])
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
             let delta_owner = inerts.first().copied().unwrap_or(entry);
             let delta_id = evaluation_id(delta_owner.stream, delta_owner.record)?;
             if !current.names().is_empty() {
@@ -2741,29 +2757,31 @@ impl<'r> Reader<'r, '_> {
             .iter()
             .flat_map(|source| &source.unknowns)
             .map(|unknown| (unknown.id().as_str(), unknown))
-            .collect::<HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         if held.is_empty() {
             return Ok(Ok(()));
         }
         let mut additions = Vec::new();
-        let mut rewrites = HashMap::<String, String>::new();
+        let mut rewrites = FastMap::<String, UnknownId>::default();
         let ir = carrying.ir;
         let native = carrying.native.get_or_insert_with(|| native_ids(ir));
         let positions = &carrying.positions;
         let carried = &*carrying.carried;
+        let digests = &mut carrying.digests;
         for id in referenced(self.ctx, &delta.records, &held)? {
             let unknown = held[id.as_str()];
             let record = match resolve_carry_id(
                 &id,
                 unknown,
                 self.fidelity,
+                digests,
                 |key| native.contains(key),
                 |key| positions.get(key).map(|&index| &carried[index]),
             ) {
                 CarryChoice::Reuse => continue,
                 CarryChoice::Keep => unknown.clone(),
                 CarryChoice::Rewrite(candidate_id, needs_add) => {
-                    rewrites.insert(id.clone(), candidate_id.as_str().to_owned());
+                    rewrites.insert(id.clone(), candidate_id.clone());
                     if !needs_add {
                         continue;
                     }
@@ -2788,12 +2806,11 @@ impl<'r> Reader<'r, '_> {
             additions.push(record);
         }
         if !rewrites.is_empty() {
-            let mut map = IdentityMap::new(|id: &str| {
-                Ok(rewrites.get(id).cloned().unwrap_or_else(|| id.to_owned()))
-            });
-            delta.records =
-                std::mem::take(&mut delta.records).rewrite_identities(self.ctx, &mut map)?;
-            map.finish()?;
+            let lookup: FastMap<&str, UnknownId> = rewrites
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.clone()))
+                .collect();
+            rewrite_unknown_references(&mut delta.records, &lookup)?;
         }
         for unknown in additions {
             carrying
@@ -2845,6 +2862,7 @@ struct Carrying<'r, 'c> {
     positions: HashMap<String, usize>,
     native: Option<HashSet<&'r str>>,
     document: Option<BTreeSet<&'r str>>,
+    digests: DigestCache,
 }
 
 impl<'r, 'c> Carrying<'r, 'c> {
@@ -2861,6 +2879,7 @@ impl<'r, 'c> Carrying<'r, 'c> {
             positions,
             native: None,
             document: None,
+            digests: DigestCache::default(),
         }
     }
 }
@@ -2876,11 +2895,171 @@ fn native_ids(ir: &CadIr) -> HashSet<&str> {
         .collect()
 }
 
+const DIGEST_CACHE_MAX_BYTES: usize = 64 * 1024;
+
+#[derive(Default)]
+struct DigestCache {
+    by_id: FastMap<String, (Vec<u8>, String)>,
+}
+
+impl DigestCache {
+    fn sha256_hex(&mut self, id: &str, bytes: &[u8]) -> String {
+        if bytes.len() <= DIGEST_CACHE_MAX_BYTES {
+            if let Some((cached_bytes, digest)) = self.by_id.get(id) {
+                if cached_bytes.as_slice() == bytes {
+                    return digest.clone();
+                }
+            }
+            let digest = cadmpeg_ir::hash::sha256_hex(bytes);
+            self.by_id
+                .insert(id.to_owned(), (bytes.to_vec(), digest.clone()));
+            return digest;
+        }
+        cadmpeg_ir::hash::sha256_hex(bytes)
+    }
+}
+
+fn rewrite_solved_surface_unknown(
+    geom: &mut SolvedSurfaceGeometry,
+    rewrites: &FastMap<&str, UnknownId>,
+) -> Result<(), CodecError> {
+    match geom {
+        SolvedSurfaceGeometry::Unknown {
+            record: Some(record),
+        } => {
+            if let Some(target) = rewrites.get(record.as_str()) {
+                *record = target.clone();
+            }
+        }
+        SolvedSurfaceGeometry::Transformed(placed)
+            if solved_surface_has_unknown_rewrite(placed.basis(), rewrites) =>
+        {
+            let mut basis = placed.basis().clone();
+            rewrite_solved_surface_unknown(&mut basis, rewrites)?;
+            *placed = PlacedSurface::try_new(Box::new(basis), *placed.transform())
+                .map_err(CodecError::malformed)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn solved_surface_has_unknown_rewrite(
+    geom: &SolvedSurfaceGeometry,
+    rewrites: &FastMap<&str, UnknownId>,
+) -> bool {
+    match geom {
+        SolvedSurfaceGeometry::Unknown {
+            record: Some(record),
+        } => rewrites.contains_key(record.as_str()),
+        SolvedSurfaceGeometry::Transformed(placed) => {
+            solved_surface_has_unknown_rewrite(placed.basis(), rewrites)
+        }
+        _ => false,
+    }
+}
+
+fn rewrite_solved_curve_unknown(
+    geom: &mut SolvedCurveGeometry,
+    rewrites: &FastMap<&str, UnknownId>,
+) -> Result<(), CodecError> {
+    match geom {
+        SolvedCurveGeometry::Unknown {
+            record: Some(record),
+        } => {
+            if let Some(target) = rewrites.get(record.as_str()) {
+                *record = target.clone();
+            }
+        }
+        SolvedCurveGeometry::Transformed(placed)
+            if solved_curve_has_unknown_rewrite(placed.basis(), rewrites) =>
+        {
+            let mut basis = placed.basis().clone();
+            rewrite_solved_curve_unknown(&mut basis, rewrites)?;
+            *placed = PlacedCurve::try_new(Box::new(basis), *placed.transform())
+                .map_err(CodecError::malformed)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn solved_curve_has_unknown_rewrite(
+    geom: &SolvedCurveGeometry,
+    rewrites: &FastMap<&str, UnknownId>,
+) -> bool {
+    match geom {
+        SolvedCurveGeometry::Unknown {
+            record: Some(record),
+        } => rewrites.contains_key(record.as_str()),
+        SolvedCurveGeometry::Transformed(placed) => {
+            solved_curve_has_unknown_rewrite(placed.basis(), rewrites)
+        }
+        _ => false,
+    }
+}
+
+/// Rewrites only `UnknownId` reference fields in `records`, matching
+/// `Topology::rewrite_identities` without visiting unrelated arenas.
+fn rewrite_unknown_references(
+    records: &mut Topology,
+    rewrites: &FastMap<&str, UnknownId>,
+) -> Result<(), CodecError> {
+    if rewrites.is_empty() {
+        return Ok(());
+    }
+    for surface in &mut records.surfaces {
+        match &mut surface.geometry {
+            SurfaceGeometry::Solved(geom)
+            | SurfaceGeometry::Procedural {
+                cache: Some(geom), ..
+            } => rewrite_solved_surface_unknown(geom, rewrites)?,
+            SurfaceGeometry::Procedural { cache: None, .. } => {}
+        }
+    }
+    for curve in &mut records.curves {
+        match &mut curve.geometry {
+            CurveGeometry::Solved(geom)
+            | CurveGeometry::Procedural {
+                cache: Some(geom), ..
+            } => rewrite_solved_curve_unknown(geom, rewrites)?,
+            CurveGeometry::Procedural { cache: None, .. } => {}
+        }
+    }
+    for surface in &mut records.procedural_surfaces {
+        surface.edit_definition(|def| {
+            if let ProceduralSurfaceDefinition::Unknown {
+                record: Some(record),
+                ..
+            } = def
+            {
+                if let Some(target) = rewrites.get(record.as_str()) {
+                    *record = target.clone();
+                }
+            }
+        });
+    }
+    for curve in &mut records.procedural_curves {
+        curve.edit_definition(|def| {
+            if let ProceduralCurveDefinition::Unknown {
+                record: Some(record),
+                ..
+            } = def
+            {
+                if let Some(target) = rewrites.get(record.as_str()) {
+                    *record = target.clone();
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
 /// The ids of `held` that a record of `records` references.
 fn referenced(
     ctx: &DecodeContext<'_>,
     records: &Topology,
-    held: &HashMap<&str, &UnknownRecord>,
+    held: &FastMap<&str, &UnknownRecord>,
 ) -> Result<BTreeSet<String>, CodecError> {
     let mut referenced = BTreeSet::new();
     macro_rules! visit {
@@ -2909,6 +3088,7 @@ struct CarryStop<'r, 'c, 'task> {
     native: &'r std::sync::OnceLock<HashSet<&'r str>>,
     /// The first record with each id that an earlier step carries.
     carried: HashMap<String, UnknownRecord>,
+    digests: DigestCache,
 }
 
 impl StepStop for CarryStop<'_, '_, '_> {
@@ -2917,7 +3097,7 @@ impl StepStop for CarryStop<'_, '_, '_> {
             .unknowns
             .iter()
             .map(|unknown| (unknown.id().as_str(), unknown))
-            .collect::<HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         if held.is_empty() {
             return false;
         }
@@ -2930,6 +3110,7 @@ impl StepStop for CarryStop<'_, '_, '_> {
                 &id,
                 unknown,
                 self.fidelity,
+                &mut self.digests,
                 |key| {
                     self.native
                         .get_or_init(|| native_ids(self.ir))
@@ -3087,6 +3268,7 @@ fn resolve_carry_id<'a>(
     id: &str,
     unknown: &UnknownRecord,
     fidelity: &SourceFidelity,
+    digests: &mut DigestCache,
     mut native: impl FnMut(&str) -> bool,
     carried: impl Fn(&str) -> Option<&'a UnknownRecord>,
 ) -> CarryChoice {
@@ -3110,7 +3292,7 @@ fn resolve_carry_id<'a>(
     let Some(bytes) = unknown.data() else {
         return CarryChoice::Conflict(reason);
     };
-    let digest = cadmpeg_ir::hash::sha256_hex(bytes);
+    let digest = digests.sha256_hex(id, bytes);
     for len in [16_usize, 64_usize] {
         let Some(candidate_id) = content_qualified_id(id, &digest, len) else {
             break;

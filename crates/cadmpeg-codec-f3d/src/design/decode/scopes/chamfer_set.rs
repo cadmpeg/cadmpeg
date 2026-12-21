@@ -142,24 +142,17 @@ pub(super) fn chamfer_set_list(
 /// Entries per set, in set-number order, when every entry names a set from
 /// one to `set_count` and every set has at least one entry.
 pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec<u32>> {
-    if usize::try_from(set_count).ok()? > entry_sets.len()
-        || entry_sets
-            .iter()
-            .any(|set_number| *set_number == 0 || *set_number > set_count)
-    {
+    let count = usize::try_from(set_count).ok()?;
+    if count > entry_sets.len() {
         return None;
     }
-    let counts = (1..=set_count)
-        .map(|set_number| {
-            u32::try_from(
-                entry_sets
-                    .iter()
-                    .filter(|entry_set| **entry_set == set_number)
-                    .count(),
-            )
-            .ok()
-        })
-        .collect::<Option<Vec<u32>>>()?;
+    let mut counts = Vec::new();
+    counts.try_reserve_exact(count).ok()?;
+    counts.resize(count, 0u32);
+    for &number in entry_sets {
+        let slot = counts.get_mut(usize::try_from(number.checked_sub(1)?).ok()?)?;
+        *slot = slot.checked_add(1)?;
+    }
     counts.iter().all(|count| *count > 0).then_some(counts)
 }
 
@@ -170,9 +163,10 @@ fn references(frame: &[u8], cursor: &mut usize, count: u32) -> Option<Vec<u32>> 
         return None;
     }
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for _ in 0..count {
         let value = marked_record_reference(frame, *cursor)?;
-        if out.contains(&value) {
+        if !seen.insert(value) {
             return None;
         }
         out.push(value);

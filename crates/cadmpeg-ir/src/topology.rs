@@ -584,6 +584,17 @@ impl crate::document::Topology {
     /// measurement, orientation checks and writers.
     #[must_use]
     pub fn complete_shells<'a>(&self, region: &'a Region) -> Option<&'a [ShellId]> {
+        let members = std::cell::OnceCell::new();
+        let contains = |id: &ShellId| {
+            members
+                .get_or_init(|| {
+                    region
+                        .shells
+                        .iter()
+                        .collect::<std::collections::HashSet<_>>()
+                })
+                .contains(id)
+        };
         let complete = region.unstated.is_none()
             && !self
                 .bodies
@@ -592,11 +603,11 @@ impl crate::document::Topology {
             && !self
                 .shells
                 .iter()
-                .any(|shell| region.shells.contains(&shell.id) && shell.unstated.is_some())
+                .any(|shell| shell.unstated.is_some() && contains(&shell.id))
             && !self
                 .faces
                 .iter()
-                .any(|face| face.loops.is_partial() && region.shells.contains(&face.shell));
+                .any(|face| face.loops.is_partial() && contains(&face.shell));
         complete.then_some(region.shells.as_slice())
     }
 
@@ -1168,24 +1179,7 @@ impl LoopRing {
         coedges: Vec<CoedgeId>,
         vertex_uses: Vec<AnchoredVertexUse>,
     ) -> Result<Self, LoopRingError> {
-        if coedges.is_empty() {
-            return Err(LoopRingError("loop ring must contain a coedge"));
-        }
-        let mut members: Vec<&CoedgeId> = Vec::new();
-        for coedge in &coedges {
-            let Err(position) = members.binary_search(&coedge) else {
-                return Err(LoopRingError("loop ring coedges must be distinct"));
-            };
-            members.insert(position, coedge);
-        }
-        for vertex_use in &vertex_uses {
-            if members.binary_search(&&vertex_use.after).is_err() {
-                return Err(LoopRingError(
-                    "loop ring vertex-use after must name a coedge in the ring",
-                ));
-            }
-        }
-        Ok(Self {
+        Self::try_from(LoopRingWire {
             coedges,
             vertex_uses,
         })
@@ -1366,13 +1360,32 @@ pub(crate) fn close_radial_rings(
     coedges: &mut [Coedge],
     removed: &std::collections::BTreeMap<String, CoedgeId>,
 ) {
-    for coedge in coedges {
-        for _ in 0..removed.len() {
-            let Some(next) = removed.get(coedge.radial_next.as_str()) else {
-                break;
-            };
-            coedge.radial_next = next.clone();
+    if removed.is_empty() || coedges.is_empty() {
+        return;
+    }
+    // Double the jump distance, keeping terminal ids fixed. Applying exactly
+    // removed.len() steps also preserves the old result for malformed cycles.
+    let mut jumps: std::collections::HashMap<_, _> = removed
+        .iter()
+        .map(|(id, next)| (id.as_str(), next))
+        .collect();
+    let mut steps = removed.len();
+    loop {
+        if steps & 1 != 0 {
+            for coedge in &mut *coedges {
+                if let Some(&next) = jumps.get(coedge.radial_next.as_str()) {
+                    coedge.radial_next = next.clone();
+                }
+            }
         }
+        steps >>= 1;
+        if steps == 0 {
+            break;
+        }
+        jumps = jumps
+            .iter()
+            .map(|(&id, &next)| (id, jumps.get(next.as_str()).copied().unwrap_or(next)))
+            .collect();
     }
 }
 

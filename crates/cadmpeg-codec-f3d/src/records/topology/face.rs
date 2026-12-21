@@ -70,6 +70,8 @@ pub(crate) struct DesignFaceOperand {
     pub(crate) recipe_program: Vec<i32>,
     /// Ordered nodes partitioning the program after its three-word header.
     pub(crate) recipe_nodes: Vec<DesignFaceRecipeNode>,
+    /// Decode-only diagnostic, omitted from the wire representation.
+    pub(crate) recipe_search_exhaustions: u32,
     /// Active solved faces carrying the recipe's persistent Design reference.
     pub(crate) candidate_faces: Vec<FaceId>,
     /// Candidate faces not explicitly named as topology context by a prefix
@@ -141,6 +143,7 @@ impl Clone for DesignFaceOperand {
             recipe_program_offset: self.recipe_program_offset,
             recipe_program: self.recipe_program.clone(),
             recipe_nodes: self.recipe_nodes.clone(),
+            recipe_search_exhaustions: self.recipe_search_exhaustions,
             candidate_faces: self.candidate_faces.clone(),
             unreferenced_candidate_faces: self.unreferenced_candidate_faces.clone(),
             alternate_selector_candidate_faces: self.alternate_selector_candidate_faces.clone(),
@@ -300,6 +303,7 @@ impl DesignFaceOperand {
             recipe_program_offset: draft.recipe_program_offset,
             recipe_program: draft.recipe_program,
             recipe_nodes: draft.recipe_nodes,
+            recipe_search_exhaustions: 0,
             candidate_faces: draft.candidate_faces,
             unreferenced_candidate_faces: draft.unreferenced_candidate_faces,
             alternate_selector_candidate_faces: draft.alternate_selector_candidate_faces,

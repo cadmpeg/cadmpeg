@@ -338,7 +338,9 @@ mod tests {
         assert_eq!(
             samples[0].carrier,
             Some(HistoricalEdgeCarrier {
-                curve: HistoricalEdgeCurve::Nurbs(nurbs),
+                curve: HistoricalEdgeCurve::Nurbs(
+                    crate::history_records::SharedHistoricalNurbsCurve(std::sync::Arc::new(nurbs)),
+                ),
                 range: ParameterInterval::new([0.25, 0.75]).unwrap(),
             })
         );

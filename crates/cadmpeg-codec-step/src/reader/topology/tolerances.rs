@@ -57,11 +57,11 @@ pub(in crate::reader) fn carry_context_uncertainties(
     }
     // A value is carried only when some body keeps it: a body under several
     // contexts keeps the largest, and the smaller values reach none of it.
-    let carried = body_bounds.values().copied().collect::<Vec<_>>();
     if !body_bounds.is_empty() {
         apply_body_bounds(ir, &body_bounds);
     }
     if let Some((values, unresolved)) = &uncertainties.disagreement {
+        let carried = body_bounds.values().map(|v| v.get().to_bits()).collect();
         report_disagreement(ir, values, *unresolved, &carried, losses);
     }
 }
@@ -183,12 +183,12 @@ fn report_disagreement(
     ir: &CadIr,
     values: &[PositiveLength],
     unresolved: usize,
-    carried: &[PositiveLength],
+    carried: &std::collections::BTreeSet<u64>,
     losses: &mut Vec<LossNote>,
 ) {
     let uncarried = values
         .iter()
-        .filter(|value| !carried.contains(value))
+        .filter(|value| !carried.contains(&value.get().to_bits()))
         .collect::<Vec<_>>();
     if uncarried.is_empty() && unresolved == 0 {
         return;

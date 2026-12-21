@@ -1806,6 +1806,9 @@ fn approximate_surface_owner(
     if fits.len() > 1 {
         let tied = fits.iter().map(|(index, _)| *index).collect::<Vec<_>>();
         let narrowed = narrow_by_boundary(mesh, candidates, &tied, quantization_tolerance, work);
+        let narrowed = narrowed
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
         fits.retain(|(index, _)| narrowed.contains(index));
     }
     let [(index, deflection), rest @ ..] = fits.as_slice() else {

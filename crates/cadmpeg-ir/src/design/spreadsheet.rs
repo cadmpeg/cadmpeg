@@ -264,12 +264,17 @@ pub(crate) fn check_layout(
             }
         }
     }
-    for (index, range) in merged_ranges.iter().enumerate() {
+    let mut sorted: Vec<_> = merged_ranges.iter().collect();
+    for range in &sorted {
         if !addresses.contains(&range.start()) {
             return Err("merged range start has no cell".into());
         }
-        if merged_ranges[..index]
+    }
+    sorted.sort_unstable_by_key(|range| range.start().row());
+    for (index, range) in sorted.iter().enumerate() {
+        if sorted[index + 1..]
             .iter()
+            .take_while(|other| other.start().row() <= range.end().row())
             .any(|other| ranges_overlap(other, range))
         {
             return Err("merged ranges overlap".into());

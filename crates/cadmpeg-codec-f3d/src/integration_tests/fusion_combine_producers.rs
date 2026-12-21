@@ -2,20 +2,15 @@
 //! CC0 Fusion API saves of a Join Combine whose target a later Fillet
 //! updates, and of the same Combine without the Fillet.
 
-use std::io::Cursor;
-
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Picks, Selection};
-use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::DecodeResult;
 
 use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::F3dCodec;
 
 fn decoded(bytes: &[u8]) -> DecodeResult {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+    let result = crate::test_support::native_fixture::decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
