@@ -799,3 +799,15 @@ fn scene_type_roles_require_empty_classless_records_and_ignore_names() {
     node.text = Some("operand".into());
     assert_eq!(feature_tree_node_role(&node, &[]), None);
 }
+
+#[test]
+fn the_materials_token_names_an_empty_classless_record_the_materials_node() {
+    let mut node = feature("5052-H32", Some("11"), 0);
+    node.kind = "SOLIDWORKS Materials".into();
+    assert_eq!(
+        feature_tree_node_role(&node, &[]),
+        Some(TreeNodeRole::Materials)
+    );
+    node.text = Some("steel".into());
+    assert_eq!(feature_tree_node_role(&node, &[]), None);
+}

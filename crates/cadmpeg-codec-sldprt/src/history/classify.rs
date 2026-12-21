@@ -81,6 +81,7 @@ pub(crate) fn feature_tree_node_role(
     reserved_feature_tree_node_role(feature, history_features)
         .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
         .or_else(|| scene_type_role(feature))
+        .or_else(|| materials_type_role(feature))
         .or_else(|| equation_container_role(feature))
         .or_else(|| cut_list_quantity_role(feature, history_features))
         .or_else(|| mate_reference_role(feature, history_features))
@@ -108,6 +109,17 @@ fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
         "Spot" | "SpotLight" => Some(TreeNodeRole::SpotLight),
         _ => None,
     }
+}
+
+/// Keywords type token of the materials node; the source writes it in every display language.
+const MATERIALS_TOKEN: &str = "SOLIDWORKS Materials";
+
+/// The materials role of a classless, empty record of the materials type token.
+fn materials_type_role(feature: &Feature) -> Option<TreeNodeRole> {
+    (classless_builtin_node(feature)
+        && feature.xml_tag.eq_ignore_ascii_case("Feature")
+        && feature.kind == MATERIALS_TOKEN)
+        .then_some(TreeNodeRole::Materials)
 }
 
 /// Keywords element of the count that a cut-list item holds.
