@@ -6,7 +6,7 @@
 //! [`decode`] classifies every member, decodes the model root, and delegates
 //! occurrence-scoped graph composition to [`merge`].
 
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, Product, Rollback};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -539,9 +539,11 @@ fn finalize_result(
                        job: &MemberHistoryJob,
                        inner_workers: usize| {
             let (_, scope) = &projected.member_scopes[job.scope_index];
-            session
-                .archive
-                .with_member_scan(&session.scan, &job.path, |scan| {
+            session.archive.try_charged_member_scan(
+                run_ctx,
+                &session.scan,
+                &job.path,
+                |local, scan| {
                     let walk = crate::design_v11::Walk {
                         histories: crate::design_v11::states::HistorySource::Member(scan),
                         scope_histories: &job.scopes,
@@ -550,7 +552,7 @@ fn finalize_result(
                     };
                     let tails = crate::design_v11::state_tails(&records, Some(&job.scopes));
                     crate::design_v11::states::prepare_projection_with_workers(
-                        run_ctx,
+                        local,
                         ir_ref,
                         &records,
                         &walk,
@@ -558,7 +560,8 @@ fn finalize_result(
                         &tails,
                         inner_workers,
                     )
-                })
+                },
+            )
         };
         let shared_picks_base = (!jobs.is_empty())
             .then(|| crate::design_v11::state_picks::SharedBaseGeometry::new(&ir.geometry));
@@ -636,12 +639,10 @@ fn finalize_result(
             let forks = ctx.fork_each(outer_workers, &order, |local, &idx| {
                 let job = &jobs[idx];
                 let result = run_job(local, &ir, job, inner_workers);
-                if local.resource_refusal().is_some()
-                    || matches!(result, Err(CodecError::ResourceLimit(_)))
-                {
+                if local.resource_refusal().is_some() || matches!(result, Err(Rollback::Unfit)) {
                     return None;
                 }
-                Some(result.map_err(|error| error.to_string()))
+                Some(result.map_err(unread_reason))
             });
             let mut slots: Vec<Option<_>> = (0..jobs.len()).map(|_| None).collect();
             for (fork, &idx) in forks.into_iter().zip(&order) {
@@ -659,7 +660,7 @@ fn finalize_result(
             }
         }
         for job in &jobs[committed..] {
-            let result = run_job(ctx, &ir, job, workers).map_err(|error| error.to_string());
+            let result = run_job(ctx, &ir, job, workers).map_err(unread_reason);
             commit_job(&mut ir, job, result)?;
         }
         crate::design_v11::restate_incomplete(
@@ -694,6 +695,16 @@ fn finalize_result(
         body,
         source_fidelity,
     })
+}
+
+/// Why the stored states of an archive member are not read.
+fn unread_reason(rollback: Rollback<CodecError>) -> String {
+    match rollback {
+        Rollback::Failed(error) => error.to_string(),
+        Rollback::Unfit => {
+            "the scan of its document does not fit the decode's resource limits left".to_owned()
+        }
+    }
 }
 
 fn lpt_job_order(count: usize, size: impl Fn(usize) -> u64) -> Vec<usize> {

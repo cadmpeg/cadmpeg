@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeCheckpoint, DecodeContext};
+use cadmpeg_core::decode::{
+    u64_from_index, DecodeArena, DecodeCheckpoint, DecodeContext, Rollback,
+};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -208,6 +210,25 @@ impl ArchiveSession {
         self.member_checkpoint(path)?;
         let arena = DecodeArena::new();
         ctx.with_arena(&arena, |local| {
+            let root = outer.open_member(local, path)?;
+            let scan = crate::container::scan_member(local, root, path)?;
+            work(local, &scan)
+        })
+    }
+
+    /// Runs `work` as [`Self::with_charged_member_scan`] does, as one
+    /// transaction on `ctx`: where `work` fails, or a charge reaches a limit
+    /// of the decode, the counters of `ctx` are unchanged.
+    pub(super) fn try_charged_member_scan<T>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        outer: &ContainerScan<'_>,
+        path: &str,
+        work: impl FnOnce(&DecodeContext<'_>, &ContainerScan<'_>) -> Result<T, CodecError>,
+    ) -> Result<T, Rollback<CodecError>> {
+        self.member_checkpoint(path).map_err(Rollback::Failed)?;
+        let arena = DecodeArena::new();
+        ctx.try_transaction(&arena, |local| {
             let root = outer.open_member(local, path)?;
             let scan = crate::container::scan_member(local, root, path)?;
             work(local, &scan)

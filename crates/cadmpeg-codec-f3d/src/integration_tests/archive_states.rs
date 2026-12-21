@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The stored states of the root document of a `.f3z` archive.
+//! The stored states of the documents of a `.f3z` archive.
 
 use std::io::Cursor;
 
@@ -171,6 +171,73 @@ fn an_archive_charges_the_walk_of_its_root_to_the_composition() {
     assert!(
         archived >= alone + scanned + 2 * expanded,
         "{archived} < {alone} + {scanned} + 2 * {expanded}"
+    );
+}
+
+/// `bytes` decoded by the codec under `ceiling` decompressed bytes in total.
+fn decode_within(bytes: &[u8], ceiling: u64) -> Result<DecodeResult, DecodeFailure> {
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_decompressed_bytes_total = ceiling;
+    F3dCodec.decode(&mut Cursor::new(bytes), &options)
+}
+
+/// The least total of decompressed bytes under which `accepts` accepts the
+/// decode of `bytes`.
+fn least_ceiling(
+    bytes: &[u8],
+    accepts: impl Fn(Result<DecodeResult, DecodeFailure>) -> bool,
+) -> u64 {
+    let mut accepted = u64::try_from(bytes.len()).unwrap();
+    while !accepts(decode_within(bytes, accepted)) {
+        accepted *= 2;
+    }
+    let mut refused = 0;
+    while accepted - refused > 1 {
+        let middle = refused + (accepted - refused) / 2;
+        if accepts(decode_within(bytes, middle)) {
+            accepted = middle;
+        } else {
+            refused = middle;
+        }
+    }
+    accepted
+}
+
+/// The composition expands and scans a member again for the walk of its
+/// states. Where that does not fit the limits left, the decode states no
+/// evaluation of the member and charges its scope.
+#[test]
+fn an_archive_charges_the_walk_of_a_member_to_the_composition() {
+    use crate::test_support::assembly_fixture::{f3d_without_brep, XREF_ROLE};
+
+    let document = include_bytes!("../../../../corpus/f3d/combine_tools_n3.f3d");
+    let root = f3d_without_brep("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
+    let archive = deflated_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", document)]);
+    let stating = least_ceiling(&archive, |decoded| {
+        decoded.is_ok_and(|result| !result.ir().design.evaluations.is_empty())
+    });
+    let decoding = least_ceiling(&archive, |decoded| decoded.is_ok());
+    let expanded = u64::try_from(document.len()).unwrap();
+    assert!(
+        stating >= decoding + expanded,
+        "{stating} < {decoding} + {expanded}"
+    );
+    let refused = decode_within(&archive, stating - 1).expect("decode without the member walk");
+    assert!(refused.ir().design.evaluations.is_empty());
+    let unread = refused
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code == F3dLossCode::HistoryStatesUnread.kind()
+                && loss.message.contains("part.f3d")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(unread.len(), 1, "{unread:#?}");
+    assert!(
+        unread[0].message.contains("does not fit"),
+        "{}",
+        unread[0].message
     );
 }
 
