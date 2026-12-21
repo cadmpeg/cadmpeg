@@ -752,6 +752,7 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
                 blob.stream,
                 blob.width,
                 blob.history_boundary,
+                workers,
             )
             .unwrap()
             .unwrap();

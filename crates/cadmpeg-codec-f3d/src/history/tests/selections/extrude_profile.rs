@@ -204,7 +204,8 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
                 entity: 20,
                 carrier: 2000,
             },
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let state = |state_id, topology, next_ref| {

@@ -1471,6 +1471,23 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// A thread that the body holds as helical geometry (`moSweepThread_c`).
+pub(super) fn modeled_thread(mut reader: Reader<'_>) -> FeatureOperation {
+    let face = reader.unread_picks("the face of a modeled thread");
+    let start = reader.unread_picks("the start edge of a modeled thread");
+    reader.unread("the profile, the pitch, the length and the hand of a modeled thread");
+    FeatureOperation::Thread(Box::new(Thread {
+        face,
+        start: Some(start),
+        spec: ThreadSpec {
+            modeled: Some(Dimension::Literal(true)),
+            ..UNREAD_THREAD
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::design::selection::{PickTarget, Picks, Unordered};
