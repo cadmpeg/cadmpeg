@@ -2,7 +2,6 @@
 //! STEP representation units, placements, and geometry carriers.
 
 use crate::ids::{key_word, kind};
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::{named_parameter, record_values, step_instance_id, RecordExt, ValueExt};
@@ -1982,6 +1981,7 @@ pub(super) fn decode(
         deferred_surface_ids.push(id);
     }
     let mut deferred_surface_queue = VecDeque::from(deferred_surface_ids);
+    let mut scales_lookup = SurfaceScaleIndex::default();
     let mut surface_waiting_on = HashMap::<u64, Vec<u64>>::new();
     while let Some(id) = deferred_surface_queue.pop_front() {
         if carrier_index.surfaces.contains_key(&id) {
@@ -2041,8 +2041,11 @@ pub(super) fn decode(
             let Some(solved_geometry) = geometry.solved() else {
                 continue;
             };
-            let Some(parameter_scales) = surface_parameter_scales_for_step(
-                ir,
+            let Some(parameter_scales) = procedural_surface_parameter_scales(
+                &mut SurfaceScaleLookup {
+                    ir,
+                    index: &mut scales_lookup,
+                },
                 &SurfaceId::from(ids::data(kind!("surface"), support_step)),
                 geometry,
                 record_scale,
@@ -2492,13 +2495,16 @@ pub(super) fn decode(
         settle(id, cause, why, carrier_index.surfaces.contains_key(&id))?;
     }
     let mut surface_parameter_scales = BTreeMap::new();
-    let lookup = SurfaceScaleLookup::new(ir);
+    let mut lookup = SurfaceScaleLookup {
+        ir,
+        index: &mut SurfaceScaleIndex::default(),
+    };
     for surface in &ir.geometry.surfaces {
         let Some(id) = step_instance_id(surface.id.as_str()) else {
             continue;
         };
         if let Some(scales) = procedural_surface_parameter_scales(
-            &lookup,
+            &mut lookup,
             &surface.id,
             &surface.geometry,
             unit_scales.length([id]).get(),
@@ -5707,6 +5713,7 @@ fn shift_periodic_parameter(value: f64, [lower, upper]: [f64; 2]) -> f64 {
     }
 }
 
+#[cfg(test)]
 fn surface_parameter_scales_for_step(
     ir: &CadIr,
     surface_id: &SurfaceId,
@@ -5717,7 +5724,10 @@ fn surface_parameter_scales_for_step(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
     procedural_surface_parameter_scales(
-        &SurfaceScaleLookup::new(ir),
+        &mut SurfaceScaleLookup {
+            ir,
+            index: &mut SurfaceScaleIndex::default(),
+        },
         surface_id,
         geometry,
         length_scale,
@@ -5729,52 +5739,60 @@ fn surface_parameter_scales_for_step(
 
 struct SurfaceScaleLookup<'a> {
     ir: &'a CadIr,
-    index: OnceCell<SurfaceScaleIndex<'a>>,
+    index: &'a mut SurfaceScaleIndex,
 }
 
-struct SurfaceScaleIndex<'a> {
-    first_surfaces: HashMap<&'a SurfaceId, &'a Surface>,
-    uniquely_owned_constructions: HashMap<&'a SurfaceId, Vec<&'a ProceduralSurface>>,
+// Both arenas only grow during deferred decoding. Keep positions, not borrows,
+// and count owners independently so a later carrier can invalidate uniqueness.
+#[derive(Default)]
+struct SurfaceScaleIndex {
+    surfaces: usize,
+    definitions: usize,
+    first_surfaces: HashMap<SurfaceId, usize>,
+    owners: HashMap<ProceduralSurfaceId, usize>,
+    constructions: HashMap<SurfaceId, Vec<ProceduralSurfaceId>>,
+    records: HashMap<ProceduralSurfaceId, Vec<usize>>,
 }
 
-impl<'a> SurfaceScaleLookup<'a> {
-    fn new(ir: &'a CadIr) -> Self {
-        Self {
-            ir,
-            index: OnceCell::new(),
+impl SurfaceScaleIndex {
+    fn extend(&mut self, ir: &CadIr) {
+        for surface in &ir.geometry.surfaces[self.surfaces..] {
+            self.first_surfaces
+                .entry(surface.id.clone())
+                .or_insert(self.surfaces);
+            self.surfaces += 1;
+            if let Some(id) = surface.geometry.procedural_construction() {
+                *self.owners.entry(id.clone()).or_default() += 1;
+                self.constructions
+                    .entry(surface.id.clone())
+                    .or_default()
+                    .push(id.clone());
+            }
+        }
+        for record in &ir.geometry.procedural_surfaces[self.definitions..] {
+            self.records
+                .entry(record.id.clone())
+                .or_default()
+                .push(self.definitions);
+            self.definitions += 1;
         }
     }
 
-    fn index(&self) -> &SurfaceScaleIndex<'a> {
-        let ir: &'a CadIr = self.ir;
-        self.index.get_or_init(|| {
-            let mut first_surfaces = HashMap::new();
-            let mut carriers = HashMap::<&ProceduralSurfaceId, (&SurfaceId, usize)>::new();
-            for surface in &ir.geometry.surfaces {
-                first_surfaces.entry(&surface.id).or_insert(surface);
-                if let Some(construction) = surface.geometry.procedural_construction() {
-                    carriers.entry(construction).or_insert((&surface.id, 0)).1 += 1;
-                }
-            }
-            let mut uniquely_owned_constructions = HashMap::<_, Vec<_>>::new();
-            for procedural in &ir.geometry.procedural_surfaces {
-                if let Some(&(owner, 1)) = carriers.get(&procedural.id) {
-                    uniquely_owned_constructions
-                        .entry(owner)
-                        .or_default()
-                        .push(procedural);
-                }
-            }
-            SurfaceScaleIndex {
-                first_surfaces,
-                uniquely_owned_constructions,
-            }
-        })
+    fn unique(&self, surface: &SurfaceId) -> Option<usize> {
+        let mut records = self
+            .constructions
+            .get(surface)?
+            .iter()
+            .filter(|id| self.owners.get(*id) == Some(&1))
+            .filter_map(|id| self.records.get(id))
+            .flatten();
+        let first = *records.next()?;
+        records.next().is_none().then_some(first)
     }
 }
 
 fn procedural_surface_parameter_scales(
-    lookup: &SurfaceScaleLookup<'_>,
+    lookup: &mut SurfaceScaleLookup<'_>,
     surface_id: &SurfaceId,
     geometry: &SurfaceGeometry,
     length_scale: f64,
@@ -5808,7 +5826,12 @@ fn procedural_surface_parameter_scales(
         )? {
             SurfaceScaleStep::Value(scales) => return Ok(scales),
             SurfaceScaleStep::Support(support) => {
-                let Some(carrier) = lookup.index().first_surfaces.get(support).copied() else {
+                let Some(carrier) = lookup
+                    .index
+                    .first_surfaces
+                    .get(support)
+                    .map(|&i| &lookup.ir.geometry.surfaces[i])
+                else {
                     return Ok(None);
                 };
                 surface_id = support;
@@ -5824,7 +5847,7 @@ enum SurfaceScaleStep<'a> {
 }
 
 fn surface_geometry_parameter_scales<'a>(
-    lookup: &SurfaceScaleLookup<'a>,
+    lookup: &mut SurfaceScaleLookup<'a>,
     surface_id: &SurfaceId,
     geometry: &SolvedSurfaceGeometry,
     length_scale: f64,
@@ -5848,11 +5871,11 @@ fn surface_geometry_parameter_scales<'a>(
         SolvedSurfaceGeometry::Nurbs(_) => Some([1.0, 1.0]),
         SolvedSurfaceGeometry::Transformed(_) => None,
         SolvedSurfaceGeometry::Unknown { .. } => {
-            let Some(&[procedural]) = lookup
-                .index()
-                .uniquely_owned_constructions
-                .get(surface_id)
-                .map(Vec::as_slice)
+            lookup.index.extend(lookup.ir);
+            let Some(procedural) = lookup
+                .index
+                .unique(surface_id)
+                .map(|i| &lookup.ir.geometry.procedural_surfaces[i])
             else {
                 return Ok(SurfaceScaleStep::Value(None));
             };

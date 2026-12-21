@@ -812,7 +812,7 @@ impl Units {
         rebuilt: &MarkSet<SlotId>,
         mut next: FastMap<SlotId, BuiltFaceUnit>,
         transitions: &mut UnitTransitions,
-        dirty_new_anchors: &[(SlotId, SlotId)],
+        dirty_new_anchors: &FastSet<(SlotId, SlotId)>,
         post_dirty_pids: &mut Vec<PartId>,
     ) {
         post_dirty_pids.clear();
@@ -2997,7 +2997,7 @@ struct Binder<'a> {
     old_changed_edges_scratch: MarkSet<SlotId>,
     unit_transitions: UnitTransitions,
     post_dirty_pids: Vec<PartId>,
-    dirty_new_anchors: Vec<(SlotId, SlotId)>,
+    dirty_new_anchors: FastSet<(SlotId, SlotId)>,
     wires_pending: Vec<SlotId>,
 }
 
@@ -3084,7 +3084,7 @@ impl<'a> Binder<'a> {
             old_changed_edges_scratch: MarkSet::with_capacity(cap),
             unit_transitions: UnitTransitions::default(),
             post_dirty_pids: Vec::new(),
-            dirty_new_anchors: Vec::new(),
+            dirty_new_anchors: FastSet::default(),
             wires_pending: Vec::new(),
         }
     }
@@ -4248,18 +4248,20 @@ impl<'a> Binder<'a> {
                 }
             }
             if let Some(new_unit) = new {
+                let mut by_anchor = FastMap::default();
+                if let Some(old_unit) = old {
+                    for &pid in &old_unit.parts {
+                        if let Some(part) = self.units.part(pid) {
+                            by_anchor.entry(part.anchor).or_insert(pid);
+                        }
+                    }
+                }
                 for built_part in &new_unit.parts {
                     if whole || sorted_meets_mark(&built_part.slots, &self.all_targets_scratch) {
-                        if let Some(old_pid) = old.and_then(|old_unit| {
-                            old_unit.parts.iter().copied().find(|&pid| {
-                                self.units
-                                    .part(pid)
-                                    .is_some_and(|p| p.anchor == built_part.anchor)
-                            })
-                        }) {
+                        if let Some(&old_pid) = by_anchor.get(&built_part.anchor) {
                             self.dirty_scratch.insert(old_pid);
                         } else {
-                            self.dirty_new_anchors.push((face, built_part.anchor));
+                            self.dirty_new_anchors.insert((face, built_part.anchor));
                         }
                     }
                 }

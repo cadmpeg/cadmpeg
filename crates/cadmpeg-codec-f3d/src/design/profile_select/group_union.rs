@@ -8,6 +8,7 @@ use crate::design::sketches::SketchEntity;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use std::collections::{HashMap, HashSet};
 
 /// Remove and return the region that a group's first stored region added
 /// when the regions its further stored regions added are the atomic regions
@@ -33,13 +34,17 @@ pub(super) fn remove_union_first_region(
         return None;
     }
     let first = trimmed_uses(regions.get(group_start)?)?;
-    let mut remaining = union_trimmed_uses(further)?;
+    let remaining = union_trimmed_uses(further)?;
     if remaining.len() != first.len() {
         return None;
     }
-    for use_ in first {
-        let found = remaining.iter().position(|other| *other == use_)?;
-        remaining.swap_remove(found);
+    let mut counts = HashMap::new();
+    for usage in remaining {
+        *counts.entry(usage).or_insert(0usize) += 1;
+    }
+    for usage in first {
+        let count = counts.get_mut(usage)?;
+        *count = count.checked_sub(1)?;
     }
     Some(regions.remove(group_start))
 }
@@ -64,9 +69,10 @@ pub(super) fn further_regions_compose_first(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
+    let mut seen = HashSet::new();
     let mut distinct: Vec<SketchProfileRegion> = Vec::new();
     for region in further {
-        if !distinct.contains(region) {
+        if seen.insert(region) {
             distinct.push(region.clone());
         }
     }
@@ -113,12 +119,7 @@ pub(super) fn further_loop_regions_compose_first(
         }
         Some(())
     }
-    let mut distinct: Vec<&SketchProfileRegion> = Vec::new();
-    for region in further {
-        if !distinct.contains(&region) {
-            distinct.push(region);
-        }
-    }
+    let distinct: HashSet<_> = further.iter().collect();
     if distinct.is_empty() || distinct.contains(&first) {
         return false;
     }
@@ -139,21 +140,24 @@ pub(super) fn further_loop_regions_compose_first(
 /// that remain after opposite uses of the same curve interval cancel. `None`
 /// when any region is not a trimmed boundary region.
 fn union_trimmed_uses(regions: &[SketchProfileRegion]) -> Option<Vec<&SketchProfileBoundaryUse>> {
-    let mut remaining: Vec<&SketchProfileBoundaryUse> = Vec::new();
+    let mut pending = HashMap::new();
+    let mut remaining = Vec::new();
     for region in regions {
-        for use_ in trimmed_uses(region)? {
-            if let Some(opposite) = remaining.iter().position(|other| {
-                other.entity == use_.entity
-                    && other.parameter_range == use_.parameter_range
-                    && other.reversed != use_.reversed
-            }) {
-                remaining.swap_remove(opposite);
+        for usage in trimmed_uses(region)? {
+            let key = usage.interval_key();
+            let positions: &mut Vec<usize> = pending.entry((key, !usage.reversed)).or_default();
+            if let Some(opposite) = positions.pop() {
+                remaining[opposite] = None;
             } else {
-                remaining.push(use_);
+                pending
+                    .entry((key, usage.reversed))
+                    .or_default()
+                    .push(remaining.len());
+                remaining.push(Some(usage));
             }
         }
     }
-    Some(remaining)
+    Some(remaining.into_iter().flatten().collect())
 }
 
 fn trimmed_uses(region: &SketchProfileRegion) -> Option<Vec<&SketchProfileBoundaryUse>> {

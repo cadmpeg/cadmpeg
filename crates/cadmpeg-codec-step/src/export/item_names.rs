@@ -13,20 +13,32 @@ impl Builder<'_> {
     /// That attribute counts as written.
     pub(super) fn name_member(&mut self, carrier: &str, member: Ref) -> Ref {
         let ir = self.ir;
-        let mut stated = ir.model.attributes.iter().filter(|attribute| {
-            attribute.name == "name"
-                && attribute.target.path.is_none()
-                && attribute.target.state.is_none()
-                && match &attribute.target.entity {
-                    AttributeTarget::Curve(id) => id.as_str() == carrier,
-                    AttributeTarget::Surface(id) => id.as_str() == carrier,
-                    AttributeTarget::Point(id) => id.as_str() == carrier,
-                    _ => false,
+        let names = self.member_names.get_or_init(|| {
+            let mut names = super::FastMap::default();
+            for (index, attribute) in ir.model.attributes.iter().enumerate() {
+                if attribute.name != "name"
+                    || attribute.target.path.is_some()
+                    || attribute.target.state.is_some()
+                {
+                    continue;
                 }
+                let key = match &attribute.target.entity {
+                    AttributeTarget::Curve(id) => id.as_str(),
+                    AttributeTarget::Surface(id) => id.as_str(),
+                    AttributeTarget::Point(id) => id.as_str(),
+                    _ => continue,
+                };
+                names
+                    .entry(key)
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(index));
+            }
+            names
         });
-        let (Some(attribute), None) = (stated.next(), stated.next()) else {
+        let Some(&Some(index)) = names.get(carrier) else {
             return member;
         };
+        let attribute = &ir.model.attributes[index];
         let [Some(AttributeValue::String(name))] = attribute.values.as_slice() else {
             return member;
         };

@@ -39,16 +39,19 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
         node.shorts(name)?;
         bytes.get(node.field_range(name)?)
     };
-    let vertices = |nurbs_kind: u16, nurbs: u32| {
+    let mut vertex_lanes = BTreeMap::new();
+    let mut vertices = |nurbs_kind: u16, nurbs: u32| {
         let definition = node(nurbs_kind, nurbs)?;
         let reference = definition.pointer("bspline_vertices")?;
-        let raw = reals(&node(BSPLINE_VERTICES, reference)?, "vertices")?;
+        let raw = (*vertex_lanes
+            .entry(reference)
+            .or_insert_with(|| reals(&node(BSPLINE_VERTICES, reference)?, "vertices")))?;
         Some(Payload {
             raw,
             vertices: reference,
         })
     };
-    let payloads = |carrier: u16, nurbs_kind: u16| -> RecordIndex<Payload<'a>> {
+    let mut payloads = |carrier: u16, nurbs_kind: u16| -> RecordIndex<Payload<'a>> {
         carrier_payloads(
             primary
                 .nodes()

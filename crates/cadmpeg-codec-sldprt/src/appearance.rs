@@ -192,11 +192,14 @@ fn display_assignments(
     let classes = crate::tessellation::class_intervals(section.payload());
     let mut assignments = Vec::new();
     for (table_index, face) in faces.iter().enumerate() {
-        let Some(class) = classes.iter().find(|class| {
-            class.name == "uoTempFaceTessData_c"
-                && class.content.start() <= face.table.start()
-                && face.table.start() < class.content.end()
-        }) else {
+        let Some(class) = classes
+            .get(classes.partition_point(|class| class.content.end() <= face.table.start()))
+            .filter(|class| {
+                class.name == "uoTempFaceTessData_c"
+                    && class.content.start() <= face.table.start()
+                    && face.table.start() < class.content.end()
+            })
+        else {
             continue;
         };
         let definitions = inline_definitions(
@@ -215,26 +218,27 @@ fn display_assignments(
             });
         }
     }
-    for (class_index, class) in classes.iter().enumerate() {
+    let mut by_start: Vec<_> = faces.iter().enumerate().collect();
+    by_start.sort_unstable_by_key(|(index, face)| (face.table.start(), *index));
+    let mut body_end = 0;
+    for class in &classes {
         if class.name != "uoBodyPropInfo_c" {
             continue;
         }
+        let previous_body_end = std::mem::replace(&mut body_end, class.content.end());
         let definitions =
             inline_definitions(ctx, section, class.content.start(), class.content.end())?;
         if definitions.len() != 1 {
             continue;
         }
-        let previous_body_end = classes[..class_index]
+        let first = by_start.partition_point(|(_, face)| face.table.start() < previous_body_end);
+        let mut face_indexes: Vec<_> = by_start[first..]
             .iter()
-            .rev()
-            .find(|previous| previous.name == "uoBodyPropInfo_c")
-            .map_or(0, |previous| previous.content.end());
-        let mut face_indexes = Vec::new();
-        for (table_index, face) in faces.iter().enumerate() {
-            if previous_body_end <= face.table.start() && face.table.end() <= class.class_offset {
-                face_indexes.push(table_index);
-            }
-        }
+            .take_while(|(_, face)| face.table.start() <= class.class_offset)
+            .filter(|(_, face)| face.table.end() <= class.class_offset)
+            .map(|(index, _)| *index)
+            .collect();
+        face_indexes.sort_unstable();
         if !face_indexes.is_empty() {
             let Some(definition) = definitions.into_iter().next() else {
                 continue;
@@ -270,12 +274,15 @@ pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearance
             let Some(record) = bytes.get(record_offset..record_offset + feature_visual::LEN) else {
                 continue;
             };
-            if !classes.iter().any(|class| {
-                class.name == "moCompFeature_c"
-                    && class.content.start() <= record_offset
-                    && record_offset + feature_visual::LEN <= class.content.end()
-            }) || View::u32_le_at(record, feature_visual::SELECTOR_ONE_A)
-                != Some(feature_visual::SELECTOR_ONE_A_VALUE)
+            if !classes
+                .get(classes.partition_point(|class| class.content.end() <= record_offset))
+                .is_some_and(|class| {
+                    class.name == "moCompFeature_c"
+                        && class.content.start() <= record_offset
+                        && record_offset + feature_visual::LEN <= class.content.end()
+                })
+                || View::u32_le_at(record, feature_visual::SELECTOR_ONE_A)
+                    != Some(feature_visual::SELECTOR_ONE_A_VALUE)
                 || View::u32_le_at(record, feature_visual::SELECTOR_ONE_B)
                     != Some(feature_visual::SELECTOR_ONE_B_VALUE)
                 || View::u32_le_at(record, feature_visual::SELECTOR_TWO)
@@ -323,7 +330,7 @@ pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearance
 /// Resolve the verified `DisplayLists` precedence: body, feature, then face.
 pub(crate) fn resolve_display_appearances(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
+    features: &[FeatureAppearanceAssignment],
     section: Section<'_>,
     faces: &[DisplayFace],
     eligible_features: &BTreeSet<FeatureSourceId>,
@@ -343,10 +350,10 @@ pub(crate) fn resolve_display_appearances(
         }
     }
 
-    let mut feature_by_source: HashMap<FeatureSourceId, Vec<FeatureAppearanceAssignment>> =
+    let mut feature_by_source: HashMap<FeatureSourceId, Vec<&FeatureAppearanceAssignment>> =
         HashMap::new();
-    for assignment in feature_assignments(scan)
-        .into_iter()
+    for assignment in features
+        .iter()
         .filter(|assignment| eligible_features.contains(&assignment.feature_source_id))
     {
         feature_by_source

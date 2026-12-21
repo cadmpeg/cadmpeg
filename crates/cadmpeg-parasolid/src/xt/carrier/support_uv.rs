@@ -1221,15 +1221,17 @@ pub(crate) fn complete_ext11_support_uv_with_budget_and_workers(
         }
     }
     drop(model_index);
+    let mut procedural_indices = HashMap::with_hasher(FastBuildHasher::default());
+    if !replacements.is_empty() {
+        for (index, curve) in ir.geometry.procedural_curves.iter().enumerate() {
+            procedural_indices.entry(curve.id.clone()).or_insert(index);
+        }
+    }
     for (procedural_id, side, replacement) in replacements {
-        let Some(procedural) = ir
-            .geometry
-            .procedural_curves
-            .iter_mut()
-            .find(|procedural| procedural.id == procedural_id)
-        else {
+        let Some(&index) = procedural_indices.get(&procedural_id) else {
             continue;
         };
+        let procedural = &mut ir.geometry.procedural_curves[index];
         let Some(context) = procedural.intersection_context_mut() else {
             continue;
         };

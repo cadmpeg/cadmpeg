@@ -38,14 +38,10 @@ fn admit_analytic<T>(
     }
 }
 
-fn point(ir: &CadIr, sequence: u32) -> Option<Point3> {
+fn point(points: &BTreeMap<&str, Point3>, sequence: u32) -> Option<Point3> {
     let mut storage = [0_u8; 64];
     let id = crate::ids::directory_lookup_key("iges:model:point#D", sequence, &mut storage)?;
-    ir.geometry
-        .points
-        .iter()
-        .find(|point| point.id.as_str() == id)
-        .map(|point| point.position().get())
+    points.get(id).copied()
 }
 
 #[derive(Debug)]
@@ -297,6 +293,7 @@ pub(super) fn project(
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
+    let mut points = None;
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
 
@@ -336,7 +333,16 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(location) = point(ir, location_index) else {
+        let index = points.get_or_insert_with(|| {
+            let mut index = BTreeMap::new();
+            for row in &ir.geometry.points {
+                index
+                    .entry(row.id.as_str())
+                    .or_insert_with(|| row.position().get());
+            }
+            index
+        });
+        let Some(location) = point(index, location_index) else {
             push_entity_loss_needing(
                 &mut losses,
                 entry,

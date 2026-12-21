@@ -547,12 +547,13 @@ pub(crate) fn history_state_reaches(
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> bool {
-    state_reaches_by(
-        history,
-        state,
-        previous_state_id,
-        transition_or_header_previous_state_id,
-    )
+    if state.state_id == previous_state_id {
+        return true;
+    }
+    let Some(next) = transition_or_header_previous_state_id(history, state) else {
+        return false;
+    };
+    StateLookup::new(std::slice::from_ref(history)).reaches(0, next, previous_state_id)
 }
 
 pub(crate) fn state_reaches_by(
@@ -562,6 +563,7 @@ pub(crate) fn state_reaches_by(
     predecessor: fn(&AsmHistory, &AsmDeltaState) -> Option<i64>,
 ) -> bool {
     let mut current = state;
+    let mut states = None;
     for _ in 0..=history.states().len() {
         if current.state_id == previous_state_id {
             return true;
@@ -569,16 +571,10 @@ pub(crate) fn state_reaches_by(
         let Some(previous_state_id) = predecessor(history, current) else {
             return false;
         };
-        let mut states = history
-            .states()
-            .iter()
-            .filter(|state| state.state_id == previous_state_id);
-        let Some(previous) = states.next() else {
+        let index = states.get_or_insert_with(|| history_state_index(history));
+        let Some(Some(previous)) = index.remove(&previous_state_id) else {
             return false;
         };
-        if states.next().is_some() {
-            return false;
-        }
         current = previous;
     }
     false

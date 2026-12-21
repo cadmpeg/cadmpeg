@@ -1681,19 +1681,19 @@ fn resolve_entity_selection_profile(
     if group.role() != DesignOperandRole::PROFILE {
         return None;
     }
-    if resolution.profile_curves.iter().any(|selection| {
-        native_stream(&selection.id) == native_stream(&group.id)
+    let stream = native_stream(&group.id);
+    let mut has_selection = false;
+    for selection in resolution.profile_curves.iter().filter(|selection| {
+        native_stream(&selection.id) == stream
             && selection.group_record_index == group.record_index
             && selection.scope_record_index == group.scope_record_index
-            && selection.compact_references()
     }) {
-        return None;
+        if selection.compact_references() {
+            return None;
+        }
+        has_selection = true;
     }
-    if resolution.profile_curves.iter().any(|selection| {
-        native_stream(&selection.id) == native_stream(&group.id)
-            && selection.group_record_index == group.record_index
-            && selection.scope_record_index == group.scope_record_index
-    }) {
+    if has_selection {
         return resolve_profile_curve_regions(group, resolution);
     }
     let path = resolve_entity_selection_path(group, resolution)?;
@@ -5174,14 +5174,18 @@ fn resolve_profile_curve_regions(
     let mut regions = Vec::new();
     let mut unions = Vec::new();
     let mut curve_cursor = 0usize;
+    let mut by_member = HashMap::new();
+    for selection in resolution.profile_curves.iter().filter(|selection| {
+        native_stream(&selection.id) == Some(stream)
+            && selection.scope_record_index == group.scope_record_index
+            && selection.group_record_index == group.record_index
+    }) {
+        by_member
+            .entry((selection.group_member_ordinal, selection.record_index))
+            .or_insert(selection);
+    }
     for (ordinal, record_index) in group.members().iter().enumerate() {
-        let selection = resolution.profile_curves.iter().find(|selection| {
-            native_stream(&selection.id) == Some(stream)
-                && selection.scope_record_index == group.scope_record_index
-                && selection.group_record_index == group.record_index
-                && usize::try_from(selection.group_member_ordinal).ok() == Some(ordinal)
-                && selection.record_index == record_index.value
-        })?;
+        let selection = *by_member.get(&(u32::try_from(ordinal).ok()?, record_index.value))?;
         if !selection.valid_layout() {
             return None;
         }
@@ -5897,6 +5901,17 @@ fn profile_curve_selection_candidates(
     let mut sketch_scope = None;
     let mut owner_text = None;
     let mut selections = Vec::new();
+    let mut by_member = HashMap::new();
+    for selection in resolution.profile_curves.iter().filter(|selection| {
+        native_stream(&selection.id) == Some(stream)
+            && selection.scope_record_index == group.scope_record_index
+            && selection.group_record_index == group.record_index
+    }) {
+        by_member
+            .entry((selection.group_member_ordinal, selection.record_index))
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(selection));
+    }
     for (ordinal, record_index) in group
         .members()
         .iter()
@@ -5904,19 +5919,11 @@ fn profile_curve_selection_candidates(
         .enumerate()
     {
         let ordinal = available!(u32::try_from(ordinal).ok());
-        let mut matches = resolution.profile_curves.iter().filter(|selection| {
-            native_stream(&selection.id) == Some(stream)
-                && selection.scope_record_index == group.scope_record_index
-                && selection.group_record_index == group.record_index
-                && selection.group_member_ordinal == ordinal
-                && selection.record_index == record_index
-        });
-        let selection = available!(matches.next());
+        let selection = by_member.get(&(ordinal, record_index)).copied().flatten()?;
         if !selection.valid_layout()
             || selection.compact_references()
                 && !allow_compact_fragments
                 && !selection.complete_loop_groups()
-            || matches.next().is_some()
             || sketch_scope.is_some_and(|scope| scope != selection.sketch_scope_record_index)
             || owner_text.is_some_and(|text: &str| text != selection.owner_text)
         {

@@ -897,12 +897,17 @@ impl Emitter {
         }
         self.materialize_all_deferred();
         let all = self.non_finite.iter().map(|(index, _)| *index);
-        let unanswered = self
-            .non_finite
-            .iter()
-            .filter(|(_, answered)| !*answered)
-            .map(|(index, _)| *index);
-        let reported = cascade(&self.arena, &self.lines, unanswered).dropped;
+        // A separate reporting cascade is needed only for mixed seeds.
+        let report_all = self.non_finite.iter().all(|(_, answered)| !*answered);
+        let reported = (!report_all && self.non_finite.iter().any(|(_, answered)| !*answered))
+            .then(|| {
+                let unanswered = self
+                    .non_finite
+                    .iter()
+                    .filter(|(_, answered)| !*answered)
+                    .map(|(index, _)| *index);
+                cascade(&self.arena, &self.lines, unanswered).dropped
+            });
         let Cascade { dropped, kept } = cascade(&self.arena, &self.lines, all);
         self.non_finite.clear();
         for (index, line) in kept {
@@ -920,7 +925,7 @@ impl Emitter {
             let Some(tally) = self.remove(index) else {
                 continue;
             };
-            if reported.contains(&index) {
+            if report_all || reported.as_ref().is_some_and(|set| set.contains(&index)) {
                 out.push(DroppedInstance {
                     name: Ref(cadmpeg_core::decode::u64_from_index(index) + 1),
                     tally,
@@ -937,6 +942,9 @@ impl Emitter {
     /// emitted before it, so one pass from the last instance back sees every
     /// reference to an instance before it reaches that instance.
     fn prune_discarded(&mut self) {
+        if self.discarded.is_empty() {
+            return;
+        }
         let mut discarded = vec![false; self.lines.len()];
         for range in std::mem::take(&mut self.discarded) {
             for flag in &mut discarded[range] {

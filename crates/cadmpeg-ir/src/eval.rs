@@ -4459,18 +4459,10 @@ fn construction_curve_parameter(
     let line_interval = if let Some(carrier_interval) = carrier_interval {
         carrier_interval
     } else {
-        let mut ranges = index
-            .ir()
-            .geometry
-            .edges
-            .iter()
-            .filter(|edge| edge.curve() == Some(directrix))
-            .filter_map(crate::topology::Edge::param_range);
-        let interval = ranges.next().ok_or(no_value)?;
-        if ranges.any(|range| range != interval) {
-            return Err(no_value);
-        }
-        interval.finite_components()
+        index
+            .agreed_edge_range(directrix.as_str())
+            .ok_or(no_value)?
+            .finite_components()
     };
     let [curve_start, curve_end] = line_interval;
     let curve_width = positive_width(curve_start, curve_end)?;

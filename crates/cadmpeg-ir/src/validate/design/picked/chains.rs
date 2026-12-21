@@ -101,23 +101,25 @@ fn chain<'a>(
             None => return None,
         }
     }
-    let mut vertices: Vec<&'a str> = Vec::new();
+    let mut slots = BTreeMap::new();
     let mut points: Vec<Point3> = Vec::new();
-    for vertex in ends.iter().flat_map(|&(start, end)| [start, end]) {
-        if !vertices.contains(&vertex) {
-            vertices.push(vertex);
-            points.push(placed_position(topology, vertex)?);
+    let mut curves = Vec::with_capacity(ends.len());
+    for (start, end) in ends {
+        for vertex in [start, end] {
+            if let std::collections::btree_map::Entry::Vacant(slot) = slots.entry(vertex) {
+                slot.insert(points.len());
+                points.push(placed_position(topology, vertex)?);
+            }
         }
+        curves.push([slots[start], slots[end]]);
     }
-    let slot = |vertex: &str| vertices.iter().position(|held| *held == vertex);
-    let curves: Vec<[usize; 2]> = ends
-        .iter()
-        .map(|&(start, end)| Some([slot(start)?, slot(end)?]))
-        .collect::<Option<_>>()?;
     let linked = link(&points, &curves, tolerance);
     Some(Chain {
         shape: linked.shape,
-        node: vertices.into_iter().zip(linked.node).collect(),
+        node: slots
+            .into_iter()
+            .map(|(vertex, i)| (vertex, linked.node[i]))
+            .collect(),
         degree: linked.degree,
     })
 }

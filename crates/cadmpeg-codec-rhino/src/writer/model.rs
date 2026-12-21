@@ -1066,14 +1066,19 @@ impl<'a> WritableModel<'a> {
             }
         }
         let mut open_solid_edges = Vec::new();
-        for (position, edge) in result.edges.iter_mut().enumerate() {
-            let uses = result
-                .coedges
-                .iter()
-                .enumerate()
-                .filter(|(_, coedge)| coedge.edge == TrimEdge::Edge(position))
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>();
+        let mut singular_counts = BTreeMap::new();
+        for (index, coedge) in result.coedges.iter().enumerate() {
+            if let TrimEdge::Edge(position) = coedge.edge {
+                result.edges[position].uses.push(index);
+            }
+            if singular.contains_key(coedge.source.edge.as_str()) {
+                *singular_counts
+                    .entry(coedge.source.edge.as_str())
+                    .or_insert(0_usize) += 1;
+            }
+        }
+        for edge in &mut result.edges {
+            let uses = &edge.uses;
             if uses.is_empty() || uses.len() > 2 || layout == Layout::SingleFace && uses.len() != 1
             {
                 return Err(CodecError::NotImplemented(format!(
@@ -1116,11 +1121,7 @@ impl<'a> WritableModel<'a> {
             edge.uses = ordered;
         }
         for id in singular.keys() {
-            let uses = result
-                .coedges
-                .iter()
-                .filter(|coedge| coedge.source.edge.as_str() == *id)
-                .count();
+            let uses = singular_counts.get(id).copied().unwrap_or_default();
             if uses != 1 {
                 return Err(CodecError::NotImplemented(format!(
                     "singular edge {id} has {uses} uses, and a 3DM singular trim is one use"
@@ -1128,21 +1129,21 @@ impl<'a> WritableModel<'a> {
             }
         }
         if layout == Layout::MultiFace {
-            let mut reached = BTreeSet::from([0_usize]);
-            loop {
-                let prior = reached.len();
-                for edge in &result.edges {
-                    let faces = edge
-                        .uses
-                        .iter()
-                        .map(|coedge| result.loops[result.coedges[*coedge].owner_loop].face)
-                        .collect::<Vec<_>>();
-                    if faces.iter().any(|face| reached.contains(face)) {
-                        reached.extend(faces);
-                    }
+            let mut neighbors = vec![Vec::new(); result.faces.len()];
+            let face = |index: usize| result.loops[result.coedges[index].owner_loop].face;
+            for edge in &result.edges {
+                if let &[a, b] = edge.uses.as_slice() {
+                    neighbors[face(a)].push(face(b));
+                    neighbors[face(b)].push(face(a));
                 }
-                if reached.len() == prior {
-                    break;
+            }
+            let mut reached = BTreeSet::from([0_usize]);
+            let mut pending = vec![0_usize];
+            while let Some(current) = pending.pop() {
+                for &next in &neighbors[current] {
+                    if reached.insert(next) {
+                        pending.push(next);
+                    }
                 }
             }
             if reached.len() != result.faces.len() {

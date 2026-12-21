@@ -502,11 +502,41 @@ pub(crate) fn bind(
         identities,
         equal_radius_blend_groups,
     } = *inputs;
+    if groups.is_empty() {
+        return;
+    }
+    let mut by_scope = HashMap::new();
+    for scope in scopes {
+        by_scope
+            .entry((native_stream(&scope.id), scope.record_index))
+            .or_insert(scope);
+    }
+    let mut operand_index = HashMap::new();
+    for operand in operands {
+        operand_index
+            .entry((
+                native_stream(&operand.id),
+                operand.scope_record_index,
+                operand.record_index(),
+            ))
+            .or_insert(operand);
+    }
+    let mut identity_index = HashMap::new();
+    for identity in identities {
+        identity_index
+            .entry((
+                native_stream(&identity.id),
+                identity.scope_record_index,
+                identity.group_record_index,
+                identity.record_index(),
+            ))
+            .or_insert(identity);
+    }
+    let operands = &operand_index;
+    let identities = &identity_index;
     for group in groups {
         let stream = native_stream(&group.id);
-        let scope = scopes.iter().find(|scope| {
-            native_stream(&scope.id) == stream && scope.record_index == group.scope_record_index
-        });
+        let scope = by_scope.get(&(stream, group.scope_record_index)).copied();
         let is_treatment = scope.is_some_and(|scope| {
             matches!(
                 scope.payload(),
@@ -594,6 +624,7 @@ pub(crate) fn bind(
                                 .iter()
                                 .any(|state| state.state_id == state_id)
                     })
+                    .take(2)
                     .count();
                 if matching_histories != 1 {
                     continue;
@@ -617,37 +648,39 @@ pub(crate) fn bind(
     }
 }
 
+type OperandIndex<'a> = HashMap<(Option<&'a str>, u32, u32), &'a DesignEdgeOperand>;
+type IdentityIndex<'a> = HashMap<(Option<&'a str>, u32, u32, u32), &'a DesignEdgeIdentityOperand>;
 fn find_group_operand<'a>(
     group: &DesignConstructionOperandGroup,
     member_value: u32,
-    operands: &'a [DesignEdgeOperand],
+    operands: &OperandIndex<'a>,
 ) -> Option<&'a DesignEdgeOperand> {
     let stream = native_stream(&group.id);
-    operands.iter().find(|operand| {
-        native_stream(&operand.id) == stream
-            && operand.scope_record_index == group.scope_record_index
-            && operand.record_index() == member_value
-    })
+    operands
+        .get(&(stream, group.scope_record_index, member_value))
+        .copied()
 }
 
 fn find_group_identity<'a>(
     group: &DesignConstructionOperandGroup,
     member_value: u32,
-    identities: &'a [DesignEdgeIdentityOperand],
+    identities: &IdentityIndex<'a>,
 ) -> Option<&'a DesignEdgeIdentityOperand> {
     let stream = native_stream(&group.id);
-    identities.iter().find(|identity| {
-        native_stream(&identity.id) == stream
-            && identity.scope_record_index == group.scope_record_index
-            && identity.group_record_index == group.record_index
-            && identity.record_index() == member_value
-    })
+    identities
+        .get(&(
+            stream,
+            group.scope_record_index,
+            group.record_index,
+            member_value,
+        ))
+        .copied()
 }
 
 fn has_edge_evidence_members(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
 ) -> bool {
     !group.lost_edge_references.is_empty()
         || group.members().iter().any(|member| {
@@ -658,7 +691,7 @@ fn has_edge_evidence_members(
 
 fn fallback_recipe_state_id(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
+    operands: &OperandIndex<'_>,
 ) -> Option<i64> {
     let mut states = group
         .members()
@@ -674,8 +707,8 @@ fn member_evidence(
     state_id: i64,
     member_slots: &[Option<i64>],
     whole: bool,
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
 ) -> Vec<Option<DesignMemberEvidence>> {
     let mut seen_slots = HashSet::new();
     let mut out = Vec::with_capacity(group.members().len());
@@ -776,25 +809,15 @@ fn member_evidence(
 /// The edge that the operand records of each member state alone.
 fn members(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
 ) -> Vec<Option<i64>> {
-    let stream = native_stream(&group.id);
     group
         .members()
         .iter()
         .map(|member| {
-            let operand = operands.iter().find(|operand| {
-                native_stream(&operand.id) == stream
-                    && operand.scope_record_index == group.scope_record_index
-                    && operand.record_index() == member.value
-            });
-            let identity = identities.iter().find(|identity| {
-                native_stream(&identity.id) == stream
-                    && identity.scope_record_index == group.scope_record_index
-                    && identity.group_record_index == group.record_index
-                    && identity.record_index() == member.value
-            });
+            let operand = find_group_operand(group, member.value, operands);
+            let identity = find_group_identity(group, member.value, identities);
             let stated = [
                 operand.and_then(resolved_edge_operand),
                 identity.and_then(|identity| identity.resolved_edge_slot),

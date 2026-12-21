@@ -455,8 +455,33 @@ impl<'ir> WitnessInput<'_, 'ir> {
                 }
             }
         }
+        let mut bodies = BTreeMap::new();
         for shell_id in shells {
-            if let Some((face, verdict)) = self.shell_sign(faces, shell_id) {
+            let Some(shell) = self.owners.shell(shell_id) else {
+                continue;
+            };
+            let Some(region) = self.owners.region(shell.region.as_str()) else {
+                continue;
+            };
+            let roles = bodies.entry(region.body.as_str()).or_insert_with(|| {
+                let mut roles = BTreeMap::new();
+                for group in self
+                    .owners
+                    .complete_body_shells(&region.body)
+                    .unwrap_or_default()
+                {
+                    for (i, id) in group.iter().enumerate() {
+                        roles.entry(id.as_str()).or_insert(i == 0);
+                    }
+                }
+                roles
+            });
+            let Some(&outer) = roles.get(shell_id) else {
+                continue;
+            };
+            if let Some((face, verdict)) =
+                self.shell_sign(faces, shell, region.body.as_str(), outer)
+            {
                 if let Some(result) = faces.get_mut(face) {
                     result.settle_reading(
                         verdict,
@@ -475,23 +500,15 @@ impl<'ir> WitnessInput<'_, 'ir> {
     fn shell_sign(
         &self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
-        shell_id: &'ir str,
+        shell: &'ir cadmpeg_ir::topology::Shell,
+        body: &str,
+        outer: bool,
     ) -> Option<(&'ir str, Verdict)> {
-        let shell = self.owners.shell(shell_id)?;
-        let region = self.owners.region(shell.region.as_str())?;
-        let region_shells = self
-            .owners
-            .complete_body_shells(&region.body)?
-            .into_iter()
-            .find(|shells| shells.contains(&shell.id))?;
         let shell_faces = self.owners.stated_shell_faces(&shell.id);
         if shell_faces.is_empty() || !closure(self.owners, faces, self.edges, shell).closed() {
             return None;
         }
-        let outer = region_shells
-            .first()
-            .is_some_and(|first| *first == shell.id);
-        let handedness = match self.placements.get(region.body.as_str()) {
+        let handedness = match self.placements.get(body) {
             Some(Ok(placement)) if placement.reflection => -1.0,
             _ => 1.0,
         };

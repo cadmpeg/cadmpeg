@@ -542,6 +542,19 @@ pub(crate) fn principal_plane_in_history(
         }
     }
 
+    // Only idless plane candidates can match the fallback triplet.
+    if !history_features.iter().any(|record| {
+        record.id == feature.id
+            && record.source_id.is_none()
+            && record.tree_parent.is_none()
+            && record.parameters.is_empty()
+            && record
+                .input_class
+                .as_deref()
+                .is_none_or(|class| native_object_class(class) == NativeClassKind::ReferencePlane)
+    }) {
+        return None;
+    }
     let mut source_features = history_features.iter().collect::<Vec<_>>();
     source_features.sort_by_key(|feature| feature.source_ordinal());
     let mut triplets = source_features.windows(4).filter_map(|records| {

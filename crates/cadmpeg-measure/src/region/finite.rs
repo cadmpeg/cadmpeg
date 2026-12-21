@@ -107,12 +107,9 @@ pub(super) fn classify(
         let mut loops = vertex_loops;
         for (position, (index, shape)) in members.iter().enumerate() {
             for (_, other_shape) in members.iter().skip(position + 1) {
-                let contains = |a: &LoopShape, b: &LoopShape| {
-                    b.points
-                        .first()
-                        .is_some_and(|point| winding_number(&a.points, *point) != 0)
-                };
-                if contains(shape, other_shape) || contains(other_shape, shape) {
+                if super::contains_sample(shape, other_shape)
+                    || super::contains_sample(other_shape, shape)
+                {
                     return Err(invalid("one hole contains another"));
                 }
             }

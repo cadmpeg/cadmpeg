@@ -63,6 +63,12 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
     } else {
         section_entity_external_ids(definition)
     };
+    let mut equation_counts = std::collections::BTreeMap::new();
+    for triple in relations.triples() {
+        if let (Some(id), Some(_)) = (triple.skamp_id, triple.equation_id) {
+            *equation_counts.entry(id).or_insert(0usize) += 1;
+        }
+    }
     let mut constraints = Vec::new();
     for skamp in relations.skamps() {
         let candidate = (|| {
@@ -72,13 +78,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                     .triples
                     .as_ref()
                     .is_none_or(SolverSubtable::is_complete)
-                && relations
-                    .triples()
-                    .iter()
-                    .filter(|triple| triple.skamp_id == Some(skamp.id))
-                    .filter(|triple| triple.equation_id.is_some())
-                    .count()
-                    == 1;
+                && equation_counts.get(&skamp.id) == Some(&1);
             let active = section_skamp_active(skamp.status);
             let native_constraint = || {
                 let mut entities = Vec::new();

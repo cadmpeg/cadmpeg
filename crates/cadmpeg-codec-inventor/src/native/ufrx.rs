@@ -964,36 +964,44 @@ impl UfrxOccurrenceRecord {
 /// occurrence stores a prototype document identifier, the selected reference
 /// must store the same identifier. Anything other than exactly one such
 /// reference is unresolved.
-pub(crate) fn resolve_occurrence_reference<'r>(
+#[cfg(test)]
+fn resolve_occurrence_reference<'r>(
     occurrence: &UfrxOccurrenceRecord,
     references: &'r [ExternalReferenceRecord],
 ) -> Option<&'r ExternalReferenceRecord> {
-    let document = occurrence
-        .prototype_document_id
-        .as_ref()
-        .map(|id| hex_id(id));
-    let stores_document = |reference: &ExternalReferenceRecord| {
-        document.as_ref().is_some_and(|document| {
-            reference
-                .document_id()
-                .is_some_and(|id| id.eq_ignore_ascii_case(document))
-        })
-    };
-    let mut candidates = references.iter().filter(|reference| {
+    occurrence_resolver(references)(occurrence)
+}
+
+pub(crate) fn occurrence_resolver<'r>(
+    references: &'r [ExternalReferenceRecord],
+) -> impl Fn(&UfrxOccurrenceRecord) -> Option<&'r ExternalReferenceRecord> {
+    let ids = cadmpeg_core::decode::unique_index(references.iter().map(|r| (r.reference_id, r)));
+    let documents = cadmpeg_core::decode::unique_index(
+        references
+            .iter()
+            .filter_map(|r| Some((r.document_id()?.to_ascii_lowercase(), r))),
+    );
+    move |occurrence| {
+        let document = occurrence
+            .prototype_document_id
+            .as_ref()
+            .map(|id| hex_id(id));
+        let stores_document = |reference: &ExternalReferenceRecord| {
+            document.as_ref().is_some_and(|document| {
+                reference
+                    .document_id()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(document))
+            })
+        };
         if occurrence.reference_id == 0 {
-            stores_document(reference)
-        } else {
-            reference.reference_id == occurrence.reference_id
+            return *documents.get(document.as_ref()?)?;
         }
-    });
-    let found = candidates.next()?;
-    if candidates.next().is_some() {
-        return None;
+        let found = (*ids.get(&occurrence.reference_id)?)?;
+        if document.is_some() && !stores_document(found) {
+            return None;
+        }
+        Some(found)
     }
-    if document.is_some() && !stores_document(found) {
-        return None;
-    }
-    Some(found)
 }
 
 fn hex_id(id: &[u8; 16]) -> String {

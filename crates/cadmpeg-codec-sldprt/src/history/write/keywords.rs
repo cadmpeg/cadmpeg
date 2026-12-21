@@ -7,7 +7,7 @@
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::loss::SldprtLossCode;
 use crate::records::{
@@ -211,6 +211,39 @@ fn write_history(text: &mut KeywordsXml, history: &FeatureHistory) -> Result<(),
         .filter(|feature| feature.tree_parent.is_none())
         .collect::<Vec<_>>();
     roots.sort_by_key(|feature| feature.source_ordinal());
+    let roots_by_id = roots
+        .iter()
+        .map(|&feature| (feature.id.as_str(), feature))
+        .collect::<HashMap<_, _>>();
+    let mut by_record = HashMap::new();
+    let mut by_source = HashMap::new();
+    for (index, child) in history.features.iter().enumerate() {
+        if let Some(id) = child.tree_parent_record_id() {
+            by_record
+                .entry(id)
+                .or_insert_with(Vec::new)
+                .push((index, child));
+        } else if let Some(id) = child.parent_source_id() {
+            by_source
+                .entry(id)
+                .or_insert_with(Vec::new)
+                .push((index, child));
+        }
+    }
+    let children_of = |feature: &Feature| {
+        let mut children = by_record
+            .get(feature.id.as_str())
+            .cloned()
+            .unwrap_or_default();
+        if let Some(more) = feature.source_id.and_then(|id| by_source.get(&id)) {
+            children.extend_from_slice(more);
+        }
+        children.sort_unstable_by_key(|(index, child)| (child.source_ordinal(), *index));
+        children
+            .into_iter()
+            .map(|(_, child)| child)
+            .collect::<Vec<_>>()
+    };
     let mut emitted_configurations = HashSet::new();
     let mut emitted_features = HashSet::new();
     for item in &history.content {
@@ -226,8 +259,8 @@ fn write_history(text: &mut KeywordsXml, history: &FeatureHistory) -> Result<(),
                 }
             }
             HistoryContent::Feature(id) => {
-                if let Some(feature) = roots.iter().find(|feature| feature.id == *id) {
-                    write_feature(text, feature, &history.features);
+                if let Some(feature) = roots_by_id.get(id.as_str()) {
+                    write_feature(text, feature, &children_of);
                     emitted_features.insert(feature.id.as_str());
                 }
             }
@@ -242,7 +275,7 @@ fn write_history(text: &mut KeywordsXml, history: &FeatureHistory) -> Result<(),
     }
     for feature in roots {
         if emitted_features.insert(feature.id.as_str()) {
-            write_feature(text, feature, &history.features);
+            write_feature(text, feature, &children_of);
         }
     }
     text.end("Keywords");
@@ -264,7 +297,11 @@ fn write_configuration(text: &mut KeywordsXml, configuration: &Configuration) {
     text.out.push_str("/>");
 }
 
-fn write_feature(text: &mut KeywordsXml, feature: &Feature, features: &[Feature]) {
+fn write_feature<'a>(
+    text: &mut KeywordsXml,
+    feature: &Feature,
+    children_of: &impl Fn(&Feature) -> Vec<&'a Feature>,
+) {
     let tag = feature.xml_tag.as_str();
     text.open(tag);
     if let Some(id) = feature.source_id {
@@ -291,16 +328,11 @@ fn write_feature(text: &mut KeywordsXml, feature: &Feature, features: &[Feature]
         text.text(value);
         text.end("Dimension");
     };
-    let mut children = features
+    let children = children_of(feature);
+    let by_id = children
         .iter()
-        .filter(|child| {
-            child.tree_parent_record_id() == Some(feature.id.as_str())
-                || (child.tree_parent_record_id().is_none()
-                    && child.parent_source_id() == feature.source_id
-                    && feature.source_id.is_some())
-        })
-        .collect::<Vec<_>>();
-    children.sort_by_key(|child| child.source_ordinal());
+        .map(|&child| (child.id.as_str(), child))
+        .collect::<HashMap<_, _>>();
     let mut emitted_dimensions = HashSet::new();
     let mut emitted_children = HashSet::new();
     if feature.content.is_empty() {
@@ -321,8 +353,8 @@ fn write_feature(text: &mut KeywordsXml, feature: &Feature, features: &[Feature]
                     }
                 }
                 FeatureContent::Feature(id) => {
-                    if let Some(child) = children.iter().find(|child| child.id == *id) {
-                        write_feature(text, child, features);
+                    if let Some(child) = by_id.get(id.as_str()) {
+                        write_feature(text, child, children_of);
                         emitted_children.insert(child.id.as_str());
                     }
                 }
@@ -337,7 +369,7 @@ fn write_feature(text: &mut KeywordsXml, feature: &Feature, features: &[Feature]
     }
     for child in children {
         if emitted_children.insert(child.id.as_str()) {
-            write_feature(text, child, features);
+            write_feature(text, child, children_of);
         }
     }
     text.end(tag);

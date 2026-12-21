@@ -149,15 +149,19 @@ fn member_placements<'a>(
     containing_scope: Option<&str>,
 ) -> Vec<MemberPlacement<'a>> {
     let mut placements = Vec::new();
+    let mut documents = std::collections::HashMap::<_, Vec<_>>::new();
+    for occurrence in &model.occurrences {
+        if crate::xref::is_document_definition(&occurrence.prototype) {
+            if let Some(native) = &occurrence.native_ref {
+                documents
+                    .entry(cadmpeg_ir::ids::Identity::as_str(native))
+                    .or_default()
+                    .push(occurrence);
+            }
+        }
+    }
     for reference in &table.references {
-        for occurrence in model.occurrences.iter().filter(|occurrence| {
-            crate::xref::is_document_definition(&occurrence.prototype)
-                && occurrence
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some(reference.id.as_str())
-        }) {
+        for occurrence in documents.get(reference.id.as_str()).into_iter().flatten() {
             let key = occurrence_key(reference);
             let mut scope = containing_scope
                 .map_or_else(|| key.clone(), |parent| format!("{parent}/xref/{key}"));
@@ -434,10 +438,14 @@ impl MergeSession<'_, '_> {
                         self.failed
                             .insert(reference.relative_path.as_str().to_owned());
                     } else {
-                        super::push_loss(&mut parent_report.losses, F3dLossCode::XrefMemberMissing, format_args!(
-                            "xref {label}: member {} is not present in the archive; the occurrence was not resolved",
-                            reference.relative_path
-                        ));
+                        super::push_loss(
+                            &mut parent_report.losses,
+                            F3dLossCode::XrefMemberMissing,
+                            format_args!(
+                                "xref {label}: member {} is not present in the archive; the occurrence was not resolved",
+                                reference.relative_path
+                            ),
+                        );
                     }
                     continue;
                 };
@@ -1927,17 +1935,25 @@ fn place_contained_poses_in_members_cached(
     }
     if count != 0 {
         let message = if qualified_constraints {
-            format!("{count} occurrence instance(s) take component-path pose constraints in their composed owner frames; their stored placement records stay native")
+            format!(
+                "{count} occurrence instance(s) take component-path pose constraints in their composed owner frames; their stored placement records stay native"
+            )
         } else {
-            format!("{count} external occurrence instance(s) take the pose that the component-path carriers of the occurrences inside them store; their occurrence-placement matrices stay in the native frames")
+            format!(
+                "{count} external occurrence instance(s) take the pose that the component-path carriers of the occurrences inside them store; their occurrence-placement matrices stay in the native frames"
+            )
         };
         losses.push(F3dLossCode::XrefContainedPose.note(message));
     }
     if disagreeing != 0 {
         let message = if qualified_constraints {
-            format!("{disagreeing} occurrence instance(s) keep their local placement: equally specific component-path carriers give different poses")
+            format!(
+                "{disagreeing} occurrence instance(s) keep their local placement: equally specific component-path carriers give different poses"
+            )
         } else {
-            format!("{disagreeing} external occurrence instance(s) keep their placement: the component-path carriers of the occurrences inside them give different poses")
+            format!(
+                "{disagreeing} external occurrence instance(s) keep their placement: the component-path carriers of the occurrences inside them give different poses"
+            )
         };
         losses.push(F3dLossCode::XrefContainedPoseDisagrees.note(message));
     }
@@ -1958,9 +1974,13 @@ fn place_contained_poses_in_members_cached(
     }
     if unbound != 0 {
         let message = if qualified_constraints || saved_state_native {
-            format!("{unbound} contained component-path carrier(s) stay native: their member, target, owner scope or saved state is unresolved, or a carrier lists more of the instance's owners")
+            format!(
+                "{unbound} contained component-path carrier(s) stay native: their member, target, owner scope or saved state is unresolved, or a carrier lists more of the instance's owners"
+            )
         } else {
-            format!("{unbound} component-path carrier(s) of occurrences inside external occurrences name no merged instance with their owner chain; they stay native")
+            format!(
+                "{unbound} component-path carrier(s) of occurrences inside external occurrences name no merged instance with their owner chain; they stay native"
+            )
         };
         losses.push(F3dLossCode::XrefContainedPoseNative.note(message));
     }
@@ -1975,21 +1995,17 @@ fn in_owner_order<T>(
     definitions: &[cadmpeg_ir::products::ProductDefinition],
     counterparts: Vec<(cadmpeg_ir::ids::OccurrenceId, T)>,
 ) -> Vec<(Option<cadmpeg_ir::ids::ProductDefinitionId>, T)> {
+    let mut owners = std::collections::HashMap::new();
+    for definition in definitions {
+        for (position, child) in definition.occurrences.iter().enumerate() {
+            owners.entry(child).or_insert((&definition.id, position));
+        }
+    }
     let mut placed = counterparts
         .into_iter()
         .map(|(counterpart, item)| {
-            let owner = cadmpeg_ir::products::owner(definitions, &counterpart);
-            let position = owner.and_then(|definition| {
-                definition
-                    .occurrences
-                    .iter()
-                    .position(|listed| listed == &counterpart)
-            });
-            (
-                owner.map(|definition| definition.id.clone()),
-                position,
-                item,
-            )
+            let (owner, position) = owners.get(&counterpart).copied().unzip();
+            (owner.cloned(), position, item)
         })
         .collect::<Vec<_>>();
     placed.sort_by(|left, right| (&left.0, left.1).cmp(&(&right.0, right.1)));

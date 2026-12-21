@@ -2,8 +2,9 @@
 //! Certify the two end sections and changed faces of a two-sided blind Join.
 
 use super::super::{
-    changed_planes, face_cap, oriented_loops, outlines_agree, parallel_plane, sample_regions, sole,
-    unique_state, Agreement, Cap, ParallelPlane, PlaneFrame, PlaneSides, Sampled, SIDE_OFFSET,
+    changed_planes, face_cap_indexed, oriented_loops_indexed, outlines_agree,
+    parallel_plane_indexed, sample_regions, sole, unique_state, Agreement, Cap,
+    HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Sampled, SIDE_OFFSET,
 };
 use super::{deleted_sides, inserted_sides_agree, split_piece};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
@@ -100,7 +101,22 @@ fn changed_regions(plane: &PlaneSides, sampled: &[Sampled<'_>]) -> Vec<usize> {
         .collect()
 }
 
+#[cfg(test)]
 fn unchanged_face(
+    before: &AsmHistoricalTopology,
+    after: &AsmHistoricalTopology,
+    transition: &AsmHistoricalTransition,
+    face: i64,
+) -> bool {
+    let indexes = [
+        HistoricalTopologyIndex::new(before),
+        HistoricalTopologyIndex::new(after),
+    ];
+    unchanged_face_indexed(&indexes, before, after, transition, face)
+}
+
+fn unchanged_face_indexed(
+    indexes: &[HistoricalTopologyIndex<'_>; 2],
     before: &AsmHistoricalTopology,
     after: &AsmHistoricalTopology,
     transition: &AsmHistoricalTransition,
@@ -116,8 +132,8 @@ fn unchanged_face(
                 return None;
             }
         }
-        let old_loops = oriented_loops(before, face)?;
-        let new_loops = oriented_loops(after, face)?;
+        let old_loops = oriented_loops_indexed(&indexes[0], face)?;
+        let new_loops = oriented_loops_indexed(&indexes[1], face)?;
         if old_loops != new_loops {
             return None;
         }
@@ -256,9 +272,13 @@ pub(super) fn added_candidate(
     let before = &*before;
     let frame = PlaneFrame::of_sketch(sketch);
     let mut faces = transition.topology.faces.clone();
+    let indexes = [
+        HistoricalTopologyIndex::new(before),
+        HistoricalTopologyIndex::new(after),
+    ];
     faces
         .updated
-        .retain(|face| !unchanged_face(before, after, transition, *face));
+        .retain(|face| !unchanged_face_indexed(&indexes, before, after, transition, *face));
     let old: Vec<_> = faces
         .deleted
         .iter()
@@ -272,11 +292,11 @@ pub(super) fn added_candidate(
         .copied()
         .collect();
     let tolerance = resolution.linear_tolerance;
-    for (topology, changed) in [(before, &old), (after, &new)] {
+    for (topology, index, changed) in [(before, &indexes[0], &old), (after, &indexes[1], &new)] {
         for face in changed {
-            match parallel_plane(topology, *face, frame.normal) {
+            match parallel_plane_indexed(index, *face, frame.normal) {
                 ParallelPlane::At(_) => {
-                    if face_cap(&frame, topology, *face, tolerance).is_none() {
+                    if face_cap_indexed(&frame, index, *face, tolerance).is_none() {
                         return Ok(None);
                     }
                 }
@@ -403,7 +423,7 @@ pub(super) fn added_candidate(
         .copied()
         .filter(|face| {
             matches!(
-                parallel_plane(before, *face, frame.normal),
+                parallel_plane_indexed(&indexes[0], *face, frame.normal),
                 ParallelPlane::Elsewhere
             )
         })

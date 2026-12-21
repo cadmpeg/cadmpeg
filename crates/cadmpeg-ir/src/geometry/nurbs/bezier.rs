@@ -64,7 +64,7 @@ struct BezierWorkingSpline<const DIMENSION: usize> {
 }
 
 fn knot_multiplicity(knots: &[f64], value: f64) -> usize {
-    knots.iter().filter(|knot| **knot == value).count()
+    knots.partition_point(|k| *k <= value) - knots.partition_point(|k| *k < value)
 }
 
 fn insert_knot<const DIMENSION: usize>(
@@ -73,14 +73,10 @@ fn insert_knot<const DIMENSION: usize>(
     value: f64,
 ) -> Option<()> {
     let last = working.controls.len().checked_sub(1)?;
-    let mut span = None;
-    for (index, knot) in working.knots.iter().enumerate().rev() {
-        if *knot <= value {
-            span = Some(index);
-            break;
-        }
-    }
-    let span = span?;
+    let span = working
+        .knots
+        .partition_point(|k| *k <= value)
+        .checked_sub(1)?;
     let multiplicity = knot_multiplicity(&working.knots, value);
     let first = span.checked_sub(degree)?;
     let tail = span.checked_sub(multiplicity)?;

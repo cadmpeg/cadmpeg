@@ -43,11 +43,10 @@ fn branches() -> [Branch; 2] {
 /// container is contract-relevant behavior, so this never panics on codec
 /// output.
 fn inspect_snapshot(bytes: &[u8]) -> String {
-    let value =
-        match RhinoCodec.inspect(&mut Cursor::new(bytes.to_vec()), &InspectOptions::default()) {
-            Ok(summary) => json::to_value(&summary).expect("serialize inspect summary"),
-            Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
-        };
+    let value = match RhinoCodec.inspect(&mut Cursor::new(bytes), &InspectOptions::default()) {
+        Ok(summary) => json::to_value(&summary).expect("serialize inspect summary"),
+        Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
+    };
     snapshot_text(&value)
 }
 
@@ -55,8 +54,7 @@ fn inspect_snapshot(bytes: &[u8]) -> String {
 /// fidelity. A decode error is frozen too: refusing a document is
 /// contract-relevant behavior, so this never panics on codec output.
 fn decode_snapshot(bytes: &[u8]) -> String {
-    let value = match RhinoCodec.decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
-    {
+    let value = match RhinoCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default()) {
         Ok(result) => {
             let result = EditableDecodeResult::from(result);
             cadmpeg_core::json!({
@@ -88,6 +86,13 @@ const ENCODE_TARGETS: [(&str, RhinoArchiveVersion); 2] = [
     ("v8", RhinoArchiveVersion::V8),
 ];
 
+fn decode_for_encode(bytes: &[u8]) -> Option<EditableDecodeResult> {
+    RhinoCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .ok()
+        .map(EditableDecodeResult::from)
+}
+
 /// The archive [`RhinoCodec`] produces for one target, or the refusal it
 /// reports.
 ///
@@ -96,12 +101,11 @@ const ENCODE_TARGETS: [(&str, RhinoArchiveVersion); 2] = [
 /// fixture's own archive word is. The `Inherit` path resolves against the source
 /// instead and so cannot be pinned per target; it is covered by the unit tests
 /// in `writer/tests/targets.rs`.
-fn encode_outcome(bytes: &[u8], version: RhinoArchiveVersion) -> Option<Result<Vec<u8>, String>> {
-    let decoded = EditableDecodeResult::from(
-        RhinoCodec
-            .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
-            .ok()?,
-    );
+fn encode_outcome(
+    decoded: Option<&EditableDecodeResult>,
+    version: RhinoArchiveVersion,
+) -> Option<Result<Vec<u8>, String>> {
+    let decoded = decoded?;
     let mut encoded = Vec::new();
     let written = Encoder::plan(
         &RhinoCodec,
@@ -121,10 +125,11 @@ fn check_encode_branch(fixtures: &[(String, Vec<u8>)], update: bool) -> Vec<Stri
     let mut failures = Vec::new();
     let mut produced = BTreeSet::new();
     for (name, bytes) in fixtures {
+        let decoded = decode_for_encode(bytes.as_slice());
         for (target, version) in ENCODE_TARGETS {
             let archive = dir.join(format!("{name}.{target}.bin"));
             let refusal = dir.join(format!("{name}.{target}.err.txt"));
-            match encode_outcome(bytes, version) {
+            match encode_outcome(decoded.as_ref(), version) {
                 None => {}
                 Some(Ok(written)) => {
                     produced.insert(format!("{name}.{target}.bin"));
@@ -237,9 +242,11 @@ fn encode_goldens_hold() {
 #[test]
 fn encode_output_is_deterministic() {
     for (name, bytes) in harness().fixture_inputs() {
+        let decoded = decode_for_encode(bytes.as_slice());
         for (target, version) in ENCODE_TARGETS {
             assert!(
-                encode_outcome(&bytes, version) == encode_outcome(&bytes, version),
+                encode_outcome(decoded.as_ref(), version)
+                    == encode_outcome(decoded.as_ref(), version),
                 "fixture `{name}` target {target}: two encodes in one process disagree"
             );
         }

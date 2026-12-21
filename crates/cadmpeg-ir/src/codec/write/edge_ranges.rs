@@ -152,13 +152,16 @@ pub fn open_edge_ranges(
         .map(|curve| (curve.id.as_str(), curve))
         .collect::<HashMap<_, _>>();
     let mut tolerant = HashMap::<&VertexId, f64>::new();
+    // Raising a vertex tolerance can change an edge's allowance, but never
+    // its carrier or endpoint positions. Bound each cache to four probes.
+    let mut inversions = vec![Vec::new(); open.len()];
     let (stated, exchanged, off_curve, assumed_arcs) = loop {
         let mut stated = Vec::new();
         let mut exchanged = HashSet::new();
         let mut off_curve = Vec::new();
         let mut assumed_arcs = Vec::new();
         let mut raised_any = false;
-        for &edge_index in &open {
+        for (&edge_index, cache) in open.iter().zip(&mut inversions) {
             let edge = &geometry.edges[edge_index];
             let (Some(curve), Some(ends)) = (edge.curve(), edge.ends.as_ref()) else {
                 continue;
@@ -181,13 +184,28 @@ pub fn open_edge_ranges(
             // unranged edge at: on a curve shorter than the allowance, or
             // closed, the end would otherwise invert to the start's parameter.
             let domain = crate::eval::bounded_curve_domain(carrier);
-            let invert = |point: Point3, seed: f64, tolerance: f64| {
-                crate::eval::model_curve_parameter_near_point_in_index_with_tolerance(
-                    ctx, &index, curve, point, seed, tolerance,
-                )
-                .map(|parameter| parameter.map(crate::scalar::FiniteReal::get))
-            };
-            let parameters = |tolerance| -> Result<Option<[f64; 2]>, CodecError> {
+            let mut invert =
+                |point: Point3, seed: f64, tolerance: f64| -> Result<Option<f64>, CodecError> {
+                    let key = (
+                        [point.x, point.y, point.z].map(f64::to_bits),
+                        seed.to_bits(),
+                        tolerance.to_bits(),
+                    );
+                    if let Some((_, value)) = cache.iter().find(|(saved, _)| *saved == key) {
+                        return Ok(*value);
+                    }
+                    let value =
+                        crate::eval::model_curve_parameter_near_point_in_index_with_tolerance(
+                            ctx, &index, curve, point, seed, tolerance,
+                        )?
+                        .map(crate::scalar::FiniteReal::get);
+                    if cache.len() == 4 {
+                        cache.clear();
+                    }
+                    cache.push((key, value));
+                    Ok(value)
+                };
+            let mut parameters = |tolerance| -> Result<Option<[f64; 2]>, CodecError> {
                 let Some(first) = invert(start, domain.map_or(0.0, |[low, _]| low), tolerance)?
                 else {
                     return Ok(None);
@@ -259,9 +277,9 @@ pub fn open_edge_ranges(
                     }
                     _ => domain,
                 };
-                let other_place = |point: Point3,
-                                   seed: f64,
-                                   witness: f64|
+                let mut other_place = |point: Point3,
+                                       seed: f64,
+                                       witness: f64|
                  -> Result<Option<f64>, CodecError> {
                     let near = |parameter| -> Result<bool, CodecError> {
                         Ok(gap(point, parameter)?.is_some_and(|distance| distance <= allowance))

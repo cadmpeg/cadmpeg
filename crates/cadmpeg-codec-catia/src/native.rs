@@ -9088,9 +9088,13 @@ impl CatiaNative {
             let row = CatiaAliasRow::from_source(row);
             alias_rows.push(row);
         }
-        let mut parsed_object_graphs =
-            object_graph::parse_all_with_paired_roots(bytes, &paired_object_graph_roots);
         let mut parsed_value_blocks = value_block::parse(bytes);
+        let mut parsed_object_graphs = object_graph::parse_with_inventory(
+            bytes,
+            &paired_object_graph_roots,
+            &parsed_catalogs,
+            &parsed_value_blocks,
+        );
         filter_nested_inventory(
             &mut parsed_object_graphs,
             &mut parsed_value_blocks,

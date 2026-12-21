@@ -545,17 +545,27 @@ pub(super) fn boolean_offset_store_resolution(
     let mut has_offset_store_evidence = false;
     let mut resolved_count = 0usize;
     let mut section_ordinal = None;
-    for object_index in participants.clone() {
-        let mut matches = data_blocks.iter().filter(|block| {
-            block.role == DataBlockRole::Column && block.block_ordinal == object_index
-        });
-        let Some(block) = matches.next() else {
+    let mut columns = BTreeMap::new();
+    for block in data_blocks
+        .iter()
+        .filter(|block| block.role == DataBlockRole::Column)
+    {
+        columns
+            .entry(block.block_ordinal)
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(block));
+    }
+    let mut complete = BTreeMap::new();
+    for object_index in participants {
+        let Some(block) = columns.get(&object_index) else {
             continue;
         };
+        let Some(block) = block else {
+            return BooleanOffsetStoreResolution::Unresolved;
+        };
+        complete.insert(object_index, block.id.clone());
         has_offset_store_evidence = true;
-        if matches.next().is_some()
-            || section_ordinal.is_some_and(|section| section != block.section_ordinal)
-        {
+        if section_ordinal.is_some_and(|section| section != block.section_ordinal) {
             return BooleanOffsetStoreResolution::Unresolved;
         }
         section_ordinal = Some(block.section_ordinal);
@@ -566,15 +576,6 @@ pub(super) fn boolean_offset_store_resolution(
     }
     if resolved_count != participant_count {
         return BooleanOffsetStoreResolution::Unresolved;
-    }
-    let mut complete = BTreeMap::new();
-    for object_index in participants {
-        let Some(block) = data_blocks.iter().find(|block| {
-            block.role == DataBlockRole::Column && block.block_ordinal == object_index
-        }) else {
-            return BooleanOffsetStoreResolution::Unresolved;
-        };
-        complete.insert(object_index, block.id.clone());
     }
     BooleanOffsetStoreResolution::Complete(complete)
 }

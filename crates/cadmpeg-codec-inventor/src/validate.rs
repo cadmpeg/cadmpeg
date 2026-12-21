@@ -2639,7 +2639,8 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         .iter()
         .map(|occurrence| occurrence.occurrence_id)
         .collect::<HashSet<_>>();
-    let actual_counts = joined_occurrence_counts(data);
+    let mut actual_counts = HashMap::new();
+    let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
     let assembly_document = is_assembly_document(ir);
     for occurrence in data
         .ufrx
@@ -2647,10 +2648,10 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         .iter()
         .filter(|occurrence| !occurrence.is_document_entry())
     {
-        let reference = crate::native::ufrx::resolve_occurrence_reference(
-            occurrence,
-            data.ufrx.external_references(),
-        );
+        let reference = resolve(occurrence);
+        if let Some(reference) = reference {
+            *actual_counts.entry(reference.reference_id).or_insert(0_u64) += 1;
+        }
         if reference.is_none()
             || (assembly_document && !assembly_ids.contains(&occurrence.occurrence_id))
         {
@@ -2681,6 +2682,7 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
 }
 
 fn joined_occurrence_counts(data: &NativeData) -> HashMap<u32, u64> {
+    let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
     let mut counts = HashMap::new();
     for occurrence in data
         .ufrx
@@ -2688,10 +2690,7 @@ fn joined_occurrence_counts(data: &NativeData) -> HashMap<u32, u64> {
         .iter()
         .filter(|occurrence| !occurrence.is_document_entry())
     {
-        if let Some(reference) = crate::native::ufrx::resolve_occurrence_reference(
-            occurrence,
-            data.ufrx.external_references(),
-        ) {
+        if let Some(reference) = resolve(occurrence) {
             *counts.entry(reference.reference_id).or_default() += 1;
         }
     }

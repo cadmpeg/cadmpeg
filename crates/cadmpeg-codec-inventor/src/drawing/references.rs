@@ -283,72 +283,84 @@ pub(super) fn refused_link<'r>(
     }
 }
 
-pub(super) fn record_links_are_valid(
+#[cfg(test)]
+fn record_links_are_valid(
     record: &super::Record,
     tables: &[Tables],
     records: &[super::Record],
 ) -> bool {
-    if let super::records::Fields::Sheet {
-        views,
-        auxiliary_lists,
-        ..
-    } = &record.fields
-    {
-        let local_view = |reference: &PmDcReference, type_id: &str| {
-            reference.qualified()
-                && reference.record_ordinal().is_some_and(|ordinal| {
-                    records
-                        .iter()
-                        .filter(|candidate| {
-                            candidate.segment_token == record.segment_token
-                                && candidate.ordinal == ordinal
-                                && candidate.type_id.as_str() == type_id
-                        })
-                        .count()
-                        == 1
-                })
+    link_validator(tables, records)(record)
+}
+
+pub(super) fn link_validator<'a>(
+    tables: &'a [Tables],
+    records: &'a [super::Record],
+) -> impl Fn(&super::Record) -> bool + 'a {
+    let views_by_key = cadmpeg_core::decode::unique_index(records.iter().map(|record| {
+        (
+            (
+                record.segment_token.as_str(),
+                record.ordinal,
+                record.type_id.as_str(),
+            ),
+            (),
+        )
+    }));
+    let headers = cadmpeg_core::decode::unique_index(records.iter().filter_map(|record| {
+        let (0, id) = record.definition_header()? else {
+            return None;
         };
-        return views
-            .references()
-            .iter()
-            .all(|reference| local_view(reference, "5942cb22d111c557600037bd861c3cb0"))
-            && auxiliary_lists[2]
+        Some(((record.segment_token.as_str(), id), ()))
+    }));
+    move |record| {
+        if let super::records::Fields::Sheet {
+            views,
+            auxiliary_lists,
+            ..
+        } = &record.fields
+        {
+            let local_view = |reference: &PmDcReference, type_id: &str| {
+                reference.qualified()
+                    && reference.record_ordinal().is_some_and(|ordinal| {
+                        views_by_key.get(&(record.segment_token.as_str(), ordinal, type_id))
+                            == Some(&Some(()))
+                    })
+            };
+            return views
                 .references()
                 .iter()
-                .all(|reference| local_view(reference, "c1965962d4114e8e600095873fa6fbb0"));
+                .all(|reference| local_view(reference, "5942cb22d111c557600037bd861c3cb0"))
+                && auxiliary_lists[2]
+                    .references()
+                    .iter()
+                    .all(|reference| local_view(reference, "c1965962d4114e8e600095873fa6fbb0"));
+        }
+        let super::records::Fields::CachedView { view, .. } = record.fields else {
+            return true;
+        };
+        let mut sources = tables
+            .iter()
+            .filter(|table| table.segment_token == record.segment_token);
+        let Some(source) = sources.next() else {
+            return false;
+        };
+        if sources.next().is_some() {
+            return false;
+        }
+        let Ok((pair, external)) = source.resolve(view) else {
+            return false;
+        };
+        let mut targets = tables
+            .iter()
+            .filter(|table| table.segment_id == pair.segment_id);
+        let Some(target) = targets.next() else {
+            return false;
+        };
+        if targets.next().is_some() {
+            return false;
+        }
+        headers.get(&(target.segment_token.as_str(), external.header_id)) == Some(&Some(()))
     }
-    let super::records::Fields::CachedView { view, .. } = record.fields else {
-        return true;
-    };
-    let mut sources = tables
-        .iter()
-        .filter(|table| table.segment_token == record.segment_token);
-    let Some(source) = sources.next() else {
-        return false;
-    };
-    if sources.next().is_some() {
-        return false;
-    }
-    let Ok((pair, external)) = source.resolve(view) else {
-        return false;
-    };
-    let mut targets = tables
-        .iter()
-        .filter(|table| table.segment_id == pair.segment_id);
-    let Some(target) = targets.next() else {
-        return false;
-    };
-    if targets.next().is_some() {
-        return false;
-    }
-    records
-        .iter()
-        .filter(|candidate| {
-            candidate.segment_token == target.segment_token
-                && candidate.definition_header() == Some((0, external.header_id))
-        })
-        .count()
-        == 1
 }
 
 #[cfg(test)]

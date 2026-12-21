@@ -3139,12 +3139,15 @@ fn ignored_carrier_geometry(
         .iter()
         .map(|coedge| coedge.edge.as_str().to_owned())
         .collect::<std::collections::BTreeSet<_>>();
-    let topology_edges = ir
-        .geometry
-        .edges
-        .iter()
-        .filter(|edge| topology_edge_ids.contains(edge.id.as_str()))
-        .collect::<Vec<_>>();
+    let index = TopologyIndex::new(ir);
+    let mut by_curve = BTreeMap::<&str, Vec<&Edge>>::new();
+    for edge in &ir.geometry.edges {
+        if topology_edge_ids.contains(edge.id.as_str()) {
+            if let Some(curve) = edge.curve() {
+                by_curve.entry(curve.as_str()).or_default().push(edge);
+            }
+        }
+    }
     let mut ignored = IgnoredCarrierGeometry {
         edges: std::collections::BTreeSet::new(),
         curves: std::collections::BTreeSet::new(),
@@ -3157,12 +3160,7 @@ fn ignored_carrier_geometry(
         }
         for region in ir.geometry.stated_body_regions(&body.id) {
             for shell_id in region.stated_shells() {
-                let Some(shell) = ir
-                    .geometry
-                    .shells
-                    .iter()
-                    .find(|shell| shell.id == *shell_id)
-                else {
+                let Some(shell) = index.shells.get(shell_id.as_str()) else {
                     continue;
                 };
                 ignored.vertices.extend(
@@ -3180,12 +3178,10 @@ fn ignored_carrier_geometry(
         let Some(curve_id) = edge.curve() else {
             continue;
         };
-        let Some(curve) = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id == *curve_id)
-        else {
+        let topology_edges = by_curve
+            .get(curve_id.as_str())
+            .map_or(&[][..], Vec::as_slice);
+        let Some(curve) = index.curves.get(curve_id.as_str()) else {
             continue;
         };
         let matching_topology_tolerance = topology_edges
@@ -3199,7 +3195,7 @@ fn ignored_carrier_geometry(
                             same_range(topology_range.get(), edge_range.get())
                         })
             })
-            .map(|topology_edge| topology_edge_explicit_tolerance(ir, topology_edge))
+            .map(|topology_edge| topology_edge_explicit_tolerance(&index, topology_edge))
             .fold(0.0, f64::max);
         let is_model_carrier = topology_edges.iter().any(|topology_edge| {
             topology_edge.curve() == Some(curve_id)
@@ -3211,24 +3207,30 @@ fn ignored_carrier_geometry(
                     })
                 && topology_edge
                     .start()
-                    .and_then(|vertex| vertex_position(ir, vertex))
-                    .zip(edge.start().and_then(|vertex| vertex_position(ir, vertex)))
+                    .and_then(|vertex| vertex_position(&index, vertex))
+                    .zip(
+                        edge.start()
+                            .and_then(|vertex| vertex_position(&index, vertex)),
+                    )
                     .is_some_and(|(topology_start, edge_start)| {
                         same_point_with_tolerance(
                             topology_start.get(),
                             edge_start.get(),
-                            topology_edge_explicit_tolerance(ir, topology_edge),
+                            topology_edge_explicit_tolerance(&index, topology_edge),
                         )
                     })
                 && topology_edge
                     .end()
-                    .and_then(|vertex| vertex_position(ir, vertex))
-                    .zip(edge.end().and_then(|vertex| vertex_position(ir, vertex)))
+                    .and_then(|vertex| vertex_position(&index, vertex))
+                    .zip(
+                        edge.end()
+                            .and_then(|vertex| vertex_position(&index, vertex)),
+                    )
                     .is_some_and(|(topology_end, edge_end)| {
                         same_point_with_tolerance(
                             topology_end.get(),
                             edge_end.get(),
-                            topology_edge_explicit_tolerance(ir, topology_edge),
+                            topology_edge_explicit_tolerance(&index, topology_edge),
                         )
                     })
         });
@@ -3250,7 +3252,8 @@ fn ignored_carrier_geometry(
                 range[0],
             ))?;
             let (Some(start), Some(evaluated_start)) = (
-                edge.start().and_then(|vertex| vertex_position(ir, vertex)),
+                edge.start()
+                    .and_then(|vertex| vertex_position(&index, vertex)),
                 evaluated_start,
             ) else {
                 continue;
@@ -3268,7 +3271,8 @@ fn ignored_carrier_geometry(
                 range[1],
             ))?;
             let (Some(end), Some(evaluated_end)) = (
-                edge.end().and_then(|vertex| vertex_position(ir, vertex)),
+                edge.end()
+                    .and_then(|vertex| vertex_position(&index, vertex)),
                 evaluated_end,
             ) else {
                 continue;

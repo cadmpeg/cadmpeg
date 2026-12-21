@@ -4,6 +4,7 @@
 //! (CADIR v11 §9.4).
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
@@ -76,6 +77,7 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         metadata: Vec::new(),
     };
     let mut lowering = Lowering {
+        by_origin: graph.definitions.iter().map(|_| OnceCell::new()).collect(),
         definition_index: index(&graph.definitions, |definition| &definition.id),
         occurrence_index: index(&graph.occurrences, |occurrence| &occurrence.id),
         origins: ir
@@ -227,29 +229,37 @@ fn prune(ir: &CadIr, graph: &mut ProductGraph<'_>) {
             owners.entry(occurrence).or_insert(&definition.id);
         }
     }
-    let mut dropped = HashSet::<ProductDefinitionId>::new();
-    loop {
-        let live = graph
-            .occurrences
-            .iter()
-            .filter(|occurrence| {
-                owners
-                    .get(&occurrence.id)
-                    .is_none_or(|owner| !dropped.contains(*owner))
-            })
-            .map(|occurrence| &occurrence.prototype)
-            .collect::<HashSet<_>>();
-        let newly = graph
-            .definitions
-            .iter()
-            .map(|definition| &definition.id)
-            .filter(|id| placed.contains(id) && !live.contains(id) && !dropped.contains(*id))
-            .cloned()
-            .collect::<Vec<_>>();
-        if newly.is_empty() {
-            break;
+    let mut incoming = HashMap::new();
+    let mut children = HashMap::<_, Vec<_>>::new();
+    for occurrence in &graph.occurrences {
+        *incoming.entry(&occurrence.prototype).or_insert(0usize) += 1;
+        if let Some(&owner) = owners.get(&occurrence.id) {
+            children
+                .entry(owner)
+                .or_default()
+                .push(&occurrence.prototype);
         }
-        dropped.extend(newly);
+    }
+    let mut pending: Vec<_> = graph
+        .definitions
+        .iter()
+        .map(|definition| &definition.id)
+        .filter(|id| placed.contains(id) && !incoming.contains_key(id))
+        .collect();
+    let mut dropped = HashSet::<ProductDefinitionId>::new();
+    while let Some(id) = pending.pop() {
+        if !dropped.insert(id.clone()) {
+            continue;
+        }
+        for child in children.remove(id).unwrap_or_default() {
+            let Some(count) = incoming.get_mut(child) else {
+                continue;
+            };
+            *count -= 1;
+            if *count == 0 && placed.contains(child) {
+                pending.push(child);
+            }
+        }
     }
     if dropped.is_empty() {
         return;
@@ -286,6 +296,7 @@ fn prune(ir: &CadIr, graph: &mut ProductGraph<'_>) {
 }
 
 struct Lowering<'a> {
+    by_origin: Vec<OnceCell<HashMap<OccurrenceId, usize>>>,
     graph: ProductGraph<'a>,
     definition_index: HashMap<ProductDefinitionId, usize>,
     occurrence_index: HashMap<OccurrenceId, usize>,
@@ -294,16 +305,25 @@ struct Lowering<'a> {
 }
 
 impl Lowering<'_> {
+    fn target(&self, owner: usize, step: &OccurrenceId) -> Option<usize> {
+        self.by_origin[owner]
+            .get_or_init(|| {
+                let mut targets = HashMap::new();
+                for id in &self.graph.definitions[owner].occurrences {
+                    if let Some(&index) = self.occurrence_index.get(id) {
+                        targets.entry(self.origins[index].clone()).or_insert(index);
+                    }
+                }
+                targets
+            })
+            .get(step)
+            .copied()
+    }
     /// Applies `instance` to the occurrence of the definition at `owner` that
     /// copies document occurrence `step`.
     fn apply(&mut self, owner: usize, step: &OccurrenceId, instance: Instance, prefix: &str) {
         let path = format!("{prefix}/{}", step.as_str());
-        let target = self.graph.definitions[owner]
-            .occurrences
-            .iter()
-            .filter_map(|id| self.occurrence_index.get(id).copied())
-            .find(|&index| self.origins[index] == *step);
-        let Some(target) = target else {
+        let Some(target) = self.target(owner, step) else {
             self.graph.unresolved.push(path);
             return;
         };
@@ -344,16 +364,12 @@ impl Lowering<'_> {
         let Some(&position) = self.definition_index.get(prototype) else {
             return !instance.nested.is_empty() || instance.bodies.is_some();
         };
-        let definition = &self.graph.definitions[position];
         if instance.bodies.is_some() {
             return true;
         }
         instance.nested.iter().any(|(id, nested)| {
-            let Some(occurrence) = definition
-                .occurrences
-                .iter()
-                .filter_map(|id| self.occurrence_index.get(id).copied())
-                .find(|&index| self.origins[index] == *id)
+            let Some(occurrence) = self
+                .target(position, id)
                 .map(|index| &self.graph.occurrences[index])
             else {
                 return true;
@@ -405,8 +421,15 @@ impl Lowering<'_> {
         }
         variant.occurrences = copies.iter().map(|(copy, _)| copy.id.clone()).collect();
         for (copy, origin) in copies {
-            self.occurrence_index
-                .insert(copy.id.clone(), self.graph.occurrences.len());
+            if self
+                .occurrence_index
+                .insert(copy.id.clone(), self.graph.occurrences.len())
+                .is_some()
+            {
+                for cache in &mut self.by_origin {
+                    cache.take();
+                }
+            }
             self.graph.occurrences.push(Cow::Owned(copy));
             self.origins.push(origin);
         }
@@ -422,6 +445,7 @@ impl Lowering<'_> {
         self.definition_index
             .insert(variant.id.clone(), self.graph.definitions.len());
         self.graph.definitions.push(Cow::Owned(variant));
+        self.by_origin.push(OnceCell::new());
         Some(self.graph.definitions.len() - 1)
     }
 }
@@ -482,7 +506,7 @@ fn placement_order(ir: &CadIr) -> Vec<&ProductDefinition> {
 
 /// The document's definitions and occurrences by identity.
 struct Document<'a> {
-    definitions: HashMap<&'a ProductDefinitionId, &'a ProductDefinition>,
+    definitions: HashMap<&'a ProductDefinitionId, HashSet<&'a OccurrenceId>>,
     occurrences: HashMap<&'a OccurrenceId, &'a Occurrence>,
 }
 
@@ -493,7 +517,7 @@ impl<'a> Document<'a> {
                 .model
                 .product_definitions
                 .iter()
-                .map(|definition| (&definition.id, definition))
+                .map(|definition| (&definition.id, definition.occurrences.iter().collect()))
                 .collect(),
             occurrences: ir
                 .model
@@ -524,7 +548,7 @@ impl<'a> Document<'a> {
                 let StepRef::Occurrence(id) = &step.occurrence else {
                     return None;
                 };
-                if !self.definitions.get(current)?.occurrences.contains(id) {
+                if !self.definitions.get(current)?.contains(id) {
                     return None;
                 }
                 current = &self.occurrences.get(id)?.prototype;
