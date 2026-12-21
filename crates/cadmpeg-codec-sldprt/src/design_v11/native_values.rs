@@ -82,7 +82,9 @@ pub(super) fn project(
             FeatureOperation::SheetMetal(sheet)
                 if matches!(
                     sheet.kind,
-                    SheetMetalKind::ApplyRule { .. } | SheetMetalKind::FlatPattern { .. }
+                    SheetMetalKind::ApplyRule { .. }
+                        | SheetMetalKind::FlatPattern { .. }
+                        | SheetMetalKind::Native(_)
                 ) =>
             {
                 &mut sheet.native_options

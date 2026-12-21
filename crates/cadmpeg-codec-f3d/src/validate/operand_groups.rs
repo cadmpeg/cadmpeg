@@ -152,7 +152,15 @@ pub(super) fn validate_body_recipe_operands<'a>(
             && header.is_some_and(|header| {
                 header.byte_offset == operand.byte_offset() && header.class_tag == operand.class_tag
             })
-            && body_recipe_reference_table_is_admitted(scope.copied(), operand)
+            && body_recipe_reference_table_is_admitted(
+                scope.copied(),
+                operand.owner.group().and_then(|(group_record_index, _)| {
+                    operand_groups_by_index
+                        .get(&(native_stream, group_record_index))
+                        .copied()
+                }),
+                operand,
+            )
             && recipe.is_some_and(|recipe| {
                 let selector_is_valid = recipe.design.as_ref().is_some_and(|design| {
                     let design_id = &design.id;
