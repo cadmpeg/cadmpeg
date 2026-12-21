@@ -171,6 +171,7 @@ struct FaceRegion {
     region: TrimmedRegion,
     crossing_order_assumed: bool,
     boundary_inferred: bool,
+    arrangement_assumed: bool,
 }
 
 /// The region that one resolved face query describes by its directed boundary.
@@ -328,6 +329,7 @@ fn face_region(
     if edges.is_empty() {
         return Err("the sketch region has no resolved boundary edges".into());
     }
+    let mut arrangement_assumed = false;
     let mut boundary_inferred = false;
     if !outside {
         boundary_inferred = close_boundary(
@@ -341,13 +343,14 @@ fn face_region(
     }
     let mut looped = None;
     if !outside {
-        let walkable = !boundary_inferred && joins.iter().all(Option::is_none);
+        let walkable = !boundary_inferred;
         match loop_face(&edges, &joins, &sketch_id, sketches, recovery) {
             Ok(Some(face)) => looped = Some(face),
             Ok(None) => {
                 if walkable {
                     boundary_inferred =
                         walk_boundary(&mut edges, solved, &peers, &mut recovery.budget)?;
+                    arrangement_assumed |= boundary_inferred;
                 }
             }
             Err(reason) => {
@@ -362,6 +365,7 @@ fn face_region(
                     return Err(reason);
                 }
                 boundary_inferred = true;
+                arrangement_assumed = true;
             }
         }
     }
@@ -385,6 +389,7 @@ fn face_region(
         region,
         crossing_order_assumed,
         boundary_inferred,
+        arrangement_assumed,
     })
 }
 
@@ -399,6 +404,7 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
     let mut resolved_picks: BTreeMap<&str, TrimmedRegion> = BTreeMap::new();
     let mut assumed_crossing_picks = Vec::new();
     let mut inferred_boundary_picks = Vec::new();
+    let mut arrangement_picks = Vec::new();
     let mut unread_alternates = Vec::new();
     let mut undecoded = Vec::new();
     let mut empty_queries = Vec::new();
@@ -441,6 +447,7 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
             region,
             crossing_order_assumed,
             boundary_inferred,
+            arrangement_assumed,
             ..
         } = face;
         if let Some(existing) = resolved_picks.get(pick) {
@@ -462,6 +469,9 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         if boundary_inferred {
             inferred_boundary_picks.push(pick.to_owned());
         }
+        if arrangement_assumed {
+            arrangement_picks.push(pick.to_owned());
+        }
         regions.push(region);
     }
     for (pick, reason) in undecoded {
@@ -474,8 +484,13 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         || !inferred_boundary_picks.is_empty()
         || !unread_alternates.is_empty()
         || !empty_queries.is_empty()
+        || !arrangement_picks.is_empty()
     {
         let mut sampling = inputs.sampling_report.borrow_mut();
+        for pick in arrangement_picks {
+            sampling.push_coded(&pick, crate::loss::OnshapeLossCode::RegionArrangementAssumed,
+                "sketch boundary lines split at their crossings and interval endpoints; interior line trees with at most one boundary attachment are read as non-partitioning geometry");
+        }
         for pick in unread_alternates {
             sampling.push_coded(
                 &pick,
@@ -1112,13 +1127,7 @@ fn close_boundary(
 /// Roundoff of the turn angle between two lines that leave one vertex.
 const TURN_ROUNDOFF: f64 = ROUNDOFF_FACTOR * f64::EPSILON;
 
-/// Closes a boundary that the pick lists only in part, with whole untrimmed lines, when the
-/// listed edges chain up to one open end and one open start. The walk leaves the open end along
-/// the sketch lines that meet there and keeps the region on the same side as the listed edges:
-/// at each vertex it takes the line that turns furthest toward that side. Lines that repeat
-/// another line through the same two vertices count once. It closes the boundary only when each
-/// vertex leaves exactly one such line, the walk reaches the open start, and no other curve
-/// crosses the walked lines.
+/// Recover omitted line boundaries from the solved sketch arrangement.
 fn walk_boundary(
     edges: &mut Vec<Edge>,
     solved: &SolvedSketch,
@@ -1166,6 +1175,55 @@ fn walk_boundary(
         pool.push((entity, line));
     }
     budget.work(pool.len().checked_mul(pool.len()).ok_or(BUDGET_LOSS)?)?;
+    budget.work(pool.len().checked_mul(edges.len()).ok_or(BUDGET_LOSS)?)?;
+    let mut split_pool = Vec::new();
+    for (entity, line) in &pool {
+        if text(&line.geometry, "kind")? != "line" {
+            split_pool.push((
+                *entity,
+                Edge::new(line.id.clone(), &entity.wire(&solved.id))?,
+            ));
+            continue;
+        }
+        let delta = [line.b[0] - line.a[0], line.b[1] - line.a[1]];
+        let length = distance(line.a, line.b);
+        if length <= roundoff {
+            continue;
+        }
+        let mut cuts = vec![0.0, 1.0];
+        let mut add = |point: [f64; 2]| {
+            if on_segment(line, point) {
+                cuts.push(
+                    (dot([point[0] - line.a[0], point[1] - line.a[1]], delta) / (length * length))
+                        .clamp(0.0, 1.0),
+                );
+            }
+        };
+        for (_, other) in &pool {
+            add(other.a);
+            add(other.b);
+            if text(&other.geometry, "kind")? == "line" {
+                if let Ok(LineContact::Crossing(t)) = line_contact(line, other) {
+                    add([line.a[0] + t * delta[0], line.a[1] + t * delta[1]]);
+                }
+            }
+        }
+        for edge in edges.iter() {
+            add(edge.a);
+            add(edge.b);
+        }
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| (*a - *b).abs() * length <= roundoff);
+        for pair in cuts.windows(2) {
+            budget.work(1)?;
+            let mut piece = Edge::new(line.id.clone(), &entity.wire(&solved.id))?;
+            piece.tangent_peers.clone_from(&line.tangent_peers);
+            piece.trim_line([pair[0], pair[1]]);
+            split_pool.push((*entity, piece));
+        }
+    }
+    let pool = split_pool;
+    budget.work(pool.len().checked_mul(pool.len()).ok_or(BUDGET_LOSS)?)?;
     let listed: Vec<SketchEntityId> = edges.iter().map(|edge| edge.id.clone()).collect();
     let heading = |from: [f64; 2], to: [f64; 2]| (to[1] - from[1]).atan2(to[0] - from[0]);
     let mut walked: Vec<(&SolvedEntity, [f64; 2], [f64; 2])> = Vec::new();
@@ -1194,14 +1252,14 @@ fn walk_boundary(
             }) {
                 continue;
             }
-            if listed.contains(&line.id) {
-                return Ok(false);
-            }
             leaving.push((turn, entity, far));
         }
         let Some(next) = leaving.iter().min_by(|a, b| a.0.total_cmp(&b.0)) else {
             return Ok(false);
         };
+        if listed.contains(&next.1.id) {
+            return Ok(false);
+        }
         if leaving
             .iter()
             .any(|other| !std::ptr::eq(other, next) && (other.0 - next.0).abs() <= TURN_ROUNDOFF)
@@ -1264,22 +1322,116 @@ fn walk_boundary(
         }
         inside
     };
+    let mut curves = Vec::new();
     for entity in solved.all_entities().filter(|e| !e.construction) {
+        if entity.geometry.kind() == "point" || entity.geometry.kind() == "text" {
+            continue;
+        }
         let Ok(curve) = Edge::new(entity.id.clone(), &entity.wire(&solved.id)) else {
-            continue;
+            return Ok(false);
         };
-        if edges.iter().chain(&closing).any(|edge| edge.id == curve.id) {
-            continue;
-        }
-        budget.work(boundary.len())?;
-        for point in [curve.a, curve.b] {
-            if !on_boundary(point) && inside(point) {
-                return Ok(false);
-            }
-        }
+        curves.push(curve);
+    }
+    if !interior_line_trees(&curves, on_boundary, inside, roundoff, budget)? {
+        return Ok(false);
     }
     edges.extend(closing);
     Ok(true)
+}
+
+fn interior_line_trees(
+    curves: &[Edge],
+    on_boundary: impl Fn([f64; 2]) -> bool,
+    inside: impl Fn([f64; 2]) -> bool,
+    roundoff: f64,
+    budget: &mut Budget,
+) -> Mapping<bool> {
+    let mut vertices: Vec<[f64; 2]> = Vec::new();
+    let mut segments = BTreeSet::new();
+    budget.work(curves.len().checked_mul(curves.len()).ok_or(BUDGET_LOSS)?)?;
+    for line in curves {
+        if text(&line.geometry, "kind")? != "line" {
+            if [line.a, line.b]
+                .into_iter()
+                .any(|p| !on_boundary(p) && inside(p))
+            {
+                return Ok(false);
+            }
+            continue;
+        }
+        let delta = [line.b[0] - line.a[0], line.b[1] - line.a[1]];
+        let length = distance(line.a, line.b);
+        if length <= roundoff {
+            continue;
+        }
+        let mut cuts = vec![0.0, 1.0];
+        for other in curves {
+            for p in [other.a, other.b] {
+                if on_segment(line, p) {
+                    cuts.push(
+                        (dot([p[0] - line.a[0], p[1] - line.a[1]], delta) / (length * length))
+                            .clamp(0.0, 1.0),
+                    );
+                }
+            }
+            if text(&other.geometry, "kind")? == "line" {
+                if let Ok(LineContact::Crossing(t)) = line_contact(line, other) {
+                    cuts.push(t.clamp(0.0, 1.0));
+                }
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| (*a - *b).abs() * length <= roundoff);
+        for pair in cuts.windows(2) {
+            let at = |t: f64| [line.a[0] + t * delta[0], line.a[1] + t * delta[1]];
+            let mid = at(f64::midpoint(pair[0], pair[1]));
+            if on_boundary(mid) || !inside(mid) {
+                continue;
+            }
+            let mut ends = Vec::new();
+            for t in pair {
+                let p = at(*t);
+                budget.work(vertices.len().max(1))?;
+                let index = match vertices.iter().position(|v| distance(*v, p) <= roundoff) {
+                    Some(i) => i,
+                    None => {
+                        vertices.push(p);
+                        vertices.len() - 1
+                    }
+                };
+                ends.push(index);
+            }
+            let [a, b] = ends.as_slice() else {
+                return Err(BUDGET_LOSS.into());
+            };
+            if a != b {
+                segments.insert(((*a).min(*b), (*a).max(*b)));
+            }
+        }
+    }
+    let mut parent: Vec<_> = (0..vertices.len()).collect();
+    for &(a, b) in &segments {
+        let old = parent[b];
+        let new = parent[a];
+        budget.work(parent.len())?;
+        for root in &mut parent {
+            if *root == old {
+                *root = new;
+            }
+        }
+    }
+    let mut counts = BTreeMap::<usize, (usize, usize, usize)>::new();
+    for (i, p) in vertices.iter().enumerate() {
+        let row = counts.entry(parent[i]).or_default();
+        row.0 += 1;
+        row.2 += usize::from(on_boundary(*p));
+    }
+    for &(a, _) in &segments {
+        counts.entry(parent[a]).or_default().1 += 1;
+    }
+    Ok(counts
+        .values()
+        .all(|&(v, e, attachments)| e < v && attachments <= 1))
 }
 
 fn vertex_order(vertex: &Value) -> Mapping<Option<usize>> {
