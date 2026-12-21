@@ -580,6 +580,29 @@ Token-selected program. E7 denotes one and E8 denotes zero. Components encode ho
 | 14 | 3 | `origin` | `bytes[3]` | little | spec | They encode the horizontal axis, vertical axis, and origin, in that order. |
 | 17 | 1 | `terminator` | `u8` | little | spec | the terminator is at offset seventeen. · value `254` |
 
+## `constraintdys_type_blob`
+
+Spec §7.3 · layout: byte offsets · size: 46 B
+
+Payload blob of a compact ConstraintDYS record. The type is the little-endian integer after the marker.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/sketch/constraints.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 22 | 3 | `type_marker` | `bytes[3]` | little | spec | Bytes 22, 23, and 24 of that blob are `05 00 09`. · value `[5, 0, 9]` |
+| 25 | 4 | `constraint_type` | `u32` | little | spec | The little-endian unsigned 32-bit integer at blob offset 25 is the constraint type. |
+
+Unstated regions:
+
+- `0..22` (22 B): Blob bytes before the type marker are not assigned.
+- `29..46` (17 B): Blob bytes after the type integer are not assigned.
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-catia/src/sketch/constraints.rs` — The decoder reads the type at blob offset 25.
+
 ## `value_block_7c0b`
 
 Spec §7.4 · layout: byte offsets · size: 6 B

@@ -1604,6 +1604,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
             object_index: Some(3),
             native_ref: Some("catia:outer:entity-record#source".to_owned()),
         },
+        typed: None,
         native_ref: Some("catia:outer:entity-record#range".to_owned()),
     };
     let native_ref = ir.design.sketches[0]
@@ -1627,6 +1628,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
                 u_axis: Vector3::new(0.0, 1.0, 0.0),
             }),
             curves: Vec::new(),
+            unstated_constraints: false,
         })),
         parents: Vec::new(),
     }];
@@ -1747,6 +1749,7 @@ fn an_operand_with_neither_record_nor_index_is_unread() {
             object_index: None,
             native_ref: None,
         },
+        typed: None,
         native_ref: None,
     };
     let constraint = super::sketches::constraint(&record, Anchor::Current).unwrap();
@@ -1845,3 +1848,5 @@ fn the_unique_solid_is_the_current_solid_of_the_main_body() {
         .any(|loss| loss.code == CatiaLossCode::HistoryFeaturesUnread.note("").code));
     assert_eq!(design_findings(&result), Vec::<String>::new());
 }
+
+mod constraint_tests;

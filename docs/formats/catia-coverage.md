@@ -376,8 +376,12 @@ current levels require those matrices and representative fixtures.
   packet transfers one sketch entity in sketch coordinates. Any other `2D`
   class except an axis, or a point, line, or circle that is not that packet,
   stays native. Construction and profile membership stay unread, and the
-  sketch reports `design.sketch-entities-unread`. A feature reference to
-  `SolveManager` or `PRTSketch` does not select it.
+  sketch reports `design.sketch-entities-unread`. A compact `ConstraintDYS`
+  record of type 49, 50, or 46 transfers one vertical, horizontal, or
+  parallel constraint when its geometric operands are the transferred
+  lines `catia.md` §7.3 names. Any other compact constraint stays native,
+  and the sketch reports `design.sketch-constraints-unstated`. A feature
+  reference to `SolveManager` or `PRTSketch` does not select the sketch.
 - An exact ordered owner-record reference from a transferred `Sketch` can
   retain one native sketch entity when its selected child owner group resolves
   to one child design object containing exactly one complete `2DPoint` field

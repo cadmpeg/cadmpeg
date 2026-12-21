@@ -492,6 +492,12 @@ fn finish_decode(
         design_feature::transfer_design_features(ctx, &native, &modeling_graph_scope)?;
     sketch::frame::transfer(&native, &mut design_feature_transfer, &modeling_graph_scope);
     sketch::geometry::transfer(&native, &mut design_feature_transfer, &modeling_graph_scope);
+    sketch::constraints::transfer(
+        ctx,
+        &native,
+        &mut design_feature_transfer,
+        &modeling_graph_scope,
+    )?;
     let transferred_constraint_range_records = sketch::transfer_constraint_ranges(
         ctx,
         &native,

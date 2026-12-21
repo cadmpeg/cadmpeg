@@ -309,6 +309,7 @@ fn transfer_sketch(
             compact: false,
             frame: None,
             curves: Vec::new(),
+            unstated_constraints: false,
         }))
     })?);
     transfer
@@ -477,6 +478,7 @@ fn admit_compact_sketches(
                 compact: true,
                 frame: None,
                 curves: Vec::new(),
+                unstated_constraints: false,
             })),
             parents: Vec::new(),
         });

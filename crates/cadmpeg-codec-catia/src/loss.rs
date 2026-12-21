@@ -256,7 +256,7 @@ pub(crate) enum CatiaLossCode {
     DesignRollbackUnread,
     /// Construction, profile membership, and unread roster curves stay unread.
     DesignSketchEntitiesUnread,
-    /// Sketch constraints of a kind other than native are not restated.
+    /// A compact sketch still holds a ConstraintDYS record that did not transfer.
     DesignSketchConstraintsUnstated,
     /// Materials, unbound NURBS caches, and document metadata were not transferred.
     AttributesMaterialsMetadataNotTransferred,
