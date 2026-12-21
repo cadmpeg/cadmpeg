@@ -3051,6 +3051,14 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** The decoder reports `mesh.scope-prefix-uninterpreted`.
 
+### DR-4169. Frame and empty form of a mesh stored in the Design stream
+
+**Question.** Which bytes of the mesh record of a `Mesh` scope place its vertices in the design, what do the constant words of its topology block state, and where does a record with coordinate count `0` store its mesh?
+
+**Known.** `f3d.md` §3.1 "A `Mesh` scope stores one triangle mesh in its Design stream" gives the record. The stored box equals the extent of the stored vertices. The decoder reads the vertices in the design frame and charges `mesh.inline-frame-assumed`. It keeps a scope whose record stores coordinate count `0` as a native feature.
+
+**Need.** One design with a moved mesh of this form, with its position before and after the move, and one design whose mesh record stores coordinate count `0`, with the displayed mesh.
+
 ### DR-478. Empty mesh-import source lists
 
 **Question.** Does an empty body-reference run identify an import whose source was removed, or an import that introduced no body?

@@ -2526,6 +2526,7 @@ fn scalar_arena_spec(arena: &str) -> Option<ScalarArenaSpec> {
         | "wire_topologies"
         | "design_entity_selection_operands"
         | "design_mesh_features"
+        | "design_inline_meshes"
         | "xref_references" => None,
         _ => Some(spec(false, &[])),
     }
@@ -3644,7 +3645,7 @@ fn rescope_native_reference_fields(
         "design_edge_treatment_vertex_operands" => {
             scope_named_fields(ctx, fields, &["recipe_id"], scope)?;
         }
-        "design_mesh_features" => {
+        "design_mesh_features" | "design_inline_meshes" => {
             scope_named_fields(ctx, fields, &["tessellation_id"], scope)?;
         }
         "xref_references" | "design_hidden_occurrences" => {

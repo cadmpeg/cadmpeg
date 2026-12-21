@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The triangle mesh of a `Mesh` scope (f3d.md §3.1).
+
+use super::meta::{metadata_for_bulk_stream, scan_typed_primary_frames};
+use super::scopes::shared_frames::marked_record_reference;
+use crate::container::{ContainerRole, ContainerScan};
+use crate::layout::{inline_mesh_record as record, inline_mesh_topology as topology};
+use crate::records::inline_mesh::DesignInlineMesh;
+use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
+
+const MESH_RECORD_TYPE_GUID: &str = "A8D4060F-FDFA-4149-B877-5D651339221E";
+const MESH_RECORD_TYPE_VERSION: u32 = 9;
+const MM_PER_CM: f64 = 10.0;
+const COORDINATE_LEN: usize = 4;
+const INDEX_LEN: usize = 4;
+
+/// The lanes of one mesh record, in model millimetres.
+#[derive(Debug, PartialEq)]
+pub(crate) struct InlineMeshGeometry {
+    pub(crate) scope_record_index: u32,
+    pub(crate) vertices: Vec<FinitePoint3>,
+    pub(crate) triangles: Vec<[u32; 3]>,
+}
+
+/// The mesh of every mesh record that matches the layout.
+pub(crate) fn decode_inline_meshes(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+) -> Result<Vec<(DesignInlineMesh, InlineMeshGeometry)>, CodecError> {
+    let mut out = Vec::new();
+    for entry in scan
+        .entries
+        .iter()
+        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+    {
+        let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
+            continue;
+        };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        for frame in scan_typed_primary_frames(
+            scan,
+            &entry.name,
+            &meta,
+            MESH_RECORD_TYPE_GUID,
+            "inline mesh",
+        )? {
+            if frame.design_type.version != MESH_RECORD_TYPE_VERSION {
+                continue;
+            }
+            let (Some(window), Ok(record_index)) = (
+                bytes.get(frame.start..frame.end),
+                u32::try_from(frame.entity_id),
+            ) else {
+                continue;
+            };
+            ctx.retain_bytes(u64_from_index(window.len()), "retain an F3D inline mesh")?;
+            let Some(geometry) = mesh(window) else {
+                continue;
+            };
+            let byte_offset = u64_from_index(frame.start);
+            let stream = crate::ids::native_scope(&entry.name);
+            out.push((
+                DesignInlineMesh {
+                    id: format!("{stream}:design-inline-mesh#{byte_offset}"),
+                    scope_record_index: geometry.scope_record_index,
+                    record_index,
+                    byte_offset,
+                    tessellation_id: format!("{stream}:inline-mesh#{byte_offset}"),
+                },
+                geometry,
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// The mesh of the record `bytes`, or `None` where a stored count, index, or
+/// edge disagrees with the others.
+fn mesh(bytes: &[u8]) -> Option<InlineMeshGeometry> {
+    let scope_record_index = marked_record_reference(bytes, record::SCOPE_REFERENCE)?;
+    let coordinates = View::u32_le_at(bytes, record::COORDINATE_COUNT)?;
+    let (positions, mut cursor) = lane(bytes, record::LEN, coordinates, COORDINATE_LEN)?;
+    let mut vertices = Vec::new();
+    for at in positions.step_by(3 * COORDINATE_LEN) {
+        let coordinate = |axis: usize| {
+            Some(f64::from(View::f32_le_at(bytes, at + axis * COORDINATE_LEN)?) * MM_PER_CM)
+        };
+        vertices.push(FinitePoint3::new(Point3::new(
+            coordinate(0)?,
+            coordinate(1)?,
+            coordinate(2)?,
+        ))?);
+    }
+
+    let word = |offset: usize| View::u32_le_at(bytes, cursor.checked_add(offset)?);
+    let corners = word(topology::CORNER_COUNT)?;
+    let triangle_count = word(topology::TRIANGLE_COUNT)?;
+    if word(topology::COORDINATE_COUNT_COPY)? != coordinates
+        || word(topology::CORNER_COUNT_COPY)? != corners
+        || triangle_count.checked_mul(3)? != corners
+    {
+        return None;
+    }
+    cursor = cursor.checked_add(topology::LEN)?;
+    let (indices, edges_at) = lane(bytes, cursor, corners, INDEX_LEN)?;
+    let vertex = |at: usize| {
+        View::u32_le_at(bytes, at)
+            .filter(|index| usize::try_from(*index).is_ok_and(|index| index < vertices.len()))
+    };
+    let mut triangles = Vec::new();
+    for at in indices.step_by(3 * INDEX_LEN) {
+        triangles.push([
+            vertex(at)?,
+            vertex(at + INDEX_LEN)?,
+            vertex(at + 2 * INDEX_LEN)?,
+        ]);
+    }
+
+    let edge_ends = View::u32_le_at(bytes, edges_at)?;
+    if edge_ends % 2 != 0 {
+        return None;
+    }
+    let len = bounded_len(
+        u64::from(edge_ends),
+        INDEX_LEN,
+        bytes.len().checked_sub(edges_at.checked_add(INDEX_LEN)?)?,
+    )?;
+    let first = edges_at + INDEX_LEN;
+    let mut edges = Vec::new();
+    for at in (first..first + len * INDEX_LEN).step_by(2 * INDEX_LEN) {
+        edges.push([vertex(at)?, vertex(at + INDEX_LEN)?]);
+    }
+    let undirected = |[from, to]: [u32; 2]| [from.min(to), from.max(to)];
+    let stored = edges
+        .iter()
+        .copied()
+        .map(undirected)
+        .collect::<std::collections::HashSet<_>>();
+    let used = triangles
+        .iter()
+        .flat_map(|[a, b, c]| [[*a, *b], [*b, *c], [*c, *a]])
+        .map(undirected)
+        .collect::<std::collections::HashSet<_>>();
+    (stored == used && stored.len() == edges.len()).then_some(InlineMeshGeometry {
+        scope_record_index,
+        vertices,
+        triangles,
+    })
+}
+
+/// The byte range of `count` elements of `size` bytes at `start`, and its end.
+/// `count` is a positive multiple of three.
+fn lane(
+    bytes: &[u8],
+    start: usize,
+    count: u32,
+    size: usize,
+) -> Option<(std::ops::Range<usize>, usize)> {
+    if count == 0 || count % 3 != 0 {
+        return None;
+    }
+    let count = bounded_len(u64::from(count), size, bytes.len().checked_sub(start)?)?;
+    let end = start + count * size;
+    Some((start..end, end))
+}
+
+#[cfg(test)]
+mod tests;

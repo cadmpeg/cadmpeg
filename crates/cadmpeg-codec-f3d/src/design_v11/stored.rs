@@ -159,6 +159,27 @@ pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })
 }
 
+/// A mesh that the scope stores in its Design stream.
+pub(super) fn inline_mesh(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    let id = source
+        .read
+        .inline_mesh(source.scope)?
+        .tessellation_id
+        .clone();
+    let tessellation = cadmpeg_ir::tessellation::TessellationId::mint(id).ok()?;
+    source.assume(
+        F3dLossCode::MeshInlineFrameAssumed,
+        "the stored vertices are read in the design frame",
+    );
+    Some(FeatureOperation::Stored {
+        bodies: Some(Vec::new()),
+        tessellations: vec![tessellation],
+        origin: StoredOrigin::Base {},
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })
+}
+
 /// A form states its control cages where the decoder reads every one.
 pub(super) fn form(source: &Source<'_>) -> Option<FeatureOperation> {
     let subds = source.read.cages(&source.scope.form_cages)?;

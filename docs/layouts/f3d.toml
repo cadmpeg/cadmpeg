@@ -6019,6 +6019,101 @@ source = "spec"
 anchor = "a marked same-segment mesh-body reference at offset 21"
 
 [[record]]
+name = "inline_mesh_record"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/inline_mesh.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The mesh record has type GUID"
+size = 113
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "box_corners"
+offset = 21
+type = "bytes[48]"
+source = "spec"
+anchor = "as six f64 values at offset 21"
+
+[[record.gap]]
+offset = 69
+size = 8
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "scope_reference"
+offset = 77
+type = "bytes[11]"
+source = "spec"
+anchor = "the marked scope reference at offset 77"
+
+[[record.gap]]
+offset = 88
+size = 21
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "coordinate_count"
+offset = 109
+type = "u32"
+source = "spec"
+anchor = "the u32 coordinate count `3v` at offset 109"
+
+[[record]]
+name = "inline_mesh_topology"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/inline_mesh.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A 44-byte topology block follows the coordinates"
+size = 44
+
+[[record.field]]
+name = "coordinate_count_copy"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the coordinate count again at block offset 0"
+
+[[record.gap]]
+offset = 4
+size = 4
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "triangle_count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the triangle count `t` at block offset 8"
+
+[[record.gap]]
+offset = 12
+size = 16
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "corner_count"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "the corner count `3t` at block offsets 28 and 40"
+
+[[record.gap]]
+offset = 32
+size = 8
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "corner_count_copy"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "the corner count `3t` at block offsets 28 and 40"
+
+[[record]]
 name = "mesh_face_groups_scope_prefix"
 kind = "byte"
 section = "3.1"

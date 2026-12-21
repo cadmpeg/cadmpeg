@@ -3652,6 +3652,7 @@ fn project_mesh_bodies(
             }
         }
     }
+    let inline = crate::design::decode::inline_mesh::decode_inline_meshes(ctx, scan)?;
     let mut bodies = Vec::new();
     let unjoined = decoded
         .outcomes
@@ -3673,9 +3674,31 @@ fn project_mesh_bodies(
     }
     let mut unresolved = std::collections::BTreeMap::new();
     let projection = MeshProjection {
-        count: bodies.len(),
+        count: bodies.len() + inline.len(),
         unjoined,
     };
+    for (record, geometry) in inline {
+        let mesh = cadmpeg_ir::tessellation::TessellationMesh::from_corner_lanes(
+            geometry.vertices,
+            geometry.triangles,
+            None,
+        )
+        .map_err(|error| {
+            CodecError::malformed(format_args!("inline mesh record {}: {error}", record.id))
+        })?;
+        let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
+            cadmpeg_ir::tessellation::TessellationId::mint(record.tessellation_id.clone())
+                .map_err(|error| CodecError::Malformed(error.to_string()))?,
+            mesh,
+            Vec::new(),
+        )
+        .map_err(|error| CodecError::Malformed(error.to_string()))?
+        .with_of(cadmpeg_ir::tessellation::Meshed::definition(
+            crate::tree::file_root_id(),
+        ));
+        ir.model.tessellations.push(tessellation);
+        native.design_inline_meshes.push(record);
+    }
     for mut body in bodies {
         let texture_table = texture_tables.remove(&body.id).ok_or_else(|| {
             CodecError::Malformed("F3D joined mesh body has no owning texture table".into())

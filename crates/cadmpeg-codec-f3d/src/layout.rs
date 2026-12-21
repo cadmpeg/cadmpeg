@@ -1699,6 +1699,34 @@ pub(crate) mod paramesh_operation_member_prefix {
     pub(crate) const BODY_REFERENCE: usize = 21;
 }
 
+/// Byte offsets for the `inline_mesh_record` record.
+///
+/// Spec §3.1. Record length 113 B.
+pub(crate) mod inline_mesh_record {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 113;
+    /// Offset of `scope_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SCOPE_REFERENCE: usize = 77;
+    /// Offset of `coordinate_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const COORDINATE_COUNT: usize = 109;
+}
+
+/// Byte offsets for the `inline_mesh_topology` record.
+///
+/// Spec §3.1. Record length 44 B.
+pub(crate) mod inline_mesh_topology {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 44;
+    /// Offset of `coordinate_count_copy` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const COORDINATE_COUNT_COPY: usize = 0;
+    /// Offset of `triangle_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const TRIANGLE_COUNT: usize = 8;
+    /// Offset of `corner_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CORNER_COUNT: usize = 28;
+    /// Offset of `corner_count_copy` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CORNER_COUNT_COPY: usize = 40;
+}
+
 /// Byte offsets for the `mesh_face_groups_scope_prefix` record.
 ///
 /// Spec §3.1. Record length 21 B.
