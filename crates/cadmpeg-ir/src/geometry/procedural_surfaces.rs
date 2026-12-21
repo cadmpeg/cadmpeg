@@ -11,6 +11,7 @@ use super::revision_forms::{
     RevisionCacheForm, RevisionCompoundLoftConstruction, RevisionG2BlendConstruction,
     RevisionSurfaceForm, RevisionSurfaceParameterization, VariableBlendCache,
 };
+use super::skin_surfaces::RevisionSkinConstruction;
 use super::tsplines::TSplineSurfaceConstruction;
 use super::OffsetAsm;
 use crate::ids::{CurveId, PcurveId, SurfaceId, UnknownId};
@@ -87,6 +88,11 @@ pub enum ProceduralSurfaceDefinition {
     ScaledCompoundLoft(super::surface_payloads::ScaledCompoundLoftSurfacePayload),
     /// Native skinned spline surface.
     Skin(super::surface_payloads::SkinSurfacePayload),
+    /// Revision-integer skinned spline surface.
+    RevisionSkin {
+        /// Complete native revision-integer skin graph.
+        construction: Box<RevisionSkinConstruction>,
+    },
     /// Native surface defined by recursive law formulas.
     Law(super::surface_payloads::LawSurfacePayload),
     /// Native curve-network spline surface.
@@ -204,6 +210,9 @@ pub(super) enum ProceduralSurfaceDefinitionWire {
     },
     ScaledCompoundLoft(super::surface_payloads::ScaledCompoundLoftSurfacePayload),
     Skin(super::surface_payloads::SkinSurfacePayload),
+    RevisionSkin {
+        construction: Box<RevisionSkinConstruction>,
+    },
     Law(super::surface_payloads::LawSurfacePayload),
     Net(super::surface_payloads::NetSurfacePayload),
     G2Blend(super::surface_payloads::G2BlendSurfacePayload),
@@ -302,6 +311,7 @@ impl ProceduralSurfaceDefinition {
             },
             Self::Loft(payload) => payload.revision_cache(),
             Self::RevisionCompoundLoft { construction } => Some(&construction.cache),
+            Self::RevisionSkin { construction } => Some(&construction.cache),
             Self::RevisionG2Blend { construction } => Some(&construction.cache),
             Self::Sweep(payload) => payload.revision_cache(),
             Self::TSpline { construction } => construction
@@ -354,6 +364,7 @@ impl ProceduralSurfaceDefinition {
             Self::RevisionCompoundLoft { construction } => {
                 construction.cache.write_fit_tolerance(write)
             }
+            Self::RevisionSkin { construction } => construction.cache.write_fit_tolerance(write),
             Self::RevisionG2Blend { construction } => construction.cache.write_fit_tolerance(write),
             Self::Sweep(payload) => payload.write_revision_fit_tolerance(write),
             Self::TSpline { construction } => write_revision_form_tolerance(
@@ -426,6 +437,7 @@ impl ProceduralSurfaceDefinition {
             Self::Ruled { cache, .. } | Self::Unknown { cache, .. } => *cache,
             Self::SubSurface(_)
             | Self::RevisionCompoundLoft { .. }
+            | Self::RevisionSkin { .. }
             | Self::RevisionG2Blend { .. }
             | Self::VariableBlend(_)
             | Self::VertexBlend(_)
@@ -471,6 +483,7 @@ impl ProceduralSurfaceDefinition {
             }
             Self::SubSurface(_)
             | Self::RevisionCompoundLoft { .. }
+            | Self::RevisionSkin { .. }
             | Self::RevisionG2Blend { .. }
             | Self::VariableBlend(_)
             | Self::VertexBlend(_)

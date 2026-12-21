@@ -71,13 +71,18 @@ enum Assignment<T> {
 
 impl AppearancePlan {
     fn apply(self, ir: &mut CadIr) {
-        for update in self.body_updates {
-            if let Some(body) = ir
+        if !self.body_updates.is_empty() {
+            let mut bodies = ir
                 .geometry
                 .bodies
                 .iter_mut()
-                .find(|body| body.id == update.id)
-            {
+                .rev()
+                .map(|body| (body.id.clone(), body))
+                .collect::<HashMap<_, _>>();
+            for update in self.body_updates {
+                let Some(body) = bodies.get_mut(&update.id) else {
+                    continue;
+                };
                 if let Assignment::Set(visible) = update.visible {
                     body.visible = visible;
                 }
@@ -92,6 +97,55 @@ impl AppearancePlan {
             .retain(|appearance| !self.remove_appearances.contains(&appearance.id));
         ir.model.appearances.extend(self.appearances);
         ir.model.appearance_bindings.extend(self.bindings);
+    }
+}
+
+/// Object appearances that single-material shape appearances replace. Retiring
+/// an appearance takes its definition and every binding of it out of the plan,
+/// as if they were removed at that point; [`Retired::live_bindings`] counts the
+/// plan's bindings that way, and [`Retired::apply`] removes them all in one pass.
+struct Retired {
+    bindings_of: HashMap<AppearanceId, usize>,
+    ids: HashSet<AppearanceId>,
+    bindings: usize,
+}
+
+impl Retired {
+    fn of(plan: &AppearancePlan) -> Self {
+        let mut bindings_of = HashMap::<AppearanceId, usize>::new();
+        for binding in &plan.bindings {
+            if let Some(count) = bindings_of.get_mut(&binding.appearance) {
+                *count += 1;
+            } else {
+                bindings_of.insert(binding.appearance.clone(), 1);
+            }
+        }
+        Self {
+            bindings_of,
+            ids: HashSet::new(),
+            bindings: 0,
+        }
+    }
+
+    fn retire(&mut self, id: AppearanceId) {
+        let bindings = self.bindings_of.get(&id).copied().unwrap_or(0);
+        if self.ids.insert(id) {
+            self.bindings += bindings;
+        }
+    }
+
+    fn live_bindings(&self, plan: &AppearancePlan) -> usize {
+        plan.bindings.len() - self.bindings
+    }
+
+    fn apply(self, plan: &mut AppearancePlan) {
+        if !self.ids.is_empty() {
+            plan.bindings
+                .retain(|binding| !self.ids.contains(&binding.appearance));
+            plan.appearances
+                .retain(|appearance| !self.ids.contains(&appearance.id));
+        }
+        plan.remove_appearances.extend(self.ids);
     }
 }
 
@@ -1590,7 +1644,7 @@ fn validate_gui_enumeration(
         _ => {
             return Err(CodecError::malformed(format_args!(
                 "GUI property {property_name} has an invalid custom enumeration envelope"
-            )))
+            )));
         }
     };
     let count = custom_list
@@ -3460,6 +3514,7 @@ fn transfer_shape_appearances(
                 .or_insert(property);
         }
     }
+    let mut retired = Retired::of(plan);
     for provider in &graph.providers {
         let provider_key = provider_identity_key(&provider.name);
         let Some(object_id) = provider
@@ -3484,26 +3539,28 @@ fn transfer_shape_appearances(
         let group = displayed_shape_topology(object_id, &lookups.shapes, "Face")?;
         let mapped_count = group.len().max(lookups.unbound_count(object_id, "Face"));
         if materials.len() == 1 {
-            let legacy_id = object_appearance_id(&provider_key)?;
-            plan.bindings
-                .retain(|binding| binding.appearance != legacy_id);
-            plan.appearances
-                .retain(|appearance| appearance.id != legacy_id);
-            plan.remove_appearances.insert(legacy_id);
+            retired.retire(object_appearance_id(&provider_key)?);
         } else {
             if mapped_count == 0 {
                 continue;
             }
             if materials.len() != mapped_count {
-                push_gui_appearance_loss(losses, FreecadLossCode::AppearanceTopologyColorCountMismatch, format_args!(
+                push_gui_appearance_loss(
+                    losses,
+                    FreecadLossCode::AppearanceTopologyColorCountMismatch,
+                    format_args!(
                         "FCStd provider {} ShapeAppearance material count {} does not match {} mapped Face subelements; native material list retained and neutral face override withheld",
-                        provider.name, materials.len(), mapped_count
-                    ), SourceProvenance::in_stream(
+                        provider.name,
+                        materials.len(),
+                        mapped_count
+                    ),
+                    SourceProvenance::in_stream(
                         "fcstd",
                         cadmpeg_ir::stream_name!("GuiDocument.xml"),
                         property.xml.start(),
                     )
-                    .with_tag(property.id.clone()));
+                    .with_tag(property.id.clone()),
+                );
                 continue;
             }
         }
@@ -3541,6 +3598,7 @@ fn transfer_shape_appearances(
                     ir,
                     &lookups.topology,
                     plan,
+                    &retired,
                     faces,
                     &appearance_id,
                     (&provider_key, object_id),
@@ -3548,6 +3606,7 @@ fn transfer_shape_appearances(
             }
         }
     }
+    retired.apply(plan);
     Ok(())
 }
 
@@ -3903,6 +3962,7 @@ fn bind_material_faces(
     ir: &CadIr,
     topology: &TopologyIndex<'_>,
     plan: &mut AppearancePlan,
+    retired: &Retired,
     topology_ids: &[&str],
     appearance_id: &AppearanceId,
     provider: (&IdentityKey, &str),
@@ -3917,7 +3977,7 @@ fn bind_material_faces(
             continue;
         };
         let face = ir.geometry.faces[index].id.clone();
-        let binding_index = ir.model.appearance_bindings.len() + plan.bindings.len();
+        let binding_index = ir.model.appearance_bindings.len() + retired.live_bindings(plan);
         plan.bindings.push(AppearanceBinding {
             id: binding_id(format_args!(
                 "fcstd:appearance:binding#shape-material:{provider_key}:{binding_index}"
@@ -4013,10 +4073,15 @@ fn transfer_topology_colors(
         return Ok(());
     }
     if count != 1 && mapped_count != count {
-        push_gui_appearance_loss(losses, FreecadLossCode::AppearanceTopologyColorCountMismatch, format_args!(
+        push_gui_appearance_loss(
+            losses,
+            FreecadLossCode::AppearanceTopologyColorCountMismatch,
+            format_args!(
                 "FCStd provider {provider_name} {} color count {count} does not match {mapped_count} mapped subelements; native color list retained and neutral override withheld",
                 kind.name()
-            ), provenance);
+            ),
+            provenance,
+        );
         return Ok(());
     }
     let default_appearance = match kind {

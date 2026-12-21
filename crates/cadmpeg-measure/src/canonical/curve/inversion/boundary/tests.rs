@@ -38,7 +38,7 @@ fn indexed_candidates_keep_the_original_witness_bits() {
                 let expected = match original {
                     BoundaryWitness::Found(value) => Some(value),
                     BoundaryWitness::NoMatch => None,
-                    BoundaryWitness::Invalid => unreachable!(),
+                    BoundaryWitness::Invalid => panic!("unexpected branch"),
                 };
                 assert_eq!(
                     index

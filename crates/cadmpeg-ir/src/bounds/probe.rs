@@ -62,7 +62,7 @@ pub(crate) fn current_headroom() -> Option<u64> {
 pub(crate) fn can_parallel_arena() -> bool {
     PROBE_RUN.with(|run| {
         run.get()
-            .is_some_and(|r| r.workers > 1 && r.depth_at_arena == 3)
+            .is_some_and(|r| r.workers > 1 && r.depth_at_arena == 2)
     })
 }
 
@@ -73,7 +73,7 @@ pub(crate) fn probe_arena_chunks<T: Serialize + Sync>(
 ) -> Option<usize> {
     type ProbeChunkResult = (Vec<(usize, Bound)>, Option<usize>);
     let run = PROBE_RUN.with(Cell::get)?;
-    if run.depth_at_arena != 3 || workers <= 1 {
+    if run.depth_at_arena != 2 || workers <= 1 {
         return None;
     }
     let remaining_headroom = match run.initial_headroom {

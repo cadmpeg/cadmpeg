@@ -8,11 +8,10 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
+use super::sheet_classes::{GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 
 const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
-const TEMPLATE_CLASS: &str = "moTemplateSheetMetal_c";
-const GAUGE_TABLE_CLASS: &str = "moSMEnvTableFeat_c";
 
 /// The end of the four flag words of the tail's closing block.
 const FLAGS_END: usize = 16;

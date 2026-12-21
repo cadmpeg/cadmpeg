@@ -754,15 +754,16 @@ fn local_site<'l>(spec: &'l PrimSpec, path: &str, layer: usize) -> Site<'l> {
 
 /// `names` in the order a reorder list states (§5.2).
 fn reorder<'n>(names: Vec<&'n str>, order: &[String]) -> Vec<&'n str> {
+    if order.is_empty() {
+        return names;
+    }
+    let available: BTreeSet<_> = names.iter().copied().collect();
+    let listed: BTreeSet<_> = order.iter().map(String::as_str).collect();
     let mut ordered: Vec<&'n str> = order
         .iter()
-        .filter_map(|name| names.iter().copied().find(|candidate| candidate == name))
+        .filter_map(|name| available.get(name.as_str()).copied())
         .collect();
-    ordered.extend(
-        names
-            .into_iter()
-            .filter(|name| !order.iter().any(|kept| kept == name)),
-    );
+    ordered.extend(names.into_iter().filter(|name| !listed.contains(*name)));
     ordered
 }
 

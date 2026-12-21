@@ -5,6 +5,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import unittest
 import tempfile
@@ -46,30 +47,52 @@ def cross_crate_reads(test: unittest.TestCase) -> tuple[set, set]:
         if files:
             found.add((name, source.relative_to(ROOT).as_posix(), files[0]))
 
+    rg = shutil.which('rg')
+    rg_hits: set[Path] | None = None
+    if rg is not None:
+        dirs = [str(directory) for directory in members if directory.is_dir()]
+        result = subprocess.run(
+            [rg, '--no-config', '-l', '-0', '-g', '*.rs', '-e', r'include_(?:str|bytes)!|\.\./', *dirs],
+            capture_output=True, text=True, errors='replace',
+        )
+        if result.returncode in (0, 1):
+            rg_hits = {Path(entry).resolve() for entry in result.stdout.split('\0') if entry}
+
     for directory, name in members.items():
-        for source in directory.rglob('*.rs'):
+        if rg_hits is not None:
+            resolved_dir = directory.resolve()
+            sources = sorted(path for path in rg_hits if resolved_dir in path.parents)
+        else:
+            sources = list(directory.rglob('*.rs'))
+        for source in sources:
             text = source.read_text()
+            has_include = 'include_' in text
+            has_sibling = '../' in text
+            if not has_include and not has_sibling:
+                continue
             spans = []
-            for match in INCLUDE.finditer(text):
-                end, depth = match.end(), 1
-                while depth:
-                    depth += {'(': 1, ')': -1}.get(text[end], 0)
-                    end += 1
-                spans.append((match.start(), end))
-                body = re.sub(r'\s+', ' ', text[match.end():end - 1]).strip()
-                if literal := re.fullmatch(r'"([^"]*)"', body):
-                    target = source.parent / literal.group(1)
-                elif literal := MANIFEST_RELATIVE.fullmatch(body):
-                    target = f'{directory}{literal.group(1)}'
-                else:
-                    test.fail(f'{source}: unrecognized include form {body}')
-                record(embedded, name, directory, source, target)
-            rest = text
-            for start, end in reversed(spans):
-                rest = rest[:start] + rest[end:]
-            for literal in LITERAL.finditer(rest):
-                if literal.group(1).startswith('../'):
-                    record(runtime, name, directory, source, directory / literal.group(1))
+            if has_include:
+                for match in INCLUDE.finditer(text):
+                    end, depth = match.end(), 1
+                    while depth:
+                        depth += {'(': 1, ')': -1}.get(text[end], 0)
+                        end += 1
+                    spans.append((match.start(), end))
+                    body = re.sub(r'\s+', ' ', text[match.end():end - 1]).strip()
+                    if literal := re.fullmatch(r'"([^"]*)"', body):
+                        target = source.parent / literal.group(1)
+                    elif literal := MANIFEST_RELATIVE.fullmatch(body):
+                        target = f'{directory}{literal.group(1)}'
+                    else:
+                        test.fail(f'{source}: unrecognized include form {body}')
+                    record(embedded, name, directory, source, target)
+            if has_sibling:
+                rest = text
+                for start, end in reversed(spans):
+                    rest = rest[:start] + rest[end:]
+                for literal in LITERAL.finditer(rest):
+                    if literal.group(1).startswith('../'):
+                        record(runtime, name, directory, source, directory / literal.group(1))
     return embedded, runtime
 
 
@@ -233,12 +256,27 @@ class ScopeTests(unittest.TestCase):
 
     def test_python_only_skips_rust(self):
         for path in ('scripts/check-deny-census.py', 'scripts/check-rust-policy.py',
-                     'scripts/test_check_rust_policy.py'):
+                     'scripts/test_check_rust_policy.py', 'scripts/cut_release.py',
+                     'scripts/test_cut_release.py', 'scripts/name-validation-rules.py',
+                     'scripts/test_name_validation_rules.py', 'scripts/release-notes.py',
+                     'scripts/test_release_notes.py'):
             with self.subTest(path=path):
                 scope = select(ROOT, [path])
+                self.assertFalse(scope['full'])
                 self.assertFalse(scope['rust'])
                 self.assertFalse(scope['fuzz'])
                 self.assertTrue(scope['static'])
+
+    def test_changelog_fragments_skip_rust_and_fail_closed(self):
+        scope = select(ROOT, ['changelog.d/foo.md'])
+        self.assertFalse(scope['full'])
+        self.assertFalse(scope['rust'])
+        self.assertFalse(scope['fuzz'])
+        self.assertFalse(scope['layout'])
+        self.assertTrue(scope['static'])
+        for path in ('changelog.d/nested/foo.md', 'changelog.d/foo.rs'):
+            with self.subTest(path=path):
+                self.assertTrue(select(ROOT, [path])['full'])
 
     def test_preflight_tools_skip_rust(self):
         scope = select(ROOT, ['scripts/preflight.py', 'scripts/preflight_branch.py',

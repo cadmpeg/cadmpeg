@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ops::body::{ScaleFactors, SplitMode, TransformStep};
+use cadmpeg_ir::design::ops::body::{ScaleFactors, SplitMode, SplitTool, TransformStep};
 use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, DraftAngle, FilletSet, FilletSize, OffsetResult,
 };
-use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Spacing, Span};
+use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Spacing, Span};
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, ExtendLimit, PatchBounds};
 use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, HelixStart, SweepSection};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Thickness};
-use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Solidify, Thickness};
+use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, PrincipalEntity, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
@@ -124,6 +125,92 @@ fn the_surface_features_state_their_distances() {
         };
         assert!(matches!(outer.as_slice(), [edge] if is_unread(&edge.curve)));
     });
+}
+
+#[test]
+fn a_planar_surface_is_the_plane_through_its_boundary_as_a_new_sheet() {
+    dressed(
+        ("Feature", "moPlanarSurface_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let Operation::Patch(patch) = &feature.definition.operation else {
+                panic!("expected patch")
+            };
+            assert_eq!(patch.planar, Some(Dimension::Literal(true)));
+            assert_eq!(patch.output.solid, Some(Solidify::Sheet));
+            assert_eq!(patch.output.boolean, Some(Boolean::NewBody));
+            let PatchBounds::Loops { outer, inner } = &patch.bounds else {
+                panic!("expected loops")
+            };
+            assert!(
+                matches!(outer.as_slice(), [edge] if is_unread(&edge.curve) && edge.condition.is_none())
+            );
+            assert!(inner.is_empty());
+            assert!(unread(feature, typed).contains("the boundary of a planar surface"));
+        },
+    );
+}
+
+#[test]
+fn a_body_split_cuts_bodies_whose_operands_stay_unread() {
+    dressed(
+        ("Feature", "moSplit_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let Operation::Split(split) = &feature.definition.operation else {
+                panic!("expected split")
+            };
+            let SplitMode::ByTools {
+                targets: Some(targets),
+                tools:
+                    SplitTool::Geometry {
+                        tools,
+                        extend: None,
+                    },
+                method: None,
+                kept: None,
+            } = &split.mode
+            else {
+                panic!("expected a split by tools")
+            };
+            assert!(is_unread(targets) && is_unread(tools));
+            let message = unread(feature, typed);
+            for operand in [
+                "the pieces of a body split",
+                "the bodies of a body split",
+                "the tools of a body split",
+            ] {
+                assert!(message.contains(operand), "{operand}");
+            }
+        },
+    );
+}
+
+#[test]
+fn an_intersect_is_a_boundary_fill_whose_operands_stay_unread() {
+    dressed(
+        ("Feature", "moSculpt_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let Operation::BoundaryFill(fill) = &feature.definition.operation else {
+                panic!("expected a boundary fill")
+            };
+            assert!(is_unread(&fill.tools));
+            assert!(matches!(fill.cells.as_slice(), [cells] if is_unread(cells)));
+            assert!(fill.tools_after.is_none() && fill.boolean.is_none());
+            let message = unread(feature, typed);
+            for operand in [
+                "the tools of an intersect",
+                "the cells an intersect keeps",
+                "the merge and the consumed surfaces of an intersect",
+            ] {
+                assert!(message.contains(operand), "{operand}");
+            }
+        },
+    );
 }
 
 #[test]
@@ -276,6 +363,94 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
         .iter()
         .any(|(id, path)| id == &feature.id && path.ends_with("placement.resolved")));
     assert_eq!(record.parameters.get("D4").map(String::as_str), Some("2mm"));
+}
+
+#[test]
+fn a_fitted_helix_without_d4_keeps_its_height_and_turns() {
+    use cadmpeg_ir::design::ops::shared::RadialDimension;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{Angle, NonZeroLength};
+
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="Lead">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
+        &[("moHelix_c", "Coil", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = native.feature_histories[0]
+        .features
+        .iter()
+        .find(|feature| feature.name == "Coil")
+        .unwrap();
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.helix_fits.insert(
+        record.id.clone(),
+        crate::resolved_features::helix::Fit {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+            first: Point3::new(4.0, 0.0, 0.0),
+            radius: PositiveLength::new(4.0).unwrap(),
+            pitch: NonZeroLength::new(2.0).unwrap(),
+            start_angle: Angle::new(0.0).unwrap(),
+            clockwise: false,
+            taper: None,
+        },
+    );
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Coil");
+    let Operation::Curve(curve) = &feature.definition.operation else {
+        panic!("curve")
+    };
+    let CurveDefinition::Helix(helix) = &curve.definition else {
+        panic!("helix")
+    };
+    assert!(
+        matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::HeightTurns { height: Some(Dimension::Parameter(height)), turns: Some(Dimension::Parameter(_)) }), .. } if typed.bound.iter().any(|(id, _)| id == height))
+    );
+    assert!(
+        matches!(&helix.start, Some(HelixStart::Radius { radius: Some(RadialDimension::Radius(Dimension::Literal(radius))), .. }) if radius.get() == 4.0)
+    );
+    assert!(matches!(
+        &helix.hand,
+        Some(Dimension::Literal(cadmpeg_ir::design::options::Hand::Right))
+    ));
+    assert!(unread(feature, &typed).contains("a renamed dimension of a helix"));
+}
+
+#[test]
+fn a_helix_copy_dimension_is_not_a_renamed_pitch() {
+    dressed(
+        ("Feature", "moHelix_c"),
+        &[("D3", "20mm"), ("D5", "10"), ("D7", "90°"), ("D3_1", "2mm")],
+        |_| Vec::new(),
+        |feature, id, typed| {
+            let message = unread(feature, typed);
+            assert!(
+                !message.contains("a renamed dimension of a helix"),
+                "{message}"
+            );
+            let Operation::Curve(curve) = &feature.definition.operation else {
+                panic!("expected curve")
+            };
+            let CurveDefinition::Helix(helix) = &curve.definition else {
+                panic!("expected helix")
+            };
+            assert!(matches!(
+                &helix.shape,
+                HelixShape::Helix {
+                    law: Some(HelixLaw::HeightTurns {
+                        height: Some(Dimension::Parameter(height)),
+                        turns: Some(Dimension::Parameter(turns)),
+                    }),
+                    ..
+                } if height == &id("D3") && turns == &id("D5")
+            ));
+        },
+    );
 }
 
 #[test]
@@ -470,7 +645,7 @@ fn draft_faces_keep_their_native_paths_without_duplicate_picks() {
     objects.drafts.insert(
         record.id.clone(),
         DraftOperands {
-            anchor: DraftAnchor::NeutralPlane(path(4)),
+            anchor: Some(DraftAnchor::NeutralPlane(path(4))),
             faces: vec![path(7), path(7), path(9)],
             pull_direction: UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
             roles_assumed: true,
@@ -516,7 +691,6 @@ fn surface_cut_uses_the_target_and_tool_in_stored_order() {
         FeatureInputSurfaceSelectionKind,
     };
     use crate::test_support::hops::EdgeLane;
-    use cadmpeg_ir::design::ops::body::SplitTool;
     use cadmpeg_ir::design::selection::NativeOwner;
 
     let ir = part_with_history(
@@ -732,7 +906,7 @@ fn native_surface_paths_order_their_named_producers_before_the_consumer() {
     let feature = timeline_feature(&timeline, "Plane");
     assert!(matches!(
         &feature.definition.operation,
-        Operation::Native { .. }
+        Operation::Patch(patch) if patch.planar == Some(Dimension::Literal(true))
     ));
     assert_eq!(
         feature
@@ -865,7 +1039,7 @@ fn the_new_body_of_a_first_feature_is_inferred() {
 }
 
 /// The decoder does not resolve the body paths of a combine, which the loss
-/// names once.
+/// names once, and its compact object states no Boolean operation.
 #[test]
 fn the_bodies_of_a_combine_are_named_natively() {
     let ir = part_with_history(
@@ -883,7 +1057,6 @@ fn the_bodies_of_a_combine_are_named_natively() {
     let stored = CombineSelection {
         target: "body:1".into(),
         tools: "body:2".into(),
-        operation: Some(BooleanOp::Join),
     };
     objects.combines.insert(record, stored);
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
@@ -892,7 +1065,11 @@ fn the_bodies_of_a_combine_are_named_natively() {
         panic!("expected combine")
     };
     assert!(matches!(&combine.tools.picks, Picks::Named(_)));
-    assert_eq!(feature.unstated, None);
+    assert_eq!(combine.op, None);
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
     assert_eq!(named_natively(feature, &typed), 1);
 }
 
@@ -951,7 +1128,6 @@ fn combine_body_paths_keep_their_producers_and_local_identifiers() {
         CombineSelection {
             target: "sldprt:feature-input:body-path:7:12".into(),
             tools: "sldprt:feature-input:body-path:7:112".into(),
-            operation: Some(BooleanOp::Join),
         },
     );
     let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
@@ -1164,10 +1340,12 @@ fn a_size_of_the_wrong_kind_is_unread_and_binds_nothing() {
     );
 }
 
-/// The line along the axis of each `Revolve` of the part, which its record
-/// does not name.
+/// The line along the axis of each `Revolve` of the part is the line that
+/// its axis reference names by its position: no revolve axis loss names it.
 #[test]
-fn a_line_that_no_record_names_is_inferred() {
+fn the_line_that_the_axis_reference_names_is_read() {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
     let part = crate::test_support::nist::ftc_06();
     let exactness = part.source_fidelity().annotations.exactness();
     for name in ["Revolve1", "Revolve2"] {
@@ -1175,12 +1353,61 @@ fn a_line_that_no_record_names_is_inferred() {
         let Operation::Revolve(revolve) = &feature.definition.operation else {
             panic!("{name} is no revolve");
         };
-        assert_eq!(revolve.axis.as_ref().unwrap().inputs.len(), 1);
-        assert_eq!(
-            exactness[feature.id.as_str()]
-                .fields()
-                .get("definition.operation.value.axis.inputs"),
-            Some(&Exactness::Inferred)
+        let [input] = revolve.axis.as_ref().unwrap().inputs.as_slice() else {
+            panic!("{name} picks one axis input");
+        };
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("{name} picks its axis line");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("{name} names its axis line");
+        };
+        let [pick] = picks.as_slice() else {
+            panic!("{name} picks one line");
+        };
+        let PickTarget::SketchEntity(line) = &pick.target else {
+            panic!("{name} picks a sketch entity: {:?}", pick.target);
+        };
+        let entity = part
+            .ir()
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| &entity.id == line)
+            .expect("the picked entity");
+        assert!(
+            matches!(
+                &entity.definition,
+                EntityDefinition::Free(PlanarCurve::Line { .. })
+                    | EntityDefinition::Defined {
+                        solved: Some(PlanarCurve::Line { .. }),
+                        ..
+                    }
+            ),
+            "{name}: {:?}",
+            entity.definition
+        );
+        assert_ne!(
+            exactness
+                .get(feature.id.as_str())
+                .and_then(|exactness| exactness
+                    .fields()
+                    .get("definition.operation.value.axis.inputs")),
+            Some(&Exactness::Inferred),
+            "{name}"
+        );
+        let charged = [
+            SldprtLossCode::DesignRevolveAxisLineInferred,
+            SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
+            SldprtLossCode::DesignRevolveAxisDerived,
+        ];
+        let losses = &part.report().losses;
+        assert!(
+            !losses
+                .iter()
+                .any(|loss| charged.iter().any(|code| loss.code == code.kind())
+                    && loss.message.contains(feature.id.as_str())),
+            "{name}: {losses:?}"
         );
     }
 }
@@ -1270,8 +1497,9 @@ fn a_configuration_sketch_without_its_lane_link_is_named() {
     .unwrap();
     let objects = objects(&native.feature_histories, &native.feature_input_lanes);
     let (_, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let notes = typed.sketch_notes.notes();
     let note = noted(
-        &typed.sketch_notes,
+        &notes,
         SldprtLossCode::DesignConfigurationDefinitionUnstated,
     )
     .expect("missing lane link is named");
@@ -1350,11 +1578,49 @@ fn sketch_sections(loft: &cadmpeg_ir::design::ops::swept::Loft) -> usize {
 }
 
 #[test]
+fn a_profile_guide_names_its_sketch_and_states_the_assumed_form() {
+    loft_of(
+        |sketch, _| LoftOperands {
+            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
+            guides: Ok(vec![Some(Ok(sketch.to_owned())), None]),
+            short_form: false,
+        },
+        |loft, feature, typed| {
+            assert_eq!(loft.guides.len(), 2);
+            assert!(matches!(
+                &loft.guides[0].path.picks,
+                Picks::Named(picks)
+                    if matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Sketch(_)))
+            ));
+            assert!(is_unread(&loft.guides[1].path));
+            let note = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureLoftGuideProfileAssumed,
+            )
+            .expect("the profile guide is named");
+            assert_eq!(
+                note.message,
+                format!(
+                    "{feature} names a loft guide from a component profile source.",
+                    feature = feature.id
+                )
+            );
+            assert!(noted(
+                &typed.operations,
+                SldprtLossCode::FeatureLoftGuidesUnresolved
+            )
+            .is_none());
+        },
+    );
+}
+
+#[test]
 fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
     loft_of(
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
-            guides: Ok(2),
+            guides: Ok(vec![None, None]),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(loft.sections.len(), 2);
@@ -1376,11 +1642,32 @@ fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
 }
 
 #[test]
+fn a_loft_read_through_a_short_form_states_the_assumed_form() {
+    loft_of(
+        |sketch, _| LoftOperands {
+            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
+            guides: Ok(vec![]),
+            short_form: true,
+        },
+        |loft, feature, typed| {
+            assert_eq!(sketch_sections(loft), 2);
+            let note = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureComponentSourceFormAssumed,
+            )
+            .expect("the short form is named");
+            assert!(note.message.contains(feature.id.as_str()));
+        },
+    );
+}
+
+#[test]
 fn a_loft_of_three_sections_states_their_assumed_order() {
     loft_of(
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()); 3]),
-            guides: Ok(0),
+            guides: Ok(vec![]),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(sketch_sections(loft), 3);
@@ -1404,6 +1691,7 @@ fn a_loft_whose_section_records_do_not_read_keeps_two_unread_sections_and_no_gui
         |_, _| LoftOperands {
             sections: Err("its section records are unreadable".into()),
             guides: Err("its section records are unreadable"),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(loft.sections.len(), 2);
@@ -1466,7 +1754,8 @@ fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
                 *expected.borrow_mut() = reason;
                 LoftOperands {
                     sections: Ok(vec![Ok(sketch.to_owned()), record]),
-                    guides: Ok(1),
+                    guides: Ok(vec![None]),
+                    short_form: false,
                 }
             },
             |loft, feature, typed| {
@@ -1505,6 +1794,7 @@ fn a_loft_with_unreadable_guides_keeps_its_sections() {
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
             guides: Err("its guide-curve records are unreadable"),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(sketch_sections(loft), 2);
@@ -1528,9 +1818,19 @@ fn a_loft_with_unreadable_guides_keeps_its_sections() {
 /// The scale of a record of class `moScale_c` whose `ScaleFactors` property is `factors`, and the
 /// operands that the decoder says it leaves unread.
 fn scaled(factors: Option<&str>) -> (cadmpeg_ir::design::ops::body::TransformStep, String) {
-    let attribute = factors.map_or_else(String::new, |text| format!(r#" ScaleFactors="{text}""#));
-    let history =
-        format!(r#"<Keywords Name="Part"><Feature Name="Edge1" id="9"{attribute}/></Keywords>"#);
+    scaled_about(factors, None)
+}
+
+/// [`scaled`] for a record whose `ScaleCenter` property is `center`.
+fn scaled_about(
+    factors: Option<&str>,
+    center: Option<&str>,
+) -> (cadmpeg_ir::design::ops::body::TransformStep, String) {
+    let factors = factors.map_or_else(String::new, |text| format!(r#" ScaleFactors="{text}""#));
+    let center = center.map_or_else(String::new, |text| format!(r#" ScaleCenter="{text}""#));
+    let history = format!(
+        r#"<Keywords Name="Part"><Feature Name="Edge1" id="9"{factors}{center}/></Keywords>"#
+    );
     let ir = part_with_history(history.as_bytes(), &[("moScale_c", "Edge1", 9)]);
     let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
@@ -1549,7 +1849,10 @@ fn scaled(factors: Option<&str>) -> (cadmpeg_ir::design::ops::body::TransformSte
     let unread = noted(&typed.operations, SldprtLossCode::DesignOperandUnread)
         .map(|note| note.message.clone())
         .unwrap_or_default();
-    (step.clone(), unread)
+    let assumed = noted(&typed.operations, SldprtLossCode::DesignScaleCenterAssumed)
+        .map(|note| note.message.clone())
+        .unwrap_or_default();
+    (step.clone(), format!("{unread}\n{assumed}"))
 }
 
 fn literal(value: f64) -> Dimension<cadmpeg_ir::scalar::NonZeroReal> {
@@ -1584,6 +1887,53 @@ fn three_different_scale_factors_are_one_factor_per_axis_in_an_unread_frame() {
         }
     );
     assert!(unread.contains("the frame of a per-axis scale"), "{unread}");
+}
+
+#[test]
+fn a_stored_scale_center_is_read_as_the_centroid_or_the_origin_and_assumed() {
+    let (step, unread) = scaled_about(Some("2,2,2"), Some("Centroid"));
+    let TransformStep::Scale { center, .. } = step else {
+        panic!("expected a scale")
+    };
+    assert_eq!(center, Some(Locus::Centroid));
+    assert!(!unread.contains("the center of a scale"), "{unread}");
+    assert!(
+        unread.contains("store center word 0, which is read as the centroid of the scaled bodies"),
+        "{unread}"
+    );
+    assert!(!unread.contains("model origin"), "{unread}");
+    let (step, unread) = scaled_about(Some("2,2,2"), Some("Origin"));
+    let TransformStep::Scale {
+        center: Some(Locus::Point(point)),
+        ..
+    } = step
+    else {
+        panic!("expected a scale about a point")
+    };
+    let [input] = point.inputs.as_slice() else {
+        panic!("expected one input")
+    };
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        panic!("expected picks")
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected named picks")
+    };
+    assert!(matches!(
+        picks.as_slice(),
+        [picked] if picked.target == PickTarget::Principal {
+            entity: PrincipalEntity::Origin,
+            container: None,
+        }
+    ));
+    assert!(!unread.contains("the center of a scale"), "{unread}");
+    assert!(
+        unread.contains("store center word 1, which is read as the model origin"),
+        "{unread}"
+    );
+    let (step, unread) = scaled_about(Some("2,2,2"), Some("Other"));
+    assert!(matches!(step, TransformStep::Scale { center: None, .. }));
+    assert!(unread.contains("the center of a scale"), "{unread}");
 }
 
 #[test]

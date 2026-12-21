@@ -299,7 +299,7 @@ fn cadir_encoder_census_matches_validation_counts() {
 struct NeutralEncoder;
 
 impl EncoderBackend for NeutralEncoder {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
@@ -350,7 +350,7 @@ fn the_wrapper_stamps_cadir_on_a_dialect_free_plan() {
 struct LoweringEncoder;
 
 impl EncoderBackend for LoweringEncoder {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
@@ -439,13 +439,13 @@ fn a_dialect_free_encoder_refuses_an_explicit_target() {
 struct CatalogEncoder;
 
 impl EncoderBackend for CatalogEncoder {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
     const NAME: &'static str = "test";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
+    const TARGET: Catalog = crate::write_catalog!(CATALOG_WRITE_TARGETS, Some(1));
 
     fn plan_resolved(
         &self,
@@ -730,7 +730,7 @@ crate::document::arena_registry!(uniform_dispositions);
 struct CoverageEncoder(ArenaCoverage);
 
 impl EncoderBackend for CoverageEncoder {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
@@ -828,6 +828,7 @@ fn an_omitted_design_sketch_arena_is_charged() {
         owner: owner.clone(),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: solve(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -1112,7 +1113,7 @@ fn arena_dispositions_carry_each_declared_field() {
 struct F3dCoverageEncoder(ArenaCoverage);
 
 impl EncoderBackend for F3dCoverageEncoder {
-    const FORMAT: FormatId = FormatId::new("f3d");
+    const FORMAT: FormatId = crate::format_id!("f3d");
     const NAME: &'static str = "F3D";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
@@ -1341,7 +1342,7 @@ fn cadir_encoder_writes_the_empty_document_when_every_record_is_dropped() {
 struct LossyEncoder(Vec<crate::report::loss::LossNote>);
 
 impl EncoderBackend for LossyEncoder {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
@@ -1511,7 +1512,7 @@ fn the_wrapper_charges_each_carried_error_of_the_validation() {
 struct LimitsEncoder(std::cell::Cell<Option<cadmpeg_core::decode::ResourceLimits>>);
 
 impl EncoderBackend for LimitsEncoder {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
@@ -1550,7 +1551,7 @@ fn a_writer_plans_under_the_callers_session_ceilings() {
 struct NestingEncoder;
 
 impl EncoderBackend for NestingEncoder {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
@@ -1601,7 +1602,7 @@ struct ReusingEncoder {
 }
 
 impl EncoderBackend for ReusingEncoder {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
     const NAME: &'static str = "test";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
@@ -1682,13 +1683,13 @@ fn a_same_format_synthesis_with_no_stated_cause_records_the_fidelity_reason() {
 struct ReusingCatalogEncoder;
 
 impl EncoderBackend for ReusingCatalogEncoder {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
     const NAME: &'static str = "test";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
+    const TARGET: Catalog = crate::write_catalog!(CATALOG_WRITE_TARGETS, Some(1));
 
     fn plan_resolved(
         &self,
@@ -1760,7 +1761,7 @@ fn a_writer_with_no_patch_or_replay_path_records_no_synthesis_cause() {
 struct ScratchFailureEncoder;
 
 impl EncoderBackend for ScratchFailureEncoder {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;

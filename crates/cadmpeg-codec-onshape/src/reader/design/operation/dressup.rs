@@ -35,10 +35,24 @@ use std::collections::BTreeSet;
 pub(super) const CHAMFER_SIDE: &str =
     "the first chamfer setback is read on the face whose loop runs along the edge when oppositeDirection is false (ONSHAPE-013)";
 
+/// The assumption a constant-radius fillet states when its record omits
+/// `crossSection`.
+pub(super) const FILLET_SECTION: &str =
+    "a fillet that states no crossSection takes the circular cross section";
+
 /// The assumption a variable fillet states when an item names only one end
 /// of a selected edge: the other end takes the feature's `radius`.
 pub(super) const FILLET_END: &str =
     "a variable fillet edge end that no vertexSettings item names takes the feature radius";
+
+/// The assumption a hole states when its record omits a value that the
+/// reader takes from the usual Onshape reading: a tapped thread without a
+/// stored hand is right-handed, a thread mode flag without a stored value is
+/// off, a blind hole without any drill-point row has the 118 degree default
+/// drill point with its depth measured to the shoulder, and a blind thread
+/// without a stored depth runs the whole hole depth.
+pub(super) const HOLE_DEFAULTS: &str =
+    "the hole record omits a thread hand, a thread mode flag, a drill point or a tapped depth; the reader takes a right-hand thread, unmodeled and non-cosmetic threads, a 118 degree drill point with the depth measured to the shoulder and a thread over the whole hole depth for each omitted one";
 
 fn controls() -> BlendControls {
     BlendControls {
@@ -97,8 +111,11 @@ pub(super) fn fillet(
     source: &Source<'_>,
     context: &Context<'_, '_>,
 ) -> Reading<(FeatureOperation, bool)> {
+    let section = source.tag("crossSection");
     if source.tag("filletType").is_some_and(|kind| kind != "EDGE")
-        || source.tag("crossSection") != Some("CIRCULAR")
+        || section.map_or(!features::circular_section(source.record), |kind| {
+            kind != "CIRCULAR"
+        })
     {
         return Err("filletType or crossSection is outside the circular edge form".into());
     }
@@ -617,7 +634,10 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
         )
     } else {
         source.usage.account(&["parts"]);
-        (None, picks::selected(source, "entities")?)
+        (
+            None,
+            picks::selected_in(source, "entities", context.state(source).as_deref())?,
+        )
     };
     Ok(FeatureOperation::Shell(Box::new(ShellFeature {
         bodies,
@@ -634,7 +654,12 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
     })))
 }
 
-pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+/// The hole operation and whether it took a default for an omitted value.
+pub(super) fn hole(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<(FeatureOperation, bool)> {
+    let mut defaulted = false;
     let standard_key = features::standard_row(source.record).map_or("isoHoleTableEx", |(id, _)| id);
     let source_standard = features::parameter(source.record, standard_key)
         .ok()
@@ -746,7 +771,11 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
                 .partial("startStyle", "uses SKETCH as the hole depth reference");
             None
         }
-        Some("PLANE") => Some(picks::selected(source, "startBoundEntity")?),
+        Some("PLANE") => Some(picks::selected_in(
+            source,
+            "startBoundEntity",
+            context.state(source).as_deref(),
+        )?),
         _ => return Err("startStyle does not name a supported hole start".into()),
     };
     let owned = |role| context.owned(source, role);
@@ -795,6 +824,8 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
         }
         Some("BLIND") => {
             let preset = features::tip_angle_preset(source.record);
+            let omitted = features::tip_angle_omitted(source.record);
+            defaulted |= omitted;
             let tip = match preset {
                 Some(tip) => {
                     source.usage.account(&["tipAngleStyle", "tipAngle"]);
@@ -825,7 +856,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
                             .ok_or("tipAngle is outside the drill-point range")?,
                     )),
                     depth_to: Some(
-                        if source.flag("depthToTip")? || source.flag("useTipDepth")? {
+                        if !omitted && (source.flag("depthToTip")? || source.flag("useTipDepth")?) {
                             source.usage.account(&["useTipDepth"]);
                             DepthTo::Tip
                         } else {
@@ -861,7 +892,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
     let (standard, thread) = match source_standard {
         None => (None, None),
         Some(table) => {
-            let dimensions = standard(source, table, context, &mut native_options)?;
+            let dimensions = standard(source, table, context, &mut native_options, &mut defaulted)?;
             source.usage.account(&[standard_key]);
             dimensions
         }
@@ -884,7 +915,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
     } else {
         "holeDiameter"
     };
-    Ok(FeatureOperation::Hole(Box::new(Hole {
+    let operation = FeatureOperation::Hole(Box::new(Hole {
         positions: HolePositions::Points {
             points,
             centers: None,
@@ -907,7 +938,8 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
         series: Vec::new(),
         native_options,
         source_settings: NativeOptions::new(),
-    })))
+    }));
+    Ok((operation, defaulted))
 }
 
 fn text(value: &str) -> Mapping<NonBlankString> {
@@ -929,13 +961,19 @@ fn standard(
     table: &Value,
     context: &Context<'_, '_>,
     options: &mut NativeOptions,
+    defaulted: &mut bool,
 ) -> Reading<(Option<StandardSize>, Option<ThreadSpec>)> {
     let get = |key| table.get(key).and_then(Value::as_str);
-    let flag = |key| {
-        table
-            .get(key)
-            .and_then(Value::as_bool)
-            .ok_or_else(|| Refusal::from(format!("the standard table does not state {key}")))
+    let mut flag = |key| match table.get(key) {
+        None => {
+            *defaulted = true;
+            Ok(false)
+        }
+        Some(value) => value.as_bool().ok_or_else(|| {
+            Refusal::from(format!(
+                "the standard table does not state {key} as a Boolean"
+            ))
+        }),
     };
     let kind = get("type").ok_or("the hole standard has no type")?;
     let standard = StandardSize {
@@ -946,27 +984,37 @@ fn standard(
             .map(text)
             .transpose()?,
     };
-    let hand = match get("hand") {
-        Some("left") => Hand::Left,
-        Some("right") => Hand::Right,
+    let stated_hand = match get("hand") {
+        Some("left") => Some(Hand::Left),
+        Some("right") => Some(Hand::Right),
+        None if !table
+            .as_object()
+            .is_some_and(|row| row.contains_key("hand")) =>
+        {
+            None
+        }
         _ => return Err("the hole standard has no resolved hand".into()),
     };
     let modeled = Dimension::Literal(flag("modeled")?);
     let cosmetic = Dimension::Literal(flag("cosmetic")?);
     match kind {
         "Clearance" => {
-            option(
-                options,
-                "hole_hand",
-                NativeOption::Text(Dimension::Literal(text(
-                    get("hand").ok_or("the clearance table has no hand")?,
-                )?)),
-            )?;
+            if let Some(hand) = get("hand") {
+                option(
+                    options,
+                    "hole_hand",
+                    NativeOption::Text(Dimension::Literal(text(hand)?)),
+                )?;
+            }
             option(options, "hole_modeled", NativeOption::Bool(modeled))?;
             option(options, "hole_cosmetic", NativeOption::Bool(cosmetic))?;
             Ok((Some(standard), None))
         }
         "Tapped" => {
+            let hand = stated_hand.unwrap_or_else(|| {
+                *defaulted = true;
+                Hand::Right
+            });
             let owned = |role| context.owned(source, role);
             let length = |key, role| {
                 signed(
@@ -992,6 +1040,9 @@ fn standard(
             }
             let depth = if through && source.flag("isTappedThrough")? {
                 source.usage.account(&["tappedDepth"]);
+                ThreadLength::Full
+            } else if features::parameter(source.record, source.hole_key("tappedDepth")).is_err() {
+                *defaulted = true;
                 ThreadLength::Full
             } else {
                 ThreadLength::Blind(length("tappedDepth", "TappedDepth")?)

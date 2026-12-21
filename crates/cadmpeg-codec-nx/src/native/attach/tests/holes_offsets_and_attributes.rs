@@ -999,7 +999,7 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
             .expect("positive offset")
             .edit_definition(|definition| {
                 let ProceduralSurfaceDefinition::Offset(definition_payload) = definition else {
-                    unreachable!()
+                    panic!("unexpected branch")
                 };
                 definition_payload.set_support(
                     SurfaceId::mint("nx:s4:nurbs-surf#other").expect("identity grammar"),
@@ -1013,7 +1013,7 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
             .expect("positive offset")
             .edit_definition(|definition| {
                 let ProceduralSurfaceDefinition::Offset(definition_payload) = definition else {
-                    unreachable!()
+                    panic!("unexpected branch")
                 };
                 {
                     let replacement = 7.0;

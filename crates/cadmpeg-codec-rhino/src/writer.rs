@@ -130,35 +130,17 @@ fn is_support(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> bool {
         .is_some_and(|source| source.geometry_role == Some(cadmpeg_ir::SourceGeometryRole::Support))
 }
 
-/// Each mesh that displays a body the archive holds as a Brep: a body that
-/// holds a face. 3DM keeps a Brep's display mesh in the Brep's own render
-/// cache, which this writer does not write, so the writer withholds the mesh
-/// rather than write it again as a separate object.
-fn withheld_body_meshes(ir: &CadIr) -> std::collections::BTreeSet<&str> {
-    let geometry = &ir.geometry;
-    let regions = geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), region.body.as_str()))
-        .collect::<std::collections::HashMap<_, _>>();
-    let shells = geometry
-        .shells
-        .iter()
-        .map(|shell| (shell.id.as_str(), shell.region.as_str()))
-        .collect::<std::collections::HashMap<_, _>>();
-    let breps = geometry
-        .faces
-        .iter()
-        .filter_map(|face| regions.get(shells.get(face.shell.as_str())?))
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
+/// Meshes for which the writer has no display-data form.
+fn withheld_display_meshes(ir: &CadIr) -> std::collections::BTreeSet<&str> {
+    use cadmpeg_ir::tessellation::Meshed;
     ir.model
         .tessellations
         .iter()
         .filter(|mesh| {
-            mesh.of
-                .body()
-                .is_some_and(|body| breps.contains(body.as_str()))
+            matches!(
+                mesh.of,
+                Meshed::Body { .. } | Meshed::Display { .. } | Meshed::Presentation { .. }
+            )
         })
         .map(|mesh| mesh.id.as_str())
         .collect()
@@ -747,7 +729,7 @@ fn widen_to_edge_ends(
             ) {
                 Ok(end) => end.get(),
                 Err(EvaluationFailure::ResourceLimit(limit)) => {
-                    return Err(CodecError::ResourceLimit(limit))
+                    return Err(CodecError::ResourceLimit(limit));
                 }
                 Err(_) => continue,
             };
@@ -1342,7 +1324,7 @@ fn placed_brep(
                 return Err(CodecError::NotImplemented(format!(
                     "surface {} has no placed 3DM form",
                     surface.id.as_str()
-                )))
+                )));
             }
         }
     }
@@ -1954,8 +1936,7 @@ fn prepare_write(
             written_carriers.insert(surface.id.as_str());
         }
     }
-    let withheld = withheld_body_meshes(ir);
-    let mut unbound = Vec::new();
+    let withheld = withheld_display_meshes(ir);
     for mesh in ir
         .model
         .tessellations
@@ -2003,15 +1984,18 @@ fn prepare_write(
         if own_name != written_mesh_name {
             cut_names.push(mesh.id.as_str().to_owned());
         }
+        if matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Unresolved) {
+            losses.push(RhinoLossCode::WriterUnresolvedMesh.note(format!(
+                "mesh '{}' was written with an unresolved role",
+                mesh.id
+            )));
+        }
         if !omitted.is_empty() {
             losses.push(RhinoLossCode::WriterMeshDataOmitted.note(format!(
                 "mesh {} is written without its {}, which a 3DM mesh does not hold",
                 mesh.id,
                 omitted.join(", ")
             )));
-        }
-        if mesh.of.body().is_some() {
-            unbound.push(mesh.id.as_str().to_owned());
         }
     }
 
@@ -2231,10 +2215,6 @@ fn prepare_write(
     losses.extend(RhinoLossCode::WriterValueOmitted.listed(
         "writes these polylines as degree-1 NURBS curves without their chordal deflection",
         deflected,
-    ));
-    losses.extend(RhinoLossCode::WriterValueOmitted.listed(
-        "writes these meshes as standalone objects without their body binding",
-        unbound,
     ));
     losses.extend(RhinoLossCode::WriterValueOmitted.listed(
         "writes these NURBS carriers without their periodic flag, which 3DM derives from the \
@@ -2584,18 +2564,20 @@ fn brep_payload(
         .map(|surface| surface.payload())
         .collect::<Result<Vec<_>, CodecError>>()?;
     payload.extend(polymorphic_array(surfaces.iter())?);
+    let mut incidents = vec![Vec::new(); model.vertices.len()];
+    for (position, edge) in model.edges.iter().enumerate() {
+        for endpoint in [edge.start, edge.end] {
+            if let Some(list) = incidents.get_mut(endpoint) {
+                list.push(position);
+            }
+        }
+    }
     let vertices = model
         .vertices
         .iter()
         .enumerate()
         .map(|(index, vertex)| {
-            let incident =
-                wire_indexes(model.edges.iter().enumerate().flat_map(|(position, edge)| {
-                    [edge.start, edge.end]
-                        .into_iter()
-                        .filter(move |endpoint| *endpoint == index)
-                        .map(move |_| position)
-                }))?;
+            let incident = wire_indexes(incidents[index].iter().copied())?;
             let mut record = wire_index(index)?.to_le_bytes().to_vec();
             for value in [vertex.point.x, vertex.point.y, vertex.point.z] {
                 record.extend(value.to_le_bytes());
@@ -3054,7 +3036,7 @@ fn admit_pcurve(
         _ => {
             return Err(unsupported(
                 "geometry is not writable as Rhino Brep trim geometry",
-            ))
+            ));
         }
     };
     Ok(WritablePcurve {
@@ -3182,7 +3164,7 @@ fn validate_nurbs_trim(
                     return Ok(Some(format!(
                         "pcurve {} cannot be evaluated over its parameter interval",
                         pcurve.id.as_str()
-                    )))
+                    )));
                 }
             },
         };
@@ -3206,7 +3188,7 @@ fn validate_nurbs_trim(
                     return Ok(Some(format!(
                         "pcurve {} cannot be evaluated through its NURBS surface",
                         pcurve.id.as_str()
-                    )))
+                    )));
                 }
             },
         };
@@ -3430,7 +3412,7 @@ fn validate_singular_trim(
                     return Ok(Some(format!(
                         "pcurve {} cannot be evaluated over its parameter interval",
                         pcurve.id.as_str()
-                    )))
+                    )));
                 }
             },
         };
@@ -3461,7 +3443,7 @@ fn validate_singular_trim(
                             return Ok(Some(format!(
                                 "pcurve {} cannot be evaluated through its NURBS surface",
                                 pcurve.id.as_str()
-                            )))
+                            )));
                         }
                     },
                 }
@@ -3939,14 +3921,14 @@ fn general_scope<'a>(ir: &'a CadIr, body: &'a cadmpeg_ir::topology::Body) -> Gen
         .filter(|region| region.body == body.id)
         .collect::<Vec<_>>();
     held.extend(regions.iter().map(|region| region.id.as_str()));
+    let stated = regions
+        .iter()
+        .flat_map(|region| region.stated_shells().map(move |id| (&region.id, id)))
+        .collect::<BTreeSet<_>>();
     let shells = geometry
         .shells
         .iter()
-        .filter(|shell| {
-            regions.iter().any(|region| {
-                shell.region == region.id && region.stated_shells().any(|id| *id == shell.id)
-            })
-        })
+        .filter(|shell| stated.contains(&(&shell.region, &shell.id)))
         .collect::<Vec<_>>();
     held.extend(shells.iter().map(|shell| shell.id.as_str()));
     let free = shells
@@ -3983,11 +3965,15 @@ fn point_group(
 ) -> Result<PointGroup, CodecError> {
     let geometry = &ir.geometry;
     let mut points = Vec::new();
+    let by_id = geometry
+        .points
+        .iter()
+        .rev()
+        .map(|point| (&point.id, point))
+        .collect::<BTreeMap<_, _>>();
     for vertex in &scope.vertices {
-        let point = geometry
-            .points
-            .iter()
-            .find(|point| point.id == vertex.point)
+        let point = by_id
+            .get(&vertex.point)
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("point {} is missing", vertex.point.as_str()))
             })?

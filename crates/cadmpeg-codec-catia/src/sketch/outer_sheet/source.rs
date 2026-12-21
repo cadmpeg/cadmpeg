@@ -597,6 +597,18 @@ fn components(
     if lines.len() > MAX_PLANAR_BOUNDARY_POINTS {
         return Ok(Vec::new());
     }
+    let mut outgoing = std::collections::BTreeMap::new();
+    let mut incoming = std::collections::BTreeMap::new();
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(line) = line {
+            let (start, end) = ports(line);
+            outgoing
+                .entry(start)
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(index));
+            *incoming.entry(end).or_insert(0usize) += 1;
+        }
+    }
     let mut seen = allocate(ctx, lines.len(), false)?;
     let mut path = allocate(ctx, lines.len(), 0usize)?;
     let mut result = allocate(ctx, lines.len() / 3, Vec::<SheetLine>::new())?;
@@ -620,29 +632,13 @@ fn components(
                 break false;
             };
             let (start, end) = ports(&line);
-            if lines
-                .iter()
-                .flatten()
-                .filter(|line| ports(line).0 == start)
-                .count()
-                != 1
-                || lines
-                    .iter()
-                    .flatten()
-                    .filter(|line| ports(line).1 == start)
-                    .count()
-                    != 1
-            {
+            if outgoing.get(&start) != Some(&Some(current)) || incoming.get(&start) != Some(&1) {
                 break false;
             }
             if end == initial {
                 break count >= 3;
             }
-            let mut next = lines
-                .iter()
-                .enumerate()
-                .filter(|(_, line)| line.as_ref().is_some_and(|line| ports(line).0 == end));
-            let (Some((index, _)), None) = (next.next(), next.next()) else {
+            let Some(&Some(index)) = outgoing.get(&end) else {
                 break false;
             };
             current = index;
@@ -774,27 +770,35 @@ pub(super) fn plans(
         return Ok(Vec::new());
     }
     let linear_tolerance = ENDPOINT_TOLERANCE.min(linear_tolerance);
-    let catalog = |graph: &CatiaObjectGraph| {
-        let id = graph.catalog.as_deref()?;
-        let mut catalogs = native.catalogs.iter().filter(|catalog| catalog.id == id);
-        let (Some(catalog), None) = (catalogs.next(), catalogs.next()) else {
-            return None;
-        };
-        Some(catalog)
-    };
+    let mut by_graph = std::collections::BTreeMap::new();
+    for entity in &native.entity_records {
+        by_graph
+            .entry(entity.object_graph.as_str())
+            .or_insert_with(Vec::new)
+            .push(entity);
+    }
+    let records = |id: &str| by_graph.get(id).into_iter().flatten().copied();
+    let mut catalogs = std::collections::BTreeMap::new();
+    for item in &native.catalogs {
+        catalogs
+            .entry(item.id.as_str())
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(item));
+    }
+    let mut graph_counts = std::collections::BTreeMap::new();
+    for graph in &native.object_graphs {
+        *graph_counts.entry(graph.id.as_str()).or_insert(0usize) += 1;
+    }
+    let catalog =
+        |graph: &CatiaObjectGraph| catalogs.get(graph.catalog.as_deref()?).copied().flatten();
     let fill_count = native
         .object_graphs
         .iter()
         .filter(|graph| scope.contains(&graph.id))
         .filter_map(|graph| catalog(graph).map(|catalog| (graph, catalog)))
         .map(|(graph, catalog)| {
-            native
-                .entity_records
-                .iter()
-                .filter(|entity| {
-                    entity.object_graph == graph.id
-                        && names(entity, catalog) == Some(["GSMFill", "GSMFill"])
-                })
+            records(&graph.id)
+                .filter(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
                 .count()
         })
         .sum();
@@ -814,34 +818,20 @@ pub(super) fn plans(
     )?;
     let mut count = 0;
     for graph in &native.object_graphs {
-        if !scope.contains(&graph.id)
-            || native
-                .object_graphs
-                .iter()
-                .filter(|other| other.id == graph.id)
-                .count()
-                != 1
-        {
+        if !scope.contains(&graph.id) || graph_counts.get(graph.id.as_str()) != Some(&1) {
             continue;
         }
         let Some(catalog) = catalog(graph) else {
             continue;
         };
-        if !native.entity_records.iter().any(|entity| {
-            entity.object_graph == graph.id
-                && names(entity, catalog) == Some(["GSMFill", "GSMFill"])
-        }) {
+        if !records(&graph.id).any(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
+        {
             continue;
         }
         let Some(graph_view) = framed(source, graph.byte_offset, graph.byte_len, 8) else {
             continue;
         };
-        let selected = || {
-            native
-                .entity_records
-                .iter()
-                .filter(|entity| entity.object_graph == graph.id)
-        };
+        let selected = || records(&graph.id);
         let Some(first) = selected().next() else {
             continue;
         };

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that carry an edited parameter or feature.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::design_read::parameters::ParameterValue as HistoryValue;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -17,13 +18,16 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::text::{stored_scale, Text};
 use super::{Patcher, Unwritable};
+use crate::design_read::configurations::Configuration;
+use crate::history::configuration::configuration_lane_assignments;
 use crate::history::literals::format_parameter_value;
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{
     evaluate_parameters, expression_identifier_tokens, rewrite_parameter_expression,
 };
 use crate::native::SldprtNative;
-use crate::records::FeatureInputScalarRole;
+use crate::records::{FeatureInputScalarRole, FeatureSource};
+use crate::resolved_features::suppression;
 
 /// A request to rewrite one serialized object name.
 ///
@@ -78,7 +82,10 @@ impl Patcher<'_> {
     }
 
     /// The record that holds `parameter` and the name it holds it under.
-    fn parameter_record(&self, parameter: &DesignParameter) -> Option<(RecordPlace, String)> {
+    fn parameter_record<'p>(
+        &self,
+        parameter: &'p DesignParameter,
+    ) -> Option<(RecordPlace, &'p str)> {
         let name = parameter.name.as_ref()?.as_str();
         // The design states no owner of a global variable, whose record is
         // that of the part's equations.
@@ -97,7 +104,7 @@ impl Patcher<'_> {
         record
             .parameters
             .contains_key(name)
-            .then(|| (place, name.to_owned()))
+            .then_some((place, name))
     }
 
     /// The text the stored record of `parameter` holds.
@@ -105,7 +112,7 @@ impl Patcher<'_> {
         let (place, name) = self.parameter_record(parameter)?;
         self.native.feature_histories[place.0].features[place.1]
             .parameters
-            .get(name.as_str())
+            .get(name)
             .map(String::as_str)
     }
 
@@ -138,11 +145,14 @@ impl Patcher<'_> {
         let number = scalar_number(&value)?;
         let mut candidates = Vec::new();
         for (lane, records) in self.native.feature_input_lanes.iter().enumerate() {
+            let names = records
+                .names
+                .iter()
+                .filter(|n| n.value == name)
+                .map(|n| n.id.as_str())
+                .collect::<HashSet<_>>();
             for (at, scalar) in records.scalars.iter().enumerate() {
-                let named = records
-                    .names
-                    .iter()
-                    .any(|stated| stated.id == scalar.name && stated.value == name);
+                let named = names.contains(scalar.name.as_str());
                 let same = scalar
                     .value
                     .is_some_and(|value| (value.get() - number).abs() <= SAME_VALUE * number.abs());
@@ -203,7 +213,7 @@ impl Patcher<'_> {
     ) -> Result<(), CodecError> {
         if let (Some(text), Some(((history, at), name))) = (&text, self.parameter_record(before)) {
             let record = &mut self.native.feature_histories[history].features[at];
-            if let Some(stored) = record.parameters.get_mut(name.as_str()) {
+            if let Some(stored) = record.parameters.get_mut(name) {
                 *stored = match text {
                     Text::Literal(text) => {
                         stored_scale(stored, before.value.as_ref(), parameter.value.as_ref())
@@ -245,7 +255,7 @@ impl Patcher<'_> {
         if let Some(((history, at), name)) = self.parameter_record(parameter) {
             let stated = self.native.feature_histories[history].features[at]
                 .dimension_properties
-                .get_mut(name.as_str())
+                .get_mut(name)
                 .and_then(|properties| properties.get_mut("Value"));
             if let Some(stated) = stated {
                 *stated = format_parameter_value(value);
@@ -306,21 +316,60 @@ impl Patcher<'_> {
     fn rename_references(&mut self, feature: &FeatureId, old: &str, new: &str) {
         let stored = self.stored;
         let owner = ParameterOwner::Feature(feature.clone());
-        let owned =
-            |id: &cadmpeg_ir::design::ids::ParameterId| {
-                stored.design.parameters.iter().any(|parameter| {
-                    parameter.id == *id && parameter.owner.as_ref() == Some(&owner)
-                })
+        let owned = stored
+            .design
+            .parameters
+            .iter()
+            .filter(|p| p.owner.as_ref() == Some(&owner))
+            .map(|p| &p.id)
+            .collect::<HashSet<_>>();
+        let parameters = self
+            .source
+            .parameters
+            .iter()
+            .rev()
+            .map(|p| (&p.id, p))
+            .collect::<HashMap<_, _>>();
+        let nodes = self
+            .source
+            .nodes
+            .iter()
+            .rev()
+            .map(|n| (&n.id, n.native_ref.as_str()))
+            .collect::<HashMap<_, _>>();
+        let mut records = HashMap::new();
+        for (history, h) in self.native.feature_histories.iter().enumerate() {
+            for (at, f) in h.features.iter().enumerate() {
+                records.entry(f.id.clone()).or_insert((history, at));
+            }
+        }
+        for (i, parameter) in stored.design.parameters.iter().enumerate() {
+            let Some(stated) = parameters.get(&parameter.id) else {
+                continue;
             };
-        for parameter in &stored.design.parameters {
-            let Some(((history, at), name)) = self.parameter_record(parameter) else {
+            let Some(name) = parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+            else {
+                continue;
+            };
+            let Some(&(history, at)) = stated
+                .owner
+                .as_ref()
+                .and_then(|id| nodes.get(id))
+                .and_then(|id| records.get(*id))
+            else {
                 continue;
             };
             let record = &mut self.native.feature_histories[history].features[at];
+            if !record.parameters.contains_key(name) {
+                continue;
+            }
             if parameter.owner.as_ref() == Some(&owner) {
                 let stated = record
                     .dimension_properties
-                    .get_mut(name.as_str())
+                    .get_mut(name)
                     .and_then(|properties| properties.get_mut("EquationId"));
                 if let Some(equation) = stated {
                     if let Some(base) = equation.strip_suffix(&format!("@{old}")) {
@@ -328,15 +377,10 @@ impl Patcher<'_> {
                     }
                 }
             }
-            let Some(text) = record.parameters.get_mut(name.as_str()) else {
+            let Some(text) = record.parameters.get_mut(name) else {
                 continue;
             };
-            let refers = self
-                .source
-                .parameters
-                .iter()
-                .find(|stated| stated.id == parameter.id)
-                .is_some_and(|stated| stated.dependencies.iter().any(owned));
+            let refers = stated.dependencies.iter().any(|id| owned.contains(id));
             if !refers {
                 continue;
             }
@@ -352,12 +396,7 @@ impl Patcher<'_> {
                 *text = rewritten;
             }
             // The design spells a reference that the decode does not bind.
-            let replayed = self
-                .replayed
-                .design
-                .parameters
-                .iter_mut()
-                .find(|candidate| candidate.id == parameter.id);
+            let replayed = self.replayed.design.parameters.get_mut(i);
             if let Some(ParameterDefinition::Expression(Expression::Source { tokens, .. })) =
                 replayed.map(|parameter| &mut parameter.definition)
             {
@@ -372,14 +411,89 @@ impl Patcher<'_> {
         }
     }
 
-    /// Writes the suppression `flag` to the record of `feature`.
+    /// Writes the suppression `flag` of `feature` as the base suppression.
+    ///
+    /// The flag of the active configuration's lane carries the base where the
+    /// lane gives it and the feature tree does not suppress the feature;
+    /// otherwise the feature tree carries it, and it then holds in every
+    /// configuration. Each lane whose flag is the old base takes the new one.
+    /// A configuration whose own suppression is then the base states none.
     pub(super) fn write_suppressed(
         &mut self,
         feature: &Feature,
         flag: bool,
     ) -> Result<(), Unwritable> {
         let (history, at) = self.feature_record(feature)?;
-        self.native.feature_histories[history].features[at].suppressed = flag;
+        let record = &self.native.feature_histories[history].features[at];
+        let tree = record.suppressed;
+        let object = record.source_id.and_then(FeatureSource::value);
+        let lanes = configuration_lane_assignments(
+            self.source.configurations.iter().map(Configuration::slot),
+            &self.native.feature_input_lanes,
+        )
+        .into_iter()
+        .map(|(configuration, lane)| {
+            let field = object.and_then(|object| {
+                let lane = &self.native.feature_input_lanes[lane];
+                suppression::fields(lane, self.source.flag_fields.get(&lane.id))
+                    .get(&object)
+                    .copied()
+                    .flatten()
+            });
+            (
+                self.source.configurations[configuration].active,
+                lane,
+                field,
+            )
+        })
+        .collect::<Vec<_>>();
+        let lane_carried = !tree
+            && lanes
+                .iter()
+                .any(|(active, _, field)| *active && field.is_some());
+        let overrides = || {
+            self.replayed
+                .design
+                .configurations
+                .iter()
+                .filter_map(|configuration| configuration.overrides.features.get(&feature.id))
+        };
+        if !lane_carried && flag && overrides().any(|own| own.suppressed == Some(false)) {
+            return Err(
+                "the feature tree carries the suppression, which then holds in every \
+                 configuration, and a configuration builds the feature"
+                    .into(),
+            );
+        }
+        if !lane_carried {
+            self.native.feature_histories[history].features[at].suppressed = flag;
+        }
+        if let Some(Dimension::Literal(base)) = feature.suppressed {
+            for (_, lane, field) in lanes {
+                let Some(field) = field else {
+                    continue;
+                };
+                let payload = &mut self.native.feature_input_lanes[lane].native_payload;
+                let stored = payload.get_mut(field..field + 2);
+                if let Some(stored) =
+                    stored.filter(|stored| **stored == u16::from(base).to_le_bytes())
+                {
+                    stored.copy_from_slice(&u16::from(flag).to_le_bytes());
+                }
+            }
+        }
+        for configuration in &mut self.replayed.design.configurations {
+            let features = &mut configuration.overrides.features;
+            let Some(own) = features.get_mut(&feature.id) else {
+                continue;
+            };
+            if own.suppressed == Some(flag) {
+                own.suppressed = None;
+                if own.definition.is_none() {
+                    features.remove(&feature.id);
+                }
+            }
+        }
         Ok(())
     }
 }

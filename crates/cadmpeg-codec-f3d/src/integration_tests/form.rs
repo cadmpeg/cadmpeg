@@ -224,7 +224,7 @@ fn f3z_form_evidence_survives_shared_and_distinct_occurrences() {
             .unwrap();
         assert_eq!(absent.group, Some(absent_group));
         let DesignFormTarget::Local(absent) = &absent.target else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         assert!(absent.as_str().contains(prefix));
         assert!(!decoded

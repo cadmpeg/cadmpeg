@@ -413,7 +413,7 @@ fn pipe_source_requires_both_point_links_and_the_single_input() {
             1 => fixture.bulk[paired - 10..paired - 6].copy_from_slice(&410_u32.to_le_bytes()),
             2 => fixture.bulk[paired - 15..paired - 11].copy_from_slice(&u32::MAX.to_le_bytes()),
             3 => fixture.bulk[start + 42..start + 50].copy_from_slice(&f64::NAN.to_le_bytes()),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         let native = fixture.decode(&ctx).unwrap();
         assert!(

@@ -2,6 +2,8 @@
 //! Native ZIP envelope regeneration: retained signature tokens where the
 //! source envelope is proved, synthesized tokens otherwise.
 
+use std::collections::HashMap;
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -237,30 +239,6 @@ fn storable_name(name: &str) -> bool {
         && name.bytes().all(|byte| (0x20..0x7f).contains(&byte))
 }
 
-/// Whether the members named `name` are written with the time/date and
-/// payload multiset the source stores, so the source's cache cell for them
-/// still describes them.
-fn cell_members_unchanged(
-    scan: &ContainerScan<'_>,
-    name: &str,
-    written: &[(&str, u32, &[u8])],
-) -> bool {
-    let mut original: Vec<_> = scan
-        .blocks
-        .iter()
-        .filter(|block| block.section.name() == Some(name))
-        .map(|block| (block.type_id, block.payload.as_slice()))
-        .collect();
-    let mut current: Vec<_> = written
-        .iter()
-        .filter(|(member, ..)| *member == name)
-        .map(|(_, time_date, payload)| (*time_date, *payload))
-        .collect();
-    original.sort_unstable();
-    current.sort_unstable();
-    !original.is_empty() && original == current
-}
-
 /// Write `sections` in a native envelope. A section takes the tokens and
 /// attributes of the source member of its name and time/date word, the k-th
 /// such section the k-th such member. A section with no source member takes
@@ -337,15 +315,17 @@ pub(super) fn build(
             )
         }
     };
-    let mut used = retained
-        .iter()
-        .flat_map(|retained| &retained.members)
-        .map(|_| false)
-        .collect::<Vec<_>>();
+    let mut sources = HashMap::<_, Vec<_>>::new();
+    for member in retained.iter().flat_map(|r| &r.members).rev() {
+        sources
+            .entry((member.name.as_str(), member.type_id))
+            .or_default()
+            .push(member);
+    }
     let mut placeholders = Vec::new();
     let mut output = header.to_vec();
     let mut central_entries = Vec::new();
-    let mut written = Vec::new();
+    let mut written = HashMap::<_, Vec<_>>::new();
     for member in members {
         let Member {
             index,
@@ -358,17 +338,7 @@ pub(super) fn build(
         if stored_time_dates.get(index).is_some_and(Option::is_none) {
             placeholders.push(format!("{name} time/date word"));
         }
-        let source = retained.as_ref().and_then(|retained| {
-            let position = retained
-                .members
-                .iter()
-                .zip(&used)
-                .position(|(member, used)| {
-                    !used && member.name == name && member.type_id == time_date
-                })?;
-            used[position] = true;
-            retained.members.get(position)
-        });
+        let source = sources.get_mut(&(name, time_date)).and_then(Vec::pop);
         let (local_token, central_token, attributes) = match source {
             Some(member) => (member.local, member.central, member.attributes),
             None => {
@@ -390,17 +360,35 @@ pub(super) fn build(
         directory.extend(relative.to_le_bytes());
         directory.extend(&frame[local::LEN..local::LEN + name.len()]);
         central_entries.push(directory);
-        written.push((name, time_date, payload));
+        written.entry(name).or_default().push((time_date, payload));
     }
     let mut omitted_envelope_bytes = retained
         .as_ref()
         .map_or(0, |retained| retained.padding_bytes);
     if let Some(scan) = source_scan {
+        let mut original = HashMap::<_, Vec<_>>::new();
+        if retained.is_some() && !scan.cache_cells.is_empty() {
+            for block in &scan.blocks {
+                if let Some(name) = block.section.name() {
+                    original
+                        .entry(name)
+                        .or_default()
+                        .push((block.type_id, block.payload.as_slice()));
+                }
+            }
+        }
         for cell in &scan.cache_cells {
             let Some(range) = cell.physical_range.clone() else {
                 continue;
             };
-            let kept = retained.is_some() && cell_members_unchanged(scan, &cell.name, &written);
+            let kept = original
+                .get_mut(cell.name.as_str())
+                .zip(written.get_mut(cell.name.as_str()))
+                .is_some_and(|(before, after)| {
+                    before.sort_unstable();
+                    after.sort_unstable();
+                    before == after
+                });
             let bytes = scan.source_image.get(range.clone());
             let end = bytes
                 .and_then(|bytes| u32::try_from(bytes.len()).ok())

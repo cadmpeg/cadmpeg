@@ -2,8 +2,8 @@
 
 use super::super::dimension::{dimtol, displaydim, featdimhandle};
 use super::super::ppdd;
-use super::read_object;
 use crate::carchive::reader::{Reader, Stop};
+use crate::test_support::carchive::read_object;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -39,6 +39,34 @@ fn a_display_dimension_from_11000_writes_109_bytes_before_its_string() {
         assert!(result.is_ok());
         assert_eq!(end, bytes.len());
     }
+}
+
+#[test]
+fn a_display_dimension_below_7000_writes_79_bytes_before_its_string() {
+    for version in [4700, 5000, 6000] {
+        let bytes = display_dimension(79);
+        let (result, end) = read_object(&bytes, Some(version), displaydim);
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(end, bytes.len(), "{version}");
+    }
+    let (at_7000, _) = read_object(&display_dimension(79), Some(7000), displaydim);
+    assert!(at_7000.is_err());
+}
+
+#[test]
+fn a_display_dimension_between_7000_and_8000_takes_the_gap_its_string_follows_and_charges_it() {
+    for gap in [101, 105] {
+        let bytes = display_dimension(gap);
+        let (result, end) = read_object(&bytes, Some(7500), |r| {
+            let value = displaydim(r)?;
+            assert_eq!(r.layout_assumptions.len(), 1, "{gap}");
+            Ok(value)
+        });
+        assert!(result.is_ok(), "{gap}");
+        assert_eq!(end, bytes.len(), "{gap}");
+    }
+    let (at_7000, _) = read_object(&display_dimension(105), Some(7000), displaydim);
+    assert!(at_7000.is_err());
 }
 
 #[test]
@@ -154,6 +182,20 @@ fn a_dimension_handle_before_11000_writes_fourteen_zero_bytes_after_its_first_42
 }
 
 #[test]
+fn a_dimension_handle_below_5000_writes_two_zero_bytes_after_its_i32_minus_one() {
+    let mut bytes = feature_dimension_handle(9000);
+    let six_zeros = bytes.len() - 2 - 6;
+    bytes.drain(six_zeros..six_zeros + 4);
+    let (result, end) = read_object(&bytes, Some(4700), featdimhandle);
+    assert!(result.is_ok());
+    assert_eq!(end, bytes.len());
+    let (later, _) = read_object(&bytes, Some(5000), featdimhandle);
+    assert!(later.is_err());
+    let (six_zeros, _) = read_object(&feature_dimension_handle(9000), Some(4700), featdimhandle);
+    assert!(six_zeros.is_err());
+}
+
+#[test]
 fn a_dimension_handle_from_11000_writes_sixteen_ff_bytes_after_its_first_42() {
     let bytes = feature_dimension_handle(11000);
     let (result, end) = read_object(&bytes, Some(11000), featdimhandle);
@@ -202,4 +244,39 @@ fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes
     assert_eq!(reader.p, bytes.len());
     assert_eq!(reader.counter, 9);
     assert!(placement < reader.p);
+}
+
+/// Runs `late_unit_words_end` over `bytes`.
+fn late_end(bytes: &[u8]) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = crate::test_support::carchive::reader_over(&ctx, bytes);
+    super::super::dimension::late_unit_words_end(&reader)
+}
+
+/// `zeros` zero bytes, the three u16 `words`, ten zero bytes and an empty `CString`.
+fn late_words(zeros: usize, words: [u16; 3]) -> Vec<u8> {
+    let mut bytes = vec![0; zeros];
+    for word in words {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([0; 10]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes
+}
+
+#[test]
+fn an_entity_handle_list_can_end_with_late_unit_words_before_the_strings() {
+    for zeros in [0, 2, 56, 64] {
+        let bytes = late_words(zeros, [1, 1, 1]);
+        assert_eq!(late_end(&bytes), Some(zeros + 16), "{zeros}");
+    }
+}
+
+#[test]
+fn late_unit_words_are_non_zero_flags_within_the_reach() {
+    assert_eq!(late_end(&late_words(4, [1, 0, 1])), None);
+    assert_eq!(late_end(&late_words(4, [1, 17, 1])), None);
+    assert_eq!(late_end(&late_words(66, [1, 1, 1])), None);
 }

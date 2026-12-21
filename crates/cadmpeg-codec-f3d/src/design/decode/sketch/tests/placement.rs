@@ -735,6 +735,32 @@ fn modern_sketch_nurbs_reports_control_point_scale_overflow_at_source() {
     assert!(error.to_string().contains("byte 17 overflows millimetres"));
 }
 
+#[test]
+fn modern_sketch_nurbs_accepts_spare_array_capacity_and_rejects_short_or_oversized() {
+    let mut bytes = modern_sketch_nurbs_payload();
+    let weights_at = 133 + 114 + 4 * 8;
+    let points_at = weights_at + 12;
+    bytes[133 + 106..133 + 110].copy_from_slice(&8u32.to_le_bytes());
+    bytes[weights_at + 4..weights_at + 8].copy_from_slice(&8u32.to_le_bytes());
+    bytes[points_at + 4..points_at + 8].copy_from_slice(&8u32.to_le_bytes());
+    let (geometry, end) = tested_decode_sketch_nurbs(&bytes, 17)
+        .transpose()
+        .expect("valid source scaling")
+        .expect("modern NURBS with spare capacity");
+    assert!(matches!(geometry, SketchCurveGeometry::Nurbs { .. }));
+    assert_eq!(end, bytes.len());
+
+    // Capacity below count must be rejected.
+    let mut short = bytes.clone();
+    short[133 + 106..133 + 110].copy_from_slice(&3u32.to_le_bytes());
+    assert!(tested_decode_sketch_nurbs(&short, 17).is_none());
+
+    // Capacity above the safety cap must be rejected.
+    let mut oversized = bytes;
+    oversized[points_at + 4..points_at + 8].copy_from_slice(&100_001u32.to_le_bytes());
+    assert!(tested_decode_sketch_nurbs(&oversized, 17).is_none());
+}
+
 fn legacy_sketch_nurbs_payload() -> Vec<u8> {
     let mut bytes = Vec::new();
     lp_ascii(&mut bytes, "256");
@@ -850,10 +876,82 @@ fn typed_reference_run_sketch_nurbs_decodes_its_counted_arrays() {
         geometry.poles().points().nth(1).copied().unwrap(),
         Point3::new(5.0, 7.5, 0.0)
     );
-    // The fifth byte after the fit tolerance is `01` in the typed form.
-    let mut invalid = bytes;
-    invalid[133 + 94] = 0;
-    assert!(tested_decode_legacy_sketch_nurbs(&invalid, 0).is_none());
+    // The fifth byte after the fit tolerance may be `0` or `1`, never `2`.
+    let mut flag_zero = bytes.clone();
+    flag_zero[133 + 94] = 0;
+    assert!(tested_decode_legacy_sketch_nurbs(&flag_zero, 0)
+        .transpose()
+        .expect("valid source scaling")
+        .is_some());
+    let mut invalid_flag = bytes.clone();
+    invalid_flag[133 + 94] = 2;
+    assert!(tested_decode_legacy_sketch_nurbs(&invalid_flag, 0).is_none());
+
+    // The four-byte word after the fit tolerance may be `0` or `5`, never `1`.
+    let mut word_five = bytes.clone();
+    word_five[133 + 90..133 + 94].copy_from_slice(&5u32.to_le_bytes());
+    assert!(tested_decode_legacy_sketch_nurbs(&word_five, 0)
+        .transpose()
+        .expect("valid source scaling")
+        .is_some());
+    let mut invalid_word = bytes;
+    invalid_word[133 + 90..133 + 94].copy_from_slice(&1u32.to_le_bytes());
+    assert!(tested_decode_legacy_sketch_nurbs(&invalid_word, 0).is_none());
+}
+
+#[test]
+fn typed_two_reference_run_sketch_nurbs_decodes_and_rejects_bad_tail() {
+    const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
+    let mut bytes = Vec::new();
+    lp_ascii(&mut bytes, "431");
+    bytes.extend_from_slice(&1200u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.push(1);
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    for (name, value) in [("crv_primary_id", 700u64), ("crv_secondary_id", 0)] {
+        lp_ascii(&mut bytes, name);
+        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    assert_eq!(bytes.len(), 133);
+    bytes.extend_from_slice(&[0xff; 8]);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"432");
+    bytes.extend_from_slice(&1200u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 8]);
+    push_typed_member_reference(&mut bytes, 1201, POINT);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&0.000_01f64.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.push(1);
+    push_typed_member_reference(&mut bytes, 1202, POINT);
+    let tail_at = bytes.len();
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&[1, 0]);
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e]);
+    for (values, count) in [
+        (vec![0.0f64, 0.0, 0.0, 1.0, 1.0, 1.0], 6u32),
+        (vec![1.0f64, 1.0, 1.0], 3),
+        (vec![0.0f64, 0.0, 0.0, 0.5, 0.75, 0.0, 1.0, 0.0, 0.0], 3),
+    ] {
+        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    let (geometry, end) = tested_decode_legacy_sketch_nurbs(&bytes, 0)
+        .transpose()
+        .expect("valid source scaling")
+        .expect("typed two-reference run NURBS");
+    assert!(matches!(geometry, SketchCurveGeometry::Nurbs { .. }));
+    assert_eq!(end, bytes.len());
+
+    let mut bad_tail = bytes;
+    bad_tail[tail_at] = 1;
+    assert!(tested_decode_legacy_sketch_nurbs(&bad_tail, 0).is_none());
 }
 
 #[test]
@@ -1711,6 +1809,7 @@ fn foot_origin_test_placement() -> DesignSketchPlacement {
 
 #[test]
 fn a_sketch_on_a_foot_origin_plane_measures_from_the_foot_of_the_design_origin() {
+    use cadmpeg_ir::design::ops::sketch::SketchOrigin;
     let origin_of = |foot_origin: bool| {
         let placement = foot_origin_test_placement();
         let foot_origin_ids: std::collections::BTreeSet<String> = foot_origin
@@ -1726,8 +1825,57 @@ fn a_sketch_on_a_foot_origin_plane_measures_from_the_foot_of_the_design_origin()
             )
         })
         .expect("placement projects");
-        sketches[0].frame.origin.get()
+        (sketches[0].frame.origin.get(), sketches[0].origin)
     };
-    assert_eq!(origin_of(false), Point3::new(5.0, 10.0, 2.5));
-    assert_eq!(origin_of(true), Point3::new(0.0, 10.0, 0.0));
+    assert_eq!(origin_of(false), (Point3::new(5.0, 10.0, 2.5), None));
+    assert_eq!(
+        origin_of(true),
+        (
+            Point3::new(0.0, 10.0, 0.0),
+            Some(SketchOrigin::DesignOriginFoot)
+        )
+    );
+}
+
+#[test]
+fn a_member_frame_or_a_translation_at_the_foot_starts_at_the_stored_translation() {
+    use crate::design::face_resolve::placement_origin_kind;
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, SketchPlacementMatrix,
+    };
+    use cadmpeg_ir::design::ops::sketch::SketchOrigin;
+    let scope = foot_origin_test_placement();
+    let rows = *scope.transform();
+    let mut member = foot_origin_test_placement();
+    member.frame = DesignSketchFrame::new(
+        0,
+        DesignSketchFrameForm::MemberExplicit {
+            paired_byte_offset: 600,
+            transform: SketchPlacementMatrix::try_from(rows).unwrap(),
+            typed_reference: false,
+        },
+    )
+    .unwrap();
+    let mut at_foot = foot_origin_test_placement();
+    let mut foot_rows = rows;
+    foot_rows[0][3] = 0.0;
+    foot_rows[2][3] = 0.0;
+    at_foot.frame = DesignSketchFrame::new(
+        0,
+        DesignSketchFrameForm::ScopeExplicit(SketchPlacementMatrix::try_from(foot_rows).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(placement_origin_kind(&scope, false), None);
+    assert_eq!(
+        placement_origin_kind(&member, false),
+        Some(SketchOrigin::Stored)
+    );
+    assert_eq!(
+        placement_origin_kind(&at_foot, false),
+        Some(SketchOrigin::Stored)
+    );
+    assert_eq!(
+        placement_origin_kind(&member, true),
+        Some(SketchOrigin::DesignOriginFoot)
+    );
 }

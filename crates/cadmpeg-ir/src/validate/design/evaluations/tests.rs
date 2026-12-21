@@ -79,7 +79,7 @@ fn an_evaluation_after_an_ordered_container_is_refused() {
         placement: None,
     });
     let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     members.push(Member::Container(id("container", "body")));
     ir.design.evaluations[1].of =
@@ -98,14 +98,14 @@ fn an_evaluation_at_an_unstated_rollback_is_allowed() {
         "timeline",
     ))));
     let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *rollback = None;
     assert!(!design_findings(&ir).iter().any(|finding| finding
         .message
         .contains("which is the state at that ordered container's rollback position")));
     let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *rollback = Some(Rollback::End);
     assert_finding(
@@ -386,6 +386,29 @@ fn the_active_configuration_has_no_evaluation_at_a_current_state() {
 }
 
 #[test]
+fn a_current_state_alias_has_an_empty_delta_and_the_same_current_base() {
+    let mut ir = document();
+    ir.design.evaluations[1].configuration = Some(id("configuration", "base"));
+    let Evaluated::State(position) = ir.design.evaluations[1].of.clone() else {
+        panic!("state evaluation");
+    };
+    ir.design.evaluations[1].content = Some(crate::design::evaluation::StateContent {
+        base: StateBase::Current(position),
+        delta: crate::design::evaluation::StateDelta::default(),
+    });
+    assert_no_design_finding(&ir);
+    ir.design.evaluations[1]
+        .content
+        .as_mut()
+        .unwrap()
+        .delta
+        .records
+        .bodies
+        .push(ir.geometry.bodies[0].clone());
+    assert_finding(&ir, "repeats the current state");
+}
+
+#[test]
 fn state_bases_name_states_with_content() {
     let mut ir = document();
     set_base(&mut ir, 0, StateBase::Current(after("extrude")));
@@ -465,7 +488,7 @@ fn timeline_end() -> Position {
 fn unstated_rollback() -> CadIr {
     let mut ir = document();
     let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *rollback = None;
     ir.design.scopes[0].current[0].at = timeline_end();
@@ -499,7 +522,7 @@ fn a_root_at_an_unstated_rollback_spells_its_current_state_after_the_container()
 fn nested_body(rollback: Option<Rollback>, at: Position) -> CadIr {
     let mut ir = document();
     let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     members.push(Member::Container(id("container", "body")));
     ir.design.containers.push(Container::Ordered {
@@ -548,7 +571,7 @@ fn the_state_leaving_a_container_member_is_spelled_through_the_feature_before_it
     ] {
         let mut ir = nested_body(None, body());
         let Container::Ordered { rollback: at, .. } = &mut ir.design.containers[0] else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         *at = Some(rollback);
         assert_eq!(ir.design.scopes[0].current[0].at, after("fillet"));

@@ -1019,7 +1019,7 @@ This codec reads the region inside the trim loops by the odd winding rule as the
 
 ### 15.1 Material binding
 
-A prim binds a material with the relationship `material:binding`, which targets a `Material` prim. A binding on a prim applies to the prim and its descendants, unless a descendant has its own binding. A binding of a GeomSubset of the `materialBind` family applies to the subset's faces. A binding with the purpose suffix (`material:binding:full`, `material:binding:preview`) applies to that purpose only.
+A prim binds a material with the relationship `material:binding`, which targets a `Material` prim. A binding on a prim applies to the prim and its descendants, unless a descendant has its own binding. A binding of a GeomSubset of the `materialBind` family applies to the subset's faces. On a `Mesh` prim exported from a tessellation whose triangle group names a B-rep face and has no binding of its own, the triangles of that group join the `materialBind` subset of the material bound to that face; no `GeomSubset` property states the face identity. A binding with the purpose suffix (`material:binding:full`, `material:binding:preview`) applies to that purpose only.
 
 The binding relationship's `bindMaterialAs` metadata is `weakerThanDescendants` (the default) or `strongerThanDescendants`.
 
@@ -1174,6 +1174,8 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 | `boundingSphere` | the bounding sphere |
 | `meshSimplification` | a mesh with fewer faces |
 
+A `Capsule`, `Sphere`, or `Cube` prim with `PhysicsCollisionAPI` and `uniform token purpose = "guide"` is a primitive collider: contact geometry with nothing to render. The prim has no children and no external arcs, and it states only its shape, its transform, its collision schemas, and its physics material binding; another such prim is geometry. A primitive collider is not a fallback of a `BrepArray` in its group. Its shape is in the coordinates of the definition of its parent prim: a capsule is the segment of length `height` along `axis` through the prim origin, swept by `radius`; a sphere has `radius`; a cube has edge length `size` along each axis. The prim transform is a rotation, a translation, and a scale. The scale of a capsule or a sphere is uniform; a cube can have a different scale on each axis. A prim whose transform does not meet these rules is read as geometry. The writer writes each primitive collider of an occurrence or a definition as a child prim of the occurrence's or the definition's prim, with a `matrix4d xformOp:transform` and, for a box, `double size = 1` and a `double3 xformOp:scale` of its edge lengths. `physics:collisionEnabled` and the physics material binding are as on other colliders. A primitive collider of a body, or of an occurrence of a shared definition, has no prim to hold it and is reported.
+
 ### 16.4 Joints
 
 A joint prim relates two bodies through `rel physics:body0` and `rel physics:body1`. A relationship with no target is the world. Each target of `physics:body0` and `physics:body1` is the path of a prim of the stage. Each side has a joint frame in the local frame of its body: `point3f physics:localPos0`, `quatf physics:localRot0` (`(real, i, j, k)`), and the same with `1`. The joint constrains the two frames.
@@ -1254,6 +1256,32 @@ The unit of an attribute of a joint can depend on the degree of freedom it acts 
 `physxMimicJoint:*:gearing` is the unit of the mimic joint's degree of freedom over the unit of the degree of freedom that `physxMimicJoint:*:referenceJointAxis` names. `physxMaterial:compliantContactStiffness` is force / length and `physxMaterial:compliantContactDamping` is force · s / length; when `physxMaterial:compliantContactAccelerationSpring` is `true`, both are accelerations per unit of penetration and have no mass or length unit. `physxForce:force` is a force and `physxForce:torque` a torque when `physxForce:mode` is `force`; otherwise they are a linear acceleration and an angular acceleration in degrees per squared second.
 
 A relationship of a PhysX schema, such as `physxMimicJoint:*:referenceJoint`, targets a joint or a rigid body.
+
+### 16.9 Newton and MuJoCo schemas
+
+The Newton API schemas state the parameters of the Newton solver, in the namespace `newton:`. The MuJoCo API schemas state the parameters of the MuJoCo solver, in the namespace `mjc:`. A prim can apply more than one schema of a namespace. A property in the namespace belongs to the applied schema that defines it. `NewtonArticulationRootAPI` applies `PhysicsArticulationRootAPI` as a built-in schema, `MjcJointAPI` applies `NewtonJointAPI`, and `MjcEqualityJointAPI` applies `NewtonMimicAPI`: a prim that applies one of these schemas also applies its built-in schema and has the properties of both.
+
+| Schema | Prim | Attributes |
+| --- | --- | --- |
+| `NewtonSceneAPI` | a `PhysicsScene` prim | `newton:maxSolverIterations`, `newton:timeStepsPerSecond` (uniform int), `newton:gravityEnabled` (bool), `newton:deterministic` (uniform token) |
+| `NewtonArticulationRootAPI` | an articulation root | `newton:selfCollisionEnabled` (bool), `newton:jointsAddMobility` (uniform bool) |
+| `NewtonJointAPI` | a joint | `newton:armature`, `newton:damping`, `newton:friction`, `newton:velocityLimit`, `newton:limitStiffness`, `newton:limitDamping` (float) |
+| `NewtonMimicAPI` | a joint | `newton:mimicEnabled` (bool), `newton:mimicJoint` (relationship), `newton:mimicCoef0`, `newton:mimicCoef1` (float) |
+| `MjcEqualityJointAPI` | a joint | `mjc:solref`, `mjc:solimp` (uniform double[]) |
+| `MjcJointAPI` | a joint | `mjc:armature`, `mjc:frictionloss` (uniform double) |
+
+Units are in layer units (§16.1). The joint type names the degree of freedom as in §16.8. An angle of a Newton attribute is in degrees.
+
+| Attribute | Linear | Angular |
+| --- | --- | --- |
+| `newton:armature`, `mjc:armature` | mass | mass · length² |
+| `newton:damping`, `newton:limitDamping` | force · s / length | torque · s / degree |
+| `newton:friction`, `mjc:frictionloss` | force | torque |
+| `newton:velocityLimit` | length / s | degree / s |
+| `newton:limitStiffness` | force / length | torque / degree |
+| `newton:mimicCoef0` | length | degree |
+
+`newton:mimicCoef1` has no unit: the follower joint position is `newton:mimicCoef0` + `newton:mimicCoef1` · the position of the joint that `newton:mimicJoint` targets. `newton:mimicJoint` targets a joint. `mjc:solref` and `mjc:solimp` are lists of MuJoCo constraint solver parameters with no unit. `MjcEqualityJointAPI` takes its leader joint and its coefficients from the `NewtonMimicAPI` properties of the same prim.
 
 ## 17. BrepArray
 

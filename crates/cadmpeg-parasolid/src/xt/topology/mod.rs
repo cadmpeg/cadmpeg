@@ -242,6 +242,15 @@ pub enum FaceLoopFailure {
         /// EDGE identity, or none when the FIN states no reference.
         edge_xmt: Option<u32>,
     },
+    /// The chain names a LOOP that is missing, that names no FACE, or that
+    /// another FACE owns. The loops before that LOOP stay.
+    LoopChainCut {
+        /// LOOP identity.
+        loop_xmt: u32,
+        /// The LOOP whose `next_loop` pointer names it, when the chain reaches
+        /// it after another LOOP.
+        previous_xmt: Option<u32>,
+    },
 }
 
 impl FaceLoopFailure {
@@ -253,7 +262,9 @@ impl FaceLoopFailure {
             Self::InvalidFinRing { loop_xmt, .. }
             | Self::UnresolvedLoopVertex { loop_xmt, .. }
             | Self::UnresolvedFinEdge { loop_xmt, .. } => Some(*loop_xmt),
-            Self::InvalidFace { .. } | Self::InvalidLoopChain { .. } => None,
+            Self::InvalidFace { .. }
+            | Self::InvalidLoopChain { .. }
+            | Self::LoopChainCut { .. } => None,
         }
     }
 }
@@ -293,6 +304,11 @@ impl std::fmt::Display for FaceLoopFailure {
                 ),
                 None => write!(f, "FIN {fin_xmt} in LOOP {loop_xmt} has no EDGE reference"),
             },
+            Self::LoopChainCut { loop_xmt, .. } => write!(
+                f,
+                "LOOP {loop_xmt} is missing, names no FACE, or another FACE owns it; the loops \
+                 before it stay"
+            ),
         }
     }
 }
@@ -795,6 +811,8 @@ pub struct Graph {
     fin_cache: HashMap<u32, DecodedFin, FastBuildHasher>,
     /// XMT identifiers of admitted EDGE records.
     edge_xmts: HashSet<u32, FastBuildHasher>,
+    /// Sole EDGE XMT per curve, or None for multiple edges even if a FIN is invalid.
+    edge_by_curve: HashMap<u32, Option<u32>, FastBuildHasher>,
     /// XMT identifiers of admitted VERTEX records.
     vertex_xmts: HashSet<u32, FastBuildHasher>,
     /// FACE identities grouped by their SHELL reference, in physical order.
@@ -813,8 +831,8 @@ pub struct Graph {
     primary_header_unread: bool,
     /// The node ranges of a terminated primary sequence.
     primary_records: Option<Vec<std::ops::Range<usize>>>,
-    /// Framed primary node families with no typed or auxiliary consumer, by
-    /// node type.
+    /// Framed primary node families that state model content no consumer
+    /// reads, by node type.
     primary_family_counts: BTreeMap<u16, u32>,
     /// Whether the stream's LIMIT schema carries the inserted `term_use`
     /// field.
@@ -1397,8 +1415,20 @@ impl Graph {
             }
         }
         self.edge_xmts.clear();
+        self.edge_by_curve.clear();
         for key in self.by_kind.get(&NodeKind::Edge).into_iter().flatten() {
             self.edge_xmts.insert(key.1);
+            if let Some(curve) = self
+                .nodes
+                .get(key)
+                .and_then(Node::edge_fields)
+                .and_then(|edge| edge.curve)
+            {
+                self.edge_by_curve
+                    .entry(u32::from(curve))
+                    .and_modify(|edge| *edge = None)
+                    .or_insert(Some(key.1));
+            }
         }
         self.vertex_xmts.clear();
         for key in self.by_kind.get(&NodeKind::Vertex).into_iter().flatten() {
@@ -1902,12 +1932,8 @@ impl Graph {
 
     /// Resolve the exact witnesses of the unique edge carrying a curve.
     pub(crate) fn unique_curve_edge_witness(&self, curve_xmt: u32) -> Option<CurveEdgeWitness> {
-        let mut edges = self
-            .of_kind(NodeKind::Edge)
-            .filter_map(Node::edge_fields)
-            .filter(|edge| edge.curve.map(u32::from) == Some(curve_xmt));
-        let edge = edges.next()?;
-        edges.next().is_none().then_some(())?;
+        let edge_xmt = (*self.edge_by_curve.get(&curve_xmt)?)?;
+        let edge = self.nodes.get(&(NodeKind::Edge, edge_xmt))?.edge_fields()?;
         let first_fin = self.fin_target_fields(edge.fin)?;
         let second_fin = self.fin_target_fields(first_fin.other.or(first_fin.forward))?;
         let position = |vertex_xmt| {
@@ -2066,6 +2092,54 @@ impl Graph {
         omitted: &BTreeSet<u32>,
         unpaired: UnpairedFinLink,
     ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
+        self.face_loop_rings_until(face_xmt, omitted, unpaired, None)
+    }
+
+    /// The rings [`Self::face_loop_rings_omitting`] admits before `stop_before`.
+    ///
+    /// The LOOP `stop_before` is not entered. A chain that never names it
+    /// returns every admitted ring.
+    pub(crate) fn face_loop_rings_before(
+        &self,
+        face_xmt: u32,
+        stop_before: u32,
+        omitted: &BTreeSet<u32>,
+        unpaired: UnpairedFinLink,
+    ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
+        self.face_loop_rings_until(face_xmt, omitted, unpaired, Some(stop_before))
+    }
+
+    /// The LOOP whose `next_loop` pointer names `loop_xmt` in the chain of
+    /// `face_xmt`, when the chain reaches it after another LOOP.
+    pub(crate) fn loop_chain_predecessor(&self, face_xmt: u32, loop_xmt: u32) -> Option<u32> {
+        let mut current = self
+            .get(NodeKind::Face, face_xmt)
+            .and_then(Node::face_fields)
+            .and_then(|fields| fields.loop_xmt);
+        let mut previous = None;
+        let mut seen = BTreeSet::new();
+        while let Some(target) = current {
+            let here = u32::from(target);
+            if here == loop_xmt {
+                return previous;
+            }
+            if !seen.insert(here) {
+                return None;
+            }
+            let fields = self.get(NodeKind::Loop, here).and_then(Node::loop_fields)?;
+            previous = Some(here);
+            current = fields.next_loop.filter(|target| u32::from(*target) > 1);
+        }
+        None
+    }
+
+    fn face_loop_rings_until(
+        &self,
+        face_xmt: u32,
+        omitted: &BTreeSet<u32>,
+        unpaired: UnpairedFinLink,
+        stop_before: Option<u32>,
+    ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
         let stated = |target: Option<XmtTarget>| target.filter(|target| u32::from(*target) > 1);
         let face = self
             .get(NodeKind::Face, face_xmt)
@@ -2076,6 +2150,9 @@ impl Graph {
         let mut rings = Vec::new();
         while let Some(target) = loop_xmt {
             let current = u32::from(target);
+            if stop_before == Some(current) {
+                return Ok(rings);
+            }
             if seen_loops.contains(&current) {
                 return Err(FaceLoopFailure::InvalidLoopChain { loop_xmt: current });
             }

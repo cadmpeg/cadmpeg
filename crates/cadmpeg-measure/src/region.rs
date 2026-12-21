@@ -126,12 +126,15 @@ pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
     for (index, a) in polyline.iter().enumerate() {
         let b = polyline[(index + 1) % polyline.len()];
         let (a, b) = (Point2::new(a[0], a[1]), Point2::new(b[0], b[1]));
-        let side = cadmpeg_ir::math::planar::orientation(a, b, p);
         if a.v <= p.v {
-            if b.v > p.v && side == Some(Ordering::Greater) {
+            if b.v > p.v
+                && cadmpeg_ir::math::planar::orientation(a, b, p) == Some(Ordering::Greater)
+            {
                 winding += 1;
             }
-        } else if b.v <= p.v && side == Some(Ordering::Less) {
+        } else if b.v <= p.v
+            && cadmpeg_ir::math::planar::orientation(a, b, p) == Some(Ordering::Less)
+        {
             winding -= 1;
         }
     }
@@ -346,38 +349,7 @@ fn planar(
         }
         members.push((*index, shape));
     }
-    let outers: Vec<usize> = members
-        .iter()
-        .filter(|(index, shape)| {
-            members
-                .iter()
-                .filter(|(other, _)| other != index)
-                .all(|(_, other)| {
-                    other
-                        .points
-                        .first()
-                        .is_some_and(|point| winding_number(&shape.points, *point) != 0)
-                })
-        })
-        .map(|(index, _)| *index)
-        .collect();
-    let [outer] = outers.as_slice() else {
-        return Err(invalid("no single loop encloses every other loop"));
-    };
-    for (a, shape_a) in &members {
-        for (b, shape_b) in &members {
-            if a == b || a == outer || b == outer {
-                continue;
-            }
-            if shape_b
-                .points
-                .first()
-                .is_some_and(|point| winding_number(&shape_a.points, *point) != 0)
-            {
-                return Err(invalid("one hole contains another"));
-            }
-        }
-    }
+    let outer = &members[nesting(&members, |(_, a), (_, b)| contains_sample(a, b))?].0;
     let mut loops = vec![
         LoopRegion {
             role: LoopRole::Vertex,
@@ -421,6 +393,49 @@ fn degenerate(shape: &LoopShape) -> bool {
     shape.points.len() < 3
         || shape.integral.value.abs()
             <= LOOP_DEGENERATE_RELATIVE_AREA * shape.diagonal * shape.diagonal
+}
+
+fn contains_sample(a: &LoopShape, b: &LoopShape) -> bool {
+    b.points
+        .first()
+        .is_some_and(|point| winding_number(&a.points, *point) != 0)
+}
+
+/// Test each directed pair once. A non-outer loop may contain only the
+/// outer sample, which the hole-vs-hole check must ignore.
+fn nesting<T>(rings: &[T], contains: impl Fn(&T, &T) -> bool) -> Measure<usize> {
+    let mut outer = None;
+    let mut nested = Vec::new();
+    for (i, ring) in rings.iter().enumerate() {
+        let mut all = true;
+        let mut first = None;
+        let mut multiple = false;
+        for (j, other) in rings.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            if contains(ring, other) {
+                multiple |= first.replace(j).is_some();
+            } else {
+                all = false;
+            }
+            if multiple && !all {
+                break;
+            }
+        }
+        if all {
+            if outer.replace(i).is_some() {
+                return Err(invalid("no single loop encloses every other loop"));
+            }
+        } else if let Some(j) = first {
+            nested.push((j, multiple));
+        }
+    }
+    let outer = outer.ok_or_else(|| invalid("no single loop encloses every other loop"))?;
+    if nested.iter().any(|&(j, multiple)| multiple || j != outer) {
+        return Err(invalid("one hole contains another"));
+    }
+    Ok(outer)
 }
 
 /// The computed outer loop against the stored classification.

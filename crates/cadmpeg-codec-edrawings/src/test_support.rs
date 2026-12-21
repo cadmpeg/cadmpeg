@@ -31,9 +31,14 @@ const ZLIB_HEADER: [u8; 2] = [0x78, 0x01];
 /// Adler-32 of `bytes` (RFC 1950 section 8.2).
 fn adler32(bytes: &[u8]) -> u32 {
     let (mut low, mut high) = (1_u32, 0_u32);
-    for byte in bytes {
-        low = (low + u32::from(*byte)) % ADLER_MODULUS;
-        high = (high + low) % ADLER_MODULUS;
+    // 5552 bytes is the maximum safe batch for u32 Adler accumulators.
+    for chunk in bytes.chunks(5552) {
+        for byte in chunk {
+            low += u32::from(*byte);
+            high += low;
+        }
+        low %= ADLER_MODULUS;
+        high %= ADLER_MODULUS;
     }
     (high << 16) | low
 }

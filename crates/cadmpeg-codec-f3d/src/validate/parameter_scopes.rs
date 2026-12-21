@@ -57,8 +57,32 @@ pub(super) fn validate_parameter_scopes(
     let entities_by_suffix = &ctx.entities_by_suffix;
     let mut scope_indices = HashSet::new();
     let mut stream_types_by_stream = std::collections::HashMap::new();
+    let mut scope_owners_by_key = std::collections::HashMap::new();
+    for item in &native.design_parameter_owners {
+        scope_owners_by_key
+            .entry((design_stream(item.id()), item.scope_record_index()))
+            .or_insert_with(Vec::new)
+            .push(item);
+    }
+    let mut scope_groups_by_key = std::collections::HashMap::new();
+    for item in &native.design_construction_operand_groups {
+        scope_groups_by_key
+            .entry((design_stream(&item.id), item.scope_record_index))
+            .or_insert_with(Vec::new)
+            .push(item);
+    }
     for scope in &native.design_parameter_scopes {
         let native_stream = design_stream(&scope.id);
+        let scope_owners = scope_owners_by_key
+            .get(&(native_stream, scope.record_index))
+            .into_iter()
+            .flatten()
+            .copied();
+        let scope_groups = scope_groups_by_key
+            .get(&(native_stream, scope.record_index))
+            .into_iter()
+            .flatten()
+            .copied();
         let stream_types = stream_types_by_stream
             .entry(native_stream)
             .or_insert_with(|| {
@@ -161,15 +185,12 @@ pub(super) fn validate_parameter_scopes(
                     scope,
                     operation.distance_record_index,
                     |record_index| {
-                        native
-                            .design_construction_operand_groups
-                            .iter()
-                            .any(|group| {
-                                design_stream(&group.id) == native_stream
-                                    && group.scope_record_index == scope.record_index
-                                    && group.record_index == record_index
-                                    && group.role() == DesignOperandRole::ROLE_0X10
-                            })
+                        scope_groups.clone().any(|group| {
+                            design_stream(&group.id) == native_stream
+                                && group.scope_record_index == scope.record_index
+                                && group.record_index == record_index
+                                && group.role() == DesignOperandRole::ROLE_0X10
+                        })
                     },
                 )
             }
@@ -466,9 +487,8 @@ pub(super) fn validate_parameter_scopes(
                         && component_link
                 });
                 instances_link
-                    && native
-                        .design_parameter_owners
-                        .iter()
+                    && scope_owners
+                        .clone()
                         .filter(|owner| {
                             design_stream(owner.id()) == native_stream
                                 && owner.scope_record_index() == scope.record_index
@@ -497,7 +517,7 @@ pub(super) fn validate_parameter_scopes(
                         ])
                         .enumerate()
                         .all(|(ordinal, ((record_index, value_offset), value))| {
-                            native.design_parameter_owners.iter().any(|owner| {
+                            scope_owners.clone().any(|owner| {
                                 design_stream(owner.id()) == native_stream
                                     && owner.record_index() == *record_index
                                     && owner.scope_record_index() == scope.record_index
@@ -626,9 +646,8 @@ pub(super) fn validate_parameter_scopes(
                     } else {
                         [40, 180]
                     };
-                let assembly_owner_count = native
-                    .design_parameter_owners
-                    .iter()
+                let assembly_owner_count = scope_owners
+                    .clone()
                     .filter(|owner| {
                         design_stream(owner.id()) == native_stream
                             && owner.scope_record_index() == scope.record_index
@@ -932,7 +951,7 @@ pub(super) fn validate_parameter_scopes(
                                 |expected_offset| alignment.owners.len() == expected_offset,
                             ) && alignment.owners.iter().zip(&values).enumerate().all(
                                 |(ordinal, (lane, value))| {
-                                    native.design_parameter_owners.iter().any(|owner| {
+                                    scope_owners.clone().any(|owner| {
                                         design_stream(owner.id()) == native_stream
                                             && owner.record_index() == lane.value
                                             && owner.scope_record_index() == scope.record_index
@@ -1023,7 +1042,7 @@ pub(super) fn validate_parameter_scopes(
                                                 .filter(|index| **index == reference.value)
                                                 .count()
                                                 == 1
-                                            && native.design_parameter_owners.iter().any(|owner| {
+                                            && scope_owners.clone().any(|owner| {
                                                 design_stream(owner.id()) == native_stream
                                                     && owner.scope_record_index()
                                                         == scope.record_index
@@ -1034,9 +1053,8 @@ pub(super) fn validate_parameter_scopes(
                                     })
                         })
                 } else if design::assembly::placement_ordered_as_built_scope(scope) {
-                    let mut owners = native
-                        .design_parameter_owners
-                        .iter()
+                    let mut owners = scope_owners
+                        .clone()
                         .filter(|owner| {
                             design_stream(owner.id()) == native_stream
                                 && owner.scope_record_index() == scope.record_index
@@ -1490,9 +1508,7 @@ pub(super) fn validate_parameter_scopes(
                             } else {
                                 None
                             };
-                            let mut groups = native
-                                .design_construction_operand_groups
-                                .iter()
+                            let mut groups = scope_groups.clone()
                                 .filter(|group| {
                                     design_stream(&group.id) == native_stream
                                         && group.scope_record_index == scope.record_index
@@ -1857,18 +1873,15 @@ pub(super) fn validate_parameter_scopes(
                             scope.reference_members().values().nth(ordinal).copied()
                         })
                         .is_some_and(|record_index| {
-                            let mut groups = native
-                                .design_construction_operand_groups
-                                .iter()
-                                .filter(|group| {
-                                    design_stream(&group.id) == native_stream
-                                        && group.scope_record_index == scope.record_index
-                                        && group.record_index == record_index
-                                        && group.scope_reference_ordinal
-                                            == target.scope_reference_ordinal
-                                        && group.role() == DesignOperandRole::ROLE_0X5
-                                        && group.extrude_role().is_none()
-                                });
+                            let mut groups = scope_groups.clone().filter(|group| {
+                                design_stream(&group.id) == native_stream
+                                    && group.scope_record_index == scope.record_index
+                                    && group.record_index == record_index
+                                    && group.scope_reference_ordinal
+                                        == target.scope_reference_ordinal
+                                    && group.role() == DesignOperandRole::ROLE_0X5
+                                    && group.extrude_role().is_none()
+                            });
                             target.scope_reference_ordinal_offset.checked_add(5)
                                 == Some(side_extent_discriminator_offsets[0])
                                 && groups.next().is_some()

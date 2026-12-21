@@ -82,6 +82,7 @@ pub(crate) fn feature_tree_node_role(
         .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
         .or_else(|| scene_type_role(feature))
         .or_else(|| equation_container_role(feature))
+        .or_else(|| cut_list_quantity_role(feature, history_features))
         .or_else(|| mate_reference_role(feature, history_features))
 }
 
@@ -107,6 +108,28 @@ fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
         "Spot" | "SpotLight" => Some(TreeNodeRole::SpotLight),
         _ => None,
     }
+}
+
+/// Keywords element of the count that a cut-list item holds.
+const CUT_LIST_QUANTITY_ELEMENT: &str = "Quantity";
+
+/// The count node nested in a cut-list item: a `Quantity` element whose tree
+/// parent is a cut-list item. It holds a count as text and models nothing.
+fn cut_list_quantity_role(feature: &Feature, history_features: &[Feature]) -> Option<TreeNodeRole> {
+    if !feature
+        .xml_tag
+        .eq_ignore_ascii_case(CUT_LIST_QUANTITY_ELEMENT)
+        || feature.input_class.is_some()
+    {
+        return None;
+    }
+    let parent = feature.tree_parent_record_id()?;
+    history_features
+        .iter()
+        .find(|candidate| candidate.id == parent)
+        .and_then(|parent| native_object_class(parent.input_class.as_deref()?).tree_node())
+        .filter(|role| *role == TreeNodeRole::CutListItem)
+        .map(|_| TreeNodeRole::CutListQuantity)
 }
 
 /// Keywords type token of the node that opens a mate-reference group.
@@ -519,6 +542,19 @@ pub(crate) fn principal_plane_in_history(
         }
     }
 
+    // Only idless plane candidates can match the fallback triplet.
+    if !history_features.iter().any(|record| {
+        record.id == feature.id
+            && record.source_id.is_none()
+            && record.tree_parent.is_none()
+            && record.parameters.is_empty()
+            && record
+                .input_class
+                .as_deref()
+                .is_none_or(|class| native_object_class(class) == NativeClassKind::ReferencePlane)
+    }) {
+        return None;
+    }
     let mut source_features = history_features.iter().collect::<Vec<_>>();
     source_features.sort_by_key(|feature| feature.source_ordinal());
     let mut triplets = source_features.windows(4).filter_map(|records| {

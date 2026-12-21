@@ -1551,13 +1551,18 @@ fn project(
     order.sort_by_key(|&index| (ordinals[index], index));
     let mut root = None::<ProductDefinition>;
     let mut parents = HashMap::new();
+    let mut by_owner = definitions
+        .iter_mut()
+        .rev()
+        .map(|row| (row.id.clone(), row))
+        .collect::<HashMap<_, _>>();
     for index in order {
         let id = occurrences[index].id.clone();
         match containers[index] {
             Some(container) => {
                 let owner = definition_id(container)?;
                 parents.insert(id.clone(), container_occurrence_id(container)?);
-                if let Some(definition) = definitions.iter_mut().find(|row| row.id == owner) {
+                if let Some(definition) = by_owner.get_mut(&owner) {
                     definition.occurrences.push(id);
                 }
             }

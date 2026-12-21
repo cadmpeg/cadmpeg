@@ -1187,14 +1187,21 @@ impl Rows<'_, '_> {
                 name,
             );
         }
+        if unchanged && self.added.is_empty() {
+            return;
+        }
+        let mut values = BTreeMap::new();
+        if let Some(row) = stored {
+            for cell in &row.cells {
+                values.entry(&cell.column_id).or_insert(&cell.value);
+            }
+        }
         for column in &self.columns {
             let added = self.added.contains(&column.id);
             if unchanged && !added {
                 continue;
             }
-            let value = stored
-                .and_then(|row| row.cells.iter().find(|cell| cell.column_id == column.id))
-                .map(|cell| &cell.value);
+            let value = values.get(&column.id).copied();
             let data = match cell(
                 column,
                 &self.bindings,

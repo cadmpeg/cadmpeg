@@ -62,7 +62,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     if projection_was_finalized(histories.get()) {
         return Ok((Vec::new(), Vec::new()));
     }
-    let mut recipe_record_indices = HashMap::new();
+    let mut recipe_record_indices = crate::history_records::fast_map::FastMap::default();
     for recipe in recipes {
         if let Some(index) = recipe.record_index {
             recipe_record_indices.insert(recipe.id.as_str(), index.value);
@@ -378,7 +378,7 @@ pub(super) struct EdgeOperandCaches<'a> {
 pub(super) fn bind_historical_edge_operand<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
     transition: &EdgeOperandTransition<'a>,
-    recipe_record_indices: &HashMap<&str, i32>,
+    recipe_record_indices: &crate::history_records::fast_map::FastMap<&str, i32>,
     caches: &mut EdgeOperandCaches<'a>,
     face_boundaries: &mut FaceBoundaryArena,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
@@ -996,12 +996,12 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
     let structure = structure?;
     let [first, second] = &structure.clauses;
     let common_edge_reference = common_surface_patch_reference(
-        first.edge_reference_ordinals,
-        second.edge_reference_ordinals,
+        &first.edge_reference_ordinals,
+        &second.edge_reference_ordinals,
     )?;
     let common_face_reference = common_surface_patch_reference(
-        first.face_reference_ordinals,
-        second.face_reference_ordinals,
+        &first.face_reference_ordinals,
+        &second.face_reference_ordinals,
     )?;
     let edge_reference = usize::try_from(common_edge_reference)
         .ok()
@@ -1038,8 +1038,8 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
     }
 }
 
-pub(super) fn common_surface_patch_reference(left: [u32; 2], right: [u32; 2]) -> Option<u32> {
-    let mut common = left.into_iter().collect::<HashSet<_>>();
+pub(super) fn common_surface_patch_reference(left: &[u32], right: &[u32]) -> Option<u32> {
+    let mut common = left.iter().copied().collect::<HashSet<_>>();
     common.retain(|reference| right.contains(reference));
     (common.len() == 1)
         .then(|| common.into_iter().next())

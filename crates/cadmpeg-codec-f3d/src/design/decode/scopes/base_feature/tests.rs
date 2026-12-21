@@ -326,7 +326,7 @@ fn owned_body_runs(
     owner: TimelineBodyOwner,
 ) -> Option<(
     DesignBaseFeatureConstruction,
-    Option<cadmpeg_ir::report::loss::LossNote>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
 )> {
     crate::test_support::with_decode_context(|ctx| {
         exact_timeline_owned_base_feature(
@@ -347,9 +347,9 @@ fn timeline_object_names_its_scope_after_the_counted_references() {
     let types = owner_types(PASTE_OBJECT);
     let owners = timeline_body_owners(&bytes, &records, types.iter());
     assert_eq!(owners.keys().copied().collect::<Vec<_>>(), [51]);
-    let (construction, loss) =
+    let (construction, losses) =
         owned_body_runs(&bytes, &scope, owners[&51][0]).expect("owned two-body scope");
-    assert!(loss.is_none());
+    assert!(losses.is_empty());
     assert_eq!(construction.timeline_owner(), Some(50));
     assert_eq!(
         construction.body_entity_suffixes().collect::<Vec<_>>(),
@@ -412,10 +412,23 @@ fn paired_body_to_component_owner_reads_typed_body_runs() {
         owner_types(BODY_TO_COMPONENT_OBJECT).iter(),
     );
     let owner = owners[&51][0];
-    let (construction, loss) = owned_body_runs(&bytes, &scope, owner).unwrap();
+    let (construction, losses) = owned_body_runs(&bytes, &scope, owner).unwrap();
     assert_eq!(
-        loss.unwrap().code,
-        F3dLossCode::FeatureOwnedBodyPairingAssumed.kind()
+        losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
+        [F3dLossCode::FeatureOwnedBodyPairingAssumed.kind()]
+    );
+    let mut paste_owner = owner;
+    paste_owner.keeps_sources = true;
+    let (_, paste_losses) = owned_body_runs(&bytes, &scope, paste_owner).unwrap();
+    assert_eq!(
+        paste_losses
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect::<Vec<_>>(),
+        [
+            F3dLossCode::FeatureOwnedBodyPairingAssumed.kind(),
+            F3dLossCode::FeaturePasteSourcesUnresolved.kind(),
+        ]
     );
     let DesignBaseFeatureConstruction::TimelineOwnedBodies {
         owner_record,

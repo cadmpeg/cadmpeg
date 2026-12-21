@@ -913,7 +913,7 @@ fn standard_freeform_face_uses_exact_e5_d8_rolling_ball_identity() {
 
     let mut opposite_records = records;
     let StandardSurfaceRecord::Freeform { forward, .. } = &mut opposite_records[0] else {
-        unreachable!("synthetic D8 face record");
+        panic!("synthetic D8 face record");
     };
     *forward = false;
     assert!(

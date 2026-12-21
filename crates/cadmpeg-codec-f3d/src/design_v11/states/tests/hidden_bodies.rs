@@ -506,11 +506,11 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
     .history_smbh();
     let histories = (0..19)
         .map(|_| History {
-            blob: Blob {
-                bytes: &bytes,
+            blob: HistoryBlob {
                 stream: "BREP.x",
                 width: RefWidth::Eight,
                 namespace: None,
+                source: BlobSource::Bytes(&bytes),
             },
             name: "BREP.x",
             space: "f3d:brep:".to_owned(),
@@ -560,6 +560,75 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
 }
 
 #[test]
+fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
+    let design = design(&["a", "b"], "b", Vec::new());
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .unwrap();
+    let bytes = crate::test_support::history_stream::DesignScale {
+        states: 4,
+        bodies: 4,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    let histories = (0..12)
+        .map(|_| History {
+            blob: HistoryBlob {
+                stream: "BREP.x",
+                width: RefWidth::Eight,
+                namespace: None,
+                source: BlobSource::Bytes(&bytes),
+            },
+            name: "BREP.x",
+            space: "f3d:brep:".to_owned(),
+            states: BTreeMap::new(),
+        })
+        .collect::<Vec<_>>();
+    let count = histories.len();
+    let held = vec![BTreeSet::new(); count];
+    let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
+    // History 1 stops at the first want (head mismatch), shrinking `reach` inside the wave.
+    let mut heads = vec![Some(5); count];
+    heads[1] = Some(999);
+    let wants = vec![
+        vec![Some(want(4, &[])); count],
+        vec![Some(want(3, &[])); count],
+    ];
+    let run = |workers| {
+        let policy = DecodePolicy::desktop();
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let reader = Reader {
+                workers,
+                projected_ends: 0,
+                ctx,
+                ir: &design.ir,
+                fidelity: &no_fidelity(),
+                scope: &design.scope,
+                tails: &Tails::new(),
+                pairs: &std::collections::HashMap::new(),
+                bindings: &[],
+                body_states: &BTreeSet::new(),
+                losses: &mut Vec::new(),
+            };
+            reader
+                .reads(&histories, &held, &heads, &consumed, &wants, &current)
+                .unwrap()
+                .into_iter()
+                .map(|walk| walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at)))
+                .collect::<Vec<_>>()
+        })
+    };
+    let serial = run(1);
+    assert!(serial[0].is_ok());
+    assert!(serial[1].is_err());
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
 fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial() {
     let bytes = crate::test_support::history_stream::DesignScale {
         states: 12,
@@ -598,11 +667,11 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
     let count = 6_usize;
     let histories = (0..count)
         .map(|i| History {
-            blob: Blob {
-                bytes: &bytes,
+            blob: HistoryBlob {
                 stream: Box::leak(format!("BREP.{i}").into_boxed_str()),
                 width: RefWidth::Eight,
                 namespace: None,
+                source: BlobSource::Bytes(&bytes),
             },
             name: "BREP.x",
             space: "f3d:brep:".to_owned(),

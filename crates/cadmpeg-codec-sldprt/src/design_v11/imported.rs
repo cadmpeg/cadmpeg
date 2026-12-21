@@ -21,34 +21,42 @@ pub(super) fn project(
         .flat_map(|history| &history.features)
         .filter(|record| record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS))
         .collect::<Vec<_>>();
-    let [record] = records.as_slice() else {
-        return;
-    };
-    if !record.kind.eq_ignore_ascii_case("Imported") {
+    if !records
+        .iter()
+        .all(|record| record.kind.eq_ignore_ascii_case("Imported"))
+    {
         return;
     }
     let sites = all_local_body_streams(scan)
         .into_iter()
         .map(|(site, _)| format!("@{site}"))
         .collect::<Vec<_>>();
-    if !owns_current(bodies, &sites) {
+    if !imports_stated(records.len(), owns_current(bodies, &sites)) {
         return;
     }
-    let mut matching = features.iter_mut().filter(|feature| {
-        feature.native_ref.as_ref().map(Identity::as_str) == Some(record.id.as_str())
-    });
-    let Some(feature) = matching.next() else {
-        return;
-    };
-    if matching.next().is_some() {
-        return;
+    for record in records {
+        let mut matching = features.iter_mut().filter(|feature| {
+            feature.native_ref.as_ref().map(Identity::as_str) == Some(record.id.as_str())
+        });
+        let Some(feature) = matching.next() else {
+            continue;
+        };
+        if matching.next().is_some() {
+            continue;
+        }
+        if state(&mut feature.definition.operation) {
+            losses.push(SldprtLossCode::FeatureImportedOptionsUnread.note(format!(
+                "feature {}: import options remain unread; current bodies and native values are retained without a feature body binding.",
+                feature.id
+            )));
+        }
     }
-    if state(&mut feature.definition.operation) {
-        losses.push(SldprtLossCode::FeatureImportedOptionsUnread.note(format!(
-            "feature {}: import options remain unread; current bodies and native values are retained without a feature body binding.",
-            feature.id
-        )));
-    }
+}
+
+/// Whether `count` import records state their features as imports: a lone import owns the current
+/// bodies; several imports can merge into the deltas of the features after them.
+fn imports_stated(count: usize, owns_current: bool) -> bool {
+    count > 1 || (count == 1 && owns_current)
 }
 
 fn owns_current(bodies: &[BodyId], sites: &[String]) -> bool {
@@ -89,6 +97,15 @@ mod tests {
         assert!(!owns_current(&[], &sites));
         assert!(!owns_current(&[body("block@1+2"), body("block@3")], &sites));
         assert!(!owns_current(&[body("block@1+20")], &sites));
+    }
+
+    #[test]
+    fn several_imports_are_stated_whether_or_not_they_own_the_current_bodies() {
+        assert!(imports_stated(1, true));
+        assert!(!imports_stated(1, false));
+        assert!(imports_stated(74, false));
+        assert!(imports_stated(2, true));
+        assert!(!imports_stated(0, true));
     }
 
     #[test]

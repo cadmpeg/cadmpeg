@@ -89,7 +89,7 @@ fn generated_surface_offset_decodes_and_writes_source_less() {
     let mut edited = result.ir().clone();
     edited.geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::SurfaceOffset(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut context_value = definition_payload.context().clone();
         let context = &mut context_value;
@@ -241,7 +241,7 @@ fn generated_spring_curve_decodes_and_writes_source_less() {
     let mut edited = result.ir().clone();
     let expected_flag = edited.geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::Spring(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut edited_layout = definition_payload.layout().to_raw();
         let mut edited_direction = *definition_payload.direction();

@@ -831,17 +831,20 @@ fn bind_occurrences(
         .iter()
         .flat_map(|(_, failures, _, _)| failures.iter().cloned())
         .collect();
+    let roles = table
+        .references
+        .iter()
+        .map(|reference| reference.neutron_role.as_str())
+        .collect::<HashSet<_>>();
     let unbound_legacy_placements = streams
         .iter()
         .flat_map(|(placements, _, _, _)| placements)
         .filter(|placement| {
             legacy_external_placement_details(&placement.frame_bytes).is_some()
-                && !table.references.iter().any(|reference| {
-                    placement
-                        .link_names
-                        .iter()
-                        .any(|name| name == reference.neutron_role.as_str())
-                })
+                && !placement
+                    .link_names
+                    .iter()
+                    .any(|name| roles.contains(name.as_str()))
         })
         .map(|placement| OccurrencePlacementFailure {
             carrier_record_index: Some(placement.carrier_record_index),
@@ -1100,7 +1103,7 @@ fn current_pose(
         many => {
             return CurrentPose::Ambiguous(
                 many.iter().map(|pose| pose.carrier_record_index).collect(),
-            )
+            );
         }
     };
     let Ok(transform) = pose

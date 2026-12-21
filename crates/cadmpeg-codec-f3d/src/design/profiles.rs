@@ -14,7 +14,7 @@ const EMPTY: &str = "a selection has no member";
 const REPEATED: &str = "a selection names a member twice";
 
 /// Members in source order, at least one.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct NonEmpty<T>(Vec<T>);
 
 impl<T> TryFrom<Vec<T>> for NonEmpty<T> {
@@ -86,6 +86,27 @@ pub(crate) struct SketchProfileBoundaryUse {
     pub(crate) reversed: bool,
 }
 
+// DirectedParameterRange admits only finite endpoints; signed zeros compare equal.
+impl Eq for SketchProfileBoundaryUse {}
+
+impl SketchProfileBoundaryUse {
+    pub(crate) fn interval_key(&self) -> (&SketchEntityId, [u64; 2]) {
+        (
+            &self.entity,
+            self.parameter_range
+                .endpoints()
+                .map(|x| if x == 0.0 { 0 } else { x.to_bits() }),
+        )
+    }
+}
+
+impl Hash for SketchProfileBoundaryUse {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.interval_key().hash(state);
+        self.reversed.hash(state);
+    }
+}
+
 impl<'a> From<&'a SketchProfileBoundaryUse> for TrimmedUse<'a> {
     fn from(usage: &'a SketchProfileBoundaryUse) -> Self {
         Self {
@@ -97,7 +118,7 @@ impl<'a> From<&'a SketchProfileBoundaryUse> for TrimmedUse<'a> {
 }
 
 /// One connected region of a sketch.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum SketchProfileRegion {
     /// Whole loops of the sketch.
     Loops { loops: SketchProfileLoops },
@@ -110,7 +131,7 @@ pub(crate) enum SketchProfileRegion {
 
 /// The indices of the loops that bound a region: distinct holes, none of which
 /// is the outer loop.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SketchProfileLoops {
     outer: u32,
     holes: Vec<u32>,
@@ -199,11 +220,7 @@ impl PlanarProfileRef {
         sketch: SketchId,
         regions: Vec<SketchProfileRegion>,
     ) -> Result<Self, &'static str> {
-        let repeats = |(index, region)| regions[..index].contains(region);
-        if regions.iter().enumerate().any(repeats) {
-            return Err(REPEATED);
-        }
-        let regions = regions.try_into()?;
+        let regions = NonEmpty::distinct(regions)?;
         Ok(Self::SketchRegions { sketch, regions })
     }
 

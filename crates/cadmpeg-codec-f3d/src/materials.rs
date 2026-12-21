@@ -459,7 +459,7 @@ pub(crate) fn patch_protein_source<'a>(
             Err(error) => {
                 return Err(CodecError::malformed(format_args!(
                     "ZIP entry {name}: {error}"
-                )))
+                )));
             }
         };
         let expanded = payload.as_ref();
@@ -1229,7 +1229,7 @@ pub(crate) fn decode_with_body_bindings<'a>(
     body_bindings: &[DesignBodyBinding],
 ) -> Result<DecodedMaterials, CodecError> {
     let assets = decode_assets(ctx, scan)?;
-    let assignments = decode_design_assignments(scan)?;
+    let assignments = assets.design_assignments()?;
     bind_with_body_bindings(ctx, scan, assets, &assignments, body_bindings)
 }
 
@@ -1405,46 +1405,52 @@ fn decoded_color(values: [f64; 4]) -> Option<Color> {
         .flatten()
 }
 
-pub(crate) fn decode_design_assignments(
+impl DecodedMaterialAssets {
+    pub(crate) fn design_assignments(&self) -> Result<Vec<DesignMaterialAssignment>, CodecError> {
+        assignments_from_streams(&self.bulkstreams)
+    }
+}
+
+#[cfg(test)]
+fn decode_design_assignments(
     scan: &ContainerScan,
 ) -> Result<Vec<DesignMaterialAssignment>, CodecError> {
-    let mut out = Vec::new();
-    for entry in scan
+    let entries = scan
         .entries
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let Some(metadata) =
-            crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
-        else {
-            continue;
-        };
-        let body_map = crate::design::decode::body::body_bindings(bytes, &metadata)?;
-        for presentation in crate::design::decode::presentation::scan_body_presentations(
-            scan,
-            &entry.name,
-            bytes,
-            &metadata,
-        )? {
-            let Some(material) = presentation.material else {
+        .collect::<Vec<_>>();
+    assignments_from_streams(&scan_design_bulkstreams(scan, &entries, 1)?)
+}
+
+fn assignments_from_streams(
+    streams: &[ScannedDesignBulkStream],
+) -> Result<Vec<DesignMaterialAssignment>, CodecError> {
+    let mut out = Vec::new();
+    for stream in streams {
+        let body_map = index_body_map(&stream.body_map);
+        for presentation in &stream.presentations {
+            let Some(material) = presentation.material.clone() else {
                 continue;
             };
             let crate::design::decode::presentation::BodyPresentationOwner::Named {
                 entity_id,
                 entity_id_offset,
-            } = presentation.owner
+            } = presentation.owner.clone()
             else {
                 continue;
             };
-            let Some(body_binding) =
-                unique_body_map_pair(&body_map, presentation.entity_suffix, "material assignment")?
+            let Some(body_binding) = unique_body_map_pair_indexed(
+                &body_map,
+                presentation.entity_suffix,
+                "material assignment",
+            )?
             else {
                 continue;
             };
             let assignment = DesignMaterialAssignment {
                 id: crate::ids::native_scoped_id(
-                    &entry.name,
+                    &stream.stream,
                     "material-assignment",
                     presentation.byte_offset,
                 ),
@@ -2345,25 +2351,6 @@ fn index_body_map(body_map: &[BodyBinding]) -> FastMap<u64, BodyMapEntry<'_>> {
             .or_insert(BodyMapEntry::Unique(binding));
     }
     map
-}
-
-fn unique_body_map_pair<'a>(
-    body_map: &'a [crate::design::decode::body::BodyBinding],
-    entity_suffix: u64,
-    owner_kind: &str,
-) -> Result<Option<&'a crate::design::decode::body::BodyBinding>, CodecError> {
-    let mut matches = body_map
-        .iter()
-        .filter(|binding| binding.entity_suffix == entity_suffix);
-    let Some(binding) = matches.next() else {
-        return Ok(None);
-    };
-    if matches.next().is_some() {
-        return Err(CodecError::malformed(format_args!(
-            "F3D {owner_kind} entity {entity_suffix} matches multiple body-map pairs"
-        )));
-    }
-    Ok(Some(binding))
 }
 
 fn unique_body_map_pair_indexed<'a>(

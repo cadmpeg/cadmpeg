@@ -63,6 +63,16 @@ use super::topology::{FaceFields, FaceLoopFailure, Graph, Node, OffsetSurface};
 use crate::geometry::Refusal;
 use left_out::LeftOut;
 
+/// What a FACE does with the loops before a LOOP that is missing, that names no
+/// FACE, or that another FACE owns.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChainCutLoops {
+    /// The chain is unresolved, and those loops are not stated.
+    Drop,
+    /// Those loops stay in the partial form.
+    Keep,
+}
+
 /// Host facts one projection reads.
 ///
 /// The host states its identity and annotation profiles, its projection
@@ -93,6 +103,8 @@ pub(crate) struct XtProjectionHost<'a> {
     /// surface is given up, and whether the faces of a SHELL that reaches no
     /// stored BODY record join the derived hierarchy.
     pub(crate) stored_ownership: bool,
+    /// Loops before a missing LOOP, or a LOOP another FACE owns.
+    pub(crate) chain_cut_loops: ChainCutLoops,
 }
 
 mod left_out;
@@ -352,6 +364,7 @@ pub(crate) fn emit_topology(
     }
     let mut face_loop_rings: BTreeMap<u32, Vec<(u32, Vec<u32>)>> = BTreeMap::new();
     let mut face_loop_failures: BTreeMap<u32, FaceLoopFailure> = BTreeMap::new();
+    let mut later_cuts: BTreeMap<u32, FaceLoopFailure> = BTreeMap::new();
     for face_xmt in &valid_face_xmts {
         match graph.face_loop_rings_reading(*face_xmt, host.unpaired_fin_link) {
             Ok(rings) => {
@@ -362,6 +375,7 @@ pub(crate) fn emit_topology(
                 // its face stated.
                 let mut omitted = BTreeSet::new();
                 let mut next = failure;
+                let mut completed = false;
                 while let Some(loop_xmt) = next.ring_loop() {
                     if !omitted.insert(loop_xmt) {
                         break;
@@ -373,12 +387,44 @@ pub(crate) fn emit_topology(
                     ) {
                         Ok(rings) => {
                             face_loop_rings.insert(*face_xmt, rings);
+                            completed = true;
                             break;
                         }
                         Err(again) => next = again,
                     }
                 }
-                face_loop_failures.insert(*face_xmt, failure);
+                let cut = if host.chain_cut_loops == ChainCutLoops::Keep && !completed {
+                    chain_cut(graph, *face_xmt, next)
+                } else {
+                    None
+                };
+                if let Some(cut_loop) = cut {
+                    let cut_failure = FaceLoopFailure::LoopChainCut {
+                        loop_xmt: cut_loop,
+                        previous_xmt: graph.loop_chain_predecessor(*face_xmt, cut_loop),
+                    };
+                    match graph.face_loop_rings_before(
+                        *face_xmt,
+                        cut_loop,
+                        &omitted,
+                        host.unpaired_fin_link,
+                    ) {
+                        Ok(prefix) => {
+                            face_loop_rings.insert(*face_xmt, prefix);
+                            if omitted.is_empty() {
+                                face_loop_failures.insert(*face_xmt, cut_failure);
+                            } else {
+                                face_loop_failures.insert(*face_xmt, failure);
+                                later_cuts.insert(*face_xmt, cut_failure);
+                            }
+                        }
+                        Err(_) => {
+                            face_loop_failures.insert(*face_xmt, failure);
+                        }
+                    }
+                } else {
+                    face_loop_failures.insert(*face_xmt, failure);
+                }
             }
         }
     }
@@ -869,6 +915,9 @@ pub(crate) fn emit_topology(
     let mut edges_against_source: BTreeSet<u32> = BTreeSet::new();
     let mut prepared_edges = Vec::new();
     let mut range_jobs = Vec::new();
+    // Resolve lifts against the source carriers before adding synthetic edge curves.
+    let source_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let mut edge_inputs = Vec::new();
     for node in graph
         .of_kind(NodeKind::Edge)
         .filter(|node| valid_edge_xmts.contains(&node.xmt()))
@@ -927,14 +976,14 @@ pub(crate) fn emit_topology(
                     curves.contains_key(&xmt) || pcurves.contains_key(&xmt)
                 })
             });
-        let mut curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
-        let mut param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
+        let curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
+        let param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
         let closed_edge = graph.closed_null_fin_edge(fin.xmt());
         let mut lifted_start = None;
         let trim_unbound = curve.is_some()
             && param_range.is_none()
             && curve_xmt.is_some_and(|xmt| graph.get(NodeKind::TrimmedCurve, xmt).is_some());
-        if curve.is_none() {
+        let (pole, lifted) = if curve.is_none() {
             let lifted = (|| -> Result<Option<_>, CodecError> {
                 let Some(xmt) = curve_xmt else {
                     return Ok(None);
@@ -994,6 +1043,54 @@ pub(crate) fn emit_topology(
                     None => Some(pole),
                 }
             });
+            if pole.and_then(FinitePoint3::new).is_none() && closed_edge {
+                if let Some((surface, pcurve, range, _)) = &lifted {
+                    lifted_start = surface_curve_point(
+                        ir,
+                        &source_index,
+                        surface,
+                        pcurve,
+                        range[0],
+                        adaptive_geometry_budget,
+                    )?;
+                }
+            }
+            (pole, lifted)
+        } else {
+            (None, None)
+        };
+        edge_inputs.push((
+            node,
+            fields,
+            edge_id,
+            fin,
+            fin_fields,
+            curve,
+            param_range,
+            closed_edge,
+            lifted_start,
+            trim_unbound,
+            pole,
+            lifted,
+        ));
+    }
+    drop(source_index);
+    for (
+        node,
+        fields,
+        edge_id,
+        fin,
+        fin_fields,
+        mut curve,
+        mut param_range,
+        closed_edge,
+        lifted_start,
+        trim_unbound,
+        pole,
+        lifted,
+    ) in edge_inputs
+    {
+        if curve.is_none() {
             if let Some(point) = pole.and_then(FinitePoint3::new) {
                 let carrier: CurveId = scope.id_from_display_kind(
                     host.profiles
@@ -1029,15 +1126,6 @@ pub(crate) fn emit_topology(
                 curve = Some(carrier);
                 param_range = None;
             } else if let Some((surface, pcurve, parameter_range, _fit_tolerance)) = lifted {
-                if closed_edge {
-                    lifted_start = surface_curve_point(
-                        ir,
-                        &surface,
-                        &pcurve,
-                        parameter_range[0],
-                        adaptive_geometry_budget,
-                    )?;
-                }
                 let carrier: CurveId = scope.id_from_display_kind(
                     host.profiles
                         .identity
@@ -2264,6 +2352,17 @@ pub(crate) fn emit_topology(
         } else {
             false
         };
+        // A cut the chain of this FACE reaches stays reported beside the give-up
+        // of the LOOP it stops at: the two issues name different records, and
+        // the FACE loses the loops after the cut either way.
+        if let Some(cut @ FaceLoopFailure::LoopChainCut { .. }) = later_cuts.remove(&pending.xmt) {
+            projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
+                stream: stream_index,
+                face_xmt: pending.xmt,
+                face: pending.id.clone(),
+                failure: cut,
+            });
+        }
         let mut loops = face_loops.remove(&pending.id).unwrap_or_default();
         let face_node = graph.get(NodeKind::Face, pending.xmt);
         let has_null_loop_ref = face_node
@@ -2455,6 +2554,29 @@ pub(crate) fn emit_topology(
         derived_body,
         chart_edges,
     })
+}
+
+/// The LOOP a face's chain names that is missing, that names no FACE, or that
+/// another FACE owns. The null reference and node `0` both name no FACE. A
+/// pointer that names a record which is no FACE keeps the chain unresolved.
+fn chain_cut(graph: &Graph, face_xmt: u32, failure: FaceLoopFailure) -> Option<u32> {
+    let FaceLoopFailure::InvalidLoopChain { loop_xmt } = failure else {
+        return None;
+    };
+    let Some(node) = graph.get(NodeKind::Loop, loop_xmt) else {
+        return Some(loop_xmt);
+    };
+    let owner = node
+        .loop_fields()?
+        .face
+        .filter(|owner| u32::from(*owner) > 1);
+    let cuts = match owner {
+        None => true,
+        Some(owner) => graph
+            .get(NodeKind::Face, u32::from(owner))
+            .is_some_and(|face| face.xmt() != face_xmt),
+    };
+    cuts.then_some(loop_xmt)
 }
 
 /// Leaves out the boundary of each FACE whose loop chain does not resolve,
@@ -3111,6 +3233,7 @@ fn closed_edge_curve_point(
 /// through the support surface.
 fn surface_curve_point(
     ir: &CadIr,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
     parameter: f64,
@@ -3138,9 +3261,8 @@ fn surface_curve_point(
         }))
         .map_err(CodecError::from);
     }
-    let index = cadmpeg_ir::index::ModelIndex::build(ir);
     finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
-        cadmpeg_ir::eval::model_surface_point_by_id(admission, &index, &surface.id, uv.u, uv.v)
+        cadmpeg_ir::eval::model_surface_point_by_id(admission, index, &surface.id, uv.u, uv.v)
     }))
     .map_err(CodecError::from)
 }

@@ -9,6 +9,7 @@ mod design;
 pub(super) mod expression;
 pub(super) mod external;
 mod features;
+mod helix;
 mod history;
 mod intersection;
 mod operation;
@@ -109,6 +110,10 @@ fn mapping_loss_code(
     if features::is_custom(feature) {
         // A namespaced feature keeps its own reason whatever its feature type.
         OnshapeLossCode::HistoryNotSupported
+    } else if feature.get("featureType").and_then(Value::as_str) == Some("extrude")
+        && *cause == refusal::Cause::BodyFaceProfile
+    {
+        OnshapeLossCode::ExtrudeBodyFaceUnsupported
     } else if !region_budget_exhausted
         && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
         && features::value(feature, "bodyType") == Some("THIN")
@@ -172,10 +177,14 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     }
     let owner_id = owner.map(|root| root.id.clone());
     let mut placed = std::collections::BTreeSet::new();
+    let mut owners = std::collections::HashMap::new();
+    for definition in &rows.product_definitions {
+        for id in &definition.occurrences {
+            owners.entry(id).or_insert(&definition.id);
+        }
+    }
     for occurrence in &rows.occurrences {
-        if cadmpeg_ir::products::owner(&rows.product_definitions, &occurrence.id)
-            .map(|root| &root.id)
-            != owner_id.as_ref()
+        if owners.get(&occurrence.id).copied() != owner_id.as_ref()
             || occurrence.transform != Some(cadmpeg_ir::transform::Transform::identity())
             || occurrence.suppressed == Some(true)
             || occurrence.visible == Some(false)
@@ -210,7 +219,17 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     let Ok(text) = json::to_string(&model.ir) else {
         return;
     };
-    let named = |id: &str| text.matches(&format!("\"{id}\"")).count();
+    let mut counts: std::collections::HashMap<_, _> = rows
+        .occurrences
+        .iter()
+        .map(|o| (o.id.as_str(), 0usize))
+        .collect();
+    for token in text.split('"') {
+        if let Some(count) = counts.get_mut(token) {
+            *count += 1;
+        }
+    }
+    let named = |id: &str| counts[id];
     if rows
         .occurrences
         .iter()
@@ -794,7 +813,7 @@ fn studio_in(
         eid,
         &timeline_vars,
         &mut history,
-        &mut sources.ambiguous_variables,
+        &mut sources,
         report,
     );
     let mut assumed_sides = std::collections::BTreeSet::new();

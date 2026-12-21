@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Wire bodies, wireframe edges, and free vertices of a transmit stream.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
@@ -305,13 +305,8 @@ fn resolve_wire_vertex(
 }
 
 /// Adds one wire vertex position carrier unless the identity already exists.
-fn ensure_wire_point(ir: &mut CadIr, fact: &WireVertexFact) {
-    if ir
-        .geometry
-        .points
-        .iter()
-        .any(|point| point.id == fact.point)
-    {
+fn ensure_wire_point(ir: &mut CadIr, known: &mut HashSet<PointId>, fact: &WireVertexFact) {
+    if !known.insert(fact.point.clone()) {
         return;
     }
     ir.geometry
@@ -320,13 +315,12 @@ fn ensure_wire_point(ir: &mut CadIr, fact: &WireVertexFact) {
 }
 
 /// Adds one wire vertex unless the identity already exists.
-fn ensure_wire_vertex(ir: &mut CadIr, fact: &WireVertexFact) -> bool {
-    if ir
-        .geometry
-        .vertices
-        .iter()
-        .any(|vertex| vertex.id == fact.vertex)
-    {
+fn ensure_wire_vertex(
+    ir: &mut CadIr,
+    known: &mut HashSet<VertexId>,
+    fact: &WireVertexFact,
+) -> bool {
+    if !known.insert(fact.vertex.clone()) {
         return false;
     }
     ir.geometry.vertices.push(Vertex {
@@ -338,8 +332,12 @@ fn ensure_wire_vertex(ir: &mut CadIr, fact: &WireVertexFact) -> bool {
 }
 
 /// Adds one wireframe edge unless the identity already exists.
-fn ensure_wire_edge(ir: &mut CadIr, fact: &WireEdgeFact) -> Result<bool, CodecError> {
-    if ir.geometry.edges.iter().any(|edge| edge.id == fact.edge) {
+fn ensure_wire_edge(
+    ir: &mut CadIr,
+    known: &mut HashSet<EdgeId>,
+    fact: &WireEdgeFact,
+) -> Result<bool, CodecError> {
+    if !known.insert(fact.edge.clone()) {
         return Ok(false);
     }
     let carrier = EdgeCarrier::new(fact.curve.clone(), None)
@@ -373,6 +371,27 @@ pub(crate) fn attach_wire_topology(
     wires: &[(StreamHandle, StreamWire)],
 ) -> Result<Vec<XtLoss>, CodecError> {
     let mut losses = Vec::new();
+    if wires.iter().all(|(_, wire)| wire.bodies.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let mut points = ir
+        .geometry
+        .points
+        .iter()
+        .map(|item| item.id.clone())
+        .collect();
+    let mut vertices = ir
+        .geometry
+        .vertices
+        .iter()
+        .map(|item| item.id.clone())
+        .collect();
+    let mut edges = ir
+        .geometry
+        .edges
+        .iter()
+        .map(|item| item.id.clone())
+        .collect();
     for (stream, wire) in wires {
         let scope = profiles.identity.scope(XtScopeRole::Stream(wire.ordinal))?;
         for body_fact in &wire.bodies {
@@ -384,9 +403,9 @@ pub(crate) fn attach_wire_topology(
             let mut regions = BTreeMap::<RegionId, Vec<ShellId>>::new();
             for shell_fact in &body_fact.shells {
                 for edge in &shell_fact.edges {
-                    ensure_wire_point(ir, &edge.start);
-                    ensure_wire_point(ir, &edge.end);
-                    if ensure_wire_vertex(ir, &edge.start) {
+                    ensure_wire_point(ir, &mut points, &edge.start);
+                    ensure_wire_point(ir, &mut points, &edge.end);
+                    if ensure_wire_vertex(ir, &mut vertices, &edge.start) {
                         annotations.note(
                             &edge.start.vertex,
                             stream,
@@ -394,7 +413,7 @@ pub(crate) fn attach_wire_topology(
                             Some(profiles.annotation.label(XtAnnotationSite::Vertex)),
                         );
                     }
-                    if ensure_wire_vertex(ir, &edge.end) {
+                    if ensure_wire_vertex(ir, &mut vertices, &edge.end) {
                         annotations.note(
                             &edge.end.vertex,
                             stream,
@@ -402,7 +421,7 @@ pub(crate) fn attach_wire_topology(
                             Some(profiles.annotation.label(XtAnnotationSite::Vertex)),
                         );
                     }
-                    if ensure_wire_edge(ir, edge)? {
+                    if ensure_wire_edge(ir, &mut edges, edge)? {
                         annotations.note(
                             &edge.edge,
                             stream,
@@ -460,8 +479,8 @@ pub(crate) fn attach_wire_topology(
                     .collect();
                 let mut wire_vertices = Vec::new();
                 for vertex in &shell_fact.vertices {
-                    ensure_wire_point(ir, vertex);
-                    if ensure_wire_vertex(ir, vertex) {
+                    ensure_wire_point(ir, &mut points, vertex);
+                    if ensure_wire_vertex(ir, &mut vertices, vertex) {
                         annotations.note(
                             &vertex.vertex,
                             stream,

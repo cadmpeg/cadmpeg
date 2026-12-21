@@ -958,10 +958,18 @@ fn surface_owned_body_components(
             })
             .or_insert(Some(row.owner));
     }
+    let namespaces = NativeSurfaceNamespaces::new(scan);
+    let unique_datum_cylinders =
+        crate::decode::uniqueness::UniqueById::new(&scan.planes.datum_cylinders, |cylinder| {
+            cylinder.id
+        });
     let mut groups = BTreeMap::<u32, NeutralShellSpec>::new();
     let mut unowned_faces = Vec::new();
     let mut owned_curves = BTreeSet::new();
     for (component, spec) in admitted_components.iter().zip(body_components) {
+        if spec.faces.is_empty() && spec.wire_curves.is_empty() {
+            continue;
+        }
         let faces = component.face_ids();
         if faces
             .iter()
@@ -971,19 +979,45 @@ fn surface_owned_body_components(
             continue;
         }
         let mut body = None;
-        for face in faces {
-            if unowned_face_ids.contains(face) {
+        let mut body_face = false;
+        let mut non_body_face = false;
+        let admitted_sources: BTreeSet<u32> = spec.faces.iter().map(|face| face.source).collect();
+        let faces_to_own: Vec<u32> = if admitted_sources.is_empty() {
+            faces.to_vec()
+        } else {
+            admitted_sources.into_iter().collect()
+        };
+        for face in &faces_to_own {
+            let active_datum_without_visible_row = !visible_row_counts.contains_key(face)
+                && (namespaces.active_plane(*face).is_some()
+                    || unique_datum_cylinders.get(*face).is_some());
+            if unowned_face_ids.contains(face) || active_datum_without_visible_row {
                 continue;
             }
-            let (Some(1), Some(Some(SurfaceOwner::Body(id)))) = (
+            let (Some(1), Some(owner)) = (
                 visible_row_counts.get(face).copied(),
                 owners.get(face).copied(),
             ) else {
                 return None;
             };
-            if *body.get_or_insert(id) != id {
-                return None;
+            match owner {
+                Some(SurfaceOwner::Body(id)) => {
+                    body_face = true;
+                    if *body.get_or_insert(id) != id {
+                        return None;
+                    }
+                }
+                None | Some(SurfaceOwner::Quilt(_) | SurfaceOwner::Unowned) => {
+                    non_body_face = true;
+                }
             }
+        }
+        if body_face && non_body_face {
+            return None;
+        }
+        if !body_face {
+            unowned_faces.extend(spec.faces.iter().map(|face| face.source));
+            continue;
         }
         let group = groups.entry(body?).or_insert_with(|| NeutralShellSpec {
             faces: Vec::new(),
@@ -1938,34 +1972,23 @@ impl BrepEligibleFaceIndexes {
         eligible_faces: &BTreeMap<u32, Vec<&crate::topology::Loop>>,
         topology_rows: &[crate::curve::CurveTopologyRow],
     ) -> Self {
-        let mut eligible_loops = Vec::new();
-        for lp in eligible_faces.values().flatten() {
-            eligible_loops.push(*lp);
-        }
         let mut emitted_half_edges = BTreeSet::new();
-        for half_edge in eligible_loops
-            .iter()
-            .flat_map(|lp| lp.half_edges().iter().copied())
-        {
-            emitted_half_edges.insert(half_edge);
-        }
         let mut face_curves = BTreeSet::new();
-        for half_edge in &emitted_half_edges {
-            face_curves.insert(half_edge.curve_id);
-        }
-        let mut closed_single_edge_curves = BTreeSet::new();
-        for curve_id in &face_curves {
-            let mut uses = eligible_loops.iter().filter(|lp| {
-                lp.half_edges()
-                    .iter()
-                    .any(|half_edge| half_edge.curve_id == *curve_id)
-            });
-            if uses.next().is_some_and(|lp| lp.half_edges().len() == 1)
-                && uses.all(|lp| lp.half_edges().len() == 1)
-            {
-                closed_single_edge_curves.insert(*curve_id);
+        let mut multi_edge_curves = BTreeSet::new();
+        for lp in eligible_faces.values().flatten() {
+            let edges = lp.half_edges();
+            for &edge in edges {
+                emitted_half_edges.insert(edge);
+                face_curves.insert(edge.curve_id);
+                if edges.len() > 1 {
+                    multi_edge_curves.insert(edge.curve_id);
+                }
             }
         }
+        let closed_single_edge_curves = face_curves
+            .difference(&multi_edge_curves)
+            .copied()
+            .collect();
         let mut row_offsets = BTreeMap::new();
         for row in topology_rows {
             row_offsets.insert(row.id, row.offset);
@@ -2731,6 +2754,14 @@ pub(in super::super) fn transfer_native_brep(
                         witness,
                         Exactness::Derived,
                     )?;
+                    if witness == "paired_cylinder_intersection" {
+                        let prefix = format!("Curve {} chart on face ", row.id);
+                        losses.retain(|loss| {
+                            loss.code
+                                != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
+                                || !loss.message.starts_with(&prefix)
+                        });
+                    }
                     model_curve_counts.insert(row.id, 1);
                     proved_cylinder_intersections.insert(row.id);
                     continue;

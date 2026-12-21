@@ -452,6 +452,11 @@ fn spanned_definitions<'a>(
         .iter()
         .map(|occurrence| (&occurrence.id, &occurrence.prototype))
         .collect::<BTreeMap<_, _>>();
+    let by_id = definitions
+        .iter()
+        .rev()
+        .map(|row| (&row.id, row))
+        .collect::<BTreeMap<_, _>>();
     let mut spanned = BTreeSet::from([root]);
     let mut pending = vec![root];
     for definition in definitions {
@@ -463,15 +468,14 @@ fn spanned_definitions<'a>(
         }
     }
     while let Some(id) = pending.pop() {
-        let Some(definition) = definitions.iter().find(|definition| &definition.id == id) else {
+        let Some(definition) = by_id.get(id) else {
             continue;
         };
         for occurrence in &definition.occurrences {
-            let Some(prototype) = prototypes.get(occurrence).and_then(|prototype| {
-                definitions
-                    .iter()
-                    .find(|definition| &definition.id == *prototype)
-            }) else {
+            let Some(prototype) = prototypes
+                .get(occurrence)
+                .and_then(|prototype| by_id.get(*prototype).copied())
+            else {
                 continue;
             };
             if embedded(prototype) && spanned.insert(&prototype.id) {
@@ -966,10 +970,10 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
                 origin: StoredOrigin::Base {},
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
-            }
+            };
         }
         ReadOperation::Native(_) | ReadOperation::Spreadsheet | ReadOperation::Body(_) => {
-            return native(&read.kind)
+            return native(&read.kind);
         }
         ReadOperation::FeatureBase(_) | ReadOperation::Refine(_) | ReadOperation::Reverse(_) => {
             OperationFamily::Extract

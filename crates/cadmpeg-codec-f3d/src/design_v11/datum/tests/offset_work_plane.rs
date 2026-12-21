@@ -425,3 +425,308 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
         }
     }
 }
+
+#[test]
+fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
+    use crate::design::decode::placement_construction::work_planes::bind;
+    use crate::design_v11::parameters::OwnerPlace;
+    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use crate::records::feature::path_features::pipe::SELECTION_BASE;
+    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneInputSelection};
+    use crate::records::placement_construction::PlacementReference;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    const ALONG: u32 = 408;
+    const PATH: u32 = 410;
+    const OUTSIDE: u32 = 777;
+    const PARENT_IDENTITY: u64 = 300;
+    const PARENT_SCOPE: u32 = 301;
+    const SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
+    const ORIGIN: u64 = 500;
+    const XZ_PLANE: u64 = ORIGIN + 4;
+    const DISTANCE: f64 = 5.0;
+    const PARENT_OFFSET: f64 = 2.0; // cm along +Y
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mode {
+        OriginClean,
+        OriginWithExtraParam,
+        OriginWithExtraRef,
+        WorkPlaneClean,
+        WorkPlaneLeadFirst,
+        WorkPlaneMoved,
+        WorkPlaneReversed,
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Expected {
+        Origin,
+        Datum,
+        Unread,
+        Inferred,
+    }
+
+    let local = |record: u32| {
+        let mut bytes = vec![1];
+        bytes.extend_from_slice(&u64::from(record).to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+        PlacementReference::new(0, bytes).unwrap()
+    };
+    let design_type = |offset: u64,
+                       guid: &str,
+                       base: Option<&str>,
+                       module: &str,
+                       version: u32,
+                       entities: Vec<u64>| {
+        SegmentType::try_new(
+            format!("f3d:Design/MetaStream.dat:design-type#{offset}"),
+            SegmentTypeData {
+                byte_offset: offset,
+                type_guid: guid.to_owned().try_into().unwrap(),
+                type_guid_offset: 0,
+                base_type_guid: base.map_or(BaseTypeGuid::Absent, |base| BaseTypeGuid::Guid {
+                    value: base.to_owned().try_into().unwrap(),
+                    offset: 0,
+                }),
+                version,
+                version_offset: 0,
+                module: module.into(),
+                entities: crate::records::identity::ReferenceRun::unlocated(entities),
+            },
+        )
+        .unwrap()
+    };
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+
+    for (mode, expected) in [
+        (Mode::OriginClean, Expected::Origin),
+        (Mode::OriginWithExtraParam, Expected::Inferred),
+        (Mode::OriginWithExtraRef, Expected::Unread),
+        (Mode::WorkPlaneClean, Expected::Datum),
+        (Mode::WorkPlaneLeadFirst, Expected::Datum),
+        (Mode::WorkPlaneMoved, Expected::Inferred),
+        (Mode::WorkPlaneReversed, Expected::Inferred),
+    ] {
+        let mut placement = crate::test_support::work_plane::placements().remove(0);
+        placement.fields.ref_type.value = 2;
+        placement.fields.values.count.value = 1;
+        placement.fields.values.members = vec![local(ALONG)];
+        placement.fields.extra_offset = (mode == Mode::OriginWithExtraRef).then(|| local(OUTSIDE));
+        let (u, v, normal) = if mode == Mode::WorkPlaneReversed {
+            ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0])
+        } else {
+            ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+        };
+        let is_wp = matches!(
+            mode,
+            Mode::WorkPlaneClean
+                | Mode::WorkPlaneLeadFirst
+                | Mode::WorkPlaneMoved
+                | Mode::WorkPlaneReversed
+        );
+        let y_cm = if is_wp {
+            PARENT_OFFSET
+                + DISTANCE / 10.0
+                + if mode == Mode::WorkPlaneMoved {
+                    0.1
+                } else {
+                    0.0
+                }
+        } else {
+            DISTANCE / 10.0
+        };
+        placement
+            .fields
+            .matrix
+            .as_mut()
+            .expect("the fixture placement stores a matrix")
+            .value = [
+            [u[0], v[0], normal[0], 0.0],
+            [u[1], v[1], normal[1], y_cm],
+            [u[2], v[2], normal[2], 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        .try_into()
+        .unwrap();
+        let members = if mode == Mode::WorkPlaneLeadFirst {
+            vec![u64::from(ALONG), placement.record_index, u64::from(PATH)]
+        } else {
+            vec![u64::from(ALONG), u64::from(PATH), placement.record_index]
+        };
+        let mut scopes = vec![crate::test_support::work_plane::scope_referencing(&members)];
+        assert!(bind(&mut scopes, std::slice::from_ref(&placement)).is_empty());
+        let identity = if is_wp { PARENT_IDENTITY } else { XZ_PLANE };
+        scopes[0].work_plane_frame_mut().unwrap().input_selections =
+            Some(vec![DesignWorkPlaneInput::Entity(
+                DesignWorkPlaneInputSelection {
+                    record_index: PATH,
+                    primary_identity: identity,
+                    primary_identity_offset: 0,
+                },
+            )]);
+        let parent_feature_id = if is_wp {
+            let mut parent_placement = crate::test_support::work_plane::placements().remove(0);
+            parent_placement.record_index = u64::from(OUTSIDE);
+            parent_placement
+                .fields
+                .matrix
+                .as_mut()
+                .expect("the fixture placement stores a matrix")
+                .value = [
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, PARENT_OFFSET],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+            .try_into()
+            .unwrap();
+            let mut parent =
+                crate::test_support::work_plane::scope_referencing(&[u64::from(OUTSIDE)]);
+            parent
+                .try_edit(|draft| {
+                    draft.id =
+                        format!("f3d:Design/BulkStream.dat:design-parameter-scope#{PARENT_SCOPE}");
+                    draft.record_index = PARENT_SCOPE;
+                })
+                .unwrap();
+            assert!(bind(
+                std::slice::from_mut(&mut parent),
+                std::slice::from_ref(&parent_placement)
+            )
+            .is_empty());
+            let id = crate::record_ids::neutral_feature_id(&parent);
+            scopes.push(parent);
+            Some(id)
+        } else {
+            None
+        };
+        let list = (
+            crate::ids::native_stream(&scopes[0].id).unwrap().to_owned(),
+            scopes[0].record_index,
+        );
+        let mut document = Document::new(scopes);
+        document
+            .records
+            .design_placement_constructions
+            .push(placement);
+        document.records.design_types = vec![
+            design_type(
+                0,
+                SELECTION_GUID,
+                Some(SELECTION_BASE),
+                "Fusion",
+                1,
+                vec![u64::from(PATH), u64::from(OUTSIDE)],
+            ),
+            design_type(
+                100,
+                "19031004-3AB6-4D13-ABBF-C51EE214688D",
+                None,
+                "Geometry",
+                1,
+                vec![ORIGIN, ORIGIN + 1, ORIGIN + 2],
+            ),
+            design_type(
+                200,
+                "8D424E29-DE23-4B1F-A3AD-84C52A497D1A",
+                None,
+                "Geometry",
+                1,
+                vec![ORIGIN + 3, ORIGIN + 4, ORIGIN + 5],
+            ),
+            design_type(
+                300,
+                "7D5CB2CD-0000-4000-8000-000000000001",
+                Some("21F379C8-CAFD-4985-B461-767673A4C502"),
+                "Component",
+                1,
+                vec![1],
+            ),
+        ];
+        let mut owned = vec![(ALONG, "AlongDistance", DISTANCE)];
+        if mode == Mode::OriginWithExtraParam {
+            owned.push((OUTSIDE, "ExtraOffset", 0.0));
+        }
+        for (ordinal, (owner, role, value)) in owned.into_iter().enumerate() {
+            document = document.parameter(
+                role,
+                length.clone(),
+                ParameterValue::Number(FiniteReal::new(value).unwrap()),
+            );
+            let native = format!("f3d:Design/BulkStream.dat:design-parameter#{owner}");
+            document.parameters[ordinal].native_ref =
+                cadmpeg_ir::native::native_record_id(native.clone());
+            document.places.insert(
+                native,
+                OwnerPlace {
+                    list: list.clone(),
+                    ordinal: u32::try_from(ordinal).unwrap(),
+                    owner_index: owner,
+                    evaluated: FiniteReal::new(value).unwrap(),
+                },
+            );
+        }
+        let stated = document.stated();
+        let FeatureOperation::Datum(datum) = stated.operation else {
+            panic!("a work plane")
+        };
+        let DatumElement::Plane(plane) = datum.element else {
+            panic!("a plane")
+        };
+        let [input] = plane.inputs.as_slice() else {
+            panic!("one input")
+        };
+        let targets = match &input.reference {
+            Some(InputReference::Picks(selection)) => match &selection.picks {
+                Picks::Named(members) => members
+                    .as_slice()
+                    .iter()
+                    .map(|pick| pick.target.clone())
+                    .collect::<Vec<_>>(),
+                Picks::Unread => Vec::new(),
+                Picks::Rule { .. } => panic!("named or unread picks"),
+            },
+            _ => panic!("a picked parent"),
+        };
+        let inferred = stated
+            .losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::WorkPlaneOffsetParentInferred.kind());
+        match expected {
+            Expected::Origin => {
+                assert_eq!(
+                    targets,
+                    vec![PickTarget::Principal {
+                        entity: PrincipalEntity::XzPlane,
+                        container: None,
+                    }]
+                );
+                assert!(!inferred);
+            }
+            Expected::Datum => {
+                assert_eq!(
+                    targets,
+                    vec![PickTarget::Datum {
+                        feature: parent_feature_id.unwrap(),
+                        part: None,
+                    }]
+                );
+                assert!(!inferred);
+            }
+            Expected::Unread => {
+                assert!(targets.is_empty());
+                assert!(!inferred);
+                assert!(stated
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code == F3dLossCode::WorkPlaneConstructionUnread.kind()));
+            }
+            Expected::Inferred => {
+                assert_eq!(targets, vec![PickTarget::Native { within: None }]);
+                assert!(inferred);
+            }
+        }
+    }
+}

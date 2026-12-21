@@ -13,7 +13,7 @@ fn frame() -> Vec<u8> {
 }
 
 #[test]
-fn placement_atoms_use_truncated_binary64_and_preserve_signed_zero() {
+fn placement_atoms_repeat_the_third_byte_and_preserve_signed_zero() {
     for (raw, value) in [
         (&[0][..], 0.0_f64),
         (&[1][..], 1.0),
@@ -21,6 +21,8 @@ fn placement_atoms_use_truncated_binary64_and_preserve_signed_zero() {
         (&[0x81][..], -1.0),
         (&[0xd0, 0, 0, 0][..], -0.5),
         (&[0x50, 0x18, 0, 0][..], 1.5),
+        (&[0x50, 0x11, 0x99, 0x9a][..], 1.1),
+        (&[0xd0, 0x11, 0x99, 0x9a][..], -1.1),
         (&[0x30, 0x28, 0, 0, 0, 0, 0, 0][..], 3.0),
     ] {
         let mut view = View::over_retained(raw);
@@ -80,6 +82,33 @@ fn placement_frame_reads_weight_wide_reference_and_identifier_text() {
     let mut empty_identity = bytes[..bytes.len() - 13].to_vec();
     empty_identity.extend([3, 2, 0]);
     assert!(parse_frame(View::over_retained(&empty_identity)).is_none());
+}
+
+#[test]
+fn placement_trailer_reads_two_byte_compact_indices_around_the_part_reference() {
+    let narrow = frame();
+    let lead = narrow.iter().position(|&byte| byte == 63).unwrap();
+    assert_eq!(&narrow[lead..lead + 5], &[63, 0xf0, 0, 0, 0]);
+    let mut wide = narrow[..lead].to_vec();
+    wide.extend([0x80, 1, 0xf0, 7, 0x81, 0x00, 0xff]);
+    wide.extend(&narrow[lead + 5..]);
+    let parsed = parse_frame(View::over_retained(&wide)).unwrap();
+    assert_eq!(parsed.length, wide.len());
+    assert_eq!(parsed.part_reference, 7);
+    assert_eq!(parsed.label, "A");
+
+    let mut null_lead = narrow.clone();
+    null_lead[lead] = 0xff;
+    assert_eq!(
+        parse_frame(View::over_retained(&null_lead)).unwrap().length,
+        narrow.len()
+    );
+    let mut unpaired_lead = narrow.clone();
+    unpaired_lead[lead] = 0x80;
+    assert!(parse_frame(View::over_retained(&unpaired_lead)).is_none());
+    for length in 0..wide.len() {
+        assert!(parse_frame(View::over_retained(&wide[..length])).is_none());
+    }
 }
 
 #[test]

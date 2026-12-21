@@ -949,6 +949,7 @@ pub(super) fn folded(
         *child == source
             || stage.prims.get(*child).is_some_and(|child| {
                 child.custom_data_text(crate::brep::solid::FALLBACK_KEY) == Some(name.as_str())
+                    || crate::schema::physics::is_primitive_collider(child, issues)
             })
     });
     (all_fallbacks
@@ -1038,9 +1039,10 @@ impl super::Builder<'_, '_, '_, '_> {
                 let Some(fallback) = self.stage.prims.get(*fallback) else {
                     continue;
                 };
-                if fallback.type_name() == Some("Mesh") {
-                    self.fallback_mesh(fallback, key, ordinal, body)?;
+                if fallback.type_name() != Some("Mesh") {
+                    continue;
                 }
+                self.fallback_mesh(fallback, key, ordinal, body)?;
                 if fallback.api_schemas().contains("PhysicsCollisionAPI") {
                     self.collider(fallback, key, super::physics::PhysicsOwner::Body)?;
                 }

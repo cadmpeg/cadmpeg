@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that carry an edited configuration.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -52,12 +52,31 @@ impl Patcher<'_> {
     /// The names, parameter values and active configurations that differ.
     pub(super) fn configurations(&mut self) -> Result<(), CodecError> {
         let (read, stored) = (&self.read.design, &self.stored.design);
+        let configurations = read
+            .configurations
+            .iter()
+            .rev()
+            .map(|c| (&c.id, c))
+            .collect::<HashMap<_, _>>();
+        let active = stored
+            .scopes
+            .iter()
+            .filter_map(|scope| scope.active_configuration.as_ref())
+            .collect::<HashSet<_>>();
+        let mut based = HashMap::<_, Vec<_>>::new();
+        for (i, parameter) in stored.parameters.iter().enumerate() {
+            based.entry(&parameter.scope).or_default().push(i);
+        }
+        let lanes = configuration_lane_assignments(
+            self.source.configurations.iter().map(Configuration::slot),
+            &self.native.feature_input_lanes,
+        )
+        .into_iter()
+        .rev()
+        .map(|(i, lane)| (self.source.configurations[i].id.clone(), lane))
+        .collect::<HashMap<_, _>>();
         for (at, before) in stored.configurations.iter().enumerate() {
-            let Some(configuration) = read
-                .configurations
-                .iter()
-                .find(|configuration| configuration.id == before.id)
-            else {
+            let Some(&configuration) = configurations.get(&before.id) else {
                 continue;
             };
             if configuration.name != before.name {
@@ -73,7 +92,16 @@ impl Patcher<'_> {
                     written,
                 )?;
             }
-            self.configuration_values(at, before, configuration)?;
+            if let Some(indices) = based.get(&before.scope) {
+                self.configuration_values(
+                    at,
+                    before,
+                    configuration,
+                    indices,
+                    active.contains(&before.id),
+                    lanes.get(&before.id).copied(),
+                )?;
+            }
         }
         for (at, before) in stored.scopes.iter().enumerate() {
             let active = read
@@ -105,32 +133,37 @@ impl Patcher<'_> {
         at: usize,
         before: &DesignConfiguration,
         configuration: &DesignConfiguration,
+        indices: &[usize],
+        active: bool,
+        lane: Option<usize>,
     ) -> Result<(), CodecError> {
-        let active = self
-            .stored
-            .design
-            .scopes
-            .iter()
-            .any(|scope| scope.active_configuration.as_ref() == Some(&before.id));
-        let based = self
-            .stored
-            .design
-            .parameters
-            .iter()
-            .zip(&self.replayed.design.parameters)
-            .filter(|(stored, _)| stored.scope == before.scope)
-            .map(|(stored, replayed)| (stored.clone(), replayed.clone()))
-            .collect::<Vec<_>>();
-        for (stored, replayed) in based {
+        let mut scalars = None;
+        for &i in indices {
+            let stored = &self.stored.design.parameters[i];
+            let replayed = &self.replayed.design.parameters[i];
             let own = configuration.overrides.parameters.get(&stored.id);
             let stated = own != before.overrides.parameters.get(&stored.id);
-            let value = value_in(&replayed, configuration);
-            if !stated && (active || value == value_in(&stored, before)) {
+            if !stated && (active || stored == replayed) {
+                continue;
+            }
+            let value = value_in(replayed, configuration);
+            if !stated && value == value_in(stored, before) {
                 continue;
             }
             let written = match &value {
                 _ if active => Err("the active configuration states no value of its own".into()),
-                Some(value) => self.write_configuration_value(before, &replayed, value),
+                Some(value) => {
+                    let places = scalars.get_or_insert_with(|| {
+                        lane.map(|lane| self.configuration_scalars(lane))
+                            .unwrap_or_default()
+                    });
+                    Self::write_configuration_value(
+                        &mut self.native,
+                        places.get(&stored.id).copied(),
+                        replayed,
+                        value,
+                    )
+                }
                 None => Err("no literal states its value".into()),
             };
             if !stated {
@@ -203,41 +236,22 @@ impl Patcher<'_> {
     /// Writes `value` to the scalar that states `parameter` in the lane of
     /// `configuration`.
     fn write_configuration_value(
-        &mut self,
-        configuration: &DesignConfiguration,
+        native: &mut crate::native::SldprtNative,
+        place: Option<(usize, usize)>,
         parameter: &DesignParameter,
         value: &ParameterValue,
     ) -> Result<(), Unwritable> {
-        let (lane, scalar) = self
-            .configuration_scalar(&configuration.id, &parameter.id)
-            .ok_or("no stored scalar of the configuration states the parameter")?;
+        let (lane, scalar) =
+            place.ok_or("no stored scalar of the configuration states the parameter")?;
         let value = history_value(parameter.kind.as_ref(), value)
             .ok_or("the decoder reads no such value")?;
         let number = scalar_number(&value).ok_or("a stored scalar holds a number")?;
-        Ok(write_scalar(&mut self.native, lane, scalar, number)?)
+        Ok(write_scalar(native, lane, scalar, number)?)
     }
 
-    /// The place of the one scalar that states the parameter in the lane of
-    /// the configuration.
-    fn configuration_scalar(
-        &self,
-        configuration: &ConfigurationId,
-        parameter: &ParameterId,
-    ) -> Option<(usize, usize)> {
+    /// Index unambiguous scalars by parameter for one configuration lane.
+    fn configuration_scalars(&self, lane_index: usize) -> HashMap<ParameterId, (usize, usize)> {
         let read = &self.source;
-        let parameter = read
-            .parameters
-            .iter()
-            .find(|candidate| candidate.id == *parameter)
-            .filter(|parameter| !is_reference_relation_parameter(&parameter.properties))?;
-        let owner = parameter.owner.as_ref()?;
-        let record = &read.nodes.iter().find(|node| node.id == *owner)?.native_ref;
-        let (_, lane_index) = configuration_lane_assignments(
-            read.configurations.iter().map(Configuration::slot),
-            &self.native.feature_input_lanes,
-        )
-        .into_iter()
-        .find(|(index, _)| read.configurations[*index].id == *configuration)?;
         let lane = &self.native.feature_input_lanes[lane_index];
         let names = lane
             .names
@@ -253,29 +267,58 @@ impl Patcher<'_> {
             .filter_map(|feature| object_names.of(feature).map(|name| (name.offset, feature)))
             .collect::<Vec<_>>();
         starts.sort_by_key(|(offset, _)| *offset);
-        let position = starts
-            .iter()
-            .position(|(_, feature)| feature.id == *record)?;
-        let start = starts[position].0;
-        let end = starts.get(position + 1).map(|(offset, _)| *offset);
-        let mut candidates = BTreeMap::<bool, Vec<usize>>::new();
+        let mut candidates = HashMap::new();
         for (at, scalar) in lane.scalars.iter().enumerate() {
-            let inside = scalar.offset > start && end.is_none_or(|end| scalar.offset < end);
-            if !inside || names.get(scalar.name.as_str()) != Some(&parameter.name.as_str()) {
+            let next = starts.partition_point(|(offset, _)| *offset < scalar.offset);
+            if next == 0
+                || starts
+                    .get(next)
+                    .is_some_and(|(offset, _)| *offset == scalar.offset)
+            {
                 continue;
             }
+            let Some(&name) = names.get(scalar.name.as_str()) else {
+                continue;
+            };
             let driving = match scalar.role {
                 FeatureInputScalarRole::Driving => true,
                 FeatureInputScalarRole::Native => false,
                 FeatureInputScalarRole::Display => continue,
             };
-            candidates.entry(driving).or_default().push(at);
+            candidates
+                .entry((next - 1, name))
+                .and_modify(|entry: &mut (bool, Option<usize>)| {
+                    if driving && !entry.0 {
+                        *entry = (true, Some(at));
+                    } else if driving == entry.0 {
+                        entry.1 = None;
+                    }
+                })
+                .or_insert((driving, Some(at)));
         }
-        let (_, candidates) = candidates.pop_last()?;
-        match candidates.as_slice() {
-            [scalar] => Some((lane_index, *scalar)),
-            _ => None,
-        }
+        let positions = starts
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, (_, f))| (f.id.as_str(), i))
+            .collect::<HashMap<_, _>>();
+        let nodes = read
+            .nodes
+            .iter()
+            .rev()
+            .map(|n| (&n.id, n.native_ref.as_str()))
+            .collect::<HashMap<_, _>>();
+        read.parameters
+            .iter()
+            .filter_map(|p| {
+                if is_reference_relation_parameter(&p.properties) {
+                    return None;
+                }
+                let position = positions.get(nodes.get(p.owner.as_ref()?)?)?;
+                let at = candidates.get(&(*position, p.name.as_str()))?.1?;
+                Some((p.id.clone(), (lane_index, at)))
+            })
+            .collect()
     }
 
     /// Makes `active` the active configuration of the scope at `at`.

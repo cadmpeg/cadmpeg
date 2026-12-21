@@ -6,6 +6,7 @@ use crate::design::sketches::{
 };
 
 use crate::design::feature_project::unique_feature_match;
+use crate::history_records::fast_map::FastSet;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -13,7 +14,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
-use std::collections::HashSet;
 
 /// The roles a group that a Loft section-list entry names can have.
 pub(crate) const LOFT_SECTION_ROLES: [DesignOperandRole; 4] = [
@@ -81,7 +81,7 @@ pub(crate) fn loft_groups<'a>(
         .iter()
         .chain(&rails)
         .map(|group| group.record_index)
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     if named.len() != sections.len() + rails.len() {
         return Err("two list entries name one group");
     }
@@ -197,7 +197,7 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
         }
     }
     let close = |a: Point3, b: Point3| (a.x - b.x).hypot(a.y - b.y).hypot(a.z - b.z) <= tolerance;
-    let mut unused = HashSet::new();
+    let mut unused = FastSet::default();
     for index in 0..edges.len() {
         unused.insert(index);
     }

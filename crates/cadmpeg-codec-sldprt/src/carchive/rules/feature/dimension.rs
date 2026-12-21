@@ -9,6 +9,7 @@ use super::{
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
 use crate::carchive::reader::{bad, Ptr, Reader, Res, Stop, V};
 use crate::carchive::rules::favhandle::view_block_end;
+use crate::layout::dimension_handle_end_before_5000 as end_before_5000;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::reference_dimension_prefix as ref_dim_prefix;
 use crate::layout::spatial_dim_handle_head as spatial_head;
@@ -26,6 +27,19 @@ const DISPLAY_GAP_LATE_VERSION: u32 = 14000;
 /// The bytes a display dimension writes between its identifiers and its string, in a file whose `swVersion` is
 /// below [`DISPLAY_GAP_VERSION`].
 const DISPLAY_GAP_BEFORE_11000: usize = 105;
+
+/// The `swVersion` whose display dimension writes [`DISPLAY_GAP_7000`] bytes between its identifiers and its
+/// `CString`.
+const DISPLAY_GAP_7000_VERSION: u32 = 7000;
+
+/// The bytes a display dimension writes between its identifiers and its `CString` in a file of
+/// [`DISPLAY_GAP_7000_VERSION`].
+const DISPLAY_GAP_7000: usize = 101;
+
+/// The bytes a display dimension writes between its identifiers and its `CString` below
+/// [`DISPLAY_GAP_7000_VERSION`].
+const DISPLAY_GAP_BEFORE_7000: usize =
+    crate::layout::display_object_string_before_7000::STRING_MARK;
 
 /// The bytes a display dimension writes between its identifiers and its string, in a file whose `swVersion` is
 /// [`DISPLAY_GAP_VERSION`] or above and below [`DISPLAY_GAP_LATE_VERSION`].
@@ -112,10 +126,11 @@ const REF_DIM_EXTRA_ZERO_VERSION: u32 = 19000;
 /// The zero bytes at the end of a `moRefDim2E_c` object.
 const REF_DIM_END_ZEROS: usize = 9;
 
-/// `moRefDimHandle_c`: the dimension handle's prefix and a `moRefDim2E_c` object that the handle opens in place.
+/// `moRefDimHandle_c`: the dimension handle's prefix and a `moRefDim2E_c` (two entities) or
+/// `moRefDim1E_c` (one entity) object that the handle opens in place.
 pub(crate) fn refdimhandle(r: &mut Reader<'_>) -> Res<V> {
     dimhandle_prefix(r)?;
-    let dimension = r.ptr(Some(&["moRefDim2E_c"]))?;
+    let dimension = r.ptr(Some(&["moRefDim2E_c", "moRefDim1E_c"]))?;
     Ok(V::from(dimension))
 }
 
@@ -162,13 +177,29 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
     }
     let ids = u32s(r, k)?;
     let version = ver_or(r, 99999);
-    r.skip(if version < DISPLAY_GAP_VERSION {
+    let gap = if version == DISPLAY_GAP_7000_VERSION {
+        DISPLAY_GAP_7000
+    } else if version < DISPLAY_GAP_7000_VERSION {
+        DISPLAY_GAP_BEFORE_7000
+    } else if version < super::FIRST_BLOCK_CONTAINER_VERSION {
+        // No layout is stated between 7000 and 8000: the gap of 7000 or of 8000 after which a `CString` stands.
+        let found = [DISPLAY_GAP_7000, DISPLAY_GAP_BEFORE_11000]
+            .into_iter()
+            .find(|&gap| r.eq(r.p + gap, &FFFEFF));
+        if let Some(gap) = found {
+            r.layout_assumptions.push(format!(
+                "display dimension of swVersion {version}: assume a {gap}-byte gap before its string"
+            ));
+        }
+        found.unwrap_or(DISPLAY_GAP_7000)
+    } else if version < DISPLAY_GAP_VERSION {
         DISPLAY_GAP_BEFORE_11000
     } else if version < DISPLAY_GAP_LATE_VERSION {
         DISPLAY_GAP
     } else {
         DISPLAY_GAP_LATE
-    });
+    };
+    r.skip(gap);
     if r.eq(r.p, &FFFEFF) {
         r.cstring()?;
     } else {
@@ -261,9 +292,7 @@ fn dimhandle_prefix(r: &mut Reader<'_>) -> Res<()> {
         && r.eq(r.p + DIM_HANDLE_BARE_ZEROS, &[0x00, 0xff, 0xff, 0xff, 0xff])
     {
         r.skip(DIM_HANDLE_BARE_ZEROS);
-        r.expect_bytes(&[0x00, 0xff, 0xff, 0xff, 0xff], "dim handle -1")?;
-        r.expect_zeros(6, "dim handle 6 zero")?;
-        return Ok(());
+        return dimhandle_sentinel(r);
     }
     if ver_or(r, 99999) < DIM_HANDLE_FF_VERSION {
         r.skip(DIM_HANDLE_LEAD);
@@ -300,11 +329,32 @@ fn dimhandle_tail(r: &mut Reader<'_>) -> Res<()> {
     dimhandle_sentinel(r)
 }
 
+/// The zero byte, i32 `-1` and zero bytes that end a dimension handle.
 fn dimhandle_sentinel(r: &mut Reader<'_>) -> Res<()> {
     r.expect_bytes(&[0x00, 0xff, 0xff, 0xff, 0xff], "dim handle -1")?;
-    r.expect_zeros(6, "dim handle 6 zero")?;
+    if ver_or(r, u32::MAX) >= DIM_HANDLE_ZEROS_VERSION {
+        r.expect_zeros(DIM_HANDLE_END_ZEROS, "dim handle 6 zero")?;
+        return Ok(());
+    }
+    r.expect_bytes(&end_before_5000::ZEROS_VALUE, "dim handle 2 zero")?;
+    if r.zeros(
+        r.p,
+        DIM_HANDLE_END_ZEROS - end_before_5000::ZEROS_VALUE.len(),
+    ) {
+        // The rest of the six zero bytes of a later file stands where the handle's next field does.
+        return Err(bad(format!(
+            "dim handle zero bytes of a later file at +{}",
+            r.p
+        )));
+    }
     Ok(())
 }
+
+/// The zero bytes after a dimension handle's i32 `-1`.
+const DIM_HANDLE_END_ZEROS: usize = 6;
+
+/// The first `swVersion` whose dimension handle writes [`DIM_HANDLE_END_ZEROS`] zero bytes after its i32 `-1`.
+const DIM_HANDLE_ZEROS_VERSION: u32 = 5000;
 
 /// The zero bytes a dimension handle with no component writes before its
 /// i32 `-1`.
@@ -330,6 +380,9 @@ const SK_DIM_HANDLE_SPLINE_REACH: usize = 512;
 /// one, before its last `CString`.
 const SK_DIM_HANDLE_LONG_TAIL: usize = 4;
 
+/// The largest u16 that ends a sketch dimension handle's entity handle list.
+const SK_DIM_UNIT_END_MAX: u16 = 2;
+
 /// The zero bytes before a sketch dimension handle's entity handle list.
 const SK_DIM_UNIT_LEAD: usize = 6;
 
@@ -343,6 +396,26 @@ const SK_DIM_UNIT_WORD_MAX: u16 = 16;
 /// The most zero bytes between that list's words and the strings.
 const SK_DIM_UNIT_TAIL_REACH: usize = 32;
 
+/// The most zero bytes before a sketch dimension handle's late unit words.
+const SK_DIM_UNIT_LATE_REACH: usize = 64;
+
+/// Where the strings start after the late form of an entity handle list's end: zero bytes, three
+/// non-zero u16 flags and ten zero bytes.
+pub(crate) fn late_unit_words_end(r: &Reader<'_>) -> Option<usize> {
+    (0..=SK_DIM_UNIT_LATE_REACH)
+        .step_by(2)
+        .find(|&z| {
+            r.zeros(r.p, z)
+                && (0..3).all(|i| {
+                    r.pu16(r.p + z + 2 * i)
+                        .is_ok_and(|w| w != 0 && w <= SK_DIM_UNIT_WORD_MAX)
+                })
+                && r.zeros(r.p + z + 6, SK_DIM_UNIT_WORDS)
+                && r.eq(r.p + z + 6 + SK_DIM_UNIT_WORDS, &FFFEFF)
+        })
+        .map(|z| r.p + z + 6 + SK_DIM_UNIT_WORDS)
+}
+
 /// The bytes between a sketch dimension handle's entity handle list words
 /// and its strings: a u32, two u16 flags and u16 `0`, as after the reference
 /// of a handle without the list; or zero bytes.
@@ -354,6 +427,10 @@ pub(crate) fn unit_list_tail(r: &mut Reader<'_>) -> Res<()> {
         && r.eq(r.p + SK_DIM_UNIT_WORDS, &FFFEFF)
     {
         r.skip(SK_DIM_UNIT_WORDS);
+        return Ok(());
+    }
+    if let Some(end) = late_unit_words_end(r) {
+        r.p = end;
         return Ok(());
     }
     let Some(z) = (0..SK_DIM_UNIT_TAIL_REACH).find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &FFFEFF))
@@ -381,7 +458,7 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
         });
         let mut units = Vec::new();
         if r.zeros(r.p, SK_DIM_UNIT_LEAD) && objat(r, r.p + SK_DIM_UNIT_LEAD + 2) {
-            // A list of entity handles, each after a u16, then u16 `0`, three
+            // A list of entity handles, each after a u16, then u16 `0`, `1` or `2`, three
             // u16 and zero bytes before the strings.
             r.skip(SK_DIM_UNIT_LEAD);
             r.st.sk.set_handle_units(true);
@@ -395,7 +472,7 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
             let read = read();
             r.st.sk.set_handle_units(false);
             read?;
-            if r.u16()? > 1 {
+            if r.u16()? > SK_DIM_UNIT_END_MAX {
                 return Err(bad(format!("dimension handle unit end at +{}", r.p - 2)));
             }
             for _ in 0..3 {
@@ -539,7 +616,7 @@ pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
             );
             Ok(Some(value))
         }
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             r.restore(saved);
             Ok(None)

@@ -3,6 +3,7 @@
 use super::super::{LEGACY_SKETCH_MARKER, SKETCH_MARKER};
 use super::{
     bind_detached_legacy_sketch_objects, bind_resolved_curve_vertices, bind_scalar_operands,
+    bind_scalar_operands_beside, bind_unresolved_detached_sketch_objects,
     normalize_indexed_curve_entities, represented_sketch_features,
 };
 use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
@@ -253,8 +254,10 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         sketch_entities: Vec::new(),
     };
     let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
+        None,
     )
     .unwrap();
     let pattern = &operands["pattern-native"];
@@ -267,6 +270,48 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         ["seed-native"]
     );
     assert!(pattern.axes.is_empty());
+    let mut history = history;
+    let mut lane = lane;
+    let mut second = history.features[1].clone();
+    second.id = "second-seed".into();
+    second.source_id = FeatureSource::from_value(220);
+    second.name = "Seed2".into();
+    history.features.push(second);
+    let mut identity = lane.generated_surface_identities[0].clone();
+    identity.feature_source_id = 220_u32.try_into().unwrap();
+    identity.components[1].type_signature = signature(220, 2).into();
+    lane.generated_surface_identities.push(identity);
+    let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
+        std::slice::from_ref(&history),
+        std::slice::from_ref(&lane),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        operands["pattern-native"]
+            .seeds
+            .iter()
+            .map(|seed| seed.id.as_str())
+            .collect::<Vec<_>>(),
+        ["seed-native", "second-seed"]
+    );
+    let mut other_history = history.clone();
+    other_history.id = "other-history".into();
+    other_history.features.remove(0);
+    for feature in &mut other_history.features {
+        feature.parent = other_history.id.clone();
+        feature.id.push_str("-other");
+    }
+    let histories = [history, other_history];
+    let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
+        &histories,
+        std::slice::from_ref(&lane),
+        None,
+    )
+    .unwrap();
+    assert_eq!(operands["pattern-native"].seeds[0].id, "seed-native");
 }
 
 #[test]
@@ -285,8 +330,7 @@ fn circular_pattern_axis_binds_from_unique_temporary_axis() {
     payload[declaration + temporary_axis::HANDLES
         ..declaration + temporary_axis::HANDLES + temporary_axis::HANDLES_VALUE.len()]
         .copy_from_slice(&temporary_axis::HANDLES_VALUE);
-    payload[declaration + temporary_axis::STREAM_ADDRESS
-        ..declaration + temporary_axis::STREAM_ADDRESS + 4]
+    payload[declaration + temporary_axis::VERSION..declaration + temporary_axis::VERSION + 4]
         .copy_from_slice(&5000u32.to_le_bytes());
     for (index, value) in [0.012f64, -0.034, 0.056, 0.1, 0.2, 0.3, 0.0, 1.0, 0.0]
         .into_iter()
@@ -350,8 +394,10 @@ fn circular_pattern_axis_binds_from_unique_temporary_axis() {
         sketch_entities: Vec::new(),
     };
     let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
+        None,
     )
     .unwrap();
     let [axis] = operands["pattern-native"].axes.as_slice() else {
@@ -640,4 +686,359 @@ fn detached_spatial_relation_group_binds_by_its_complete_dimension_signature() {
         .sketch_entities
         .iter()
         .all(|entity| entity.feature_ref.is_none()));
+}
+
+const CONFIG_LANE: &str = "sldprt:feature-input:config-objects#1";
+
+fn user_sketch(id: &str, source: u32, ordinal: u32, name: &str) -> NativeFeature {
+    NativeFeature {
+        id: id.into(),
+        parent: "history".into(),
+        xml_tag: "Sketch".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(source),
+        ordinal,
+        name: name.into(),
+        kind: "ProfileFeature".into(),
+        input_class: Some("moProfileFeature_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    }
+}
+
+fn sketch_history(features: Vec<NativeFeature>) -> FeatureHistory {
+    FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features,
+    }
+}
+
+fn detached_point(lane: &str, id: &str, offset: u64) -> SketchInputEntity {
+    let mut point = SketchInputEntity::new(
+        String::from(id),
+        String::from(lane),
+        0,
+        offset,
+        SketchInputKind::Point,
+    );
+    point.feature_ref = None;
+    point.with_test_identity(Some(1), None)
+}
+
+fn feature_input_lane(
+    id: &str,
+    length: usize,
+    classes: Vec<FeatureInputClass>,
+    names: Vec<FeatureInputName>,
+    sketch_entities: Vec<SketchInputEntity>,
+) -> FeatureInputLane {
+    FeatureInputLane {
+        id: id.into(),
+        configuration: None,
+        native_payload: vec![0; length].into(),
+        classes,
+        names,
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities,
+    }
+}
+
+#[test]
+fn detached_runs_after_the_first_dimension_handle_pair_where_only_with_them_the_counts_match() {
+    let history = sketch_history(vec![
+        user_sketch("first", 3, 0, "Sketch2"),
+        user_sketch("second", 4, 1, "Sketch4"),
+    ]);
+    let mut lane = feature_input_lane(
+        CONFIG_LANE,
+        12_000,
+        vec![FeatureInputClass {
+            id: "handle".into(),
+            parent: CONFIG_LANE.into(),
+            ordinal: 0,
+            offset: 5_000,
+            name: "moFeatureDimHandle_c".into(),
+        }],
+        Vec::new(),
+        vec![
+            detached_point(CONFIG_LANE, "a", 100),
+            detached_point(CONFIG_LANE, "b", 200),
+            detached_point(CONFIG_LANE, "c", 6_000),
+        ],
+    );
+
+    bind_detached_legacy_sketch_objects(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        std::slice::from_ref(&history),
+        &HashSet::new(),
+        &mut lane,
+    )
+    .unwrap();
+
+    let owners = lane
+        .sketch_entities
+        .iter()
+        .map(|entity| entity.feature_ref.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(owners, [Some("first"), Some("first"), Some("second")]);
+}
+
+#[test]
+fn a_sketch_alias_owns_no_detached_run_where_the_other_owners_pair_with_the_runs() {
+    let history = |alias: &str| {
+        sketch_history(vec![
+            user_sketch("drawn", 3, 0, "Sketch1"),
+            user_sketch("alias", 5, 1, alias),
+        ])
+    };
+    let lane = || {
+        feature_input_lane(
+            CONFIG_LANE,
+            12_000,
+            vec![FeatureInputClass {
+                id: "handle".into(),
+                parent: CONFIG_LANE.into(),
+                ordinal: 0,
+                offset: 50,
+                name: "moFeatureDimHandle_c".into(),
+            }],
+            Vec::new(),
+            vec![
+                detached_point(CONFIG_LANE, "a", 100),
+                detached_point(CONFIG_LANE, "b", 200),
+            ],
+        )
+    };
+    let owners = |history: &FeatureHistory, bases: Vec<NativeFeature>| {
+        let mut history = history.clone();
+        let represented = bases
+            .iter()
+            .map(|base| base.id.clone())
+            .collect::<HashSet<_>>();
+        history.features.extend(bases);
+        let mut lane = lane();
+        bind_detached_legacy_sketch_objects(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            std::slice::from_ref(&history),
+            &represented,
+            &mut lane,
+        )
+        .unwrap();
+        lane.sketch_entities
+            .iter()
+            .map(|entity| entity.feature_ref.clone())
+            .collect::<Vec<_>>()
+    };
+    let base = |id: &str, source: u32| user_sketch(id, source, 2, "Sketch3");
+    let drawn = Some("drawn".to_owned());
+    assert_eq!(
+        owners(&history("Sketch3<5>"), vec![base("base", 4)]),
+        [drawn.clone(), drawn]
+    );
+    // A `<n>` name whose base is no sketch of the history is an owner.
+    assert_eq!(owners(&history("Sketch3<5>"), Vec::new()), [None, None]);
+    // A `<n>` name whose record differs from its base's is an owner.
+    let mut differing = base("base", 4);
+    differing.parameters.insert(
+        cadmpeg_core::text::NonBlankString::new("D1").unwrap(),
+        "0.01".into(),
+    );
+    assert_eq!(
+        owners(&history("Sketch3<5>"), vec![differing]),
+        [None, None]
+    );
+    let mut reclassed = base("base", 4);
+    reclassed.input_class = Some("moSketch_c".into());
+    assert_eq!(
+        owners(&history("Sketch3<5>"), vec![reclassed]),
+        [None, None]
+    );
+    // A `<n>` name with more than one matching base is an owner.
+    assert_eq!(
+        owners(
+            &history("Sketch3<5>"),
+            vec![base("base", 4), base("second-base", 6)]
+        ),
+        [None, None]
+    );
+}
+
+#[test]
+fn a_sketch_that_a_main_lane_represents_owns_no_detached_run() {
+    const MAIN_LANE: &str = "sldprt:feature-input:resolved-features#1";
+    let history = sketch_history(vec![
+        user_sketch("drawn", 3, 0, "Sketch2"),
+        user_sketch("detached", 4, 1, "Sketch3"),
+    ]);
+    let mut main_point = detached_point(MAIN_LANE, "main", 40);
+    main_point.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.01, 0.02]);
+    let main = feature_input_lane(
+        MAIN_LANE,
+        200,
+        Vec::new(),
+        vec![FeatureInputName {
+            id: "name".into(),
+            parent: MAIN_LANE.into(),
+            ordinal: 0,
+            offset: 20,
+            object_id: None,
+            value: "Sketch2".into(),
+        }],
+        vec![main_point],
+    );
+    let mut lanes = [feature_input_lane(
+        CONFIG_LANE,
+        400,
+        Vec::new(),
+        Vec::new(),
+        vec![detached_point(CONFIG_LANE, "run", 100)],
+    )];
+    assert_eq!(
+        represented_sketch_features(std::slice::from_ref(&history), std::slice::from_ref(&main)),
+        HashSet::from([String::from("drawn")])
+    );
+
+    bind_scalar_operands_beside(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        std::slice::from_ref(&history),
+        &mut lanes,
+        std::slice::from_ref(&main),
+        cadmpeg_ir::units::Tolerances::default().linear,
+    )
+    .unwrap();
+
+    assert_eq!(
+        lanes[0].sketch_entities[0].feature_ref.as_deref(),
+        Some("detached")
+    );
+}
+
+#[test]
+fn a_sketch_that_a_main_lane_represents_owns_no_detached_run_after_projection() {
+    use crate::design_read::nodes::{Node, Role};
+    use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+    const MAIN_LANE: &str = "sldprt:feature-input:resolved-features#1";
+    let history = sketch_history(vec![
+        user_sketch("drawn", 3, 0, "Sketch2"),
+        user_sketch("detached", 4, 1, "Sketch3"),
+    ]);
+    let mut main_point = detached_point(MAIN_LANE, "main", 40);
+    main_point.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.01, 0.02]);
+    let main = feature_input_lane(
+        MAIN_LANE,
+        200,
+        Vec::new(),
+        vec![FeatureInputName {
+            id: "name".into(),
+            parent: MAIN_LANE.into(),
+            ordinal: 0,
+            offset: 20,
+            object_id: None,
+            value: "Sketch2".into(),
+        }],
+        vec![main_point],
+    );
+    let mut lanes = [feature_input_lane(
+        CONFIG_LANE,
+        400,
+        Vec::new(),
+        Vec::new(),
+        vec![detached_point(CONFIG_LANE, "run", 100)],
+    )];
+    let node = |id: &str, native_ref: &str, role| Node {
+        id: FeatureId::mint(id).expect("identity grammar"),
+        name: None,
+        suppressed: false,
+        native_ref: native_ref.into(),
+        role,
+        references: Vec::new(),
+        repeats: None,
+    };
+    // The main-lane sketch is not projected yet; the detached sketch is.
+    let nodes = [
+        node("synthetic:test:id#drawn", "drawn", Role::Sketch(None)),
+        node(
+            "synthetic:test:id#detached",
+            "detached",
+            Role::Sketch(Some(
+                SketchId::mint("synthetic:test:id#sketch").expect("identity grammar"),
+            )),
+        ),
+    ];
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let linear = cadmpeg_ir::units::Tolerances::default().linear;
+    bind_scalar_operands_beside(
+        &ctx,
+        std::slice::from_ref(&history),
+        &mut lanes,
+        std::slice::from_ref(&main),
+        linear,
+    )
+    .unwrap();
+
+    bind_unresolved_detached_sketch_objects(
+        &ctx,
+        &nodes,
+        std::slice::from_ref(&history),
+        &mut lanes,
+        std::slice::from_ref(&main),
+        linear,
+    )
+    .unwrap();
+
+    assert_eq!(
+        lanes[0].sketch_entities[0].feature_ref.as_deref(),
+        Some("detached")
+    );
+}
+
+#[test]
+fn detached_runs_after_a_dimension_handle_before_every_marker_pair_with_the_owners() {
+    let history = sketch_history(vec![user_sketch("only", 3, 0, "Sketch2")]);
+    let mut lane = feature_input_lane(
+        CONFIG_LANE,
+        8_000,
+        vec![FeatureInputClass {
+            id: "handle".into(),
+            parent: CONFIG_LANE.into(),
+            ordinal: 0,
+            offset: 50,
+            name: "moFeatureDimHandle_c".into(),
+        }],
+        Vec::new(),
+        vec![
+            detached_point(CONFIG_LANE, "a", 100),
+            detached_point(CONFIG_LANE, "b", 200),
+        ],
+    );
+
+    bind_detached_legacy_sketch_objects(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        std::slice::from_ref(&history),
+        &HashSet::new(),
+        &mut lane,
+    )
+    .unwrap();
+
+    let owners = lane
+        .sketch_entities
+        .iter()
+        .map(|entity| entity.feature_ref.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(owners, [Some("only"), Some("only")]);
 }

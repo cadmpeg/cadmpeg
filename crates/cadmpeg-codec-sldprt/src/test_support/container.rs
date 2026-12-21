@@ -324,3 +324,103 @@ pub(crate) fn native_padding_fixture(root_only: &[u8], fill: u8) -> Vec<u8> {
     output.resize(footer + 42, fill);
     output
 }
+
+/// The sector size of the shared CFB fixture.
+pub(crate) const CFB_SECTOR: usize = 512;
+
+/// Regular sector `sector` of a CFB file with 512-byte sectors.
+pub(crate) fn cfb_sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {
+    let start = (sector + 1) * CFB_SECTOR;
+    &mut file[start..start + CFB_SECTOR]
+}
+
+/// The shared CFB fixture with a second regular stream `name` in sectors 10
+/// to 17: `stream`, padded with zero bytes to the 4096 bytes it declares.
+pub(crate) fn compound_with_stream(name: &str, stream: &[u8]) -> Vec<u8> {
+    use cadmpeg_test_support::bytes::{put_u16, put_u32};
+    let mut file = cadmpeg_test_support::compound::compound_fixture();
+    assert!(stream.len() <= 8 * CFB_SECTOR);
+    file.extend_from_slice(stream);
+    file.extend_from_slice(&[0; 8 * CFB_SECTOR][stream.len()..]);
+    let fat = cfb_sector_mut(&mut file, 9);
+    for sector in 10..17 {
+        put_u32(fat, sector * 4, u32::try_from(sector + 1).unwrap());
+    }
+    put_u32(fat, 17 * 4, 0xffff_fffe);
+    let directory = cfb_sector_mut(&mut file, 0);
+    put_u32(directory, 128 + 72, 2);
+    let entry = &mut directory[2 * 128..3 * 128];
+    let units = name.encode_utf16().collect::<Vec<_>>();
+    for (index, unit) in units.iter().enumerate() {
+        put_u16(entry, index * 2, *unit);
+    }
+    put_u16(entry, 64, u16::try_from((units.len() + 1) * 2).unwrap());
+    entry[66] = 2;
+    entry[67] = 0;
+    entry[68..80].fill(0xff);
+    put_u32(entry, 116, 10);
+    entry[120..128].copy_from_slice(&4096_u64.to_le_bytes());
+    file
+}
+
+/// `bytes` as one implode member (spec §1): literal mode `0`, dictionary
+/// code `4`, each byte an uncoded literal, then the end marker.
+pub(crate) fn imploded_literals(bytes: &[u8]) -> Vec<u8> {
+    let mut member = vec![0, 4];
+    let mut written = 0_usize;
+    let mut put = |value: u32, count: usize| {
+        for index in 0..count {
+            if written.is_multiple_of(8) {
+                member.push(0);
+            }
+            if (value >> index) & 1 == 1 {
+                *member.last_mut().unwrap() |= 1 << (written % 8);
+            }
+            written += 1;
+        }
+    };
+    for &byte in bytes {
+        put(0, 1);
+        put(u32::from(byte), 8);
+    }
+    // A copy flag, length symbol 15 (canonical code 1111111, stored
+    // inverted) and the extra bits 255: the end length 519.
+    put(1, 1);
+    put(0, 7);
+    put(255, 8);
+    member
+}
+
+pub(crate) fn scrub_property_fixture(codepage: u16, text: &[u8]) -> Vec<u8> {
+    let mut source = cadmpeg_test_support::compound::compound_fixture();
+    let name = "\u{5}SummaryInformation";
+    let entry = &mut source[640..768];
+    entry[..64].fill(0);
+    for (index, unit) in name.encode_utf16().chain(std::iter::once(0)).enumerate() {
+        entry[index * 2..index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    entry[64..66].copy_from_slice(
+        &((u16::try_from(name.encode_utf16().count()).unwrap() + 1) * 2).to_le_bytes(),
+    );
+    let stream = &mut source[1024..5120];
+    stream.fill(0);
+    stream[..2].copy_from_slice(&0xfffe_u16.to_le_bytes());
+    stream[24..28].copy_from_slice(&1_u32.to_le_bytes());
+    stream[28..44].copy_from_slice(&[
+        0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3,
+        0xd9,
+    ]);
+    stream[44..48].copy_from_slice(&48_u32.to_le_bytes());
+    stream[48..52].copy_from_slice(&(40_u32 + u32::try_from(text.len()).unwrap()).to_le_bytes());
+    stream[52..56].copy_from_slice(&2_u32.to_le_bytes());
+    stream[56..60].copy_from_slice(&1_u32.to_le_bytes());
+    stream[60..64].copy_from_slice(&24_u32.to_le_bytes());
+    stream[64..68].copy_from_slice(&2_u32.to_le_bytes());
+    stream[68..72].copy_from_slice(&32_u32.to_le_bytes());
+    stream[72..76].copy_from_slice(&2_u32.to_le_bytes());
+    stream[76..78].copy_from_slice(&codepage.to_le_bytes());
+    stream[80..84].copy_from_slice(&30_u32.to_le_bytes());
+    stream[84..88].copy_from_slice(&8_u32.to_le_bytes());
+    stream[88..88 + text.len()].copy_from_slice(text);
+    source
+}

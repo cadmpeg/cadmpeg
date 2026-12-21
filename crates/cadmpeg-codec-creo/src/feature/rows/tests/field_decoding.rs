@@ -83,6 +83,24 @@ fn named_datum_row_decodes_one_geometry_table() {
     );
 }
 
+#[test]
+fn overlapping_replay_arrays_are_not_a_pair() {
+    // Array ends can pass the next opener because an id byte may itself be an
+    // opener: here the first array's five ids run from offset 2 to 7 and swallow
+    // the opener at 4. Ranges between opener-sorted arrays are then inverted.
+    let body = b"\xf8\x05\x01\x02\xf8\x01\x03\xf8\x01\x04".to_vec();
+    let len = body.len();
+    let row = FeatureRow {
+        feature_id: 7,
+        root_schema_class: None,
+        stream_offset: 0,
+        body: body.try_into().expect("two-byte row body"),
+        body_offset: 0,
+        offset: 0,
+    };
+    assert!(super::super::explicit_replay_pair_before_suffix(&row, len).is_none());
+}
+
 fn affected_row() -> FeatureRow {
     FeatureRow {
         feature_id: 7,

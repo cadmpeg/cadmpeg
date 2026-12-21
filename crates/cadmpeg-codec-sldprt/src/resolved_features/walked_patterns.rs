@@ -9,6 +9,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::axes::line_segment;
 use super::scalars::FeatureObjectNames;
 use super::selections::generated_surface_identities;
 use crate::carchive::reader::V;
@@ -43,6 +44,9 @@ pub(crate) struct WalkedCircular {
     pub(crate) seeds: Option<Vec<String>>,
     /// A point on the axis, in millimetres, and the unit axis direction.
     pub(crate) axis: Option<(FinitePoint3, UnitVector3)>,
+    /// The start and the end of the segment of the axis line, in
+    /// millimetres, where the axis reference is an `moLineRef_w`.
+    pub(crate) segment: Option<(FinitePoint3, FinitePoint3)>,
     /// The name of the dimension that holds the instance count, and the count.
     pub(crate) count: Option<(String, u32)>,
     /// The name of the dimension that holds the angle, and the angle in
@@ -86,6 +90,11 @@ pub(crate) fn walked_circular(
         }
         Some((origin, UnitVector3::normalized(raw)?))
     });
+    let segment = pattern
+        .axis
+        .zip(axis)
+        .filter(|_| pattern.axis_line)
+        .and_then(|((tail, _), (origin, direction))| line_segment(origin, direction, tail[0]));
     let listed_value = |class: &str| {
         let mut values = pattern
             .parameters
@@ -110,6 +119,7 @@ pub(crate) fn walked_circular(
     Some(WalkedCircular {
         seeds,
         axis,
+        segment,
         count,
         angle,
     })
@@ -128,6 +138,7 @@ pub(crate) fn enrich_circular_patterns(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut lanes = walked.keys().collect::<Vec<_>>();
     lanes.sort_unstable();
+    let mut discovered = feature_lanes.iter().map(|_| None).collect::<Vec<_>>();
     for history in histories.iter_mut() {
         let mut updates = Vec::new();
         for (index, feature) in history.features.iter().enumerate() {
@@ -137,8 +148,8 @@ pub(crate) fn enrich_circular_patterns(
                 continue;
             }
             let mut other_sources = false;
-            for lane in feature_lanes {
-                other_sources |= interval_states_other_sources(lane, history, feature)?;
+            for (lane, cache) in feature_lanes.iter().zip(&mut discovered) {
+                other_sources |= interval_states_other_sources(lane, history, feature, cache)?;
             }
             if other_sources {
                 continue;
@@ -151,8 +162,13 @@ pub(crate) fn enrich_circular_patterns(
                         .any(|pattern| pattern.pattern.as_deref() == Some(feature.name.as_str()))
                 })
                 .map(|lane| {
-                    walked_circular(walked, lane, &feature.name, |name| {
+                    let reading = walked_circular(walked, lane, &feature.name, |name| {
                         feature.parameters.contains_key(name)
+                    })?;
+                    // The record fields hold no segment, so lanes may disagree on it.
+                    Some(WalkedCircular {
+                        segment: None,
+                        ..reading
                     })
                 })
                 .collect::<Option<Vec<_>>>();
@@ -180,6 +196,7 @@ fn interval_states_other_sources(
     lane: &FeatureInputLane,
     history: &FeatureHistory,
     pattern: &Feature,
+    cache: &mut Option<Vec<crate::records::FeatureInputGeneratedSurfaceIdentity>>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let names = FeatureObjectNames::new(&lane.names);
     let Some(start) = names
@@ -206,10 +223,11 @@ fn interval_states_other_sources(
     let Some(source) = pattern.source_value() else {
         return Ok(false);
     };
-    let discovered;
     let identities = if lane.generated_surface_identities.is_empty() {
-        discovered = generated_surface_identities(lane)?;
-        &discovered
+        match cache {
+            Some(identities) => &*identities,
+            None => &*cache.insert(generated_surface_identities(lane)?),
+        }
     } else {
         &lane.generated_surface_identities
     };

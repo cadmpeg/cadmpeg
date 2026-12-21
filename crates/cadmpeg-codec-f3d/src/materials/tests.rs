@@ -73,6 +73,7 @@ pub(super) fn resolved_body_binding(
             component_owner: None,
             component_owner_unresolved: false,
             history_only: false,
+            selector_ordinal: false,
             consumers: Vec::new(),
             id: crate::ids::native_design_body_binding_id(stream, asm_key_offset),
             stream: stream.into(),
@@ -426,7 +427,11 @@ fn definition_catalog_uses_asset_and_schema_identity() {
 #[test]
 fn material_owner_rejects_more_than_one_pair_for_its_entity_suffix() {
     let body_map = [raw_body_map_pair(25, 100), raw_body_map_pair(41, 100)];
-    let Err(error) = super::unique_body_map_pair(&body_map, 100, "material assignment") else {
+    let Err(error) = super::unique_body_map_pair_indexed(
+        &super::index_body_map(&body_map),
+        100,
+        "material assignment",
+    ) else {
         panic!("one Design entity must not select two map pairs")
     };
     assert!(error

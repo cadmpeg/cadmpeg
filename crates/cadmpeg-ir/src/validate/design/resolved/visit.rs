@@ -161,17 +161,15 @@ pub(in crate::validate) fn visit_states<'a>(
                         .collect::<Vec<Option<Option<State<'_>>>>>(),
                 );
                 let next = std::sync::atomic::AtomicUsize::new(0);
-                let workers = cadmpeg_core::parallelism().min(4).min(jobs.len());
+                let workers = cadmpeg_core::parallelism().min(jobs.len());
                 let work = || {
-                    let worker_index = DesignRecords::new(ir);
-                    let worker_resolver = Resolver::new(&worker_index, &graph);
                     let mut local = Vec::new();
                     loop {
                         let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some((below, _)) = jobs.get(at) else {
                             break;
                         };
-                        local.push((at, worker_resolver.bottom(false, *below)));
+                        local.push((at, resolver.bottom(false, *below)));
                     }
                     if !local.is_empty() {
                         let mut out = out

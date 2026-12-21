@@ -10,25 +10,33 @@ use cadmpeg_core::decode::u64_from_index;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use clap::Args;
 use serde::Serialize;
 
 use super::item::{
-    exact_integer, reach, record_matches, ArenaTarget, FieldPath, PathCheck, Reached, WhereClause,
+    exact_integer, reach, record_matches, FieldPath, PathCheck, Reached, WhereClause,
 };
 use super::print_json;
 
 /// Input selection for `query group`.
 #[derive(Debug, Args)]
+#[command(group(
+    clap::ArgGroup::new("arena_input")
+        .args(["arena", "arena_flag"])
+        .required(true)
+))]
 pub(crate) struct GroupArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: std::path::PathBuf,
     /// Arena address: `<home>.<arena>` with home `geometry`, `model`,
-    /// `design`, or `process`, `native.<codec>.<arena>`, or bare `<arena>` as
-    /// shorthand for the arena in its home. Same dotted names as
-    /// `query counts --json`.
-    arena: String,
+    /// `design`, or `process`, `native.<codec>.<arena>`, or a unique bare
+    /// `<arena>` name (including `names` for `design.names`). Same dotted names
+    /// as `query counts --json`.
+    arena: Option<String>,
+    /// Arena address (same spelling as the positional ARENA argument).
+    #[arg(long = "arena", value_name = "ARENA")]
+    arena_flag: Option<String>,
     /// Dotted object-key path to group by.
     ///
     /// A missing field, JSON `null`, an array, and an object are separate
@@ -84,8 +92,15 @@ pub(super) fn run(
 }
 
 fn project(args: &GroupArgs, bytes: &[u8]) -> Result<()> {
-    let target = ArenaTarget::parse(&args.arena)?;
+    let arena_spec = args
+        .arena
+        .as_deref()
+        .or(args.arena_flag.as_deref())
+        .ok_or_else(|| {
+            anyhow!("missing required argument: ARENA (pass positional ARENA or --arena ARENA)")
+        })?;
     let document = super::document::CadirDocument::from_bytes(bytes, &args.file)?;
+    let target = document.resolve_target(arena_spec)?;
     let arena = document.require_arena(&target)?;
     let mut paths = PathCheck::new(
         std::iter::once(args.by.as_str()).chain(args.where_clauses.iter().map(WhereClause::path)),

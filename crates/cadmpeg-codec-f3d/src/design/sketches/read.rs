@@ -123,6 +123,23 @@ pub(crate) fn read(
         },
     )?;
     losses.extend(spatial.losses);
+    let mut assumed = BTreeMap::<&str, usize>::new();
+    for sketch in planar.iter().filter(|sketch| sketch.origin.is_none()) {
+        *assumed
+            .entry(
+                sketch
+                    .native_ref
+                    .as_deref()
+                    .and_then(native_stream)
+                    .unwrap_or(crate::ids::DEFAULT_STREAM),
+            )
+            .or_default() += 1;
+    }
+    for (stream, count) in assumed {
+        losses.push(crate::loss::F3dLossCode::SketchOriginAssumed.note(format!(
+            "{count} planar sketch(es) in {stream} store a 329-byte or older scope placement frame whose translation is neither the foot of the design origin nor the origin of a `WorkPlane` placement with the same normal; each takes the stored translation as the point that its coordinates start from and states no origin kind."
+        )));
+    }
     let mut out = Sketches {
         planar,
         entities,
