@@ -19,7 +19,7 @@ A file stores its geometry in one of six families; the family determines the rec
 | **E5 `0D 03` stream**            | Coherent walked E5 record stream in the preamble or a FINJPL segment, with no admitted complete nested FBB spine | Native E5 records: faces, loops, edge-uses, p-curves, curve supports, surface carriers                                    |
 | **Zero-entity `a9 03`**          | No nested stream store; outer preamble carries `a9 03 XX YY` record families                                      | Outer-preamble `a9 03` records                                                                                            |
 | **Float-packed inner-no-FBB**    | Nested stream store with no standard FBB spine, large vertex/object-graph/float populations                             | Object-stream (`b5 <frame_flag>` / `a8 <frame_flag>`) records         |
-| **Inner body without directory** | Nested stream store whose directory contains no BREP body; the body occupies the contiguous region before the directory | Contiguous inner records and freeform carrier families                                                                    |
+| **Inner body without directory** | Nested stream store whose directory contains no BREP body; the body occupies the contiguous region before the directory | Contiguous inner records and freeform carrier families. The nested directory catalogues `SceneGraph`. |
 
 Detection invariants: a standard file has one nested stream store past byte 8 (§3.2); the standard BREP spine contains the largest FBB run followed by parseable edge tables and a `kind=0x06` table of 15-byte `05 08 01` vertex records. An admitted standard edge-table grammar owns route selection when a coherent E5 walk coexists. When only the FBB-only grammar is admitted, a coherent E5 walk owns route selection because the FBB spine is partial; without that walk, the FBB-only route applies. E5 classification therefore requires a coherent record walk and no admitted complete nested FBB spine. When neither edge-table grammar admits a complete walk, an FBB run with a vertex population and no standard delimiter remains the FBB-only carrier route; a delimiter-bearing or vertexless unadmitted run is `Unknown`. Delimiter occurrences alone do not select a variant. Zero-entity classification requires no coherent E5 walk, no nested stream store, and at least one recognized `a9 03` family. Inner-body-without-directory classification requires no coherent E5 walk. A file with no selectable nested stream store, no coherent E5 walk, and no recognized `a9 03` family stays `Unknown` (CN-07).
 
@@ -99,7 +99,7 @@ B      = u32be(inner + 12)   # directory length
 diroff = inner + A
 ```
 
-The store catalogues fragmented named streams. Reconstruct each logical stream from its extents.
+The store catalogues fragmented named streams. Reconstruct each logical stream from its extents. An inner-body-without-directory store catalogues `SceneGraph`. A float-packed inner-no-FBB store catalogues `MainDataStream`, `SurfacicReps`, and `SceneGraph`.
 
 ### 3.3 FINJPL segments
 
@@ -2477,7 +2477,7 @@ These productions describe subordinate boundaries under independently selected E
 
 ## 11. Float-packed inner-no-FBB variant
 
-A nested-`V5_CFV2` file without a standard FBB spine uses the object-stream `b5 03` grammar (§6.6) for topology. Its `SurfacicReps` stream can also contain analytic records and 47-byte freeform face cores in local rosters followed by `0x60` support rows. The fixed-length grammar in §5.8 closes each analytic record. A complete analytic or freeform record at the next expected position takes precedence over a `0x60` byte in its tag. The following support row closes the local roster. Surface-kind markers alone do not identify faces, loops, or edges.
+A nested-`V5_CFV2` file without a standard FBB spine uses the object-stream `b5 03` grammar (§6.6) for topology. The nested directory catalogues `MainDataStream`, `SurfacicReps`, and `SceneGraph`. Its `SurfacicReps` stream can also contain analytic records and 47-byte freeform face cores in local rosters followed by `0x60` support rows. The fixed-length grammar in §5.8 closes each analytic record. A complete analytic or freeform record at the next expected position takes precedence over a `0x60` byte in its tag. The following support row closes the local roster. Surface-kind markers alone do not identify faces, loops, or edges.
 
 ---
 
