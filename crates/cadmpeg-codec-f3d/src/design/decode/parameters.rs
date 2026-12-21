@@ -23,6 +23,7 @@ use crate::layout::design_parameter_owner_legacy_88 as legacy_owner_88;
 use crate::layout::design_parameter_owner_prefix as owner_prefix;
 use crate::layout::design_parameter_tail as parameter_tail;
 use crate::layout::design_parameter_typed_compact_owned_prefix as typed;
+use crate::layout::design_parameter_typed_legacy_owned_prefix as typed_legacy;
 use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::indexed_companion_record_prefix as companion_prefix;
 use crate::layout::indexed_design_record_header as indexed_header;
@@ -382,7 +383,7 @@ pub(in crate::design) fn parse_design_parameter(
         .ok()?;
         let record_index = View::u32_le_at(payload, 7)?;
         if typed_parameter_tail_start(payload).is_some() {
-            return match parse_typed_compact_design_parameter(payload, class_tag, record_index) {
+            return match parse_typed_design_parameter(payload, class_tag, record_index) {
                 Ok(value) => value.map(Ok),
                 Err(error) => Some(Err(error)),
             };
@@ -1156,6 +1157,87 @@ fn typed_parameter_tail_start(payload: &[u8]) -> Option<usize> {
 pub(in crate::design) fn is_typed_parameter_frame(payload: &[u8]) -> bool {
     payload.get(typed::ZERO_RUN_15..typed::SOURCE_ORDINAL) == Some(&[0; 15])
         && typed_parameter_tail_start(payload).is_some()
+}
+
+/// Parse a frame that ends with the typed parameter tail in the typed compact
+/// form, else in the typed legacy form.
+fn parse_typed_design_parameter(
+    payload: &[u8],
+    class_tag: crate::records::references::DesignClassTag,
+    record_index: u32,
+) -> Result<Option<ParsedDesignParameter>, CodecError> {
+    match parse_typed_compact_design_parameter(payload, class_tag.clone(), record_index)? {
+        Some(compact) => Ok(Some(compact)),
+        None => parse_typed_legacy_design_parameter(payload, class_tag, record_index),
+    }
+}
+
+/// Parse the typed legacy parameter form: fourteen zero bytes, the source
+/// ordinal, a typed owner reference, the expression and its five zero bytes,
+/// the source kind, the unit token, the name, and the evaluated scalar that
+/// ends where the typed parameter tail begins.
+fn parse_typed_legacy_design_parameter(
+    payload: &[u8],
+    class_tag: crate::records::references::DesignClassTag,
+    record_index: u32,
+) -> Result<Option<ParsedDesignParameter>, CodecError> {
+    let parsed = (|| {
+        let tail_start = typed_parameter_tail_start(payload)?;
+        let scalar_at = tail_start.checked_sub(8)?;
+        if payload.get(typed_legacy::ZERO_RUN_14..typed_legacy::SOURCE_ORDINAL) != Some(&[0; 14]) {
+            return None;
+        }
+        let source_ordinal = View::u32_le_at(payload, typed_legacy::SOURCE_ORDINAL)?;
+        let (owner_record_index, _) =
+            crate::bytes::typed_local_reference(payload, typed_legacy::OWNER_MARKER)?;
+        let expression_at = typed_legacy::EXPRESSION_LENGTH;
+        let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
+        let trailer_end = expression_end.checked_add(TYPED_OWNED_EXPRESSION_TRAILER.len())?;
+        if payload.get(expression_end..trailer_end) != Some(&TYPED_OWNED_EXPRESSION_TRAILER[..]) {
+            return None;
+        }
+        let source_kind_at = trailer_end;
+        let (source_kind, source_kind_end) = parameter_text!(payload, source_kind_at, 1..=256);
+        if crate::records::parameters::is_document_source_kind(&source_kind) {
+            return None;
+        }
+        let unit_at = source_kind_end;
+        let (unit, unit_end) = parameter_text!(payload, unit_at, 0..=64);
+        let name_at = unit_end;
+        let (name, name_end) = parameter_text!(payload, name_at, 0..=256);
+        if name_end != scalar_at {
+            return None;
+        }
+        let evaluated_value = View::f64_le_at(payload, scalar_at)?;
+        Some(Ok(ParsedDesignParameter {
+            class_tag,
+            record_index,
+            source_ordinal,
+            source_kind,
+            document: None,
+            owner_record_index: Some(owner_record_index),
+            family_discriminator: None,
+            discriminator_offset: 0,
+            expression,
+            expression_offset: FrameRelative(i128::from(u64_from_index(expression_at + 4))),
+            source_kind_offset: FrameRelative(i128::from(u64_from_index(source_kind_at + 4))),
+            unit: (!unit.is_empty()).then(|| ParsedParameterUnit {
+                value: unit,
+                offset: FrameRelative(i128::from(u64_from_index(unit_at + 4))),
+            }),
+            name,
+            name_offset: FrameRelative(i128::from(u64_from_index(name_at + 4))),
+            evaluated_value,
+            evaluated_value_offset: FrameRelative(i128::from(u64_from_index(scalar_at))),
+            comment: None,
+            flags: crate::records::parameters::DesignParameterFlags::default(),
+            text_value: None,
+            trailer_flags: TrailerFlagNotes::default(),
+            compact_null_owner: false,
+            header_flag: false,
+        }))
+    })();
+    parsed.transpose()
 }
 
 /// Parse the typed compact parameter form.
