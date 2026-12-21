@@ -365,6 +365,10 @@ macro_rules! declare_records {
             /// The native ids of the ASM history states that hold a body.
             /// The records of a merged archive name those of the root document.
             pub(crate) body_states: BTreeSet<String>,
+            /// The operation tables of the document by Design stream. A
+            /// merged archive states none.
+            pub(crate) pose_histories:
+                std::collections::BTreeMap<String, crate::xref::operation_pose::StreamPoseHistories>,
         }
 
         impl Records {
@@ -406,6 +410,7 @@ macro_rules! declare_records {
                         .iter()
                         .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty()),
                     body_states,
+                    pose_histories: std::collections::BTreeMap::new(),
                     histories,
                     body_slots: BodySlotIndex::default(),
                 };
@@ -434,6 +439,7 @@ macro_rules! declare_records {
                         .flat_map(AsmHistory::body_states)
                         .map(str::to_owned)
                         .collect(),
+                    pose_histories: std::collections::BTreeMap::new(),
                     histories: native.asm_histories,
                     body_slots: BodySlotIndex::default(),
                 }

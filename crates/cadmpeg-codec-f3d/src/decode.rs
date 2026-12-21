@@ -2959,6 +2959,9 @@ fn standalone(
         &decoded.ir,
         &mut decoded.body.losses,
     )?;
+    if ctx.wants(Product::StoredStates) {
+        decoded.records.pose_histories = crate::xref::operation_pose::histories(ctx, scan)?;
+    }
     let (_, operation_protected) = crate::xref_compose::operation_pose::project_protected(
         ctx,
         &mut decoded.ir,

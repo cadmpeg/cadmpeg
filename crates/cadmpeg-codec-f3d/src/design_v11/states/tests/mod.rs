@@ -806,6 +806,7 @@ fn run_stopping(
     let mut stops = Vec::new();
     let mut marks = Marks::new();
     let mut reader = Reader {
+        poses: &crate::design_v11::state_poses::StatePoses::default(),
         workers: 1,
         projected_ends: 0,
         ctx: &ctx,
@@ -837,7 +838,12 @@ fn run_stopping(
     );
     losses.extend(marked(definition, &histories, &marks));
     let emitted = super::emitted_planned(&planned, &entries, &evaluations);
-    losses.extend(poses_assumed(definition, &entries, &planned[..emitted]));
+    losses.extend(poses_assumed(
+        definition,
+        &entries,
+        &planned[..emitted],
+        &crate::design_v11::state_poses::StatePoses::default(),
+    ));
     losses.extend(holding(definition, &entries, &planned[..emitted]));
     Outcome {
         evaluations,

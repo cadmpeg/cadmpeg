@@ -36,8 +36,10 @@
 //! current position for the last of them. An item that stores no state id
 //! and creates, moves, or re-owns occurrences changes no history: its
 //! evaluation holds the state that each history has at it, and a loss
-//! names it. The evaluations before it take the current poses and
-//! membership, and a loss names them. Another item that stores no state id
+//! names it. The evaluations before it hold the poses that the operation
+//! tables state (`state_poses`); where the tables do not state the change of
+//! the item, they take the current poses and membership, and a loss names
+//! them. Another item that stores no state id
 //! holds members and poses that the walk does not read: it has no
 //! evaluation, and a loss names it. An item that stores no scope tail, or
 //! a `RemoveBody` whose tail stores no state id,
@@ -209,7 +211,9 @@ pub(crate) fn prepare_projection_with_workers(
     let mut evaluations = Vec::new();
     let mut carried = Vec::new();
     let mut found = Vec::new();
+    let poses = super::state_poses::StatePoses::of_scope(ir, records, scope);
     let mut reader = Reader {
+        poses: &poses,
         workers: workers.max(1),
         projected_ends: 0,
         ctx: &local,
@@ -229,6 +233,7 @@ pub(crate) fn prepare_projection_with_workers(
         other => other,
     };
     let unfit = || "the walk does not fit the decode's resource limits left".to_owned();
+    poses.state(&mut evaluations);
     let outcome = match read {
         _ if local.resource_refusal().is_some() => Err(unfit()),
         Err(error @ CodecError::Io(_)) => return Err(error),
@@ -1300,16 +1305,18 @@ fn placed(
 }
 
 /// The loss of the evaluations of `emitted` that lie before an item of
-/// `entries` that moves, creates, or re-owns occurrences, if any: they take
-/// the current poses and occurrence membership.
+/// `entries` that moves, creates, or re-owns occurrences and whose change
+/// `poses` does not read, if any: they take the current poses and occurrence membership.
 fn poses_assumed(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
     emitted: &[Planned],
+    poses: &super::state_poses::StatePoses,
 ) -> Option<LossNote> {
     let movers = entries
         .iter()
         .filter(|entry| entry.moves != Moves::No && !entry.stateless)
+        .filter(|entry| !poses.reads(entry.feature))
         .collect::<Vec<_>>();
     let last = movers.iter().map(|entry| entry.position).max()?;
     let before = emitted
@@ -1757,6 +1764,7 @@ struct Reader<'r, 'c> {
     fidelity: &'r SourceFidelity,
     scope: &'r Scope,
     tails: &'r Tails<'r>,
+    poses: &'r super::state_poses::StatePoses,
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     pairs: &'r HashMap<String, HistoryPairOwner>,
@@ -1934,6 +1942,7 @@ impl<'r> Reader<'r, '_> {
             &scope.definition,
             &entries,
             &planned[..emitted],
+            self.poses,
         ));
         self.losses
             .extend(holding(&scope.definition, &entries, &planned[..emitted]));

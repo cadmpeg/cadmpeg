@@ -66,6 +66,7 @@ mod selections;
 mod sheet_metal;
 mod sketch;
 pub(crate) mod state_picks;
+mod state_poses;
 pub(crate) mod states;
 mod stored;
 mod surfaces;

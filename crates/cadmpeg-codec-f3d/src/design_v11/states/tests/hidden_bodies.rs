@@ -341,6 +341,7 @@ fn head_reads(
     let pairs = std::collections::HashMap::new();
     let mut losses = Vec::new();
     let reader = Reader {
+        poses: &crate::design_v11::state_poses::StatePoses::default(),
         workers: 4,
         projected_ends: 0,
         ctx: &ctx,
@@ -529,6 +530,7 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let before = ctx.retained_allowance();
             let reader = Reader {
+                poses: &crate::design_v11::state_poses::StatePoses::default(),
                 workers,
                 projected_ends: 0,
                 ctx,
@@ -602,6 +604,7 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
         let policy = DecodePolicy::desktop();
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let reader = Reader {
+                poses: &crate::design_v11::state_poses::StatePoses::default(),
                 workers,
                 projected_ends: 0,
                 ctx,
@@ -696,6 +699,7 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let mut losses = Vec::new();
             let reader = Reader {
+                poses: &crate::design_v11::state_poses::StatePoses::default(),
                 workers,
                 projected_ends: 0,
                 ctx,
