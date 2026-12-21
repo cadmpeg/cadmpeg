@@ -1242,3 +1242,64 @@ fn a_compact_planar_centerline_line_decodes_construction_at_the_72_byte_tail() {
     assert_eq!(curves[0].construction, Some(true));
     assert_eq!(curves[1].construction, Some(false));
 }
+
+#[test]
+fn an_inline_guid_control_frame_line_decodes_as_construction() {
+    let build = |record_index: u32,
+                 ref_index: u32,
+                 guid: &str,
+                 pad: [u8; 3],
+                 lane: u32,
+                 flag: u8,
+                 next: u8| {
+        let mut bytes = curve_record(record_index);
+        bytes.truncate(133);
+        for value in [0.0f64, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for offset in 0..2u32 {
+            bytes.push(1);
+            bytes.extend_from_slice(&(ref_index + offset).to_le_bytes());
+            bytes.extend_from_slice(&[0; 4]);
+            bytes.extend_from_slice(&u32::try_from(guid.len()).expect("len").to_le_bytes());
+            bytes.extend_from_slice(guid.as_bytes());
+            bytes.extend_from_slice(&[0; 2]);
+        }
+        bytes.extend_from_slice(&pad);
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        bytes.extend_from_slice(&lane.to_le_bytes());
+        bytes.extend_from_slice(&[flag, next]);
+        bytes
+    };
+    let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
+    let frame = build(51, 10, point_guid, [1, 0, 0], 0, 0, 1);
+    let centerline = build(52, 10, point_guid, [1, 0, 0], 1, 0, 1);
+    let mut bytes = frame.clone();
+    let sibling_start = bytes.len();
+    bytes.extend_from_slice(&centerline);
+    let (curves, _, _) = decode_two_curves(&bytes, sibling_start, [51, 52]);
+    assert_eq!(curves[0].construction, Some(true));
+    assert_eq!(curves[1].construction, None);
+
+    for rejected in [
+        build(53, 10, point_guid, [0, 0, 0], 0, 0, 1),
+        build(54, 10, point_guid, [1, 0, 0], 0, 1, 1),
+        build(55, 10, point_guid, [1, 0, 0], 0, 0, 0),
+        build(56, 0, point_guid, [1, 0, 0], 0, 0, 1),
+        build(
+            57,
+            10,
+            "00000000-0000-0000-0000-000000000000",
+            [1, 0, 0],
+            0,
+            0,
+            1,
+        ),
+        frame[..frame.len() - 1].to_vec(),
+    ] {
+        assert_eq!(
+            crate::design::decode::sketch::planar_curve_tail_for_test(&rejected, 133, 72),
+            None
+        );
+    }
+}
