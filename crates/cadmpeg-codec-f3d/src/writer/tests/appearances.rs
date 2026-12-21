@@ -13,10 +13,8 @@
 use cadmpeg_test_support::EditableDecodeResult;
 
 use cadmpeg_ir::codec::write::EncodeInput;
-use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::Encoder;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::native_fixture::{f3d_native_mut, update_f3d_native};
 use crate::test_support::protein_fixture::generated_prism_instance_properties;
@@ -66,9 +64,7 @@ fn generated_source_less_writes_unassigned_protein_appearance() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less Protein appearance encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less Protein appearance round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(round_trip.ir().model.appearances.len(), 1);
     let appearance = &round_trip.ir().model.appearances[0];
     assert_eq!(appearance.name.as_deref(), Some("Prism-Generated"));
@@ -193,9 +189,7 @@ fn generated_source_less_charges_the_second_visibility_of_a_body() {
         "{:#?}",
         report.losses
     );
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("source-less round trip");
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     let visibilities =
         &crate::test_support::native_fixture::f3d_native(decoded.ir()).body_visibilities;
     assert_eq!(visibilities.len(), 1);
@@ -206,9 +200,7 @@ fn generated_source_less_charges_the_second_visibility_of_a_body() {
 #[test]
 fn generated_f3d_regenerates_on_material_assignment_divergence() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated material decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut edited, _, fidelity) = decoded.into_parts();
     update_f3d_native(&mut edited, |native| {
         native.design_material_assignments[0]
@@ -224,9 +216,7 @@ fn generated_f3d_regenerates_on_material_assignment_divergence() {
 #[test]
 fn generated_f3d_regenerates_on_partial_material_assignment_identity_edit() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated material decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut edited, _, fidelity) = decoded.into_parts();
     update_f3d_native(&mut edited, |native| {
         let assignment = &mut native.design_material_assignments[0];
@@ -241,11 +231,8 @@ fn generated_f3d_regenerates_on_partial_material_assignment_identity_edit() {
 #[test]
 fn generated_f3d_regenerates_on_invalid_or_structural_protein_property_edits() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = EditableDecodeResult::from(
-        F3dCodec
-            .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-            .expect("generated Protein decode"),
-    );
+    let decoded =
+        EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&source));
 
     let mut invalid = decoded.ir().clone();
     invalid.model.appearances[0].properties.insert(
@@ -279,9 +266,7 @@ fn generated_f3d_routes_appearance_edits_across_multiple_protein_assets() {
             "99999999-2222-3333-4444-555555555555",
         ],
     );
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated multi-Protein decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     assert_eq!(decoded.ir().model.appearances.len(), 2);
     let (mut edited, _, fidelity) = decoded.into_parts();
     edited.model.appearances[0].base_color =
@@ -292,9 +277,7 @@ fn generated_f3d_routes_appearance_edits_across_multiple_protein_assets() {
     let mut regenerated = Vec::new();
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
         .expect("multi-Protein appearance regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated multi-Protein decode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
     assert_eq!(round_trip.ir().model.appearances, edited.model.appearances);
 }
 
@@ -313,9 +296,7 @@ fn generated_f3d_rewrites_prism_scalar_properties() {
             ),
         ],
     );
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated Prism decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut edited, _, fidelity) = decoded.into_parts();
     let opaque = edited
         .model
@@ -341,9 +322,7 @@ fn generated_f3d_rewrites_prism_scalar_properties() {
     let mut regenerated = Vec::new();
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
         .expect("Prism scalar regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated Prism decode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
     assert!(round_trip.ir().model.appearances.iter().any(|appearance| {
         appearance.schema.as_deref() == Some("PrismOpaqueSchema")
             && appearance
@@ -468,9 +447,7 @@ fn appearances_sharing_a_guid_with_different_assets_take_distinct_guids() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less Protein appearances encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let appearances = &round_trip.ir().model.appearances;
     let guid_of = |name: &str| {
         appearances
@@ -522,9 +499,7 @@ fn an_appearance_with_no_guid_is_written_under_an_allocated_guid_with_a_loss() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("a source-less Protein appearance encodes");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let written = round_trip
         .ir()
         .model

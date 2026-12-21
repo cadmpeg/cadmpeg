@@ -14,8 +14,9 @@ const INVALID_NESTED_FRAME: &str =
 fn tracking_path_after_an_unrelated_wrapper_holds_its_headers_and_validates() {
     let bytes = f3d_with_smbh_and_remove_body_tracking_path(&synthetic_geometry_smbh());
     let conversion = convert_to_step(&bytes);
-    let native = conversion
-        .ir
+    let full = crate::test_support::native_fixture::decode_full(&bytes);
+    let native = full
+        .ir()
         .native
         .namespace("f3d")
         .expect("F3D native namespace");

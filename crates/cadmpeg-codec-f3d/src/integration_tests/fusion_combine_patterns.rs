@@ -2,19 +2,12 @@
 //! CC0 Fusion API saves of a Join Combine whose tools are the bodies of a
 //! three-element rectangular body pattern.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
-
 use crate::test_support::design_facts::{feature, operation, pick_records, rows, wire};
-use crate::F3dCodec;
 
 /// The design operation of `Combine1` and the decode loss codes of a corpus
 /// file.
 fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String>) {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+    let result = crate::test_support::native_fixture::decode_full(bytes);
     let native = crate::test_support::native_fixture::f3d_native(result.ir());
     let scope = native
         .design_parameter_scopes

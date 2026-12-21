@@ -37,7 +37,7 @@ fn source(stream: &str) -> SourceFidelity {
                 stream,
                 7,
                 cadmpeg_ir::source_fidelity::RetainedBytes::Inline {
-                    data: vec![1, 2, 3],
+                    data: vec![1, 2, 3].into(),
                 },
             )
             .unwrap(),
