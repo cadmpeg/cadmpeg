@@ -512,6 +512,13 @@ pub(crate) fn decode_tabulated_cylinder_first_coordinate(
     if head == 0x41 {
         return ieee8(data, offset, 0x3f);
     }
+    if head == 0xed {
+        let payload = data.get(offset + 1..offset + 9)?;
+        return Some((
+            cadmpeg_core::decode::View::f64_be_at(payload, 0)?,
+            offset + 9,
+        ));
+    }
     if matches!(head, 0x2c | 0x4e..=0x4f | 0x52 | 0x54 | 0x58..=0x5a) {
         return ieee7(data, offset, 0x3f);
     }

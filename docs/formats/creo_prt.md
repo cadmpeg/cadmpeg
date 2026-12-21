@@ -3120,7 +3120,10 @@ Each chart sample at one index describes the same spatial point. All sample
 indices belong to the stored curve.
 
 The pcurve and cylinder-rotation scalar streams define `11` as positive pi
-and `13` as positive two pi. The three-byte form `00 K B`, with
+and `13` as positive two pi. The pcurve and two-chart scalar streams also read
+the nine-byte section full-width scalar `ed <tail8>` as a big-endian binary64
+value; the opener is not part of the IEEE word and a non-finite value is
+refused. The three-byte form `00 K B`, with
 `K` in `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754 byte
 of the corresponding constant with `B`. Those constants are positive one
 half, positive one, negative one, positive pi, positive pi/2, and positive
