@@ -1954,7 +1954,7 @@ impl StateDecoder<'_> {
 /// The state id of each `delta_state` of the history of `blob` and the
 /// native id of its record, read from the state headers.
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
-    let history = super::decode_header_index(blob.bytes, blob.stream, blob.width)?;
+    let history = super::decode_header_index_from(blob.bytes, blob.stream, blob.width, 0)?;
     Some(
         history
             .states()

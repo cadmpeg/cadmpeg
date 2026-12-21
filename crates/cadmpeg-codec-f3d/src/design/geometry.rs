@@ -3624,7 +3624,7 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     }
     let mut chosen = None;
     for mask in 1usize..(1usize << candidates.len()) {
-        let mut counts = HashMap::<&cadmpeg_ir::design::ids::SketchEntityId, usize>::new();
+        let mut counts = FastMap::<&cadmpeg_ir::design::ids::SketchEntityId, usize>::default();
         for (index, curves) in candidates.iter().enumerate() {
             if mask >> index & 1 == 1 {
                 for curve in curves {
@@ -3672,7 +3672,7 @@ fn sketch_arrangement_faces_with_nodes(
 
     let all_curves = !matches!(mode, ArrangementMode::ProfileLoops);
     let intersection_count = nodes.len();
-    let mut endpoint_nodes = HashSet::new();
+    let mut endpoint_nodes = crate::history_records::fast_map::FastSet::default();
     let mut pending = Vec::<(SketchProfileBoundaryUse, usize)>::new();
     let mut circles = Vec::new();
     let mut candidate_uses = Vec::new();
@@ -5372,10 +5372,10 @@ fn arrangement_cycle_work(edge_count: usize, node_count: usize) -> Option<usize>
 fn interior_crossing_nodes(
     edges: &[SketchArrangementEdge],
     intersection_count: usize,
-    endpoints: &HashSet<usize>,
+    endpoints: &crate::history_records::fast_map::FastSet<usize>,
     entities: &[crate::design::sketches::SketchEntity],
 ) -> HashSet<usize> {
-    let mut incident = HashMap::<usize, Vec<&SketchArrangementEdge>>::new();
+    let mut incident = FastMap::<usize, Vec<&SketchArrangementEdge>>::default();
     for edge in edges {
         for node in edge.nodes {
             if node < intersection_count && !endpoints.contains(&node) {

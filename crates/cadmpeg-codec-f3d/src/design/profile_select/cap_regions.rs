@@ -55,6 +55,8 @@ const ARC_SEGMENTS: u32 = 64;
 /// Grid lines per axis searched for a point well inside a region.
 const SAMPLE_GRID: u32 = 24;
 const SAMPLE_SEARCH_CLEARANCE_FACTOR: f64 = 10.0;
+const DIST_SQ_BOUNDARY_SLACK_FACTOR: f64 = 1.0e-11;
+const AABB_MARGIN_FLOOR: f64 = 1.0e-15;
 /// Relative difference allowed between the cap area and the selected area.
 /// Both sides are polylines of the same circles and arcs.
 pub(super) const AREA_AGREEMENT: f64 = 1e-3;
@@ -2137,28 +2139,123 @@ fn sample_points(
         .iter()
         .map(|region| ring_bounds(&region.polyline).unwrap_or(Aabb2::EMPTY))
         .collect();
-    let inside = |inner: &[Point2], outer: &ScanRing<'_>| {
-        inner
-            .iter()
-            .all(|p| outer.contains(*p) || clearance(*p, outer.vertices) <= tolerance)
-            && inner
-                .iter()
-                .any(|p| outer.contains(*p) && clearance(*p, outer.vertices) > tolerance)
+    let build_segs = |ring: &[Point2]| -> Vec<SegAabb> {
+        let len = ring.len();
+        (0..len)
+            .map(|segment| {
+                let a = ring[segment];
+                let b = ring[(segment + 1) % len];
+                SegAabb {
+                    a,
+                    b,
+                    min_u: a.u.min(b.u),
+                    max_u: a.u.max(b.u),
+                    min_v: a.v.min(b.v),
+                    max_v: a.v.max(b.v),
+                }
+            })
+            .collect()
+    };
+    let clearance_le = |point: Point2, segs: &[SegAabb]| {
+        if !tolerance.is_finite() || tolerance < 0.0 {
+            return clearance(point, &segs.iter().map(|seg| seg.a).collect::<Vec<_>>())
+                <= tolerance;
+        }
+        let tol_sq = tolerance * tolerance;
+        let tol_sq_ok = tol_sq.is_finite();
+        let slack = DIST_SQ_BOUNDARY_SLACK_FACTOR * (1.0 + tol_sq);
+        let aabb_margin = tolerance * (1.0 + 8.0 * f64::EPSILON) + AABB_MARGIN_FLOOR;
+        for seg in segs {
+            if point.u + aabb_margin < seg.min_u
+                || point.u - aabb_margin > seg.max_u
+                || point.v + aabb_margin < seg.min_v
+                || point.v - aabb_margin > seg.max_v
+            {
+                continue;
+            }
+            if tol_sq_ok {
+                if let Some(dist_sq) = point_segment_distance_sq_fast(point, seg) {
+                    if dist_sq > tol_sq + slack {
+                        continue;
+                    }
+                    if dist_sq < tol_sq - slack {
+                        return true;
+                    }
+                }
+            }
+            if point_segment_distance(point, (seg.a, seg.b)) <= tolerance {
+                return true;
+            }
+        }
+        false
+    };
+    let clearance_gt = |point: Point2, segs: &[SegAabb]| {
+        if !tolerance.is_finite() || tolerance < 0.0 {
+            return clearance(point, &segs.iter().map(|seg| seg.a).collect::<Vec<_>>()) > tolerance;
+        }
+        let tol_sq = tolerance * tolerance;
+        let tol_sq_ok = tol_sq.is_finite();
+        let slack = DIST_SQ_BOUNDARY_SLACK_FACTOR * (1.0 + tol_sq);
+        let aabb_margin = tolerance * (1.0 + 8.0 * f64::EPSILON) + AABB_MARGIN_FLOOR;
+        let mut saw_finite = false;
+        for seg in segs {
+            if point.u + aabb_margin < seg.min_u
+                || point.u - aabb_margin > seg.max_u
+                || point.v + aabb_margin < seg.min_v
+                || point.v - aabb_margin > seg.max_v
+            {
+                saw_finite = true;
+                continue;
+            }
+            if tol_sq_ok {
+                if let Some(dist_sq) = point_segment_distance_sq_fast(point, seg) {
+                    if dist_sq > tol_sq + slack {
+                        saw_finite = true;
+                        continue;
+                    }
+                    if dist_sq < tol_sq - slack {
+                        return false;
+                    }
+                }
+            }
+            let d = point_segment_distance(point, (seg.a, seg.b));
+            if d <= tolerance {
+                return false;
+            }
+            if !d.is_nan() {
+                saw_finite = true;
+            }
+        }
+        saw_finite
+    };
+    let inside = |inner: &[Point2], outer: &ScanRing<'_>, outer_segs: &[SegAabb]| {
+        let mut strictly_inside = false;
+        for &p in inner {
+            if outer.contains(p) {
+                if !strictly_inside && clearance_gt(p, outer_segs) {
+                    strictly_inside = true;
+                }
+            } else if !clearance_le(p, outer_segs) {
+                return false;
+            }
+        }
+        strictly_inside
     };
     let mut contained: Vec<Vec<usize>> = vec![Vec::new(); regions.len()];
     for (outer, region) in regions.iter().enumerate() {
         let outer_expanded = boxes[outer].expanded(tolerance);
         let mut ring = None;
+        let mut outer_segs = None;
         for (inner, other) in regions.iter().enumerate() {
             if inner != outer
                 && areas[inner] < areas[outer]
                 && outer_expanded.contains_box(boxes[inner])
-                && inside(
-                    &other.polyline,
-                    ring.get_or_insert_with(|| ScanRing::new(&region.polyline)),
-                )
             {
-                contained[outer].push(inner);
+                let outer_ring = ring.get_or_insert_with(|| ScanRing::new(&region.polyline));
+                let segs = outer_segs.get_or_insert_with(|| build_segs(&region.polyline));
+                if inside(&other.polyline, outer_ring, segs) {
+                    contained[outer].push(inner);
+                }
             }
         }
     }

@@ -135,6 +135,15 @@ pub(crate) fn resolve_with_base(
     )
 }
 
+type WalkChunkResult = Result<
+    (
+        Vec<Mark>,
+        Vec<LossNote>,
+        Vec<(FeatureId, exactness::Selected)>,
+    ),
+    CodecError,
+>;
+
 fn resolve_inner(
     ir: &mut CadIr,
     shared_base: Option<&SharedBaseGeometry>,
@@ -177,21 +186,17 @@ fn resolve_inner(
         .collect();
     let groups_by_scope = groups_by_scope(records);
 
-    let mut refreshed = Vec::new();
-    for feature in &mut ir.design.features {
-        if !states.owns_feature(&feature.id) {
-            continue;
-        }
-        let Some(native_ref) = feature
+    let walk_one = |feature: &mut cadmpeg_ir::design::feature::Feature,
+                    stream: &str,
+                    scope_record_index: u32,
+                    marks: &mut Vec<Mark>,
+                    losses: &mut Vec<LossNote>|
+     -> Result<Option<(FeatureId, exactness::Selected)>, CodecError> {
+        let native_ref = feature
             .native_ref
             .as_ref()
             .map(cadmpeg_ir::ids::Identity::as_str)
-        else {
-            continue;
-        };
-        let Some(&(stream, scope_record_index)) = scopes_by_id.get(native_ref) else {
-            continue;
-        };
+            .unwrap_or_default();
         let brep_source = scope_histories
             .get(native_ref)
             .and_then(|history| historical_brep_source(history));
@@ -261,10 +266,103 @@ fn resolve_inner(
             let groups = groups_by_scope
                 .get(&(stream, scope_record_index))
                 .map_or(&[][..], Vec::as_slice);
-            refreshed.push((
+            Ok(Some((
                 feature.id.clone(),
                 exactness::selected(&feature.definition.operation, groups)?,
-            ));
+            )))
+        } else {
+            Ok(None)
+        }
+    };
+
+    let mut owned = Vec::new();
+    for feature in &mut ir.design.features {
+        if !states.owns_feature(&feature.id) {
+            continue;
+        }
+        let Some(native_ref) = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
+            continue;
+        };
+        let Some(&(stream, scope_record_index)) = scopes_by_id.get(native_ref) else {
+            continue;
+        };
+        owned.push((feature, stream, scope_record_index));
+    }
+
+    let mut refreshed = Vec::new();
+    let helpers = cadmpeg_core::parallelism::available_helpers();
+    if owned.len() >= 32 && helpers >= 1 {
+        let workers = (helpers + 1).min(owned.len());
+        let chunk_len = owned.len().div_ceil(workers);
+        let mut chunks = Vec::with_capacity(workers);
+        let mut rest = owned.as_mut_slice();
+        while !rest.is_empty() {
+            let take = chunk_len.min(rest.len());
+            let (head, tail) = rest.split_at_mut(take);
+            chunks.push(head);
+            rest = tail;
+        }
+        let next_chunk = std::sync::atomic::AtomicUsize::new(0);
+        let mut out_slots: Vec<Option<WalkChunkResult>> = (0..chunks.len()).map(|_| None).collect();
+        let tasks: Vec<_> = chunks
+            .into_iter()
+            .zip(out_slots.iter_mut())
+            .map(|(chunk, slot)| std::sync::Mutex::new(Some((chunk, slot))))
+            .collect();
+        let run_worker = || loop {
+            let idx = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(cell) = tasks.get(idx) else {
+                break;
+            };
+            let Some((chunk, slot)) = cell
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            else {
+                continue;
+            };
+            let mut local_marks = Vec::new();
+            let mut local_losses = Vec::new();
+            let mut local_refreshed = Vec::new();
+            let mut err = None;
+            for (feature, stream, scope_record_index) in chunk.iter_mut() {
+                match walk_one(
+                    feature,
+                    stream,
+                    *scope_record_index,
+                    &mut local_marks,
+                    &mut local_losses,
+                ) {
+                    Ok(Some(item)) => local_refreshed.push(item),
+                    Ok(None) => {}
+                    Err(error) => {
+                        err = Some(error);
+                        break;
+                    }
+                }
+            }
+            *slot = Some(match err {
+                Some(error) => Err(error),
+                None => Ok((local_marks, local_losses, local_refreshed)),
+            });
+        };
+        cadmpeg_core::parallelism::join_pool(helpers.min(tasks.len() - 1), &run_worker, run_worker);
+        for slot in out_slots {
+            let (local_marks, local_losses, local_refreshed) = slot
+                .ok_or_else(|| CodecError::malformed("parallel feature walk skipped a chunk"))??;
+            marks.extend(local_marks);
+            losses.extend(local_losses);
+            refreshed.extend(local_refreshed);
+        }
+    } else {
+        for (feature, stream, scope_record_index) in owned {
+            if let Some(item) = walk_one(feature, stream, scope_record_index, marks, losses)? {
+                refreshed.push(item);
+            }
         }
     }
 

@@ -1556,3 +1556,58 @@ fn binder_update_ids_btreemap_maintains_sorted_definition_slots_and_counts() {
     assert_eq!(binder.definitions_len, 1);
     assert_eq!(binder.definitions.keys().copied().collect::<Vec<_>>(), [17]);
 }
+
+#[test]
+fn build_container_units_matches_serial_container_unit() {
+    let mut records = BTreeMap::new();
+    let mut versions = crate::history_records::fast_map::FastMap::default();
+    let mut body_slots = Vec::new();
+    for i in 0_i64..20 {
+        let body = 1 + i * 10;
+        let lump = body + 1;
+        let shell = body + 2;
+        records.insert(body, refs(body, "body", &[(0, lump)]));
+        records.insert(lump, refs(lump, "lump", &[(3, shell), (5, body)]));
+        records.insert(shell, refs(shell, "shell", &[(7, lump)]));
+        versions.insert(body, body);
+        versions.insert(lump, lump);
+        versions.insert(shell, shell);
+        body_slots.push(body);
+    }
+    let archive: crate::history_records::archive::HistoricalRecordArchive =
+        records.into_iter().collect();
+    let all_slots: Slots = versions.keys().copied().collect();
+    let budget = cadmpeg_core::decode::WorkBudget::new(4096);
+    let mut binder = super::Binder::new(&archive, None, &budget);
+    binder.update(&all_slots, &versions).expect("init");
+    let bodies: Vec<super::SlotId> = body_slots
+        .iter()
+        .map(|&slot| binder.interner.get(slot).expect("interned body"))
+        .collect();
+    let mut u_scratch = super::MarkSet::with_capacity(binder.interner.len());
+    let mut p_scratch = Vec::new();
+    let built = super::build_container_units(
+        &binder.live,
+        &binder.interner,
+        &bodies,
+        binder.saved_limit,
+        &mut u_scratch,
+        &mut p_scratch,
+    );
+    assert_eq!(built.len(), bodies.len());
+    for (&body, unit) in bodies.iter().zip(&built) {
+        let expected = super::container_unit(
+            &binder.live,
+            &binder.interner,
+            body,
+            binder.saved_limit,
+            &mut u_scratch,
+            &mut p_scratch,
+        );
+        let actual = unit.as_ref().expect("container unit");
+        assert_eq!(actual.slots, expected.slots);
+        assert_eq!(actual.shells, expected.shells);
+        assert_eq!(actual.row_slots, expected.row_slots);
+        assert_eq!(actual.kept_faces, expected.kept_faces);
+    }
+}
