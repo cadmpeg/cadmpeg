@@ -252,23 +252,7 @@ fn treatment_group(
     let mut selection =
         treatment_group_with_corners(group, input, ctx, (&mut assumptions, shared_transition))?;
     let complete = selection.complete().is_some();
-    let neighbor_assumed = input.operands.iter().any(|operand| {
-        operand.scope_record_index == group.scope_record_index
-            && native_stream(&operand.id) == native_stream(&group.id)
-            && group
-                .members()
-                .iter()
-                .any(|member| member.value == operand.record_index())
-            && operand.resolved_edge_slot.is_none()
-            && primary_side_changed_reference_edge(operand).is_none()
-            && secondary_side_neighbor_edge(operand).is_some()
-    });
-    if complete && neighbor_assumed {
-        selection = selection.assumed();
-        losses.push(crate::loss::F3dLossCode::HistoricalEdgeSelectionSideNeighborAssumed.note(format!(
-            "Group {} selects the primary-side edge adjacent to the sole secondary-side shared edge on their common support face.", group.id
-        )));
-    }
+    selection = mark_side_neighbor_selection(group, input.operands, selection, losses);
     if complete && (assumptions.deleted_set || assumptions.first_side_pair) {
         selection = selection.assumed();
     }
@@ -285,6 +269,30 @@ fn treatment_group(
         )));
     }
     Ok(selection)
+}
+
+fn mark_side_neighbor_selection(
+    group: &DesignConstructionOperandGroup,
+    operands: &[DesignEdgeOperand],
+    mut selection: GroupEdges,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> GroupEdges {
+    for operand in operands {
+        if operand.scope_record_index == group.scope_record_index
+            && native_stream(&operand.id) == native_stream(&group.id)
+            && group
+                .members()
+                .iter()
+                .any(|member| member.value == operand.record_index())
+            && side_neighbor_assumed(operand)
+            && matches!(&selection, GroupEdges::State { slots, .. }
+                if resolved_edge_operand(operand).is_some_and(|slot| slots.contains(&slot)))
+        {
+            selection = selection.assumed();
+            note_side_neighbor_assumption(operand, losses);
+        }
+    }
+    selection
 }
 
 fn treatment_group_with_corners(
@@ -2649,6 +2657,27 @@ pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> 
         .or_else(|| primary_terminal_reference_shared_edge(operand))
         .or_else(|| primary_side_changed_reference_edge(operand))
         .or_else(|| secondary_side_neighbor_edge(operand))
+}
+
+pub(crate) fn side_neighbor_assumed(operand: &DesignEdgeOperand) -> bool {
+    (operand.recipe_program.is_empty() || operand.recipe_structure.is_some())
+        && operand.resolved_edge_slot.is_none()
+        && primary_terminal_reference_shared_edge(operand).is_none()
+        && primary_side_changed_reference_edge(operand).is_none()
+        && secondary_side_neighbor_edge(operand).is_some()
+}
+
+pub(crate) fn note_side_neighbor_assumption(
+    operand: &DesignEdgeOperand,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let note = crate::loss::F3dLossCode::HistoricalEdgeSelectionSideNeighborAssumed.note(format!(
+        "Operand {} selects the primary-side edge adjacent to the sole secondary-side shared edge on their common support face.",
+        operand.id
+    ));
+    if !losses.contains(&note) {
+        losses.push(note);
+    }
 }
 
 fn secondary_side_neighbor_edge(operand: &DesignEdgeOperand) -> Option<i64> {

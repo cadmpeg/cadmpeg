@@ -346,7 +346,7 @@ fn group_edges_bind_preserves_peeled_primary_side_member_order() {
 }
 
 #[test]
-fn partial_side_payload_selects_the_unique_primary_neighbor() {
+fn partial_side_payload_marks_complete_and_partial_neighbor_selections_assumed() {
     for payload_side in [0, 1] {
         let mut operand = three_reference_operand(10, [&[10, 11, 20], &[10, 11], &[20]]);
         let mut structure = cadmpeg_core::json!({
@@ -400,9 +400,49 @@ fn partial_side_payload_selects_the_unique_primary_neighbor() {
         })
         .unwrap();
         assert_eq!(selection.complete(), Some((7, &[10][..])));
-        assert!(losses.contains(&crate::loss::F3dLossCode::HistoricalEdgeSelectionSideNeighborAssumed.note(
-            "Group f3d:test:group-2 selects the primary-side edge adjacent to the sole secondary-side shared edge on their common support face."
-        )));
+        assert_eq!(losses.len(), 1);
+        assert!(super::super::side_neighbor_assumed(&operand));
+        super::super::note_side_neighbor_assumption(&operand, &mut losses);
+        assert_eq!(losses.len(), 1);
+
+        losses.clear();
+        let mut partial_group = selection_group.clone();
+        let mut members = partial_group.members().to_vec();
+        members.push(members[0]);
+        members[1].value = 11;
+        members[1].offset += 11;
+        partial_group.try_set_members(members).unwrap();
+        let missing = three_reference_operand(11, [&[30], &[31], &[]]);
+        let partial = crate::test_support::with_decode_context(|ctx| {
+            super::super::treatment_group(
+                &partial_group,
+                EdgeTreatmentInputs {
+                    groups: std::slice::from_ref(&partial_group),
+                    operands: &[operand.clone(), missing.clone()],
+                    identity_operands: &[],
+                    vertex_operands: &[],
+                    histories: &[],
+                    previous_state_id: Some(7),
+                    treatment_radius: None,
+                },
+                None,
+                ctx,
+                &mut losses,
+            )
+        })
+        .unwrap();
+        assert_eq!(
+            partial,
+            super::super::GroupEdges::State {
+                state_id: 7,
+                slots: vec![10],
+                unresolved: vec![missing.id],
+                inferred: true,
+            }
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0], crate::loss::F3dLossCode::HistoricalEdgeSelectionSideNeighborAssumed.note(
+            format!("Operand {} selects the primary-side edge adjacent to the sole secondary-side shared edge on their common support face.", operand.id)));
 
         operand.changed_boundary_edge_contexts[1].incident_loops[0].next_edge_slot = 20;
         assert_eq!(super::super::resolved_edge_operand(&operand), None);
