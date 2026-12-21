@@ -472,7 +472,7 @@ pub(crate) mod tests {
                 assert_eq!(image.plane_entity_suffix, Some(40));
                 assert_eq!(wire["plane_reference_offset"], plane + 1);
             }
-            assert!(!image.geometry().flag_assumed());
+            assert_ne!(image.geometry().display_through(), Some(false));
             let roundtrip: crate::records::canvas::DesignCanvasImage =
                 json::from_value(wire.clone()).unwrap();
             assert_eq!(image, roundtrip);
@@ -504,7 +504,7 @@ pub(crate) mod tests {
                 assert!(toggled_image.is_none());
             } else {
                 let toggled_image = toggled_image.unwrap();
-                assert!(toggled_image.geometry().flag_assumed());
+                assert_eq!(toggled_image.geometry().display_through(), Some(false));
                 assert_eq!(
                     json::to_value(&toggled_image).unwrap()["second_boundary_flag"],
                     false

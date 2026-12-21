@@ -741,7 +741,6 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         DesignProjectionGaps {
             unresolved_body_bindings: 0,
             history_only_body_bindings: 0,
-            assumed_reference_image_flags: 0,
             unresolved_parameter_owners: 1,
             untyped_parameter_units: 1,
             native_sketch_relations: 1,
@@ -1196,26 +1195,4 @@ fn fixture_pattern_states_have_a_distinct_native_retention_loss_count() {
             case.label
         );
     }
-}
-
-#[test]
-fn design_projection_gaps_count_canvas_images_with_a_cleared_flag() {
-    let mut native = F3dNative::default();
-    native
-        .design_canvas_images
-        .push(crate::test_support::canvas::canvas_image_fixture());
-    assert_eq!(
-        design_projection_gaps(&native).assumed_reference_image_flags,
-        0
-    );
-    let mut cleared = crate::test_support::canvas::canvas_wire_fixture();
-    cleared["id"] = cadmpeg_core::json!("f3d:native:canvas#1");
-    cleared["second_boundary_flag"] = cadmpeg_core::json!(false);
-    native
-        .design_canvas_images
-        .push(json::from_value(cleared).unwrap());
-    assert_eq!(
-        design_projection_gaps(&native).assumed_reference_image_flags,
-        1
-    );
 }

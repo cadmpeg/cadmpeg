@@ -385,7 +385,6 @@ pub(crate) enum F3dLossCode {
     /// Snapshot body maps select the model bodies of a Design stream whose
     /// modern body maps are all empty beside a flagged `Base Feature` frame.
     FlaggedBaseFeatureBodySelected,
-    ReferenceImageFlagAssumed,
     /// A Decal placement record is read in a trailing-reference layout other than the one-byte separator and four-byte gap.
     DecalPlacementLayoutAssumed,
     /// A Decal placement record stores a normal outside the direction of `U x V` and its opposite.
@@ -1667,7 +1666,6 @@ impl F3dLossCode {
             Self::DesignBodyBindingUnresolved => "design.body-binding-unresolved",
             Self::HistoryOnlyBodyOmitted => "design.history-only-body-omitted",
             Self::FlaggedBaseFeatureBodySelected => "design.flagged-base-feature-body-selected",
-            Self::ReferenceImageFlagAssumed => "appearance.reference-image-flag-assumed",
             Self::DecalPlacementLayoutAssumed => "appearance.decal-placement-layout-assumed",
             Self::DecalPlacementNormalAssumed => "appearance.decal-placement-normal-assumed",
             Self::DecalPlacementOrientationAssumed => {
@@ -2518,7 +2516,6 @@ impl F3dLossCode {
             | Self::SketchRegionBodyOmitted
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected
-            | Self::ReferenceImageFlagAssumed
             | Self::FeaturePatternOptimizedComputeAssumed
             | Self::VertexToleranceWidened => Severity::Info,
             Self::HistoryBindingBudgetExceeded
@@ -3726,7 +3723,6 @@ impl F3dLossCode {
             Self::SketchNameComposedFromFeatureOrdinal
             | Self::FeatureConstructionNameComposed
             | Self::LocalOccurrenceInstanceNameAssumed
-            | Self::ReferenceImageFlagAssumed
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
             | Self::DecalPlacementOrientationAssumed
@@ -4068,7 +4064,6 @@ mod tests {
                 "design.body-binding-unresolved",
                 "design.history-only-body-omitted",
                 "design.flagged-base-feature-body-selected",
-                "appearance.reference-image-flag-assumed",
                 "appearance.decal-placement-layout-assumed",
                 "appearance.decal-placement-normal-assumed",
                 "appearance.decal-placement-orientation-assumed",

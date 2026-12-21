@@ -326,7 +326,6 @@ fn report_untyped_material_distances(report: &mut DecodeBody, count: usize) {
 struct DesignProjectionGaps {
     unresolved_body_bindings: usize,
     history_only_body_bindings: usize,
-    assumed_reference_image_flags: usize,
     unresolved_parameter_owners: usize,
     untyped_parameter_units: usize,
     native_sketch_relations: usize,
@@ -579,11 +578,6 @@ fn design_projection_gaps(
     let mut gaps = DesignProjectionGaps {
         unplaced_linked_scopes,
         record_ordered_linked_scopes,
-        assumed_reference_image_flags: native
-            .design_canvas_images
-            .iter()
-            .filter(|image| image.geometry().flag_assumed())
-            .count(),
         unresolved_body_bindings: native
             .design_body_bindings
             .iter()
@@ -1101,17 +1095,6 @@ fn report_design_projection_gaps(
             format_args!(
                 "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`.",
                 gaps.history_only_body_bindings
-            ),
-        );
-    }
-
-    if gaps.assumed_reference_image_flags != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ReferenceImageFlagAssumed,
-            format_args!(
-                "{} Canvas image(s) store a zero flag byte before the second boundary segment; the decoder places each image by its boundary segments and payload frame and assumes that the byte leaves the placement unchanged (DR-308).",
-                gaps.assumed_reference_image_flags
             ),
         );
     }

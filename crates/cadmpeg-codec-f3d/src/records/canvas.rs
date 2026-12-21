@@ -386,8 +386,11 @@ impl DesignCanvasGeometry {
         };
         self.byte_offset + value
     }
-    pub(crate) fn flag_assumed(&self) -> bool {
-        !self.second_boundary_flag && self.prologue.layout != DesignCanvasGeometryLayout::Legacy
+    /// Whether the image shows through the bodies in front of it. The legacy
+    /// layout does not state it.
+    pub(crate) fn display_through(&self) -> Option<bool> {
+        (self.prologue.layout != DesignCanvasGeometryLayout::Legacy)
+            .then_some(self.second_boundary_flag)
     }
     fn component_reference_offset(&self) -> u64 {
         self.byte_offset + u64_from_index(self.prologue.layout.offsets().component + 1)
