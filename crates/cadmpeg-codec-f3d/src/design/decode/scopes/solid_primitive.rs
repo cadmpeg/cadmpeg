@@ -29,7 +29,7 @@ use crate::records::{
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
 
-mod cylinder;
+pub(in crate::design::decode) mod cylinder;
 
 /// Type GUID of the support-face selection reference of the typed-reference box.
 const TYPE_GUID_SUPPORT_FACE: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
@@ -113,7 +113,7 @@ pub(super) fn exact_solid_primitive(
             }
         }
         "CylinderPrimitive" => {
-            if let Some(prologue) = cylinder_prologue {
+            if let Some(prologue) = &cylinder_prologue {
                 (prologue.operation, prologue.operation_offset, None)
             } else if let Some(operation_offset) =
                 exact_named_solid_primitive_operation(bytes, start)

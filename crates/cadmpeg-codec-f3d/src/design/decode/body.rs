@@ -2631,6 +2631,34 @@ mod tests {
     }
 
     #[test]
+    fn a_join_cylinder_consumes_hidden_targets_beside_a_kept_one() {
+        use crate::test_support::component_body_fixture::{
+            BodyConsumer, HistoryOnlyContainer as Container,
+        };
+        const JOIN: u32 = 1;
+        const CUT: u32 = 2;
+        for (operation, others, expected) in [
+            (JOIN, &[(0, 351)][..], true),
+            (JOIN, &[][..], false),
+            (CUT, &[(0, 351)][..], false),
+        ] {
+            let selected = BodyConsumer {
+                others,
+                ..BodyConsumer::cylinder(operation)
+            };
+            assert_eq!(
+                bindings_with_consumer(
+                    &[(0, 350, None), (1, 351, None)],
+                    Container::Lists(&[]),
+                    true,
+                    Some(selected)
+                ),
+                [(350, expected), (351, false)],
+            );
+        }
+    }
+
+    #[test]
     fn a_join_extrude_consumes_hidden_participants_beside_a_kept_one() {
         use crate::test_support::component_body_fixture::{
             BodyConsumer, HistoryOnlyContainer as Container,

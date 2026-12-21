@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bodies that a `Combine`, Remove, or join `Extrude` scope names as consumed.
+//! Bodies that a `Combine`, a Remove, or a join `Extrude` or
+//! `CylinderPrimitive` scope names as consumed.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -22,6 +23,7 @@ pub(crate) const COMBINE_TYPE_GUID: &str = "2A94257F-2020-4B19-9A68-103A2672F1B7
 pub(crate) const REMOVE_BODY_TYPE_GUID: &str = "4A782808-FBDD-4351-A10A-F7AE5693D330";
 pub(crate) const EXTRUDE_TYPE_GUID: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const EXTRUDE_TYPE_VERSION: u32 = 8;
+pub(crate) const CYLINDER_TYPE_GUID: &str = "6AA4C36C-52A2-48D2-A062-69FE123B84D1";
 const LOCAL_REFERENCE_LEN: usize = 11;
 
 /// The Design entity suffix of each body whose hidden browser node a
@@ -110,15 +112,14 @@ pub(crate) fn mark_join_consumed_bodies(
 struct ConsumedNode {
     /// Entity of the consuming scope.
     scope: u64,
-    /// Whether the consuming scope is a join `Extrude`.
+    /// Whether the consuming scope is a join.
     join: bool,
     /// Design entity suffix of the body.
     entity: u64,
     node: Option<DesignCombineBodyNode>,
 }
 
-/// The hidden browser nodes that consuming scopes select. A join `Extrude`
-/// consumes its hidden participants only when another participant that it
+/// The hidden browser nodes that consuming scopes select. A join consumes its hidden participants only when another participant that it
 /// names stores hidden flag `0` or is `listed` in a Body container.
 fn consumed_nodes(
     root: View<'_>,
@@ -142,7 +143,8 @@ fn consumed_nodes(
         })
         .flat_map(|kind| kind.entities.values().copied())
         .collect();
-    if consumers.is_empty() && extrudes.is_empty() {
+    let cylinders = entities_of(meta, |guid| CYLINDER_TYPE_GUID.eq_ignore_ascii_case(guid));
+    if consumers.is_empty() && extrudes.is_empty() && cylinders.is_empty() {
         return Ok(Vec::new());
     }
     let frames: HashMap<_, _> = primary_record_frames(meta, root.remaining())?
@@ -157,6 +159,12 @@ fn consumed_nodes(
                 .get(entity)
                 .is_some_and(|frame| is_join_extrude(bytes, *frame))
         })
+        .chain(cylinders.into_iter().filter(|entity| {
+            frames
+                .get(entity)
+                .and_then(|frame| bytes.get(frame.start..frame.member_end))
+                .is_some_and(super::scopes::solid_primitive::cylinder::states_join)
+        }))
         .collect();
     consumers.extend(joins.iter().copied());
     if consumers.is_empty() {

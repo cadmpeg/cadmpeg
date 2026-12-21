@@ -51,7 +51,7 @@ pub(in crate::design) mod shared_frames;
 pub(crate) mod sheet_metal;
 mod sheet_metal_rule;
 mod silhouette_split;
-mod solid_primitive;
+pub(in crate::design::decode) mod solid_primitive;
 mod sphere;
 mod split;
 mod split_face;

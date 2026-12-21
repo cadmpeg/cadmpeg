@@ -118,6 +118,8 @@ pub(crate) struct BodyConsumer<'a> {
     /// Result operation of a join or cut `Extrude` scope prologue; `None`
     /// writes nine zero bytes after the scope header.
     pub(crate) extrude_operation: Option<u32>,
+    /// Result operation of a shifted `CylinderPrimitive` scope header.
+    pub(crate) cylinder_operation: Option<u32>,
     /// Further browser nodes, each a hidden flag and a body entity, that the
     /// same selection names.
     pub(crate) others: &'a [(u8, u64)],
@@ -136,7 +138,17 @@ impl<'a> BodyConsumer<'a> {
             registered_node: true,
             scope_version: 1,
             extrude_operation: None,
+            cylinder_operation: None,
             others: &[],
+        }
+    }
+
+    /// A `CylinderPrimitive` scope with result operation `operation`.
+    pub(crate) fn cylinder(operation: u32) -> Self {
+        Self {
+            scope_version: 0,
+            cylinder_operation: Some(operation),
+            ..Self::of(crate::design::decode::body_consumers::CYLINDER_TYPE_GUID)
         }
     }
 
@@ -348,6 +360,10 @@ pub(crate) fn history_only_pairs_with_consumer(
         records.push((u64::from(SCOPE), u64_from_index(bulk.len())));
         indexed_header(&mut bulk, class_tag(types.len()), SCOPE);
         bulk.extend_from_slice(&[0; 9]);
+        if let Some(operation) = consumer.cylinder_operation {
+            bulk.extend_from_slice(&[0, 1]);
+            bulk.extend_from_slice(&operation.to_le_bytes());
+        }
         if let Some(operation) = consumer.extrude_operation {
             bulk.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 1]);
             bulk.extend_from_slice(&operation.to_le_bytes());
