@@ -35,7 +35,7 @@ fn an_offset_from_a_construction_plane_runs_along_its_normal() {
     ));
     let extrude = operation(feature(&ir, "Extrude1"), "extrude");
     for (side, offset, end) in [("end", 2.0, 14.0), ("start", -1.0, -8.0)] {
-        let (input, z) = plane(&extrude["span"]["value"][side]);
+        let (input, z) = plane(&extrude["span"][side]);
         assert_eq!(input["role"]["relation"]["kind"], "offset", "{input}");
         assert_eq!(input["value"]["kind"], "length", "{input}");
         assert!((scalar(&ir, &input["value"]["value"]) - offset).abs() < 1e-9);
