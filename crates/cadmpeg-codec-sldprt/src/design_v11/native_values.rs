@@ -114,7 +114,7 @@ pub(super) fn project(
                 "net blend reference cells and controls were not found and are dropped"
             };
             losses.push(SldprtLossCode::FeatureNetBlendInputsUnresolved.note(format!(
-                "feature {}: {cells}; contact, direction and synchronization inputs are unresolved.", feature.id
+                "feature {}: {cells}; contact, direction and synchronization inputs are unresolved; the decoder reads the boundary feature as a loft (sldprt-open-items.md EV-58).", feature.id
             )));
         } else if record.input_class.is_none()
             && record.xml_tag.eq_ignore_ascii_case("Feature")

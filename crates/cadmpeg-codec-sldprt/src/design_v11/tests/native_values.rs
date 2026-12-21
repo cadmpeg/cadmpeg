@@ -150,6 +150,8 @@ fn a_net_blend_is_a_loft_and_names_unresolved_inputs() {
     .unwrap();
     assert!(note.message.contains(feature.id.as_str()));
     assert!(note.message.contains("are dropped"), "{}", note.message);
+    assert!(note.message.contains("as a loft"), "{}", note.message);
+    assert!(note.message.contains("EV-58"), "{}", note.message);
 }
 
 #[test]

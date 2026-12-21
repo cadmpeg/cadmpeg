@@ -83,9 +83,18 @@ impl Context<'_> {
 
 /// Whether `feature` is an unsuppressed feature that makes or changes a body:
 /// no reference geometry, cosmetic thread, sketch picture or timeline
-/// marker.
+/// marker. A modeled thread changes the body.
 pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
-    let other = match &feature.definition.operation {
+    operation_changes_body(&feature.definition.operation)
+        && !suppressed(feature)
+        && read
+            .record(feature)
+            .is_none_or(|record| record.input_class.as_deref() != Some("moSketchBitmap_c"))
+}
+
+/// Whether an operation of the kind of `operation` can change a body.
+fn operation_changes_body(operation: &FeatureOperation) -> bool {
+    !match operation {
         FeatureOperation::Unresolved { family, .. } => matches!(
             family,
             OperationFamily::Curve
@@ -98,17 +107,14 @@ pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
         | FeatureOperation::Datum(_)
         | FeatureOperation::Sketch(_)
         | FeatureOperation::SpatialSketch(_)
-        | FeatureOperation::Thread(_)
         | FeatureOperation::Native {
             marker: Some(_), ..
         } => true,
+        FeatureOperation::Thread(thread) => {
+            !matches!(thread.spec.modeled, Some(Dimension::Literal(true)))
+        }
         _ => false,
-    };
-    !other
-        && !suppressed(feature)
-        && read
-            .record(feature)
-            .is_none_or(|record| record.input_class.as_deref() != Some("moSketchBitmap_c"))
+    }
 }
 
 pub(super) fn suppressed(feature: &Feature) -> bool {
@@ -177,4 +183,45 @@ fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
         picks: selection(picks)?,
         differences,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::dressup::{Thread, ThreadSpec};
+    use cadmpeg_ir::design::options::NativeOptions;
+    use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
+
+    use super::operation_changes_body;
+
+    fn thread(modeled: Option<bool>) -> FeatureOperation {
+        FeatureOperation::Thread(Box::new(Thread {
+            face: Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            },
+            start: None,
+            spec: ThreadSpec {
+                standard: None,
+                major_diameter: None,
+                minor_diameter: None,
+                pitch_diameter: None,
+                pitch: None,
+                hand: None,
+                length: None,
+                modeled: modeled.map(Dimension::Literal),
+            },
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }))
+    }
+
+    #[test]
+    fn a_modeled_thread_changes_the_body_and_a_cosmetic_thread_does_not() {
+        assert!(operation_changes_body(&thread(Some(true))));
+        assert!(!operation_changes_body(&thread(Some(false))));
+        assert!(!operation_changes_body(&thread(None)));
+    }
 }
