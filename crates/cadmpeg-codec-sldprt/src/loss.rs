@@ -280,6 +280,8 @@ pub(crate) enum SldprtLossCode {
     FeatureImportedOptionsUnread,
     /// A mirrored part's source part, configuration, mirror plane and placement are unread.
     FeatureMirroredPartLinkUnread,
+    /// A saved body's source part, configuration and placement are unread.
+    FeatureSavedBodyLinkUnread,
     /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
     FeatureImportedHeadLaneDisagreement,
     /// The attribute feature has no complete design operation.
@@ -1222,6 +1224,7 @@ impl SldprtLossCode {
             Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
             Self::FeatureImportedOptionsUnread => "feature.imported-options-unread",
             Self::FeatureMirroredPartLinkUnread => "feature.mirrored-part-link-unread",
+            Self::FeatureSavedBodyLinkUnread => "feature.saved-body-link-unread",
             Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
@@ -1675,6 +1678,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedTailUnread
             | Self::FeatureImportedOptionsUnread
             | Self::FeatureMirroredPartLinkUnread
+            | Self::FeatureSavedBodyLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -2242,6 +2246,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedTailUnread
             | Self::FeatureImportedOptionsUnread
             | Self::FeatureMirroredPartLinkUnread
+            | Self::FeatureSavedBodyLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -2558,6 +2563,7 @@ mod tests {
                 "feature.imported-tail-unread",
                 "feature.imported-options-unread",
                 "feature.mirrored-part-link-unread",
+                "feature.saved-body-link-unread",
                 "feature.imported-head-lane-disagreement",
                 "feature.attribute-native-retained",
                 "feature.sketch-picture-native-retained",

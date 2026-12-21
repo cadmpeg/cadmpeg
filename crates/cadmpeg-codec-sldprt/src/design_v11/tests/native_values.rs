@@ -328,3 +328,32 @@ fn light_type_tokens_leave_later_history_reachable() {
         .is_some());
     }
 }
+
+#[test]
+fn a_saved_body_is_a_linked_stored_feature() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Stock1" id="11"/></Keywords>"#,
+        &[("moSavedExtBody_c", "Stock1", 11)],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let saved = feature_named(result.ir(), "Stock1");
+    assert!(matches!(
+        saved.definition.operation,
+        FeatureOperation::Stored {
+            bodies: None,
+            origin: cadmpeg_ir::design::feature::StoredOrigin::Linked(_),
+            ..
+        }
+    ));
+    let note = noted(
+        &result.report().losses,
+        SldprtLossCode::FeatureSavedBodyLinkUnread,
+    );
+    assert!(note.unwrap().message.contains(saved.id.as_str()));
+}
