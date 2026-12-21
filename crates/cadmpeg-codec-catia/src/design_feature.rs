@@ -307,6 +307,7 @@ fn transfer_sketch(
             feature: feature.clone(),
             native_ref: object.id.clone(),
             frame: None,
+            curves: Vec::new(),
         }))
     })?);
     transfer
@@ -473,6 +474,7 @@ fn admit_compact_sketches(
                 feature,
                 native_ref: record,
                 frame: None,
+                curves: Vec::new(),
             })),
             parents: Vec::new(),
         });
