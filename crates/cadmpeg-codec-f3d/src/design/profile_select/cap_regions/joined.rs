@@ -3,8 +3,8 @@
 
 use super::{
     face_cap_indexed, oriented_loops_indexed, outlines_agree, parallel_plane_indexed,
-    sample_regions, trimmed_selection, unique_state, Agreement, Cap, HistoricalTopologyIndex,
-    ParallelPlane, Piece, PlaneFrame, PARALLEL_CAP,
+    sample_regions, trimmed_selection, unique_state_with_envelopes, Agreement, Cap,
+    HistoricalTopologyIndex, ParallelPlane, Piece, PlaneFrame, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
@@ -865,11 +865,11 @@ pub(in crate::design::profile_select) fn candidate(
     let Some(span) = super::compact::blind_interval(sweep) else {
         return Ok(None);
     };
-    let Some((after, state)) = unique_state(resolution.histories, states.0) else {
+    let Some((after, state)) = unique_state_with_envelopes(resolution.histories, states.0) else {
         return Ok(None);
     };
     let after = &*after;
-    let Some((before, _)) = unique_state(resolution.histories, states.1) else {
+    let Some((before, _)) = unique_state_with_envelopes(resolution.histories, states.1) else {
         return Ok(None);
     };
     let before = &*before;
