@@ -468,6 +468,24 @@ pub(crate) mod design_parameter_typed_compact_owned_prefix {
     pub(crate) const EXPRESSION_LENGTH: usize = 81;
 }
 
+/// Byte offsets for the `design_parameter_typed_legacy_owned_prefix` record.
+///
+/// Spec §3.1. Record length 84 B.
+///
+/// ```text
+/// Offsets are relative to the indexed header of a typed legacy parameter through its expression length. The frame ends with the 52-byte typed parameter tail.
+/// ```
+pub(crate) mod design_parameter_typed_legacy_owned_prefix {
+    /// Offset of `zero_run_14` (`bytes[14]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_14: usize = 11;
+    /// Offset of `source_ordinal` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SOURCE_ORDINAL: usize = 25;
+    /// Offset of `owner_marker` (`u8`). Spec §3.1.
+    pub(crate) const OWNER_MARKER: usize = 29;
+    /// Offset of `expression_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const EXPRESSION_LENGTH: usize = 80;
+}
+
 /// Byte offsets for the `design_parameter_discriminated_prefix` record.
 ///
 /// Spec §3.1. Record length 31 B.
@@ -15116,14 +15134,14 @@ pub(crate) mod coil_matrix_boolean_section {
     pub(crate) const SECTION_SHAPE: usize = 235;
 }
 
-/// Byte offsets for the `coil_matrix_new_body_section` record.
+/// Byte offsets for the `coil_matrix_578_section` record.
 ///
 /// Spec §3.1. Record length 235 B.
 ///
 /// ```text
 /// Offsets are relative to the primary indexed scope header.
 /// ```
-pub(crate) mod coil_matrix_new_body_section {
+pub(crate) mod coil_matrix_578_section {
     /// Offset of `section_placement` (`u32`, little-endian). Spec §3.1.
     pub(crate) const SECTION_PLACEMENT: usize = 216;
     /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.

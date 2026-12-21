@@ -549,11 +549,11 @@ pub(in crate::design_v11) fn combine_transition(
         loops: vec![11],
         coedges: vec![12, 13],
         edges: vec![14],
-        body_regions: vec![relation(7, vec![8])],
-        region_shells: vec![relation(8, vec![9])],
-        shell_faces: vec![relation(9, vec![10])],
-        face_loops: vec![relation(10, vec![11])],
-        loop_coedges: vec![relation(11, vec![12, 13])],
+        body_regions: vec![relation(7, vec![8])].into(),
+        region_shells: vec![relation(8, vec![9])].into(),
+        shell_faces: vec![relation(9, vec![10])].into(),
+        face_loops: vec![relation(10, vec![11])].into(),
+        loop_coedges: vec![relation(11, vec![12, 13])].into(),
         coedge_topology: vec![
             AsmHistoricalCoedge {
                 coedge: 12,
@@ -571,7 +571,8 @@ pub(in crate::design_v11) fn combine_transition(
                 previous: 12,
                 radial_next: 12,
             },
-        ],
+        ]
+        .into(),
         ..Default::default()
     };
     if incomplete {

@@ -288,7 +288,8 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
                 entity: 8,
                 carrier: 80,
             },
-        ];
+        ]
+        .into();
         topology.surface_cylinders = vec![
             AsmHistoricalCylinder {
                 surface: 70,
@@ -302,7 +303,8 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
                 axis: Vector3::new(0.0, 0.0, 1.0),
                 radius: 3.0,
             },
-        ];
+        ]
+        .into();
     });
     let cylinders = cylinder_history
         .topology(&cylinder_history.states()[1])

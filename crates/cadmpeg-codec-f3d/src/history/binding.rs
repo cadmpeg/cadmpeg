@@ -266,14 +266,11 @@ pub(super) fn bind_with_views(
     }
     if let Some(ordinal) = newer_index {
         let topology = current.materialize();
-        let final_versions: BTreeMap<i64, i64> = newer_versions.iter().collect();
-        let Some(transition) = AsmHistoricalTransition::between(
+        let mut final_versions: Vec<(i64, i64)> = newer_versions.iter().collect();
+        final_versions.sort_unstable_by_key(|&(k, _)| k);
+        let Some(transition) = AsmHistoricalTransition::between_sorted(
             None,
-            crate::history_records::AsmStateSnapshot {
-                state_id: states[ordinal].state_id,
-                topology: &topology,
-                versions: &final_versions,
-            },
+            (states[ordinal].state_id, &topology, &final_versions),
         ) else {
             return Ok(stats);
         };
@@ -303,7 +300,7 @@ fn transition_for_changes<V: SlotVersions>(
         .collect();
     slots.sort_unstable();
     slots.dedup();
-    let project = |versions: &V| -> BTreeMap<_, _> {
+    let project = |versions: &V| -> Vec<(i64, i64)> {
         slots
             .iter()
             .filter_map(|slot| {
@@ -315,17 +312,9 @@ fn transition_for_changes<V: SlotVersions>(
     };
     let old_versions = project(older_versions);
     let new_versions = project(newer_versions);
-    AsmHistoricalTransition::between(
-        Some(crate::history_records::AsmStateSnapshot {
-            state_id: older_state_id,
-            topology: old_topology,
-            versions: &old_versions,
-        }),
-        crate::history_records::AsmStateSnapshot {
-            state_id: newer_state_id,
-            topology: new_topology,
-            versions: &new_versions,
-        },
+    AsmHistoricalTransition::between_sorted(
+        Some((older_state_id, old_topology, &old_versions)),
+        (newer_state_id, new_topology, &new_versions),
     )
 }
 
@@ -1529,34 +1518,51 @@ fn face_units_slice(
     faces: &[SlotId],
     serial_scratch: &mut FaceUnitScratch,
 ) -> FastMap<SlotId, BuiltFaceUnit> {
+    const CHUNK_SIZE: usize = 256;
+    if faces.len() < 512 {
+        let mut out = FastMap::with_capacity_and_hasher(faces.len(), FastBuildHasher::default());
+        for &face in faces {
+            out.insert(face, face_unit(live, interner, face, serial_scratch));
+        }
+        return out;
+    }
     let slot_cap = interner.len();
+    let chunks: Vec<&[SlotId]> = faces.chunks(CHUNK_SIZE).collect();
     let pool = std::sync::Mutex::new(Vec::<FaceUnitScratch>::new());
     let built = cadmpeg_core::parallelism::Schedule::default().ordered(
-        faces.len(),
-        |at| {
-            (
-                faces[at],
-                face_unit(live, interner, faces[at], serial_scratch),
-            )
+        chunks.len(),
+        |ci| {
+            let chunk = chunks[ci];
+            let mut local = Vec::with_capacity(chunk.len());
+            for &face in chunk {
+                local.push((face, face_unit(live, interner, face, serial_scratch)));
+            }
+            local
         },
         || Some(&pool),
-        |pool, at| {
+        |pool, ci| {
+            let chunk = chunks[ci];
             let mut scratch = pool
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .pop()
                 .unwrap_or_else(|| FaceUnitScratch::with_capacity(slot_cap));
-            let res = (
-                faces[at],
-                face_unit(live, interner, faces[at], &mut scratch),
-            );
+            let mut local = Vec::with_capacity(chunk.len());
+            for &face in chunk {
+                local.push((face, face_unit(live, interner, face, &mut scratch)));
+            }
             pool.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(scratch);
-            res
+            local
         },
     );
-    built.serial.into_iter().chain(built.parallel).collect()
+    built
+        .serial
+        .into_iter()
+        .chain(built.parallel)
+        .flatten()
+        .collect()
 }
 
 /// The loop chain of a face when every link is a distinct loop owned by the
@@ -2295,7 +2301,7 @@ type PlanStep<'a> = Result<ParallelStepPlan<'a>, OverBudget>;
 /// Plans each step, and stops at the first step whose plan takes the total
 /// past the work left.
 fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
-    if states.len() >= 24 && env.active_count <= 20_000 && env.workers >= 2 {
+    if states.len() >= 24 && env.active_count <= 100_000 && env.workers >= 2 {
         if let Some(planned) = plan_steps_parallel(states, env) {
             return planned;
         }
@@ -2651,21 +2657,20 @@ struct Fold<'s> {
 }
 
 impl Fold<'_> {
-    /// Folds the outputs of `steps`, the forks of `plans`, and queues the
-    /// transitions they make. Flushes queued jobs on each full replacement to
-    /// bound live snapshot memory. Returns the forks, which hold the charges.
+    /// Folds the outputs of `plans`, and queues the transitions they make.
+    /// Flushes queued jobs on each full replacement to bound live snapshot memory.
     fn steps(
         &mut self,
         plans: Vec<ParallelStepPlan<'_>>,
-        mut steps: Vec<StepFork>,
+        outputs: Vec<Option<ParallelStepOutput>>,
         workers: usize,
         initial_versions: &cadmpeg_asm::history::SlotVersions,
         archive: &HistoricalRecordArchive,
-    ) -> Option<Vec<StepFork>> {
+    ) -> Option<()> {
         let states = self.states;
-        for (plan, step) in plans.into_iter().zip(&mut steps) {
+        for (plan, output) in plans.into_iter().zip(outputs) {
             self.stats.decoded_records += plan.decoded_record_count();
-            let output = step.value.take()?;
+            let output = output?;
             if let ParallelStepPlan::ReplaceFull { diff, .. }
             | ParallelStepPlan::Incremental { diff, .. } = &plan
             {
@@ -2767,7 +2772,7 @@ impl Fold<'_> {
                 self.transitions(workers, initial_versions, archive)?;
             }
         }
-        Some(steps)
+        Some(())
     }
 
     /// Computes the queued transitions on up to `workers` threads and drops them.
@@ -2825,6 +2830,7 @@ fn try_bind_parallel(
     env: &ParallelBindEnv<'_>,
     planned: Planned<'_>,
 ) -> Option<Statistics> {
+    const WAVE_RECORD_BUDGET: usize = 600_000;
     let ParallelBindEnv {
         archive,
         bytes,
@@ -2890,32 +2896,89 @@ fn try_bind_parallel(
         Some(Some(output))
     };
 
-    // Nested state decoders draw on the same pool as the history runs.
-    // Keep the charges pending until all the transitions can be installed.
-    let steps = ctx.fork_each_with(
-        cadmpeg_core::decode::ForkOptions {
-            workers,
-            max_inflight_weight: None,
-        },
-        &plans,
-        |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
-        decode_step,
-    );
-    if steps.len() != plans.len() {
-        return None;
-    }
+    // Split plans into waves ending at each ReplaceFull (or once decoded
+    // records hit WAVE_RECORD_BUDGET) so at most 1-2 Full topologies are live
+    // simultaneously while keeping all fork traces for the atomic commit check.
+    let total_plans = plans.len();
     let mut fold = Fold {
         states,
         current: IndexedTopology::default(),
         edits: FastMap::default(),
-        jobs: Vec::with_capacity(plans.len()),
+        jobs: Vec::with_capacity(total_plans),
         step_base: 0,
-        transitions: Vec::with_capacity(plans.len()),
+        transitions: Vec::with_capacity(total_plans),
         last_ordinal: None,
         stats,
     };
-    let traces = fold.steps(plans, steps, workers, &initial_versions, archive)?;
-    fold.transitions(workers, &initial_versions, archive)?;
+    let mut traces: Vec<StepFork> = Vec::with_capacity(total_plans);
+    let mut remaining_plans = plans;
+    while !remaining_plans.is_empty() {
+        let mut wave_records = 0usize;
+        let mut wave_len = 0usize;
+        for plan in &remaining_plans {
+            let count = plan.decoded_record_count();
+            let Some(next_records) = wave_records.checked_add(count) else {
+                break;
+            };
+            if wave_len > 0 && next_records > WAVE_RECORD_BUDGET {
+                break;
+            }
+            wave_records = next_records;
+            wave_len += 1;
+        }
+        let rest = remaining_plans.split_off(wave_len);
+        let wave = std::mem::replace(&mut remaining_plans, rest);
+        let (outputs, wave_traces): (Vec<Option<ParallelStepOutput>>, Vec<StepFork>) =
+            if wave.len() == 1 {
+                // Run single-plan waves through `fork_each_with` so they draw
+                // from the outer fork pool like multi-plan waves and commit via
+                // `commit_fork` without a second pool draw.
+                let pair = [Some(&wave[0]), None];
+                let mut wave_steps = ctx.fork_each_with(
+                    cadmpeg_core::decode::ForkOptions {
+                        workers: 2,
+                        max_inflight_weight: None,
+                    },
+                    &pair,
+                    |item| {
+                        item.map_or(0, |plan| {
+                            cadmpeg_core::decode::u64_from_index(plan.decoded_record_count())
+                        })
+                    },
+                    |local, item| match item {
+                        Some(plan) => decode_step(local, plan),
+                        None => Some(None),
+                    },
+                );
+                if wave_steps.len() != 2 {
+                    return None;
+                }
+                let mut first = wave_steps.swap_remove(0);
+                let out = first.value.take();
+                (vec![out], vec![first])
+            } else {
+                let mut wave_steps = ctx.fork_each_with(
+                    cadmpeg_core::decode::ForkOptions {
+                        workers: workers.min(wave.len()),
+                        max_inflight_weight: None,
+                    },
+                    &wave,
+                    |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
+                    decode_step,
+                );
+                if wave_steps.len() != wave.len() {
+                    return None;
+                }
+                let outputs = wave_steps
+                    .iter_mut()
+                    .map(|step| step.value.take())
+                    .collect();
+                (outputs, wave_steps)
+            };
+        fold.steps(wave, outputs, workers, &initial_versions, archive)?;
+        fold.transitions(workers, &initial_versions, archive)?;
+        traces.extend(wave_traces);
+    }
     let Fold {
         current,
         edits,
@@ -2938,14 +3001,11 @@ fn try_bind_parallel(
     }
     if let Some(ordinal) = last_ordinal {
         let topology = current.materialize();
-        let final_versions: BTreeMap<i64, i64> = newer_versions.iter().collect();
-        let transition = AsmHistoricalTransition::between(
+        let mut final_versions: Vec<(i64, i64)> = newer_versions.iter().collect();
+        final_versions.sort_unstable_by_key(|&(k, _)| k);
+        let transition = AsmHistoricalTransition::between_sorted(
             None,
-            crate::history_records::AsmStateSnapshot {
-                state_id: states[ordinal].state_id,
-                topology: &topology,
-                versions: &final_versions,
-            },
+            (states[ordinal].state_id, &topology, &final_versions),
         )?;
         transitions.push((ordinal, transition));
     }

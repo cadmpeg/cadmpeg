@@ -234,13 +234,47 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
                     return;
                 };
                 let held = crate::history_records::HeldTopologies::new(histories);
+                let mut stepped_by_state: crate::history_records::fast_map::FastMap<
+                    usize,
+                    Option<Box<AsmHistoricalTopology>>,
+                > = crate::history_records::fast_map::FastMap::default();
+                for &(_, _, state_index, _) in &group {
+                    let Some(state) = history.states().get(state_index) else {
+                        continue;
+                    };
+                    if state
+                        .transition
+                        .as_ref()
+                        .is_some_and(|t| t.previous_state_id == Some(previous.state_id))
+                    {
+                        stepped_by_state.entry(state_index).or_insert_with(|| {
+                            let transition = state.transition.as_ref()?;
+                            let mut next = topology.clone();
+                            transition
+                                .apply_topology_without_envelopes(&mut next)
+                                .ok()?;
+                            (history.topology_scope
+                                != crate::history_records::AsmTopologyScope::Retained
+                                || next.has_retained_rows())
+                            .then(|| Box::new(next))
+                        });
+                    }
+                }
                 let mut caches = EdgeOperandCaches::default();
                 for (position, scope, state_index, operand) in group {
                     let Some(state) = history.states().get(state_index) else {
                         continue;
                     };
-                    let Some(result_topology) = held.topology(history, state) else {
-                        continue;
+                    let result_topology = if let Some(entry) = stepped_by_state.get(&state_index) {
+                        match entry {
+                            Some(boxed) => boxed.as_ref(),
+                            None => continue,
+                        }
+                    } else {
+                        let Some(found) = held.topology(history, state) else {
+                            continue;
+                        };
+                        found
                     };
                     let transition = EdgeOperandTransition {
                         scope,
@@ -1419,7 +1453,8 @@ mod tests {
             shell_wire_edges: vec![AsmHistoricalRelation {
                 owner_ref: 10,
                 member_refs: vec![20, 21],
-            }],
+            }]
+            .into(),
             ..Default::default()
         };
         assert_eq!(
