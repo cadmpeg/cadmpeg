@@ -43,7 +43,7 @@ fn a_target_face_offset_runs_along_its_outward_normal() {
     let (ir, extrude) = last_extrude(include_bytes!(
         "../../../../corpus/f3d/extrude_to_face_plus2.f3d"
     ));
-    let end = &extrude["span"]["value"]["end"];
+    let end = &extrude["span"]["end"];
     assert_eq!(end["kind"], "to_geometry", "{extrude}");
     let offset = &end["value"]["offset"];
     assert_eq!(offset["kind"], "distance", "{extrude}");
@@ -57,7 +57,7 @@ fn a_target_plane_offset_keeps_its_sense_against_the_travel() {
     let (ir, extrude) = last_extrude(include_bytes!(
         "../../../../corpus/f3d/extrude_to_plane_below_plus2.f3d"
     ));
-    let end = &extrude["span"]["value"]["end"];
+    let end = &extrude["span"]["end"];
     assert_eq!(end["kind"], "to_plane", "{extrude}");
     let input = &end["value"]["inputs"][0];
     assert_eq!(input["role"]["relation"]["kind"], "offset", "{input}");
@@ -83,7 +83,7 @@ fn a_tapered_through_all_cut_keeps_no_control_word() {
     let (_, extrude) = last_extrude(include_bytes!(
         "../../../../corpus/f3d/extrude_through_all_both_tapers.f3d"
     ));
-    let span = &extrude["span"]["value"];
+    let span = &extrude["span"];
     for side in ["start", "end"] {
         assert_eq!(span[side]["kind"], "through_all", "{extrude}");
     }
