@@ -1102,10 +1102,15 @@ fn e5_cylinder_chart_admits(data: &[u8], pos: usize) -> bool {
         || read_f64_array::<1>(payload, chart.radius).is_none()
         || read_f64_array::<1>(payload, chart.mark_u).is_none()
         || read_f64_array::<1>(payload, chart.mark_v).is_none()
-        || chart
-            .trailing
-            .is_some_and(|trailing| read_f64_array::<1>(payload, trailing).is_none())
     {
+        return false;
+    }
+    // The appended scalar is not part of the cylinder. A non-finite value stays.
+    let end = match chart.trailing {
+        Some(trailing) => trailing + 8,
+        None => chart.mark_v + 8,
+    };
+    if payload.len() != end {
         return false;
     }
     let Some(u_range) = read_f64_array::<2>(payload, chart.u_range) else {
@@ -1217,6 +1222,17 @@ mod tests {
             assert_eq!(cylinder.frame().axis().as_raw().y, 0.0);
             assert_eq!(cylinder.frame().axis().as_raw().z, 1.0);
         }
+    }
+
+    #[test]
+    fn e5_cylinder_admits_a_non_finite_trailing_scalar() {
+        use crate::layout::e5_cylinder_long as long_chart;
+        let mut bytes = cylinder_record(true, [0.0, 1.0], [1.0, 0.0, 0.0]);
+        let at = 13 + long_chart::TRAILING;
+        bytes[at..at + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+        let (_geometry, radius) =
+            e5_cylinder(&bytes, 0).expect("trailing scalar is not the cylinder");
+        assert_eq!(radius.get(), 2.5);
     }
 
     #[test]
