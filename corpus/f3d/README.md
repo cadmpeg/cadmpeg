@@ -149,6 +149,16 @@ Built through the Fusion API in Fusion `2704.1.53` for body selections of a remo
 | `Mirror1` across `YZ` origin plane | 2 | `1987.43363` | 16 |
 | `RemoveBody` of original body | 1 | `993.716815` | 8 |
 
+### Chamfer sets
+
+Built through the Fusion API in Fusion `2706.1.17`. The setbacks are measured on the faces that Fusion read back.
+
+| File | Chamfer | Setbacks |
+| --- | --- | --- |
+| `chamfer_two_distances_flipped.f3d` | Two distances `2` and `4 mm`, flipped, on the edge at `(0, 0)` of a `40 × 30 × 10 mm` box | `4 mm` on the `x = 0` face, `2 mm` on the `y = 0` face |
+| `chamfer_three_set_kinds.f3d` | Same box: distance `1 mm` at `(0, 0)`, distances `1` and `2 mm` at `(40, 0)`, distance `2 mm` with `30°` at `(40, 30)` | `1` and `2 mm` at `(40, 0)`; `2` and `1.1547 mm` at `(40, 30)` |
+| `chamfer_angle_acute_edge.f3d` | Distance `2 mm` with `30°` on the edge of a triangular prism where the `x = 30` face and the `z = x` face meet at `45°` | `2 mm` on the `z = x` face, `1.0353 mm` on the `x = 30` face |
+
 ### Shells
 
 Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `Shell` (DR-3805). A `40 × 30 × 20 mm` box (`24000 mm³`, 6 faces) is shelled with a `2 mm` inside wall. Every fixture yields `1 body`.
@@ -228,16 +238,6 @@ Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origi
 | --- | --- | ---: | ---: | --- |
 | `symmetric_surface_revolve.f3d` | Closed rectangle at `x = 5..10 mm`, `z = 0..10 mm` | 1 surface body | `706.85835` | 4 (cylinders at radii `5` and `10 mm`, plus two planar annular faces) |
 | `open_profile_surface_revolve.f3d` | Open line from `(10, 0, 0)` to `(10, 0, 10) mm` via `createOpenProfile` | 1 surface body | `314.15927` | 1 cylindrical face |
-
-### Chamfer sets
-
-Built through the Fusion API in Fusion `2706.1.17`. The setbacks are measured on the faces that Fusion read back.
-
-| File | Chamfer | Setbacks |
-| --- | --- | --- |
-| `chamfer_two_distances_flipped.f3d` | Two distances `2` and `4 mm`, flipped, on the edge at `(0, 0)` of a `40 × 30 × 10 mm` box | `4 mm` on the `x = 0` face, `2 mm` on the `y = 0` face |
-| `chamfer_three_set_kinds.f3d` | Same box: distance `1 mm` at `(0, 0)`, distances `1` and `2 mm` at `(40, 0)`, distance `2 mm` with `30°` at `(40, 30)` | `1` and `2 mm` at `(40, 0)`; `2` and `1.1547 mm` at `(40, 30)` |
-| `chamfer_angle_acute_edge.f3d` | Distance `2 mm` with `30°` on the edge of a triangular prism where the `x = 30` face and the `z = x` face meet at `45°` | `2 mm` on the `z = x` face, `1.0353 mm` on the `x = 30` face |
 
 ### Surface loft
 
