@@ -117,6 +117,26 @@ fn typed_extrude_prologue_reads_operation_at_22_and_wide_extent_slots() {
         assert!(parse_prologue(&different).is_none());
     }
 
+    // The shifted form stores four more bytes before the operation.
+    let mut shifted = opaque.clone();
+    shifted.splice(20..22, [1, 0, 0, 0, 0, 0]);
+    let prologue = parse_prologue(&shifted).expect("shifted typed distance with an opaque word");
+    assert_eq!(
+        prologue.extent(),
+        Some(DesignExtrudeExtent::OneSidedDistance)
+    );
+    let evidence = prologue.opaque_distance_word().unwrap();
+    assert_eq!(evidence.value.get(), word);
+    assert_eq!(
+        evidence.byte_offset,
+        u64::try_from(option_offset + 4).unwrap()
+    );
+    for (offset, value) in [(30, 2), (34, 1), (39, 0), (40, 1), (option_offset + 8, 1)] {
+        let mut different = shifted.clone();
+        different[offset] = value;
+        assert!(parse_prologue(&different).is_none());
+    }
+
     // A plain eleven-byte slot reference is not admitted in the typed form.
     let mut plain_slot = bytes.clone();
     plain_slot[66 + 9] = 0;

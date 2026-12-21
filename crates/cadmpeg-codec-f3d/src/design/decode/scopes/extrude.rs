@@ -1738,7 +1738,9 @@ fn exact_current_extrude_prologue_with(
             (1, None) if mixed_to_face_control.is_some() => (None, None),
             (word, None)
                 if typed
-                    && operation_offset == start.checked_add(typed_prologue::OPERATION)?
+                    && [typed_prologue::OPERATION, shifted_typed::OPERATION]
+                        .iter()
+                        .any(|offset| start.checked_add(*offset) == Some(operation_offset))
                     && direction_face_extend_values == [1, 2]
                     && side_extent_discriminators == [1, 0]
                     && solid_operation

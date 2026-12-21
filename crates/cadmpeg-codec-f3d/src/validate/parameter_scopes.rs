@@ -1980,9 +1980,11 @@ pub(super) fn validate_parameter_scopes(
                     });
                 let opaque_distance_word_valid = opaque_distance_word.is_none_or(|word| {
                     typed_references
-                        && scope.byte_offset().checked_add(u64_from_index(
-                            crate::layout::typed_reference_extrude_prologue::OPERATION,
-                        )) == Some(operation_offset)
+                        && direct_extrude_operation_valid(
+                            scope.byte_offset(),
+                            typed_references,
+                            operation_offset,
+                        )
                         && direction_face_extend_values == [1, 2]
                         && side_extent_discriminators == [1, 0]
                         && solid_operation
