@@ -2762,6 +2762,13 @@ fn secondary_side_neighbor_edge(operand: &DesignEdgeOperand) -> Option<i64> {
 }
 
 fn primary_side_changed_reference_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
+    if operand.transition_deleted_edge_slots.is_empty() {
+        return None;
+    }
+    primary_side_changed_reference_evidence(operand)
+}
+
+fn primary_side_changed_reference_evidence(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
     let ordinals = primary_side_reference_ordinals(operand)?;
     let [first_ordinal, second_ordinal] = ordinals.as_slice() else {
         return None;
@@ -2772,17 +2779,53 @@ fn primary_side_changed_reference_candidates(operand: &DesignEdgeOperand) -> Opt
         || usize::try_from(second.reference_ordinal).ok()? != *second_ordinal
         || first.changed_reference_edge_slots.is_empty()
         || second.changed_reference_edge_slots.is_empty()
-        || operand.transition_deleted_edge_slots.is_empty()
     {
         return None;
     }
     let mut shared = Vec::new();
     for &edge in &first.changed_reference_edge_slots {
         if second.changed_reference_edge_slots.contains(&edge)
-            && operand.transition_deleted_edge_slots.contains(&edge)
+            && (operand.transition_deleted_edge_slots.is_empty()
+                || operand.transition_deleted_edge_slots.contains(&edge))
             && !shared.contains(&edge)
         {
             shared.push(edge);
+        }
+    }
+    shared.sort_unstable_by(Ord::cmp);
+    (!shared.is_empty()).then_some(shared)
+}
+
+/// Edges that at least two primary-side face references of a two-sided recipe
+/// share as changed reference edges, restricted to the transition-deleted
+/// edges when that set is known.
+pub(crate) fn primary_side_changed_reference_pair_evidence(
+    operand: &DesignEdgeOperand,
+) -> Option<Vec<i64>> {
+    let ordinals = primary_side_reference_ordinals(operand)?;
+    if ordinals.len() < 2 {
+        return None;
+    }
+    let mut lanes = Vec::with_capacity(ordinals.len());
+    for &ordinal in &ordinals {
+        let context = operand.recipe_reference_contexts.get(ordinal)?;
+        if usize::try_from(context.reference_ordinal).ok()? != ordinal {
+            return None;
+        }
+        lanes.push(&context.changed_reference_edge_slots);
+    }
+    let mut shared = Vec::new();
+    for (index, first) in lanes.iter().enumerate() {
+        for second in &lanes[index + 1..] {
+            for &edge in *first {
+                if second.contains(&edge)
+                    && (operand.transition_deleted_edge_slots.is_empty()
+                        || operand.transition_deleted_edge_slots.contains(&edge))
+                    && !shared.contains(&edge)
+                {
+                    shared.push(edge);
+                }
+            }
         }
     }
     shared.sort_unstable_by(Ord::cmp);
