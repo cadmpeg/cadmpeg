@@ -5,7 +5,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{operation, rows, wire};
+use crate::test_support::design_facts::{bodies_after, feature, operation, rows, wire};
 use crate::F3dCodec;
 
 /// The stored role and the expression of each parameter of the one
@@ -83,6 +83,39 @@ fn a_tessellate_scope_states_the_parameter_of_each_role() {
             .map(|(role, expression)| (role.to_owned(), expression.to_owned()))
             .collect::<Vec<_>>();
         assert_eq!(tessellate_parameters(bytes), expected);
+    }
+}
+
+/// A Tessellate replaces each source solid with a mesh body, and a Convert
+/// Mesh makes one new solid. The Fusion readback lists no solid after the
+/// Tessellate.
+#[test]
+fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
+    for (bytes, sources, current) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_one_body.f3d")[..],
+            &["Extrude1"][..],
+            0,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_two_bodies.f3d")[..],
+            &["Extrude1", "Extrude2"][..],
+            0,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_convert.f3d")[..],
+            &["Extrude1"][..],
+            1,
+        ),
+    ] {
+        let result = super::corpus_decode(bytes);
+        let ir = wire(result.ir());
+        assert_eq!(rows(&ir["geometry"]["bodies"]).len(), current);
+        for (ordinal, source) in sources.iter().enumerate() {
+            let held = bodies_after(&ir, feature(&ir, source));
+            assert_eq!(held.len(), ordinal + 1, "{source}: {held:?}");
+        }
+        assert!(bodies_after(&ir, feature(&ir, "MeshTessellate1")).is_empty());
     }
 }
 
