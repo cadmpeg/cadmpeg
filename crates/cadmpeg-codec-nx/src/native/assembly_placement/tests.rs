@@ -13,7 +13,7 @@ fn frame() -> Vec<u8> {
 }
 
 #[test]
-fn placement_atoms_use_truncated_binary64_and_preserve_signed_zero() {
+fn placement_atoms_repeat_the_third_byte_and_preserve_signed_zero() {
     for (raw, value) in [
         (&[0][..], 0.0_f64),
         (&[1][..], 1.0),
@@ -21,6 +21,8 @@ fn placement_atoms_use_truncated_binary64_and_preserve_signed_zero() {
         (&[0x81][..], -1.0),
         (&[0xd0, 0, 0, 0][..], -0.5),
         (&[0x50, 0x18, 0, 0][..], 1.5),
+        (&[0x50, 0x11, 0x99, 0x9a][..], 1.1),
+        (&[0xd0, 0x11, 0x99, 0x9a][..], -1.1),
         (&[0x30, 0x28, 0, 0, 0, 0, 0, 0][..], 3.0),
     ] {
         let mut view = View::over_retained(raw);
