@@ -1489,9 +1489,11 @@ fn an_inline_typed_reference_names_a_sketch_point_record_below_two_to_the_32() {
     let mut length = line.clone();
     length[first + 9] = 35;
     cases.push(length);
-    let mut guid = line.clone();
-    guid[first + 13] = b'D';
-    cases.push(guid);
+    for reference in [first, first + 51] {
+        let mut guid = line.clone();
+        guid[reference + 13] = b'D';
+        cases.push(guid);
+    }
     for offset in [49, 50] {
         let mut closing = line.clone();
         closing[first + offset] = 1;
@@ -1515,6 +1517,42 @@ fn an_inline_typed_reference_names_a_sketch_point_record_below_two_to_the_32() {
     let tail = crate::design::decode::sketch::planar_curve_tail(&eleven_byte, 133)
         .expect("an eleven-byte tail");
     assert!(!tail.typed_assumed);
+}
+
+#[test]
+fn an_inline_typed_tail_followed_by_a_third_inline_typed_reference_is_not_read() {
+    let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
+    let three = TypedTail {
+        references: 3,
+        ..PROFILE_SIDE
+    };
+    let mut line = typed_reference_line(41, &three, point_guid);
+    let third = 133 + 96 + 2 * 51;
+    line[third + 1..third + 9].copy_from_slice(&0x1_0000u64.to_le_bytes());
+    let mut foreign = line.clone();
+    foreign[third + 13] = b'D';
+    let mut lower_case = line.clone();
+    lower_case[third + 13] = b'c';
+    for refused in [foreign, lower_case] {
+        assert_eq!(
+            crate::design::decode::sketch::planar_curve_tail(&refused, 133),
+            None
+        );
+    }
+}
+
+#[test]
+fn an_inline_typed_tail_that_ends_inside_its_pad_or_before_its_marker_is_not_read() {
+    let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
+    let line = typed_reference_line(41, &PROFILE_SIDE, point_guid);
+    let pad = 133 + 96 + 2 * 51;
+    for end in [pad + 2, pad + 3 + 3] {
+        assert_eq!(
+            crate::design::decode::sketch::planar_curve_tail(&line[..end], 133),
+            None,
+            "tail ends at {end}"
+        );
+    }
 }
 
 #[test]
