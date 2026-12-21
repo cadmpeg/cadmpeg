@@ -20,6 +20,7 @@ fn derivation(projected: bool, kind: u32, results: &[u32]) -> SketchDerivation {
         sketch_reference: 20,
         source_reference: 101,
         results: results.iter().copied().map(Some).collect(),
+        resolved_source: None,
     }
 }
 
@@ -158,4 +159,90 @@ fn an_entry_that_names_no_result_takes_no_piece() {
     assert!(!losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::SketchDerivationUndecoded.kind()));
+}
+
+#[test]
+fn a_resolved_source_names_its_member_record_instead_of_the_group_record() {
+    let mut record = derivation(true, 1, &[10]);
+    record.resolved_source = Some(
+        crate::records::sketch_geometry::SketchDerivationResolvedSource {
+            member_record_index: 104,
+            state_id: 15,
+            brep_source: Some("f3d:brep/body.smbh".to_owned()),
+            entity_kind: crate::records::sketch_geometry::SketchDerivationEntityKind::Face,
+            slot: 6514,
+        },
+    );
+    let (out, _losses) = derived(&[record]);
+    let line = derivation_of(&out, "line").expect("the line is derived");
+    let Picks::Named(picks) = &line.source.picks else {
+        panic!("expected named source");
+    };
+    assert_eq!(
+        picks.as_slice()[0].native.as_ref().map(|name| &name.value),
+        Some(&NativeNameValue::Integers(vec![104]))
+    );
+}
+
+#[test]
+fn restate_derivation_sources_withdraws_or_updates_losses_from_resolution_state() {
+    let (out, mut losses) = derived(&[derivation(true, 1, &[11, 10])]);
+    let mut design = cadmpeg_ir::document::Design {
+        sketch_entities: out.entities.clone(),
+        ..Default::default()
+    };
+
+    // Still unresolved: loss remains unchanged.
+    super::super::restate_derivation_sources(&design, &mut losses);
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchDerivationSourceNative,
+        &format!("2 derived entities of sketch {SKETCH}")
+    ));
+
+    // Resolve one of two derived entities: loss updates to 1 remaining.
+    let face = cadmpeg_ir::design::refs::EntityRef::Face(
+        cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#6514").unwrap(),
+    );
+    let mut resolved_count = 0;
+    for candidate in &mut design.sketch_entities {
+        if candidate.id.as_str() == entity("line") {
+            if let EntityDefinition::Defined { form, .. } = &mut candidate.definition {
+                if let EntityForm::Derived(dv) = form.as_mut() {
+                    if let Picks::Named(members) = &mut dv.source.picks {
+                        let mut picks = members.as_slice().to_vec();
+                        picks[0].resolved = Some(vec![face.clone()]);
+                        *members = cadmpeg_ir::design::selection::Members::new(picks).unwrap();
+                        resolved_count += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(resolved_count, 1);
+    super::super::restate_derivation_sources(&design, &mut losses);
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchDerivationSourceNative,
+        &format!("1 derived entities of sketch {SKETCH}")
+    ));
+
+    // Resolve the second derived entity: loss is withdrawn completely.
+    for candidate in &mut design.sketch_entities {
+        if candidate.id.as_str() == entity("circle") {
+            if let EntityDefinition::Defined { form, .. } = &mut candidate.definition {
+                if let EntityForm::Derived(dv) = form.as_mut() {
+                    if let Picks::Named(members) = &mut dv.source.picks {
+                        let mut picks = members.as_slice().to_vec();
+                        picks[0].resolved = Some(vec![face.clone()]);
+                        *members = cadmpeg_ir::design::selection::Members::new(picks).unwrap();
+                    }
+                }
+            }
+        }
+    }
+    super::super::restate_derivation_sources(&design, &mut losses);
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::DesignSketchDerivationSourceNative.kind()));
 }
