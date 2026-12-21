@@ -319,14 +319,22 @@ fn face_sketch_matrix_with_missing_or_non_finite_entries_keeps_the_sketch_native
 }
 
 fn without_face_producer() -> Vec<u8> {
-    crate::test_support::review::edit(
-        &face_sketch_bundle([0.0, 0.0, 1.0], true),
-        |path, response| {
-            if path.ends_with("bodydetails/index.json") {
-                *response = json!([2]);
-            }
-        },
-    )
+    let bytes = face_sketch_bundle([0.0, 0.0, 1.0], true);
+    let mut initial = Value::Null;
+    let _ = crate::test_support::review::edit(&bytes, |path, response| {
+        if path.ends_with("bodydetails/2.json") {
+            initial = response.clone();
+        }
+    });
+    assert!(initial.is_object());
+    crate::test_support::review::edit(&bytes, |path, response| {
+        if path.ends_with("bodydetails/index.json") {
+            *response = json!([0, 2]);
+        }
+        if path.ends_with("bodydetails/0.json") {
+            *response = initial.clone();
+        }
+    })
 }
 
 #[test]
@@ -359,10 +367,14 @@ fn face_sketch_without_producer_keeps_the_snapshot_plane() {
         let losses: Vec<_> = report
             .losses()
             .iter()
-            .filter(|loss| crate::loss::OnshapeLossCode::SketchFaceProducerUnresolved.matches(loss))
+            .filter(|loss| {
+                loss.code.as_deref() == Some("onshape/history.sketch-face-producer-unresolved")
+            })
             .collect();
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0].detail.contains("placement does not follow edits"));
+        assert_eq!(losses.len(), 1, "{:?}", report.losses());
+        assert!(losses[0].detail.starts_with(
+            "the sketch face's producing feature is not resolved; kept the stored sketch plane; placement does not follow edits of that face"
+        ));
         assert!(losses[0].detail.contains("subject:"));
     }
 }

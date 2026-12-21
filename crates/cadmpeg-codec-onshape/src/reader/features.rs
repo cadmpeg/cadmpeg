@@ -702,7 +702,7 @@ pub(super) fn validate_dependencies(
             continue;
         }
         if matches!(operation, Operation::Sweep) && key == "path" {
-            'queries: for source in rows(parameter, "queries")? {
+            for source in rows(parameter, "queries")? {
                 for query in super::query::resolved_leaves(source)? {
                     if query.get("featureId").is_some() {
                         push_unique(&mut identities.feature_ids, text(&query, "featureId")?);
@@ -944,7 +944,7 @@ pub(super) fn validate_dependencies(
 /// query with the same ids.
 fn same_id_producers(parameter: &Value, ids: &[&str]) -> Reading<Vec<String>> {
     let mut producers = Vec::new();
-    'queries: for source in rows(parameter, "queries")? {
+    for source in rows(parameter, "queries")? {
         let Ok(stored) = rows(source, "deterministicIds") else {
             continue;
         };
