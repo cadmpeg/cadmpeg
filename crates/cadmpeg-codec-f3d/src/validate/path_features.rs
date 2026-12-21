@@ -103,10 +103,17 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                     .iter()
                     .filter(|record_index| !target_groups.contains(record_index))
                     .count();
+                let unclosed_target_count = target_groups
+                    .iter()
+                    .filter(|record_index| {
+                        !target_group(record_index) && unclosed.contains(record_index)
+                    })
+                    .count();
                 let unclosed_groups_complete = !unclosed.is_empty()
                     && target_groups.iter().all(|record_index| {
                         target_group(record_index) || unclosed.contains(record_index)
                     })
+                    && closed_target_count + unclosed_target_count == target_groups.len()
                     && groups
                         .iter()
                         .filter(|group| group.role() == DesignOperandRole::ROLE_0X5)
@@ -169,52 +176,50 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                 let path_count = role_count(DesignOperandRole::ROLE_0X5);
                 let profile_count = role_count(DesignOperandRole::PROFILE);
                 let guide_surface_count = role_count(DesignOperandRole::FACES);
-                let profile_record = scope.sweep_profile().map(|profile| profile.record_index);
-                let profile_groups = || {
-                    groups
-                        .iter()
-                        .filter(|group| group.role() == DesignOperandRole::PROFILE)
-                };
-                let frame_group =
-                    |group: &&&records::topology::construction::DesignConstructionOperandGroup| {
-                        profile_record.is_some_and(|record| {
+                let guide_profile_frame = scope.sweep_profile().is_some_and(|profile| {
+                    let profile_groups = || {
+                        groups
+                            .iter()
+                            .filter(|group| group.role() == DesignOperandRole::PROFILE)
+                    };
+                    profile_groups()
+                        .filter(|group| {
                             group
                                 .members()
                                 .iter()
                                 .map(|member| member.value)
-                                .eq([record])
+                                .eq([profile.record_index])
                         })
-                    };
-                let backed_group =
-                    |group: &&&records::topology::construction::DesignConstructionOperandGroup| {
-                        !group.members().is_empty()
-                            && group
-                                .members()
-                                .iter()
-                                .map(|member| &member.value)
-                                .all(|member| {
-                                    native
-                                        .design_entity_selection_operands
-                                        .iter()
-                                        .any(|operand| {
-                                            design_stream(&operand.id) == native_stream
-                                                && operand.scope_record_index == scope.record_index
-                                                && operand.group_record_index == group.record_index
-                                                && operand.record_index() == *member
-                                        })
-                                })
-                    };
-                let frame_count = profile_groups().filter(frame_group).count();
-                let backed_count = profile_groups()
-                    .filter(|group| !frame_group(group))
-                    .filter(backed_group)
-                    .count();
-                let guide_profile_frame =
-                    profile_record.is_some() && frame_count == 1 && backed_count == 1;
-                let guide_profile_frame_open = profile_record.is_some()
-                    && frame_count <= 1
-                    && backed_count <= 1
-                    && frame_count + backed_count == profile_count;
+                        .count()
+                        == 1
+                        && profile_groups()
+                            .filter(|group| {
+                                !group
+                                    .members()
+                                    .iter()
+                                    .map(|member| member.value)
+                                    .eq([profile.record_index])
+                            })
+                            .filter(|group| {
+                                !group.members().is_empty()
+                                    && group.members().iter().map(|member| &member.value).all(
+                                        |member| {
+                                            native.design_entity_selection_operands.iter().any(
+                                                |operand| {
+                                                    design_stream(&operand.id) == native_stream
+                                                        && operand.scope_record_index
+                                                            == scope.record_index
+                                                        && operand.group_record_index
+                                                            == group.record_index
+                                                        && operand.record_index() == *member
+                                                },
+                                            )
+                                        },
+                                    )
+                            })
+                            .count()
+                            == 1
+                });
                 let body_count = role_count(DesignOperandRole::BODIES_A)
                     + role_count(DesignOperandRole::BODIES_B);
                 let common_roles =
@@ -240,28 +245,20 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                 let expected_body_count = usize::from(
                     *operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
                 );
-                let unclosed_groups_complete = SWEEP_ROLE_SETS.iter().any(
-                    |&SweepRoleSet {
-                         profiles,
-                         guide_surfaces,
-                         paths,
-                     }| {
-                        !unclosed.is_empty()
-                            && (expected_body_count == 0 || guide_surfaces == 0)
-                            && (guide_surfaces == 0 || guide_profile_frame_open)
-                            && roles_fit_with_unclosed(
-                                &[
-                                    (path_count, paths),
-                                    (profile_count, profiles),
-                                    (guide_surface_count, guide_surfaces),
-                                    (body_count, expected_body_count),
-                                ],
-                                groups.len(),
-                                paths + profiles + guide_surfaces + expected_body_count,
-                                unclosed.len(),
-                            )
-                    },
-                );
+                let unclosed_groups_complete = SWEEP_GUIDELESS_PATH_COUNTS.iter().any(|&paths| {
+                    !unclosed.is_empty()
+                        && roles_fit_with_unclosed(
+                            &[
+                                (path_count, paths),
+                                (profile_count, 1),
+                                (guide_surface_count, 0),
+                                (body_count, expected_body_count),
+                            ],
+                            groups.len(),
+                            paths + 1 + expected_body_count,
+                            unclosed.len(),
+                        )
+                });
                 (closed_groups_hold || unclosed_groups_complete)
                     && sweep_flag_holds(scope, *operation_offset, values, *solid_flag)
             }
@@ -279,29 +276,9 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
 }
 
 /// The role counts of one Sweep construction form, before its body group.
-struct SweepRoleSet {
-    profiles: usize,
-    guide_surfaces: usize,
-    paths: usize,
-}
-
-const SWEEP_ROLE_SETS: [SweepRoleSet; 3] = [
-    SweepRoleSet {
-        profiles: 1,
-        guide_surfaces: 0,
-        paths: 1,
-    },
-    SweepRoleSet {
-        profiles: 1,
-        guide_surfaces: 0,
-        paths: 2,
-    },
-    SweepRoleSet {
-        profiles: 2,
-        guide_surfaces: 1,
-        paths: 1,
-    },
-];
+/// The path-group counts of a Sweep with one profile group and no guide
+/// surface.
+const SWEEP_GUIDELESS_PATH_COUNTS: [usize; 2] = [1, 2];
 
 /// Whether closed groups, given as `(closed, expected)` counts per role, can
 /// complete to `expected_total` groups with `unclosed` free members that each

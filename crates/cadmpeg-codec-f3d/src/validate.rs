@@ -211,9 +211,10 @@ fn push_constant_finding(
     });
 }
 
-/// Report an operand whose stored frame conforms to its format but whose
-/// members the decoder does not type. The document keeps the operand native,
-/// so the finding does not refuse it.
+/// Report an unread selection operand: an operand whose stored frame conforms
+/// to its format but whose members the decoder does not type, or a
+/// construction operand group whose frame does not close. The finding does
+/// not refuse the document.
 fn push_unread_operand_finding(
     findings: &mut Vec<Finding>,
     check: Check,

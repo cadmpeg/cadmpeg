@@ -114,6 +114,18 @@ fn an_unclosed_group_can_be_the_body_group_of_a_boolean_extrude() {
 }
 
 #[test]
+fn a_boolean_extrude_with_a_closed_profile_group_and_no_body_group_conflicts() {
+    let mut native = with_closed_and_unclosed(
+        extrude(DesignExtrudeOperation::Join, Some(7)),
+        crate::records::topology::construction::DesignConstructionOperandRole::ExtrudeProfile,
+    );
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| draft.unclosed_construction_operand_groups = Vec::new())
+        .unwrap();
+    assert!(conflicts(&native));
+}
+
+#[test]
 fn an_unclosed_group_is_no_body_group_while_the_profile_group_is_unread() {
     let mut native = extrude(DesignExtrudeOperation::Join, Some(7));
     native.design_parameter_scopes[0]
