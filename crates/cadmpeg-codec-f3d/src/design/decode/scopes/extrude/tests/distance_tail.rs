@@ -89,6 +89,78 @@ fn a_two_sided_or_symmetric_distance_prologue_reads_its_target_option_and_measur
     );
 }
 
+/// The scope references of [`through_all`]; `GROUP` is the fifth.
+const GROUP: u32 = 400;
+const SLOTTED_FIRST: usize = 87;
+
+/// A one-sided prologue whose seventh slot names `GROUP`, with the first-side
+/// extent `first` and the control word `control`.
+fn slotted(first: u32, control: u32) -> Vec<u8> {
+    let mut bytes = vec![0; 240];
+    bytes[28..32].copy_from_slice(&2u32.to_le_bytes());
+    bytes[32..36].copy_from_slice(&1u32.to_le_bytes());
+    bytes[36..40].copy_from_slice(&1u32.to_le_bytes());
+    bytes[46..54].copy_from_slice(&1f64.to_le_bytes());
+    bytes[76] = 1;
+    bytes[77..81].copy_from_slice(&GROUP.to_le_bytes());
+    bytes[SLOTTED_FIRST..SLOTTED_FIRST + 4].copy_from_slice(&first.to_le_bytes());
+    bytes[SLOTTED_FIRST + pair::CONTROL..SLOTTED_FIRST + pair::CONTROL + 4]
+        .copy_from_slice(&control.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_through_all_side_does_not_depend_on_the_place_of_its_body_group() {
+    for ordinal in [3, 4, 5] {
+        let mut members = (300..306).collect::<Vec<u32>>();
+        members[ordinal] = GROUP;
+        for control in [0, 2] {
+            let bytes = slotted(4, control);
+            let parsed = super::super::exact_current_extrude_prologue(
+                &bytes,
+                0,
+                REFERENCE_COUNT,
+                &members,
+                false,
+            );
+            assert_eq!(
+                parsed.and_then(DesignExtrudePrologue::extent),
+                Some(DesignExtrudeExtent::OneSidedThroughAll),
+                "ordinal {ordinal}, control {control}"
+            );
+        }
+        for (first, control) in [(4, 1), (4, 3)] {
+            let bytes = slotted(first, control);
+            assert!(super::super::exact_current_extrude_prologue(
+                &bytes,
+                0,
+                REFERENCE_COUNT,
+                &members,
+                false
+            )
+            .is_none());
+        }
+    }
+}
+
+#[test]
+fn a_second_through_all_side_stores_its_control_word() {
+    for (second, control, extent) in [
+        (4, 0, Some(DesignExtrudeExtent::TwoSidedDistanceThroughAll)),
+        (4, 2, Some(DesignExtrudeExtent::TwoSidedDistanceThroughAll)),
+        (4, 1, None),
+        (1, 2, None),
+    ] {
+        let mut bytes = frame(2, second, 1, 0);
+        bytes[SECOND + 6..SECOND + 10].copy_from_slice(&u32::to_le_bytes(control));
+        assert_eq!(
+            parse(&bytes).and_then(DesignExtrudePrologue::extent),
+            extent,
+            "second side {second}, control {control}"
+        );
+    }
+}
+
 #[test]
 fn a_one_sided_distance_prologue_keeps_target_option_zero_and_no_tail() {
     let parsed = parse(&frame(1, 0, 0, 0)).unwrap();
