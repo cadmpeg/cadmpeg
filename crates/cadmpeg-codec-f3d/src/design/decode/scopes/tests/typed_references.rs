@@ -175,10 +175,6 @@ fn typed_extrude_prologue_reads_operation_at_22_and_wide_extent_slots() {
     assert_eq!(operation, DesignExtrudeOperation::Cut);
     assert_eq!(operation_offset, 26);
     assert_eq!(extent, DesignExtrudeExtent::OneSidedDistance);
-    let shifted_option_offset = option_offset + 4;
-    shifted[shifted_option_offset..shifted_option_offset + 4].copy_from_slice(&word.to_le_bytes());
-    assert!(parse_prologue(&shifted).is_none());
-    shifted[shifted_option_offset..shifted_option_offset + 4].fill(0);
     shifted[20] = 2;
     assert!(
         crate::design::decode::scopes::extrude::exact_typed_extrude_prologue(

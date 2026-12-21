@@ -1247,7 +1247,9 @@ fn exact_slotted_extrude_prologue(
 }
 
 /// The current Extrude prologue of a solid one-sided distance that holds an
-/// opaque word in its target-option field. Every other form is tried first.
+/// opaque word in its target-option field. Every other form is tried first. An
+/// operation at offset 23 also starts the frame whose side extents are
+/// adjacent, which stores another field there, so that offset takes no word.
 fn exact_opaque_distance_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -1782,6 +1784,8 @@ fn exact_current_extrude_prologue_with(
             (1, None) if mixed_to_face_control.is_some() => (None, None),
             (word, None)
                 if admits_opaque_word
+                    && start.checked_add(offset_23_extrude_prologue::OPERATION)
+                        != Some(operation_offset)
                     && direction_face_extend_values == [1, 2]
                     && side_extent_discriminators == [1, 0]
                     && solid_operation
