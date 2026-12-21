@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{curve_lanes, surface_bases, surface_lanes, CurveLanes, SurfaceLanes};
+use super::{
+    curve_lanes, surface_bases, surface_first_lanes, surface_jet_lanes_hinted,
+    surface_point_lanes_hinted, CurveLanes, SurfaceJetLanes,
+};
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::surface_local::nurbs_surface_parameters;
 use crate::eval::EvaluationFailure;
@@ -251,7 +254,7 @@ fn jet_values(jet: &SurfaceSecondPartials<FinitePoint3, FiniteVector3>) -> [[f64
 }
 
 /// The point and the partials the fast path accepted, by order.
-fn fast_jet(lanes: &SurfaceLanes) -> Vec<[f64; 3]> {
+fn fast_jet(lanes: &SurfaceJetLanes) -> Vec<[f64; 3]> {
     let mut jet = vec![lanes.point];
     if let Some(([du, dv], _)) = lanes.first {
         jet.extend([du, dv]);
@@ -328,21 +331,18 @@ fn compare(seed: u64, count: usize, extent: f64, offset: f64) -> Comparison {
             random_parameter(&mut random, surface.v_knots()),
         ];
         let at = nurbs_surface_parameters(&surface, at[0], at[1]).unwrap();
-        let Some(lanes) = surface_lanes::<2>(&surface, at, true) else {
+        let mut unused_basis = None;
+        let Some(lanes) = surface_jet_lanes_hinted(&surface, at, None, true, &mut unused_basis)
+        else {
             continue;
         };
-        for order in [0, 1] {
-            let lower = if order == 0 {
-                surface_lanes::<0>(&surface, at, true).unwrap()
-            } else {
-                surface_lanes::<1>(&surface, at, true).unwrap()
-            };
-            assert_eq!(lower.point, lanes.point, "{surface:?} at {at:?}");
-            assert_eq!(lower.point_work, lanes.point_work);
-            if order == 1 {
-                assert_eq!(lower.first, lanes.first);
-            }
-        }
+        let lower0 = surface_point_lanes_hinted(&surface, at, None, true).unwrap();
+        assert_eq!(lower0.point, lanes.point, "{surface:?} at {at:?}");
+        assert_eq!(lower0.point_work, lanes.point_work);
+        let lower1 = surface_first_lanes(&surface, at, true).unwrap();
+        assert_eq!(lower1.point, lanes.point, "{surface:?} at {at:?}");
+        assert_eq!(lower1.point_work, lanes.point_work);
+        assert_eq!(lower1.first, lanes.first);
         let fast = fast_jet(&lanes);
         let mut bases = [AxisBasis::EMPTY; 2];
         surface_bases::<2, _>(&surface, at, &mut bases, None, true).unwrap();
@@ -462,7 +462,8 @@ fn fast_surface_is_the_same_on_every_thread() {
                     random_parameter(&mut random, surface.u_knots()),
                     random_parameter(&mut random, surface.v_knots()),
                 ];
-                surface_lanes::<2>(&surface, at, true).map(|lanes| {
+                let mut unused_basis = None;
+                surface_jet_lanes_hinted(&surface, at, None, true, &mut unused_basis).map(|lanes| {
                     fast_jet(&lanes)
                         .into_iter()
                         .map(|vector| vector.map(f64::to_bits))
@@ -507,7 +508,9 @@ fn fast_surface_keeps_a_constant_axis() {
             |i, j| Point3::new(i * i + j, j * j - i * j, 10.000_000_000_000_002),
             weight,
         );
-        let lanes = surface_lanes::<2>(&surface, [0.3, 0.6], true).unwrap();
+        let mut unused_basis = None;
+        let lanes =
+            surface_jet_lanes_hinted(&surface, [0.3, 0.6], None, true, &mut unused_basis).unwrap();
         assert!(lanes.second.is_some());
         let jet = fast_jet(&lanes);
         assert_eq!(jet[0][2], 10.000_000_000_000_002);
@@ -522,7 +525,8 @@ fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
     for weight in [None, Some(0.7)] {
         let surface = bicubic(|i, j| Point3::new(i, j, i * i), weight);
         let at = [0.3, 0.6];
-        let lanes = surface_lanes::<2>(&surface, at, true).unwrap();
+        let mut unused_basis = None;
+        let lanes = surface_jet_lanes_hinted(&surface, at, None, true, &mut unused_basis).unwrap();
         let jet = fast_jet(&lanes);
         let mut bases = [AxisBasis::EMPTY; 2];
         surface_bases::<2, _>(&surface, at, &mut bases, None, true).unwrap();
@@ -538,8 +542,8 @@ fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
 fn fast_surface_refuses_cancellation_and_extreme_scales() {
     // A point that cancels to the origin at the parameter.
     let centred = bicubic(|i, j| Point3::new(i - 1.5, j - 1.5, 0.0), None);
-    assert!(surface_lanes::<0>(&centred, [0.5, 0.5], true).is_none());
-    assert!(surface_lanes::<0>(&centred, [0.3, 0.5], true).is_some());
+    assert!(surface_point_lanes_hinted(&centred, [0.5, 0.5], None, true).is_none());
+    assert!(surface_point_lanes_hinted(&centred, [0.3, 0.5], None, true).is_some());
     for (scale, weight) in [
         (1.0e300, None),
         (1.0e-310, None),
@@ -551,7 +555,7 @@ fn fast_surface_refuses_cancellation_and_extreme_scales() {
             weight,
         );
         assert!(
-            surface_lanes::<0>(&surface, [0.3, 0.6], true).is_none(),
+            surface_point_lanes_hinted(&surface, [0.3, 0.6], None, true).is_none(),
             "{scale} {weight:?}"
         );
     }
@@ -603,7 +607,9 @@ fn fast_surface_charges_and_refuses_as_the_exact_path() {
             random_parameter(&mut random, surface.v_knots()),
         ];
         let mapped = nurbs_surface_parameters(&surface, at[0], at[1]).unwrap();
-        let Some(fast) = surface_lanes::<2>(&surface, mapped, true) else {
+        let mut unused_basis = None;
+        let Some(fast) = surface_jet_lanes_hinted(&surface, mapped, None, true, &mut unused_basis)
+        else {
             continue;
         };
         let (Some((_, first_work)), Some((_, second_work))) = (fast.first, fast.second) else {
@@ -919,7 +925,7 @@ fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
         };
         let mut bases = [super::AxisBasis::<4>::EMPTY; 2];
         surface_bases::<2, 4>(surface, at, &mut bases, None, true).unwrap();
-        let read = |lanes: SurfaceLanes| {
+        let read = |lanes: SurfaceJetLanes| {
             let bits = fast_jet(&lanes)
                 .into_iter()
                 .map(|v| v.map(f64::to_bits))
@@ -931,10 +937,14 @@ fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
                 lanes.second.map(|x| x.1),
             )
         };
-        let polynomial =
-            super::grid_lanes::<_, false, ORDER, S, L, 4, true>(rows, &bases, true).unwrap();
-        let weighted =
-            super::grid_lanes::<_, true, ORDER, S, L, 4, true>(rows, &bases, true).unwrap();
+        let polynomial = super::grid_lanes::<_, false, ORDER, S, L, 4, true, SurfaceJetLanes>(
+            rows, &bases, true, None,
+        )
+        .unwrap();
+        let weighted = super::grid_lanes::<_, true, ORDER, S, L, 4, true, SurfaceJetLanes>(
+            rows, &bases, true, None,
+        )
+        .unwrap();
         assert_eq!(read(polynomial), read(weighted));
     }
     fn compare_all(surface: &NurbsSurface, at: [f64; 2]) {
@@ -1005,12 +1015,12 @@ fn fast_first_from_cached_is_bit_identical_to_surface_lanes_1() {
         ];
         let at = nurbs_surface_parameters(&surface, at[0], at[1]).unwrap();
         for charged in [false, true] {
-            let Some(lanes0) = surface_lanes::<0>(&surface, at, charged) else {
+            let Some(lanes0) = surface_point_lanes_hinted(&surface, at, None, charged) else {
                 continue;
             };
             let cache = lanes0.point_cache.unwrap();
             let cached = super::surface_first_from_cached(&surface, &cache, charged);
-            let direct = surface_lanes::<1>(&surface, at, charged).and_then(|l| l.first);
+            let direct = surface_first_lanes(&surface, at, charged).and_then(|l| l.first);
             assert_eq!(
                 cached.map(|(v, w)| (v.map(|vec| vec.map(|x| x.get().to_bits())), w)),
                 direct.map(|(v, w)| (v.map(|vec| vec.map(|x| x.get().to_bits())), w)),
@@ -1053,10 +1063,11 @@ fn exact_second_with_bases_is_bit_identical_to_local_second() {
     )
     .unwrap();
     let at = [0.37, 0.61];
-    let lanes = surface_lanes::<2>(&surface, at, true).unwrap();
+    let mut basis_pair = None;
+    let lanes = surface_jet_lanes_hinted(&surface, at, None, true, &mut basis_pair).unwrap();
     assert!(lanes.first.is_some());
     assert!(lanes.second.is_none());
-    let bases = lanes.basis_pair.as_deref().unwrap();
+    let bases = basis_pair.as_ref().unwrap();
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let unlimited = 1_usize << 24;
@@ -1082,7 +1093,9 @@ fn exact_second_with_bases_is_bit_identical_to_local_second() {
                 &b_fast,
                 |admission| -> Result<_, EvaluationFailure<()>> {
                     let scratch = decode::Scratch::new(admission);
-                    let l = surface_lanes::<2>(&surface, at, true).unwrap();
+                    let mut unused = None;
+                    let l =
+                        surface_jet_lanes_hinted(&surface, at, None, true, &mut unused).unwrap();
                     let (_, fw) = l.first.unwrap();
                     crate::eval::pay_at_once(&scratch, l.point_work + fw)
                         .ok_or(EvaluationFailure::WorkExhausted)?;
@@ -1107,7 +1120,9 @@ fn exact_second_with_bases_is_bit_identical_to_local_second() {
                 &b_exact,
                 |admission| -> Result<_, EvaluationFailure<()>> {
                     let scratch = decode::Scratch::new(admission);
-                    let l = surface_lanes::<2>(&surface, at, true).unwrap();
+                    let mut unused = None;
+                    let l =
+                        surface_jet_lanes_hinted(&surface, at, None, true, &mut unused).unwrap();
                     let (_, fw) = l.first.unwrap();
                     crate::eval::pay_at_once(&scratch, l.point_work + fw)
                         .ok_or(EvaluationFailure::WorkExhausted)?;
@@ -1283,15 +1298,17 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
             assert_eq!(x.to_bits(), y.to_bits());
         }
 
-        let lanes = surface_lanes::<2>(surface, at, true).unwrap();
-        if let Some(bases) = lanes.basis_pair.as_deref() {
+        let mut basis_pair = None;
+        let _lanes = surface_jet_lanes_hinted(surface, at, None, true, &mut basis_pair).unwrap();
+        if let Some(bases) = basis_pair.as_ref() {
             let unlimited = 1_usize << 20;
             let exact_budget = WorkBudget::new(unlimited);
             let exact_res = EvaluationAdmission::Decode(&ctx).within_work_slice(
                 &exact_budget,
                 |adm| -> Result<_, EvaluationFailure<()>> {
                     let scratch = decode::Scratch::new(adm);
-                    let l = surface_lanes::<2>(surface, at, true).unwrap();
+                    let mut unused = None;
+                    let l = surface_jet_lanes_hinted(surface, at, None, true, &mut unused).unwrap();
                     let (_, fw) = l.first.unwrap();
                     crate::eval::pay_at_once(&scratch, l.point_work + fw)
                         .ok_or(EvaluationFailure::WorkExhausted)?;
@@ -1317,7 +1334,9 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
                     &exact_b,
                     |adm| -> Result<_, EvaluationFailure<()>> {
                         let scratch = decode::Scratch::new(adm);
-                        let l = surface_lanes::<2>(surface, at, true).unwrap();
+                        let mut unused = None;
+                        let l =
+                            surface_jet_lanes_hinted(surface, at, None, true, &mut unused).unwrap();
                         let (_, fw) = l.first.unwrap();
                         crate::eval::pay_at_once(&scratch, l.point_work + fw)
                             .ok_or(EvaluationFailure::WorkExhausted)?;
@@ -1338,7 +1357,9 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
                     &fused_b,
                     |adm| -> Result<_, EvaluationFailure<()>> {
                         let scratch = decode::Scratch::new(adm);
-                        let l = surface_lanes::<2>(surface, at, true).unwrap();
+                        let mut unused = None;
+                        let l =
+                            surface_jet_lanes_hinted(surface, at, None, true, &mut unused).unwrap();
                         let (_, fw) = l.first.unwrap();
                         crate::eval::pay_at_once(&scratch, l.point_work + fw)
                             .ok_or(EvaluationFailure::WorkExhausted)?;
