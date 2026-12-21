@@ -91,6 +91,14 @@ pub(super) fn validate_edge_operands<'a>(
                     && group.scope_record_index == operand.scope_record_index
                     && group.members().last().map(|member| &member.value)
                         == Some(&operand.record_index())
+            })
+            || scope.is_some_and(|scope| {
+                scope
+                    .rectangular_pattern_construction()
+                    .and_then(|construction| construction.directions().last())
+                    .is_some_and(|direction| {
+                        direction.selection_record_index == operand.record_index()
+                    })
             });
         let valid = scope.is_some_and(|scope| {
             design::decode::operands::edge_operands::has_edge_recipe_operands(&scope.kind())

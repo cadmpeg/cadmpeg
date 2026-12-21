@@ -133,6 +133,75 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     bytes[usize::try_from(next_at).expect("fixture offset fits address space") + 7
         ..usize::try_from(next_at).expect("fixture offset fits address space") + 11]
         .copy_from_slice(&105u32.to_le_bytes());
+    let mut hole_scope = scope.clone();
+    hole_scope
+        .try_edit(|draft| {
+            draft.payload = crate::records::feature::scope::DesignFeatureKind::Hole
+                .try_into()
+                .unwrap();
+        })
+        .unwrap();
+    let mut rpattern_scope = scope.clone();
+    rpattern_scope
+        .try_edit(|draft| {
+            draft.payload = crate::records::feature::scope::DesignFeatureKind::RPattern
+                .try_into()
+                .unwrap();
+        })
+        .unwrap();
+    bytes[usize::try_from(next_at).expect("fixture offset fits address space") + 7
+        ..usize::try_from(next_at).expect("fixture offset fits address space") + 11]
+        .copy_from_slice(&104u32.to_le_bytes());
+    assert_eq!(
+        parse_edge_operand(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            &hole_scope,
+            0,
+            &record,
+            std::slice::from_ref(&recipe),
+            None,
+        ),
+        None
+    );
+    assert_eq!(
+        parse_edge_operand(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            &rpattern_scope,
+            0,
+            &record,
+            std::slice::from_ref(&recipe),
+            None,
+        ),
+        None
+    );
+    bytes[usize::try_from(next_at).expect("fixture offset fits address space") + 7
+        ..usize::try_from(next_at).expect("fixture offset fits address space") + 11]
+        .copy_from_slice(&105u32.to_le_bytes());
+    let hole_operand = parse_edge_operand(
+        &bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+        &hole_scope,
+        0,
+        &record,
+        std::slice::from_ref(&recipe),
+        None,
+    )
+    .expect("Hole edge recipe operand with delta 5");
+    assert_eq!(hole_operand.next_record_index, 105);
+    let rpattern_operand = parse_edge_operand(
+        &bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+        &rpattern_scope,
+        0,
+        &record,
+        std::slice::from_ref(&recipe),
+        None,
+    )
+    .expect("RPattern edge recipe operand with delta 5");
+    assert_eq!(rpattern_operand.next_record_index, 105);
+
     let mut work_point_scope = scope.clone();
     work_point_scope
         .try_edit(|draft| {
