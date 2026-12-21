@@ -278,6 +278,8 @@ pub(crate) enum SldprtLossCode {
     FeatureImportedHeadLayoutAssumed,
     FeatureImportedTailUnread,
     FeatureImportedOptionsUnread,
+    /// A mirrored part's source part, configuration, mirror plane and placement are unread.
+    FeatureMirroredPartLinkUnread,
     /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
     FeatureImportedHeadLaneDisagreement,
     /// The attribute feature has no complete design operation.
@@ -1215,6 +1217,7 @@ impl SldprtLossCode {
             Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
             Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
             Self::FeatureImportedOptionsUnread => "feature.imported-options-unread",
+            Self::FeatureMirroredPartLinkUnread => "feature.mirrored-part-link-unread",
             Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
@@ -1663,6 +1666,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
             | Self::FeatureImportedOptionsUnread
+            | Self::FeatureMirroredPartLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -2226,6 +2230,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
             | Self::FeatureImportedOptionsUnread
+            | Self::FeatureMirroredPartLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -2541,6 +2546,7 @@ mod tests {
                 "feature.imported-head-layout-assumed",
                 "feature.imported-tail-unread",
                 "feature.imported-options-unread",
+                "feature.mirrored-part-link-unread",
                 "feature.imported-head-lane-disagreement",
                 "feature.attribute-native-retained",
                 "feature.sketch-picture-native-retained",
