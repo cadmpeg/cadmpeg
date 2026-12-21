@@ -410,6 +410,7 @@ impl Fixture {
                     scan,
                     &mut native.design_parameter_scopes,
                     &native.design_record_headers,
+                    &native.design_types,
                 )?;
             crate::design::decode::scopes::pipe::bind_constructions(
                 scan,

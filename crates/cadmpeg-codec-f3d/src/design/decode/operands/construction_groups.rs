@@ -46,6 +46,31 @@ use cadmpeg_ir::unknown::part::Cause;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
+/// The group parse of a scope reference. A record that the stream's type table
+/// registers with the point-data type places a feature and is not a group; any
+/// other record, registered or not, is parsed.
+pub(super) fn reference_group_parse(
+    stream_types: &HashMap<u64, (&str, u32)>,
+    record_index: u32,
+    parse: impl FnOnce() -> ConstructionOperandGroupParse,
+) -> ConstructionOperandGroupParse {
+    if is_point_data_record(stream_types, record_index) {
+        ConstructionOperandGroupParse::NotAGroup
+    } else {
+        parse()
+    }
+}
+
+fn is_point_data_record(stream_types: &HashMap<u64, (&str, u32)>, record_index: u32) -> bool {
+    stream_types
+        .get(&u64::from(record_index))
+        .is_some_and(|(type_guid, _)| {
+            type_guid.eq_ignore_ascii_case(
+                crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID,
+            )
+        })
+}
+
 /// Decode counted construction-operand groups named by feature scopes.
 ///
 /// A scope reference member whose record opens the group grammar but does not
@@ -55,11 +80,13 @@ pub(crate) fn decode_construction_operand_groups(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
     headers: &[DesignRecordHeader],
+    types: &[crate::records::entity_header::SegmentType],
 ) -> Result<Vec<DesignConstructionOperandGroup>, CodecError> {
     let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     let mut record_offsets = HashMap::<&str, OnceCell<IndexedRecordOffsets>>::new();
     let mut split_metadata = HashMap::new();
+    let mut stream_types = HashMap::new();
     for scope in scopes.iter_mut().filter(|scope| {
         design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Coil)
@@ -138,6 +165,9 @@ pub(crate) fn decode_construction_operand_groups(
         } else {
             None
         };
+        let registered = stream_types.entry(stream).or_insert_with(|| {
+            crate::design::decode::meta::stream_types_by_entity(types, &entry.name)
+        });
         let mut unclosed = Vec::new();
         for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
             if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SilhouetteSplit
@@ -153,14 +183,16 @@ pub(crate) fn decode_construction_operand_groups(
             else {
                 continue;
             };
-            match parse_construction_operand_group_in_stream(
-                bytes,
-                scope,
-                ordinal,
-                &RecordFrame::from(*header),
-                Some(offsets),
-                metadata,
-            ) {
+            match reference_group_parse(registered, record_index, || {
+                parse_construction_operand_group_in_stream(
+                    bytes,
+                    scope,
+                    ordinal,
+                    &RecordFrame::from(*header),
+                    Some(offsets),
+                    metadata,
+                )
+            }) {
                 ConstructionOperandGroupParse::Complete(group) => {
                     push_construction_operand_group(
                         &mut out,
