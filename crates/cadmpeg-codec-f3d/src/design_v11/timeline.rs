@@ -37,7 +37,7 @@ use crate::design::features::Feature as Stored;
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
 use crate::records::feature::timeline_group::DesignTimelineGroup;
 
 /// The containers and features of one document's timelines.
@@ -210,6 +210,7 @@ pub(super) fn project(
                 rolled_back.push(
                     scope
                         .and_then(|scope| scope.tail_flags)
+                        .or_else(|| timeline.item_tail(record).copied())
                         .map(|flags| flags.rolled_back),
                 );
                 if let Entry::Item(record) = entry {
@@ -515,7 +516,11 @@ fn unprojected_item(
     losses: &mut Vec<LossNote>,
 ) -> Feature {
     let id = item_feature_id(stream, record);
-    if let Some(flags) = scope.and_then(|scope| scope.tail_flags) {
+    let tail = timeline.item_tail(record);
+    if let Some(flags) = scope
+        .and_then(|scope| scope.tail_flags)
+        .or_else(|| tail.copied())
+    {
         losses.extend(flags.assumption_notes(&format!("feature {id}")));
     }
     Feature {
@@ -524,6 +529,7 @@ fn unprojected_item(
         name: None,
         suppressed: scope
             .and_then(DesignParameterScope::stored_suppression)
+            .or_else(|| tail.map(DesignScopeTailFlags::suppressed))
             .map(Dimension::Literal),
         definition: definition(types.guid(record).map_or_else(
             || Family::Native("timeline-item".to_owned(), None),

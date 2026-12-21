@@ -151,20 +151,63 @@ fn a_timeline_group_is_a_folder_over_its_items() {
     assert_eq!(names.len(), ir.design.features.len());
 }
 
-/// The occurrence item before the first rolled-back item stores no tail
-/// state, so the marker stands before that rolled-back item and a loss says
-/// that it can stand before the occurrence item.
+/// The occurrence item stores a clear rolled-back flag, so the marker stands
+/// after it.
 #[test]
-fn a_marker_after_an_occurrence_item_charges_the_marker_bound_loss() {
+fn a_marker_after_an_occurrence_item_is_read() {
     let (suppressed, marker, codes) = timeline_state(include_bytes!(
         "../../../../corpus/f3d/timeline_marker_after_occurrence.f3d"
     ));
     expect(&suppressed, &[("Sketch2", false), ("Extrude2", false)]);
     assert_eq!(marker.as_deref(), Some("Sketch2"));
     assert!(
-        codes
+        !codes
             .iter()
-            .any(|code| code == "history.rollback-bound-unread"),
+            .any(|code| code.starts_with("history.rollback")),
         "{codes:?}"
     );
+}
+
+/// A Capture Position item has no parameter scope. Its record states that it
+/// is rolled back in one save and suppressed in the other.
+#[test]
+fn a_captured_position_states_its_rollback_and_suppression() {
+    for (bytes, rolled_back) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/timeline_position_rolled_back.f3d")[..],
+            true,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/timeline_position_suppressed.f3d")[..],
+            false,
+        ),
+    ] {
+        let result = super::corpus_decode(bytes);
+        let ir = result.ir();
+        let [Container::Ordered {
+            members, rollback, ..
+        }] = ir.design.containers.as_slice()
+        else {
+            panic!("one ordered timeline")
+        };
+        let last = members.last().expect("timeline items");
+        let expected = if rolled_back {
+            Rollback::Before(last.clone())
+        } else {
+            Rollback::End
+        };
+        assert_eq!(*rollback, Some(expected));
+        let position = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| &Member::Feature(feature.id.clone()) == last)
+            .expect("the captured position");
+        assert_eq!(position.suppressed, Some(Dimension::Literal(!rolled_back)));
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code().starts_with("history.rollback")));
+    }
 }
