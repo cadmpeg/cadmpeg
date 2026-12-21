@@ -7,11 +7,12 @@ use crate::records::identity::ReferenceRun;
 use std::collections::HashSet;
 
 const INCOMPLETE: &str = "Fusion Design edge-treatment group has incomplete selection operands";
+const UNCLOSED: &str = "Fusion Design construction operand group frame does not close";
 
-/// A Fillet scope with `unclosed` members, its closed group when `closed`,
-/// and the finding count when the closed group's member is backed by an edge
-/// operand exactly when `backed`.
-fn incomplete_findings(closed: bool, backed: bool, unclosed: Vec<u32>) -> usize {
+/// The incomplete-group and unclosed-group warnings of a Fillet scope with
+/// `unclosed` members and its closed group when `closed`, whose member is
+/// backed by an edge operand exactly when `backed`.
+fn unread_findings(closed: bool, backed: bool, unclosed: Vec<u32>) -> (usize, usize) {
     crate::test_support::with_decode_context(|decode| {
         let mut native = super::construction_group::native(true, false);
         let mut scope = DesignParameterScope::empty(
@@ -49,22 +50,36 @@ fn incomplete_findings(closed: bool, backed: bool, unclosed: Vec<u32>) -> usize 
             &HashSet::new(),
             &HashSet::new(),
         );
-        findings
-            .iter()
-            .filter(|finding| finding.message == INCOMPLETE)
-            .count()
+        super::super::construction_operands::validate_unclosed_operand_groups(&ctx, &mut findings);
+        assert!(findings.iter().all(|finding| {
+            finding.rule.as_str() == "f3d/validate.operand-unread"
+                && finding.severity == cadmpeg_ir::report::Severity::Warning
+        }));
+        let count = |message| {
+            findings
+                .iter()
+                .filter(|finding| finding.message == message)
+                .count()
+        };
+        (count(INCOMPLETE), count(UNCLOSED))
     })
 }
 
 #[test]
 fn an_unclosed_member_stands_for_the_group_of_an_edge_treatment() {
-    assert_eq!(incomplete_findings(false, false, Vec::new()), 1);
-    assert_eq!(incomplete_findings(false, false, vec![100]), 0);
+    assert_eq!(unread_findings(false, false, Vec::new()), (1, 0));
+    assert_eq!(unread_findings(false, false, vec![100]), (0, 1));
 }
 
 #[test]
 fn a_closed_edge_treatment_group_needs_backed_members_beside_an_unclosed_member() {
-    assert_eq!(incomplete_findings(true, false, vec![102]), 1);
-    assert_eq!(incomplete_findings(true, true, vec![102]), 0);
-    assert_eq!(incomplete_findings(true, true, Vec::new()), 0);
+    assert_eq!(unread_findings(true, false, vec![102]), (1, 1));
+    assert_eq!(unread_findings(true, true, vec![102]), (0, 1));
+    assert_eq!(unread_findings(true, true, Vec::new()), (0, 0));
+}
+
+#[test]
+fn each_distinct_unclosed_group_is_one_unread_operand() {
+    assert_eq!(unread_findings(false, false, vec![100, 102]), (0, 2));
+    assert_eq!(unread_findings(false, false, vec![100, 100]), (0, 1));
 }

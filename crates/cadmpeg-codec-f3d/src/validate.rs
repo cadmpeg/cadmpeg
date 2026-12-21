@@ -18,6 +18,7 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use construction_operands::{
     validate_construction_operand_groups, validate_construction_operand_identities,
+    validate_unclosed_operand_groups,
 };
 use design_records::{
     validate_act, validate_body_bindings, validate_body_bounds, validate_configurations,
@@ -506,6 +507,7 @@ fn validate_loaded(
             path_pattern::validate(ctx, findings);
             validate_extrude_selection_groups(ctx, findings);
             validate_construction_operand_groups(ctx, findings);
+            validate_unclosed_operand_groups(ctx, findings);
             validate_path_feature_operand_roles(ctx, findings);
             extrude_operands::validate_extrude_parameter_operands(ctx, findings);
             Ok(())
