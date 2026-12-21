@@ -586,6 +586,10 @@ fn decode_histories(
         .iter()
         .rposition(|brep| brep.uncompressed_len <= WINDOW)
         .map_or(0, |last| last + 1);
+    let heavy_count = breps
+        .iter()
+        .filter(|brep| brep.uncompressed_len > (8 << 20))
+        .count();
     let heavy_inner_workers = (workers / 2).max(1);
     let started_outer = AtomicUsize::new(0);
     let active_outer = AtomicUsize::new(0);
@@ -612,7 +616,11 @@ fn decode_histories(
             let mut retained = budget.retained;
             let mut run = Histories::default();
             let item_workers = if brep.uncompressed_len > (8 << 20) {
-                heavy_inner_workers
+                if heavy_count <= 1 || (active == 1 && remaining == 0) {
+                    workers
+                } else {
+                    heavy_inner_workers
+                }
             } else if active < workers && remaining < workers {
                 (workers / active).clamp(1, 4)
             } else {
@@ -977,7 +985,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         untyped_tracking_paths,
         losses: profile_losses,
         given_up: related_given_up,
-        owner_sources,
+        mut scope_histories,
+        scope_history_losses,
     } = extend_related_design_records(
         ctx,
         scan,
@@ -1002,9 +1011,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 "{untyped_tracking_paths} construction tracking path reference(s) remain source-only because no matching indexed registration was admitted."
             ),
         );
-    }
-    for history in &mut design.asm_histories {
-        history.release_topologies();
     }
     design.sketch_points = sketch_points;
     design.sketch_texts = sketch_texts;
@@ -1335,30 +1341,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut assets,
         &mut losses,
     )?;
-    let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
-        &design.design_parameter_scopes,
-        &prereqs.design_body_bindings,
-        &design.design_body_recipe_operands,
-        crate::history::edge_recipe_scope::Sources {
-            operands: &design.design_edge_operands,
-            recipes: &prereqs.construction_recipes,
-            tags: geometry.persistent_subentity_tags,
-        },
-        &design.asm_histories,
-        &mut losses,
-    );
-    let _lineage_scopes = crate::history::compact_lineage::bind(
-        crate::history::compact_lineage::Inputs {
-            scopes: &design.design_parameter_scopes,
-            groups: &design.design_construction_operand_groups,
-            identities: &design.design_construction_operand_identities,
-            operands: &design.design_edge_identity_operands,
-            recipes: &design.design_body_recipe_operands,
-            owners: &owner_sources,
-            histories: &design.asm_histories,
-        },
-        &mut scope_histories,
-    );
+    losses.extend(scope_history_losses);
     let mut edge_groups = crate::design::edge_resolve::group_edges::resolve(
         ctx,
         crate::design::edge_resolve::group_edges::Sources {
@@ -1974,9 +1957,10 @@ struct RelatedDesignOutcome {
     losses: Vec<LossNote>,
     /// Sketch-container records given up as parts.
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-    /// Source namespaces that compact construction owners select, by operand
-    /// group id.
-    owner_sources: HashMap<String, Vec<String>>,
+    /// Bound scope-to-history map reused after `extend_related_design_records`.
+    scope_histories: HashMap<String, String>,
+    /// Losses collected while binding `scope_histories`.
+    scope_history_losses: Vec<LossNote>,
 }
 
 /// Bind each `WorkPoint` input to its carrier, then the persistent subentity
@@ -2710,6 +2694,7 @@ fn extend_related_design_records(
     };
     body_recipe_res?;
     design.design_edge_operands = edge_res?;
+    let mut scope_history_losses = Vec::new();
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
         &design.design_parameter_scopes,
         &prereqs.design_body_bindings,
@@ -2720,7 +2705,7 @@ fn extend_related_design_records(
             tags: geometry.persistent_subentity_tags,
         },
         &design.asm_histories,
-        &mut Vec::new(),
+        &mut scope_history_losses,
     );
     let owner_sources = owner_sources_res?;
     let lineage_scopes = crate::history::compact_lineage::bind(
@@ -2846,9 +2831,6 @@ fn extend_related_design_records(
             scope_histories: &scope_histories,
         },
     )?;
-    for history in &mut design.asm_histories {
-        history.release_topologies();
-    }
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
@@ -2952,6 +2934,7 @@ fn extend_related_design_records(
         untyped_tracking_paths,
         losses: profile_losses,
         given_up,
-        owner_sources,
+        scope_histories,
+        scope_history_losses,
     })
 }

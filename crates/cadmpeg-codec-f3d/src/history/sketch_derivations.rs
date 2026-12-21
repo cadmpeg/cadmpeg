@@ -859,12 +859,14 @@ mod tests {
                 relation(10, vec![200]),
                 relation(20, vec![201]),
                 relation(30, vec![202]),
-            ],
+            ]
+            .into(),
             loop_coedges: vec![
                 relation(200, vec![300, 301]),
                 relation(201, vec![302, 303]),
                 relation(202, vec![304, 305]),
-            ],
+            ]
+            .into(),
             coedge_topology: vec![
                 coedge(300, 200, 100),
                 coedge(301, 200, 101),
@@ -872,21 +874,25 @@ mod tests {
                 coedge(303, 201, 102),
                 coedge(304, 202, 101),
                 coedge(305, 202, 103),
-            ],
+            ]
+            .into(),
             edge_vertices: vec![
                 edge(100, 1000, 1001),
                 edge(101, 1000, 1002),
                 edge(102, 1000, 1003),
                 edge(103, 1002, 1003),
-            ],
+            ]
+            .into(),
             vertex_points: vec![AsmHistoricalCarrierBinding {
                 entity: 1000,
                 carrier: 50,
-            }],
+            }]
+            .into(),
             point_positions: vec![AsmHistoricalPoint {
                 point: 50,
                 position: Point3::new(0.0, 0.0, 0.0),
-            }],
+            }]
+            .into(),
             persistent_subentity_tags: vec![
                 tag(AsmHistoricalEntityKind::Face, 10, "1", 500),
                 tag(AsmHistoricalEntityKind::Face, 20, "2", 500),
@@ -896,7 +902,8 @@ mod tests {
                 tag(AsmHistoricalEntityKind::Edge, 100, "7", 700),
                 tag(AsmHistoricalEntityKind::Edge, 100, "8", 700),
                 tag(AsmHistoricalEntityKind::Edge, 101, "8", 700),
-            ],
+            ]
+            .into(),
             ..AsmHistoricalTopology::default()
         }
     }
@@ -1080,7 +1087,8 @@ mod tests {
                 start_vertex: 1002,
                 end_vertex: 1005,
             },
-        ];
+        ]
+        .into();
         // Face 30 boundary: edges 101(1000,1002), 103(1002,1005) -> {1000,1002,1005}
         // Face 20 boundary: edges 100(1000,1001), 102(1000,1004) -> {1000,1001,1004}
         // Intersection of {10, 20}, 20, and 30 leaves only vertex 1000.

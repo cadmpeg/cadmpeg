@@ -62,11 +62,13 @@ fn loop_topology(corners: &[(f64, f64)], edges: &[(usize, usize)]) -> AsmHistori
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: CAP,
             member_refs: vec![200],
-        }],
+        }]
+        .into(),
         loop_coedges: vec![AsmHistoricalRelation {
             owner_ref: 200,
             member_refs: (0..edges.len()).map(|k| 300 + slot(k)).collect(),
-        }],
+        }]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     for (k, (u, v)) in corners.iter().enumerate() {
