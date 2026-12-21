@@ -321,6 +321,24 @@ fn interpolation_curve_data(
         .map(|controls| InterpolationCurveData { knots, controls }))
 }
 
+/// Clamped cubic B-spline through `points` at `parameters` with endpoint
+/// tangents, reused by sampled intersection carriers that need a dense smooth
+/// model curve.
+pub(in crate::decode) fn interpolation_nurbs_curve(
+    ctx: &DecodeContext<'_>,
+    points: &[[f64; 3]],
+    parameters: &[f64],
+    endpoint_derivatives: [[f64; 3]; 2],
+) -> Result<Option<NurbsCurve>, CodecError> {
+    let Some(InterpolationCurveData { knots, controls }) =
+        interpolation_curve_data(ctx, points, parameters, endpoint_derivatives)?
+    else {
+        return Ok(None);
+    };
+    let control_points = controls.into_iter().map(Point3::from).collect();
+    Ok(NurbsCurve::from_lanes(3, knots, control_points, None, false).ok())
+}
+
 pub(in super::super) fn saved_spline_nurbs(
     ctx: &DecodeContext<'_>,
     spline: &crate::feature::definitions::FeatureSavedSpline,
