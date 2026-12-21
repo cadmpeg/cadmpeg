@@ -55,19 +55,21 @@ enum TableForm {
     ShortRun,
     /// A six-byte zero run and a one-reference path.
     LongRun,
-    /// A six-byte zero run, a one- or two-reference path, and the path-ordinal field.
+    /// A six-byte zero run, a one- or two-reference path, the path-ordinal field, and an
+    /// optional cross-segment reference.
     PathOrdinals,
 }
 
 impl TableForm {
     const ALL: [Self; 3] = [Self::ShortRun, Self::LongRun, Self::PathOrdinals];
 
-    fn of_version(version: u32) -> Option<Self> {
+    /// The forms that a table of type version `version` can store.
+    fn of_version(version: u32) -> &'static [Self] {
         match version {
-            0 => Some(Self::ShortRun),
-            1..=3 => Some(Self::LongRun),
-            4 => Some(Self::PathOrdinals),
-            _ => None,
+            0 => &[Self::ShortRun],
+            1..=3 => &[Self::LongRun],
+            4 => &[Self::LongRun, Self::PathOrdinals],
+            _ => &[],
         }
     }
 
@@ -89,6 +91,16 @@ pub(super) fn parse(body: &[u8]) -> Option<DirectPose> {
     }
 }
 
+/// The table of `body`, where a form of type version `version` reads it and no
+/// form of another version does.
+fn parse_version(body: &[u8], version: u32) -> Option<ParsedTable> {
+    parse_table(body).filter(|_| {
+        TableForm::of_version(version)
+            .iter()
+            .any(|form| parse_form(body, *form).is_some())
+    })
+}
+
 fn parse_table(body: &[u8]) -> Option<ParsedTable> {
     let mut matches = TableForm::ALL
         .into_iter()
@@ -102,9 +114,9 @@ pub(crate) fn direct_table_targets<'a>(
 ) -> std::collections::HashSet<u64> {
     tables
         .into_iter()
-        .filter_map(|(version, body)| {
-            let form = TableForm::of_version(version)?;
-            parse(body).filter(|_| matches!(parse_form(body, form), Some(ParsedTable::Pose(_))))
+        .filter_map(|(version, body)| match parse_version(body, version)? {
+            ParsedTable::Pose(pose) => Some(pose),
+            ParsedTable::Removed => None,
         })
         .map(|pose| pose.target_record_index)
         .collect()
@@ -120,7 +132,9 @@ struct TableHeader {
 }
 
 pub(crate) fn path_record_indices(body: &[u8]) -> Option<Vec<u32>> {
-    parse_header(body, TableForm::PathOrdinals)?
+    TableForm::of_version(4)
+        .iter()
+        .find_map(|form| parse_header(body, *form))?
         .path_record_indices
         .into_iter()
         .map(|index| u32::try_from(index).ok())
@@ -181,8 +195,14 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
             at += 4;
         }
     }
-    let (source_root_record_index, root_type) =
-        take_owned_reference(body, &mut at)?.into_local()?;
+    let reference = match take_owned_reference(body, &mut at)? {
+        // Its target is a record of another segment; the pose does not read it.
+        crate::bytes::Reference::CrossSegment { .. } if form == TableForm::PathOrdinals => {
+            take_owned_reference(body, &mut at)?
+        }
+        reference => reference,
+    };
+    let (source_root_record_index, root_type) = reference.into_local()?;
     if source_root_record_index == 0
         || root_type.is_some_and(|guid| !guid.eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID))
     {
@@ -319,7 +339,7 @@ pub(crate) fn read(
                 table.native += 1;
                 continue;
             };
-            if TableForm::of_version(*version).is_none() {
+            if TableForm::of_version(*version).is_empty() {
                 table.native += 1;
                 continue;
             }
@@ -348,9 +368,7 @@ fn register(
     body: &[u8],
     version: Option<u32>,
 ) -> Result<(), CodecError> {
-    let parsed = version
-        .and_then(TableForm::of_version)
-        .and_then(|form| parse_table(body).filter(|_| parse_form(body, form).is_some()));
+    let parsed = version.and_then(|version| parse_version(body, version));
     let pose = match parsed {
         Some(ParsedTable::Pose(pose)) => pose,
         Some(ParsedTable::Removed) => return Ok(()),

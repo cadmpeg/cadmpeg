@@ -146,6 +146,57 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
 }
 
 #[test]
+fn version_4_table_can_store_a_cross_segment_reference_after_its_ordinals() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let plain = path_ordinal_frame(&[12, 10], 2, &[1, 2]);
+    let component_at = 15 + 4 + 6 + 4 + 4 + 2 * local_reference(10).len() + 5 + 8;
+    let component = local_reference(3);
+    assert_eq!(
+        plain[component_at..component_at + component.len()],
+        component
+    );
+    let mut crossing = vec![1];
+    crossing.extend(8_u64.to_le_bytes());
+    crossing.extend([0, 1]);
+    crossing.extend(1_u32.to_le_bytes());
+    let mut body = plain.clone();
+    body.splice(component_at..component_at, crossing.iter().copied());
+    assert_eq!(parse(&body), parse(&plain));
+    assert!(parse(&body).is_some());
+    let mut table = OperationTables::default();
+    register(&ctx, &mut table, "Design/BulkStream.dat", &body, Some(4)).unwrap();
+    assert_eq!((table.native, table.poses.len()), (0, 1));
+    for end in 0..body.len() {
+        assert!(parse(&body[..end]).is_none(), "truncated at {end}");
+    }
+    // The component reference stays local, and one such reference is read.
+    let mut without = body.clone();
+    without.drain(component_at + crossing.len()..component_at + crossing.len() + component.len());
+    assert!(parse(&without).is_none());
+    let mut twice = body;
+    twice.splice(component_at..component_at, crossing.iter().copied());
+    assert!(parse(&twice).is_none());
+    // A table without the path-ordinal field stores no such reference.
+    let mut unmarked = frame(6, true);
+    let component_at = 15 + 4 + 6 + 4 + 4 + local_reference(10).len();
+    unmarked.splice(component_at..component_at, crossing);
+    assert!(parse(&unmarked).is_none());
+}
+
+#[test]
+fn version_4_table_can_omit_the_path_ordinal_field() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let body = frame(6, true);
+    let mut table = OperationTables::default();
+    register(&ctx, &mut table, "Design/BulkStream.dat", &body, Some(4)).unwrap();
+    assert_eq!(table.native, 0);
+    let pose = table.poses.into_values().next().unwrap().unwrap();
+    assert_eq!(pose.path_ordinal, None);
+    assert_eq!(pose.matrix[0][3], 1.0);
+    assert_eq!(direct_table_targets([(4, body.as_slice())]), [10].into());
+}
+
+#[test]
 fn version_4_paths_project_the_final_matrix_in_the_named_frame() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     for path in [vec![10], vec![12, 10]] {
