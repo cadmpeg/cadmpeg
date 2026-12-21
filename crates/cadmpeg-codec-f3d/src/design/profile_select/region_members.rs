@@ -225,6 +225,7 @@ fn resolve_with_bridge(
     if !allow_assumptions
         && ((selected.assumptions.coincident && !selected.identity_unique)
             || selected.assumptions.island_absence
+            || selected.assumptions.coincident_circle_piece
             || crossing_runs_assumed)
     {
         return Ok(None);
@@ -242,6 +243,11 @@ fn resolve_with_bridge(
         }
         if selected.assumptions.island_absence {
             resolution.profile_work.note_island_absence_assumed();
+        }
+        if selected.assumptions.coincident_circle_piece {
+            resolution
+                .profile_work
+                .note_coincident_circle_piece_assumed();
         }
         if selected.joined_rings != 0 {
             resolution.profile_work.note_piece_partition_assumed();
@@ -274,6 +280,7 @@ fn resolve_atomic_regions(
     let mut crossing_runs_assumed = false;
     let mut coincident_assumed = false;
     let mut island_absence_assumed = false;
+    let mut coincident_circle_assumed = false;
     let mut joined_rings = false;
     for ordinal in ordinals {
         let mut first_members = Vec::new();
@@ -336,6 +343,7 @@ fn resolve_atomic_regions(
             if !allow_assumptions
                 && ((selected.assumptions.coincident && !selected.identity_unique)
                     || selected.assumptions.island_absence
+                    || selected.assumptions.coincident_circle_piece
                     || crossing_runs)
             {
                 return Ok(None);
@@ -350,6 +358,7 @@ fn resolve_atomic_regions(
             coincident_assumed |=
                 selected.assumptions.coincident && (allow_assumptions || !selected.identity_unique);
             island_absence_assumed |= selected.assumptions.island_absence;
+            coincident_circle_assumed |= selected.assumptions.coincident_circle_piece;
             joined_rings |= selected.joined_rings != 0;
             ordinal_regions.push(resolved);
         }
@@ -379,6 +388,11 @@ fn resolve_atomic_regions(
         }
         if island_absence_assumed {
             resolution.profile_work.note_island_absence_assumed();
+        }
+        if coincident_circle_assumed {
+            resolution
+                .profile_work
+                .note_coincident_circle_piece_assumed();
         }
         if joined_rings {
             resolution.profile_work.note_piece_partition_assumed();

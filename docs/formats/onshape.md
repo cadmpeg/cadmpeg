@@ -483,6 +483,12 @@ metres; `normal` and `x` store its normal and x axis. The axes are orthogonal.
 A referenced planar face and the stored attachment frame are coplanar. The
 stored origin retains tangential translation. The stored x axis retains
 in-plane rotation. The normal carries the attachment sense.
+If the face has no resolved producing feature, a stated snapshot sketch plane
+keeps the sketch at its stored placement. The reader accepts `sketchMatrix`
+or a FeatureScript plane with origin, normal and x axis. It leaves the face
+dependency unresolved and charges `onshape/history.sketch-face-producer-unresolved`
+once for the sketch. This placement does not follow edits of the support face.
+Without a stated plane, the reader keeps the existing refusal.
 A sketch without a `plane` object on a created datum plane takes its frame
 from its `sketchMatrix` row, which is coplanar with that datum plane.
 When that row is absent or does not give a frame on the datum plane, the decoder

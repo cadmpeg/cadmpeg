@@ -396,6 +396,26 @@ const SK_DIM_UNIT_WORD_MAX: u16 = 16;
 /// The most zero bytes between that list's words and the strings.
 const SK_DIM_UNIT_TAIL_REACH: usize = 32;
 
+/// The most zero bytes before a sketch dimension handle's late unit words.
+const SK_DIM_UNIT_LATE_REACH: usize = 64;
+
+/// Where the strings start after the late form of an entity handle list's end: zero bytes, three
+/// non-zero u16 flags and ten zero bytes.
+pub(crate) fn late_unit_words_end(r: &Reader<'_>) -> Option<usize> {
+    (0..=SK_DIM_UNIT_LATE_REACH)
+        .step_by(2)
+        .find(|&z| {
+            r.zeros(r.p, z)
+                && (0..3).all(|i| {
+                    r.pu16(r.p + z + 2 * i)
+                        .is_ok_and(|w| w != 0 && w <= SK_DIM_UNIT_WORD_MAX)
+                })
+                && r.zeros(r.p + z + 6, SK_DIM_UNIT_WORDS)
+                && r.eq(r.p + z + 6 + SK_DIM_UNIT_WORDS, &FFFEFF)
+        })
+        .map(|z| r.p + z + 6 + SK_DIM_UNIT_WORDS)
+}
+
 /// The bytes between a sketch dimension handle's entity handle list words
 /// and its strings: a u32, two u16 flags and u16 `0`, as after the reference
 /// of a handle without the list; or zero bytes.
@@ -407,6 +427,10 @@ pub(crate) fn unit_list_tail(r: &mut Reader<'_>) -> Res<()> {
         && r.eq(r.p + SK_DIM_UNIT_WORDS, &FFFEFF)
     {
         r.skip(SK_DIM_UNIT_WORDS);
+        return Ok(());
+    }
+    if let Some(end) = late_unit_words_end(r) {
+        r.p = end;
         return Ok(());
     }
     let Some(z) = (0..SK_DIM_UNIT_TAIL_REACH).find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &FFFEFF))

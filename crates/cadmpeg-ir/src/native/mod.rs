@@ -1104,7 +1104,9 @@ impl Serialize for NativeNamespace {
 }
 
 pub(crate) fn sort_records(records: &mut [NativeRecord]) {
-    records.sort_by(|left, right| left.id().cmp(right.id()));
+    if !records.windows(2).all(|pair| pair[0].id() <= pair[1].id()) {
+        records.sort_by(|left, right| left.id().cmp(right.id()));
+    }
 }
 
 impl NativeNamespace {

@@ -1595,6 +1595,8 @@ fn a_point_handle_tail_can_end_with_zero_bytes_at_the_stream_end() {
     assert_eq!(reader.p, bytes.len());
 }
 
+mod face_support;
+mod in_context_axis;
 mod reference_curve;
 
 mod spatial_sketch;
@@ -1885,4 +1887,41 @@ fn a_cylinder_record_reads_its_seven_f64_whatever_the_first_value() {
         let bytes = cylinder_record([first, -0.0, -0.0, 0.0, 0.0, 0.02, 0.01]);
         assert_eq!(read_line(&bytes, 18000), Ok(bytes.len()), "{first}");
     }
+}
+
+#[test]
+fn a_linear_pattern_can_write_u16_zero_before_the_u32_one_of_its_directions() {
+    let with = |lead: &[u8]| [lead, &declaration("moLineRef_w")[..]].concat();
+    with_reader(&with(&[1, 0, 0, 0]), |r| {
+        assert_eq!(super::pattern_directions_lead(r), Some(4));
+    });
+    with_reader(&with(&[0, 0, 1, 0, 0, 0]), |r| {
+        assert_eq!(super::pattern_directions_lead(r), Some(6));
+    });
+    with_reader(&with(&[0, 0, 2, 0, 0, 0]), |r| {
+        assert_eq!(super::pattern_directions_lead(r), None);
+    });
+}
+
+#[test]
+fn a_plane_trailer_can_write_three_zero_bytes_before_its_kind_byte() {
+    for lead in [1, 3] {
+        let mut bytes = vec![0; lead];
+        bytes.extend([3, 0]);
+        bytes.extend(declaration("moCompProfile_c"));
+        with_reader(&bytes, |r| {
+            assert!(planetrailer(r, false).is_ok());
+            assert_eq!(r.p, lead + 2);
+        });
+    }
+}
+
+#[test]
+fn a_component_profile_identifier_form_can_end_at_an_owner_head() {
+    with_reader(&[1, 0, 0, 0, 0, 0, 0, 0, 9], |r| {
+        assert!(super::owner_head_at(r, 0).expect("check"));
+    });
+    with_reader(&[1, 0, 0, 0, 0, 0, 0, 9, 9], |r| {
+        assert!(!super::owner_head_at(r, 0).expect("check"));
+    });
 }

@@ -305,6 +305,8 @@ pub(crate) fn resolve<'a>(
                         previous,
                         ctx,
                     )?;
+                    let edges =
+                        super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
                     resolved.groups.push((group, edges));
                 }
             }
@@ -320,6 +322,8 @@ pub(crate) fn resolve<'a>(
                         ),
                         ctx,
                     )?;
+                    let edges =
+                        super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
                     resolved.groups.push((group, edges));
                 }
             }
@@ -334,6 +338,8 @@ pub(crate) fn resolve<'a>(
                         previous,
                         ctx,
                     )?;
+                    let edges =
+                        super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
                     resolved.groups.push((group, edges));
                 }
             }
@@ -353,7 +359,7 @@ fn treatment<'a>(
     let sources = index.sources;
     let feature = crate::record_ids::neutral_feature_id(scope);
     let mut notes = Vec::new();
-    let (fillet, sets) = match scope.payload() {
+    let (fillet, mut sets) = match scope.payload() {
         DesignScopePayload::Fillet(stored) => {
             let rounds = treatment_sets::rounds(stored, records)
                 .into_iter()
@@ -431,7 +437,21 @@ fn treatment<'a>(
         }
         _ => return Ok(None),
     };
-    losses.append(&mut notes);
+    for set in &mut sets {
+        if let Some(group) = set.group {
+            set.edges = super::mark_side_neighbor_selection(
+                group,
+                sources.operands,
+                std::mem::replace(&mut set.edges, GroupEdges::Unread),
+                &mut notes,
+            );
+        }
+    }
+    for note in notes {
+        if !losses.contains(&note) {
+            losses.push(note);
+        }
+    }
     Ok(Some(Treatment {
         scope,
         feature,
