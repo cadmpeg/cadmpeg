@@ -27,6 +27,17 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `occurrence_creation_placements.f3d` | `PCB:1` (`30 × 20 × 1.6 mm` board at identity) plus `R1:1`, `C1:1`, and `U1:1` placed at `(5, 5, 1.6)`, `(12, 5, 1.6)`, and `(20, 10, 1.6) mm` with identity rotation set at creation (no move, capture, or joint) |
 | `occurrence_component_renamed.f3d` | Same assembly as `occurrence_creation_placements.f3d` with component `R1` renamed to `renamed_part`; the browser displays its occurrence as `renamed_part:1` |
 
+### Joint freedoms and limits
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box and component `B` a `10 mm` cube. One joint relates the bottom face of `B:1` to the top face of `A:1`. The API read back the joint type, axes, limits, rest values, and driven values.
+
+| File | Joint |
+| --- | --- |
+| `joint_cylindrical_limits.f3d` | Cylindrical joint about and along z, rotation limits -30 to 60 degrees with rest 0, slide limits -5 to 15 mm with rest 2 mm |
+| `joint_pinslot_limits.f3d` | Pin-slot joint, rotation about z with limits -30 to 60 degrees and rest 0, slide along x with limits -5 to 15 mm and rest 2 mm |
+| `joint_revolute_axis_x.f3d` | Revolute joint about the x axis, driven to 25 degrees, no limits |
+| `joint_slider_axis_y.f3d` | Slider joint along the y axis, driven to 6 mm, no limits |
+
 ### Hidden part in linked design
 
 `hidden_part_in_linked_design.f3z` inserts a linked sub-assembly of three `20 mm` cube components (`a`, `b`, and `c`) into the root twice: once at the origin, where `b` is hidden from the root's browser inside that insertion, and once at `x = 100 mm` with nothing hidden. A linked single-part design is also inserted twice, at `y = −60 mm` and at `(50, −60) mm`, with the second insertion hidden whole. Fusion displays the first sub-assembly with `a` and `c` only, the second with `a`, `b`, and `c`, and the first single part.
