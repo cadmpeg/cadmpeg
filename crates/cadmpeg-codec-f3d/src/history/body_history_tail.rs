@@ -1166,6 +1166,17 @@ pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]
             "No single decoded history holds body {body}; changes after feature {feature} are not checked."
         )));
     }
+    let mut owners = HashMap::new();
+    if !found.tails.is_empty() {
+        for (index, definition) in definitions.iter().enumerate() {
+            for body in &definition.bodies {
+                let owner = owners.entry(body).or_insert(Some(index));
+                if *owner != Some(index) {
+                    *owner = None;
+                }
+            }
+        }
+    }
     for tail in &found.tails {
         let start = match tail.start {
             TailStart::Unread => "an unread state".into(),
@@ -1175,14 +1186,14 @@ pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]
         let end = tail
             .state
             .map_or_else(|| "an unread state".into(), |state| state.to_string());
-        let mut owners = definitions
-            .iter()
-            .filter(|definition| definition.bodies.contains(&tail.body));
-        let ownership = match (owners.next(), owners.next()) {
-            (Some(definition), None) => {
-                format!(" Product definition {} holds the body.", definition.id)
+        let ownership = match owners.get(&tail.body) {
+            Some(Some(index)) => {
+                format!(
+                    " Product definition {} holds the body.",
+                    definitions[*index].id
+                )
             }
-            (first, _) => {
+            first => {
                 let gap = if first.is_some() {
                     "several owners"
                 } else {

@@ -729,7 +729,7 @@ fn widen_to_edge_ends(
             ) {
                 Ok(end) => end.get(),
                 Err(EvaluationFailure::ResourceLimit(limit)) => {
-                    return Err(CodecError::ResourceLimit(limit))
+                    return Err(CodecError::ResourceLimit(limit));
                 }
                 Err(_) => continue,
             };
@@ -1324,7 +1324,7 @@ fn placed_brep(
                 return Err(CodecError::NotImplemented(format!(
                     "surface {} has no placed 3DM form",
                     surface.id.as_str()
-                )))
+                )));
             }
         }
     }
@@ -2564,18 +2564,20 @@ fn brep_payload(
         .map(|surface| surface.payload())
         .collect::<Result<Vec<_>, CodecError>>()?;
     payload.extend(polymorphic_array(surfaces.iter())?);
+    let mut incidents = vec![Vec::new(); model.vertices.len()];
+    for (position, edge) in model.edges.iter().enumerate() {
+        for endpoint in [edge.start, edge.end] {
+            if let Some(list) = incidents.get_mut(endpoint) {
+                list.push(position);
+            }
+        }
+    }
     let vertices = model
         .vertices
         .iter()
         .enumerate()
         .map(|(index, vertex)| {
-            let incident =
-                wire_indexes(model.edges.iter().enumerate().flat_map(|(position, edge)| {
-                    [edge.start, edge.end]
-                        .into_iter()
-                        .filter(move |endpoint| *endpoint == index)
-                        .map(move |_| position)
-                }))?;
+            let incident = wire_indexes(incidents[index].iter().copied())?;
             let mut record = wire_index(index)?.to_le_bytes().to_vec();
             for value in [vertex.point.x, vertex.point.y, vertex.point.z] {
                 record.extend(value.to_le_bytes());
@@ -3034,7 +3036,7 @@ fn admit_pcurve(
         _ => {
             return Err(unsupported(
                 "geometry is not writable as Rhino Brep trim geometry",
-            ))
+            ));
         }
     };
     Ok(WritablePcurve {
@@ -3162,7 +3164,7 @@ fn validate_nurbs_trim(
                     return Ok(Some(format!(
                         "pcurve {} cannot be evaluated over its parameter interval",
                         pcurve.id.as_str()
-                    )))
+                    )));
                 }
             },
         };
@@ -3186,7 +3188,7 @@ fn validate_nurbs_trim(
                     return Ok(Some(format!(
                         "pcurve {} cannot be evaluated through its NURBS surface",
                         pcurve.id.as_str()
-                    )))
+                    )));
                 }
             },
         };
@@ -3410,7 +3412,7 @@ fn validate_singular_trim(
                     return Ok(Some(format!(
                         "pcurve {} cannot be evaluated over its parameter interval",
                         pcurve.id.as_str()
-                    )))
+                    )));
                 }
             },
         };
@@ -3441,7 +3443,7 @@ fn validate_singular_trim(
                             return Ok(Some(format!(
                                 "pcurve {} cannot be evaluated through its NURBS surface",
                                 pcurve.id.as_str()
-                            )))
+                            )));
                         }
                     },
                 }
@@ -3919,14 +3921,14 @@ fn general_scope<'a>(ir: &'a CadIr, body: &'a cadmpeg_ir::topology::Body) -> Gen
         .filter(|region| region.body == body.id)
         .collect::<Vec<_>>();
     held.extend(regions.iter().map(|region| region.id.as_str()));
+    let stated = regions
+        .iter()
+        .flat_map(|region| region.stated_shells().map(move |id| (&region.id, id)))
+        .collect::<BTreeSet<_>>();
     let shells = geometry
         .shells
         .iter()
-        .filter(|shell| {
-            regions.iter().any(|region| {
-                shell.region == region.id && region.stated_shells().any(|id| *id == shell.id)
-            })
-        })
+        .filter(|shell| stated.contains(&(&shell.region, &shell.id)))
         .collect::<Vec<_>>();
     held.extend(shells.iter().map(|shell| shell.id.as_str()));
     let free = shells
@@ -3963,11 +3965,15 @@ fn point_group(
 ) -> Result<PointGroup, CodecError> {
     let geometry = &ir.geometry;
     let mut points = Vec::new();
+    let by_id = geometry
+        .points
+        .iter()
+        .rev()
+        .map(|point| (&point.id, point))
+        .collect::<BTreeMap<_, _>>();
     for vertex in &scope.vertices {
-        let point = geometry
-            .points
-            .iter()
-            .find(|point| point.id == vertex.point)
+        let point = by_id
+            .get(&vertex.point)
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("point {} is missing", vertex.point.as_str()))
             })?

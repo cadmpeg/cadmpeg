@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that carry an edited sketch entity curve.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
@@ -43,24 +43,52 @@ impl Patcher<'_> {
     /// all of its edited curves or none.
     pub(super) fn sketches(&mut self) -> Result<(), CodecError> {
         let (read, stored) = (&self.read.design, &self.stored.design);
+        let planar_read = read
+            .sketch_entities
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, e)| (&e.id, i))
+            .collect::<HashMap<_, _>>();
+        let planar_source = self
+            .source
+            .sketch_entities
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, e)| (e.id().clone(), i))
+            .collect::<HashMap<_, _>>();
         let mut planar = BTreeMap::<&SketchId, Vec<(usize, &PlanarCurve)>>::new();
         for (at, before) in stored.sketch_entities.iter().enumerate() {
-            let edited = read
-                .sketch_entities
-                .iter()
-                .find(|entity| entity.id == before.id)
+            let edited = planar_read
+                .get(&before.id)
+                .map(|&i| &read.sketch_entities[i])
                 .and_then(|entity| curve(&entity.definition))
                 .filter(|edited| curve(&before.definition) != Some(*edited));
             if let Some(edited) = edited {
                 planar.entry(&before.sketch).or_default().push((at, edited));
             }
         }
+        let spatial_read = read
+            .spatial_sketch_entities
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, e)| (&e.id, i))
+            .collect::<HashMap<_, _>>();
+        let spatial_source = self
+            .source
+            .spatial_sketch_entities
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, e)| (e.id().clone(), i))
+            .collect::<HashMap<_, _>>();
         let mut spatial = BTreeMap::<&SpatialSketchId, Vec<(usize, &SpatialCurve)>>::new();
         for (at, before) in stored.spatial_sketch_entities.iter().enumerate() {
-            let edited = read
-                .spatial_sketch_entities
-                .iter()
-                .find(|entity| entity.id == before.id)
+            let edited = spatial_read
+                .get(&before.id)
+                .map(|&i| &read.spatial_sketch_entities[i])
                 .and_then(|entity| curve(&entity.definition))
                 .filter(|edited| curve(&before.definition) != Some(*edited));
             if let Some(edited) = edited {
@@ -75,7 +103,7 @@ impl Patcher<'_> {
                 .iter()
                 .map(|(at, curve)| (&stored.sketch_entities[*at].id, *curve))
                 .collect::<Vec<_>>();
-            let written = self.write_planar(sketch, &curves);
+            let written = self.write_planar(sketch, &curves, &planar_source, &planar_read);
             for (at, curve) in edits {
                 let id = &stored.sketch_entities[at].id;
                 if written.is_ok() {
@@ -97,7 +125,7 @@ impl Patcher<'_> {
                 .iter()
                 .map(|(at, curve)| (&stored.spatial_sketch_entities[*at].id, *curve))
                 .collect::<Vec<_>>();
-            let written = self.write_spatial(sketch, &curves);
+            let written = self.write_spatial(sketch, &curves, &spatial_source);
             for (at, curve) in edits {
                 let id = &stored.spatial_sketch_entities[at].id;
                 if written.is_ok() {
@@ -122,50 +150,76 @@ impl Patcher<'_> {
         &mut self,
         sketch: &SketchId,
         curves: &[(&SketchEntityId, &PlanarCurve)],
+        source_index: &HashMap<SketchEntityId, usize>,
+        read_index: &HashMap<&SketchEntityId, usize>,
     ) -> Result<(), Unwritable> {
-        let mut source = self.source.clone();
+        let mut changes = Vec::with_capacity(curves.len());
         for (id, curve) in curves {
-            let Some(entity) = source
-                .sketch_entities
-                .iter_mut()
-                .find(|entity| entity.id() == *id)
-            else {
-                if self.ends_curve(id, curve) {
+            let Some(&at) = source_index.get(*id) else {
+                if self.ends_curve(id, curve, read_index) {
                     continue;
                 }
                 return Err("no stored record holds the entity".into());
             };
-            entity.geometry =
-                planar_geometry(curve).ok_or("the stored records hold no such curve")?;
+            changes.push((
+                at,
+                planar_geometry(curve).ok_or("the stored records hold no such curve")?,
+            ));
         }
-        let mut native = self.native.clone();
-        patch_line_profile(
-            &source,
+        for (at, geometry) in &mut changes {
+            std::mem::swap(&mut self.source.sketch_entities[*at].geometry, geometry);
+        }
+        let lane_id = self
+            .source
+            .sketches
+            .iter()
+            .find(|s| &s.id == sketch)
+            .and_then(|s| s.native_ref.as_ref());
+        let backup = self
+            .native
+            .feature_input_lanes
+            .iter()
+            .position(|lane| Some(&lane.id) == lane_id)
+            .map(|i| (i, self.native.feature_input_lanes[i].native_payload.clone()));
+        let result = patch_line_profile(
+            &self.source,
             sketch,
-            &mut native,
+            &mut self.native,
             self.ctx,
             Some(&self.image.scan),
-        )?;
-        self.native = native;
-        Ok(())
+        );
+        for (at, geometry) in changes.into_iter().rev() {
+            self.source.sketch_entities[at].geometry = geometry;
+        }
+        if result.is_err() {
+            if let Some((i, payload)) = backup {
+                self.native.feature_input_lanes[i].native_payload = payload;
+            }
+        }
+        Ok(result?)
     }
 
     /// Whether `point`, the edited point `id`, is where the document has the
     /// end or the center of each curve it defines. A record that only curves
     /// name holds no entity, and moves with them.
-    fn ends_curve(&self, id: &SketchEntityId, point: &PlanarCurve) -> bool {
+    fn ends_curve(
+        &self,
+        id: &SketchEntityId,
+        point: &PlanarCurve,
+        index: &HashMap<&SketchEntityId, usize>,
+    ) -> bool {
         let PlanarCurve::Point(position) = point else {
             return false;
         };
         let entities = &self.read.design.sketch_entities;
-        let Some(entity) = entities.iter().find(|entity| entity.id == *id) else {
+        let Some(entity) = index.get(id).map(|&i| &entities[i]) else {
             return false;
         };
         !entity.roles.is_empty()
             && entity.roles.iter().all(|role| {
-                entities
-                    .iter()
-                    .find(|entity| entity.id == role.of)
+                index
+                    .get(&role.of)
+                    .map(|&i| &entities[i])
                     .and_then(|entity| locus(curve(&entity.definition)?, &role.role))
                     .is_some_and(|at| near(at, position.get()))
             })
@@ -176,21 +230,42 @@ impl Patcher<'_> {
         &mut self,
         sketch: &SpatialSketchId,
         curves: &[(&SpatialSketchEntityId, &SpatialCurve)],
+        source_index: &HashMap<SpatialSketchEntityId, usize>,
     ) -> Result<(), Unwritable> {
-        let mut source = self.source.clone();
+        let mut changes = Vec::with_capacity(curves.len());
         for (id, curve) in curves {
-            let entity = source
-                .spatial_sketch_entities
-                .iter_mut()
-                .find(|entity| entity.id() == *id)
+            let &at = source_index
+                .get(*id)
                 .ok_or("no stored record holds the entity")?;
-            entity.geometry =
-                spatial_geometry(curve).ok_or("the stored records hold no such curve")?;
+            changes.push((
+                at,
+                spatial_geometry(curve).ok_or("the stored records hold no such curve")?,
+            ));
         }
-        let mut native = self.native.clone();
-        patch_spatial_sketch(&source, sketch, &mut native)?;
-        self.native = native;
-        Ok(())
+        for (at, geometry) in &mut changes {
+            std::mem::swap(
+                &mut self.source.spatial_sketch_entities[*at].geometry,
+                geometry,
+            );
+        }
+        // Spatial markers can span multiple lanes.
+        let backup = self
+            .native
+            .feature_input_lanes
+            .iter()
+            .enumerate()
+            .map(|(i, lane)| (i, lane.native_payload.clone()))
+            .collect::<Vec<_>>();
+        let result = patch_spatial_sketch(&self.source, sketch, &mut self.native);
+        for (at, geometry) in changes.into_iter().rev() {
+            self.source.spatial_sketch_entities[at].geometry = geometry;
+        }
+        if result.is_err() {
+            for (i, payload) in backup {
+                self.native.feature_input_lanes[i].native_payload = payload;
+            }
+        }
+        Ok(result?)
     }
 }
 

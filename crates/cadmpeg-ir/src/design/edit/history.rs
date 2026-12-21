@@ -451,6 +451,13 @@ pub(super) struct Dependents {
     pub(super) parameters: BTreeSet<ParameterId>,
 }
 
+#[derive(Default)]
+struct Readers {
+    earlier: BTreeMap<usize, Vec<usize>>,
+    later: BTreeMap<usize, Vec<usize>>,
+    equal: BTreeMap<usize, Vec<usize>>,
+}
+
 impl Graph {
     /// Reads what every feature and parameter of `design` references. A
     /// feature references what its definition, its definitions in
@@ -684,25 +691,93 @@ impl Graph {
                 }
             }
         }
-        loop {
+        // At the first differing step a reader accepts earlier siblings,
+        // or either side for unstated order. Each bucket fires only once.
+        let mut paths = BTreeMap::new();
+        let mut roots = BTreeMap::<_, Vec<usize>>::new();
+        for (at, entry) in self.entries.iter().enumerate() {
+            for anchor in entry.context.anchors(&entry.states, currents) {
+                match history.extent(anchor) {
+                    Some(Extent::Root(root)) => roots.entry(root).or_default().push(at),
+                    Some(Extent::Path(steps, inclusive)) => {
+                        let mut prefix = Vec::new();
+                        for (level, step) in steps.iter().enumerate() {
+                            let last = level + 1 == steps.len();
+                            let readers = paths
+                                .entry((prefix.clone(), step.container.clone()))
+                                .or_insert_with(Readers::default);
+                            if step.order == ContainerOrder::Unstated {
+                                readers.later.entry(step.index).or_default().push(at);
+                            }
+                            if step.order == ContainerOrder::Unstated
+                                || (step.order == ContainerOrder::Ordered
+                                    && (last
+                                        || steps[level..steps.len() - 1]
+                                            .iter()
+                                            .all(|up| up.order != ContainerOrder::Unordered)))
+                            {
+                                readers.earlier.entry(step.index).or_default().push(at);
+                            }
+                            if last && inclusive {
+                                readers.equal.entry(step.index).or_default().push(at);
+                            }
+                            prefix.push((step.container.clone(), step.index));
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        let mut root_readers = BTreeMap::<_, Vec<_>>::new();
+        for (root, readers) in &roots {
+            for id in history.features_of(root) {
+                root_readers.entry(id).or_default().push(readers);
+            }
+        }
+        let mut features: Vec<_> = found.features.iter().cloned().collect();
+        while !queue.is_empty() || !features.is_empty() {
             while let Some(at) = queue.pop() {
+                if let DependencyNode::Feature(id) = &self.entries[at].node {
+                    features.push(id.clone());
+                }
                 for &dependent in &self.reverse[at] {
                     hold(dependent, &mut held, &mut found, &mut queue);
                 }
             }
-            for (at, entry) in self.entries.iter().enumerate() {
-                if !held[at]
-                    && entry
-                        .context
-                        .reads_depend(&entry.states, history, currents, &found.features)
-                {
+            let mut fire = |ids: &[usize]| {
+                for &at in ids {
                     hold(at, &mut held, &mut found, &mut queue);
                 }
-            }
-            if queue.is_empty() {
-                return found;
+            };
+            for id in features.drain(..) {
+                for readers in root_readers.remove(&id).into_iter().flatten() {
+                    fire(readers);
+                }
+                let mut prefix = Vec::new();
+                for step in history.path(&Member::Feature(id)).unwrap_or_default() {
+                    if let Some(readers) = paths.get_mut(&(prefix.clone(), step.container.clone()))
+                    {
+                        if let Some(ids) = readers.equal.remove(&step.index) {
+                            fire(&ids);
+                        }
+                        while let Some(bucket) = readers.earlier.last_entry() {
+                            if *bucket.key() <= step.index {
+                                break;
+                            }
+                            fire(&bucket.remove());
+                        }
+                        while let Some(bucket) = readers.later.first_entry() {
+                            if *bucket.key() >= step.index {
+                                break;
+                            }
+                            fire(&bucket.remove());
+                        }
+                    }
+                    prefix.push((step.container.clone(), step.index));
+                }
             }
         }
+        found
     }
 }
 

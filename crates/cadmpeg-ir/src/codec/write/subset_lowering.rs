@@ -120,14 +120,41 @@ pub struct UnloweredSubset {
 pub fn lower_subset_curves(ir: &CadIr, lower: impl Fn(&Curve) -> bool) -> SubsetLowering<'_> {
     let mut lowerings = Vec::new();
     let mut unlowered = Vec::new();
+    if !ir
+        .geometry
+        .procedural_curves
+        .iter()
+        .any(|p| matches!(p.definition(), ProceduralCurveDefinition::Subset(_)))
+    {
+        return SubsetLowering {
+            ir: Cow::Borrowed(ir),
+            unlowered,
+        };
+    }
+    let mut index = SubsetIndex {
+        owners: ir.geometry.procedural_curve_owners(),
+        curves: BTreeMap::new(),
+        constructions: BTreeMap::new(),
+    };
+    // Preserve first-match lookup, but update every matching construction.
+    for (i, curve) in ir.geometry.curves.iter().enumerate() {
+        index.curves.entry(&curve.id).or_insert(i);
+    }
+    for (i, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
+        index
+            .constructions
+            .entry(&procedural.id)
+            .or_default()
+            .push(i);
+    }
     for procedural in &ir.geometry.procedural_curves {
-        let Some((curve, subset)) = subset_owner(ir, procedural) else {
+        let Some((curve, subset)) = subset_owner(ir, procedural, &index) else {
             continue;
         };
         if !lower(curve) {
             continue;
         }
-        match lowering(ir, procedural, curve, subset, &lower) {
+        match lowering(ir, procedural, curve, subset, &lower, &index) {
             Ok(Some(lowering)) => lowerings.push(lowering),
             Ok(None) => {}
             Err(error) => unlowered.push(UnloweredSubset {
@@ -145,7 +172,7 @@ pub fn lower_subset_curves(ir: &CadIr, lower: impl Fn(&Curve) -> bool) -> Subset
     }
     let mut lowered = ir.clone();
     for lowering in lowerings {
-        apply(&mut lowered, lowering);
+        apply(&mut lowered, lowering, &index);
     }
     SubsetLowering {
         ir: Cow::Owned(lowered),
@@ -153,18 +180,22 @@ pub fn lower_subset_curves(ir: &CadIr, lower: impl Fn(&Curve) -> bool) -> Subset
     }
 }
 
+struct SubsetIndex<'a> {
+    owners: crate::document::ProceduralOwners<'a, CurveId>,
+    curves: BTreeMap<&'a CurveId, usize>,
+    constructions: BTreeMap<&'a ProceduralCurveId, Vec<usize>>,
+}
+
 fn subset_owner<'ir>(
     ir: &'ir CadIr,
     procedural: &'ir ProceduralCurve,
+    index: &SubsetIndex<'_>,
 ) -> Option<(&'ir Curve, &'ir SubsetCurveConstruction)> {
     let ProceduralCurveDefinition::Subset(subset) = procedural.definition() else {
         return None;
     };
-    let owner = ir.geometry.procedural_curve_owner(&procedural.id)?;
-    Some((
-        ir.geometry.curves.iter().find(|curve| curve.id == *owner)?,
-        subset,
-    ))
+    let owner = index.owners.get(procedural.id.as_str())?;
+    Some((&ir.geometry.curves[*index.curves.get(owner)?], subset))
 }
 
 /// The restatement of `curve`, defined by `subset`, with every interval on it
@@ -175,15 +206,17 @@ fn lowering(
     curve: &Curve,
     subset: &SubsetCurveConstruction,
     lower: &impl Fn(&Curve) -> bool,
+    index: &SubsetIndex<'_>,
 ) -> Result<Option<Lowering>, CodecError> {
     let [first, last] = subset.parameter_range().endpoints();
     let mut map = RootMap::IDENTITY.then([first, last], *subset.sense());
     let mut visited = BTreeSet::from([&curve.id]);
     let mut source = subset.source();
     let root = loop {
-        let Some(candidate) = ir.geometry.curves.iter().find(|item| item.id == *source) else {
+        let Some(&position) = index.curves.get(source) else {
             return Ok(None);
         };
+        let candidate = &ir.geometry.curves[position];
         if !visited.insert(&candidate.id) {
             return Err(CodecError::malformed(format_args!(
                 "subset curve {} has a cyclic source chain",
@@ -194,12 +227,10 @@ fn lowering(
             .geometry
             .procedural_construction()
             .and_then(|construction| {
-                ir.geometry
-                    .procedural_curves
-                    .iter()
-                    .find(|item| item.id == *construction)
+                let position = *index.constructions.get(construction)?.first()?;
+                Some(&ir.geometry.procedural_curves[position])
             })
-            .and_then(|inner| subset_owner(ir, inner))
+            .and_then(|inner| subset_owner(ir, inner, index))
             .filter(|(inner_curve, _)| lower(inner_curve));
         let Some((_, inner)) = inner else {
             break candidate;
@@ -264,7 +295,7 @@ fn lowering(
     }))
 }
 
-fn apply(ir: &mut CadIr, lowering: Lowering) {
+fn apply(ir: &mut CadIr, lowering: Lowering, index: &SubsetIndex<'_>) {
     let Lowering {
         curve,
         construction,
@@ -275,24 +306,18 @@ fn apply(ir: &mut CadIr, lowering: Lowering) {
         edge_ranges,
         use_ranges,
     } = lowering;
-    if let Some(carrier) = ir
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|carrier| carrier.id == curve)
-    {
+    if let Some(&position) = index.curves.get(&curve) {
+        let carrier = &mut ir.geometry.curves[position];
         if let CurveGeometry::Procedural { cache, .. } = &mut carrier.geometry {
             *cache = Some(geometry);
         }
         carrier.parameter_range = IncreasingParameterInterval::new(carrier_range.endpoints());
     }
-    for procedural in &mut ir.geometry.procedural_curves {
-        if procedural.id == construction {
-            *procedural = ProceduralCurve::new(
-                construction.clone(),
-                ProceduralCurveDefinition::Subset(definition.clone()),
-            );
-        }
+    for &position in &index.constructions[&construction] {
+        ir.geometry.procedural_curves[position] = ProceduralCurve::new(
+            construction.clone(),
+            ProceduralCurveDefinition::Subset(definition.clone()),
+        );
     }
     let mut reversed = BTreeSet::new();
     for edge in &mut ir.geometry.edges {

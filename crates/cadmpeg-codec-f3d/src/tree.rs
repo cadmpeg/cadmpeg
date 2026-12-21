@@ -214,31 +214,32 @@ pub(crate) fn is_top_level(definitions: &[ProductDefinition], occurrence: &Occur
     cadmpeg_ir::products::owner(definitions, occurrence).is_none_or(ProductDefinition::is_root)
 }
 
+fn owners(definitions: &[ProductDefinition]) -> HashMap<&OccurrenceId, &ProductDefinition> {
+    let mut owners = HashMap::new();
+    for definition in definitions {
+        for child in &definition.occurrences {
+            owners.entry(child).or_insert(definition);
+        }
+    }
+    owners
+}
+
 /// The occurrence `occurrence` sits in, or `None` at the top level. Where
 /// the owning definition has several placements, the placement is the one
 /// whose identity `occurrence` extends, or whose archive member instance
 /// scope (`instance_scopes`) `occurrence` is in.
 fn parent<'m>(
-    definitions: &[ProductDefinition],
-    occurrences: &'m [Occurrence],
+    owner: &ProductDefinition,
+    candidates: &[&'m Occurrence],
     occurrence: &OccurrenceId,
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> Option<&'m Occurrence> {
-    let owner = cadmpeg_ir::products::owner(definitions, occurrence)?;
     if owner.is_root() {
         return None;
     }
-    let mut placements = occurrences
-        .iter()
-        .filter(|candidate| candidate.prototype == owner.id);
-    let first = placements.next()?;
-    let Some(second) = placements.next() else {
-        return Some(first);
-    };
-    let candidates = std::iter::once(first)
-        .chain(std::iter::once(second))
-        .chain(placements)
-        .collect::<Vec<_>>();
+    if let [only] = candidates {
+        return Some(*only);
+    }
     candidates
         .iter()
         .copied()
@@ -276,11 +277,25 @@ pub(crate) fn parent_ids_in_members(
     occurrences: &[Occurrence],
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> std::collections::BTreeMap<OccurrenceId, OccurrenceId> {
+    let owners = owners(definitions);
+    let mut placements = HashMap::<_, Vec<_>>::new();
+    for occurrence in occurrences {
+        placements
+            .entry(&occurrence.prototype)
+            .or_default()
+            .push(occurrence);
+    }
     occurrences
         .iter()
         .filter_map(|occurrence| {
-            parent(definitions, occurrences, &occurrence.id, instance_scopes)
-                .map(|parent| (occurrence.id.clone(), parent.id.clone()))
+            let owner = owners.get(&occurrence.id)?;
+            parent(
+                owner,
+                placements.get(&owner.id)?,
+                &occurrence.id,
+                instance_scopes,
+            )
+            .map(|parent| (occurrence.id.clone(), parent.id.clone()))
         })
         .collect()
 }
@@ -1178,6 +1193,7 @@ pub(crate) fn expand(
             placements[definition].push(index);
         }
     }
+    let owners = owners(definitions);
     let mut assigned = BTreeMap::new();
     for (definition, row) in definitions.iter().enumerate() {
         if placements[definition].len() < 2 {
@@ -1254,7 +1270,8 @@ pub(crate) fn expand(
             copy.suppressed = entry.suppressed.or(copy.suppressed);
         }
         if pending.parent.is_some() {
-            if let Some(&owner) = cadmpeg_ir::products::owner(definitions, &occurrence.id)
+            if let Some(&owner) = owners
+                .get(&occurrence.id)
                 .and_then(|owner| definition_at.get(owner.id.as_str()))
             {
                 expanded.definitions[owner]

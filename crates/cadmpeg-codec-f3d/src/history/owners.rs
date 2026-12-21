@@ -302,15 +302,18 @@ fn read(
         .collect::<BTreeSet<_>>();
     let mut moved = Vec::new();
     let mut claimed = HashMap::new();
+    let mut bodies_by_owner = HashMap::new();
+    for definition in sources.definitions {
+        bodies_by_owner
+            .entry(&definition.id)
+            .or_insert_with(|| definition.bodies.iter().collect::<BTreeSet<_>>());
+    }
     for (index, feature) in features.iter_mut().enumerate() {
         feature.owner = owners.remove(&feature.scope).flatten();
         let owned_bodies = feature.owner.as_ref().and_then(|owner| {
-            sources
-                .definitions
-                .iter()
-                .find(|definition| definition.id == *owner)
-                .map(|definition| definition.bodies.iter().collect::<BTreeSet<_>>())
-                .or_else(|| (*owner == member_root).then(|| unowned.clone()))
+            bodies_by_owner
+                .get(owner)
+                .or_else(|| (*owner == member_root).then_some(&unowned))
         });
         if let Some(owned_bodies) = owned_bodies {
             // The body that an `UnStitch` consumes keeps its output link and

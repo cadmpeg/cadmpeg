@@ -332,8 +332,26 @@ impl HeadBodies<'_> {
         body_keys: &'b [cadmpeg_asm::brep::records::BodyNativeKey],
     ) -> Result<BTreeMap<u64, &'b BodyId>, String> {
         let mut bodies = BTreeMap::new();
+        let mut candidates = BTreeMap::<_, Vec<_>>::new();
+        for body in body_keys {
+            let ordinal = u64::from(body.body_ordinal);
+            candidates.entry(ordinal).or_default().push(body);
+            if let Some(native) = body
+                .asm_body_key
+                .filter(|&native| !self.ordinal_keys && native != ordinal)
+            {
+                candidates.entry(native).or_default().push(body);
+            }
+        }
         for key in self.keys {
-            match crate::brep::resolve_map_selector(body_keys.iter(), *key, self.ordinal_keys) {
+            let Some(matches) = candidates.get(key) else {
+                continue;
+            };
+            match crate::brep::resolve_map_selector(
+                matches.iter().copied(),
+                *key,
+                self.ordinal_keys,
+            ) {
                 Ok(Some(body)) => {
                     bodies.insert(*key, body);
                 }

@@ -578,15 +578,15 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
     };
     let bound_recipes = recipe_bindings(payload);
     let conflicting_features = conflicting_recipe_features(&bound_recipes);
-    let mut recipe_binding_counts = BTreeMap::<u32, usize>::new();
-    for (feature_id, _) in &bound_recipes {
-        match recipe_binding_counts.entry(*feature_id) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
+    let mut first_bindings = BTreeMap::new();
+    let mut repeated = BTreeSet::new();
+    for &(feature_id, binding) in &bound_recipes {
+        if first_bindings.contains_key(&feature_id) {
+            repeated.insert(feature_id);
         }
+        first_bindings.entry(feature_id).or_insert(binding);
     }
+    let mut displayed = BTreeSet::new();
     let mut result = Vec::new();
     let Some(last) = payload.len().checked_sub(4) else {
         return result;
@@ -629,18 +629,9 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
             .rposition(|byte| *byte == 0xe3)
             .map_or(0, |position| position + 1);
         let record = &payload[record_start..offset];
-        let mut matching_recipes = bound_recipes
-            .iter()
-            .filter(|(candidate, _)| *candidate == feature_id)
-            .map(|(_, binding)| binding);
-        let first_binding = matching_recipes.next().copied();
-        let bound_recipe = first_binding.filter(|first| {
-            matching_recipes.all(|binding| {
-                binding.recipe == first.recipe
-                    && binding.root_schema_class == first.root_schema_class
-                    && binding.parent_feature_id == first.parent_feature_id
-            })
-        });
+        let first_binding = first_bindings.get(&feature_id).copied();
+        let bound_recipe = first_binding.filter(|_| !conflicting_features.contains(&feature_id));
+        displayed.insert(feature_id);
         let recipe = if first_binding.is_none() {
             inline_recipe_resolution(record)
         } else {
@@ -668,14 +659,7 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
         });
     }
     for (feature_id, binding) in bound_recipes {
-        if recipe_binding_counts.get(&feature_id) == Some(&1)
-            && result.iter().any(|operation| {
-                operation.feature_id == feature_id
-                    && operation.recipe == RecipeState::Resolved(binding.recipe)
-                    && operation.root_schema_class() == Some(binding.root_schema_class)
-                    && operation.parent_feature_id() == Some(binding.parent_feature_id)
-            })
-        {
+        if !repeated.contains(&feature_id) && displayed.contains(&feature_id) {
             continue;
         }
         result.push(FeatureOperation {
