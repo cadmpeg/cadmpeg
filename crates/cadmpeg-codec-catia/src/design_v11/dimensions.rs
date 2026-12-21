@@ -3,8 +3,9 @@
 //!
 //! A feature's parameters are the `LENGTH`, `ANGLE`, and `Real` evaluations
 //! its object record reaches. The second prefix field names each one. A
-//! `Chamfer` `Angle` and a `Shaft` or `Groove` `FirstAngle` are degrees. Any
-//! other angle in this collection is read as degrees, and the part reports
+//! `Chamfer` `Angle`, a `Shaft` or `Groove` `FirstAngle`, a `Hole` `Angle`,
+//! a pattern `AngularStep`, and a `Draft` `Angle` are degrees. Any other
+//! angle in this collection is read as degrees, and the part reports
 //! `history.feature-angle-unit-assumed`.
 //! One positive `Radius` of an `EdgeFillet` is that fillet's rolling-ball
 //! radius. One positive `Diameter` of a `Hole` is that hole's bore diameter.
@@ -589,6 +590,9 @@ fn radius_binding(class: &str, found: &[Found]) -> Option<ParameterId> {
 fn angle_unit_settled(class: &str, role: &str) -> bool {
     (class == "Chamfer" && role == "Angle")
         || (matches!(class, "Shaft" | "Groove") && role == "FirstAngle")
+        || (class == "Hole" && role == "Angle")
+        || (matches!(class, "CircPattern" | "RectPattern" | "UserPattern") && role == "AngularStep")
+        || (class == "Draft" && role == "Angle")
 }
 
 /// Feature-suffix angles whose unit is still an assumption.
@@ -877,6 +881,21 @@ mod tests {
         assert_eq!(unsettled_angle_count("Groove", &groove), 1);
         assert_eq!(
             unsettled_angle_count("Hole", &[scalar("Angle", Kind::Angle, 120.0, "tip")]),
+            0
+        );
+        assert_eq!(
+            unsettled_angle_count(
+                "CircPattern",
+                &[scalar("AngularStep", Kind::Angle, 90.0, "step")]
+            ),
+            0
+        );
+        assert_eq!(
+            unsettled_angle_count("Draft", &[scalar("Angle", Kind::Angle, 10.0, "draft")]),
+            0
+        );
+        assert_eq!(
+            unsettled_angle_count("Draft", &[scalar("Angle2", Kind::Angle, 5.0, "draft2")]),
             1
         );
         assert_eq!(
