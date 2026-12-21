@@ -2340,9 +2340,11 @@ impl SketchCurveGeometry {
         if minor_radius.get() > major_radius.get() {
             return Err("ellipse minor radius exceeds its major radius".into());
         }
-        if start_parameter.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
-            || end_parameter.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
-            || (end_parameter.get() - start_parameter.get()).abs() < EPS_SKETCH_ELLIPSE_SWEEP
+        let sweep = (end_parameter.get() - start_parameter.get()).abs();
+        if start_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
+            || end_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
+            || !(EPS_SKETCH_ELLIPSE_SWEEP..=std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN)
+                .contains(&sweep)
         {
             return Err("ellipse parameter range is outside the source domain".into());
         }

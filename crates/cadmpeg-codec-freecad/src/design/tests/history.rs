@@ -229,7 +229,7 @@ fn transfers_ordered_body_membership_and_active_tip() {
         .find(|container| container.id().as_str() == "fcstd:design:container#Body")
         .unwrap();
     let Container::Ordered { rollback, .. } = body else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *rollback = Some(Rollback::Before(Member::Feature(
         cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Outside").unwrap(),

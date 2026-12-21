@@ -3,7 +3,7 @@
 //!
 //! This crate is `publish = false`. Production crates must not depend on it.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};

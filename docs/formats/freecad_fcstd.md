@@ -10,7 +10,8 @@ The application graph may contain core App, Part, PartDesign, Sketcher,
 Spreadsheet, Assembly, TechDraw, and GUI persistence records. Exact shapes may use text or binary
 B-rep side entries. GUI state, thumbnails, persistent element maps, and string-hasher tables are
 independently optional. Each archive entry is one part. A Geometry property needs the side entry
-that holds its payload.
+that holds its payload. An exact shape whose direct `Part` carrier names an entry the archive lacks
+keeps its property XML, decodes no shape, and is one loss naming the entry; the other shapes decode.
 
 Outside the XLink properties, a non-empty `file` or `File` value attribute names one side entry,
 and an empty one names none.
@@ -430,6 +431,10 @@ Additional wire memberships remain in the native shape record with
 `fcstd/topology.wire-ownership-retained`.
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
+A face whose every boundary wire uses one seam edge forward and reversed, where the edge's two
+parameter-space curves on the face surface are equal records, encloses no (u, v) area. The
+reader keeps that face with its loop and coedges as stored, with
+`fcstd/topology.zero-area-seam-face`. A seam whose two curves differ charges no loss.
 
 A vertex occurrence has the identity of its vertex TShape and composed location chain within
 its body root. A direct compound child can name the same occurrence as an edge endpoint.
@@ -1170,7 +1175,11 @@ holds the body's current state. The `AddSubShape` of `Pad`, `Pocket`, `Revolutio
 evaluation of its own; a document that names the tool shape by the feature's effect stores it as
 `AddShape` or `SubShape`. Every other intermediate shape (a sketch's or a datum's shape, a binder's
 copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in the side
-entry of its shape property. A decode below `DecodeDepth::Design` keeps the current geometry
+entry of its shape property. An appearance binding that the GUI document states on a body, face,
+edge, or vertex of a shape held as a state names that record in the state: the target carries the
+state's `StateRef` and the record's id in that state. A binding on any other intermediate record
+stays in the GUI document, and the decoder charges `appearance.state-not-transferred` with the
+count. A decode below `DecodeDepth::Design` keeps the current geometry
 only: it neither parses the payload of an intermediate shape that no product definition lists
 nor builds topology or an appearance asset for it, and reports the appearance state of those
 shapes as not transferred. A

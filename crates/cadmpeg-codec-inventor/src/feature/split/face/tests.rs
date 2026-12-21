@@ -60,6 +60,7 @@ fn face_split_preserves_both_controls_and_uses_the_input_body_as_result() {
             below_end_of_part: false,
             model_history: true,
             model_root: 0,
+            holder: crate::feature::history::WorkGeometryHolder::User,
         };
         let history = History {
             placements: [
@@ -664,6 +665,7 @@ fn sketch_face_split_resolves_its_profile_wire_curves_and_keeps_result_body() {
         below_end_of_part: false,
         model_history: true,
         model_root: 0,
+        holder: crate::feature::history::WorkGeometryHolder::User,
     };
     let history = History {
         placements: [

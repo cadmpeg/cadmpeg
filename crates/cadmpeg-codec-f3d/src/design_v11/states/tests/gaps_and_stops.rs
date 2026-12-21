@@ -222,7 +222,7 @@ fn an_item_whose_state_several_histories_stand_at_commits_no_state_and_the_walk_
 }
 
 #[test]
-fn the_items_of_other_histories_between_two_items_whose_states_do_not_meet_have_no_evaluation() {
+fn items_of_other_histories_between_two_unmet_states_take_the_later_state() {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let stored = [
         Stored {
@@ -259,6 +259,10 @@ fn the_items_of_other_histories_between_two_items_whose_states_do_not_meet_have_
                 targets: vec![Some(3), Some(5)],
             },
             Planned {
+                entry: 1,
+                targets: vec![Some(2), Some(5)],
+            },
+            Planned {
                 entry: 0,
                 targets: vec![Some(1), None],
             },
@@ -268,11 +272,11 @@ fn the_items_of_other_histories_between_two_items_whose_states_do_not_meet_have_
         panic!("one gap: {gaps:#?}");
     };
     assert_eq!(gap.features, [feature_id("b")]);
-    let loss = stopped(&design.scope.definition, gap).expect("a loss");
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    let loss = bridged(&design.scope.definition, gap).expect("a loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateInferred.kind());
     assert!(
         loss.message.contains(&format!(
-            "the states after features {} are not stated: no timeline item joins the states of BREP.x after state 1 of feature {} up to state 2, which feature {} stores as the state before it",
+            "the states after features {} are inferred: no timeline item joins the states of BREP.x after state 1 of feature {} up to state 2, which feature {} stores as the state before it",
             feature_id("b"),
             feature_id("a"),
             feature_id("c")
@@ -316,7 +320,7 @@ fn a_later_item_whose_state_before_it_is_below_an_earlier_items_state_ends_the_s
 }
 
 #[test]
-fn two_gaps_of_two_histories_give_up_only_the_items_between_their_own_items() {
+fn two_gaps_of_two_histories_name_only_the_items_between_their_own_items() {
     let design = design(&["a", "group", "c", "d"], "d", Vec::new());
     let stored = [
         Stored {
@@ -347,10 +351,16 @@ fn two_gaps_of_two_histories_give_up_only_the_items_between_their_own_items() {
     assert_eq!(stop, None);
     assert_eq!(
         planned,
-        [Planned {
-            entry: 0,
-            targets: vec![None, Some(1)],
-        }]
+        [
+            Planned {
+                entry: 2,
+                targets: vec![Some(2), Some(3)],
+            },
+            Planned {
+                entry: 0,
+                targets: vec![None, Some(1)],
+            },
+        ]
     );
     assert_eq!(
         gaps.iter()
@@ -361,7 +371,7 @@ fn two_gaps_of_two_histories_give_up_only_the_items_between_their_own_items() {
 }
 
 #[test]
-fn the_state_after_an_item_before_a_gap_of_its_history_is_based_on_the_state_after_the_gap() {
+fn the_items_in_a_gap_of_a_history_take_the_state_before_the_later_item() {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let x = |at| points(vec![point("p", at)]);
     let y = |at| points(vec![point("q", at)]);
@@ -384,26 +394,48 @@ fn the_state_after_an_item_before_a_gap_of_its_history_is_based_on_the_state_aft
             },
         ],
         &[
-            Ok(read(3, x(3.0), vec![(want(1, &[]), Ok(records(x(1.0))))])),
+            Ok(read(
+                3,
+                x(3.0),
+                vec![
+                    (want(2, &[]), Ok(records(x(2.0)))),
+                    (want(1, &[]), Ok(records(x(1.0)))),
+                ],
+            )),
             Ok(read(6, y(6.0), vec![(want(5, &[]), Ok(records(y(5.0))))])),
         ],
         &[Consumed::default(), Consumed::default()],
         &no_fidelity(),
     );
-    let [c, a] = outcome.evaluations.as_slice() else {
-        panic!("two evaluations: {:#?}", outcome.evaluations);
+    let [after_c, after_b, after_a] = outcome.evaluations.as_slice() else {
+        panic!("three evaluations: {:#?}", outcome.evaluations);
     };
-    assert_eq!([&c.of, &a.of], [&after("c"), &after("a")]);
-    assert_eq!(content(c).1.records.points, [point("q", 5.0)]);
-    assert_eq!(content(a).0, &StateBase::Evaluation(c.id.clone()));
-    assert_eq!(content(a).1.records.points, [point("p", 1.0)]);
-    assert_eq!(content(a).1.removed, [RecordRef::Point(point("q", 0.0).id)]);
+    assert_eq!(
+        [&after_c.of, &after_b.of, &after_a.of],
+        [&after("c"), &after("b"), &after("a")]
+    );
+    assert_eq!(content(after_c).1.records.points, [point("q", 5.0)]);
+    assert_eq!(
+        content(after_b).0,
+        &StateBase::Evaluation(after_c.id.clone())
+    );
+    assert_eq!(content(after_b).1.records.points, [point("p", 2.0)]);
+    assert_eq!(
+        content(after_a).0,
+        &StateBase::Evaluation(after_b.id.clone())
+    );
+    assert_eq!(content(after_a).1.records.points, [point("p", 1.0)]);
+    assert_eq!(
+        content(after_a).1.removed,
+        [RecordRef::Point(point("q", 0.0).id)]
+    );
     let [loss] = outcome.losses.as_slice() else {
         panic!("one loss: {:#?}", outcome.losses);
     };
+    assert_eq!(loss.code, F3dLossCode::HistoryStateInferred.kind());
     assert!(
         loss.message.contains(&format!(
-            "the states after features {} are not stated",
+            "the states after features {} are inferred",
             feature_id("b")
         )),
         "{}",
@@ -589,11 +621,11 @@ fn a_shared_state_uses_the_only_compatible_history_across_a_forward_gap() {
         [
             Planned {
                 entry: 1,
-                targets: vec![Some(2), Some(3)],
+                targets: vec![Some(3), Some(3)],
             },
             Planned {
                 entry: 0,
-                targets: vec![Some(2), Some(1)],
+                targets: vec![Some(3), Some(1)],
             },
         ]
     );

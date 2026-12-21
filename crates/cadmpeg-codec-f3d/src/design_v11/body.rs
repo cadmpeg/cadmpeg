@@ -493,6 +493,9 @@ pub(super) struct Inputs<'a> {
 pub(super) struct Projected {
     pub(super) marks: Vec<Mark>,
     pub(super) incomplete: BTreeSet<FeatureId>,
+    /// Features whose operation states some operand fields in native terms
+    /// alone; a later pick resolution can state them.
+    pub(super) native: BTreeSet<FeatureId>,
     /// Move Face / Offset Faces features whose `faces` picks carry ASM face
     /// slots directly from history binding.
     pub(super) bound_move_faces: BTreeSet<FeatureId>,
@@ -517,6 +520,7 @@ pub(super) fn project(
     } = inputs;
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
+    let mut native = BTreeSet::new();
     let mut bound_move_faces = BTreeSet::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
@@ -587,7 +591,7 @@ pub(super) fn project(
             marks.extend(selected.marks.into_iter().chain(marked).map(mark));
             losses.append(&mut source.assumed);
             if !selected.native.is_empty() {
-                incomplete.insert(feature.id.clone());
+                native.insert(feature.id.clone());
                 losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
                     "feature {}: the design operation states all or part of {} in the terms of the source alone.",
                     feature.id,
@@ -626,7 +630,23 @@ pub(super) fn project(
                     ..
                 }
             );
-            if losses.len() == charged && !joint {
+            if let Some(tessellation) = &scope.mesh_tessellation {
+                if let FeatureOperation::Native { native_options, .. }
+                | FeatureOperation::Unresolved { native_options, .. } =
+                    &mut feature.definition.operation
+                {
+                    for (key, option) in super::tessellate::options(tessellation) {
+                        native_options.entry(key).or_insert(option);
+                    }
+                }
+                if losses.len() == charged {
+                    losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                        "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
+                        feature.id,
+                        tessellation.operands.len()
+                    )));
+                }
+            } else if losses.len() == charged && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
                     feature.id,
@@ -665,6 +685,7 @@ pub(super) fn project(
     Ok(Projected {
         marks,
         incomplete,
+        native,
         bound_move_faces,
     })
 }
@@ -1155,10 +1176,61 @@ fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
         .filter(|pick| {
             pick.target == PickTarget::Native { within: None }
                 && pick.witness.is_none()
-                && pick.resolved.is_none()
+                && pick.resolved.as_ref().is_none_or(Vec::is_empty)
         })
         .count();
     (unnamed > 0).then(|| format!("{unnamed} member(s) name no face, Work Plane or Sketch curve"))
+}
+
+/// Withdraw `feature.split-tool-face-unresolved` notes whose Split geometry
+/// tool picks now carry resolved entities or witnesses after state resolution.
+pub(crate) fn restate_split_tool_faces(
+    design: &cadmpeg_ir::document::Design,
+    losses: &mut Vec<LossNote>,
+) {
+    let code = F3dLossCode::FeatureSplitToolFaceUnresolved.kind();
+    if !losses.iter().any(|loss| loss.code == code) {
+        return;
+    }
+    let cleared: BTreeSet<String> = design
+        .features
+        .iter()
+        .filter_map(|feature| {
+            let FeatureOperation::Split(split) = &feature.definition.operation else {
+                return None;
+            };
+            let SplitMode::ByTools {
+                tools: SplitTool::Geometry { tools, .. },
+                method,
+                ..
+            } = &split.mode
+            else {
+                return None;
+            };
+            if matches!(
+                method,
+                Some(SplitMethod::Project(direction))
+                    if matches!(direction.as_ref(), ProjectionDirection::SketchNormal)
+            ) {
+                return None;
+            }
+            let Picks::Named(picks) = &tools.picks else {
+                return None;
+            };
+            unresolved_split_tool(picks.as_slice())
+                .is_none()
+                .then(|| format!("feature {}: tool group ", feature.id))
+        })
+        .collect();
+    if cleared.is_empty() {
+        return;
+    }
+    losses.retain(|loss| {
+        !(loss.code == code
+            && cleared
+                .iter()
+                .any(|prefix| loss.message.starts_with(prefix)))
+    });
 }
 
 /// The projection of a tool group whose members all select Sketch curves (DR-1075).

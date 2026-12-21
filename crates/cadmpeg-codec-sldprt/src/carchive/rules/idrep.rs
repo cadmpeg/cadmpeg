@@ -15,6 +15,10 @@ pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
 /// The most document strings a `moExtObject_c` object writes before its gap.
 const EXT_OBJECT_STRINGS: usize = 3;
 
+/// The first `swVersion` whose `moExtObject_c` writes document strings; below it the gap
+/// follows the u32 at once.
+const EXT_OBJECT_DOCUMENT_VERSION: u32 = 9000;
+
 /// `moExtObject_c`.
 pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     let path = reader.ptr(None)?;
@@ -24,11 +28,13 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.u8()?;
     reader.u32()?;
-    // One to three document strings: a string stands only where its marker does.
-    reader.cstring()?;
-    for _ in 1..EXT_OBJECT_STRINGS {
-        if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
-            reader.cstring()?;
+    if super::feature::ver_or(reader, 99999) >= EXT_OBJECT_DOCUMENT_VERSION {
+        // One to three document strings: a string stands only where its marker does.
+        reader.cstring()?;
+        for _ in 1..EXT_OBJECT_STRINGS {
+            if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
+                reader.cstring()?;
+            }
         }
     }
     let at = reader.p;
@@ -137,13 +143,16 @@ fn wrap(c: &str) -> Option<usize> {
         | "moSurfExtNeighborIdRep_c"
         | "moMoldPartingLineSurfIdRep_c"
         | "moPLineProjIdRep_c"
-        | "moPLineSurfIdRep_c" => 1,
+        | "moPLineSurfIdRep_c"
+        | "moPunchSurfIdRep_c" => 1,
         "moLPatternSurfIdRep_c"
         | "moCirPatternSurfIdRep_c"
         | "moCirPatternSurfIdRep2_c"
         | "moDerivedSurfIdRep2_c"
         | "moSurfExtTrimmedEdgeIdRep_c"
-        | "moPttnBodyEdgeIdRep_c" => 2,
+        | "moPttnBodyEdgeIdRep_c"
+        | "moLeftSculptEdgeIdRep_c"
+        | "moRightSculptEdgeIdRep_c" => 2,
         "moMacroFeatRefSurfIdRep_c" | "moCopySurfIdRep_c" => 3,
         "moPLineInterSurfIdRep_c" => 2,
         "moIndirectSurfIdRep2_c" => 1,
@@ -257,6 +266,7 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
                         && super::refs::VERSION_GAPS.into_iter().any(|gap| {
                             r.zeros(r.p + 8, gap) && super::feature::isver(r, r.p + 8 + gap)
                         }))
+                    || (r.zeros(r.p, 8) && super::feature::is_handle_block_version(r, r.p + 8))
                     || super::refs::hop_at(r, r.p)
                     || (r.zeros(r.p, 2) && super::refs::hop_at(r, r.p + 2)))
             {

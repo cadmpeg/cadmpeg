@@ -44,23 +44,26 @@ MARKER = re.compile(r"// resource-cap: (MAX_[A-Z0-9_]+) = ([124N3])\s*$")
 
 
 def scan_markers(relative: str, source: str) -> tuple[list[Constant], list[str]]:
+    if "MAX_" not in source and "resource-cap:" not in source:
+        return [], []
     code, _ = SOURCE_POLICY.production_source(source)
-    masked = SOURCE_POLICY.mask_rust_non_code(source)
-    test_spans = SOURCE_POLICY.test_only_spans(masked)
     markers: dict[int, str] = {}
     findings: list[str] = []
-    for start, end in SOURCE_POLICY.rust_non_code_spans(source):
-        comment = source[start:end]
-        if not comment.startswith("// resource-cap:"):
-            continue
-        if any(a <= start < b for a, b in test_spans):
-            continue
-        line = source.count("\n", 0, start) + 1
-        line_start = source.rfind("\n", 0, start) + 1
-        if source[line_start:start].strip():
-            findings.append(f"{relative}:{line}: resource-cap marker must be standalone")
-            continue
-        markers[line] = comment
+    if "// resource-cap:" in source:
+        masked = SOURCE_POLICY.mask_rust_non_code(source)
+        test_spans = SOURCE_POLICY.test_only_spans(masked)
+        for start, end in SOURCE_POLICY.rust_non_code_spans(source):
+            if end - start < 16 or not source.startswith("// resource-cap:", start):
+                continue
+            comment = source[start:end]
+            if any(a <= start < b for a, b in test_spans):
+                continue
+            line = source.count("\n", 0, start) + 1
+            line_start = source.rfind("\n", 0, start) + 1
+            if source[line_start:start].strip():
+                findings.append(f"{relative}:{line}: resource-cap marker must be standalone")
+                continue
+            markers[line] = comment
 
     declarations = []
     consumed: set[int] = set()
@@ -97,22 +100,45 @@ def scan_markers(relative: str, source: str) -> tuple[list[Constant], list[str]]
     return declarations, findings
 
 
-def census(root: Path, sources: dict[Path, str] | None = None) -> tuple[list[Constant], list[str]]:
+def census(
+    root: Path,
+    sources: dict[Path, str] | None = None,
+    target_paths: tuple[Path, ...] | None = None,
+) -> tuple[list[Constant], list[str]]:
     constants: list[Constant] = []
     findings: list[str] = []
-    paths = sorted(root.glob("crates/**/*.rs")) if sources is None else sorted(sources)
+    if target_paths is not None:
+        paths = sorted(target_paths)
+    elif sources is None:
+        rg_hits = (
+            SOURCE_POLICY._rg_matching_files(("crates",), r"MAX_|resource-cap:")
+            if root.resolve() == SOURCE_POLICY.ROOT.resolve() else None
+        )
+        paths = sorted(rg_hits) if rg_hits is not None else sorted(root.glob("crates/**/*.rs"))
+    else:
+        rg_hits = (
+            SOURCE_POLICY._rg_matching_files(("crates",), r"MAX_|resource-cap:")
+            if len(sources) >= 128 and root.resolve() == SOURCE_POLICY.ROOT.resolve() else None
+        )
+        paths = (
+            sorted(path for path in rg_hits if path in sources)
+            if rg_hits is not None else sorted(sources)
+        )
     for path in paths:
         relative = path.relative_to(root)
         if SOURCE_POLICY.is_production_rs(relative):
             text = path.read_text(encoding="utf-8") if sources is None else sources[path]
+            if "MAX_" not in text and "resource-cap:" not in text:
+                continue
             found, errors = scan_markers(relative.as_posix(), text)
             constants.extend(found)
             findings.extend(errors)
-    doc = root / DOC_REL
-    if not doc.is_file():
-        findings.append(f"{DOC_REL.as_posix()}: missing")
-    else:
-        findings.extend(stored_totals(doc.read_text(encoding="utf-8")))
+    if target_paths is None:
+        doc = root / DOC_REL
+        if not doc.is_file():
+            findings.append(f"{DOC_REL.as_posix()}: missing")
+        else:
+            findings.extend(stored_totals(doc.read_text(encoding="utf-8")))
     return constants, findings
 
 

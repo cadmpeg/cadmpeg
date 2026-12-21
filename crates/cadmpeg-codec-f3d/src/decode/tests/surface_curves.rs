@@ -68,7 +68,7 @@ fn generated_projection_decodes_and_writes_source_less() {
     let mut edited = result.ir().clone();
     edited.geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::Projection(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut edited_context = definition_payload.context().clone();
         let mut edited_discontinuity_flag = *definition_payload.discontinuity_flag();
@@ -94,7 +94,7 @@ fn generated_projection_decodes_and_writes_source_less() {
                     role,
                 } = tail
                 else {
-                    unreachable!()
+                    panic!("unexpected branch")
                 };
                 *flag = false;
                 *parameter_range = [-4.0, 5.0];
@@ -188,11 +188,11 @@ fn generated_early_close_projection_decodes_and_writes_source_less() {
     let mut edited = result.ir().clone();
     edited.geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::Projection(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut edited_tail = definition_payload.tail().to_raw();
         let (ProjectionTail::EarlyClose { flag },) = (&mut edited_tail,) else {
-            unreachable!()
+            panic!("unexpected branch")
         };
 
         *flag = false;
@@ -276,7 +276,7 @@ fn generated_three_surface_intersection_decodes_and_writes_source_less() {
     edited.geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::ThreeSurfaceIntersection(definition_payload) = definition
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut edited_context = definition_payload.context().clone();
         let mut edited_selector = *definition_payload.selector();
@@ -390,7 +390,7 @@ fn generated_prefix_only_surface_curves_decode_and_write_source_less() {
         let mut edited = result.ir().clone();
         edited.geometry.procedural_curves[0].edit_definition(|definition| {
             let ProceduralCurveDefinition::SurfaceCurve { family, .. } = definition else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             edit::replace(
                 &mut *(match family {
@@ -649,7 +649,7 @@ fn generated_silhouette_curves_decode_and_write_source_less() {
         let mut edited = result.ir().clone();
         edited.geometry.procedural_curves[0].edit_definition(|definition| {
             let ProceduralCurveDefinition::Silhouette(definition_payload) = definition else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             let silhouette = match definition_payload.silhouette() {
                 SilhouetteKind::Taper { .. } => SilhouetteKind::Taper {

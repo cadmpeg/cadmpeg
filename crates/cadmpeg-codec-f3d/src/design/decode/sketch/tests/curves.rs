@@ -919,6 +919,37 @@ fn an_elliptical_arc_keeps_its_start_and_end_parameters() {
 }
 
 #[test]
+fn a_wrapped_single_turn_elliptical_arc_is_admitted_and_multi_turn_is_refused() {
+    let pi = std::f64::consts::PI;
+    let tau = std::f64::consts::TAU;
+    for [start, end] in [[1.5 * pi, 2.5 * pi], [tau, tau + 0.5 * pi]] {
+        let mut values = CLOCKWISE_FULL_ELLIPSE;
+        values[11] = start;
+        values[12] = end;
+        let geometry = decode_elliptical_arc(&ellipse_payload(values), 0)
+            .expect("ellipse parse")
+            .expect("wrapped elliptical arc");
+        let SketchCurveGeometry::Ellipse {
+            start_parameter,
+            end_parameter,
+            ..
+        } = geometry
+        else {
+            panic!("ellipse geometry");
+        };
+        assert_eq!([start_parameter.get(), end_parameter.get()], [start, end]);
+    }
+    for [start, end] in [[0.0, 1.5 * tau], [2.2 * tau, 2.4 * tau], [tau, tau]] {
+        let mut values = CLOCKWISE_FULL_ELLIPSE;
+        values[11] = start;
+        values[12] = end;
+        assert!(decode_elliptical_arc(&ellipse_payload(values), 0)
+            .expect("ellipse parse")
+            .is_none());
+    }
+}
+
+#[test]
 fn an_ellipse_payload_outside_the_class_rules_has_no_geometry() {
     let mut skewed = CLOCKWISE_FULL_ELLIPSE;
     skewed[6] = 1.0;
@@ -1210,4 +1241,65 @@ fn a_compact_planar_centerline_line_decodes_construction_at_the_72_byte_tail() {
     ));
     assert_eq!(curves[0].construction, Some(true));
     assert_eq!(curves[1].construction, Some(false));
+}
+
+#[test]
+fn an_inline_guid_control_frame_line_decodes_as_construction() {
+    let build = |record_index: u32,
+                 ref_index: u32,
+                 guid: &str,
+                 pad: [u8; 3],
+                 lane: u32,
+                 flag: u8,
+                 next: u8| {
+        let mut bytes = curve_record(record_index);
+        bytes.truncate(133);
+        for value in [0.0f64, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for offset in 0..2u32 {
+            bytes.push(1);
+            bytes.extend_from_slice(&(ref_index + offset).to_le_bytes());
+            bytes.extend_from_slice(&[0; 4]);
+            bytes.extend_from_slice(&u32::try_from(guid.len()).expect("len").to_le_bytes());
+            bytes.extend_from_slice(guid.as_bytes());
+            bytes.extend_from_slice(&[0; 2]);
+        }
+        bytes.extend_from_slice(&pad);
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        bytes.extend_from_slice(&lane.to_le_bytes());
+        bytes.extend_from_slice(&[flag, next]);
+        bytes
+    };
+    let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
+    let frame = build(51, 10, point_guid, [1, 0, 0], 0, 0, 1);
+    let centerline = build(52, 10, point_guid, [1, 0, 0], 1, 0, 1);
+    let mut bytes = frame.clone();
+    let sibling_start = bytes.len();
+    bytes.extend_from_slice(&centerline);
+    let (curves, _, _) = decode_two_curves(&bytes, sibling_start, [51, 52]);
+    assert_eq!(curves[0].construction, Some(true));
+    assert_eq!(curves[1].construction, None);
+
+    for rejected in [
+        build(53, 10, point_guid, [0, 0, 0], 0, 0, 1),
+        build(54, 10, point_guid, [1, 0, 0], 0, 1, 1),
+        build(55, 10, point_guid, [1, 0, 0], 0, 0, 0),
+        build(56, 0, point_guid, [1, 0, 0], 0, 0, 1),
+        build(
+            57,
+            10,
+            "00000000-0000-0000-0000-000000000000",
+            [1, 0, 0],
+            0,
+            0,
+            1,
+        ),
+        frame[..frame.len() - 1].to_vec(),
+    ] {
+        assert_eq!(
+            crate::design::decode::sketch::planar_curve_tail_for_test(&rejected, 133, 72),
+            None
+        );
+    }
 }

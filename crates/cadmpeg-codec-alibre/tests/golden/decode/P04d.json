@@ -815,7 +815,67 @@
             }
           },
           "name": "Depth2",
-          "native_options": {},
+          "native_options": {
+            "alibre:dimension-placements": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "list",
+                  "value": [
+                    {
+                      "kind": "frame",
+                      "value": {
+                        "origin": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "x_axis": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 1.0
+                        },
+                        "y_axis": {
+                          "x": -1.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "z_axis": {
+                          "x": 0.0,
+                          "y": -1.0,
+                          "z": 0.0
+                        }
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 0.0,
+                        "y": 10.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 10.0,
+                        "y": 10.0,
+                        "z": 0.0
+                      }
+                    },
+                    {
+                      "kind": "point",
+                      "value": {
+                        "x": 5.0,
+                        "y": 20.0,
+                        "z": 0.0
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
           "owner": {
             "kind": "feature",
             "value": "alibre:step:feature#198"
@@ -4802,10 +4862,14 @@
           "bom_properties": {},
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
+          "kind": "part",
           "occurrences": [],
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -5150,15 +5214,14 @@
           "extra": [
             {
               "admission": {
-                "kind": "unverified",
-                "using": "save-format-217"
+                "kind": "admitted"
               },
               "declared": {
                 "reference_width": "4",
                 "save_format_major": "33",
                 "save_format_minor": "0"
               },
-              "dialect": "acis:save-format-binary-other"
+              "dialect": "acis:save-format-33"
             }
           ],
           "primary": {
@@ -5193,15 +5256,14 @@
         "extra": [
           {
             "admission": {
-              "kind": "unverified",
-              "using": "save-format-217"
+              "kind": "admitted"
             },
             "declared": {
               "reference_width": "4",
               "save_format_major": "33",
               "save_format_minor": "0"
             },
-            "dialect": "acis:save-format-binary-other"
+            "dialect": "acis:save-format-33"
           }
         ],
         "primary": {
@@ -5219,36 +5281,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.record-extensions-unprojected",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the extended entity base stores an integer in 104 record(s), and a body record stores one more in 1; the source states neither, and the decoder drops them",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.kernel-dialect-unverified",
-            "kind": "source_dialect_unverified",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
+        "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
         "severity": "warning"
       },
       {
@@ -5260,7 +5298,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude2 holds a dimension annotation, which the history does not map",
+        "message": "state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
         "severity": "warning"
       },
       {
@@ -5272,7 +5310,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -6231,7 +6269,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "5c8f2c033616ef9e786172d42d3fd8a36d88a1eaf2b4e05700cff8e0aa446211",
+    "content_digest": "e19f2505efb9471c2e65b42ce494c2b0163b19f8aa73411838e20ba680c24ce9",
     "decode_digest": "d45c82fe6b98c03d63556987ce9e004ff8a38dec913b5c21f88e94e4d13b79f0",
     "file_digests": {},
     "retained_records": {},

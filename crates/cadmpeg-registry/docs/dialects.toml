@@ -1227,7 +1227,7 @@ aliases = ["adprt"]
 id = "alibre:cfb-acis-binary"
 title = "Alibre Design part, compound file with an ACIS binary body"
 discriminants = { cfb_streams = "SAB_DATA and STEP_DATA", sab_magic = "ACIS BinaryFile" }
-seam = "the host row is Admitted when the ACIS stream frames. The separate kernel layer is acis:save-format-binary-other with Unverified admission at the stream's save format 33, and it charges source.kernel-dialect-unverified"
+seam = "the host row is Admitted when the ACIS stream frames. The separate kernel layer is acis:save-format-33 with Admitted admission at the stream's save format 33. A save format inside the verified Spatial ACIS bands (217 and 218) selects that band's row with Admitted admission. Any other save format, outside those bands, selects acis:save-format-binary-other with Unverified admission, and it charges source.kernel-dialect-unverified"
 witness = "corpus:corpus/alibre/box.AD_PRT"
 
 [[dialect]]
@@ -1671,8 +1671,20 @@ discriminants = { magic = "ACIS BinaryFile", save_format_major = "218" }
 witness = "code:crates/cadmpeg-asm/src/dialect.rs:29"
 
 [[dialect]]
+# Same magic, `save_format_major` 33. Only the Alibre host admits it
+# (`cadmpeg_asm::dialect::classify_alibre`): the committed Alibre parts all
+# declare it, and every one of them frames to its terminator, closes its shells,
+# and agrees with its STEP twin or with arithmetic. Every other host reads
+# major 33 as `acis:save-format-binary-other`, Unverified.
+id = "acis:save-format-33"
+title = "Spatial ACIS binary stream, save format 33, as Alibre Design writes it"
+discriminants = { magic = "ACIS BinaryFile", save_format_major = "33" }
+seam = "admitted on the Alibre host only; the extended entity base that this save format stores is normalised before the record decode"
+witness = "corpus:corpus/alibre/box.AD_PRT"
+
+[[dialect]]
 id = "acis:save-format-binary-other"
-title = "Spatial ACIS binary stream outside save formats 217 and 218"
+title = "Spatial ACIS binary stream outside the admitted save formats"
 discriminants = { magic = "ACIS BinaryFile", save_format_major = "any other" }
 seam = "structurally identified and read with a verified band's record grammar; an Unverified admission, not a refusal"
 witness = "code:crates/cadmpeg-asm/src/dialect.rs:63"

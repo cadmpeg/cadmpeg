@@ -158,7 +158,7 @@ fn guide_collision_primitives_decode_as_primitive_colliders() {
         .find(|collider| matches!(collider.shape, ColliderShape::Capsule { .. }))
         .expect("the capsule");
     let ColliderShape::Capsule { start, end, radius } = &shin.shape else {
-        unreachable!();
+        panic!("the capsule collider has a capsule shape: {shin:?}");
     };
     assert_eq!(point(*start), [-10.0, 20.0, 30.0]);
     assert_eq!(point(*end), [30.0, 20.0, 30.0]);
@@ -174,7 +174,7 @@ fn guide_collision_primitives_decode_as_primitive_colliders() {
         .find(|collider| matches!(collider.shape, ColliderShape::Cuboid { .. }))
         .expect("the box");
     let ColliderShape::Cuboid { placement, size } = &plate.shape else {
-        unreachable!();
+        panic!("the box collider has a cuboid shape: {plate:?}");
     };
     assert!(placement.is_proper_rigid());
     assert!(size

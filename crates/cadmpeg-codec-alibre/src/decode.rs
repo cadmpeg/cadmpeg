@@ -131,7 +131,7 @@ pub(crate) fn decode_part<'a>(
         .stream(ctx, PARAMETER_STREAM)
         .ok()
         .is_some_and(|stream| is_carried(stream, &decoded.ir.design.parameters));
-    if let Some(note) = container.undecoded_streams_loss(parameters_carried) {
+    if let Some(note) = container.undecoded_streams_loss(ctx, parameters_carried) {
         decoded.body.losses.insert(undecoded_at, note);
     }
     for part in withheld {
@@ -179,13 +179,18 @@ pub(crate) fn decode_kernel_stream(
     Ok((brep, removed))
 }
 
-/// The one note of a stream whose records stored the extended entity base. The
-/// decoder reads the shared entity fields and drops the integers the base adds.
+/// The one note of a stream whose extended entity base stores an integer other
+/// than the constant of its position. The decoder reads the shared entity
+/// fields and drops the integers the base adds; a constant integer loses
+/// nothing.
 fn extensions_loss(removed: sab::ExtendedBaseRemoval) -> Option<LossNote> {
-    (!removed.is_empty()).then(|| {
+    removed.deviates().then(|| {
         AlibreLossCode::SourceRecordExtensionsUnprojected.note(format!(
-            "the extended entity base stores an integer in {} record(s), and a body record stores one more in {}; the source states neither, and the decoder drops them",
-            removed.base_integers, removed.body_integers
+            "the extended entity base stores an integer other than {} in {} record(s), and a body record stores one other than {} in {}; the source states neither, and the decoder drops them",
+            sab::EXTENDED_BASE_INTEGER,
+            removed.base_deviations,
+            sab::EXTENDED_BODY_INTEGER,
+            removed.body_deviations
         ))
     })
 }
@@ -305,6 +310,16 @@ fn from_kernel(
         )),
         );
     }
+    if let Some(count) = stats
+        .other_record_kinds
+        .get("procedural-surface-fields-unprojected")
+    {
+        losses.push(
+            AlibreLossCode::GeometryProceduralSurfaceFieldsUnprojected.note(format!(
+                "{count} blend construction(s) decode without their native fields: the revision-0 integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans"
+            )),
+        );
+    }
     if stats.undecoded_pcurve_refs() > 0 {
         let kinds = stats
             .undecoded_pcurve_kinds
@@ -339,15 +354,12 @@ fn from_kernel(
         body
     };
     let mut annotations = AnnotationBuilder::new();
+    let mut streams = BTreeMap::new();
     for record in annotation_records {
-        let stream =
-            StreamHandle::new(cadmpeg_ir::stream_name!("alibre:").with_suffix(&record.stream));
-        annotations.note(
-            &record.id,
-            &stream,
-            record.offset,
-            Some(record.tag.as_str()),
-        );
+        let stream = streams.entry(record.stream).or_insert_with_key(|name| {
+            StreamHandle::new(cadmpeg_ir::stream_name!("alibre:").with_suffix(name))
+        });
+        annotations.note(&record.id, stream, record.offset, Some(record.tag.as_str()));
         for field in record.derived_fields {
             annotations
                 .derived(&record.id, field)

@@ -149,7 +149,7 @@ impl super::Builder<'_, '_, '_, '_> {
         key: &str,
         owner: PhysicsOwner,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        let schemas = prim.api_schemas();
+        let schemas = crate::schema::physx::applied(prim);
         let occurrence = PhysicsTarget::Occurrence {
             occurrence: crate::ids::occurrence(&prim.path),
         };

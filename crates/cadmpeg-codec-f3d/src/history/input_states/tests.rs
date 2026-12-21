@@ -639,3 +639,20 @@ fn direct_hole_placement_requires_an_updated_face_and_a_drilling_transition() {
         assert_eq!(direct_hole_start_face(&scope, &operands), None);
     }
 }
+
+#[test]
+fn a_face_proof_in_another_state_allows_a_unique_placement_face() {
+    let mut scope = hole_scope([0.1, 0.1, 0.8], 1, &[9]);
+    scope
+        .hole_construction_mut()
+        .unwrap()
+        .face_selection
+        .as_mut()
+        .unwrap()
+        .historical_face_candidates[0]
+        .historical
+        .state_ids = vec![2, 3];
+    let scope = hole_bound(scope);
+    assert_eq!(placement(&scope), Some(3));
+    assert_eq!(hole_start_face(&scope, &HashMap::new()), Some((3, true)));
+}

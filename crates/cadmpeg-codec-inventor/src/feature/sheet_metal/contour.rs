@@ -480,15 +480,17 @@ pub(crate) fn operands<'a>(
         states.as_ref() == [1, 1, 1] && *value == 0,
         ContourRefusal::AttachmentStates,
     )?;
-    require(
-        operands::extension_repeats(
-            property(*extension),
-            slots[4],
-            [*thickness, *radius, *relief_width, *minimum_remnant],
-            [*first_option, *second_option],
-        ),
-        ContourRefusal::AttachmentExtension,
-    )?;
+    if let Some(extension) = extension {
+        require(
+            operands::extension_repeats(
+                property(*extension),
+                slots[4],
+                [*thickness, *radius, *relief_width, *minimum_remnant],
+                [*first_option, *second_option],
+            ),
+            ContourRefusal::AttachmentExtension,
+        )?;
+    }
     require(
         same(directions[0], slots[1]) && stored(directions[1]),
         ContourRefusal::AttachmentDirection,

@@ -24,6 +24,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
 use cadmpeg_ir::units::FinitePoint3;
 
+use crate::canonical::column::{curve_knot_span, CurveSpanPower};
 use boundary::BoundaryIndex;
 use speed::FiniteSpeed;
 
@@ -65,6 +66,7 @@ pub(crate) struct CurveInverter<'curve> {
     finite_speed: Option<FiniteSpeed<'curve>>,
     boundary_index: Option<BoundaryIndex>,
     indexed_cache_size: usize,
+    span_power: Option<CurveSpanPower>,
 }
 
 enum Search {
@@ -84,6 +86,7 @@ impl<'curve> CurveInverter<'curve> {
             finite_speed: FiniteSpeed::new(curve),
             boundary_index: None,
             indexed_cache_size: usize::MAX,
+            span_power: None,
         })
     }
 
@@ -100,6 +103,65 @@ impl<'curve> CurveInverter<'curve> {
         self.points.point(parameter, || {
             finite_or_refusal(nurbs_curve_point_at(ctx, curve, parameter.get()))
         })
+    }
+
+    /// Evaluate `parameter` via the cached [`CurveSpanPower`] when the curve
+    /// is non-periodic of degree `1..=3`, the `5e-13` reference-scale error
+    /// guard passes, and the distance to `point` is provably outside
+    /// `2 * tolerance` and clear of both the acceptance and `prune_margin`
+    /// boundaries. Does not populate `self.points` so exact Newton iterates
+    /// remain bit-identical to `nurbs_curve_point_at`.
+    fn fast_position_distance(
+        &mut self,
+        parameter: FiniteReal,
+        point: Point3,
+        tolerance: f64,
+        prune_margin: f64,
+    ) -> Option<f64> {
+        let key = parameter.get().to_bits();
+        if let Some(cached) = self.points.values.get(&key) {
+            return cached.map(|p| p.distance(point));
+        }
+        if self.curve.periodic() {
+            return None;
+        }
+        let degree = usize::try_from(self.curve.degree()).ok()?;
+        if !(1..=3).contains(&degree) {
+            return None;
+        }
+        let knots = self.curve.knots();
+        let count = self.curve.pole_count();
+        let t = parameter.get();
+        let (low, high) = (knots.get(degree).copied()?, knots.get(count).copied()?);
+        if !(low..=high).contains(&t) {
+            return None;
+        }
+        if self.span_power.as_ref().is_none_or(|p| !p.contains(t)) {
+            let span_idx = curve_knot_span(knots, degree, count, t)?;
+            if self
+                .span_power
+                .as_ref()
+                .is_none_or(|p| p.span_index() != span_idx)
+            {
+                let built = CurveSpanPower::of(self.curve, span_idx).unwrap_or_else(|| {
+                    let s_low = knots.get(span_idx).copied().unwrap_or(0.0);
+                    let s_high = knots.get(span_idx + 1).copied().unwrap_or(0.0);
+                    CurveSpanPower::unusable(span_idx, s_low, s_high, span_idx + 1 == count)
+                });
+                self.span_power = Some(built);
+            }
+        }
+        let power = self.span_power.as_ref().filter(|p| p.is_usable())?;
+        let (at, err) = power.sample_point_local(t)?;
+        let distance = at.distance(point);
+        if !distance.is_finite()
+            || distance <= 2.0 * tolerance
+            || (distance - tolerance).abs() <= 2.0 * err
+            || (prune_margin > 0.0 && (distance - prune_margin - tolerance).abs() <= 2.0 * err)
+        {
+            return None;
+        }
+        Some(distance)
     }
 
     pub(crate) fn parameter(
@@ -154,12 +216,16 @@ impl<'curve> CurveInverter<'curve> {
             return Ok(Search::Witness(None));
         }
         let seed = project(domain, seed);
-        if matches!(curve.pole_rows(), NurbsPoles3::Polynomial { .. })
-            && self
-                .position(ctx, seed)?
-                .is_some_and(|position| position.distance(point) <= tolerance)
-        {
-            return Ok(Search::Witness(Some(seed)));
+        if matches!(curve.pole_rows(), NurbsPoles3::Polynomial { .. }) {
+            let seed_hit = match self.fast_position_distance(seed, point, tolerance, 0.0) {
+                Some(_) => false,
+                None => self
+                    .position(ctx, seed)?
+                    .is_some_and(|position| position.distance(point) <= tolerance),
+            };
+            if seed_hit {
+                return Ok(Search::Witness(Some(seed)));
+            }
         }
         let speed_bound = if self
             .finite_speed
@@ -224,22 +290,26 @@ impl<'curve> CurveInverter<'curve> {
             let Some(middle) = FiniteReal::new(start.get().midpoint(end.get())) else {
                 return Ok(Search::Witness(None));
             };
-            let Some(middle_distance) = self
-                .position(ctx, middle)?
-                .map(|position| position.distance(point))
-            else {
-                return Ok(Search::Witness(None));
-            };
+            let (start_value, middle_value, end_value) = (start.get(), middle.get(), end.get());
+            let prune_margin =
+                speed_bound * (end_value - middle_value).max(middle_value - start_value);
+            let middle_distance =
+                match self.fast_position_distance(middle, point, tolerance, prune_margin) {
+                    Some(distance) => distance,
+                    None => {
+                        let Some(distance) = self
+                            .position(ctx, middle)?
+                            .map(|position| position.distance(point))
+                        else {
+                            return Ok(Search::Witness(None));
+                        };
+                        distance
+                    }
+                };
             if middle_distance <= tolerance {
                 return Ok(Search::Witness(Some(middle)));
             }
-            let (start_value, middle_value, end_value) = (start.get(), middle.get(), end.get());
-            if middle_distance
-                - speed_bound * (end_value - middle_value).max(middle_value - start_value)
-                > tolerance
-                || middle == start
-                || middle == end
-            {
+            if middle_distance - prune_margin > tolerance || middle == start || middle == end {
                 continue;
             }
             let halves = [[start, middle], [middle, end]];

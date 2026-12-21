@@ -1855,3 +1855,4 @@ fn a_pcurve_range_that_rounds_to_its_domain_states_no_fin_trim() {
 mod offset_fixture;
 mod offset_sense;
 mod sweep_vector;
+mod swept_sense;

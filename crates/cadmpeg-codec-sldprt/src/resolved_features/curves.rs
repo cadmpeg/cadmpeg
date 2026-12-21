@@ -61,7 +61,7 @@ pub(crate) struct SketchPlaneFrame {
 }
 
 impl SketchPlaneFrame {
-    pub(super) fn principal(plane: crate::classification::PrincipalPlane) -> Self {
+    pub(crate) fn principal(plane: crate::classification::PrincipalPlane) -> Self {
         let (origin, normal, u_axis) = principal_sketch_frame(plane);
         Self {
             origin,

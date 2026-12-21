@@ -73,7 +73,7 @@ fn bare_attribute_slot_counts_use_flo_only() {
 
 #[test]
 fn attribute_nodes_give_entity_records_with_their_references() {
-    use crate::test_support::parasolid::sequence::{
+    use crate::test_support::sequence::{
         sequence_of,
         F::{Pointers, I, P},
     };

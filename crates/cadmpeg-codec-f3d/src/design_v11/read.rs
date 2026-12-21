@@ -41,8 +41,8 @@ use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
 use crate::design::decode::meta::{
-    classify_origin_entity, is_construction_plane_entity, sole_origin, OriginClassification,
-    OriginEntity,
+    classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
+    OriginClassification, OriginEntity,
 };
 use crate::design::unique;
 use crate::ids::native_stream;
@@ -109,6 +109,7 @@ pub(super) struct Index<'a> {
     curves: HashMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
+    component_origins: HashMap<&'a str, HashMap<String, HashMap<u64, OriginEntity>>>,
     trim_cells: HashMap<(&'a str, u32), Option<&'a DesignSurfaceTrimOperation>>,
     settings: HashMap<(&'a str, u64), Option<&'a DesignSheetMetalSettings>>,
     threads: HashMap<(&'a str, u32), Vec<(&'a DesignParameterScope, &'a DesignThreadConstruction)>>,
@@ -435,13 +436,33 @@ impl<'a> Index<'a> {
                     point,
                 ))
             })),
-            origins: records
+            origins: {
+                let streams = records
+                    .design_parameter_scopes
+                    .iter()
+                    .filter_map(|scope| native_stream(&scope.id))
+                    .collect::<BTreeSet<_>>();
+                streams
+                    .into_iter()
+                    .map(|stream| (stream, sole_origin(&records.design_types, stream)))
+                    .collect()
+            },
+            component_origins: records
                 .design_parameter_scopes
                 .iter()
                 .filter_map(|scope| native_stream(&scope.id))
                 .collect::<BTreeSet<_>>()
                 .into_iter()
-                .map(|stream| (stream, sole_origin(&records.design_types, stream)))
+                .map(|stream| {
+                    (
+                        stream,
+                        component_origins(
+                            &records.design_types,
+                            stream,
+                            &records.design_component_naming_spaces,
+                        ),
+                    )
+                })
                 .collect(),
             trim_cells: unique(
                 records
@@ -1434,16 +1455,22 @@ impl<'a> Read<'a> {
     }
 
     /// The work plane whose entity `selection` names alone.
+    pub(super) fn work_plane_for_identity(
+        &self,
+        scope: &'a DesignParameterScope,
+        primary_identity: u64,
+    ) -> Option<&'a DesignParameterScope> {
+        let record = u32::try_from(primary_identity).ok()?.checked_add(1)?;
+        self.scope(scope, record)
+            .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)
+    }
+
     fn work_plane(
         &self,
         scope: &'a DesignParameterScope,
         selection: &DesignEntitySelectionOperand,
     ) -> Option<&'a DesignParameterScope> {
-        let record = u32::try_from(selection.primary_identity)
-            .ok()?
-            .checked_add(1)?;
-        self.scope(scope, record)
-            .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)
+        self.work_plane_for_identity(scope, selection.primary_identity)
     }
 
     fn work_point(
@@ -1522,15 +1549,29 @@ impl<'a> Read<'a> {
     }
 
     /// The origin entity whose entity identity is `identity` in the stream of
-    /// `scope`.
+    /// `scope`, either from the sole origin of a single-component stream or
+    /// from the origin uniquely paired with `scope`'s own component in a
+    /// multi-component stream.
     pub(super) fn origin_entity(
         &self,
         scope: &DesignParameterScope,
         identity: u64,
     ) -> Option<OriginEntity> {
-        self.index
+        let stream = native_stream(&scope.id)?;
+        if let Some(entity) = self
+            .index
             .origins
-            .get(native_stream(&scope.id)?)?
+            .get(stream)
+            .and_then(|origins| origins.get(&identity))
+            .copied()
+        {
+            return Some(entity);
+        }
+        let component = scope_component_uuid(scope)?;
+        self.index
+            .component_origins
+            .get(stream)?
+            .get(&component)?
             .get(&identity)
             .copied()
     }
@@ -1538,13 +1579,8 @@ impl<'a> Read<'a> {
     /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
     /// axis whose entity identity is `identity` in the stream of `scope`.
     pub(super) fn origin_axis(&self, scope: &DesignParameterScope, identity: u64) -> Option<usize> {
-        match self
-            .index
-            .origins
-            .get(native_stream(&scope.id)?)?
-            .get(&identity)?
-        {
-            OriginEntity::Axis(axis) => Some(*axis),
+        match self.origin_entity(scope, identity)? {
+            OriginEntity::Axis(axis) => Some(axis),
             OriginEntity::Plane(_) => None,
         }
     }
@@ -1579,6 +1615,57 @@ impl<'a> Read<'a> {
             .scope(scope, record)
             .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
         self.datum(plane)
+    }
+
+    /// The plane of the Sketch that the primary identity of `selection` names,
+    /// where the selection has no secondary identity and the Sketch is a
+    /// planar Sketch of the design.
+    pub(super) fn selected_sketch_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        selection: &DesignHoleFaceSelection,
+    ) -> Option<Picked> {
+        if selection.secondary.is_some() {
+            return None;
+        }
+        let stream = native_stream(&scope.id)?;
+        let PickTarget::Native {
+            within: Some(NativeOwner::Sketch(sketch)),
+        } = self.within(stream, selection.primary_identity)?
+        else {
+            return None;
+        };
+        Some(named(
+            PickTarget::SketchFrame {
+                sketch,
+                entity: PrincipalEntity::XyPlane,
+            },
+            selection.record_index,
+        ))
+    }
+
+    pub(super) fn coil_support(
+        &self,
+        scope: &'a DesignParameterScope,
+        placement: &crate::records::feature::coil::DesignCoilPlacement,
+    ) -> Option<Picked> {
+        use crate::records::feature::coil::DesignCoilSelection;
+        let DesignCoilSelection::Persistent {
+            primary_identity,
+            secondary: None,
+            ..
+        } = &placement.selection
+        else {
+            return None;
+        };
+        let origins = self.index.origins.get(native_stream(&scope.id)?)?;
+        if origins.len() != 6 {
+            return None;
+        }
+        let entity @ OriginEntity::Plane(_) = *origins.get(primary_identity)? else {
+            return None;
+        };
+        Some(self.origin_pick(scope, placement.selection_record_index, entity))
     }
 
     /// The work plane that the operand at `record` names.
@@ -2005,6 +2092,22 @@ fn unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReas
             UnresolvedPickReason::DifferentEvaluation
         }
     }
+}
+
+/// The lowercased component UUID of `scope`'s owning component, if it names one.
+fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {
+    let crate::records::feature::owner::DesignScopeOwner::Component(id) =
+        scope.product_owner.as_ref()?
+    else {
+        return None;
+    };
+    let trimmed = id
+        .as_str()
+        .strip_suffix("/stored-frame")
+        .unwrap_or(id.as_str());
+    let (prefix, uuid) = trimmed.rsplit_once("model:component#")?;
+    let valid_prefix = prefix.is_empty() || prefix.ends_with([':', '@', '/']);
+    (valid_prefix && !uuid.is_empty() && !uuid.contains('/')).then(|| uuid.to_ascii_lowercase())
 }
 
 /// The principal entity of the origin `entity`.

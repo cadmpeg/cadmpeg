@@ -322,7 +322,7 @@ fn run_passes(
 /// The most worker threads one run of passes starts. One pass bounds a run's
 /// wall time, so more workers would only hold more passes' working memory at
 /// once.
-const WORKERS: usize = 4;
+const WORKERS: usize = 16;
 
 /// The records of a document from which its passes start on worker threads
 /// without a serial span. The first pass of a larger document runs past the
@@ -545,6 +545,19 @@ fn validate_model_with_index<'ir>(
         state_records.get_or_init(|| std::sync::Arc::new(design::states::States::new(ir)))
     };
     let doc_records = std::sync::OnceLock::new();
+    let appearance_findings = std::sync::OnceLock::new();
+    let get_appearance_findings = || -> &Vec<Finding> {
+        appearance_findings.get_or_init(|| {
+            let mut found = Vec::new();
+            appearance_attributes::check_appearance_attributes_with(
+                ir,
+                ids,
+                &doc_records,
+                &mut found,
+            );
+            found
+        })
+    };
     let file_keys = products::decode_set::file_keys(ir);
 
     // The identity walk enumerates every entity id in the product document;
@@ -605,12 +618,7 @@ fn validate_model_with_index<'ir>(
             check_presentation(ids, findings);
         }),
         Pass::plain(&["appearance_attributes"], |findings| {
-            appearance_attributes::check_appearance_attributes_with(
-                ir,
-                ids,
-                &doc_records,
-                findings,
-            );
+            findings.extend(get_appearance_findings().iter().cloned());
         }),
         Pass::plain(&["native_links"], |findings| {
             native_links::check_native_links(ir, ids, findings);
@@ -633,18 +641,41 @@ fn validate_model_with_index<'ir>(
         .first(),
         Pass::new(&["products"], |ctx, findings| {
             let matchers = design::matching::Matchers::shared(std::sync::Arc::clone(states()));
-            process::check_design_and_process_with(
+            if !scope.runs(&["appearance_attributes"]) {
+                return process::check_design_and_process_with(
+                    ctx,
+                    std::sync::Arc::clone(&design_records),
+                    ids,
+                    &matchers,
+                    findings,
+                );
+            }
+            let earlier_design: Vec<Finding> = get_appearance_findings()
+                .iter()
+                .filter(|finding| finding.check == Check::Design)
+                .cloned()
+                .collect();
+            if earlier_design.is_empty() {
+                return process::check_design_and_process_with(
+                    ctx,
+                    std::sync::Arc::clone(&design_records),
+                    ids,
+                    &matchers,
+                    findings,
+                );
+            }
+            let seeded = earlier_design.len();
+            let mut combined = earlier_design;
+            let result = process::check_design_and_process_with(
                 ctx,
                 std::sync::Arc::clone(&design_records),
                 ids,
                 &matchers,
-                findings,
-            )
+                &mut combined,
+            );
+            findings.extend(combined.drain(seeded..));
+            result
         })
-        // A dangling design reference that an earlier design Error of its
-        // record names, and a design finding equal to an earlier one, are not
-        // reported again.
-        .reading(|finding| finding.check == Check::Design)
         .first(),
     ];
     run_passes(ctx, scope, passes, record_count(ir), &mut findings)?;

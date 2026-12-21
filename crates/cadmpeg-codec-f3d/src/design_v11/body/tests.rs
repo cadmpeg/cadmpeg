@@ -37,6 +37,7 @@ use cadmpeg_ir::units::FinitePoint3;
 mod named_delete_face;
 mod shell;
 mod split_sketch_tool;
+mod split_tool_resolution;
 mod stored_form;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";

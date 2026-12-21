@@ -23,6 +23,7 @@ fn circular_region_keeps_admitted_selection() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![vec![SketchEntityUse {
             entity: entity_id,
             reversed: false,

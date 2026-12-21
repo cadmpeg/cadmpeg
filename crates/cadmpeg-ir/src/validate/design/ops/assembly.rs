@@ -5,10 +5,12 @@ use crate::report::check::Ruled;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::picks::{self, Class};
-use super::{body, boolean_field, error, BooleanField, Site};
+use super::{body, error, Site};
 use crate::design::construction::FrameAxis;
 use crate::design::container::Container;
-use crate::design::feature::{Driver, Feature, FeatureOperation, OperationFamily};
+use crate::design::feature::{
+    boolean_field, BooleanField, Driver, Feature, FeatureOperation, OperationFamily,
+};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentPattern, ContextEffect, MirrorComponents, Namer, Place, PlaceSet,
     PlacementBase, RigidGroup,
@@ -379,6 +381,9 @@ pub(super) fn check_connectors(
                 c.inputs.is_empty() && c.after.is_empty() && c.resolved.is_none()
             }
             JointConnector::Axis(c) => {
+                c.inputs.is_empty() && c.after.is_empty() && c.resolved.is_none()
+            }
+            JointConnector::Direction(c) => {
                 c.inputs.is_empty() && c.after.is_empty() && c.resolved.is_none()
             }
             JointConnector::Point(c) => {
@@ -1348,6 +1353,7 @@ fn check_coupling_connectors(site: Site<'_, '_>, joint: &Joint, findings: &mut V
         JointConnector::Frame(c) => c.inputs.is_empty(),
         JointConnector::Plane(c) => c.inputs.is_empty(),
         JointConnector::Axis(c) => c.inputs.is_empty(),
+        JointConnector::Direction(c) => c.inputs.is_empty(),
         JointConnector::Point(c) => c.inputs.is_empty(),
         JointConnector::Entity(_) => false,
     });

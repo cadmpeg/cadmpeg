@@ -45,7 +45,7 @@ impl XtCodec {
 }
 
 impl CodecBackend for XtCodec {
-    const FORMAT: FormatId = FormatId::new(FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(FORMAT);
 
     fn detect_impl(
         &self,
@@ -76,7 +76,7 @@ impl EncoderBackend for XtCodec {
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(encode::TARGETS, Some(0));
+    const TARGET: Catalog = cadmpeg_ir::write_catalog!(encode::TARGETS, Some(0));
 
     fn plan_resolved(
         &self,

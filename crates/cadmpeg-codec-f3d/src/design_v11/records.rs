@@ -12,7 +12,6 @@ use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design::decode::placement_construction::work_planes::foot_origin_placements;
 use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
-use crate::history::face_resolution::historical_brep_source;
 use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::AsmHistory;
 use crate::ids::{document_prefix, native_stream};
@@ -39,6 +38,7 @@ use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
 use crate::records::mesh::DesignMeshFeature;
 use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::placement_construction::DesignPlacementConstruction;
+use crate::records::recipes::DesignComponentNamingSpace;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{
     SketchCurveIdentity, SketchDerivation, SketchPoint, SketchSurface, SketchText,
@@ -190,26 +190,13 @@ impl BodySlotIndex {
         matches.next().is_none().then_some(first)
     }
 
-    pub(super) fn find_by_id(&self, id: &str) -> Option<&IndexedHistoryBodySlots> {
-        self.histories.iter().find(|history| history.id == id)
-    }
-
-    pub(super) fn unique_by_source(&self, blob: &str) -> Option<&IndexedHistoryBodySlots> {
-        let mut matches = self.histories.iter().filter(|history| {
-            historical_brep_source(&history.id)
-                .is_some_and(|source| blob.strip_prefix("BREP.") == Some(source))
-        });
-        matches.next().filter(|_| matches.next().is_none())
-    }
-
     pub(super) fn build(
         histories: &[AsmHistory],
         scopes: &[DesignParameterScope],
         groups: &[DesignConstructionOperandGroup],
         tail_nodes: Option<&[TailBodyNodes]>,
     ) -> Self {
-        let mut indexed = Vec::with_capacity(histories.len());
-        for history in histories {
+        let build_history = |history: &AsmHistory| {
             let states = history.states();
             let mut nodes: FastMap<i64, Option<i64>> = FastMap::with_capacity_and_hasher(
                 states.len(),
@@ -256,12 +243,17 @@ impl BodySlotIndex {
                     bodies: None,
                 });
             }
-            indexed.push(IndexedHistoryBodySlots {
+            IndexedHistoryBodySlots {
                 id: history.id.clone(),
                 by_state_id,
                 states: indexed_states,
-            });
-        }
+            }
+        };
+        let indexed = if cadmpeg_core::parallelism() > 1 && histories.len() > 1 {
+            crate::scoped::ordered(histories.len(), |index| build_history(&histories[index]))
+        } else {
+            histories.iter().map(build_history).collect()
+        };
         let mut out = Self {
             populated: true,
             histories: indexed,
@@ -488,6 +480,7 @@ declare_records! {
     design_decal_images: DesignDecalImage, |record| &record.id;
     design_mesh_features: DesignMeshFeature, |record| &record.id;
     design_component_occurrences: DesignComponentOccurrence, |record| &record.id;
+    design_component_naming_spaces: DesignComponentNamingSpace, |record| &record.id;
     xref_references: XrefReference, |record| &record.id;
     body_visibilities: BodyVisibility, |record| record.id();
 }

@@ -11,7 +11,7 @@ use super::{
     profile_roster_construction_axis, profile_roster_origin_axis_endpoints,
     profile_roster_principal_axis_endpoints,
     revolution_line_reference_inputs as typed_revolution_line_reference_inputs,
-    temporary_axis_reference as typed_temporary_axis_reference, PlacedProfile,
+    temporary_axis_reference as typed_temporary_axis_reference, AxisSource, PlacedProfile,
 };
 use crate::design_read::sketches::Sketch;
 use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
@@ -42,7 +42,7 @@ fn enrich_history_revolution_inputs_test(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    enrich_history_revolution_inputs(histories, lanes)
+    enrich_history_revolution_inputs(histories, lanes, None)
 }
 
 fn revolution_line_reference_inputs(
@@ -51,8 +51,15 @@ fn revolution_line_reference_inputs(
     object_end: usize,
     profile_sources: &HashSet<u32>,
 ) -> Option<(u32, Point3, Vector3)> {
-    typed_revolution_line_reference_inputs(payload, object_start, object_end, profile_sources)
-        .map(|(source, origin, direction)| (source, origin.get(), *direction.as_raw()))
+    typed_revolution_line_reference_inputs(payload, object_start, object_end, profile_sources).map(
+        |reference| {
+            (
+                reference.source,
+                reference.origin.get(),
+                *reference.direction.as_raw(),
+            )
+        },
+    )
 }
 
 fn profile_roster_construction_axis_test(
@@ -65,10 +72,25 @@ fn profile_roster_construction_axis_test(
         record: profile_native,
         sketch: &sketch.id,
         frame: sketch.resolved_placement()?,
-        local: false,
     };
-    let axis = profile_roster_construction_axis(lane, &profile, surfaces)?;
+    let (axis, _) = profile_roster_construction_axis(lane, &profile, surfaces)?;
     Some((axis.origin, axis.direction.into()))
+}
+
+/// The source of the axis that [`profile_roster_construction_axis`] takes from
+/// `lane`'s markers.
+fn profile_axis_source_test(
+    lane: &FeatureInputLane,
+    profile_native: &str,
+    sketch: &Sketch,
+    surfaces: &[Surface],
+) -> Option<AxisSource> {
+    let profile = PlacedProfile {
+        record: profile_native,
+        sketch: &sketch.id,
+        frame: sketch.resolved_placement()?,
+    };
+    profile_roster_construction_axis(lane, &profile, surfaces).map(|(_, source)| source)
 }
 
 fn temporary_axis_reference(
@@ -349,6 +371,31 @@ fn ten_scalar_axis_reference_rejects_invalid_records() {
     }
 }
 
+/// The axis line ends at the start plus the length times the direction; two
+/// records of one axis with different lengths state no end.
+#[test]
+fn axis_reference_states_the_end_of_its_line_where_its_records_agree() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let sources = HashSet::from([SOURCE]);
+    let end = |payload: &[u8]| {
+        typed_revolution_line_reference_inputs(payload, 0, payload.len(), &sources)
+            .map(|reference| reference.end.map(FinitePoint3::get))
+    };
+    let one = revolution_axis_reference(SOURCE, 2, 0, &TEN_SCALAR_VALUES, 8, false);
+    assert_eq!(end(&one), Some(Some(Point3::new(10.0, -20.0, 5.0))));
+
+    let mut longer = TEN_SCALAR_VALUES;
+    longer[3] = 0.05;
+    let mut two_lengths = one;
+    two_lengths.extend(revolution_axis_reference(SOURCE, 3, 0, &longer, 8, false));
+    assert_eq!(end(&two_lengths), Some(None));
+    assert_eq!(
+        revolution_line_reference_inputs(&two_lengths, 0, two_lengths.len(), &sources),
+        Some(ten_scalar_axis())
+    );
+}
+
 #[test]
 fn axis_record_boundary_may_lie_past_the_object_end() {
     use crate::test_support::history::revolution_axis_reference;
@@ -487,6 +534,38 @@ fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
     );
 }
 
+/// The u16 after the class token of the source cell is the position of the
+/// axis line among the line records of the profile sketch; two cells that
+/// name different positions name no line.
+#[test]
+fn revolution_line_reference_source_cell_names_the_axis_line() {
+    let record = |line: u16| {
+        let mut payload = vec![0; 240];
+        let handles = 96;
+        write_source_cell(&mut payload, 64, word(1), token(0));
+        payload[64 + 10..64 + 12].copy_from_slice(&line.to_le_bytes());
+        payload[handles..handles + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+        payload[handles + 4..handles + 8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+        payload[handles + 12..handles + 16].copy_from_slice(&word(2).to_le_bytes());
+        write_values(
+            &mut payload,
+            handles + 16,
+            &[length(0), length(1), -length(2), length(3), 0.0, 1.0, 0.0],
+        );
+        payload[handles + 73..handles + 77].copy_from_slice(CLASS_MARKER);
+        payload
+    };
+    let read = |payload: &[u8]| {
+        typed_revolution_line_reference_inputs(payload, 32, payload.len(), &HashSet::from([SOURCE]))
+            .map(|reference| (reference.source, reference.line))
+    };
+    assert_eq!(read(&record(4)), Some((SOURCE, Some(4))));
+    let mut twice = record(4);
+    twice.copy_within(64..80, 40);
+    twice[40 + 10..40 + 12].copy_from_slice(&6_u16.to_le_bytes());
+    assert_eq!(read(&twice), Some((SOURCE, None)));
+}
+
 #[test]
 fn revolution_line_reference_inputs_decode_repeated_instance_frame() {
     let mut payload = vec![0; 240];
@@ -544,20 +623,20 @@ fn revolution_line_reference_inputs_decode_declared_pre_handle_address() {
 
 #[test]
 fn revolution_line_reference_inputs_decode_declared_three_handle_layouts() {
-    let make_payload = |addressed: bool| {
+    let make_payload = |versioned: bool| {
         let mut payload = vec![0; 320];
         let handles = 128;
         let source = handles - 48;
         write_source_cell(&mut payload, source, word(7), token(4));
         payload[source + 20..source + 24]
-            .copy_from_slice(&(if addressed { word(8) } else { word(9) }).to_le_bytes());
+            .copy_from_slice(&(if versioned { word(8) } else { word(9) }).to_le_bytes());
         payload[source + 24..source + 28].copy_from_slice(&1u32.to_le_bytes());
         payload[source + 32..source + 36].copy_from_slice(&word(10).to_le_bytes());
         for offset in [handles, handles + 4, handles + 8] {
             payload[offset..offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
         }
         let handles_end = handles + 12;
-        let (frame, values, marker) = if addressed {
+        let (frame, values, marker) = if versioned {
             payload[handles_end + 4..handles_end + 8].copy_from_slice(&word(11).to_le_bytes());
             payload[handles_end + 20..handles_end + 24].copy_from_slice(&[0xff; 4]);
             (
@@ -818,7 +897,7 @@ fn temporary_axis_reference_decodes_middle_point_and_zero_address() {
         for address in [0u32, 5000] {
             for start in [0, 40] {
                 let mut record = authored_temporary_axis([0.011, -0.023, 0.037], compact);
-                record[temporary_axis::STREAM_ADDRESS..temporary_axis::STREAM_ADDRESS + 4]
+                record[temporary_axis::VERSION..temporary_axis::VERSION + 4]
                     .copy_from_slice(&address.to_le_bytes());
                 let mut payload = vec![0; start];
                 payload.extend(record);
@@ -947,6 +1026,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
             cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
         ))
     );
+    assert!(matches!(
+        profile_axis_source_test(&lane, "profile-native", &sketch, &[]),
+        Some(AxisSource::SelectedChord(_))
+    ));
     let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
     assert_eq!(
         roster_curve_endpoint_markers(&lane.native_payload, &lane.sketch_entities[3], &markers)
@@ -1030,6 +1113,24 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
             cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
         ))
+    );
+
+    // The sketch marks two construction lines as its axis. The second line
+    // states no endpoints, so no record states which chord is the axis: the
+    // axis comes from the one line and no chord states it.
+    lane.sketch_entities
+        .push(marker("axis-two", 200, None, Some([0.05, 0.0195])));
+    lane.sketch_entities[4].reclassify(SketchInputKind::LineOrCircle);
+    assert_eq!(
+        profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
+    );
+    assert_eq!(
+        profile_axis_source_test(&lane, "profile-native", &sketch, &[]),
+        Some(AxisSource::Derived)
     );
 }
 
@@ -1427,6 +1528,23 @@ fn omitted_origin_and_principal_axes_use_unique_maximum_incidence_support_lines(
         profile_roster_principal_axis_endpoints(&lane, "profile-native", &markers),
         Some([[0.0, 0.0], [0.0, 1.0]])
     );
+    let sketch = Sketch {
+        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        name: None,
+        configuration: None,
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(0.0, 0.0, -1.0),
+        )
+        .unwrap(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
+        native_ref: None,
+    };
+    assert_eq!(
+        profile_axis_source_test(&lane, "profile-native", &sketch, &[]),
+        Some(AxisSource::Derived)
+    );
 }
 
 #[test]
@@ -1806,5 +1924,37 @@ fn inherited_revolution_axis_keeps_its_turn_sense() {
         assert_eq!(explicit.profile, Some(9));
         assert_eq!(explicit.sense, Some(TurnSense::Stored));
         assert_eq!(explicit.turned_axis(), Some(axis.clone()));
+    }
+}
+
+#[test]
+fn circular_axis_tail_accepts_only_boolean_flags_before_an_object() {
+    for (flag, padding) in [0, 1, 2]
+        .into_iter()
+        .flat_map(|flag| [0, 8, 24].map(|padding| (flag, padding)))
+    {
+        let mut payload = Vec::new();
+        for _ in 0..3 {
+            payload.extend([0xc7, 0xcf, 0xff, 0xff]);
+        }
+        payload.extend([0; 8]);
+        for value in [1.0_f64, 1.0, 2.0, 3.0, 0.0, 0.0, 1.0] {
+            payload.extend(value.to_le_bytes());
+        }
+        payload.extend([0, flag]);
+        payload.extend(std::iter::repeat_n(0, padding));
+        payload.extend(0x8001_u16.to_le_bytes());
+        let axes = super::circular_pattern_axes(&payload, 0, payload.len(), None);
+        if flag <= 1 {
+            assert_eq!(axes.len(), 1);
+            assert_eq!(
+                axes[0].origin,
+                FinitePoint3::new(Point3::new(1000.0, 2000.0, 3000.0)).unwrap()
+            );
+            assert_eq!(axes[0].direction, UnitVector3::Z_AXIS);
+        } else {
+            assert!(axes.is_empty());
+        }
+        assert!(super::line_reference_tail_axes(&payload, 0, payload.len(), None).is_empty());
     }
 }

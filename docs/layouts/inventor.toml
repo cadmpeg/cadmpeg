@@ -255,7 +255,7 @@ anchor = "third_reference u32"
 name = "pm_dc_derived_source_field"
 kind = "byte"
 section = "13.4"
-anchor = "source property in segment major versions 19, 23, 25, and 31"
+anchor = "source property in segment major versions 18 through 31"
 size = 4
 note = "Offset starts after the versioned content header."
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/derived.rs"
@@ -271,9 +271,9 @@ anchor = "one qualified component reference"
 name = "pm_dc_derived_component_fields"
 kind = "byte"
 section = "13.4"
-anchor = "In segment major versions 19, 23, 25, and 31, a derived component"
+anchor = "In segment major versions 18 through 31, a derived component"
 size = 32
-note = "Offsets start after the state content header in segment major versions 19, 23, 25, and 31."
+note = "Offsets start after the state content header in segment major versions 18 through 31."
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/derived.rs"
 
 [[record.field]]
@@ -318,7 +318,7 @@ anchor = "terminal u32"
 name = "pm_dc_derived_source_stamp"
 kind = "byte"
 section = "13.4"
-anchor = "one stamp in version 23, and two stamps in versions 25 and 31"
+anchor = "one stamp in versions 23 and 24, and two stamps in versions 25 through 31"
 size = 4
 note = "Offset of each stamp starts after the content header, 22 bytes before segment major version 28 and 26 bytes from it."
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/derived.rs"
@@ -328,15 +328,15 @@ name = "stamp"
 offset = 0
 type = "i32"
 source = "spec"
-anchor = "one stamp in version 23, and two stamps in versions 25 and 31"
+anchor = "one stamp in versions 23 and 24, and two stamps in versions 25 through 31"
 
 [[record]]
 name = "pm_dc_derived_component_suffix"
 kind = "byte"
 section = "13.4"
-anchor = "In segment major versions 23, 25, and 31, the component has a four-byte suffix"
+anchor = "In segment major versions 21 through 31, the component has a four-byte suffix"
 size = 4
-note = "Offsets start after the component terminal reference in segment major versions 23, 25, and 31."
+note = "Offsets start after the component terminal reference in segment major versions 21 through 31."
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/derived.rs"
 
 [[record.field]]
@@ -1206,59 +1206,10 @@ source = "spec"
 anchor = "u32 schema"
 
 [[record]]
-name = "kernel_carrier_header_schema_29"
+name = "kernel_carrier_footer_class_offsets"
 kind = "byte"
 section = "5"
-anchor = "Carrier schema 29 has a 22-byte header"
-size = 22
-
-[[record.field]]
-name = "header_state"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "u32 header state"
-
-[[record.field]]
-name = "header_kind"
-offset = 4
-type = "u16"
-source = "spec"
-anchor = "u16 header kind"
-
-[[record.field]]
-name = "header_value"
-offset = 6
-type = "u32"
-source = "spec"
-anchor = "u32 header value"
-
-[[record.field]]
-name = "schema"
-offset = 10
-type = "u32"
-source = "spec"
-anchor = "u32 schema"
-
-[[record.field]]
-name = "value_a"
-offset = 14
-type = "u32"
-source = "spec"
-anchor = "Two u32 header values follow the schema"
-
-[[record.field]]
-name = "value_b"
-offset = 18
-type = "u32"
-source = "spec"
-anchor = "Two u32 header values follow the schema"
-
-[[record]]
-name = "kernel_carrier_footer_schema_29"
-kind = "byte"
-section = "5"
-anchor = "a 16-byte footer"
+anchor = "The 16-byte footer contains"
 size = 16
 
 [[record.field]]
@@ -1392,7 +1343,7 @@ anchor = "padding bytes[8] = 0"
 name = "pm_app_default_style_compact"
 kind = "byte"
 section = "10"
-anchor = "Segment major version 10 and below use a 51-byte compact payload"
+anchor = "Segment major versions 11 and below use a 51-byte compact payload"
 size = 51
 
 [[record.field]]
@@ -1710,7 +1661,7 @@ anchor = "title_count u32"
 name = "assembly_occurrence_prefix"
 kind = "byte"
 section = "9"
-anchor = "From segment major version 16 to segment major version 27 the fields from header_value through related_count occupy 50 bytes"
+anchor = "From segment major version 15 to segment major version 27 the fields from header_value through related_count occupy 50 bytes"
 size = 50
 
 [[record.field]]
@@ -2090,7 +2041,7 @@ anchor = "option_reference u32"
 name = "pm_dc_point_paired_tail"
 kind = "byte"
 section = "12"
-anchor = "From segment major version 25, state 2 selects the paired association form"
+anchor = "From segment major version 24, state 2 selects the paired association form"
 size = 76
 parsed_by = "crates/cadmpeg-codec-inventor/src/sketch/point_tail.rs"
 note = "Offsets are relative to the state word after the point's endpoint-of and center-of lists."
@@ -3087,10 +3038,10 @@ anchor = "transition_radius u32"
 name = "pm_dc_sheet_metal_style_operand_prefix_legacy"
 kind = "byte"
 section = "13.5"
-anchor = "segment major versions 20, 23, and 25"
+anchor = "segment major versions 20, 21, 23, 25, 26, and 27"
 size = 86
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs"
-note = "Prefix of the segment-major-20, segment-major-23, and segment-major-25 sheet-metal style record; the record continues after this prefix."
+note = "Prefix of the segment-major-20, segment-major-21, segment-major-23, segment-major-25, segment-major-26, and segment-major-27 sheet-metal style record; the record continues after this prefix."
 
 [[record.field]]
 name = "prefix"
@@ -3194,10 +3145,10 @@ anchor = "transition_radius u32"
 name = "pm_dc_sheet_metal_style_operand_prefix_v19"
 kind = "byte"
 section = "13.5"
-anchor = "For PmDc segment major version 19"
+anchor = "For PmDc segment major versions 17, 18, and 19"
 size = 106
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs"
-note = "Prefix of the segment-major-19 sheet-metal style record; the record continues after this prefix."
+note = "Prefix of the segment-major-17, segment-major-18, and segment-major-19 sheet-metal style record; the record continues after this prefix."
 
 [[record.field]]
 name = "prefix"
@@ -5058,6 +5009,37 @@ source = "spec"
 anchor = "stores the u16 pair `4, 0x3000` and a u32 count"
 
 [[record]]
+name = "pm_dc_pattern_count_binding_body"
+kind = "byte"
+section = "13.6"
+anchor = "binds an instance count to a parameter"
+size = 12
+note = "Offsets are relative to the end of the content header, which stores no stamps."
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/pattern.rs"
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "binds an instance count to a parameter"
+value = 0xFFFFFFFF
+
+[[record.field]]
+name = "parameter"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a reference to a parameter of type `264d8790d011f8d10008cabc0663dc09`"
+
+[[record.field]]
+name = "count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "a reference to the integer variable `dfd51dbbd1116e72000817bd0663dc09`"
+
+[[record]]
 name = "pm_dc_pattern_suppression_pair"
 kind = "byte"
 section = "13.6"
@@ -5078,6 +5060,30 @@ offset = 4
 type = "u32"
 source = "spec"
 anchor = "pairs of u32 coordinates"
+
+[[record]]
+name = "pm_dc_circular_pattern_mode"
+kind = "byte"
+section = "13.6"
+anchor = "and from zero to three u32 values after offset 4"
+size = 4
+note = "Offsets are relative to the end of the versioned content header. From zero to three u32 values follow this record."
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature.rs"
+
+[[record.field]]
+name = "type_value"
+offset = 0
+type = "i16"
+source = "spec"
+anchor = "and from zero to three u32 values after offset 4"
+value = 3
+
+[[record.field]]
+name = "value"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "and from zero to three u32 values after offset 4"
 
 [[record]]
 name = "pm_dc_sheet_metal_face_plate_body_v29"
@@ -5740,14 +5746,14 @@ section = "13"
 anchor = "is a thread definition"
 size = 30
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/thread.rs"
-note = "Segment major versions 19 and 21. The linked-element header precedes the first counted UTF-16LE string."
+note = "Segment major versions 15 through 27. The linked-element header precedes the first counted UTF-16LE string; from segment major version 28 the header occupies 30 bytes and the first string starts at byte 30."
 
 [[record.field]]
 name = "linked_header"
 offset = 0
 type = "bytes[26]"
 source = "spec"
-anchor = "Its linked-element header occupies 26 bytes."
+anchor = "Its linked-element header occupies 26 bytes"
 
 [[record.field]]
 name = "nominal_size_code_units"
@@ -6449,10 +6455,10 @@ source = "spec"
 anchor = "three 16-byte identifiers in stored order"
 
 [[record]]
-name = "profile_carrier_header_class_offsets"
+name = "kernel_carrier_header_class_offsets"
 kind = "byte"
 section = "5"
-anchor = "profile kernel carrier has a 22-byte class-offset header"
+anchor = "the carrier head is the class-offset head"
 size = 22
 
 [[record.field]]

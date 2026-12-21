@@ -230,12 +230,22 @@ fn decode_history_index(
 ) -> Result<Vec<crate::history_records::AsmHistory>, CodecError> {
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let headers = crate::history::map_headers(&breps, |brep| {
-        let bytes = scan.entry_bytes(&brep.name)?;
-        Ok::<_, CodecError>(crate::history::decode_header_index(
-            bytes,
-            &brep.name,
-            history_ref_width(brep),
-        ))
+        if let Some(cached) = &brep.cached_history_header {
+            return Ok(match cached {
+                container::CachedHistoryHeader::Decoded(header) => Some(
+                    crate::history::history_from_cached_header(header, &brep.name),
+                ),
+                container::CachedHistoryHeader::Absent => None,
+            });
+        }
+        scan.with_entry_bytes(&brep.name, |bytes| {
+            Ok(crate::history::decode_header_index_from(
+                bytes,
+                &brep.name,
+                history_ref_width(brep),
+                brep.history_boundary.unwrap_or(0),
+            ))
+        })
     });
     let mut history_index = Vec::new();
     for header in headers {
@@ -493,7 +503,7 @@ fn read(
         other => other,
     };
     let design_new_components = if full_design {
-        crate::design::decode::new_component::decode(ctx, scan)?
+        crate::design::decode::new_component::decode(ctx, scan, &mut design_record_losses)?
     } else {
         Vec::new()
     };

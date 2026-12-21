@@ -213,7 +213,7 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
         "Z" => Some("Z"),
         _ => None,
     });
-    let schemas = prim.api_schemas();
+    let schemas = crate::schema::physx::applied(prim);
     let carried = |name: &str| {
         schemas.iter().any(|schema| {
             let (base, instance) = crate::schema::physx::split(schema);
@@ -355,7 +355,7 @@ const BODY_PROPERTIES: &[(&str, &[&str])] = &[
 /// The authored `physics:` properties of a prim with a body-level
 /// `UsdPhysics` schema that the model does not carry.
 pub(crate) fn unread_body_properties(prim: &Prim<'_>) -> Vec<String> {
-    let schemas = prim.api_schemas();
+    let schemas = crate::schema::physx::applied(prim);
     let applied: Vec<&[&str]> = BODY_PROPERTIES
         .iter()
         .filter(|(schema, _)| schemas.contains(schema))

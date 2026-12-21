@@ -1013,7 +1013,7 @@ fn counted_owner_withholds_conflicting_complete_endpoint_cycles() {
             b'V' => bytes.extend_from_slice(&vertex),
             b'F' => bytes.extend_from_slice(&filler),
             b'E' => bytes.extend_from_slice(next_edge.next().expect("one edge per slot")),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     }
     let records = crate::wire::records::consolidated_records(&bytes);

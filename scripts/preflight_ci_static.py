@@ -47,12 +47,16 @@ def commands(workflow: str, scripts_changed: bool) -> list[str]:
                  if command != "python3 scripts/check-source-policy.py --authoring-paths-only"]
     if not scripts_changed:
         found = [command for command in found if "unittest" not in command]
-    return found + job_commands(workflow, "lint", "cargo fmt")
+    lint_fmt = (job_commands(workflow, "lint", "python3 scripts/check-fmt.py")
+                or job_commands(workflow, "lint", "cargo fmt"))
+    return found + lint_fmt
 
 
 def run(context):
-    if not context.worktree:
-        return context.skipped("CI's static checks read the working tree; rerun without --rev")
+    if mismatch := context.rev_mismatch():
+        return context.skipped(
+            f"CI's static checks need a clean checkout ({mismatch}); "
+            f"rerun without --rev or from a clean checkout of {context.rev}")
     workflow = context.read(WORKFLOW)
     if workflow is None:
         return context.skipped(f"no {WORKFLOW}")
@@ -65,8 +69,12 @@ def run(context):
     results = []
     for command, (status, output) in zip(selected, outcomes):
         if status:
-            fix = ("fix: cargo fmt --all" if command.startswith("cargo fmt")
-                   else f"fix: read the findings above, then rerun {command}")
+            if command.startswith("cargo fmt"):
+                fix = "fix: cargo fmt --all"
+            elif command == "python3 scripts/check-fmt.py":
+                fix = "fix: python3 scripts/check-fmt.py --write"
+            else:
+                fix = f"fix: read the findings above, then rerun {command}"
             results.append(context.failed(command, *output.splitlines()[-20:], fix))
     passed = len(selected) - len(results)
     if passed:

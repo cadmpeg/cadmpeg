@@ -62,6 +62,46 @@ fn encode_parallel(bytes: &[u8], workers: usize, out: &mut dyn fmt::Write) -> fm
     written
 }
 
+/// Streams `bytes` as a standard, padded base64 string directly to `writer`
+/// in chunks of at most 2 MiB, avoiding a full-payload encoded buffer.
+pub(crate) fn write_base64_streaming(
+    bytes: &[u8],
+    writer: &mut dyn std::io::Write,
+    workers: usize,
+) -> std::io::Result<()> {
+    const STREAM_INPUT_CHUNK: usize = 3 * (512 << 10);
+    if bytes.len() >= 1 << 20 && workers > 1 && !cfg!(target_arch = "wasm32") {
+        let size = 3 * bytes.len().div_ceil(12).min(512 << 10);
+        let mut outcome: std::io::Result<()> = Ok(());
+        cadmpeg_core::parallelism::stream(
+            bytes.len().div_ceil(size),
+            workers,
+            cadmpeg_core::parallelism::Window {
+                items: 7,
+                weight: 16 << 20,
+            },
+            |at| STANDARD.encode(&bytes[at * size..bytes.len().min((at + 1) * size)]),
+            String::len,
+            |_, text| {
+                if let Err(err) = writer.write_all(text.as_bytes()) {
+                    outcome = Err(err);
+                    false
+                } else {
+                    true
+                }
+            },
+        );
+        return outcome;
+    }
+    let mut output = String::with_capacity(2 << 20);
+    for chunk in bytes.chunks(STREAM_INPUT_CHUNK) {
+        output.clear();
+        STANDARD.encode_string(chunk, &mut output);
+        writer.write_all(output.as_bytes())?;
+    }
+    Ok(())
+}
+
 /// Deserializes a standard, padded base64 string into bytes.
 pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
 where

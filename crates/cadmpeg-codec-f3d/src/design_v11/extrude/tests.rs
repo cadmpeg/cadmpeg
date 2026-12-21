@@ -237,6 +237,7 @@ pub(in crate::design_v11) fn add_sketch(document: &mut Document) -> SketchId {
         owner: document.id(),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -1675,6 +1676,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
             },
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: Some(
             "f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat:sketch#20".to_owned(),
@@ -1760,6 +1762,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         owner: owners[0].id.clone(),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -1772,7 +1775,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     ir.design.containers = projected.containers;
     let mut detached = ir.clone();
     let Container::Ordered { members, .. } = &mut detached.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let owner = members.remove(0);
     let group = ContainerId::mint("f3d:member.f3d@design:container#sketches").unwrap();

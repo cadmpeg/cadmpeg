@@ -592,10 +592,10 @@ Atoms `00`, `01`, `80`, and `81` encode positive zero, positive one,
 negative zero, and negative one. An eight-byte atom starts with a byte in
 `20..3f` or `a0..bf`: add `0x10` to that byte, interpret the eight bytes as
 big-endian binary64, then divide by four. A four-byte atom starts with a
-byte in `40..5f` or `c0..df`: subtract `0x10` from that byte, append four
-zero bytes, interpret the resulting eight bytes as big-endian binary64,
-then divide by four. The four-byte form truncates binary64; it is not
-binary32. Every decoded entry is finite and `w` is positive. Rotation row
+byte in `40..5f` or `c0..df`: a four-byte atom `b0 b1 b2 b3` expands to
+the big-endian binary64 bytes `(b0 - 0x10) b1 b2 b2 b2 b2 b2 b3`; divide
+that value by four. This is the four-byte pattern-atom expansion of §7.1.
+The four-byte form is not binary32. Every decoded entry is finite and `w` is positive. Rotation row
 dot products differ from the identity matrix by less than `1e-4`, and the
 rotation determinant differs from positive one by less than `1e-4`.
 
@@ -2430,8 +2430,8 @@ floating-point values, character and Unicode lanes as strings, point/vector/dire
 lanes as three-component vectors, and axis lanes as six-component vectors retaining
 their serialized vector pair. A uniquely assigned field is
 named by its exact class name and resolved declared field name. Without a resolved
-field-name list, it is named by the zero-based declared field ordinal and declared
-field code. `SDL/TYSA_DENSITY` field zero is `density` and field one is `units`.
+field-name list, it is named `field{i}` using its zero-based declared field
+ordinal. `SDL/TYSA_DENSITY` field zero is `density` and field one is `units`.
 
 When a value resolves without a unique declared-field assignment, its neutral
 source-attribute name retains the exact class name when available, followed by

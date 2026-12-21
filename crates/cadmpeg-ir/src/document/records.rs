@@ -30,22 +30,22 @@ const PARALLEL_RECORDS: usize = 256;
 /// The most and the fewest records one worker renders into one chunk of
 /// text. An arena of few records splits into chunks of fewer records, so
 /// that a few large records do not render on one worker.
-const CHUNK_RECORDS: usize = 256;
+const CHUNK_RECORDS: usize = 512;
 const MIN_CHUNK_RECORDS: usize = 4;
 
 /// Thresholds for arenas holding large per-record payloads (such as
 /// `design.evaluations` and `process.states`).
 const HEAVY_PARALLEL_RECORDS: usize = 4;
-const HEAVY_CHUNK_RECORDS: usize = 8;
+const HEAVY_CHUNK_RECORDS: usize = 4;
 const HEAVY_MIN_CHUNK_RECORDS: usize = 1;
 
 /// The chunks per worker that an arena of few records splits into.
 const CHUNKS_PER_WORKER: usize = 8;
 
 /// The most bytes of rendered text that wait for the walk.
-const WAITING_BYTES: usize = 64 << 20;
+const WAITING_BYTES: usize = 32 << 20;
 
-pub(super) trait RecordWeight {
+pub(crate) trait RecordWeight {
     const HEAVY: bool;
 }
 
@@ -73,7 +73,7 @@ const HEAVY_ARENA: ArenaConfig = ArenaConfig {
 
 /// Serializes `records` as the JSON array of its records, as `collect_seq`
 /// does, rendering a large arena on worker threads inside a pretty walk.
-pub(super) fn records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
+pub(crate) fn records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
 where
     V: AsRef<[T]> + ?Sized,
     T: Serialize + Sync + RecordWeight,
@@ -93,7 +93,7 @@ where
 
 /// Serializes heavy-record arenas (`design.evaluations`, `process.states`) in
 /// parallel starting at 4 records.
-pub(super) fn heavy_records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
+pub(crate) fn heavy_records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
 where
     V: AsRef<[T]> + ?Sized,
     T: Serialize + Sync,

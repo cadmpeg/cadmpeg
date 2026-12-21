@@ -1,8 +1,12 @@
-//! Axis tails: the record around an axis's seven f64.
+//! Axis tails (the record around an axis's seven f64) and reference points placed by two
+//! references.
 
 use super::dimension::DISPLAY;
-use super::{f64s, isclass, list, objat, two_handle_at, M12345, TWO_HANDLE_RUN};
-use crate::carchive::reader::{Reader, Res, V};
+use super::{
+    f64s, isclass, list, next_named_object, next_object_within, objat, two_handle_at, M12345,
+    TWO_HANDLE_RUN,
+};
+use crate::carchive::reader::{bad, Reader, Res, V};
 use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 
@@ -19,6 +23,9 @@ const AXIS_HANDLE_TAIL: usize = 28;
 
 /// The zero bytes after the version of an axis's two-value handle block.
 const AXIS_TWO_HANDLE_ZEROS: usize = 12;
+/// The shorter zero run after the version of an axis's two-value handle
+/// block.
+const AXIS_TWO_HANDLE_NARROW_ZEROS: usize = 8;
 
 /// `axistail`.
 pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
@@ -33,21 +40,11 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
         && r.eq(r.p + record_tail::ZERO, &record_tail::ZERO_VALUE))
         || framed_axis_tail(r)
     {
-        let mut ax = Vec::new();
-        for _ in 0..7 {
-            ax.push(V::from(r.f64()?));
-        }
-        r.expect_bytes(&record_tail::ZERO_VALUE, "axis u8 0")?;
-        return Ok(V::List(ax));
+        return axis_values(r);
     }
     if r.p >= 8 && r.ffs(r.p - 8, 4) && r.zeros(r.p - 4, 8) && !r.zeros(r.p + 4, 8) {
         r.skip(4);
-        let mut ax = Vec::new();
-        for _ in 0..7 {
-            ax.push(V::from(r.f64()?));
-        }
-        r.expect_bytes(&[0], "axis u8 0")?;
-        return Ok(V::List(ax));
+        return axis_values(r);
     }
     let mut z = 0;
     while r.byte(r.p + z)? == 0 {
@@ -91,6 +88,12 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
         {
             // Sixteen zero bytes after the version.
             r.skip(4);
+        } else if r.zeros(r.p, AXIS_TWO_HANDLE_NARROW_ZEROS)
+            && tail_at(r, r.p + AXIS_TWO_HANDLE_NARROW_ZEROS)
+        {
+            // Eight zero bytes after the version.
+            r.skip(AXIS_TWO_HANDLE_NARROW_ZEROS);
+            return axis_values(r);
         }
         r.expect_zeros(AXIS_TWO_HANDLE_ZEROS, "axis 12 zero after the version")?;
     } else {
@@ -107,12 +110,7 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
             r.expect_zeros(20, "axis 20 zero")?;
         }
     }
-    let mut ax = Vec::new();
-    for _ in 0..7 {
-        ax.push(V::from(r.f64()?));
-    }
-    r.expect_bytes(&[0], "axis u8 0")?;
-    Ok(V::List(ax))
+    axis_values(r)
 }
 
 /// Whether a reference's tail at the reader's position writes an axis in the
@@ -122,14 +120,7 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
 pub(super) fn framed_axis_tail(r: &Reader<'_>) -> bool {
     let zeros = tail_prefix::ZEROS_VALUE.len();
     r.p.checked_sub(zeros).is_some_and(|at| r.zeros(at, zeros))
-        && r.pf64(r.p + record_tail::SCALAR)
-            .is_ok_and(|value| value.is_finite() && value > 0.0)
-        && (0..3).all(|index| {
-            r.pf64(r.p + record_tail::POINT + 8 * index)
-                .is_ok_and(f64::is_finite)
-        })
-        && unit_direction_at(r, r.p + record_tail::DIRECTION)
-        && r.eq(r.p + record_tail::ZERO, &record_tail::ZERO_VALUE)
+        && tail_at(r, r.p)
         && (objat(r, r.p + record_tail::LEN)
             || (r
                 .open
@@ -137,6 +128,29 @@ pub(super) fn framed_axis_tail(r: &Reader<'_>) -> bool {
                 .is_some_and(|(class, _)| &**class == "moCirPattern_c")
                 && r.byte(r.p + record_tail::LEN).is_ok_and(|flag| flag <= 1)
                 && isclass(r, r.p + record_tail::LEN + 1, DISPLAY).unwrap_or(false)))
+}
+
+/// Whether the seven f64 at `at` are a positive length, a finite point and a
+/// unit direction, followed by a zero byte.
+fn tail_at(r: &Reader<'_>, at: usize) -> bool {
+    r.pf64(at + record_tail::LENGTH)
+        .is_ok_and(|value| value.is_finite() && value > 0.0)
+        && (0..3).all(|index| {
+            r.pf64(at + record_tail::POINT + 8 * index)
+                .is_ok_and(f64::is_finite)
+        })
+        && unit_direction_at(r, at + record_tail::DIRECTION)
+        && r.eq(at + record_tail::ZERO, &record_tail::ZERO_VALUE)
+}
+
+/// The seven f64 of an axis and the zero byte after them.
+fn axis_values(r: &mut Reader<'_>) -> Res<V> {
+    let mut ax = Vec::new();
+    for _ in 0..7 {
+        ax.push(V::from(r.f64()?));
+    }
+    r.expect_bytes(&record_tail::ZERO_VALUE, "axis u8 0")?;
+    Ok(V::List(ax))
 }
 
 /// Whether the three f64 at `at` are a unit direction.
@@ -149,4 +163,34 @@ fn unit_direction_at(r: &Reader<'_>, at: usize) -> bool {
         square += value * value;
     }
     (square - 1.0).abs() <= EPS_AXIS_TAIL_UNIT
+}
+
+/// How far the second reference and the next named feature can stand.
+const TWO_REFERENCE_REACH: usize = 4096;
+
+/// `moTwoAxisRefPointData_c` (two axes), `moAxisSurfaceRefPointData_c` (an axis and a surface): the
+/// first reference and its values, then the second reference and its values up to the next named
+/// feature.
+pub(crate) fn tworefpoint(r: &mut Reader<'_>) -> Res<V> {
+    let first = r.ptr(None)?;
+    let Some(second_at) = next_object_within(r, r.p, TWO_REFERENCE_REACH)? else {
+        return Err(bad(format!(
+            "two-reference point second reference at +{}",
+            r.p
+        )));
+    };
+    let first_values = r.slice(r.p, second_at - r.p).to_vec();
+    r.p = second_at;
+    let second = r.ptr(None)?;
+    let Some(next) = next_named_object(r, r.p, TWO_REFERENCE_REACH)? else {
+        return Err(bad(format!("two-reference point end at +{}", r.p)));
+    };
+    let second_values = r.slice(r.p, next - r.p).to_vec();
+    r.p = next;
+    Ok(V::map([
+        ("first", V::from(first)),
+        ("first_values", V::Bytes(first_values)),
+        ("second", V::from(second)),
+        ("second_values", V::Bytes(second_values)),
+    ]))
 }

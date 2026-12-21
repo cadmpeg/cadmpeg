@@ -207,6 +207,14 @@ fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::UsdLossCode::ExportGroupFaceNotWritten.kind()));
+    assert!(
+        !report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::UsdLossCode::ExportAppearanceReduced.kind()),
+        "{:#?}",
+        report.losses
+    );
 }
 
 /// A material bound to a `NurbsPatch` binds to its occurrence.
