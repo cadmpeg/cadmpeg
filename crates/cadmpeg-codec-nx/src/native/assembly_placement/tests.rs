@@ -83,6 +83,33 @@ fn placement_frame_reads_weight_wide_reference_and_identifier_text() {
 }
 
 #[test]
+fn placement_trailer_reads_two_byte_compact_indices_around_the_part_reference() {
+    let narrow = frame();
+    let lead = narrow.iter().position(|&byte| byte == 63).unwrap();
+    assert_eq!(&narrow[lead..lead + 5], &[63, 0xf0, 0, 0, 0]);
+    let mut wide = narrow[..lead].to_vec();
+    wide.extend([0x80, 1, 0xf0, 7, 0x81, 0x00, 0xff]);
+    wide.extend(&narrow[lead + 5..]);
+    let parsed = parse_frame(View::over_retained(&wide)).unwrap();
+    assert_eq!(parsed.length, wide.len());
+    assert_eq!(parsed.part_reference, 7);
+    assert_eq!(parsed.label, "A");
+
+    let mut null_lead = narrow.clone();
+    null_lead[lead] = 0xff;
+    assert_eq!(
+        parse_frame(View::over_retained(&null_lead)).unwrap().length,
+        narrow.len()
+    );
+    let mut unpaired_lead = narrow.clone();
+    unpaired_lead[lead] = 0x80;
+    assert!(parse_frame(View::over_retained(&unpaired_lead)).is_none());
+    for length in 0..wide.len() {
+        assert!(parse_frame(View::over_retained(&wide[..length])).is_none());
+    }
+}
+
+#[test]
 fn placement_wire_reads_the_one_zero_written_for_a_negative_zero_atom() {
     let mut raw = frame();
     raw[MAGIC_VALUE.len() + 1] = 0x80;
