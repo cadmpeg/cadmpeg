@@ -233,6 +233,44 @@ pub(crate) fn resolve_standard_populations(
     Ok(out)
 }
 
+/// `BagRep` ancestor entity ids of each FBB population, root first.
+pub(crate) fn population_ancestor_chains(
+    scan: &ContainerScan<'_>,
+    fbb_starts: &[usize],
+) -> Vec<Option<Vec<u32>>> {
+    if fbb_starts.is_empty() {
+        return Vec::new();
+    }
+    let Some(mds) = scan.main_data_stream() else {
+        return vec![None; fbb_starts.len()];
+    };
+    let (reps, ancestor_arena) = parse_mds_rep_tree(mds);
+    if reps.is_empty() {
+        return vec![None; fbb_starts.len()];
+    }
+    let mut out = Vec::with_capacity(fbb_starts.len());
+    for &fbb_start in fbb_starts {
+        let mut matching = reps
+            .iter()
+            .filter(|rep| rep.rep_range.start <= fbb_start && fbb_start < rep.rep_range.end);
+        let Some(rep) = matching.next() else {
+            out.push(None);
+            continue;
+        };
+        if matching.next().is_some() {
+            out.push(None);
+            continue;
+        }
+        out.push(Some(
+            collect_ancestors(&ancestor_arena, rep.leaf_ancestor)
+                .into_iter()
+                .map(|ancestor| ancestor.entity_id)
+                .collect(),
+        ));
+    }
+    out
+}
+
 /// Decode body metadata (`name`, `visible`, and `PartBody`/`Geometrical Set`
 /// container ownership) for every FBB face population in a complete `V5_CFV2`
 /// `.CATPart` image.
@@ -1004,6 +1042,20 @@ fn skip_7c0b_value(payload: &[u8], pos: usize) -> Option<(Option<&[u8]>, usize)>
     }
 }
 
+/// Alternate `BagRep` marker. The 42-byte field layout is the same as `04 FD FF`.
+const BAGREP_MARKER_ALT: [u8; 3] = [0x04, 0xff, 0xff];
+
+fn bagrep_marker(window: &[u8]) -> Option<(usize, bool)> {
+    let primary = find_from(window, &bagrep_hdr::MARKER_VALUE, 0);
+    let alternate = find_from(window, &BAGREP_MARKER_ALT, 0);
+    match (primary, alternate) {
+        (Some(primary), Some(alternate)) if alternate < primary => Some((alternate, true)),
+        (Some(primary), _) => Some((primary, false)),
+        (None, Some(alternate)) => Some((alternate, true)),
+        (None, None) => None,
+    }
+}
+
 /// Parse the recursive `BagRep` (`0x62`) / `3DRep` (`0x95`) / auxiliary (`0x64`/`0x78`)
 /// scene tree at the start of `MainDataStream`.
 fn parse_mds_rep_tree(mds: &[u8]) -> (Vec<MdsRepNode>, Vec<BagRepAncestorNode>) {
@@ -1031,13 +1083,13 @@ fn parse_bagrep_node(
     }
     let search_end = at.checked_add(8)?.min(mds.len());
     let window = mds.get(at..search_end)?;
-    let rel = find_from(window, &bagrep_hdr::MARKER_VALUE, 0)?;
+    let (rel, alternate_marker) = bagrep_marker(window)?;
     let marker_pos = at.checked_add(rel)?;
     if marker_pos < 2 || marker_pos.checked_add(bagrep_hdr::LEN)? > mds.len() {
         return None;
     }
     let has_sphere = View::u32_be_at(mds, marker_pos + bagrep_hdr::HAS_SPHERE)?;
-    if has_sphere > 1 {
+    if !alternate_marker && has_sphere > 1 {
         return None;
     }
     let ident = View::u32_le_at(mds, marker_pos + bagrep_hdr::ENTITY_ID)?;
@@ -1079,7 +1131,7 @@ fn parse_bagrep_node(
                     reps,
                 )?;
             }
-            0x95 => {
+            0x73 | 0x95 => {
                 let (rstart, rend) = parse_rep95_span(mds, cur)?;
                 let cgm_allocation_end = extract_rep_allocation_end(mds, rstart, rend);
                 reps.push(MdsRepNode {

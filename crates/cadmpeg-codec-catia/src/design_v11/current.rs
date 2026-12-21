@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Current states of a part's bodies (§5.5): each transferred solid that the
-//! stored result of a body names.
+//! Current states of a part's bodies (§5.5): each transferred body that the
+//! stored result of a design body names.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,7 +36,10 @@ const SHEET_METAL: [&str; 10] = [
 
 /// State one current state per joined body. A body the rule does not join
 /// stays for [`super::state_unproduced`].
-pub(super) fn assign(ir: &mut CadIr) {
+///
+/// `owners` holds the `BagRep` join entity of each geometry body, in body
+/// order. An empty slice leaves the unique-solid and named-`Solid` joins.
+pub(super) fn assign(ir: &mut CadIr, owners: &[Option<u32>]) {
     if ir.design.scopes.is_empty() {
         return;
     }
@@ -68,7 +71,7 @@ pub(super) fn assign(ir: &mut CadIr) {
         .copied()
         .filter(|container| is_body(container, main_entity))
         .collect::<Vec<_>>();
-    if bodies.is_empty() {
+    if bodies.is_empty() && owners.iter().all(Option::is_none) {
         return;
     }
     let produced = bodies
@@ -77,11 +80,12 @@ pub(super) fn assign(ir: &mut CadIr) {
             result_member(body, &by_entity, ir, graph_offset).map(|feature| (*body, feature))
         })
         .collect::<Vec<_>>();
-    if produced.is_empty() {
+    if produced.is_empty() && owners.iter().all(Option::is_none) {
         return;
     }
-    let joins = join_solids(ir, &produced, main_entity, graph_offset);
-    if joins.is_empty() {
+    let mut joins = join_solids(ir, &produced, main_entity, graph_offset, owners, &by_entity);
+    join_feature_owners(ir, owners, graph_offset, &mut joins);
+    if joins.bodies.is_empty() && joins.features.is_empty() {
         return;
     }
     let design_objects = ir
@@ -101,7 +105,7 @@ pub(super) fn assign(ir: &mut CadIr) {
         })
         .unwrap_or_default();
     let mut current = Vec::new();
-    for (body, members) in joins {
+    for (body, members) in joins.bodies {
         let Some(container) = ir
             .design
             .containers
@@ -110,7 +114,11 @@ pub(super) fn assign(ir: &mut CadIr) {
         else {
             continue;
         };
-        let Some(at) = current_position(container) else {
+        let result = produced
+            .iter()
+            .find(|(native, _)| container_id(&native.id).as_ref() == Some(&body))
+            .map(|(_, feature)| feature);
+        let Some(at) = current_position(container, result) else {
             continue;
         };
         let native_ref = body_native_ref(graph_offset, entity_of(body.as_str()))
@@ -121,6 +129,15 @@ pub(super) fn assign(ir: &mut CadIr) {
             poses: BTreeMap::new(),
             status: EvaluationStatus::Current,
             native_ref,
+        });
+    }
+    for (feature, members) in joins.features {
+        current.push(CurrentState {
+            at: Position::After(Member::Feature(feature.clone())),
+            bodies: members,
+            poses: BTreeMap::new(),
+            status: EvaluationStatus::Current,
+            native_ref: body_native_ref(graph_offset, entity_of(feature.as_str())),
         });
     }
     if current.is_empty() {
@@ -199,7 +216,7 @@ fn result_member(
         .containers
         .iter()
         .find(|container| container.id() == &container_id)?;
-    let at = rollback_limit(container, listed, graph_offset)?;
+    let at = rollback_limit(container, listed, graph_offset).unwrap_or(listed.len());
     if let Some(entity) = result_out_feature(body, listed, at, by_entity) {
         return feature_id(ir, graph_offset, entity);
     }
@@ -248,28 +265,64 @@ fn result_out_feature(
     selects.then_some(entity)
 }
 
+struct Joins {
+    bodies: BTreeMap<ContainerId, Vec<BodyId>>,
+    features: BTreeMap<FeatureId, Vec<BodyId>>,
+}
+
 fn join_solids(
     ir: &CadIr,
     produced: &[(&CatiaFeatureContainer, FeatureId)],
     main_entity: u32,
     graph_offset: u64,
-) -> Vec<(ContainerId, Vec<BodyId>)> {
+    owners: &[Option<u32>],
+    by_entity: &BTreeMap<u32, &CatiaFeatureContainer>,
+) -> Joins {
+    let mut assigned = BTreeSet::new();
+    let mut joins = Joins {
+        bodies: BTreeMap::new(),
+        features: BTreeMap::new(),
+    };
+    if owners.len() == ir.geometry.bodies.len() {
+        for (body, owner) in ir.geometry.bodies.iter().zip(owners) {
+            let Some(entity) = owner else {
+                continue;
+            };
+            let Some(native) = by_entity.get(entity) else {
+                continue;
+            };
+            if !produced.iter().any(|(body, _)| body.entity_id == *entity) {
+                continue;
+            }
+            let Some(id) = container_id(&native.id) else {
+                continue;
+            };
+            assigned.insert(body.id.clone());
+            joins.bodies.entry(id).or_default().push(body.id.clone());
+        }
+    }
     let solids = ir
         .geometry
         .bodies
         .iter()
         .filter(|body| body.kind == BodyKind::Solid)
         .collect::<Vec<_>>();
-    let mut assigned = BTreeSet::new();
-    let mut joins: BTreeMap<ContainerId, Vec<BodyId>> = BTreeMap::new();
     if let [solid] = solids.as_slice() {
-        if let Some((body, _)) = produced
-            .iter()
-            .find(|(body, _)| body.entity_id == main_entity)
-        {
-            if let Some(id) = container_id(&body.id) {
-                assigned.insert(solid.id.clone());
-                joins.entry(id).or_default().push(solid.id.clone());
+        if !assigned.contains(&solid.id) {
+            let target = produced
+                .iter()
+                .find(|(body, _)| body.entity_id == main_entity)
+                .or_else(|| {
+                    let [only] = produced else {
+                        return None;
+                    };
+                    Some(only)
+                });
+            if let Some((body, _)) = target {
+                if let Some(id) = container_id(&body.id) {
+                    assigned.insert(solid.id.clone());
+                    joins.bodies.entry(id).or_default().push(solid.id.clone());
+                }
             }
         }
     }
@@ -306,32 +359,68 @@ fn join_solids(
             continue;
         };
         assigned.insert(solid.id.clone());
-        joins.entry(id).or_default().push(solid.id.clone());
+        joins.bodies.entry(id).or_default().push(solid.id.clone());
     }
-    joins.into_iter().collect()
+    joins
 }
 
-fn current_position(container: &Container) -> Option<Position> {
-    let Container::Ordered {
-        id,
-        members,
-        rollback,
-        kind,
-        ..
-    } = container
-    else {
-        return None;
-    };
-    if *kind != OrderedKind::Body {
-        return None;
+fn join_feature_owners(ir: &CadIr, owners: &[Option<u32>], graph_offset: u64, joins: &mut Joins) {
+    if owners.len() != ir.geometry.bodies.len() {
+        return;
     }
-    match rollback {
-        None => Some(Position::After(Member::Container(id.clone()))),
-        Some(Rollback::End) => Some(last_feature_or_start(id, members, members.len())),
-        Some(Rollback::Before(member)) => {
-            let at = members.iter().position(|listed| listed == member)?;
-            Some(last_feature_or_start(id, members, at))
+    let held = joins
+        .bodies
+        .values()
+        .flatten()
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    for (body, owner) in ir.geometry.bodies.iter().zip(owners) {
+        if held.contains(&body.id) {
+            continue;
         }
+        let Some(entity) = owner else {
+            continue;
+        };
+        let Some(feature) = feature_id(ir, graph_offset, *entity) else {
+            continue;
+        };
+        joins
+            .features
+            .entry(feature)
+            .or_default()
+            .push(body.id.clone());
+    }
+}
+
+fn current_position(container: &Container, result: Option<&FeatureId>) -> Option<Position> {
+    match container {
+        Container::Ordered {
+            id,
+            members,
+            rollback,
+            kind,
+            ..
+        } => {
+            if *kind != OrderedKind::Body {
+                return None;
+            }
+            match rollback {
+                None => Some(Position::After(Member::Container(id.clone()))),
+                Some(Rollback::End) => Some(last_feature_or_start(id, members, members.len())),
+                Some(Rollback::Before(member)) => {
+                    let at = members.iter().position(|listed| listed == member)?;
+                    Some(last_feature_or_start(id, members, at))
+                }
+            }
+        }
+        Container::Unordered { members, .. } => {
+            let feature = result?;
+            members
+                .iter()
+                .any(|member| member == &Member::Feature(feature.clone()))
+                .then(|| Position::After(Member::Feature(feature.clone())))
+        }
+        Container::Unstated { .. } => None,
     }
 }
 
@@ -352,7 +441,7 @@ fn rollback_limit(
     graph_offset: u64,
 ) -> Option<usize> {
     let Container::Ordered { rollback, .. } = container else {
-        return None;
+        return Some(listed.len());
     };
     match rollback {
         None | Some(Rollback::End) => Some(listed.len()),
@@ -375,6 +464,7 @@ fn produces_body(class: &str) -> bool {
             class,
             "Solid" | "GSMLoft" | "MultiPad" | "CATSHM_RectPattern"
         )
+        || class.starts_with("Manifold Solid")
 }
 
 fn members(container: &CatiaFeatureContainer) -> Option<&[CatiaFeatureMember]> {
@@ -427,7 +517,7 @@ fn member_class_is_solid(member: &CatiaFeatureMember) -> bool {
         .target
         .as_ref()
         .and_then(|target| target.class.as_ref())
-        .is_some_and(|class| class.name == "Solid")
+        .is_some_and(|class| class.name == "Solid" || class.name.starts_with("Manifold Solid"))
 }
 
 fn feature_id(ir: &CadIr, graph_offset: u64, entity_id: u32) -> Option<FeatureId> {

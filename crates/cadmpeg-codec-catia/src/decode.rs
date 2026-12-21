@@ -4171,8 +4171,9 @@ fn decode_result(
             definition.source_name = Some(name);
         }
     }
+    let owners = standard_body_owners(scan, &ir);
     body.losses
-        .extend(crate::design_v11::state_unproduced(&mut ir));
+        .extend(crate::design_v11::state_unproduced(&mut ir, &owners));
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
     ir.source = Some(crate::assemble::source_meta(scan, matched)?);
     body.notes = crate::container::notes(scan);
@@ -4213,6 +4214,100 @@ fn decode_result(
         body,
         source_fidelity,
     })
+}
+
+/// `BagRep` join entity of each transferred standard body, in body order.
+fn standard_body_owners(scan: &ContainerScan, ir: &CadIr) -> Vec<Option<u32>> {
+    let mut owners = vec![None; ir.geometry.bodies.len()];
+    let Some(mds) = scan.main_data_stream() else {
+        return owners;
+    };
+    let layouts = crate::families::standard::fbb::fbb_population_layouts(mds);
+    if layouts.is_empty() {
+        return owners;
+    }
+    let starts = layouts
+        .iter()
+        .map(crate::families::standard::fbb::FbbPopulationLayout::face_start)
+        .collect::<Vec<_>>();
+    let chains = crate::container::body_metadata::population_ancestor_chains(scan, &starts);
+    for (index, body) in ir.geometry.bodies.iter().enumerate() {
+        let Some(population) = standard_population_index(body.id.as_str()) else {
+            continue;
+        };
+        if let Some(chain) = chains.get(population).and_then(Option::as_deref) {
+            owners[index] = join_entity_of_chain(ir, chain);
+        }
+    }
+    owners
+}
+
+fn join_entity_of_chain(ir: &CadIr, chain: &[u32]) -> Option<u32> {
+    let namespace = ir.native.namespace("catia")?;
+    let containers = namespace
+        .arena_as::<crate::native::feature_tree::CatiaFeatureContainer>("feature_containers")
+        .ok()?;
+    let mut body = None;
+    let mut first_feature = None;
+    for &entity in chain {
+        if let Some(container) = containers
+            .iter()
+            .find(|container| container.entity_id == entity)
+        {
+            if matches!(
+                container.class.name.as_str(),
+                "MechanicalTool" | "HybridBody"
+            ) {
+                body = Some(entity);
+            } else if !part_root_container(container) && first_feature.is_none() {
+                first_feature = Some(entity);
+            }
+            continue;
+        }
+        if first_feature.is_none()
+            && ir.design.features.iter().any(|feature| {
+                feature
+                    .id
+                    .as_str()
+                    .rsplit_once('-')
+                    .and_then(|(_, id)| id.parse().ok())
+                    == Some(entity)
+            })
+        {
+            first_feature = Some(entity);
+        }
+    }
+    body.or(first_feature)
+}
+
+fn part_root_container(container: &crate::native::feature_tree::CatiaFeatureContainer) -> bool {
+    if container.class.name == "MechanicalPart" {
+        return true;
+    }
+    if container.unsegmented_payload_offset.is_some() {
+        return false;
+    }
+    let mut lists = 0usize;
+    let mut tools = 0usize;
+    let mut planes = 0usize;
+    for segment in &container.segments {
+        match segment.name.as_str() {
+            "_FtrList" => lists += 1,
+            "MainTool" => tools += 1,
+            "_ReferencePlanes" => planes += 1,
+            _ => {}
+        }
+    }
+    lists == 1 && tools == 1 && planes == 1
+}
+
+fn standard_population_index(id: &str) -> Option<usize> {
+    let rest = id.strip_prefix("catia:standard:")?;
+    if let Some(rest) = rest.strip_prefix("population-") {
+        rest.split('/').next()?.parse().ok()
+    } else {
+        Some(0)
+    }
 }
 
 #[cfg(test)]
