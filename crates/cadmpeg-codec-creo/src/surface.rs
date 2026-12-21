@@ -4426,6 +4426,9 @@ fn decode_row_scalar(
     offset: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
+    if kind == SurfaceKind::Plane && body.get(offset) == Some(&0x04) {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), offset + 1));
+    }
     if kind == SurfaceKind::TorusOrSphere {
         scalar::decode_in_torus_row_lane(body, offset, cache)
     } else {
