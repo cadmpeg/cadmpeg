@@ -38,6 +38,7 @@ use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
 use crate::records::mesh::DesignMeshFeature;
 use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::placement_construction::DesignPlacementConstruction;
+use crate::records::recipes::DesignComponentNamingSpace;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{
     SketchCurveIdentity, SketchDerivation, SketchPoint, SketchSurface, SketchText,
@@ -479,6 +480,7 @@ declare_records! {
     design_decal_images: DesignDecalImage, |record| &record.id;
     design_mesh_features: DesignMeshFeature, |record| &record.id;
     design_component_occurrences: DesignComponentOccurrence, |record| &record.id;
+    design_component_naming_spaces: DesignComponentNamingSpace, |record| &record.id;
     xref_references: XrefReference, |record| &record.id;
     body_visibilities: BodyVisibility, |record| record.id();
 }
