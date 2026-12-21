@@ -2876,6 +2876,9 @@ fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> 
 /// A tiny-magnitude literal of the stateful plane lane: a surface-row
 /// near-zero form or the eight-byte `3c` form.
 fn plane_tiny_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
+    if body.get(cursor) == Some(&0x04) {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), cursor + 1));
+    }
     if body.get(cursor) == Some(&0x3c) {
         return ieee8(body, cursor, 0xbe);
     }
