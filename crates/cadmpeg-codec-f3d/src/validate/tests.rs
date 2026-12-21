@@ -29,6 +29,7 @@ mod act_document_root;
 mod arithmetic;
 mod assemble_operand_paths;
 mod body_ownership;
+mod boundary_fill_path_members;
 mod chamfer_sets;
 mod component_insert;
 mod component_occurrences;
