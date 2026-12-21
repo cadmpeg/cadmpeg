@@ -6985,6 +6985,37 @@ struct TopologyPrefix {
     end: usize,
 }
 
+fn unique_positional_prefix_offset(segment: &[u8]) -> Option<usize> {
+    if topology_prefix_fields(segment, 0).is_some() {
+        return Some(0);
+    }
+    let mut offsets =
+        (0..segment.len()).filter(|offset| topology_prefix_fields(segment, *offset).is_some());
+    let first = offsets.next()?;
+    offsets.next().is_none().then_some(first)
+}
+
+fn known_curve_face_ids(
+    payload: &[u8],
+    face_ids: Option<&BTreeSet<u32>>,
+    segments: &[(usize, usize, bool)],
+) -> Option<BTreeSet<u32>> {
+    let face_ids = face_ids?;
+    let mut known = BTreeSet::new();
+    for id in face_ids {
+        known.insert(*id);
+    }
+    for &(start, end, _) in segments {
+        let Some(suffix) = unique_topology_suffix_in_segment(&payload[start..end]) else {
+            continue;
+        };
+        for id in suffix.faces.into_iter().flatten().map(NonZeroU32::get) {
+            known.insert(id);
+        }
+    }
+    Some(known)
+}
+
 fn row_terminator(payload: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
     const TERMINATORS: [(&[u8], usize); 4] = [
         (b"\xe1\xe3", 2),
@@ -7052,10 +7083,12 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
         {
             matrix_shapes.insert(key, count);
         }
-        // A row parameter body can contain a short terminator byte pattern.
-        // When such a pattern cuts a row, the first segment frames no row and
-        // the next segment does not begin with a positional prefix. Try the
-        // span through following segments until the complete row frames.
+        let known_before_recovery = known_curve_face_ids(payload, face_ids, &segments);
+        // A row parameter body can contain a terminator byte pattern. When
+        // such a pattern cuts a row, the first segment frames no row and the
+        // next segment does not begin with a positional prefix. Try the span
+        // through following segments until the complete row frames, without
+        // crossing a segment that begins another row.
         let mut index = 0;
         while index + 1 < segments.len() {
             let (start, end, anchored) = segments[index];
@@ -7065,7 +7098,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                 (start, end),
                 anchored,
                 face_ids,
-                None,
+                known_before_recovery.as_ref(),
             )
             .or_else(|| {
                 declared_bare_curve_frame(
@@ -7084,22 +7117,39 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                 0,
             )
             .is_some();
-            let starts_prefix =
-                topology_prefix_fields(payload.get(start..end).unwrap_or_default(), 0).is_some();
-            if framed || next_starts_prefix || !starts_prefix {
+            let prefix_offset =
+                unique_positional_prefix_offset(payload.get(start..end).unwrap_or_default());
+            let Some(prefix_offset) = prefix_offset else {
+                index += 1;
+                continue;
+            };
+            if framed || next_starts_prefix {
                 index += 1;
                 continue;
             }
+            let expected_start = start + prefix_offset;
             let mut recovered = None;
-            for next in index + 1..segments.len().min(index + 5) {
-                let (_, next_end, _) = segments[next];
+            for (next, &(next_start, next_end, _)) in segments
+                .iter()
+                .enumerate()
+                .take(segments.len().min(index + 5))
+                .skip(index + 1)
+            {
+                if topology_prefix_fields(
+                    payload.get(next_start..namespace_end).unwrap_or_default(),
+                    0,
+                )
+                .is_some()
+                {
+                    break;
+                }
                 let row = framed_segment_with_face_ids(
                     payload,
                     namespace_start,
                     (start, next_end),
                     anchored,
                     face_ids,
-                    None,
+                    known_before_recovery.as_ref(),
                 )
                 .or_else(|| {
                     declared_bare_curve_frame(
@@ -7110,7 +7160,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                         &matrix_shapes,
                     )
                 });
-                if row.is_some_and(|row| row.start < segments[index + 1].0 && row.end > end) {
+                if row.is_some_and(|row| row.start == expected_start && row.end > end) {
                     recovered = Some(next);
                     break;
                 }
@@ -7122,23 +7172,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
             segments[index] = (start, segments[last].1, anchored);
             segments.drain(index + 1..=last);
         }
-        let known_face_ids = if let Some(face_ids) = face_ids {
-            let mut known = BTreeSet::new();
-            for id in face_ids {
-                known.insert(*id);
-            }
-            for &(start, end, _) in &segments {
-                let Some(suffix) = unique_topology_suffix_in_segment(&payload[start..end]) else {
-                    continue;
-                };
-                for id in suffix.faces.into_iter().flatten().map(NonZeroU32::get) {
-                    known.insert(id);
-                }
-            }
-            Some(known)
-        } else {
-            None
-        };
+        let known_face_ids = known_curve_face_ids(payload, face_ids, &segments);
         for &(start, end, boundary_anchored) in &segments {
             if boundary_anchored {
                 if let Some(prefix) = topology_prefix_fields(&payload[start..end], 0) {
