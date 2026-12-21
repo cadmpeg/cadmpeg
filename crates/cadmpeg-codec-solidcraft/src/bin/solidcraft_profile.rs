@@ -165,7 +165,13 @@ fn body_count(ir: &cadmpeg_ir::CadIr) -> usize {
         .sum()
 }
 
-fn fixture(path: &Path, bytes: &[u8]) -> Result<Fixture, Failure> {
+struct Profiled {
+    entry: Fixture,
+    ir: cadmpeg_ir::CadIr,
+    fidelity: cadmpeg_ir::SourceFidelity,
+    generated: Option<Vec<u8>>,
+}
+fn fixture(path: &Path, bytes: &[u8], dialect: String) -> Result<Profiled, Failure> {
     let first = decode(bytes)?;
     let second = decode(bytes)?;
     let deterministic = serde_json::to_string(first.ir())? == serde_json::to_string(second.ir())?;
@@ -189,13 +195,13 @@ fn fixture(path: &Path, bytes: &[u8]) -> Result<Fixture, Failure> {
         .find_map(|parameter| parameter.name.as_ref())
         .map(|name| parameter_edit(&ir, &fidelity, name.as_str()).unwrap_or(false));
     let generated = source_less(&ir).ok();
-    Ok(Fixture {
+    let entry = Fixture {
         filename: path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default(),
         sha256: sha256_hex(bytes),
-        dialect: dialect(bytes),
+        dialect,
         deterministic,
         blocking_losses: blocking,
         loss_codes: codes,
@@ -205,7 +211,13 @@ fn fixture(path: &Path, bytes: &[u8]) -> Result<Fixture, Failure> {
         parameters: ir.design.parameters.len(),
         replay_identical: replay == bytes,
         parameter_edit_round_trip: edit,
-        source_less_generation: generated.map(|_| true),
+        source_less_generation: generated.as_ref().map(|_| true),
+    };
+    Ok(Profiled {
+        entry,
+        ir,
+        fidelity,
+        generated,
     })
 }
 
@@ -425,11 +437,16 @@ fn main() -> Result<(), Failure> {
     for path in paths(Path::new(&root))? {
         let bytes = fs::read(&path)?;
         // A drawing container is no design: the ladder counts designs.
-        if dialect(&bytes).contains("drawing") {
+        let dialect = dialect(&bytes);
+        if dialect.contains("drawing") {
             continue;
         }
-        let entry = fixture(&path, &bytes)?;
-        let (ir, _, fidelity) = decode(&bytes)?.into_parts();
+        let Profiled {
+            entry,
+            ir,
+            fidelity,
+            generated: bytes_out,
+        } = fixture(&path, &bytes, dialect)?;
         unsupported_target &= plan_bytes(
             &ir,
             Some(&fidelity),
@@ -445,7 +462,7 @@ fn main() -> Result<(), Failure> {
         }
         unsupported_edit &= plan_bytes(&edited, Some(&fidelity), TargetRequest::Inherit).is_err();
         if generated.is_none() && entry.source_less_generation == Some(true) {
-            generated = source_less(&ir).ok();
+            generated = bytes_out;
         }
         fixtures.push(entry);
     }

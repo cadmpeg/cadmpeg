@@ -202,7 +202,7 @@ impl Points<'_> {
                 .curves
                 .get(id.as_str())
                 .copied()
-                .or_else(|| self.minted.values().find(|point| point.id == *id))
+                .or_else(|| self.minted.get(id.as_str()))
                 .is_some_and(|entity| {
                     matches!(
                         entity.definition,

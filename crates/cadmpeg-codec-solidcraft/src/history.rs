@@ -887,6 +887,10 @@ impl Walk<'_, '_> {
             .iter()
             .flat_map(|definition| definition.bodies.iter().cloned())
             .collect();
+        let ownership: BTreeMap<_, BTreeSet<_>> = components
+            .iter()
+            .map(|(id, bodies)| (*id, bodies.iter().collect()))
+            .collect();
         let mut produced = Vec::new();
         let mut names = BTreeMap::new();
         let mut features = Vec::new();
@@ -894,8 +898,12 @@ impl Walk<'_, '_> {
             let made = outputs.get(&record).map_or(&[][..], Vec::as_slice);
             // A component owns the feature when it owns all that it made.
             let definition = make::product_id(&component.to_string());
-            let owns = components.get(&component).map_or(&[][..], Vec::as_slice);
-            if spanned && known.contains(&definition) && made.iter().all(|body| owns.contains(body))
+            let owns = ownership.get(&component);
+            if spanned
+                && known.contains(&definition)
+                && made
+                    .iter()
+                    .all(|body| owns.is_some_and(|set| set.contains(body)))
             {
                 feature.component = Some(definition);
             }
@@ -930,9 +938,10 @@ impl Walk<'_, '_> {
         {
             return Ok(());
         }
+        let produced_ids: BTreeSet<_> = produced.iter().collect();
         let unproduced = owned
             .into_iter()
-            .filter(|body| !produced.contains(body))
+            .filter(|body| !produced_ids.contains(body))
             .collect();
         let mut roots = Vec::new();
         let mut current = Vec::new();

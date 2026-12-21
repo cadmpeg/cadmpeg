@@ -651,6 +651,13 @@ pub(super) fn segment_om_links(
     };
     let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
     let sections = container.om_sections()?;
+    // Last matching section wins, as in the original reverse lookup.
+    let roles: BTreeMap<_, _> = sections
+        .iter()
+        .filter(|(candidate, _)| candidate.name == entry.name)
+        .map(|(_, section)| (section.offset, classify_om_schema_role(section)))
+        .collect();
+    let role_at = |offset| roles.get(&offset).copied();
     let mut links = Vec::new();
     for (row_ordinal, row) in index.rows().enumerate() {
         for (slot, relative) in [
@@ -669,15 +676,6 @@ pub(super) fn segment_om_links(
                     .bounded_entry_bytes(offset, 4)
                     .is_some_and(|bytes| bytes == [0xc0, 0xd1, 0xf1, 0xed]),
                 None => false,
-            };
-            let role_at = |offset| {
-                sections
-                    .iter()
-                    .rev()
-                    .find(|(candidate, section)| {
-                        candidate.name == entry.name && section.offset == offset
-                    })
-                    .map(|(_, section)| classify_om_schema_role(section))
             };
             let (separator_byte_len, schema_role) = if let Some(role) = role_at(relative) {
                 (0usize, role)

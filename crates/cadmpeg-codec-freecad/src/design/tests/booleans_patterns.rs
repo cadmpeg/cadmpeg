@@ -39,10 +39,16 @@ fn an_extent_is_held_as_it_is_stored() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).expect("context");
-    let spacing =
-        crate::design::pattern::read_spacing(&ctx, &properties, ("Length", ""), 4, 0, &[])
-            .expect("read the pattern spacing")
-            .expect("uniform spacing");
+    let spacing = crate::design::pattern::read_spacing(
+        &ctx,
+        &properties,
+        ("Length", ""),
+        4,
+        0,
+        &std::collections::HashMap::new(),
+    )
+    .expect("read the pattern spacing")
+    .expect("uniform spacing");
     let extent = cadmpeg_ir::scalar::FiniteReal::new(12.0).unwrap();
     assert_eq!(spacing, crate::design::pattern::ReadSpacing::Extent(extent));
 }

@@ -582,16 +582,44 @@ fn changed_after_with_store<'h>(
     if !work.charge_by(work_units(history.states().len())) {
         return true;
     }
-    let Some(chain) =
-        super::output_chain::OutputChain::resolve(histories, current, previous, Some(&history.id))
-    else {
+    if current == previous
+        || histories
+            .iter()
+            .filter(|item| item.id == history.id)
+            .count()
+            != 1
+    {
         return true;
-    };
-    // Walk oldest first: each state then materializes from the one before.
-    for id in chain.states.into_iter().rev() {
-        let Some(state) = states.get(&id).copied().flatten() else {
+    }
+    // The tail needs only the validated interval, not transient output bodies.
+    let nodes = &revisions
+        .get_or_insert_with(|| Revisions::new(history))
+        .nodes;
+    let mut chain = Vec::new();
+    let mut cursor = current;
+    while cursor != previous {
+        let Some(Some(state)) = states.get(&cursor) else {
             return true;
         };
+        let Some(predecessor) = state.transition.as_ref().and_then(|t| t.previous_state_id) else {
+            return true;
+        };
+        if chain.len() >= states.len()
+            || state
+                .next_ref
+                .and_then(|node| nodes.get(&node).copied().flatten())
+                != Some(predecessor)
+        {
+            return true;
+        }
+        chain.push(*state);
+        cursor = predecessor;
+    }
+    if !matches!(states.get(&previous), Some(Some(_))) {
+        return true;
+    }
+    // Walk oldest first: each state then materializes from the one before.
+    for state in chain.into_iter().rev() {
         let Some(transition) = state.transition.as_ref() else {
             return true;
         };
@@ -605,6 +633,7 @@ fn changed_after_with_store<'h>(
             return true;
         };
         let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+        // Each body pays for the transition and advances the revision replay.
         if attribute_only(before, state, work, revs) {
             continue;
         }
@@ -1062,9 +1091,30 @@ fn attribute_only(
     let Some(transition) = &after.transition else {
         return false;
     };
-    let mut topology = transition.topology.clone();
-    topology.bodies.updated.clear();
-    if topology != crate::history_records::AsmHistoricalTopologyDelta::default() {
+    let crate::history_records::AsmHistoricalTopologyDelta {
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        pcurves,
+    } = &transition.topology;
+    let empty = crate::history_records::AsmHistoricalEntityDelta::default();
+    if !bodies.inserted.is_empty()
+        || !bodies.deleted.is_empty()
+        || [
+            regions, shells, faces, loops, coedges, edges, vertices, points, surfaces, curves,
+            pcurves,
+        ]
+        .into_iter()
+        .any(|delta| delta != &empty)
+    {
         return false;
     }
     let Some(cached) = revisions.history.tail_records() else {
@@ -1096,11 +1146,21 @@ fn attribute_only(
     }) else {
         return false;
     };
+    let updated = (bodies.updated.len() > 8).then(|| {
+        bodies
+            .updated
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>()
+    });
     for ((slot, left), right) in records.updated.iter().zip(old_updated).zip(new_updated) {
         let (Some(left), Some(right)) = (left, right) else {
             return false;
         };
-        if transition.topology.bodies.updated.contains(slot) {
+        if updated
+            .as_ref()
+            .map_or_else(|| bodies.updated.contains(slot), |set| set.contains(slot))
+        {
             if left.shape.is_none() || left.shape != right.shape {
                 return false;
             }
@@ -1118,6 +1178,7 @@ fn attribute_only(
 /// oldest first. A request for a state older than the last one replays from
 /// the oldest state.
 struct Revisions<'h> {
+    nodes: FastMap<i64, Option<i64>>,
     history: &'h AsmHistory,
     ranks: FastMap<*const AsmDeltaState, usize>,
     order: Vec<usize>,
@@ -1127,6 +1188,13 @@ struct Revisions<'h> {
 
 impl<'h> Revisions<'h> {
     fn new(history: &'h AsmHistory) -> Self {
+        let mut nodes = FastMap::default();
+        for state in history.states() {
+            nodes
+                .entry(state.node_index)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(state.state_id));
+        }
         let order = history.states_oldest_first().unwrap_or_default();
         let ranks = order
             .iter()
@@ -1141,6 +1209,7 @@ impl<'h> Revisions<'h> {
             order,
             applied: 0,
             versions: FastMap::default(),
+            nodes,
         }
     }
 

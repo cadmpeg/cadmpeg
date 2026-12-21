@@ -53,14 +53,21 @@ impl StaleStates {
                 )
             })
             .collect::<BTreeMap<_, _>>();
+        let active = super::active_configuration_name(ir, configurations);
+        let config_names = configurations
+            .iter()
+            .rev()
+            .map(|c| (&c.id, c.name.as_deref()))
+            .collect::<std::collections::HashMap<_, _>>();
         for (configuration, record) in shaped {
             let name = match configuration {
-                Some(id) => configurations
-                    .iter()
-                    .find(|candidate| &candidate.id == id)
-                    .and_then(|configuration| configuration.name.clone())
+                Some(id) => config_names
+                    .get(id)
+                    .copied()
+                    .flatten()
+                    .map(str::to_owned)
                     .or_else(|| names.get(id).copied().flatten().map(str::to_owned)),
-                None => Some(super::active_configuration_name(ir, configurations)),
+                None => Some(active.clone()),
             };
             states.configurations.extend(name.clone());
             states

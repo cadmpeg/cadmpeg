@@ -6082,13 +6082,28 @@ impl CompletedRailOrders {
     /// Restate in the swapped rail order of the blend `surface` the lanes
     /// that completion derived on it under an assumed order, and the coedge
     /// pcurves of its faces that copy them: `s` becomes `1 - s`.
-    fn restate_swapped(&self, ir: &mut cadmpeg_ir::document::CadIr, surface: &SurfaceId) {
-        let Some(lanes) = self.assumed.get(surface) else {
+    fn restate_swapped(&self, ir: &mut cadmpeg_ir::document::CadIr, swapped: &[SurfaceId]) {
+        let mut curves = BTreeMap::new();
+        let mut uses = BTreeMap::new();
+        for surface in swapped {
+            if let Some(lanes) = self.assumed.get(surface) {
+                uses.insert(surface, (lanes, BTreeSet::new()));
+                for (id, side, derived) in lanes {
+                    curves
+                        .entry(id)
+                        .or_insert_with(Vec::new)
+                        .push((side, derived));
+                }
+            }
+        }
+        if uses.is_empty() {
             return;
-        };
+        }
         for procedural in &mut ir.geometry.procedural_curves {
-            let id = procedural.id.clone();
-            for (_, side, derived) in lanes.iter().filter(|lane| lane.0 == id) {
+            let Some(lanes) = curves.get(&procedural.id) else {
+                continue;
+            };
+            for &(side, derived) in lanes {
                 procedural.edit_definition(|definition| {
                     let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
                         return;
@@ -6106,37 +6121,52 @@ impl CompletedRailOrders {
                 });
             }
         }
-        let faces: BTreeSet<&cadmpeg_ir::ids::FaceId> = ir
+        let faces: BTreeMap<_, _> = ir
             .geometry
             .faces
             .iter()
-            .filter(|face| face.surface == *surface)
-            .map(|face| &face.id)
+            .filter(|face| uses.contains_key(&face.surface))
+            .map(|face| (&face.id, &face.surface))
             .collect();
-        let loops: BTreeSet<&cadmpeg_ir::ids::LoopId> = ir
+        let loops: BTreeMap<_, _> = ir
             .geometry
             .loops
             .iter()
-            .filter(|loop_| faces.contains(&loop_.face))
-            .map(|loop_| &loop_.id)
+            .filter_map(|item| Some((&item.id, *faces.get(&item.face)?)))
             .collect();
-        let used: BTreeSet<cadmpeg_ir::ids::PcurveId> = ir
+        for coedge in &ir.geometry.coedges {
+            if let Some((_, used)) = loops
+                .get(&coedge.owner_loop)
+                .and_then(|surface| uses.get_mut(*surface))
+            {
+                used.extend(coedge.pcurves.iter().map(|item| &item.pcurve));
+            }
+        }
+        let positions: BTreeMap<_, _> = ir
             .geometry
-            .coedges
+            .pcurves
             .iter()
-            .filter(|coedge| loops.contains(&coedge.owner_loop))
-            .flat_map(|coedge| coedge.pcurves.iter().map(|used| used.pcurve.clone()))
+            .enumerate()
+            .map(|(i, p)| (p.id.clone(), i))
             .collect();
-        for pcurve in &mut ir.geometry.pcurves {
-            if !used.contains(&pcurve.id)
-                || !lanes
+        for surface in swapped {
+            let Some((lanes, used)) = uses.get(surface) else {
+                continue;
+            };
+            for id in used {
+                let Some(&position) = positions.get(*id) else {
+                    continue;
+                };
+                let pcurve = &mut ir.geometry.pcurves[position];
+                if !lanes
                     .iter()
                     .any(|(_, _, derived)| pcurve.geometry == *derived)
-            {
-                continue;
-            }
-            if let Some(flipped) = section_parameter_flipped(&pcurve.geometry) {
-                pcurve.geometry = flipped;
+                {
+                    continue;
+                }
+                if let Some(flipped) = section_parameter_flipped(&pcurve.geometry) {
+                    pcurve.geometry = flipped;
+                }
             }
         }
     }
@@ -6419,8 +6449,6 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             }
         });
     }
-    for surface in &swapped {
-        completed.restate_swapped(ir, surface);
-    }
+    completed.restate_swapped(ir, &swapped);
     Ok(reordered.len())
 }

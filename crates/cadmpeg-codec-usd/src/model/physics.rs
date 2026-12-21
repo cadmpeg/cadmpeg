@@ -24,7 +24,7 @@ use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, MassProperties, PhysicalMaterial, PhysicsTarget,
     PrincipalInertia, RigidBody,
 };
-use cadmpeg_ir::products::{self, JointId};
+use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -97,6 +97,13 @@ impl JointRejection {
             | Self::CouplingUnresolved => Cause::Undecoded,
         }
     }
+}
+
+#[derive(Default)]
+struct JointPaths {
+    prototypes: BTreeMap<OccurrenceId, ProductDefinitionId>,
+    owners: BTreeMap<OccurrenceId, ProductDefinitionId>,
+    sole: BTreeMap<ProductDefinitionId, Option<OccurrenceId>>,
 }
 
 impl super::Builder<'_, '_, '_, '_> {
@@ -296,13 +303,7 @@ impl super::Builder<'_, '_, '_, '_> {
             ),
             PhysicsOwner::Occurrence => (crate::ids::collider(&prim.path), occurrence),
         };
-        if !self
-            .ir
-            .model
-            .colliders
-            .iter()
-            .any(|collider| collider.id == id)
-        {
+        if self.colliders.insert(id.clone()) {
             self.ir.model.colliders.push(Collider {
                 id: id.clone(),
                 target: target.into(),
@@ -460,6 +461,27 @@ impl super::Builder<'_, '_, '_, '_> {
             .iter()
             .map(|occurrence| occurrence.id.to_string())
             .collect();
+        let mut paths = JointPaths::default();
+        if self.ctx.depth() >= DecodeDepth::Design {
+            for occurrence in &self.ir.model.occurrences {
+                paths
+                    .prototypes
+                    .insert(occurrence.id.clone(), occurrence.prototype.clone());
+                paths
+                    .sole
+                    .entry(occurrence.prototype.clone())
+                    .and_modify(|id| *id = None)
+                    .or_insert_with(|| Some(occurrence.id.clone()));
+            }
+            for definition in &self.ir.model.product_definitions {
+                for id in &definition.occurrences {
+                    paths
+                        .owners
+                        .entry(id.clone())
+                        .or_insert_with(|| definition.id.clone());
+                }
+            }
+        }
         // A coupling joint names the joints it couples, so it is added after
         // them.
         let mut pending = pending;
@@ -583,7 +605,7 @@ impl super::Builder<'_, '_, '_, '_> {
             }
             let design = self.ctx.depth() >= DecodeDepth::Design;
             let feature = if design {
-                let feature = self.joint_feature(&path, &data, drives);
+                let feature = self.joint_feature(&path, &data, drives, &paths);
                 if feature.is_none() {
                     self.tallies
                         .joint_properties
@@ -657,8 +679,9 @@ impl super::Builder<'_, '_, '_, '_> {
         path: &str,
         data: &JointData,
         drives: Vec<JointDrive>,
+        paths: &JointPaths,
     ) -> Option<FeatureId> {
-        let (component, routes) = self.joint_component(path, &data.bodies)?;
+        let (component, routes) = Self::joint_component(paths, path, &data.bodies)?;
         let mut sides = Vec::new();
         for (side, body) in routes.into_iter().enumerate() {
             let frame = self.joint_frame(data, side)?;
@@ -742,20 +765,19 @@ impl super::Builder<'_, '_, '_, '_> {
     /// nearest occurrence prim above the joint that places both bodies, or
     /// the stage. A shared ancestor cannot state a world joint per instance.
     fn joint_component(
-        &self,
+        paths: &JointPaths,
         path: &str,
         bodies: &[Option<String>; 2],
     ) -> Option<(ProductDefinitionId, [Option<Vec<OccurrenceId>>; 2])> {
-        let model = &self.ir.model;
         let route = |component: &ProductDefinitionId, body: &str| {
             let mut route = vec![crate::ids::occurrence(body)];
-            for _ in 0..=model.occurrences.len() {
-                let owner = products::owner(&model.product_definitions, route.first()?)?;
-                if &owner.id == component {
+            for _ in 0..=paths.prototypes.len() {
+                let owner = paths.owners.get(route.last()?)?;
+                if owner == component {
+                    route.reverse();
                     return Some(route);
                 }
-                let placement = products::sole_placement(&model.occurrences, &owner.id)?;
-                route.insert(0, placement.id.clone());
+                route.push(paths.sole.get(owner)?.as_ref()?.clone());
             }
             None
         };
@@ -765,17 +787,11 @@ impl super::Builder<'_, '_, '_, '_> {
         while let Some(end) = prefix.rfind('/').filter(|end| *end > 0) {
             prefix = &prefix[..end];
             let occurrence = crate::ids::occurrence(prefix);
-            if let Some(placed) = model
-                .occurrences
-                .iter()
-                .find(|record| record.id == occurrence)
-            {
-                if world
-                    && products::sole_placement(&model.occurrences, &placed.prototype).is_none()
-                {
+            if let Some(prototype) = paths.prototypes.get(&occurrence) {
+                if world && !matches!(paths.sole.get(prototype), Some(Some(_))) {
                     return None;
                 }
-                candidates.push(placed.prototype.clone());
+                candidates.push(prototype.clone());
             }
         }
         if world {

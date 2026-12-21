@@ -2530,6 +2530,17 @@ pub fn from_json_slice<T: de::DeserializeOwned>(slice: &[u8]) -> Result<T, serde
 pub mod json {
     use serde::{de::DeserializeOwned, Serialize};
 
+    /// Streams compact JSON without allocating a document-sized byte vector.
+    pub fn to_writer<T: ?Sized + Serialize>(
+        writer: &mut dyn std::io::Write,
+        value: &T,
+    ) -> serde_json::Result<()> {
+        let mut serializer = serde_json::Serializer::new(writer);
+        let body: &dyn Fn(super::SerAdapter<'_>) -> Result<(), super::SerError> =
+            &|adapter| value.serialize(adapter);
+        super::serialize_with(&mut serializer, body)
+    }
+
     /// Serializes `value` into a [`serde_json::Value`] via [`super::to_json_value`].
     pub fn to_value<T: Serialize>(value: T) -> serde_json::Result<serde_json::Value> {
         super::to_json_value(&value)

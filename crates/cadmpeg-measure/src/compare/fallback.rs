@@ -189,8 +189,10 @@ pub(super) fn fallback_pairs(bodies: &[Unpaired]) -> Vec<(usize, usize)> {
             if found.is_empty() {
                 break;
             }
-            a.retain(|index| found.iter().all(|pair| pair.0 != *index));
-            b.retain(|index| found.iter().all(|pair| pair.1 != *index));
+            let (left, right): (std::collections::HashSet<_>, std::collections::HashSet<_>) =
+                found.iter().copied().unzip();
+            a.retain(|index| !left.contains(index));
+            b.retain(|index| !right.contains(index));
             pairs.extend(found);
         }
     }

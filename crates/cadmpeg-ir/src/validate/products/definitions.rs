@@ -249,10 +249,13 @@ fn check_listed(
     findings: &mut Vec<Finding>,
 ) {
     let id = definition.id.as_str();
+    let bodies = definition
+        .bodies
+        .iter()
+        .filter(|_| !listed.bodies.is_empty())
+        .collect::<BTreeSet<_>>();
     for body in &listed.bodies {
-        if !definition.bodies.contains(body)
-            && !stored.contains(&(definition.id.clone(), body.clone()))
-        {
+        if !bodies.contains(body) && !stored.contains(&(definition.id.clone(), body.clone())) {
             error(
                 findings,
                 Check::ReferentialIntegrity,
@@ -265,8 +268,13 @@ fn check_listed(
             );
         }
     }
+    let occurrences = definition
+        .occurrences
+        .iter()
+        .filter(|_| !listed.occurrences.is_empty())
+        .collect::<BTreeSet<_>>();
     for occurrence in &listed.occurrences {
-        if !definition.occurrences.contains(occurrence) && !moved.contains(occurrence.as_str()) {
+        if !occurrences.contains(occurrence) && !moved.contains(occurrence.as_str()) {
             error(
                 findings,
                 Check::ReferentialIntegrity,
@@ -331,6 +339,11 @@ fn check_member_rule(
         );
     }
     let mut paths = BTreeSet::new();
+    let all_paths = rule
+        .members
+        .iter()
+        .map(|member| &member.path)
+        .collect::<BTreeSet<_>>();
     for member in &rule.members {
         check_path(records, Some(id), &member.path, moved, id, findings);
         check_unconfigured(&member.path, id, "a representation member's path", findings);
@@ -369,7 +382,7 @@ fn check_member_rule(
                     check_path(records, Some(id), path, moved, id, findings);
                     check_unconfigured(path, id, "a replacing occurrence's path", findings);
                     check_replacement(records, id, name, path, findings);
-                    if rule.members.iter().any(|other| &other.path == path) {
+                    if all_paths.contains(path) {
                         error(
                             findings,
                             Check::ReferentialIntegrity,

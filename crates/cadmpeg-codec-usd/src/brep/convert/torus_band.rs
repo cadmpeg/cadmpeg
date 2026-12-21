@@ -125,6 +125,7 @@ pub(super) fn tube_band(
     converted: &Brep,
     tolerance: f64,
     mut turns: Turns,
+    traces: Option<&[super::LoopTrace]>,
 ) -> Result<(Option<[f64; 2]>, Turns), String> {
     let unchanged = |turns| Ok((None, turns));
     if surface.kind != SurfaceKind::Torus {
@@ -136,8 +137,21 @@ pub(super) fn tube_band(
     let [first, second] = record.loops.as_slice() else {
         return unchanged(turns);
     };
-    let run = |loop_: usize| loop_run(brep, loop_, surface, converted, tolerance);
-    let (Some(first), Some(second)) = (run(*first), run(*second)) else {
+    let run = |position: usize, loop_: usize| {
+        if let Some(trace) = traces
+            .filter(|all| all.len() == 2)
+            .and_then(|all| all.get(position))
+        {
+            let [start, end] = trace.ends;
+            return Some(LoopRun {
+                uses: trace.uses.clone(),
+                tube: trace.v_span,
+                travel: [end[0] - start[0], end[1] - start[1]],
+            });
+        }
+        loop_run(brep, loop_, surface, converted, tolerance)
+    };
+    let (Some(first), Some(second)) = (run(0, *first), run(1, *second)) else {
         return unchanged(turns);
     };
     let around = |run: &LoopRun| {

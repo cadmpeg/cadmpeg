@@ -508,7 +508,9 @@ impl<'a> Restate<'a> {
             }
         }
         if !lost.is_empty() {
-            map.retain(|key, _| !lost.contains(key));
+            for key in lost {
+                map.remove(&key);
+            }
             fate = Fate::Kept;
             self.removed.set(true);
         }

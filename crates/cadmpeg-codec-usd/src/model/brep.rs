@@ -589,7 +589,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         });
         curve_ids.insert((catalog, index), curve_id);
     }
-    let mut surface_ids: BTreeMap<(u8, usize), SurfaceId> = BTreeMap::new();
+    let mut surface_ids: BTreeMap<(u8, usize), (SurfaceId, usize)> = BTreeMap::new();
     for reference in surface_refs {
         let surface_id = id::surface(key, catalog_name(reference.0), reference.1);
         let shape = surface_shape(brep, reference, scale, |profile| {
@@ -615,7 +615,10 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 ));
             }
         }
-        surface_ids.insert((catalog_key(reference.0), reference.1), surface_id);
+        surface_ids.insert(
+            (catalog_key(reference.0), reference.1),
+            (surface_id, out.surfaces.len() - 1),
+        );
     }
 
     // Vertices that edges or vertex loops reach.
@@ -831,7 +834,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
     let written_loops: BTreeSet<LoopId> = out.loops.iter().map(|loop_| loop_.id.clone()).collect();
     for (face, record) in brep.faces.iter().enumerate() {
         let face_id = id::face(key, face);
-        let surface = &surface_ids[&(catalog_key(record.surface.0), record.surface.1)];
+        let (surface, position) = &surface_ids[&(catalog_key(record.surface.0), record.surface.1)];
         let loops: Vec<LoopId> = record
             .loops
             .iter()
@@ -846,8 +849,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             None => {
                 let geometry = out
                     .surfaces
-                    .iter()
-                    .find(|candidate| &candidate.id == surface)
+                    .get(*position)
                     .map(|candidate| &candidate.geometry);
                 let (loops, unbounded) = FaceLoops::unspecified_on(Vec::new(), geometry);
                 if let Some(kind) = unbounded {
@@ -1062,6 +1064,17 @@ impl super::Builder<'_, '_, '_, '_> {
         keys: &BTreeMap<usize, String>,
         folded: bool,
     ) -> Result<(), cadmpeg_core::CodecError> {
+        let by_face = std::cell::LazyCell::new(|| {
+            let mut lookup = std::collections::HashMap::new();
+            for (brep, list) in faces.iter().enumerate() {
+                if let Some(key) = keys.get(&brep) {
+                    for (record, &face) in list.iter().enumerate() {
+                        lookup.entry(face).or_insert((key, record));
+                    }
+                }
+            }
+            lookup
+        });
         let stage = self.stage;
         for child in prim
             .children
@@ -1121,13 +1134,10 @@ impl super::Builder<'_, '_, '_, '_> {
                         .iter()
                         .map(|index| {
                             let index = usize::try_from(*index).ok()?;
-                            faces.iter().enumerate().find_map(|(brep, list)| {
-                                let record = list.iter().position(|face| *face == index)?;
-                                let body_key = keys.get(&brep)?;
-                                Some(cadmpeg_ir::appearance::AppearanceTarget::Face(
-                                    crate::ids::brep::face(body_key, record),
-                                ))
-                            })
+                            let &(body_key, record) = by_face.get(&index)?;
+                            Some(cadmpeg_ir::appearance::AppearanceTarget::Face(
+                                crate::ids::brep::face(body_key, record),
+                            ))
                         })
                         .collect(),
                     Some("brep") => indices

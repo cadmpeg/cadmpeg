@@ -37,6 +37,7 @@ use crate::decode::analytic::edges::{
     exact_line_edge_parameter_range, full_periodic_conic_edge_parameter_range,
     full_periodic_nurbs_edge_parameter_range, orient_line_edge_carrier,
     orient_nonperiodic_conic_edge_carrier, orient_nonperiodic_nurbs_edge_carrier,
+    orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range,
 };
 use crate::decode::analytic::equations::{CarrierEquation, PlaneEquation};
 use crate::decode::analytic::pcurve_geometry::{
@@ -1158,6 +1159,131 @@ fn component_is_closed(
         };
         sources.contains(&first.get()) && sources.contains(&second.get())
     })
+}
+
+/// Resolve a two-edge circular loop's unbounded half-arc from its partner.
+///
+/// When one half-edge is a stored semicircle and the other half-edge is the
+/// same circle without a parameter range, the missing edge bounds the
+/// complementary half. The partner midpoint fixes the opposite interior point,
+/// and the missing curve's own orientation gives its increasing range.
+fn resolve_complementary_semicircle_ranges(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    ir: &mut CadIr,
+    model_curves: &NumberedIdentityPositions,
+    solved_vertices: &BTreeMap<u32, [f64; 3]>,
+    edge_vertices: &BTreeMap<u32, [u32; 2]>,
+    source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
+) -> Result<Vec<(u32, cadmpeg_ir::topology::IncreasingParameterInterval)>, cadmpeg_core::CodecError>
+{
+    struct Pending {
+        curve_id: u32,
+        position: usize,
+        points: [[f64; 3]; 2],
+        interior: [f64; 3],
+    }
+    let mut pending = Vec::new();
+    for lp in &scan.topology.loops {
+        let [first, second] = lp.half_edges() else {
+            continue;
+        };
+        if first.curve_id == second.curve_id {
+            continue;
+        }
+        let (Some(first_pos), Some(second_pos)) = (
+            model_curves.unique(first.curve_id),
+            model_curves.unique(second.curve_id),
+        ) else {
+            continue;
+        };
+        let (Some(first_curve), Some(second_curve)) = (
+            ir.geometry.curves.get(first_pos),
+            ir.geometry.curves.get(second_pos),
+        ) else {
+            continue;
+        };
+        let (missing_id, missing_pos, partner_pos, partner_range) =
+            match (first_curve.parameter_range, second_curve.parameter_range) {
+                (None, Some(range)) => (first.curve_id, first_pos, second_pos, range),
+                (Some(range), None) => (second.curve_id, second_pos, first_pos, range),
+                _ => continue,
+            };
+        let partner_geometry = source_carriers.curve_geometry(&ir.geometry.curves[partner_pos]);
+        let Some(SolvedCurveGeometry::Circle(partner_circle)) = partner_geometry.solved() else {
+            continue;
+        };
+        let missing_geometry = source_carriers.curve_geometry(&ir.geometry.curves[missing_pos]);
+        let Some(SolvedCurveGeometry::Circle(missing_circle)) = missing_geometry.solved() else {
+            continue;
+        };
+        if !points_are_geometrically_coincident(partner_circle.center(), missing_circle.center())
+            || !scalar_values_agree(partner_circle.radius().get(), missing_circle.radius().get())
+            || !vectors_are_parallel(
+                *partner_circle.frame().axis().as_raw(),
+                *missing_circle.frame().axis().as_raw(),
+            )
+        {
+            continue;
+        }
+        let [start, end] = partner_range.endpoints();
+        if !scalar_values_agree(end - start, std::f64::consts::PI) {
+            continue;
+        }
+        let Some([start_vertex, end_vertex]) = edge_vertices.get(&missing_id).copied() else {
+            continue;
+        };
+        let (Some(start_point), Some(end_point)) = (
+            solved_vertices.get(&start_vertex).copied(),
+            solved_vertices.get(&end_vertex).copied(),
+        ) else {
+            continue;
+        };
+        let center = <[f64; 3]>::from(partner_circle.center().get());
+        let axis = <[f64; 3]>::from(*partner_circle.frame().axis().as_raw());
+        let reference = <[f64; 3]>::from(*partner_circle.frame().reference().as_raw());
+        let second = crate::vecmath::cross(axis, reference);
+        let angle = f64::midpoint(start, end);
+        let radius = partner_circle.radius().get();
+        let midpoint: [f64; 3] = std::array::from_fn(|axis| {
+            center[axis] + radius * (angle.cos() * reference[axis] + angle.sin() * second[axis])
+        });
+        let interior: [f64; 3] = std::array::from_fn(|axis| 2.0 * center[axis] - midpoint[axis]);
+        pending.push(Pending {
+            curve_id: missing_id,
+            position: missing_pos,
+            points: [start_point, end_point],
+            interior,
+        });
+    }
+    let mut resolved = Vec::new();
+    for Pending {
+        curve_id,
+        position,
+        points,
+        interior,
+    } in pending
+    {
+        let mut geometry = source_carriers
+            .curve_geometry(&ir.geometry.curves[position])
+            .clone();
+        let Some(range) = periodic_conic_edge_parameter_range(ctx, &geometry, points, interior)?
+        else {
+            continue;
+        };
+        let Some(oriented) = orient_periodic_conic_edge_carrier(ctx, &mut geometry, range, points)?
+        else {
+            continue;
+        };
+        let Some(interval) = cadmpeg_ir::topology::IncreasingParameterInterval::new(oriented)
+        else {
+            continue;
+        };
+        source_carriers.replace_curve_geometry(ctx, &mut ir.geometry.curves[position], geometry)?;
+        ir.geometry.curves[position].parameter_range = Some(interval);
+        resolved.push((curve_id, interval));
+    }
+    Ok(resolved)
 }
 
 fn parameter_points_agree(first: [f64; 2], second: [f64; 2]) -> bool {
@@ -2891,6 +3017,17 @@ pub(in super::super) fn transfer_native_brep(
             }
             crate::decode::sweep::revolution_carriers::CircleInterval::Unrelated => {}
         }
+    }
+    for (curve_id, interval) in resolve_complementary_semicircle_ranges(
+        ctx,
+        scan,
+        ir,
+        &model_curves,
+        solved_vertices,
+        &edge_vertices,
+        source_carriers,
+    )? {
+        revolution_ranges.insert(curve_id, interval);
     }
     let BrepFaceCandidateIndexes {
         loops_by_face,

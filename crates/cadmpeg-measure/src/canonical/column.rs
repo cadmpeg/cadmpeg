@@ -1924,7 +1924,7 @@ impl AffineColumn<'_, '_> {
         };
         let mut value = [0.0_f64; K];
         let mut error = [0.0; K];
-        for i in 1..iso.pole_count {
+        for i in span(iso.knots, 1, iso.pole_count, at)?..iso.pole_count {
             if at == end {
                 break;
             }

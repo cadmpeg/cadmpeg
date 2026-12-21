@@ -1117,9 +1117,14 @@ pub(in super::super) fn transfer_positional_cylinders(
         // The same type-24 shape is only a neutral cylinder for class 913
         // when its complete generated set proves one constant radius or this
         // row has an independent cap/support-envelope cylinder proof.
+        let bounded_rotation = record
+            .positional_cylinder_frame()
+            .filter(|frame| frame.parameter_bounds().is_some());
+        let bounded_positional_rotation = bounded_rotation.is_some();
         if row.kind == crate::surface::SurfaceKind::Cylinder
             && !inline_non_plane
             && !selector_corner_interval
+            && !bounded_positional_rotation
             && (matches!(feature_class, Some(SchemaClass::Cut))
                 || matches!(feature_class, Some(SchemaClass::Round))
                     && !constant_round_radii.contains_key(&row.feature_id)
@@ -1173,9 +1178,6 @@ pub(in super::super) fn transfer_positional_cylinders(
             Ok(reference_cap_bound_round_frame(envelope, &circles)
                 .map(|frame| (frame, CylinderFrameMechanism::RoundReferenceCap)))
         };
-        let bounded_rotation = record
-            .positional_cylinder_frame()
-            .filter(|frame| frame.parameter_bounds().is_some());
         let (frame, mechanism) = if let Some(frame) = bounded_rotation {
             (frame, CylinderFrameMechanism::InlinePositionalSurfaceRow)
         } else if selector_corner_interval {

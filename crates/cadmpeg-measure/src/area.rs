@@ -273,6 +273,12 @@ fn crease_shift(
         };
         let period = nurbs.periods[axis];
         let distance = |values: &[f64], x: f64| {
+            let values = if period.is_none() {
+                let mid = values.partition_point(|&v| v < x);
+                &values[mid.max(1) - 1..(mid + 1).min(values.len())]
+            } else {
+                values
+            };
             values
                 .iter()
                 .map(|value| {

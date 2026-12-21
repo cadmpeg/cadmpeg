@@ -45,7 +45,7 @@ mod color_wire;
 pub(super) mod column_index;
 use column_index::ColumnIndexRows;
 
-use crate::native::segments::segment_om_links;
+use crate::native::segments::SegmentOmLink;
 use crate::om::parameter_name::ParameterName;
 pub(super) mod roll_forward;
 use crate::om::IndexedStore;
@@ -175,20 +175,49 @@ pub(super) struct OmOperationStateMessage {
     pub(super) source_offset: u64,
 }
 
+pub(super) struct OmLinkIndex<'a> {
+    links: Vec<SegmentOmLink>,
+    history: Vec<SegmentOmLink>,
+    sections: BTreeMap<
+        u64,
+        (
+            crate::container::entry_ref::EntryRef<'a>,
+            crate::om::Section<'a>,
+        ),
+    >,
+}
+
+impl<'a> OmLinkIndex<'a> {
+    pub(super) fn into_links(self) -> Vec<SegmentOmLink> {
+        self.links
+    }
+
+    pub(super) fn new(container: &'a Container) -> Result<Self, CodecError> {
+        let links = super::segments::segment_om_links(container)?;
+        let history = crate::native::features::canonical_feature_history_links(links.clone());
+        let mut sections = BTreeMap::new();
+        let framed = container.om_sections()?;
+        super::features::feature_history_sections(container, &framed, Some(&history))?;
+        for (entry, section) in framed {
+            let offset = entry.file_span().map_or(0, |(base, _)| base)
+                + cadmpeg_core::decode::u64_from_index(section.offset);
+            sections.entry(offset).or_insert((entry, section));
+        }
+        Ok(Self {
+            links,
+            history,
+            sections,
+        })
+    }
+}
+
 /// Decode internally pointed record areas from linked OM sections.
 pub(super) fn om_record_areas(
-    container: &Container,
+    index: &OmLinkIndex<'_>,
 ) -> Result<Vec<OmRecordArea>, cadmpeg_core::CodecError> {
-    let links = segment_om_links(container)?;
-    let sections = container.om_sections()?;
     let mut areas = Vec::new();
-    for link in links {
-        let Some((_, section)) = sections.iter().find(|(entry, section)| {
-            entry.file_span().map_or(
-                cadmpeg_core::decode::u64_from_index(section.offset),
-                |(offset, _)| offset + cadmpeg_core::decode::u64_from_index(section.offset),
-            ) == link.location.section_offset()
-        }) else {
+    for link in &index.links {
+        let Some((_, section)) = index.sections.get(&link.location.section_offset()) else {
             continue;
         };
         let Some(header) = section.record_area_header() else {
@@ -211,7 +240,7 @@ pub(super) fn om_record_areas(
         let section_key = link.id.rsplit_once('#').map_or("unknown", |(_, key)| key);
         areas.push(OmRecordArea {
             id: format!("nx:om-record-areas:area#{section_key}-{}", header.offset),
-            section_link: link.id,
+            section_link: link.id.clone(),
             schema_role: link.schema_role,
             control_words: header.control_words,
             product_version: header.product.value.into_owned(),
@@ -229,13 +258,11 @@ fn om_padded_state_id(prefix: &str, section_ordinal: usize, ordinal: u32) -> Str
 }
 
 /// Decode complete rows from audit-trail record areas.
-pub(super) fn audit_trail_rows(
-    container: &Container,
-) -> Result<Vec<OmAuditTrailRow>, cadmpeg_core::CodecError> {
-    let sections = container.om_sections()?;
+pub(super) fn audit_trail_rows(index: &OmLinkIndex<'_>) -> Vec<OmAuditTrailRow> {
     let mut out = Vec::new();
-    for (section_ordinal, link) in segment_om_links(container)?
-        .into_iter()
+    for (section_ordinal, link) in index
+        .links
+        .iter()
         .filter(|link| {
             matches!(
                 link.schema_role,
@@ -244,12 +271,7 @@ pub(super) fn audit_trail_rows(
         })
         .enumerate()
     {
-        let Some((entry, section)) = sections.iter().find(|(entry, section)| {
-            entry.file_span().map_or(
-                cadmpeg_core::decode::u64_from_index(section.offset),
-                |(offset, _)| offset + cadmpeg_core::decode::u64_from_index(section.offset),
-            ) == link.location.section_offset()
-        }) else {
+        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
             continue;
         };
         let Some(rows) = section.audit_trail_rows() else {
@@ -282,26 +304,14 @@ pub(super) fn audit_trail_rows(
             out.push(result);
         }
     }
-    Ok(out)
+    out
 }
 
 /// Decode exact object state-counter rows from canonical feature-history areas.
-pub(super) fn operation_state_counters(
-    container: &Container,
-) -> Result<Vec<OmOperationStateCounter>, cadmpeg_core::CodecError> {
-    let sections = container.om_sections()?;
+pub(super) fn operation_state_counters(index: &OmLinkIndex<'_>) -> Vec<OmOperationStateCounter> {
     let mut out = Vec::new();
-    for (section_ordinal, link) in
-        crate::native::features::canonical_feature_history_links(segment_om_links(container)?)
-            .into_iter()
-            .enumerate()
-    {
-        let Some((entry, section)) = sections.iter().find(|(entry, section)| {
-            entry.file_span().map_or(
-                cadmpeg_core::decode::u64_from_index(section.offset),
-                |(offset, _)| offset + cadmpeg_core::decode::u64_from_index(section.offset),
-            ) == link.location.section_offset()
-        }) else {
+    for (section_ordinal, link) in index.history.iter().enumerate() {
+        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
             continue;
         };
         let Some(map) = section.operation_state_counter_map() else {
@@ -329,26 +339,16 @@ pub(super) fn operation_state_counters(
             });
         }
     }
-    Ok(out)
+    out
 }
 
 /// Decode anchored state-journal groups from canonical feature-history areas.
 pub(super) fn operation_state_journal_groups(
-    container: &Container,
-) -> Result<Vec<OmOperationStateJournalGroup>, cadmpeg_core::CodecError> {
-    let sections = container.om_sections()?;
+    index: &OmLinkIndex<'_>,
+) -> Vec<OmOperationStateJournalGroup> {
     let mut out = Vec::new();
-    for (section_ordinal, link) in
-        crate::native::features::canonical_feature_history_links(segment_om_links(container)?)
-            .into_iter()
-            .enumerate()
-    {
-        let Some((entry, section)) = sections.iter().find(|(entry, section)| {
-            entry.file_span().map_or(
-                cadmpeg_core::decode::u64_from_index(section.offset),
-                |(offset, _)| offset + cadmpeg_core::decode::u64_from_index(section.offset),
-            ) == link.location.section_offset()
-        }) else {
+    for (section_ordinal, link) in index.history.iter().enumerate() {
+        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
             continue;
         };
         let Some(groups) = section.operation_state_journal_groups() else {
@@ -376,27 +376,17 @@ pub(super) fn operation_state_journal_groups(
             });
         }
     }
-    Ok(out)
+    out
 }
 
 /// Decode field-declared roll-forward groups from canonical feature-history areas.
 pub(super) fn operation_state_groups(
     ctx: &DecodeContext<'_>,
-    container: &Container,
+    index: &OmLinkIndex<'_>,
 ) -> Result<Vec<OmRollForwardStateTable>, CodecError> {
-    let sections = container.om_sections()?;
     let mut output = Vec::new();
-    for (section_ordinal, link) in
-        crate::native::features::canonical_feature_history_links(segment_om_links(container)?)
-            .into_iter()
-            .enumerate()
-    {
-        let Some((entry, section)) = sections.iter().find(|(entry, section)| {
-            entry.file_span().map_or(
-                cadmpeg_core::decode::u64_from_index(section.offset),
-                |(offset, _)| offset + cadmpeg_core::decode::u64_from_index(section.offset),
-            ) == link.location.section_offset()
-        }) else {
+    for (section_ordinal, link) in index.history.iter().enumerate() {
+        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
             continue;
         };
         let Some(table) = section.operation_state_group_table(ctx)? else {
@@ -427,21 +417,11 @@ pub(super) fn operation_state_groups(
 /// Decode standalone operation-state messages from canonical feature-history areas.
 pub(super) fn operation_state_messages(
     ctx: &DecodeContext<'_>,
-    container: &Container,
+    index: &OmLinkIndex<'_>,
 ) -> Result<Vec<OmOperationStateMessage>, CodecError> {
-    let sections = container.om_sections()?;
     let mut output = Vec::new();
-    for (section_ordinal, link) in
-        crate::native::features::canonical_feature_history_links(segment_om_links(container)?)
-            .into_iter()
-            .enumerate()
-    {
-        let Some((entry, section)) = sections.iter().find(|(entry, section)| {
-            entry.file_span().map_or(
-                cadmpeg_core::decode::u64_from_index(section.offset),
-                |(offset, _)| offset + cadmpeg_core::decode::u64_from_index(section.offset),
-            ) == link.location.section_offset()
-        }) else {
+    for (section_ordinal, link) in index.history.iter().enumerate() {
+        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
             continue;
         };
         let Some(messages) = section.operation_state_messages(ctx)? else {
@@ -475,132 +455,90 @@ pub(super) fn operation_state_messages(
 }
 
 /// Decode exact per-object operation-state status rows from feature-history areas.
-pub(super) fn operation_state_statuses(
+pub(super) fn operation_state_status_rows(
     ctx: &DecodeContext<'_>,
-    container: &Container,
-) -> Result<Vec<OmOperationStateStatus>, CodecError> {
-    let sections = container.om_sections()?;
-    let mut output = Vec::new();
-    for (section_ordinal, link) in
-        crate::native::features::canonical_feature_history_links(segment_om_links(container)?)
-            .into_iter()
-            .enumerate()
-    {
-        let Some((entry, section)) = sections.iter().find(|(entry, section)| {
-            entry.file_span().map_or(
-                cadmpeg_core::decode::u64_from_index(section.offset),
-                |(offset, _)| offset + cadmpeg_core::decode::u64_from_index(section.offset),
-            ) == link.location.section_offset()
-        }) else {
+    index: &OmLinkIndex<'_>,
+) -> Result<(Vec<OmOperationStateStatus>, Vec<OmOperationStateSlotLane>), CodecError> {
+    let mut statuses = Vec::new();
+    let mut lanes = Vec::new();
+    for (section_ordinal, link) in index.history.iter().enumerate() {
+        let Some((entry, section)) = index.sections.get(&link.location.section_offset()) else {
             continue;
         };
         let Some(table) = section.operation_state_status_table(ctx)? else {
             continue;
         };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        for (ordinal, (offset, row)) in table
-            .into_entries()
-            .filter_map(|(offset, entry)| match entry {
-                StateTableEntry::Status(row) => Some((offset, row)),
-                StateTableEntry::Slots(_) => None,
-            })
-            .enumerate()
-        {
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
-            };
-            let Some(source_offset) =
-                entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))
-            else {
-                continue;
-            };
-            if source_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(row.byte_len()))
-                .is_none()
-            {
-                continue;
+        let mut status_ordinals = 0usize..;
+        let mut lane_ordinals = 0usize..;
+        for (offset, item) in table.into_entries() {
+            match item {
+                StateTableEntry::Status(row) => {
+                    let Some(ordinal) = status_ordinals.next().and_then(|n| u32::try_from(n).ok())
+                    else {
+                        continue;
+                    };
+                    let Some(source_offset) =
+                        entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))
+                    else {
+                        continue;
+                    };
+                    if source_offset
+                        .checked_add(cadmpeg_core::decode::u64_from_index(row.byte_len()))
+                        .is_none()
+                    {
+                        continue;
+                    }
+                    let body = row.into_owned()?;
+                    let Some(record) = OmOperationStateStatus::new(
+                        om_padded_state_id(
+                            "nx:feature-history:operation-state-status#",
+                            section_ordinal,
+                            ordinal,
+                        ),
+                        link.id.clone(),
+                        ordinal,
+                        body,
+                        entry.name.clone(),
+                        source_offset,
+                    ) else {
+                        continue;
+                    };
+
+                    statuses.push(record);
+                }
+                StateTableEntry::Slots(slots) => {
+                    let Some(ordinal) = lane_ordinals.next().and_then(|n| u32::try_from(n).ok())
+                    else {
+                        continue;
+                    };
+                    let Some(source_offset) =
+                        entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))
+                    else {
+                        continue;
+                    };
+                    let Ok(frame) =
+                        crate::om::state_slot_lane::StateSlotLane::new(source_offset, slots)
+                    else {
+                        continue;
+                    };
+
+                    lanes.push(OmOperationStateSlotLane {
+                        id: om_padded_state_id(
+                            "nx:feature-history:operation-state-slot-lane#",
+                            section_ordinal,
+                            ordinal,
+                        ),
+                        section_link: link.id.clone(),
+                        ordinal,
+                        frame,
+                        source_entry: entry.name.clone(),
+                    });
+                }
             }
-            let body = row.into_owned()?;
-            let Some(record) = OmOperationStateStatus::new(
-                om_padded_state_id(
-                    "nx:feature-history:operation-state-status#",
-                    section_ordinal,
-                    ordinal,
-                ),
-                link.id.clone(),
-                ordinal,
-                body,
-                entry.name.clone(),
-                source_offset,
-            ) else {
-                continue;
-            };
-
-            output.push(record);
         }
     }
-    Ok(output)
-}
-
-/// Decode exact feature-record slot lanes from feature-history status blocks.
-pub(super) fn operation_state_slot_lanes(
-    ctx: &DecodeContext<'_>,
-    container: &Container,
-) -> Result<Vec<OmOperationStateSlotLane>, CodecError> {
-    let sections = container.om_sections()?;
-    let mut output = Vec::new();
-    for (section_ordinal, link) in
-        crate::native::features::canonical_feature_history_links(segment_om_links(container)?)
-            .into_iter()
-            .enumerate()
-    {
-        let Some((entry, section)) = sections.iter().find(|(entry, section)| {
-            entry.file_span().map_or(
-                cadmpeg_core::decode::u64_from_index(section.offset),
-                |(offset, _)| offset + cadmpeg_core::decode::u64_from_index(section.offset),
-            ) == link.location.section_offset()
-        }) else {
-            continue;
-        };
-        let Some(table) = section.operation_state_status_table(ctx)? else {
-            continue;
-        };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        for (ordinal, (offset, slots)) in table
-            .into_entries()
-            .filter_map(|(offset, entry)| match entry {
-                StateTableEntry::Status(_) => None,
-                StateTableEntry::Slots(slots) => Some((offset, slots)),
-            })
-            .enumerate()
-        {
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
-            };
-            let Some(source_offset) =
-                entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))
-            else {
-                continue;
-            };
-            let Ok(frame) = crate::om::state_slot_lane::StateSlotLane::new(source_offset, slots)
-            else {
-                continue;
-            };
-
-            output.push(OmOperationStateSlotLane {
-                id: om_padded_state_id(
-                    "nx:feature-history:operation-state-slot-lane#",
-                    section_ordinal,
-                    ordinal,
-                ),
-                section_link: link.id.clone(),
-                ordinal,
-                frame,
-                source_entry: entry.name.clone(),
-            });
-        }
-    }
-    Ok(output)
+    Ok((statuses, lanes))
 }
 
 /// Unit declared by an NX numeric expression.
@@ -3908,6 +3846,7 @@ pub(super) fn data_blocks(
     container: &Container,
 ) -> Result<Vec<DataBlock>, cadmpeg_core::CodecError> {
     let sections = container.indexed_om_sections();
+    let mut digests = Vec::new();
     let mut identity_counts = BTreeMap::<[u8; 32], usize>::new();
     for (entry, section) in &sections {
         let Some((control, _, records)) = section.as_offset_only() else {
@@ -3916,9 +3855,9 @@ pub(super) fn data_blocks(
         for (role, block) in std::iter::once((DataBlockRole::Control, control))
             .chain(records.iter().map(|record| (DataBlockRole::Column, record)))
         {
-            *identity_counts
-                .entry(data_block_digest(&entry.name, role, block.bytes))
-                .or_default() += 1;
+            let digest = data_block_digest(&entry.name, role, block.bytes);
+            digests.push(digest);
+            *identity_counts.entry(digest).or_default() += 1;
         }
     }
 
@@ -3935,7 +3874,7 @@ pub(super) fn data_blocks(
             .chain(records.iter().map(|record| (DataBlockRole::Column, record)))
             .enumerate()
         {
-            let stable_digest = data_block_digest(&entry.name, role, block.bytes);
+            let stable_digest = digests[output.len()];
             let stable_identity = (identity_counts.get(&stable_digest) == Some(&1))
                 .then(|| data_block_hex(&stable_digest, "nx:om:data-block:"));
 
@@ -4230,14 +4169,12 @@ fn column_storage_block_at(
     records: &[crate::om::EntityRecord<'_>],
     offset: usize,
 ) -> Option<(usize, u32)> {
-    records.iter().enumerate().find_map(|(ordinal, record)| {
-        let block_offset = offset.checked_sub(record.offset)?;
-        if block_offset >= record.bytes.len() {
-            return None;
-        }
-        let block_offset = u32::try_from(block_offset).ok()?;
-        Some((ordinal.checked_add(1)?, block_offset))
-    })
+    // Offset-only records are adjacent spans; equal starts denote empty spans.
+    let ordinal = records.partition_point(|record| record.offset <= offset);
+    let record = records.get(ordinal.checked_sub(1)?)?;
+    let block_offset = offset.checked_sub(record.offset)?;
+    record.bytes.get(block_offset)?;
+    Some((ordinal, u32::try_from(block_offset).ok()?))
 }
 
 /// Decode persistent-handle and tagged-28 occurrences in bounded control blocks.

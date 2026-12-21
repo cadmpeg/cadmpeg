@@ -39,6 +39,7 @@ mod construction_group;
 mod construction_identity;
 mod copy_paste_bodies;
 mod edge_identity;
+mod edge_treatment_group;
 mod edge_treatment_vertex;
 mod entity_bindings;
 mod extrude_extent;
@@ -1980,5 +1981,6 @@ mod work_plane;
 
 mod loft_lists;
 mod sketch_point_frames;
+mod unclosed_operand_group;
 
 mod profile_curves;

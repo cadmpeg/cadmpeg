@@ -15,6 +15,7 @@ use crate::native::attach::feature_projection::plane_annulus_witness;
 use crate::native::attach::feature_projection::thicken_definition;
 use crate::native::attach::feature_projection::CarrierIndex;
 use crate::native::attach::feature_projection::FeatureProjectionIndex;
+use crate::native::attach::feature_projection::HoleGeometry;
 use crate::native::attach::feature_projection::HoleProjection;
 use crate::native::attach::feature_projection::ProjectionArenas;
 use crate::native::attach::feature_projection::SolidBodyIndex;
@@ -232,9 +233,12 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             Some(vec![operation.clone()]),
         );
         let outputs = BTreeMap::from([(operation.clone(), vec![body.clone()])]);
-        let projection =
-            blind_hole_body_projection(&ir, std::slice::from_ref(&operation), &outputs)
-                .expect("complete blind-bore witness");
+        let projection = blind_hole_body_projection(
+            &HoleGeometry::new(&ir),
+            std::slice::from_ref(&operation),
+            &outputs,
+        )
+        .expect("complete blind-bore witness");
         assert_eq!(projection.outputs, outputs);
         assert_eq!(
             projection.diameters,
@@ -249,7 +253,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         );
         assert_eq!(
             blind_hole_axis_placements_for_operations(
-                &ir,
+                &HoleGeometry::new(&ir),
                 std::slice::from_ref(&operation),
                 &outputs
             ),
@@ -298,7 +302,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         let removed = FaceId::mint("test:model:entity#blind-cap-face").expect("identity grammar");
         missing_cap.geometry.faces.retain(|face| face.id != removed);
         assert!(blind_hole_body_projection(
-            &missing_cap,
+            &HoleGeometry::new(&missing_cap),
             std::slice::from_ref(&operation),
             &outputs
         )
@@ -320,19 +324,21 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             tolerance: None,
         });
         assert!(blind_hole_body_projection(
-            &duplicate_cap,
+            &HoleGeometry::new(&duplicate_cap),
             std::slice::from_ref(&operation),
             &outputs
         )
         .is_none());
         let mut sheet = ir.clone();
         sheet.geometry.bodies[0].kind = BodyKind::Sheet;
-        assert!(
-            blind_hole_body_projection(&sheet, std::slice::from_ref(&operation), &outputs)
-                .is_none()
-        );
         assert!(blind_hole_body_projection(
-            &ir,
+            &HoleGeometry::new(&sheet),
+            std::slice::from_ref(&operation),
+            &outputs
+        )
+        .is_none());
+        assert!(blind_hole_body_projection(
+            &HoleGeometry::new(&ir),
             &[operation.clone(), "second-operation".into()],
             &BTreeMap::from([
                 (operation, vec![body.clone()]),
@@ -584,9 +590,14 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 .unwrap()
                 .is_some()
         );
-        let projection = counterbore_body_projection(default_ctx, &ir, &operations, &outputs)
-            .unwrap()
-            .expect("coaxial counterbore witness");
+        let projection = counterbore_body_projection(
+            default_ctx,
+            &HoleGeometry::new(&ir),
+            &operations,
+            &outputs,
+        )
+        .unwrap()
+        .expect("coaxial counterbore witness");
         assert_eq!(projection.outputs, outputs);
         assert_eq!(
             projection.diameters,
@@ -602,14 +613,24 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 },
             )])
         );
-        let inferred = counterbore_body_projection(default_ctx, &ir, &operations, &BTreeMap::new())
-            .unwrap()
-            .expect("unique connected solid counterbore witness");
+        let inferred = counterbore_body_projection(
+            default_ctx,
+            &HoleGeometry::new(&ir),
+            &operations,
+            &BTreeMap::new(),
+        )
+        .unwrap()
+        .expect("unique connected solid counterbore witness");
         assert_eq!(inferred.outputs, outputs);
         assert_eq!(inferred.counterbores, projection.counterbores);
         assert_eq!(
-            counterbore_axis_placements_for_operations(default_ctx, &ir, &operations, &outputs)
-                .unwrap(),
+            counterbore_axis_placements_for_operations(
+                default_ctx,
+                &HoleGeometry::new(&ir),
+                &operations,
+                &outputs
+            )
+            .unwrap(),
             BTreeMap::from([(
                 operation.clone(),
                 HolePosition::Axis {
@@ -659,21 +680,27 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             .geometry
             .faces
             .retain(|face| face.id != removed);
-        assert!(
-            counterbore_body_projection(default_ctx, &missing_shoulder, &operations, &outputs)
-                .unwrap()
-                .is_none()
-        );
-        let mut sheet = ir.clone();
-        sheet.geometry.bodies[0].kind = BodyKind::Sheet;
-        assert!(
-            counterbore_body_projection(default_ctx, &sheet, &operations, &outputs)
-                .unwrap()
-                .is_none()
-        );
         assert!(counterbore_body_projection(
             default_ctx,
-            &ir,
+            &HoleGeometry::new(&missing_shoulder),
+            &operations,
+            &outputs
+        )
+        .unwrap()
+        .is_none());
+        let mut sheet = ir.clone();
+        sheet.geometry.bodies[0].kind = BodyKind::Sheet;
+        assert!(counterbore_body_projection(
+            default_ctx,
+            &HoleGeometry::new(&sheet),
+            &operations,
+            &outputs
+        )
+        .unwrap()
+        .is_none());
+        assert!(counterbore_body_projection(
+            default_ctx,
+            &HoleGeometry::new(&ir),
             &[operation.clone(), "second-operation".into()],
             &BTreeMap::from([
                 (operation, vec![body.clone()]),

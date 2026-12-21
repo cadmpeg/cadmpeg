@@ -57,20 +57,10 @@ impl<'a, 'ctx> RepresentationOwnership<'a, 'ctx> {
         representation: u64,
     ) -> Result<Vec<BodyId>, CodecError> {
         let ctx = self.ctx;
-        let mut descendants = BTreeSet::new();
-        let mut pending = ctx.alloc_filled(1, definition, "step ownership pending")?;
-        while let Some(parent) = pending.pop() {
-            if !descendants.insert(parent) {
-                continue;
-            }
-            for &child in self.children.get(&parent).into_iter().flatten() {
-                pending.push(child);
-            }
-        }
-        descendants.remove(&definition);
+        let mut descendants = None;
         let mut visited = BTreeSet::new();
         let mut bodies = BTreeSet::new();
-        pending.push(representation);
+        let mut pending = ctx.alloc_filled(1, representation, "step ownership pending")?;
         while let Some(current) = pending.pop() {
             if !visited.insert(current) {
                 continue;
@@ -97,8 +87,25 @@ impl<'a, 'ctx> RepresentationOwnership<'a, 'ctx> {
                         })
                     {
                         // A mapped child with an assembly usage is placed by that occurrence.
+                        if descendants.is_none() {
+                            let mut reachable = BTreeSet::new();
+                            let mut pending =
+                                ctx.alloc_filled(1, definition, "step ownership pending")?;
+                            while let Some(parent) = pending.pop() {
+                                if !reachable.insert(parent) {
+                                    continue;
+                                }
+                                for &child in self.children.get(&parent).into_iter().flatten() {
+                                    pending.push(child);
+                                }
+                            }
+                            reachable.remove(&definition);
+                            descendants = Some(reachable);
+                        }
                         let placed_by_child = self.owners.get(&mapped).is_some_and(|owners| {
-                            owners.iter().any(|owner| descendants.contains(owner))
+                            owners.iter().any(|owner| {
+                                descendants.as_ref().is_some_and(|set| set.contains(owner))
+                            })
                         });
                         if !placed_by_child {
                             pending.push(mapped);

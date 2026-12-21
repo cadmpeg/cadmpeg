@@ -432,6 +432,13 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for entry in listed {
         let Kind::Function(Some(function)) = &entry.kind else {
             continue;
@@ -503,7 +510,10 @@ pub(crate) fn project(
                         "Helix thin-wall enabled, end caps, remove-inside, thickness and side remain native; the helical sweep has no thin-wall fields.",
                     ));
                 }
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&i| ir.design.features.get_mut(i))
+                {
                     feature.definition.operation = operation;
                     if members_unread {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
@@ -551,7 +561,10 @@ pub(crate) fn project(
         )
         .is_ok_and(|kind| is(kind, 15.0))
         {
-            if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+            if let Some(feature) = feature_indices
+                .get(&id)
+                .and_then(|&i| ir.design.features.get_mut(i))
+            {
                 let native_options = match &mut feature.definition.operation {
                     FeatureOperation::Native { native_options, .. }
                     | FeatureOperation::Unresolved { native_options, .. } => native_options,

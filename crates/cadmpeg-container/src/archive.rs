@@ -619,10 +619,14 @@ fn directory_admission(
 ) -> Result<Admission<DirectoryPreflight>, CodecError> {
     let mut first_error = None;
     let mut admitted = None;
-    let candidates = bytes
+    // An end record occupies 22 bytes plus a u16-sized comment.
+    // Keep absolute offsets for ZIP64 locator and directory validation.
+    let start = bytes.len() - bytes.len().min(22 + usize::from(u16::MAX));
+    let candidates = bytes[start..]
         .windows(4)
         .enumerate()
         .rev()
+        .map(|(offset, signature)| (start + offset, signature))
         .filter(|(end, signature)| {
             *signature == b"PK\x05\x06"
                 && View::u16_le_at(bytes, end + 20).is_some_and(|comment| {

@@ -1631,6 +1631,43 @@ pub(crate) struct SketchGeometryGroup {
     pub(crate) sketch_reference: u32,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_brep_source, String, "brep_source");
+cadmpeg_core::named_optional_field!(
+    deserialize_resolved_source,
+    SketchDerivationResolvedSource,
+    "resolved_source"
+);
+
+/// The B-rep entity kind proved for a sketch derivation recipe source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SketchDerivationEntityKind {
+    Face,
+    Edge,
+    Vertex,
+}
+
+/// One B-rep entity uniquely proved in a sketch's entering history state
+/// for a recipe member of a sketch derivation source selection group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SketchDerivationResolvedSource {
+    /// The member record index in the derivation's source selection group.
+    pub(crate) member_record_index: u32,
+    /// The ASM history state ID of the last preceding feature in timeline order.
+    pub(crate) state_id: i64,
+    /// Optional BREP source path of the matched ASM history.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_brep_source"
+    )]
+    pub(crate) brep_source: Option<String>,
+    /// Entity kind (`face`, `edge`, or `vertex`).
+    pub(crate) entity_kind: SketchDerivationEntityKind,
+    /// The ASM historical slot uniquely matched in the entering state.
+    pub(crate) slot: i64,
+}
+
 /// One sketch derivation record: a projection, inclusion or intersection of
 /// model geometry into a sketch, and the sketch records it made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1650,6 +1687,14 @@ pub(crate) struct SketchDerivation {
     /// The sketch point and curve records that the record made, in stored
     /// order. `None` is an entry that names no record.
     pub(crate) results: Vec<Option<u32>>,
+    /// The B-rep entity uniquely proved in the sketch's entering history state
+    /// when the source selection group holds a recipe member that resolves cleanly.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_resolved_source"
+    )]
+    pub(crate) resolved_source: Option<SketchDerivationResolvedSource>,
 }
 
 /// One persistent tensor-product surface owned by a spatial Fusion sketch.

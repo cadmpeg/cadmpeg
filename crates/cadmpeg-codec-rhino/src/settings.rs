@@ -2776,15 +2776,9 @@ pub(crate) fn parse_metadata(
             }
         }
     }
-    let mut layer_index_counts = Vec::<(i32, usize)>::new();
-
+    let mut layer_index_counts = std::collections::BTreeMap::<i32, usize>::new();
     for layer in &metadata.layers {
-        match layer_index_counts.binary_search_by_key(&layer.index, |(index, _)| *index) {
-            Ok(position) => layer_index_counts[position].1 += 1,
-            Err(position) => {
-                layer_index_counts.insert(position, (layer.index, 1));
-            }
-        }
+        *layer_index_counts.entry(layer.index).or_default() += 1;
     }
     for (index, count) in layer_index_counts {
         if count > 1 {

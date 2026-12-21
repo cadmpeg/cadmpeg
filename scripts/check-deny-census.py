@@ -1331,33 +1331,36 @@ def reader_function_index(path):
     return functions
 
 
-def reader_functions(last, crate_paths, crate_items, owner, field):
+def reader_functions(last, crate_paths, indexes, owner, field):
     """Structs declared or deserialized by the named reader function.
 
     A reader that deserializes its own type parameter forwards the field type.
     """
+    by_name, by_path, readers = indexes
+    if last not in readers:
+        readers[last] = {}
+        for path in crate_paths:
+            raw = read_source(path)
+            if last in raw and "fn" in raw:
+                matches = reader_function_index(path).get(last)
+                if matches:
+                    readers[last][path] = matches
     functions = []
-    for path in crate_paths:
-        raw = read_source(path)
-        if last not in raw or "fn" not in raw:
-            continue
-        for opening, end, declared, parameters in reader_function_index(path).get(last, ()):
+    for path, definitions in readers[last].items():
+        for opening, end, declared, parameters in definitions:
             read = set(declared)
             if read & parameters:
                 forwarded = field_type_name(owner.body, field)
                 if forwarded is not None:
                     read.add(forwarded)
-            for candidate_path in crate_paths:
-                for item in crate_items[candidate_path]:
-                    if item.kind != "struct":
-                        continue
-                    inside = candidate_path == path and opening <= item.start < end
-                    if inside or item.name in read:
-                        functions.append((candidate_path, item))
+            matches = [row for name in read for row in by_name.get(name, ())]
+            matches.extend(row for row in by_path.get(path, ())
+                           if opening <= row[2].start < end and row[2].name not in read)
+            functions.extend((source, item) for _, source, item in sorted(matches))
     return functions
 
 
-def reader_structs(reader, crate_paths, crate_items, owner, field):
+def reader_structs(reader, crate_paths, crate_items, indexes, owner, field):
     """The structs a flattened field's named reader reads, and its failures.
 
     The reader must resolve to exactly one module or function. One that
@@ -1397,7 +1400,7 @@ def reader_structs(reader, crate_paths, crate_items, owner, field):
             f"({named}); name the one that reads the key"
         )
     functions = reader_functions(
-        segments[-1], crate_paths, crate_items, owner, field
+        segments[-1], crate_paths, indexes, owner, field
     )
     if functions:
         return functions, []
@@ -1414,13 +1417,23 @@ def flattened_reader_failures(crate, crate_paths, crate_items, declarations):
     """Every optional key a flattened field's own reader reads undeclared."""
     found = []
     seen = set()
+    by_name, by_path = {}, {}
+    indexes = by_name, by_path, {}
+    order = 0
+    for path in crate_paths:
+        for item in crate_items[path]:
+            if item.kind == "struct":
+                row = (order, path, item)
+                by_name.setdefault(item.name, []).append(row)
+                by_path.setdefault(path, []).append(row)
+                order += 1
     for path in crate_paths:
         for owner in crate_items[path]:
             if owner.kind != "struct" or not derives_deserialize(owner.attrs):
                 continue
             for field, reader in flatten_readers(owner):
                 structs, failures = reader_structs(
-                    reader, crate_paths, crate_items, owner, field
+                    reader, crate_paths, crate_items, indexes, owner, field
                 )
                 found.extend(failures)
                 for read_path, item in structs:
