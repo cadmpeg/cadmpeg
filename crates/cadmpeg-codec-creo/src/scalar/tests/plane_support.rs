@@ -732,4 +732,20 @@ fn plane_support_compact_matrix_columns_read_constant_replacement_origin() {
         values[11].to_bits(),
         f64::from_bits(0x3fb9_9999_9999_99a0).to_bits()
     );
+
+    let mut zero_origin_body = body[..39].to_vec();
+    zero_origin_body.push(0x18);
+    let (zero_slots, zero_layout) = crate::decode::with_service_context(|ctx| {
+        decode_plane_support_local_system(
+            ctx,
+            &zero_origin_body,
+            &ScalarCache::default(),
+            &mut Vec::new(),
+        )
+    })
+    .expect("decode the compact matrix-column plane support with a zero origin")
+    .expect("complete zero-origin frame");
+    assert_eq!(zero_layout, PlaneSupportFrameLayout::MatrixColumns);
+    assert_eq!(&zero_slots.get()[..9], &values[..9]);
+    assert_eq!(zero_slots.get()[11], 0.0);
 }
