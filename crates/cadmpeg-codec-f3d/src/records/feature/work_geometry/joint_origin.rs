@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bytes::local_reference_target;
 use crate::layout::{
+    coordinate_system_direct_carrier_v16 as coordinate_system,
     joint_origin_direct_carrier_369 as short, joint_origin_direct_carrier_391 as long,
     joint_origin_direct_carrier_412 as extended, joint_origin_direct_carrier_v16 as counted,
     joint_origin_scope_carrier_separation,
@@ -16,7 +17,10 @@ use crate::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope,
 };
 
-const SCOPE_TYPE_GUID: &str = "02E8AA49-08B8-439C-A8C7-221BE20143D8";
+/// The registered type of a `JointOrigin` scope and its version.
+const JOINT_ORIGIN_TYPE: (&str, u32) = ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2);
+/// The registered type of a `CoordinateSystem` scope and its version.
+const COORDINATE_SYSTEM_TYPE: (&str, u32) = ("4AE62DA3-1846-4C99-8B7F-41F09A397353", 0);
 const PLACEMENT_TYPE_GUID: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
 /// One marked input reference is as wide as the marked scope backlink that
 /// ends the carrier.
@@ -46,6 +50,9 @@ pub(crate) struct DirectJointOriginCarrier {
     /// The input count that `admits_inputs` checks; `None` for a form whose
     /// input run is unchecked.
     inputs: Option<u32>,
+    /// The offset of the input count. The first input reference follows it.
+    input_count: usize,
+    scope_type: (&'static str, u32),
     version: u32,
 }
 
@@ -53,6 +60,9 @@ impl DirectJointOriginCarrier {
     /// The carrier forms of `length` bytes that the first reference of
     /// `scope` can name.
     pub(crate) fn for_scope(scope: &DesignParameterScope, length: usize) -> Vec<Self> {
+        if scope.kind() == DesignFeatureKind::CoordinateSystem {
+            return Self::coordinate_system(scope, length).into_iter().collect();
+        }
         Self::forms(scope)
             .map(|forms| {
                 forms
@@ -67,7 +77,10 @@ impl DirectJointOriginCarrier {
     /// The index and start of the carrier that the first reference of `scope`
     /// names.
     pub(crate) fn location(scope: &DesignParameterScope) -> Option<(u32, u64)> {
-        if scope.kind() != DesignFeatureKind::JointOrigin {
+        if !matches!(
+            scope.kind(),
+            DesignFeatureKind::JointOrigin | DesignFeatureKind::CoordinateSystem
+        ) {
             return None;
         }
         let record_index = scope.record_index.checked_add(1)?;
@@ -92,6 +105,8 @@ impl DirectJointOriginCarrier {
             reference_suffix: &short::ZERO_AFTER_REFERENCE_VALUE,
             prefix_marker: None,
             inputs: None,
+            input_count: counted::INPUT_COUNT,
+            scope_type: JOINT_ORIGIN_TYPE,
             version: 6,
         };
         let long = Self {
@@ -110,6 +125,8 @@ impl DirectJointOriginCarrier {
             reference_suffix: &extended::REFERENCE_SUFFIX_VALUE,
             prefix_marker: None,
             inputs: None,
+            input_count: counted::INPUT_COUNT,
+            scope_type: JOINT_ORIGIN_TYPE,
             version: 8,
         };
         Some([short, long, extended])
@@ -137,7 +154,25 @@ impl DirectJointOriginCarrier {
             reference_suffix: &counted::REFERENCE_SUFFIX_VALUE,
             prefix_marker: Some(counted::PREFIX_MARKER),
             inputs: (!LENGTH_SELECTED_COUNTS.contains(&inputs)).then_some(inputs),
+            input_count: counted::INPUT_COUNT,
+            scope_type: JOINT_ORIGIN_TYPE,
             version: 16,
+        })
+    }
+
+    /// The version-16 carrier of a `CoordinateSystem` scope: the counted form
+    /// with six scalar-owner references before the input count.
+    fn coordinate_system(scope: &DesignParameterScope, length: usize) -> Option<Self> {
+        let shift = coordinate_system::INPUT_COUNT - counted::INPUT_COUNT;
+        let carrier = Self::counted(scope, length.checked_sub(shift)?)?;
+        let extra = carrier.length.checked_sub(counted::LEN)?;
+        Some(Self {
+            length,
+            scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
+            inputs: u32::try_from(extra / INPUT_REFERENCE_LEN + 1).ok(),
+            input_count: coordinate_system::INPUT_COUNT,
+            scope_type: COORDINATE_SYSTEM_TYPE,
+            ..carrier
         })
     }
 
@@ -146,12 +181,12 @@ impl DirectJointOriginCarrier {
     /// form whose input run is checked.
     pub(crate) fn admits_inputs(&self, frame: &[u8]) -> bool {
         self.inputs.is_none_or(|inputs| {
-            cadmpeg_core::decode::View::u32_le_at(frame, counted::INPUT_COUNT) == Some(inputs)
+            cadmpeg_core::decode::View::u32_le_at(frame, self.input_count) == Some(inputs)
                 && (0..inputs).all(|input| {
                     usize::try_from(input)
                         .ok()
                         .and_then(|input| input.checked_mul(INPUT_REFERENCE_LEN))
-                        .and_then(|delta| counted::FIRST_INPUT_REFERENCE.checked_add(delta))
+                        .and_then(|delta| (self.input_count + size_of::<u32>()).checked_add(delta))
                         .and_then(|at| local_reference_target(frame, at, false))
                         .is_some_and(|index| index != 0)
                 })
@@ -170,7 +205,7 @@ impl DirectJointOriginCarrier {
                     guid.eq_ignore_ascii_case(expected_guid) && *version == expected_version
                 })
         };
-        matches(scope.record_index, SCOPE_TYPE_GUID, 2)
+        matches(scope.record_index, self.scope_type.0, self.scope_type.1)
             && matches(self.record_index, PLACEMENT_TYPE_GUID, self.version)
     }
 

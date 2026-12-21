@@ -185,6 +185,15 @@ Built through the Fusion API in Fusion `2706.1.17`. A `40 × 30 × 10 mm` box fr
 | `S5` | `P5`, tangent to the cylinder | `(0, 5, 0)` |
 | `S6` | box top face | `(0, 0, 10)` |
 
+### Coordinate systems
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. A User Coordinate System on the vertex `(40, 30, 10) mm` of a `40 × 30 × 10 mm` box.
+
+| File | Coordinate System |
+| --- | --- |
+| `coordinate_system_offset.f3d` | Offsets 1, 2 and 3 mm along x, y and z, zero angles; origin (41, 32, 13) mm |
+| `coordinate_system_angles.f3d` | Zero offsets, angles 10, 20 and 30 degrees about x, y and z; origin (40, 30, 10) mm |
+
 ### Combine tools
 
 Built through the Fusion API in Fusion `2704.1.53`. A target box (`Extrude 1`) is joined with tool boxes created by separate Extrudes that partly overlap it (`Keep Tools` off).

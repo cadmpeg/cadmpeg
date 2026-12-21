@@ -30,6 +30,7 @@ mod fusion_combine_middle_lists;
 mod fusion_combine_patterns;
 mod fusion_combine_producers;
 mod fusion_combine_tools;
+mod fusion_coordinate_system;
 mod fusion_copy_paste;
 mod fusion_cylinder_489;
 mod fusion_extrude_distance_sign;
