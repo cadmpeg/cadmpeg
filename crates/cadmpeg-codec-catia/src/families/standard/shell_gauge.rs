@@ -7,7 +7,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, ShellId, SurfaceId, VertexId};
+use cadmpeg_ir::ids::{
+    BodyId, CoedgeId, CurveId, EdgeId, LoopId, PointId, ShellId, SurfaceId, VertexId,
+};
 use cadmpeg_ir::topology::{AnchoredVertexUse, LoopBoundary, Sense};
 
 const MIN_CLOSED_SHELL_VOLUME_MM3: f64 = 1.0e-3;
@@ -47,8 +49,15 @@ pub(super) fn orient_closed_shell_gauges<'ctx, 'arena: 'ctx>(
         let Some(centroid) = rings_centroid(&rings) else {
             continue;
         };
+        let body = ir
+            .geometry
+            .regions
+            .iter()
+            .find(|region| region.id == shell.region)
+            .map(|region| region.body.clone());
         shells.push(ClosedShell {
             id: shell.id.clone(),
+            body,
             faces,
             rings,
             volume,
@@ -78,6 +87,7 @@ pub(super) fn orient_closed_shell_gauges<'ctx, 'arena: 'ctx>(
 
 struct ClosedShell {
     id: ShellId,
+    body: Option<BodyId>,
     faces: Vec<usize>,
     rings: Vec<Vec<[f64; 3]>>,
     volume: f64,
@@ -342,7 +352,11 @@ fn void_shells(shells: &[ClosedShell]) -> Vec<bool> {
     let mut voids = vec![false; shells.len()];
     for (index, shell) in shells.iter().enumerate() {
         for (other, candidate) in shells.iter().enumerate() {
-            if index == other || candidate.volume.abs() <= shell.volume.abs() {
+            if index == other
+                || shell.body.is_none()
+                || candidate.body != shell.body
+                || candidate.volume.abs() <= shell.volume.abs()
+            {
                 continue;
             }
             if point_in_rings(&candidate.rings, shell.centroid) {
@@ -678,9 +692,13 @@ fn cross(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
 
 #[cfg(test)]
 mod tests {
-    use super::{orient_closed_shell_gauges, reverse_shell_loops, signed_volume, IrIndex};
+    use super::{
+        orient_closed_shell_gauges, reverse_shell_loops, signed_volume, void_shells, ClosedShell,
+        IrIndex,
+    };
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::examples::unit_cube;
+    use cadmpeg_ir::ids::{BodyId, ShellId};
     use cadmpeg_ir::topology::Sense;
 
     fn cube_volume(ir: &cadmpeg_ir::document::CadIr) -> f64 {
@@ -725,5 +743,67 @@ mod tests {
         }
         orient_closed_shell_gauges(EvaluationAdmission::Standard, &mut ir).expect("gauge");
         assert!(cube_volume(&ir) < 0.0);
+    }
+
+    fn box_shell(id: &str, body: &str, half: f64) -> ClosedShell {
+        let corners = |x: f64, y: f64, z: f64| [x * half, y * half, z * half];
+        let quads = [
+            [
+                corners(-1., -1., -1.),
+                corners(-1., 1., -1.),
+                corners(1., 1., -1.),
+                corners(1., -1., -1.),
+            ],
+            [
+                corners(-1., -1., 1.),
+                corners(1., -1., 1.),
+                corners(1., 1., 1.),
+                corners(-1., 1., 1.),
+            ],
+            [
+                corners(-1., -1., -1.),
+                corners(1., -1., -1.),
+                corners(1., -1., 1.),
+                corners(-1., -1., 1.),
+            ],
+            [
+                corners(-1., 1., -1.),
+                corners(-1., 1., 1.),
+                corners(1., 1., 1.),
+                corners(1., 1., -1.),
+            ],
+            [
+                corners(-1., -1., -1.),
+                corners(-1., -1., 1.),
+                corners(-1., 1., 1.),
+                corners(-1., 1., -1.),
+            ],
+            [
+                corners(1., -1., -1.),
+                corners(1., 1., -1.),
+                corners(1., 1., 1.),
+                corners(1., -1., 1.),
+            ],
+        ];
+        let rings: Vec<Vec<[f64; 3]>> = quads.iter().map(|quad| quad.to_vec()).collect();
+        let volume = signed_volume(&rings).expect("box volume");
+        ClosedShell {
+            id: ShellId::mint(format!("catia:test:shell#{id}")).expect("identity grammar"),
+            body: Some(BodyId::mint(format!("catia:test:body#{body}")).expect("identity grammar")),
+            faces: Vec::new(),
+            rings,
+            volume,
+            centroid: [0.13 * half, 0.27 * half, 0.31 * half],
+        }
+    }
+
+    #[test]
+    fn a_shell_inside_another_body_is_not_a_void() {
+        let outer = box_shell("outer", "a", 2.0);
+        let same_body = box_shell("inner", "a", 1.0);
+        let other_body = box_shell("inner", "b", 1.0);
+        assert_eq!(void_shells(&[outer, same_body]), vec![false, true]);
+        let outer = box_shell("outer", "a", 2.0);
+        assert_eq!(void_shells(&[outer, other_body]), vec![false, false]);
     }
 }
