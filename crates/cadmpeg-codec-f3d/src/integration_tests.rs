@@ -44,6 +44,7 @@ mod fusion_occurrence_placements;
 mod fusion_patterns;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;
+mod fusion_sheet_metal_convert;
 mod fusion_shell_removed_faces;
 mod fusion_sketch_origins;
 mod fusion_surface_loft;
