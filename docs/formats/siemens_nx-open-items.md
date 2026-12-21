@@ -905,7 +905,7 @@ Numeric expressions declare their own unit. OM length values of drafting prefere
 
 **Need.** Save an assembly that holds a subassembly, and compare the placement records of the subassembly components with those of the top-level components. Save one assembly in inches and again in millimetres with no other change, also with no length expression, and compare the two files to locate the unit selector. Save an assembly that has `O` children without placements, then place one of them and save again; compare the part references and the object table that they index.
 
-**Conflict.** Positional pairing of the OM object-UUID values of a FastLoad object group with the occurrences of that group disagrees with the part-reference child selection of `siemens_nx.md` §2.3 for a UUID group that covers several child parts.
+**Conflict.** Positional pairing of the OM object-UUID values of a FastLoad object group with the occurrences of that group disagrees with the part-reference child selection of `siemens_nx.md` §2.3 for a UUID group that covers several child parts. The part-reference order can also name another child part than the FastLoad prototype of the same placement; no known field shows which ranks of such an order are right.
 
 ### AM-06. Assembly pattern dimensions
 

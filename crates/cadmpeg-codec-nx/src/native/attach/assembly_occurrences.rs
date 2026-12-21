@@ -142,6 +142,21 @@ fn reference_children<'a>(
         .collect()
 }
 
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Whether any placement that both rules select gets another child file from
+/// the part-reference order than the roster prototype joins.
+fn order_contradicts_roster<'a>(
+    selections: impl IntoIterator<Item = (Option<&'a str>, &'a str)>,
+) -> bool {
+    selections.into_iter().any(|(roster_file, ordered_child)| {
+        roster_file
+            .is_some_and(|file| !file_name(file).eq_ignore_ascii_case(file_name(ordered_child)))
+    })
+}
+
 /// Source of the child part that a placement places.
 #[derive(Debug, Clone, Copy)]
 enum PlacedChild<'a> {
@@ -239,7 +254,31 @@ pub(super) fn attach(
     }
 
     let roster_prototypes = placement_prototypes(ctx, model)?;
-    let named_children = reference_children(placements, &model.om.assembly_children);
+    let mut named_children = reference_children(placements, &model.om.assembly_children);
+    let external_paths = || {
+        model
+            .om
+            .external_references
+            .iter()
+            .map(|reference| reference.path.as_str())
+    };
+    let contradicted =
+        order_contradicts_roster(placements.iter().zip(&roster_prototypes).filter_map(
+            |(placement, roster)| {
+                let prototype = model.structure.prototypes.get((*roster)?)?;
+                let ordered_child = named_children.get(&placement.part_reference)?;
+                Some((
+                    unique_external_filename(&prototype.name, external_paths()),
+                    *ordered_child,
+                ))
+            },
+        ));
+    if contradicted {
+        named_children.clear();
+        losses.push(NxLossCode::AssemblyPlacementOrderContradicted.note(
+            "The NX part-reference child order selects no child part: for a placement that the FastLoad roster also places, it names another child part.".to_owned(),
+        ));
+    }
     let mut children =
         ctx.alloc_filled(placements.len(), None, "NX assembly placement children")?;
     for ((child, placement), roster) in children.iter_mut().zip(placements).zip(&roster_prototypes)
@@ -400,8 +439,8 @@ pub(super) fn attach(
 #[cfg(test)]
 mod tests {
     use super::{
-        external_document, part_length_unit, unique_external_filename, unique_prototype,
-        PartLengthUnit,
+        external_document, order_contradicts_roster, part_length_unit, unique_external_filename,
+        unique_prototype, PartLengthUnit,
     };
     use crate::native::om::ExpressionUnit;
     use cadmpeg_ir::products::ExternalDocument;
@@ -409,6 +448,19 @@ mod tests {
     #[test]
     fn repeated_uses_of_one_prototype_resolve_without_an_ordinal_join() {
         assert_eq!(unique_prototype(3, [0, 0, 0], 1), Some(0));
+    }
+
+    #[test]
+    fn part_reference_order_contradicts_a_roster_join_to_another_file() {
+        assert!(!order_contradicts_roster([
+            (Some("PLATE.prt"), "dir/plate.prt"),
+            (None, "bolt.prt"),
+        ]));
+        assert!(order_contradicts_roster([
+            (Some("plate.prt"), "plate.prt"),
+            (Some("bolt.prt"), "nut.prt"),
+        ]));
+        assert!(!order_contradicts_roster(std::iter::empty()));
     }
 
     #[test]
