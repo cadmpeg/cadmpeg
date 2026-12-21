@@ -46,6 +46,7 @@ pub(crate) enum FeatureClass {
     SplitFace,
     Combine,
     CutWithSurface,
+    Intersect,
     DeleteBody,
     DeleteFace,
     ReplaceFace,
@@ -274,6 +275,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moExtendRefSurface_c" => NativeClassKind::Operation(FeatureClass::ExtendSurface),
         "moRuledSrfFromEdge_c" => NativeClassKind::Operation(FeatureClass::RuledSurface),
         "moSurfCut_c" => NativeClassKind::Operation(FeatureClass::CutWithSurface),
+        "moSculpt_c" => NativeClassKind::Operation(FeatureClass::Intersect),
         "moPlanarSurface_c" => NativeClassKind::PlanarSurface,
         "moDelFace_c" => NativeClassKind::Operation(FeatureClass::DeleteFace),
         "moMoveFace_c" => NativeClassKind::Operation(FeatureClass::MoveFace),
@@ -499,6 +501,7 @@ pub(crate) fn classify_xml_element(tag: &str) -> Option<FeatureClass> {
         "Draft" => FeatureClass::Draft,
         "Combine" => FeatureClass::Combine,
         "CutWithSurface" | "SurfaceCut" => FeatureClass::CutWithSurface,
+        "Intersect" => FeatureClass::Intersect,
         "DeleteBody" | "KeepBody" => FeatureClass::DeleteBody,
         "DeleteFace" => FeatureClass::DeleteFace,
         "ReplaceFace" => FeatureClass::ReplaceFace,
@@ -543,6 +546,7 @@ pub(crate) fn classify_type_token(kind: &str) -> Option<FeatureClass> {
         "Surface-Extend" => FeatureClass::ExtendSurface,
         "Ruled Surface" => FeatureClass::RuledSurface,
         "SurfaceCut" => FeatureClass::CutWithSurface,
+        "Intersect" => FeatureClass::Intersect,
         "DeleteFace" => FeatureClass::DeleteFace,
         "Move Face" => FeatureClass::MoveFace,
         "VarFillet" => FeatureClass::Fillet,
@@ -654,6 +658,7 @@ mod tests {
             ("moCoordSys_c", FeatureClass::CoordinateSystem),
             ("moPLine_c", FeatureClass::SplitFace),
             ("moScale_c", FeatureClass::Scale),
+            ("moSculpt_c", FeatureClass::Intersect),
         ] {
             assert_eq!(
                 classify(&feature("Feature", "localized", "localized", Some(class))),
@@ -679,6 +684,7 @@ mod tests {
             ("3DPoint", FeatureClass::ReferencePoint),
             ("Coordinate System", FeatureClass::CoordinateSystem),
             ("Split Line", FeatureClass::SplitFace),
+            ("Intersect", FeatureClass::Intersect),
         ] {
             assert_eq!(
                 classify(&feature("Feature", "localized", kind, None)),

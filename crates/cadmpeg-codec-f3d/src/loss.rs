@@ -875,6 +875,10 @@ pub(crate) enum F3dLossCode {
     FeatureProfileDensificationCapped,
     /// Extrude profile selections skipped a self-crossing loop split at a local cap.
     FeatureProfileCrossingLoopCapped,
+    /// Extrude profile selections took bounded faces of the curve arrangement as the region.
+    FeatureProfileArrangementRegionAssumed,
+    /// Extrude profile selections took the region set whose boundary equals an after-state cap.
+    FeatureProfileAfterStateCapAssumed,
     /// Extrude profile selections split a self-crossing loop by curve-use counts alone.
     FeatureProfileCrossingLoopAssumed,
     FeatureProfileCoincidentDirectionAssumed,
@@ -1991,6 +1995,10 @@ impl F3dLossCode {
             Self::FeatureProfileCrossingRunsCapped => "feature.profile-crossing-runs-capped",
             Self::FeatureProfileDensificationCapped => "feature.profile-densification-capped",
             Self::FeatureProfileCrossingLoopCapped => "feature.profile-crossing-loop-capped",
+            Self::FeatureProfileArrangementRegionAssumed => {
+                "feature.profile-arrangement-region-assumed"
+            }
+            Self::FeatureProfileAfterStateCapAssumed => "feature.profile-after-state-cap-assumed",
             Self::FeatureProfileCrossingLoopAssumed => "feature.profile-crossing-loop-assumed",
             Self::FeatureProfileLoopFlagsAssumed => "feature.profile-loop-flags-assumed",
             Self::FeatureProfileCoincidentDirectionAssumed => {
@@ -2849,6 +2857,8 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingRunsCapped
             | Self::FeatureProfileDensificationCapped
             | Self::FeatureProfileCrossingLoopCapped
+            | Self::FeatureProfileArrangementRegionAssumed
+            | Self::FeatureProfileAfterStateCapAssumed
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
@@ -3485,6 +3495,8 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingRunsCapped
             | Self::FeatureProfileDensificationCapped
             | Self::FeatureProfileCrossingLoopCapped
+            | Self::FeatureProfileArrangementRegionAssumed
+            | Self::FeatureProfileAfterStateCapAssumed
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
@@ -4285,6 +4297,8 @@ mod tests {
                 "feature.profile-crossing-runs-capped",
                 "feature.profile-densification-capped",
                 "feature.profile-crossing-loop-capped",
+                "feature.profile-arrangement-region-assumed",
+                "feature.profile-after-state-cap-assumed",
                 "feature.profile-crossing-loop-assumed",
                 "feature.profile-coincident-direction-assumed",
                 "feature.profile-coincident-boundary-assumed",

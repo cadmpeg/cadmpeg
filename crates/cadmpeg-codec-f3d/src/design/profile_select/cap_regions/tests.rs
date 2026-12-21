@@ -1673,3 +1673,5 @@ fn sample_points_fused_inside_matches_nested_and_touching_boundaries() {
     assert_eq!(samples[2].1, vec![3]);
     assert!(samples[4].1.is_empty());
 }
+
+mod arrangement;
