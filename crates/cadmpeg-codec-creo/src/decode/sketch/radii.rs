@@ -14,7 +14,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use super::super::feature_history::dimensions::{
     feature_dimension_table_complete, feature_relation_table_complete,
 };
-use super::coordinates::{resolved_section_coordinates, resolved_section_points};
+use super::coordinates::resolved_section_coordinates;
 use super::equations_coordinate::{
     section_equation_function_six_distance_values, section_equation_radius_dimensions,
 };
@@ -55,6 +55,14 @@ pub(in crate::decode) fn resolved_section_radii(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Result<BTreeMap<u32, f64>, cadmpeg_core::CodecError> {
+    let coordinates = resolved_section_coordinates(ctx, definition)?;
+    Ok(section_radii_with_coordinates(definition, &coordinates))
+}
+
+pub(in crate::decode) fn section_radii_with_coordinates(
+    definition: &crate::feature::definitions::FeatureDefinition,
+    radial_coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
+) -> BTreeMap<u32, f64> {
     let mut candidates = BTreeMap::<u32, Vec<f64>>::new();
     for segment in definition
         .segments
@@ -81,14 +89,13 @@ pub(in crate::decode) fn resolved_section_radii(
             }
         }
     }
-    let radial_coordinates = resolved_section_coordinates(ctx, definition)?;
     let ambiguous_point_ids = definition
         .variables
         .as_ref()
         .map(|variables| variables.reconciled_points().ambiguous)
         .unwrap_or_default();
     for constraint in
-        section_equation_radial_constraints(definition, &radial_coordinates, &ambiguous_point_ids)
+        section_equation_radial_constraints(definition, radial_coordinates, &ambiguous_point_ids)
     {
         if constraint.radius.0 == VariableType::Radius {
             if let Some(value) = constraint.radius_value.filter(|value| value.get() > 0.0) {
@@ -98,7 +105,7 @@ pub(in crate::decode) fn resolved_section_radii(
     }
     for (variable, value) in section_equation_function_six_distance_values(
         definition,
-        &radial_coordinates,
+        radial_coordinates,
         &ambiguous_point_ids,
     ) {
         if variable.0 == VariableType::Radius && value.is_finite() && value > 0.0 {
@@ -178,7 +185,10 @@ pub(in crate::decode) fn resolved_section_radii(
             }
         }
     }
-    let points = resolved_section_points(ctx, definition)?;
+    let point = |id| {
+        let [u, v] = *radial_coordinates.get(&id)?;
+        Some([u?, v?])
+    };
     for segment in definition
         .segments
         .iter()
@@ -196,14 +206,14 @@ pub(in crate::decode) fn resolved_section_radii(
         let Some(radius_id) = segment.radius_ref else {
             continue;
         };
-        let Some(center) = segment.center_id.and_then(|id| points.get(&id)) else {
+        let Some(center) = segment.center_id.and_then(point) else {
             continue;
         };
         let endpoint_radii = || {
             segment
                 .point_ids()
                 .into_iter()
-                .filter_map(|id| points.get(&id))
+                .filter_map(point)
                 .map(|point| (point[0] - center[0]).hypot(point[1] - center[1]))
                 .filter(|radius| radius.is_finite() && *radius > EPS_RADIUS_NONZERO)
         };
@@ -323,7 +333,7 @@ pub(in crate::decode) fn resolved_section_radii(
         }
         remaining.retain(|radius_id| !component.contains(radius_id));
     }
-    Ok(radii)
+    radii
 }
 
 pub(super) fn section_relation_length_dimension<'a>(

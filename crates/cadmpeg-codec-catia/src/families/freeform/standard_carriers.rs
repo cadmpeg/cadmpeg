@@ -1737,17 +1737,14 @@ fn apply_explicit_range_to_3d_curve(
     if (lo - k0).abs() <= tol && (hi - k1).abs() <= tol {
         return Some((curve, None));
     }
+    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
     let trimmed = fit_edge_with_error_seeded(
         [lo, hi],
         &[],
         |t| {
-            let point = eval::decode::curve_point(
-                EvaluationAdmission::Standard,
-                &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.clone())),
-                t,
-            )
-            .ok()?
-            .get();
+            let point = eval::decode::curve_point(EvaluationAdmission::Standard, &geometry, t)
+                .ok()?
+                .get();
             Some([point.x, point.y, point.z])
         },
         DIRECTRIX_FIT_TOLERANCE_MM,

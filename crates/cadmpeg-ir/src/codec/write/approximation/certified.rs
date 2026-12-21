@@ -90,6 +90,7 @@ pub(super) fn fit(
     if breaks.len() > MAX_PATCHES {
         return None;
     }
+    let mut nets = None;
     let mut pending = Vec::new();
     for piece in breaks.windows(2).rev() {
         let range = [piece[0], piece[1]];
@@ -100,7 +101,10 @@ pub(super) fn fit(
             {
                 return None;
             }
-            let [speed, acceleration, jerk] = source_bounds::on_span(curve, range)?;
+            if nets.is_none() {
+                nets = Some(source_bounds::prepare(curve)?);
+            }
+            let [speed, acceleration, jerk] = nets.as_ref()?.on_span(range)?;
             (speed, acceleration, jerk, 0.0)
         } else {
             analytic_bounds

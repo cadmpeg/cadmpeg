@@ -156,12 +156,10 @@ pub(super) fn changed_quotient_edges(
     left: &MeshQuotient,
     right: &MeshQuotient,
 ) -> Result<HashSet<usize>, CodecError> {
-    let mut left = left.clone();
-    let mut right = right.clone();
     let mut changed = HashSet::new();
     for node in 0..left.union.len() {
-        let left_root = left.union.find(node)?;
-        let right_root = right.union.find(node)?;
+        let left_root = left.root(node)?;
+        let right_root = right.root(node)?;
         if left_root != right_root
             || left.members(left_root) != right.members(right_root)
             || left.domains[left_root] != right.domains[right_root]

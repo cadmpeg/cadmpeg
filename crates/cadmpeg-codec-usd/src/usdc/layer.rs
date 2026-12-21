@@ -300,7 +300,7 @@ impl Builder<'_, '_> {
             Datum::ListOp(list_op) => {
                 return list_items(key, list_op, |items| {
                     MetaValue::Value(Value::List(list_values(items)))
-                })
+                });
             }
             Datum::Paths(paths) => list(paths.into_iter().map(Value::Path).collect()),
             Datum::Tokens(texts) | Datum::Strings(texts) => {
@@ -343,15 +343,19 @@ impl Builder<'_, '_> {
     /// The children of `node` that `accept` admits, in the order `order`
     /// names them, then the rest in table order.
     fn ordered(&self, node: &Node, accept: impl Fn(&Node) -> bool, order: &[String]) -> Vec<usize> {
+        let mut ranks = std::collections::HashMap::with_capacity(order.len());
+        for (rank, name) in order.iter().enumerate() {
+            ranks.entry(name.as_str()).or_insert(rank);
+        }
         let mut children: Vec<(usize, usize)> = node
             .children
             .iter()
             .filter_map(|child| {
                 let spec = self.nodes.get(*child)?.as_ref()?;
                 accept(spec).then(|| {
-                    let rank = order
-                        .iter()
-                        .position(|name| *name == variant_name(&spec.element))
+                    let rank = ranks
+                        .get(variant_name(&spec.element))
+                        .copied()
                         .unwrap_or(order.len());
                     (rank, *child)
                 })

@@ -62,7 +62,13 @@ pub(super) fn encode_without_unwritable_bodies<T>(
         let reason = error.to_string();
         let owned = owned_records(current);
         let mut named = named_bodies(&owned, &reason);
-        named.retain(|body| current.geometry.bodies.iter().any(|row| &row.id == body));
+        let ids = current
+            .geometry
+            .bodies
+            .iter()
+            .map(|row| &row.id)
+            .collect::<HashSet<_>>();
+        named.retain(|body| ids.contains(body));
         let kept = if named.is_empty() {
             let all = current
                 .geometry
@@ -92,6 +98,7 @@ pub(super) fn encode_without_unwritable_bodies<T>(
                 .collect()
         };
         let mut subset = super::body_subset(current, &kept)?;
+        let kept = kept.iter().collect::<HashSet<_>>();
         subset
             .model
             .tessellations

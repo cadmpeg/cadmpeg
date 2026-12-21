@@ -1,6 +1,7 @@
 use crate::native::attach::feature_projection::hole_axis_placements_for_operations;
 use crate::native::attach::feature_projection::hole_body_projection;
 use crate::native::attach::feature_projection::simple_hole_chamfers;
+use crate::native::attach::feature_projection::HoleGeometry;
 use crate::native::attach::tests::hole_diameters_for_operations;
 use crate::native::attach::tests::simple_hole_diameters;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -165,9 +166,12 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 ("hole-a".to_string(), vec![body.clone()]),
                 ("hole-b".to_string(), vec![body]),
             ]);
-            let inferred =
-                hole_body_projection(&ir, &operations, &std::collections::BTreeMap::new())
-                    .expect("complete bore bijection");
+            let inferred = hole_body_projection(
+                &HoleGeometry::new(&ir),
+                &operations,
+                &std::collections::BTreeMap::new(),
+            )
+            .expect("complete bore bijection");
             assert_eq!(inferred.outputs, outputs);
             assert_eq!(
                 simple_hole_diameters(&ir, &templates, std::slice::from_ref(&group), &outputs,),
@@ -208,9 +212,14 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     ),
                 ])
             );
-            assert!(hole_axis_placements_for_operations(&ir, &operations, &outputs).is_empty());
             assert!(hole_axis_placements_for_operations(
-                &ir,
+                &HoleGeometry::new(&ir),
+                &operations,
+                &outputs
+            )
+            .is_empty());
+            assert!(hole_axis_placements_for_operations(
+                &HoleGeometry::new(&ir),
                 &operations,
                 &std::collections::BTreeMap::new()
             )
@@ -225,7 +234,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             )]);
             assert_eq!(
                 hole_axis_placements_for_operations(
-                    &single_hole,
+                    &HoleGeometry::new(&single_hole),
                     &single_operation,
                     &single_output
                 ),
@@ -259,7 +268,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             .unwrap();
             assert_eq!(
                 hole_axis_placements_for_operations(
-                    &single_hole,
+                    &HoleGeometry::new(&single_hole),
                     &single_operation,
                     &single_output
                 ),
@@ -317,7 +326,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             }
             assert_eq!(
                 hole_axis_placements_for_operations(
-                    &opposite_axis,
+                    &HoleGeometry::new(&opposite_axis),
                     &single_operation,
                     &single_output
                 ),
@@ -377,7 +386,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 hole_diameters_for_operations(&different_radii, &operations, &outputs,).is_empty()
             );
             assert!(hole_body_projection(
-                &different_radii,
+                &HoleGeometry::new(&different_radii),
                 &operations,
                 &std::collections::BTreeMap::new()
             )
@@ -385,7 +394,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             let unresolved_primary =
                 std::collections::BTreeMap::from([(operations[0].clone(), Vec::<BodyId>::new())]);
             assert!(hole_body_projection(
-                &ir,
+                &HoleGeometry::new(&ir),
                 std::slice::from_ref(&operations[0]),
                 &unresolved_primary
             )
@@ -478,7 +487,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             )
             .unwrap();
             assert!(hole_axis_placements_for_operations(
-                &nonparallel,
+                &HoleGeometry::new(&nonparallel),
                 &single_operation,
                 &single_output
             )
@@ -728,7 +737,13 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 }
             }
             assert_eq!(
-                simple_hole_chamfers(default_ctx, &chamfered, &templates, &outputs).unwrap(),
+                simple_hole_chamfers(
+                    default_ctx,
+                    &HoleGeometry::new(&chamfered),
+                    &templates,
+                    &outputs
+                )
+                .unwrap(),
                 std::collections::BTreeMap::from([
                     (
                         "hole-a".into(),
@@ -757,20 +772,29 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 assert_eq!(
                     simple_hole_chamfers(
                         default_ctx,
-                        &chamfered,
+                        &HoleGeometry::new(&chamfered),
                         &templates,
                         &std::collections::BTreeMap::new()
                     )
                     .unwrap(),
-                    simple_hole_chamfers(default_ctx, &chamfered, &templates, &outputs).unwrap()
+                    simple_hole_chamfers(
+                        default_ctx,
+                        &HoleGeometry::new(&chamfered),
+                        &templates,
+                        &outputs
+                    )
+                    .unwrap()
                 );
                 let mut sheet = chamfered.clone();
                 sheet.geometry.bodies[0].kind = BodyKind::Sheet;
-                assert!(
-                    simple_hole_chamfers(default_ctx, &sheet, &templates, &outputs)
-                        .unwrap()
-                        .is_empty()
-                );
+                assert!(simple_hole_chamfers(
+                    default_ctx,
+                    &HoleGeometry::new(&sheet),
+                    &templates,
+                    &outputs
+                )
+                .unwrap()
+                .is_empty());
                 let mut unrelated = chamfered.clone();
                 unrelated.geometry.surfaces.push(Surface {
                     id: SurfaceId::mint("test:model:entity#unrelated-cone")
@@ -805,8 +829,20 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     tolerance: None,
                 });
                 assert_eq!(
-                    simple_hole_chamfers(default_ctx, &unrelated, &templates, &outputs).unwrap(),
-                    simple_hole_chamfers(default_ctx, &chamfered, &templates, &outputs).unwrap()
+                    simple_hole_chamfers(
+                        default_ctx,
+                        &HoleGeometry::new(&unrelated),
+                        &templates,
+                        &outputs
+                    )
+                    .unwrap(),
+                    simple_hole_chamfers(
+                        default_ctx,
+                        &HoleGeometry::new(&chamfered),
+                        &templates,
+                        &outputs
+                    )
+                    .unwrap()
                 );
                 let mut unequal_chamfers = chamfered;
                 let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) =
@@ -832,11 +868,14 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     radius,
                 )
                 .unwrap();
-                assert!(
-                    simple_hole_chamfers(default_ctx, &unequal_chamfers, &templates, &outputs)
-                        .unwrap()
-                        .is_empty()
-                );
+                assert!(simple_hole_chamfers(
+                    default_ctx,
+                    &HoleGeometry::new(&unequal_chamfers),
+                    &templates,
+                    &outputs
+                )
+                .unwrap()
+                .is_empty());
 
                 let mut mismatched = ir;
                 let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =

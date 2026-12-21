@@ -2381,49 +2381,33 @@ impl Graph {
             })
     }
 
-    /// Whether the fin ring of VERTEX `vertex_xmt` names FIN `fin_xmt`. The
-    /// ring starts at the VERTEX `fin` and follows each FIN's
-    /// `next_at_vertex`; it stops at a null pointer, at its first FIN, or
-    /// after one step per FIN.
-    pub(crate) fn vertex_fin_ring_names(&self, vertex_xmt: u32, fin_xmt: u32) -> bool {
-        let Some(first) = self
-            .get(NodeKind::Vertex, vertex_xmt)
-            .and_then(Node::vertex_fields)
-            .and_then(|fields| fields.fin)
-            .map(u32::from)
-            .filter(|&first| first > 1)
-        else {
-            return false;
-        };
-        let mut current = first;
-        for _ in 0..self.kind_count(NodeKind::Fin) {
-            if current == fin_xmt {
-                return true;
+    /// Unique ring owner per FIN. A second distinct owner makes the suffix
+    /// ambiguous; subsequent walks can stop at that suffix.
+    pub(crate) fn fin_ring_vertices(&self) -> BTreeMap<u32, Option<u32>> {
+        let mut owners = BTreeMap::new();
+        for vertex in self.of_kind(NodeKind::Vertex) {
+            let mut current = vertex.vertex_fields().and_then(|fields| fields.fin);
+            for _ in 0..self.kind_count(NodeKind::Fin) {
+                let Some(fin) = current.map(u32::from).filter(|&id| id > 1) else {
+                    break;
+                };
+                match owners.entry(fin) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(Some(vertex.xmt()));
+                    }
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        if entry.get().is_none() || *entry.get() == Some(vertex.xmt()) {
+                            break;
+                        }
+                        entry.insert(None);
+                    }
+                }
+                current = self
+                    .fin_fields_of(fin)
+                    .and_then(|fields| fields.next_at_vertex);
             }
-            let Some(next) = self
-                .fin_fields_of(current)
-                .and_then(|fields| fields.next_at_vertex)
-                .map(u32::from)
-                .filter(|&next| next > 1 && next != first)
-            else {
-                return false;
-            };
-            current = next;
         }
-        false
-    }
-
-    /// The one VERTEX whose fin ring names FIN `fin_xmt`, when exactly one
-    /// does.
-    pub(crate) fn fin_ring_vertex(&self, fin_xmt: u32) -> Option<u32> {
-        let mut naming = self
-            .of_kind(NodeKind::Vertex)
-            .map(Node::xmt)
-            .filter(|&vertex| self.vertex_fin_ring_names(vertex, fin_xmt));
-        match (naming.next(), naming.next()) {
-            (Some(vertex), None) => Some(vertex),
-            _ => None,
-        }
+        owners
     }
 
     /// The fields of VERTEX `vertex_xmt` and the XMT of its POINT, when the

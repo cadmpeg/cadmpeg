@@ -139,8 +139,9 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
+    let topology = super::topology::index(ir);
     for (index, body) in ir.geometry.bodies.iter().enumerate() {
-        let (bytes, ids) = match super::topology::body(ir, body) {
+        let (bytes, ids) = match super::topology::body(&topology, ir, body) {
             Ok(result) => result,
             Err(error) => {
                 dropped(&mut losses, body.id.as_str(), &error.to_string());

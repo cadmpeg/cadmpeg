@@ -2418,15 +2418,17 @@ fn write_faces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
 /// shell as a body boundary only when `next_shell` is null. A wire shell states
 /// its wireframe-edge chain through `edge` and keeps `next_shell` null too.
 fn write_shells(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
-    let mut shell_body: BTreeMap<ShellId, BodyId> = BTreeMap::new();
+    let mut by_body = BTreeMap::new();
+    for region in &sources.ir.geometry.regions {
+        by_body
+            .entry(&region.body)
+            .or_insert_with(Vec::new)
+            .extend(region.stated_shells());
+    }
+    let mut shell_body = BTreeMap::new();
     for body in &sources.ir.geometry.bodies {
-        for region in &sources.ir.geometry.regions {
-            if region.body != body.id {
-                continue;
-            }
-            for shell in region.stated_shells() {
-                shell_body.insert(shell.clone(), body.id.clone());
-            }
+        for shell in by_body.get(&body.id).into_iter().flatten() {
+            shell_body.insert(*shell, &body.id);
         }
     }
     for shell in &sources.ir.geometry.shells {
@@ -2880,12 +2882,7 @@ fn derived_refusal(
 
 /// Whether the model states the curve carrier `id`.
 fn states_curve(sources: &Sources<'_>, id: &CurveId) -> bool {
-    sources
-        .ir
-        .geometry
-        .curves
-        .iter()
-        .any(|curve| &curve.id == id)
+    sources.owners.lines.contains_key(id)
 }
 
 /// The length of the sweep vector of `sweep`, when it is not a unit vector.
@@ -2961,13 +2958,7 @@ fn offset_plan(
     offset: &OffsetSurfaceConstruction,
 ) -> Result<SurfacePlan, CodecError> {
     let refuse = |reason: &str| derived_refusal(sources, surface, "OFFSET_SURF", reason);
-    if !sources
-        .ir
-        .geometry
-        .surfaces
-        .iter()
-        .any(|candidate| &candidate.id == offset.support())
-    {
+    if !sources.owners.surfaces_by_id.contains_key(offset.support()) {
         return Err(refuse("the model states no support surface"));
     }
     if let Some(reason) = offset_refusal(offset) {

@@ -322,18 +322,19 @@ impl CadIr {
         }
         let features: BTreeSet<FeatureId> = self.scope_features(scope).into_iter().collect();
         let occurrences: BTreeSet<OccurrenceId> = self.spanned_occurrences(scope).collect();
+        let parameters: BTreeSet<_> = self
+            .design
+            .parameters
+            .iter()
+            .filter(|record| &record.scope == scope)
+            .map(|record| &record.id)
+            .collect();
         for level in &chain {
             let missing = level
                 .overrides
                 .parameters
                 .keys()
-                .find(|id| {
-                    !self
-                        .design
-                        .parameters
-                        .iter()
-                        .any(|record| &record.id == *id && &record.scope == scope)
-                })
+                .find(|id| !parameters.contains(*id))
                 .map(|id| id.as_str().to_owned())
                 .or_else(|| {
                     level
@@ -400,15 +401,14 @@ fn resolve_nested<'a>(
     record: &'a Occurrence,
 ) -> Vec<NestedOverride> {
     let mut merged: Vec<NestedOverride> = Vec::new();
-    let mut seen: BTreeSet<&OccurrencePath> = BTreeSet::new();
+    let mut seen = std::collections::BTreeMap::<&OccurrencePath, usize>::new();
     for entry in levels.chain(record.overrides.iter()) {
-        if seen.insert(&entry.path) {
+        let Some(&index) = seen.get(&entry.path) else {
+            seen.insert(&entry.path, merged.len());
             merged.push(entry.clone());
             continue;
-        }
-        let Some(held) = merged.iter_mut().find(|held| held.path == entry.path) else {
-            continue;
         };
+        let held = &mut merged[index];
         held.transform = held.transform.or(entry.transform);
         held.suppressed = held.suppressed.or(entry.suppressed);
         held.visible = held.visible.or(entry.visible);

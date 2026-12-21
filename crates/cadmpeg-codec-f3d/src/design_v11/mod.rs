@@ -169,6 +169,7 @@ pub(crate) struct Projected {
 /// remove them from `native_incomplete`. A feature in `incomplete` stays
 /// incomplete.
 pub(crate) use body::restate_split_tool_faces;
+pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
 pub(crate) fn restate_incomplete(
     records: &Records,
     design: &cadmpeg_ir::document::Design,
@@ -909,6 +910,7 @@ pub(crate) fn project_with_states(
                 losses,
             );
             body::restate_split_tool_faces(&ir.design, losses);
+            sketch::restate_derivation_sources(&ir.design, losses);
             extrude::resolve_symmetric_measures(
                 ir,
                 records,
@@ -964,7 +966,6 @@ fn drop_pre_state_records(records: &mut Records) {
     records.sketch_texts = Vec::new();
     records.sketch_surfaces = Vec::new();
     records.sketch_relations = Vec::new();
-    records.sketch_derivations = Vec::new();
     records.design_parameter_companions = Vec::new();
     records.design_dimension_locus_groups = Vec::new();
     records.design_dimension_recipe_records = Vec::new();

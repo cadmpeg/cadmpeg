@@ -1071,25 +1071,24 @@ fn project(
         .collect::<HashMap<_, _>>();
     // An object's shape is its `Shape` property. Other payloads, such as a PartDesign
     // feature's `AddSubShape`, are not bodies of its definition.
-    let mut body_owners = Vec::new();
+    let mut body_owners = HashMap::new();
     for payload in payloads {
         if let Some(property) = property_by_id
             .get(payload.property.as_str())
             .filter(|property| property.name == "Shape")
         {
             if !datum_objects.contains(property.owner.as_str()) {
-                body_owners.push((
-                    crate::native::model_id("body", &payload.id, ""),
-                    property.owner.as_str(),
-                ));
+                body_owners
+                    .entry(crate::native::id_key(&payload.id))
+                    .or_insert(property.owner.as_str());
             }
         }
     }
     let mut bodies_by_owner = HashMap::<&str, Vec<&Body>>::new();
     for body in bodies {
-        if let Some((_, owner)) = body_owners
-            .iter()
-            .find(|(prefix, _)| body.id.as_str().starts_with(prefix.as_str()))
+        if let Some(owner) =
+            crate::native::payload_of(body.id.as_str(), |key| body_owners.contains_key(key))
+                .and_then(|key| body_owners.get(key))
         {
             bodies_by_owner.entry(owner).or_default().push(body);
         }
@@ -1167,6 +1166,7 @@ fn project(
         });
     }
     let mut charged_links = HashSet::new();
+    let mut transforms = HashMap::new();
     let mut occurrences = Vec::new();
     // The container object of each occurrence, parallel to `occurrences`.
     let mut containers: Vec<Option<&str>> = Vec::new();
@@ -1199,6 +1199,8 @@ fn project(
                 dropped_elements: &nodes.dropped_elements,
             },
             &mut Links {
+                transforms: &mut transforms,
+                depth: 0,
                 charged: &mut charged_links,
                 deferred,
             },
@@ -1455,12 +1457,13 @@ fn project(
         })
         .map(|property| property.owner.as_str())
         .collect::<HashSet<_>>();
+    let with_geometry = definitions
+        .iter()
+        .filter(|d| !d.bodies.is_empty() || !d.instance_bodies.is_empty())
+        .filter_map(|d| d.native_ref.as_ref().map(Identity::as_str))
+        .collect::<HashSet<_>>();
     for prototype in link_prototypes {
-        let has_geometry = mesh_owners.contains(prototype)
-            || definitions.iter().any(|definition| {
-                definition.native_ref.as_ref().map(Identity::as_str) == Some(prototype)
-                    && !(definition.bodies.is_empty() && definition.instance_bodies.is_empty())
-            });
+        let has_geometry = mesh_owners.contains(prototype) || with_geometry.contains(prototype);
         if has_geometry
             && !link_objects.contains(prototype)
             && !copied_objects.contains(prototype)
@@ -1666,6 +1669,8 @@ struct Placements<'a> {
 }
 
 struct Links<'a> {
+    transforms: &'a mut HashMap<String, (Prototype, u64)>,
+    depth: u64,
     charged: &'a mut HashSet<String>,
     deferred: &'a mut Vec<Deferred>,
 }
@@ -1690,6 +1695,28 @@ fn linked_prototype_transform(
     links: &mut Links<'_>,
 ) -> Result<Prototype, CodecError> {
     let _depth = ctx.enter_nested("resolve FCStd nested link transform")?;
+    if let Some((value, depth)) = links.transforms.get(&record.object) {
+        // Walk the chain normally if this caller may exceed the nesting limit.
+        if *depth <= ctx.nesting_headroom() {
+            links.depth = *depth;
+            return Ok(value.clone());
+        }
+    }
+    links.depth = 0;
+    let result = compose_prototype(ctx, record, records, placements, links)?;
+    links
+        .transforms
+        .insert(record.object.clone(), (result.clone(), links.depth));
+    Ok(result)
+}
+
+fn compose_prototype(
+    ctx: &DecodeContext<'_>,
+    record: &ProductNodeRecord,
+    records: &HashMap<&str, &ProductNodeRecord>,
+    placements: &Placements<'_>,
+    links: &mut Links<'_>,
+) -> Result<Prototype, CodecError> {
     if record.link_transform() != Some(true) || record.external_document().is_some() {
         return Ok(Prototype::At(Transform::identity()));
     }
@@ -1705,9 +1732,12 @@ fn linked_prototype_transform(
     }
 
     let target_record = records.get(prototype).copied();
-    let nested = target_record.map_or(Ok(Prototype::At(Transform::identity())), |target| {
-        linked_prototype_transform(ctx, target, records, placements, links)
-    });
+    let nested: Result<Prototype, CodecError> =
+        target_record.map_or(Ok(Prototype::At(Transform::identity())), |target| {
+            let result = linked_prototype_transform(ctx, target, records, placements, links)?;
+            links.depth += 1;
+            Ok(result)
+        });
     let nested = match nested? {
         Prototype::At(nested) => nested,
         unknown @ Prototype::Unknown(_) => return Ok(unknown),

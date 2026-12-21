@@ -102,6 +102,14 @@ pub(super) fn decode(
             .collect::<std::collections::BTreeSet<_>>(),
         callouts,
     };
+    let mesh_indices = ir
+        .model
+        .tessellations
+        .iter()
+        .enumerate()
+        .filter(|(_, mesh)| matches!(mesh.of, Meshed::Definition { .. }))
+        .map(|(i, mesh)| (mesh.id.clone(), i))
+        .collect::<HashMap<_, _>>();
     let occurrence_indices_by_id = ir
         .model
         .occurrences
@@ -194,10 +202,9 @@ pub(super) fn decode(
             {
                 continue;
             }
-            let mesh_id = ids::tessellation(kind!("mesh"), target);
-            if let Some(mesh) = ir.model.tessellations.iter_mut().find(|mesh| {
-                mesh.id.as_str() == mesh_id.as_str() && matches!(mesh.of, Meshed::Definition { .. })
-            }) {
+            let mesh_id = TessellationId::from(ids::tessellation(kind!("mesh"), target));
+            if let Some(&index) = mesh_indices.get(&mesh_id) {
+                let mesh = &mut ir.model.tessellations[index];
                 if let Meshed::Definition { visible, .. } = &mut mesh.of {
                     *visible = Some(false);
                 }
@@ -1185,7 +1192,9 @@ fn context_style_message(
     exchange: &Exchange,
 ) -> std::string::String {
     let details = ContextStyleDetails { ids, exchange };
-    format!("STYLED_ITEM #{style_id} has context-dependent style assignments {details}; no presentation context is selected by the neutral model; those source branches remain opaque")
+    format!(
+        "STYLED_ITEM #{style_id} has context-dependent style assignments {details}; no presentation context is selected by the neutral model; those source branches remain opaque"
+    )
 }
 
 struct ScalarStyleIds<'a>(&'a NonemptyGroup<(u64, Color)>);
@@ -1207,7 +1216,9 @@ fn scalar_conflict_message(
     target: &AppearanceTarget,
 ) -> std::string::String {
     let style_ids = ScalarStyleIds(candidates);
-    format!("independent styled items {style_ids} assign conflicting scalar colors to {target:?}; scalar color omitted and appearance bindings retain every assignment")
+    format!(
+        "independent styled items {style_ids} assign conflicting scalar colors to {target:?}; scalar color omitted and appearance bindings retain every assignment"
+    )
 }
 
 pub(super) fn styled_item_target(record: &RawRecord) -> Option<u64> {
@@ -1701,7 +1712,9 @@ fn surface_transparency(
         [(_, transparency)] => Ok(Some(*transparency)),
         _ => {
             let details = TransparencyDetails(&candidates);
-            let message = format!("surface style rendering #{id} has conflicting transparency properties ({details}); transparency omitted");
+            let message = format!(
+                "surface style rendering #{id} has conflicting transparency properties ({details}); transparency omitted"
+            );
             losses.push(StepLossCode::SurfaceTransparencyConflict.note(message));
             Ok(None)
         }

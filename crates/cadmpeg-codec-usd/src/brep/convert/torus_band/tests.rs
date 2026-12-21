@@ -171,7 +171,7 @@ fn face(same_sense: bool, loops: Vec<Vec<Piece>>) -> Brep {
 }
 
 fn band(brep: &Brep, surface: &AnalyticSurface) -> Result<(Option<[f64; 2]>, Turns), String> {
-    tube_band(brep, 0, surface, brep, TOLERANCE, Vec::new())
+    tube_band(brep, 0, surface, brep, TOLERANCE, Vec::new(), None)
 }
 
 fn assert_band(band: Option<[f64; 2]>, low: f64, high: f64) {
@@ -242,7 +242,7 @@ fn the_turn_of_the_upper_loop_adds_to_its_joining_turns() {
         .unwrap()
         .turns;
     assert_turns(&joining, &[(1, [TAU, 0.0])]);
-    let (band, turns) = tube_band(&brep, 0, &surface, &brep, TOLERANCE, joining).unwrap();
+    let (band, turns) = tube_band(&brep, 0, &surface, &brep, TOLERANCE, joining, None).unwrap();
     assert_band(band, PI, 1.5 * PI);
     assert_turns(&turns, &[(1, [TAU, TAU]), (0, [0.0, TAU])]);
 }
@@ -331,7 +331,7 @@ fn other_faces_keep_the_range_of_their_pcurves() {
         (&three, &torus(MAJOR, MINOR)),
         (&half, &torus(MAJOR, MINOR)),
     ] {
-        let (band, turns) = tube_band(brep, 0, surface, brep, TOLERANCE, Vec::new()).unwrap();
+        let (band, turns) = tube_band(brep, 0, surface, brep, TOLERANCE, Vec::new(), None).unwrap();
         assert_eq!(band, None);
         assert!(turns.is_empty());
     }

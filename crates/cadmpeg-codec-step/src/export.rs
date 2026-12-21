@@ -1684,6 +1684,8 @@ impl<'a> Builder<'a> {
             BTreeMap::new();
         let mut dangling_appearance_bindings = BTreeSet::new();
         let mut colorless_appearance_bindings = BTreeSet::new();
+        let mut colored = std::collections::HashSet::new();
+        let mut resolved = Vec::new();
         for binding in &ir.model.appearance_bindings {
             let Some(appearance) = appearances.get(binding.appearance.as_str()).copied() else {
                 dangling_appearance_bindings
@@ -1695,10 +1697,15 @@ impl<'a> Builder<'a> {
                     .insert((binding.id.clone(), binding.appearance.as_str().to_owned()));
                 continue;
             };
+            if let AppearanceTarget::Tessellation(id) = &binding.target.entity {
+                colored.insert(id.as_str());
+            }
+            let hidden = hidden_binding_ids.contains(binding.id.as_str());
+            resolved.push((binding, appearance, color, hidden));
             let spec = ColorSpec {
                 color,
                 appearance: Some(appearance),
-                hidden: hidden_binding_ids.contains(binding.id.as_str()),
+                hidden,
             };
             match &binding.target.entity {
                 AppearanceTarget::Body(id) => {
@@ -1828,10 +1835,7 @@ impl<'a> Builder<'a> {
             else {
                 continue;
             };
-            if ir.model.appearance_bindings.iter().any(|binding| {
-                matches!(&binding.target.entity, AppearanceTarget::Tessellation(id) if id == &mesh.id)
-                    && appearances.get(binding.appearance.as_str()).is_some_and(|appearance| appearance.base_color.is_some())
-            }) {
+            if colored.contains(mesh.id.as_str()) {
                 continue;
             }
             if let Some(item) = self.tessellation_step_refs.get(mesh.id.as_str()).copied() {
@@ -1882,18 +1886,12 @@ impl<'a> Builder<'a> {
             styled.push(self.emit_styled_item(style, *face, spec.hidden));
         }
         let mut direct_unstyled = BTreeSet::new();
-        for binding in &ir.model.appearance_bindings {
+        for (binding, appearance, color, hidden) in resolved {
             if self.written_appearance_bindings.contains(&binding.id)
                 || self.conflicted_appearance_bindings.contains(&binding.id)
             {
                 continue;
             }
-            let Some(appearance) = appearances.get(binding.appearance.as_str()).copied() else {
-                continue;
-            };
-            let Some(color) = appearance.base_color else {
-                continue;
-            };
             let (target, style_kind) = match &binding.target.entity {
                 AppearanceTarget::Face(id) => (
                     self.face_step_refs.get(id.as_str()).copied(),
@@ -1965,11 +1963,7 @@ impl<'a> Builder<'a> {
                 _ => vec![target],
             };
             for target in targets {
-                styled.push(self.emit_styled_item(
-                    style,
-                    target,
-                    hidden_binding_ids.contains(binding.id.as_str()),
-                ));
+                styled.push(self.emit_styled_item(style, target, hidden));
             }
         }
         for body in &ir.geometry.bodies {
@@ -4325,21 +4319,24 @@ impl<'a> Builder<'a> {
         let has_structure = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
             .next()
             .is_some();
+        let mut displayable = std::collections::HashSet::new();
+        if has_structure {
+            for product in &graph.definitions {
+                if !matches!(product.storage, Storage::External(_))
+                    && product.bodies.iter().any(|body| {
+                        self.body_item_refs
+                            .get(body.as_str())
+                            .is_some_and(|items| !items.is_empty())
+                    })
+                {
+                    displayable.insert(&product.id);
+                    displayable.extend(graph.shared_products.get(&product.id));
+                }
+            }
+        }
         for mesh in &ir.model.tessellations {
             let omit_display = match &mesh.of {
-                Meshed::Display { definition } => {
-                    !has_structure
-                        || !graph.definitions.iter().any(|product| {
-                            !matches!(product.storage, Storage::External(_))
-                                && (&product.id == definition
-                                    || graph.shared_products.get(&product.id) == Some(definition))
-                                && product.bodies.iter().any(|body| {
-                                    self.body_item_refs
-                                        .get(body.as_str())
-                                        .is_some_and(|items| !items.is_empty())
-                                })
-                        })
-                }
+                Meshed::Display { definition } => !displayable.contains(definition),
                 Meshed::Presentation { .. } => !self.drawn.meshes.contains(mesh.id.as_str()),
                 _ => false,
             };

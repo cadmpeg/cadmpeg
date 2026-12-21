@@ -4,7 +4,13 @@
 use crate::geometry::nurbs::NurbsCurve;
 use crate::math::Vector3;
 
-pub(super) fn on_span(curve: &NurbsCurve, range: [f64; 2]) -> Option<[f64; 3]> {
+pub(super) struct Nets<'a> {
+    knots: &'a [f64],
+    degree: usize,
+    orders: Vec<Vec<[f64; 4]>>,
+}
+
+pub(super) fn prepare(curve: &NurbsCurve) -> Option<Nets<'_>> {
     if curve.degree() == 0 {
         return None;
     }
@@ -19,17 +25,7 @@ pub(super) fn on_span(curve: &NurbsCurve, range: [f64; 2]) -> Option<[f64; 3]> {
         return None;
     }
     let degree_index = usize::try_from(curve.degree()).ok()?;
-    let active =
-        |i: usize| curve.knots()[i] < range[1] && curve.knots()[i + degree_index + 1] > range[0];
-    let minimum = weights
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| active(*i))
-        .map(|(_, w)| w / maximum)
-        .fold(1.0_f64, f64::min);
-    if minimum <= 0.0 {
-        return None;
-    }
+    let mut orders = Vec::with_capacity(4);
     let mut net: Vec<[f64; 4]> = points
         .iter()
         .zip(&weights)
@@ -45,27 +41,13 @@ pub(super) fn on_span(curve: &NurbsCurve, range: [f64; 2]) -> Option<[f64; 3]> {
         .collect();
     let mut knots = curve.knots().as_slice();
     let mut degree = curve.degree();
-    let mut numerator = [0.0_f64; 4];
-    let mut denominator = [0.0_f64; 4];
     for order in 0..4 {
         if net.iter().flatten().any(|value| !value.is_finite()) {
             return None;
         }
         let d = usize::try_from(degree).ok()?;
-        let active = |i: usize| knots[i] < range[1] && knots[i + d + 1] > range[0];
-        numerator[order] = net
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| active(*i))
-            .map(|(_, p)| Vector3::new(p[0], p[1], p[2]).norm())
-            .fold(0.0, f64::max);
-        denominator[order] = net
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| active(*i))
-            .map(|(_, p)| p[3].abs())
-            .fold(0.0, f64::max);
-        if degree == 0 {
+        if degree == 0 || order == 3 {
+            orders.push(net);
             break;
         }
         if !knots.windows(2).any(|p| p[0] < p[1]) {
@@ -78,7 +60,7 @@ pub(super) fn on_span(curve: &NurbsCurve, range: [f64; 2]) -> Option<[f64; 3]> {
         {
             return None;
         }
-        net = net
+        let next = net
             .windows(2)
             .enumerate()
             .map(|(i, p)| {
@@ -91,20 +73,53 @@ pub(super) fn on_span(curve: &NurbsCurve, range: [f64; 2]) -> Option<[f64; 3]> {
                 std::array::from_fn(|j| (p[1][j] - p[0][j]) * factor)
             })
             .collect();
+        orders.push(net);
+        net = next;
         knots = &knots[1..knots.len() - 1];
         degree -= 1;
     }
-    let position = numerator[0] / minimum;
-    let speed = (numerator[1] + denominator[1] * position) / minimum;
-    let acceleration =
-        (numerator[2] + 2.0 * denominator[1] * speed + denominator[2] * position) / minimum;
-    let jerk = (numerator[3]
-        + 3.0 * denominator[1] * acceleration
-        + 3.0 * denominator[2] * speed
-        + denominator[3] * position)
-        / minimum;
-    let result = [speed, acceleration, jerk];
-    result.iter().all(|v| v.is_finite()).then_some(result)
+    Some(Nets {
+        knots: curve.knots().as_slice(),
+        degree: degree_index,
+        orders,
+    })
+}
+
+impl Nets<'_> {
+    pub(super) fn on_span(&self, range: [f64; 2]) -> Option<[f64; 3]> {
+        // Order r control i has support [U[i+r], U[i+degree+1]].
+        let first = self
+            .knots
+            .get(self.degree + 1..)?
+            .partition_point(|&k| k <= range[0]);
+        let end = self.knots.partition_point(|&k| k < range[1]);
+        let mut minimum = 1.0_f64;
+        let mut numerator = [0.0_f64; 4];
+        let mut denominator = [0.0_f64; 4];
+        for (order, net) in self.orders.iter().enumerate() {
+            for p in net.get(first..end.checked_sub(order)?.min(net.len()))? {
+                if order == 0 {
+                    minimum = minimum.min(p[3]);
+                }
+                numerator[order] = numerator[order].max(Vector3::new(p[0], p[1], p[2]).norm());
+                denominator[order] = denominator[order].max(p[3].abs());
+            }
+        }
+        if minimum <= 0.0 {
+            return None;
+        }
+        let position = numerator[0] / minimum;
+        let speed = (numerator[1] + denominator[1] * position) / minimum;
+        let acceleration =
+            (numerator[2] + 2.0 * denominator[1] * speed + denominator[2] * position) / minimum;
+        let jerk = (numerator[3]
+            + 3.0 * denominator[1] * acceleration
+            + 3.0 * denominator[2] * speed
+            + denominator[3] * position)
+            / minimum;
+        let result = [speed, acceleration, jerk];
+        result.iter().all(|v| v.is_finite()).then_some(result)
+    }
 }
 
 #[cfg(test)]
@@ -113,10 +128,7 @@ mod tests {
     use crate::math::Point3;
 
     fn bounds(curve: &NurbsCurve) -> Option<[f64; 3]> {
-        on_span(
-            curve,
-            crate::eval::nurbs_curve_parameter_domain(curve)?.endpoints(),
-        )
+        prepare(curve)?.on_span(crate::eval::nurbs_curve_parameter_domain(curve)?.endpoints())
     }
 
     #[test]

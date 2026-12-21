@@ -199,7 +199,7 @@ pub fn attribute_facts_with_primary(
         Some(_) => AttributeFactsPath::Terminated,
         None => AttributeFactsPath::Scanned,
     };
-    let instances = readers::entity_51_records(bytes);
+    let instances = readers::entity_51_records_in(bytes, primary);
     let mut unresolved = Vec::new();
     let (definitions, values) = match primary {
         Some(primary) => {
@@ -220,7 +220,7 @@ pub fn attribute_facts_with_primary(
             (declarations, ValueIndex::new(&value_records))
         }
     };
-    let field_names = unique_field_names(readers::field_names_records(bytes));
+    let field_names = unique_field_names(readers::field_names_records_in(bytes, primary));
     let classes = class_facts(&definitions, &field_names, &values, &mut unresolved);
 
     let (instances, duplicated) =

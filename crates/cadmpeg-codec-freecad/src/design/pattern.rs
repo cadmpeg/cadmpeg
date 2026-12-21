@@ -13,7 +13,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{Links, ReadSelection};
 use super::{PropertyRecord, MAX_SKETCH_RECORDS};
-use crate::native::{EntryRecord, LinkTarget, ObjectRecord};
+use crate::native::{LinkTarget, ObjectRecord};
 
 /// The spacing of the instances of one run, in millimetres or degrees.
 #[derive(Debug, Clone, PartialEq)]
@@ -141,13 +141,85 @@ pub(crate) struct ReadPattern {
     pub(super) mode_is_read: bool,
 }
 
+pub(super) struct Index<'a> {
+    stages: HashMap<&'a str, usize>,
+    seeds: Vec<Vec<FeatureId>>,
+    previous: HashMap<&'a str, FeatureId>,
+}
+impl<'a> Index<'a> {
+    pub(super) fn new(
+        objects: &[ObjectRecord],
+        properties: &HashMap<&str, Vec<&'a PropertyRecord>>,
+        features: &HashMap<&str, FeatureId>,
+    ) -> Self {
+        let mut stages = HashMap::new();
+        let mut groups = Vec::new();
+        let mut previous = HashMap::new();
+        for object in objects {
+            let Some(owned) = properties.get(object.id().as_str()) else {
+                continue;
+            };
+            if let Some(members) = super::body_membership_property(owned) {
+                let mut seen = std::collections::HashSet::new();
+                let mut prior: Option<&FeatureId> = None;
+                for member in members
+                    .links()
+                    .iter()
+                    .filter_map(|link| link.as_ref()?.object())
+                {
+                    if seen.insert(member) {
+                        if let Some(id) = prior {
+                            previous.entry(member).or_insert_with(|| id.clone());
+                        }
+                    }
+                    if let Some(id) = features.get(member) {
+                        prior = Some(id);
+                    }
+                }
+            }
+            let Some(transformations) = super::property(owned, "Transformations") else {
+                continue;
+            };
+            let Some(originals) = super::property(owned, "Originals")
+                .filter(|p| !p.links().is_empty())
+                .or_else(|| super::property(owned, "BaseFeature"))
+            else {
+                continue;
+            };
+            let Some(seeds) = originals
+                .links()
+                .iter()
+                .filter_map(|link| link.as_ref()?.object())
+                .map(|id| features.get(id).cloned())
+                .collect::<Option<Vec<_>>>()
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            for stage in transformations
+                .links()
+                .iter()
+                .filter_map(|link| link.as_ref()?.object())
+            {
+                stages.entry(stage).or_insert(groups.len());
+            }
+            groups.push(seeds);
+        }
+        Self {
+            stages,
+            seeds: groups,
+            previous,
+        }
+    }
+}
 /// What the read of a pattern takes from the document beside its properties.
 #[derive(Clone, Copy)]
 pub(super) struct Sources<'a, 'b> {
     pub(super) features: &'a HashMap<&'b str, FeatureId>,
-    pub(super) objects: &'a [ObjectRecord],
+    pub(super) objects: &'a HashMap<&'b str, &'b ObjectRecord>,
+    pub(super) index: &'a Index<'b>,
     pub(super) properties_by_owner: &'a HashMap<&'b str, Vec<&'b PropertyRecord>>,
-    pub(super) entries: &'a [EntryRecord<'a>],
+    pub(super) entries: &'a HashMap<&'a str, &'a [u8]>,
 }
 
 pub(super) fn read(
@@ -175,10 +247,7 @@ pub(super) fn read(
         let mut stages = Vec::new();
         for link in transformations.links() {
             let target = required!(link.as_ref().and_then(LinkTarget::object));
-            let object = required!(sources
-                .objects
-                .iter()
-                .find(|object| object.id().as_str() == target));
+            let object = required!(sources.objects.get(target));
             let owned = required!(sources.properties_by_owner.get(target));
             match required!(read_layout(ctx, &object.type_name, owned, links, sources)?) {
                 ReadLayout::Single(stage) => stages.push(stage),
@@ -247,12 +316,11 @@ fn seeds(
     {
         if let Some(feature) = features.get(target) {
             seeds.push(feature.clone());
-        } else if !objects.iter().any(|object| {
-            object.id().as_str() == target
-                && matches!(
-                    object.type_name.as_str(),
-                    "App::Line" | "App::Plane" | "App::Point" | "App::CoordinateSystem"
-                )
+        } else if !objects.get(target).is_some_and(|object| {
+            matches!(
+                object.type_name.as_str(),
+                "App::Line" | "App::Plane" | "App::Point" | "App::CoordinateSystem"
+            )
         }) {
             return None;
         }
@@ -261,53 +329,12 @@ fn seeds(
 }
 
 fn stage_seeds(stage: &str, sources: Sources<'_, '_>) -> Option<Vec<FeatureId>> {
-    for consumer in sources.objects {
-        let Some(owned) = sources.properties_by_owner.get(consumer.id().as_str()) else {
-            continue;
-        };
-        let Some(transformations) = super::property(owned, "Transformations") else {
-            continue;
-        };
-        if !transformations
-            .links()
-            .iter()
-            .any(|link| link.as_ref().and_then(LinkTarget::object) == Some(stage))
-        {
-            continue;
-        }
-        let Some(originals) = super::property(owned, "Originals")
-            .filter(|property| !property.links().is_empty())
-            .or_else(|| super::property(owned, "BaseFeature"))
-        else {
-            continue;
-        };
-        let seeds = originals
-            .links()
-            .iter()
-            .filter_map(|link| link.as_ref()?.object())
-            .map(|object| sources.features.get(object).cloned())
-            .collect::<Option<Vec<_>>>();
-        if let Some(seeds) = seeds.filter(|seeds| !seeds.is_empty()) {
-            return Some(seeds);
-        }
-    }
-    None
+    let group = *sources.index.stages.get(stage)?;
+    sources.index.seeds.get(group).cloned()
 }
 
 fn implicit_predecessor<'a>(owner: &str, sources: Sources<'a, '_>) -> Option<&'a FeatureId> {
-    sources.objects.iter().find_map(|object| {
-        let owned = sources.properties_by_owner.get(object.id().as_str())?;
-        let members = super::body_membership_property(owned)?;
-        let position = members
-            .links()
-            .iter()
-            .position(|link| link.as_ref().and_then(LinkTarget::object) == Some(owner))?;
-        members.links()[..position]
-            .iter()
-            .rev()
-            .filter_map(|link| link.as_ref()?.object())
-            .find_map(|member| sources.features.get(member))
-    })
+    sources.index.previous.get(owner)
 }
 
 fn read_layout(
@@ -471,7 +498,7 @@ pub(super) fn read_spacing(
     (extent, suffix): (&str, &str),
     count: u32,
     mode: u64,
-    entries: &[EntryRecord],
+    entries: &std::collections::HashMap<&str, &[u8]>,
 ) -> Result<Option<ReadSpacing>, CodecError> {
     let name = |base: &str| format!("{base}{suffix}");
     let list = |name: &str| match super::property(properties, name) {

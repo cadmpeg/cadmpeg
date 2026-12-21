@@ -2613,14 +2613,6 @@ fn section_owner_ranges(
     Ok(ranges)
 }
 
-fn feature_operations(
-    sections: &[ScannedSection<'_>],
-) -> Result<Vec<FeatureOperation>, CodecError> {
-    Ok(feature::operations::project_states(
-        feature_operation_states(sections)?,
-    ))
-}
-
 fn feature_reference_names(sections: &[ScannedSection<'_>]) -> Vec<FeatureReferenceName> {
     let mut records = Vec::new();
     for section in sections
@@ -3186,7 +3178,7 @@ pub(crate) fn scan_bytes<'a>(
     let datum_planes = datum_planes(sections, &mut local_work_cap_losses)?;
     let feature_operation_states = feature_operation_states(sections)?;
     let model_dimensions = model_dimensions(sections)?;
-    let feature_operations = feature_operations(sections)?;
+    let feature_operations = feature::operations::project_states(&feature_operation_states);
     let feature_reference_names = feature_reference_names(sections);
     let structural_feature_ids =
         structural_feature_ids(sections, &surface_rows, &curve_topology_rows)?;

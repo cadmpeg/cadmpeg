@@ -376,15 +376,24 @@ pub(super) fn emit_unknown_annotation_records_dense(
         format,
         ..
     } = *inputs;
-    let mut by_index = FastMap::with_capacity_and_hasher(
-        records.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for (pos, raw) in records.iter().enumerate() {
-        by_index.insert(view.indices[pos], raw.as_ref());
-    }
-    let sourced = annotation_count_dense(records, view, reach, carriers, format)
-        .zip(unknown_sources(out, &by_index, carriers, format));
+    // Duplicate indices historically select the last record here.
+    let duplicates = view.has_duplicates.then(|| {
+        records
+            .iter()
+            .enumerate()
+            .map(|(pos, raw)| (view.indices[pos], raw.as_ref()))
+            .collect::<FastMap<_, _>>()
+    });
+    let lookup = |idx| match &duplicates {
+        Some(map) => map.get(&idx).copied(),
+        None => view.pos_of(idx).map(|pos| records[pos].as_ref()),
+    };
+    let sourced =
+        if let Some(count) = annotation_count_dense(records, view, reach, carriers, format) {
+            unknown_sources(out, lookup, carriers, format).map(|sources| (count, sources))
+        } else {
+            None
+        };
     let Some((count, sources)) = sourced else {
         let built = out.annotation_records.len();
         emit_annotation_records_dense::<false>(ctx, out, records, inputs, id_cache)?;
@@ -774,8 +783,12 @@ pub(super) fn emit_unknown_annotation_records(
     stream: &str,
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let sourced = annotation_count(out, records, by_index, carriers, format)
-        .zip(unknown_sources(out, by_index, carriers, format));
+    let sourced = annotation_count(out, records, by_index, carriers, format).zip(unknown_sources(
+        out,
+        |idx| by_index.get(&idx).copied(),
+        carriers,
+        format,
+    ));
     let Some((count, sources)) = sourced else {
         let built = out.annotation_records.len();
         emit_annotation_records::<false>(ctx, out, records, by_index, carriers, stream, format)?;
@@ -817,9 +830,9 @@ pub(super) fn emit_unknown_annotation_records(
 /// of `out`. `None` where an unknown record's id could equal the id of
 /// another annotation that [`emit_annotation_records`] builds, or where the
 /// id of a matched record does not read back.
-fn unknown_sources(
+fn unknown_sources<'a>(
     out: &AsmBrep,
-    by_index: &FastMap<i64, &Record>,
+    lookup: impl Fn(i64) -> Option<&'a Record>,
     carriers: &Carriers,
     format: IdFormat,
 ) -> Option<FastSet<i64>> {
@@ -860,7 +873,7 @@ fn unknown_sources(
         let Some((kind, index)) = prefixes.unknown(unknown) else {
             continue;
         };
-        let Some(record) = by_index.get(&index) else {
+        let Some(record) = lookup(index) else {
             continue;
         };
         if unknown_kind(record.head()) != kind {

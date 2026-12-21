@@ -310,6 +310,8 @@ struct Builder<'s, 'l, 'c, 'a> {
     appearances: BTreeSet<String>,
     /// Material prims written as physical materials.
     physical_materials: BTreeSet<String>,
+    colliders: BTreeSet<cadmpeg_ir::ids::ColliderId>,
+    assets: BTreeSet<cadmpeg_ir::assets::AssetId>,
     /// Definitions that own a body.
     bodied: BTreeSet<String>,
     /// Definitions whose geometry is a mesh.
@@ -353,6 +355,8 @@ pub(crate) fn build<'a>(
         prototypes: BTreeMap::new(),
         appearances: BTreeSet::new(),
         physical_materials: BTreeSet::new(),
+        colliders: BTreeSet::new(),
+        assets: BTreeSet::new(),
         bodied: BTreeSet::new(),
         meshed: BTreeSet::new(),
         pending_joints: Vec::new(),
@@ -801,18 +805,13 @@ impl Builder<'_, '_, '_, '_> {
                 }
                 match stage.prims.get(source) {
                     Some(source_prim) => {
+                        let start = self.ir.geometry.bodies.len();
                         let bodies = self.brep_array(source_prim, &fallbacks, key, true)?;
                         let local = local_transform(source_prim, &mut self.issues)
                             .ok()
                             .filter(|local| local.matrix != IDENTITY)
                             .and_then(|local| self.transform(&local.matrix));
-                        for body in self
-                            .ir
-                            .geometry
-                            .bodies
-                            .iter_mut()
-                            .filter(|body| bodies.contains(&body.id))
-                        {
+                        for body in &mut self.ir.geometry.bodies[start..] {
                             body.transform = local;
                             body.name = Some(definition_name(prim, key).to_owned());
                         }
@@ -1345,7 +1344,7 @@ impl Builder<'_, '_, '_, '_> {
                 }
             };
             let asset = crate::ids::asset(&identity);
-            if !self.ir.model.assets.iter().any(|known| known.id == asset) {
+            if self.assets.insert(asset.clone()) {
                 let content = match resource {
                     Resource::Embedded { package, name, .. } => {
                         let bytes = package.snapshot.open(self.ctx, &name)?.window().to_vec();

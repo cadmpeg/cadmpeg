@@ -204,6 +204,12 @@ impl NameTable {
         &self.0
     }
 
+    /// Consume the table, retaining its ordered entries without cloning names.
+    #[must_use]
+    pub fn into_entries(self) -> BTreeMap<EntityRef, NameEntry> {
+        self.0
+    }
+
     pub(crate) fn entries_mut(&mut self) -> &mut BTreeMap<EntityRef, NameEntry> {
         &mut self.0
     }
