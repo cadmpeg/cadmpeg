@@ -30,20 +30,20 @@ const PARALLEL_RECORDS: usize = 256;
 /// The most and the fewest records one worker renders into one chunk of
 /// text. An arena of few records splits into chunks of fewer records, so
 /// that a few large records do not render on one worker.
-const CHUNK_RECORDS: usize = 256;
+const CHUNK_RECORDS: usize = 512;
 const MIN_CHUNK_RECORDS: usize = 4;
 
 /// Thresholds for arenas holding large per-record payloads (such as
 /// `design.evaluations` and `process.states`).
 const HEAVY_PARALLEL_RECORDS: usize = 4;
-const HEAVY_CHUNK_RECORDS: usize = 8;
+const HEAVY_CHUNK_RECORDS: usize = 4;
 const HEAVY_MIN_CHUNK_RECORDS: usize = 1;
 
 /// The chunks per worker that an arena of few records splits into.
 const CHUNKS_PER_WORKER: usize = 8;
 
 /// The most bytes of rendered text that wait for the walk.
-const WAITING_BYTES: usize = 16 << 20;
+const WAITING_BYTES: usize = 32 << 20;
 
 pub(crate) trait RecordWeight {
     const HEAVY: bool;
