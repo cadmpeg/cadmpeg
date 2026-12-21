@@ -918,11 +918,6 @@ fn decode_graph(
         )?
     };
 
-    if is_unit {
-        out.mesh_surface_sentinels.clear();
-        out.wire_topologies.clear();
-    }
-
     classify_edge_curve_senses_dense(records, &view, &mut reach_bits);
 
     out.surfaces.reserve(reach_bits.counts.surfaces);

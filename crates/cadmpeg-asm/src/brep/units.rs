@@ -272,8 +272,12 @@ impl AsmBrep {
                 mark_arena!(order, self, faces);
                 mark_arena!(order, self, face_sidedness);
                 mark_arena!(order, self, face_native_keys);
+                mark_arena!(order, self, unbounded_faces);
             }
-            Pass::Shells => mark_arena!(order, self, shells),
+            Pass::Shells => {
+                mark_arena!(order, self, shells);
+                mark_arena!(order, self, unknowns);
+            }
             Pass::Carriers => {
                 mark_arena!(order, self, surfaces);
                 mark_arena!(order, self, curves);
