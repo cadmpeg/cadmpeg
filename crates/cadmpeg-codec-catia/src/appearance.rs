@@ -9,10 +9,12 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
-use crate::families::standard::fbb::standard_face_colors;
+use crate::families::standard::fbb::{standard_face_colors, standard_multi_population_face_colors};
 use crate::native::CatiaNative;
 use crate::value_block::ValueField;
 use cadmpeg_ir::hash::LowerHex;
+
+type PositionalFaceBindings = Option<(Vec<FaceId>, Vec<[u8; 4]>)>;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct TransferResult {
@@ -140,13 +142,10 @@ pub(crate) fn transfer(
         insert_appearance(ctx, ir, packet.rgba())?;
     }
 
-    let positional_colors = match standard_fbb {
-        Some(bytes) => standard_face_colors(ctx, bytes)?,
+    let positional_bindings = match standard_fbb {
+        Some(bytes) => positional_face_bindings(ctx, ir, bytes)?,
         None => None,
     };
-    let positional_bindings = positional_colors
-        .filter(|colors| colors.len() == ir.geometry.faces.len())
-        .and_then(|colors| Some((standard_faces_in_row_order(ir)?, colors)));
     if let Some((faces, colors)) = positional_bindings {
         let compatible = match all_faces.as_slice() {
             [] => body.len() > 1 && colors.as_slice() == body.as_slice(),
@@ -208,6 +207,49 @@ pub(crate) fn transfer(
     Ok(result)
 }
 
+fn positional_face_bindings(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &CadIr,
+    bytes: &[u8],
+) -> Result<PositionalFaceBindings, cadmpeg_core::CodecError> {
+    let scoped = ir
+        .geometry
+        .faces
+        .iter()
+        .any(|face| face.id.as_str().starts_with("catia:standard:population-"));
+    if !scoped {
+        let Some(colors) = standard_face_colors(ctx, bytes)? else {
+            return Ok(None);
+        };
+        if colors.len() != ir.geometry.faces.len() {
+            return Ok(None);
+        }
+        return Ok(standard_faces_in_row_order(ir).map(|faces| (faces, colors)));
+    }
+    let Some(populations) = standard_multi_population_face_colors(bytes) else {
+        return Ok(None);
+    };
+    let Some(face_populations) = standard_population_faces(ir) else {
+        return Ok(None);
+    };
+    let mut faces = Vec::new();
+    let mut colors = Vec::new();
+    for (population, population_faces) in face_populations {
+        let Some(population_colors) = populations.get(population) else {
+            return Ok(None);
+        };
+        if population_colors.len() != population_faces.len() {
+            return Ok(None);
+        }
+        faces.extend(population_faces);
+        colors.extend(population_colors.iter().copied());
+    }
+    if faces.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((faces, colors)))
+}
+
 fn standard_faces_in_row_order(ir: &CadIr) -> Option<Vec<FaceId>> {
     let mut faces = ir
         .geometry
@@ -224,6 +266,37 @@ fn standard_faces_in_row_order(ir: &CadIr) -> Option<Vec<FaceId>> {
         .enumerate()
         .map(|(expected, (row, id))| (row == expected).then(|| id.clone()))
         .collect()
+}
+
+fn standard_population_faces(ir: &CadIr) -> Option<BTreeMap<usize, Vec<FaceId>>> {
+    let mut populations: BTreeMap<usize, Vec<(usize, FaceId)>> = BTreeMap::new();
+    for face in &ir.geometry.faces {
+        let (population, row) = standard_face_population_row(face.id.as_str())?;
+        populations
+            .entry(population)
+            .or_default()
+            .push((row, face.id.clone()));
+    }
+    let mut ordered = BTreeMap::new();
+    for (population, mut rows) in populations {
+        rows.sort_unstable_by_key(|(row, _)| *row);
+        let faces = rows
+            .into_iter()
+            .enumerate()
+            .map(|(expected, (row, id))| (row == expected).then_some(id))
+            .collect::<Option<Vec<_>>>()?;
+        ordered.insert(population, faces);
+    }
+    Some(ordered)
+}
+
+fn standard_face_population_row(id: &str) -> Option<(usize, usize)> {
+    if let Some(row) = id.strip_prefix("catia:standard:face#") {
+        return Some((0, row.parse().ok()?));
+    }
+    let rest = id.strip_prefix("catia:standard:population-")?;
+    let (population, row) = rest.split_once("/face#")?;
+    Some((population.parse().ok()?, row.parse().ok()?))
 }
 
 fn copy_face_ids(ir: &CadIr) -> Vec<FaceId> {
@@ -1091,6 +1164,88 @@ mod tests {
                 .count(),
             6
         );
+    }
+
+    fn population_model(counts: &[usize]) -> CadIr {
+        let mut ir = model(0);
+        for (population, count) in counts.iter().copied().enumerate() {
+            for index in 0..count {
+                let id = if population == 0 {
+                    format!("catia:standard:face#{index}")
+                } else {
+                    format!("catia:standard:population-{population}/face#{index}")
+                };
+                ir.geometry.faces.push(Face {
+                    id: FaceId::mint(id).expect("identity grammar"),
+                    shell: ShellId::mint("catia:test:shell#shell").expect("identity grammar"),
+                    surface: SurfaceId::mint(format!(
+                        "catia:test:surface#surface-{population}-{index}"
+                    ))
+                    .expect("identity grammar"),
+                    sense: Sense::Forward,
+                    loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+                    name: None,
+                    color: None,
+                    tolerance: None,
+                });
+            }
+        }
+        ir
+    }
+
+    fn two_population_brep() -> Vec<u8> {
+        let mut bytes = six_face_brep([0xd2, 0xd2, 0xff, 0xff]);
+        bytes.push(0x00);
+        bytes.extend(six_face_brep([0xd1, 0x1a, 0x1f, 0xff]));
+        bytes
+    }
+
+    #[test]
+    fn population_face_colors_bind_each_transferred_standard_population() {
+        let mut ir = population_model(&[6, 6]);
+        let result = crate::test_support::with_service_context(|ctx| {
+            transfer(
+                ctx,
+                &mut ir,
+                &CatiaNative::default(),
+                &crate::decode::ModelingGraphScope::Unscoped,
+                Some(&two_population_brep()),
+            )
+        })
+        .expect("transfer the appearance");
+        assert_eq!(result.decoded_packets(), 0);
+        assert_eq!(result.emitted_bindings, 12);
+        let mut seen = std::collections::BTreeSet::new();
+        for binding in &ir.model.appearance_bindings {
+            let AppearanceTarget::Face(id) = &binding.target.entity else {
+                panic!("population FBB rows bind to standard faces");
+            };
+            seen.insert(id.as_str().to_owned());
+            if id.as_str().starts_with("catia:standard:population-1/") {
+                assert!(binding.appearance.as_str().contains("d11a1fff"));
+            } else {
+                assert!(id.as_str().starts_with("catia:standard:face#"));
+                assert!(binding.appearance.as_str().contains("d2d2ffff"));
+            }
+        }
+        assert_eq!(seen.len(), 12);
+    }
+
+    #[test]
+    fn population_face_colors_require_matching_population_counts() {
+        let mut ir = population_model(&[6, 5]);
+        let result = crate::test_support::with_service_context(|ctx| {
+            transfer(
+                ctx,
+                &mut ir,
+                &CatiaNative::default(),
+                &crate::decode::ModelingGraphScope::Unscoped,
+                Some(&two_population_brep()),
+            )
+        })
+        .expect("transfer the appearance");
+        assert_eq!(result.emitted_bindings, 0);
+        assert!(ir.model.appearance_bindings.is_empty());
     }
 
     #[test]

@@ -86,22 +86,47 @@ pub(crate) fn standard_face_colors(
     let Some(face_run) = selected_standard_run(ctx, bytes)? else {
         return Ok(None);
     };
-    let start = face_run.face_start();
-    let count = face_run.face_count();
-    let Some(marker) = bytes
-        .get(start..start + fbb_row::ALPHA)
-        .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
-    else {
-        return Ok(None);
+    Ok(face_run_colors(
+        bytes,
+        face_run.face_start(),
+        face_run.face_count(),
+    ))
+}
+
+/// RGBA display colors for each source-ordered standard face population.
+pub(crate) fn standard_multi_population_face_colors(bytes: &[u8]) -> Option<Vec<Vec<[u8; 4]>>> {
+    let layouts = fbb_population_layouts(bytes);
+    let runs: Vec<(usize, usize)> = if layouts.len() >= 2 {
+        layouts
+            .iter()
+            .map(|layout| (layout.face_run.face_start(), layout.face_run.face_count()))
+            .collect()
+    } else {
+        let ranges = crate::container::fbb_run_ranges(bytes);
+        if ranges.len() < 2 {
+            return None;
+        }
+        ranges
+            .into_iter()
+            .map(|range| (range.start, range.len() / fbb_row::LEN))
+            .collect()
     };
+    let mut populations = Vec::with_capacity(runs.len());
+    for (start, count) in runs {
+        populations.push(face_run_colors(bytes, start, count)?);
+    }
+    Some(populations)
+}
+
+fn face_run_colors(bytes: &[u8], start: usize, count: usize) -> Option<Vec<[u8; 4]>> {
+    let marker = bytes
+        .get(start..start + fbb_row::ALPHA)
+        .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())?;
     let mut colors = Vec::new();
     for index in 0..count {
-        let Some(row) = bytes.get(start + index * fbb_row::LEN..start + (index + 1) * fbb_row::LEN)
-        else {
-            return Ok(None);
-        };
+        let row = bytes.get(start + index * fbb_row::LEN..start + (index + 1) * fbb_row::LEN)?;
         if row[..fbb_row::ALPHA] != marker {
-            return Ok(None);
+            return None;
         }
         colors.push([
             row[fbb_row::RED],
@@ -110,7 +135,7 @@ pub(crate) fn standard_face_colors(
             row[fbb_row::ALPHA],
         ]);
     }
-    Ok(Some(colors))
+    Some(colors)
 }
 
 fn trim_frame_vectors(
@@ -1134,7 +1159,7 @@ pub(crate) fn largest_fbb_run(bytes: &[u8]) -> Option<FbbFaceRun> {
 
 #[cfg(test)]
 mod appearance_tests {
-    use super::standard_face_colors;
+    use super::{standard_face_colors, standard_multi_population_face_colors};
 
     #[test]
     fn face_colors_are_abgr_and_require_one_marker_family() {
@@ -1152,6 +1177,24 @@ mod appearance_tests {
             crate::test_support::with_service_context(|ctx| standard_face_colors(ctx, &mixed))
                 .expect("compute the standard face colors"),
             None
+        );
+    }
+
+    #[test]
+    fn population_face_colors_follow_source_ordered_runs() {
+        let mut bytes = vec![
+            0xb0, 4, 4, 0xff, 0xff, 0, 0, 0xd2, 0xb0, 4, 4, 0xff, 0xff, 0, 0, 0xd2,
+        ];
+        bytes.push(0x00);
+        bytes.extend([
+            0x30, 4, 4, 0xff, 0x99, 0x1f, 0x1a, 0xd1, 0x30, 4, 4, 0xff, 0xff, 0xe0, 0x3d, 0x14,
+        ]);
+        assert_eq!(
+            standard_multi_population_face_colors(&bytes),
+            Some(vec![
+                vec![[0xd2, 0, 0, 0xff], [0xd2, 0, 0, 0xff]],
+                vec![[0xd1, 0x1a, 0x1f, 0x99], [0x14, 0x3d, 0xe0, 0xff]],
+            ])
         );
     }
 }
