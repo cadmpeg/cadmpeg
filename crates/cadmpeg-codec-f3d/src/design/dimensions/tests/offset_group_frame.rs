@@ -281,3 +281,50 @@ fn a_one_operand_frame_does_not_repeat_the_offset_of_its_locus_group() {
         );
     }
 }
+
+#[test]
+fn a_covered_annotation_frame_does_not_emit_a_redundant_native_constraint() {
+    let placement = placement();
+    let sketch = neutral_sketch_id(&placement);
+    let curves = [curve(40, 0), curve(41, 7), curve(42, 0), curve(43, 8)];
+    let entities = curves
+        .iter()
+        .zip([0.0, 2.0, 10.0, 12.0])
+        .map(|(curve, v)| {
+            SketchEntity::new(
+                entity_id(curve.record_index),
+                sketch.clone(),
+                SketchGeometry::line(Point2::new(0.0, v), Point2::new(10.0, v)).unwrap(),
+            )
+            .with_native_ref(Some(curve.id.clone()))
+        })
+        .collect::<Vec<_>>();
+    let constraints = project_dimension_constraints(
+        &crate::design::dimensions::DimensionConstraintInputs {
+            placements: &[placement],
+            parameters: &[parameter()],
+            owners: &[owner()],
+            pairs: &[],
+            groups: &[group()],
+            annotation_frames: &[frame()],
+            null_pairs: &[],
+            companions: &[companion()],
+            recipe_records: &[],
+            points: &[],
+            curves: &curves,
+            entities: &entities,
+        },
+        &[],
+    );
+    assert!(constraints.iter().any(|constraint| matches!(
+        constraint.definition,
+        SketchConstraintDefinition::Offset {
+            parameter: Some(_),
+            ..
+        }
+    )));
+    assert!(constraints.iter().all(|constraint| !matches!(
+        constraint.definition,
+        SketchConstraintDefinition::Native { .. }
+    )));
+}
