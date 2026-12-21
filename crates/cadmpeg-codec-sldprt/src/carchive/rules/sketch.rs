@@ -1622,6 +1622,15 @@ pub(crate) fn polygon(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
 }
 
 /// `linpatt` (inside `sketch`).
+/// The bytes before a linear pattern's directions at the reader's position: u32 `1` (or u16
+/// `1` twice), or u16 `0` and u32 `1`, then the first direction's object.
+fn pattern_directions_lead(r: &Reader<'_>) -> Option<usize> {
+    if (r.eq(r.p, &[1, 0, 0, 0]) || r.eq(r.p, &[1, 0, 1, 0])) && objat(r, r.p + 4) {
+        return Some(4);
+    }
+    (r.zeros(r.p, 2) && r.eq(r.p + 2, &[1, 0, 0, 0]) && objat(r, r.p + 6)).then_some(6)
+}
+
 fn linpatt(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     r.u32()?;
     r.u32()?;
@@ -1636,8 +1645,8 @@ fn linpatt(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
         }
     }
     r.u16()?;
-    if (r.eq(r.p, &[1, 0, 0, 0]) || r.eq(r.p, &[1, 0, 1, 0])) && objat(r, r.p + 4) {
-        r.skip(4);
+    if let Some(lead) = pattern_directions_lead(r) {
+        r.skip(lead);
         for di in 0..2 {
             let outer = r.st.sk.pattern_direction();
             r.st.sk.set_pattern_direction(true);
@@ -6872,12 +6881,16 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
         }
         return Ok(());
     }
-    if reader.zeros(at, 1)
-        && matches!(reader.byte(at + 1)?, 2..=4)
-        && reader.zeros(at + 2, 1)
-        && objat(reader, at + 3)
-    {
-        reader.skip(3);
+    if let Some(lead) = [1_usize, 3].into_iter().find(|&lead| {
+        reader.zeros(at, lead)
+            && reader
+                .byte(at + lead)
+                .is_ok_and(|kind| matches!(kind, 2..=4))
+            && reader.zeros(at + lead + 1, 1)
+            && objat(reader, at + lead + 2)
+    }) {
+        // One or three zero bytes, the kind byte and a zero byte before the next object.
+        reader.skip(lead + 2);
         return Ok(());
     }
     let zeros_ = if matches!(reader.byte(at + 1)?, 2..=4) && reader.zeros(at + 2, 3) {
@@ -7950,6 +7963,25 @@ fn comp_profile_id_end(r: &Reader<'_>, at: usize) -> Option<usize> {
         .flatten()
 }
 
+/// The zero runs that can stand before an owner block's fixed bytes after a profile.
+const OWNER_HEAD_ZEROS: [usize; 8] = [0, 2, 4, 8, 10, 12, 14, 16];
+/// The fixed bytes of a feature block before its tail record.
+const OWNER_BLOCK_FIXED: usize = 35;
+
+/// Whether an owner feature's block head stands at `at`: u32 `1` and four zero bytes, or zero
+/// bytes, and then the block's fixed bytes and its tail record.
+fn owner_head_at(r: &Reader<'_>, at: usize) -> Res<bool> {
+    if r.eq(at, &[1, 0, 0, 0]) && r.zeros(at + 4, 4) {
+        return Ok(true);
+    }
+    for z in OWNER_HEAD_ZEROS {
+        if r.zeros(at, z) && super::feature::tailat(r, at + z + OWNER_BLOCK_FIXED)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// `moCompProfile_c`, `moCompReferenceCurve_c` (`compprofile`).
 /// The zero bytes that open a component profile's identifier block, and that end it.
 const COMP_PROFILE_ID_LEAD: usize = 12;
@@ -8153,7 +8185,8 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
         && r.zeros(r.p + COMP_PROFILE_ID_LEAD + 12, 4)
         && r.zeros(r.p + COMP_PROFILE_ID_TAIL, COMP_PROFILE_ID_LEAD)
         && (super::feature::word_lead_at(r, r.p + COMP_PROFILE_ID_TAIL + COMP_PROFILE_ID_LEAD)
-            || super::feature::objat(r, r.p + COMP_PROFILE_ID_TAIL + COMP_PROFILE_ID_LEAD))
+            || super::feature::objat(r, r.p + COMP_PROFILE_ID_TAIL + COMP_PROFILE_ID_LEAD)
+            || owner_head_at(r, r.p + COMP_PROFILE_ID_TAIL + COMP_PROFILE_ID_LEAD)?)
     {
         // Twelve zero bytes, i32 `-1`, an identifier, a u32, u32 `0`, a u32 and twelve zero bytes
         // before the owner's block tail or the next object.

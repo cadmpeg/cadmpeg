@@ -259,3 +259,18 @@ fn the_relation_manager_reads_a_parameter_with_its_name_object_in_place() {
     assert_eq!(end, env);
     assert_eq!(counter, 22);
 }
+
+#[test]
+fn visual_properties_in_a_fold_can_end_before_the_fold_identities() {
+    let mut bytes = vec![0; 26];
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend([3, 0, 4, 0]);
+    bytes.extend(crate::test_support::carchive::declaration("moCompFace_c"));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(18000));
+    assert_eq!(super::fold_identities_after(&reader, 0), None);
+    reader.open.push((Arc::from("moUnFold_c"), 0));
+    assert_eq!(super::fold_identities_after(&reader, 0), Some(26));
+}
