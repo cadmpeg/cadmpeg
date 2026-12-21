@@ -338,8 +338,9 @@ pub(crate) enum F3dLossCode {
     AssemblyAdditionalOwnerMotionAssumed,
     AssemblyExtendedTailAssumed,
     AssemblyExtendedTypedTailAssumed,
-    /// A registered `Assemble` scope whose omitted or referenced tail slot the
-    /// version-three grammar does not read; the decoder drops the scope.
+    /// A registered `Assemble` scope with a reference in its tail slot that the
+    /// version-three grammar does not read; the decoder keeps the scope
+    /// without the reference.
     AssemblyTailSlotUnverified,
     /// A joint operand path continues inside an unmerged inserted document; the
     /// remaining keys stay a nested occurrence path.

@@ -569,18 +569,15 @@ fn decode_header_chunk(
             }
             continue;
         };
-        if let Some(loss) = super::assembly_v3::unverified_short_closing_slot(
+        if !should_keep_scope(mode, &scope.kind(), header.record_index, owner_targets) {
+            continue;
+        }
+        losses.extend(super::assembly_v3::unverified_slot_reference(
             bytes,
             &scope,
             type_guid,
             stream_types,
-        ) {
-            losses.push(loss);
-            continue;
-        }
-        if !should_keep_scope(mode, &scope.kind(), header.record_index, owner_targets) {
-            continue;
-        }
+        ));
         // Alignment and component-pattern scopes prove their occurrence
         // paths with parameter-owner backlinks. Read those headers only
         // when the model has carriers that can use them.
@@ -3417,16 +3414,9 @@ fn plain_scope_tail(
         state,
         slot_at: cursor,
     };
-    // A registered `Assemble` scope can omit the slot or store a reference in
-    // it. A null slot and a reference start with different bytes, and an
-    // omitted slot ends the tail at another offset, so at most one reading
-    // closes at the paired header.
-    OptionalTailReference::ALL
-        .into_iter()
-        .filter(|slot| assemble.is_some() || *slot != OptionalTailReference::Absent)
-        .find_map(|slot| {
-            plain_scope_tail_after_slot(bytes, kind_end, paired_at, assemble, &head, slot)
-        })
+    OptionalTailReference::ALL.into_iter().find_map(|slot| {
+        plain_scope_tail_after_slot(bytes, kind_end, paired_at, assemble, &head, slot)
+    })
 }
 
 /// The fields of a plain scope tail before the reference slot.
@@ -3468,9 +3458,6 @@ fn plain_scope_tail_after_slot(
             Some(named_scope_reference(bytes, &mut cursor)?.into_local()?)
         }
     };
-    if cursor.checked_sub(slot_at)? != slot.width() {
-        return None;
-    }
     let previous_history_state_id = cursor.checked_sub(kind_end)?;
     let epoch_at =
         cursor.checked_add(named_tail::EVALUATION_EPOCH - named_tail::PREVIOUS_HISTORY_STATE_ID)?;
@@ -3493,8 +3480,8 @@ fn plain_scope_tail_after_slot(
     };
     // The 78-byte form stores `01` before the no-result and rolled-back
     // flags; the 77-byte form omits it and has no extra references, except in
-    // the short closing form of an `Assemble` scope. Only that form omits the
-    // slot or stores a reference in it.
+    // the short closing form of an `Assemble` scope. Only the 78-byte form and
+    // that form store a reference in the slot, and only that form omits it.
     let long_form = (slot != OptionalTailReference::Absent
         && bytes.get(cursor) == Some(&1)
         && flag(cursor + 1)

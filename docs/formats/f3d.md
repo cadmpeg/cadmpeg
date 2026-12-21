@@ -2704,10 +2704,11 @@ reference of the extended tail below, the tail is 119 bytes, and the previous
 history word is at tail offset 63. The 108-, 109- and 119-byte tails store no
 byte `1` before the two boolean bytes. A null slot and a reference start with
 different bytes, and a tail without the slot ends at another offset, so at most
-one of these readings ends at the paired header. When the version-3 grammar
-does not read a 108- or 119-byte tail of the registered `Assemble` type, the
-decoder drops the scope and reports `assembly.tail-slot-unverified`. The paired
-indexed header closes the scope with the same record identity. The span from primary to paired header is
+one of these readings ends at the paired header. Only the version-3 grammar
+checks the type of the slot reference. When it does not read a 119-byte tail of
+the registered `Assemble` type, the decoder keeps the scope without the slot
+reference and reports `assembly.tail-slot-unverified`. The paired indexed
+header closes the scope with the same record identity. The span from primary to paired header is
 `190 + (R + 12 + A) * W + 128 * M + 4 * E + S + (W - 1) * C`, where `M` is the
 number of explicit connector matrices. The span formulas of this section count
 a stored feature-family name of eight UTF-16 code units. A name of `n` code

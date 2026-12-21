@@ -28,7 +28,21 @@ fn short_closing_fixture_with_slot(
     associated: [u32; 2],
     slot: OptionalTailReference,
 ) -> (Vec<u8>, DesignParameterScope, StreamTypes<'static>) {
-    let (bytes, mut scope, _, mut types) = fixture(false, false, false, 8);
+    let (bytes, scope, _, types) = short_closing_fixture_with_owners(associated, slot);
+    (bytes, scope, types)
+}
+
+/// [`short_closing_fixture_with_slot`] with the alignment owners of the scope.
+fn short_closing_fixture_with_owners(
+    associated: [u32; 2],
+    slot: OptionalTailReference,
+) -> (
+    Vec<u8>,
+    DesignParameterScope,
+    Vec<DesignParameterOwner>,
+    StreamTypes<'static>,
+) {
+    let (bytes, mut scope, owners, mut types) = fixture(false, false, false, 8);
     let ordinal_at = usize::try_from(scope.feature_ordinal_offset()).unwrap();
     let mut out = bytes[..ordinal_at].to_vec();
     out.extend(1_u32.to_le_bytes());
@@ -65,7 +79,7 @@ fn short_closing_fixture_with_slot(
             draft.paired_byte_offset = u64_from_index(end);
         })
         .unwrap();
-    (out, scope, types)
+    (out, scope, owners, types)
 }
 
 #[test]
@@ -124,8 +138,8 @@ fn the_short_closing_tail_reads_each_reference_slot_form() {
         (OptionalTailReference::Null, SLOT_AT + 1),
         (OptionalTailReference::Present, SLOT_AT + 11),
     ] {
-        let (bytes, scope, types) =
-            short_closing_fixture_with_slot([SCOPE, SECOND_CONSTRUCTION], slot);
+        let (bytes, scope, owners, types) =
+            short_closing_fixture_with_owners([SCOPE, SECOND_CONSTRUCTION], slot);
         let grammar = parse(&bytes, &scope, &types).unwrap();
         assert_eq!(
             grammar.additional_tail_reference,
@@ -137,15 +151,37 @@ fn the_short_closing_tail_reads_each_reference_slot_form() {
         );
         assert_eq!(grammar.tail_links.unwrap().count.value, 2, "{slot:?}");
 
-        let parsed = parse_scope(&bytes, &scope).expect("the Assemble scope");
+        let mut parsed = parse_scope(&bytes, &scope).expect("the Assemble scope");
+        parsed.id.clone_from(&scope.id);
         assert_eq!(parsed.paired_byte_offset(), scope.paired_byte_offset());
         assert_eq!(
             parsed.previous_history_state_id_offset(),
             Some(scope.feature_ordinal_offset() + previous_history),
             "{slot:?}"
         );
+        assert_eq!(short_closing_slot(&parsed), Some(slot));
         assert!(
-            unverified_short_closing_slot(&bytes, &parsed, Some(TYPE_GUID), &types).is_none(),
+            unverified_slot_reference(&bytes, &parsed, Some(TYPE_GUID), &types).is_none(),
+            "{slot:?}"
+        );
+        let alignment = crate::test_support::with_decode_context(|ctx| {
+            super::super::super::assembly_alignment::exact_assembly_alignment_with_types(
+                ctx,
+                &bytes,
+                &IndexedRecordOffsets::build(&bytes),
+                &parsed,
+                &owners,
+                &types,
+            )
+        })
+        .unwrap()
+        .unwrap_or_else(|| panic!("the joint alignment of the {slot:?} slot form"));
+        assert!(
+            valid_alignment(&parsed, &alignment, &types, &owners),
+            "{slot:?}"
+        );
+        assert_eq!(
+            alignment.additional_tail_reference, grammar.additional_tail_reference,
             "{slot:?}"
         );
         let wire = json::to_value(&parsed).unwrap();
@@ -172,7 +208,7 @@ fn a_slot_reference_needs_a_target_of_the_registered_slot_type() {
         assert!(parse(&bytes, &scope, &types).is_none(), "{what}");
         let parsed = parse_scope(&bytes, &scope).expect("the scope envelope");
         assert_eq!(
-            unverified_short_closing_slot(&bytes, &parsed, Some(TYPE_GUID), &types)
+            unverified_slot_reference(&bytes, &parsed, Some(TYPE_GUID), &types)
                 .map(|loss| loss.code),
             Some(crate::loss::F3dLossCode::AssemblyTailSlotUnverified.kind()),
             "{what}"
@@ -215,9 +251,9 @@ fn a_slot_reference_without_its_marker_is_refused() {
 }
 
 #[test]
-fn an_omitted_or_referenced_slot_without_the_registered_record_type_is_dropped_with_a_loss() {
-    for (slot, dropped) in [
-        (OptionalTailReference::Absent, true),
+fn only_a_slot_reference_that_the_grammar_does_not_read_reports_a_loss() {
+    for (slot, unverified) in [
+        (OptionalTailReference::Absent, false),
         (OptionalTailReference::Null, false),
         (OptionalTailReference::Present, true),
     ] {
@@ -230,10 +266,11 @@ fn an_omitted_or_referenced_slot_without_the_registered_record_type_is_dropped_w
             }
             assert!(parse(&bytes, &scope, &types).is_none(), "{slot:?} {row:?}");
             let parsed = parse_scope(&bytes, &scope).expect("the scope envelope");
+            assert_eq!(short_closing_slot(&parsed), Some(slot));
             assert_eq!(
-                unverified_short_closing_slot(&bytes, &parsed, Some(TYPE_GUID), &types)
+                unverified_slot_reference(&bytes, &parsed, Some(TYPE_GUID), &types)
                     .map(|loss| loss.code),
-                dropped.then(|| crate::loss::F3dLossCode::AssemblyTailSlotUnverified.kind()),
+                unverified.then(|| crate::loss::F3dLossCode::AssemblyTailSlotUnverified.kind()),
                 "{slot:?} {row:?}"
             );
         }
@@ -244,13 +281,13 @@ fn an_omitted_or_referenced_slot_without_the_registered_record_type_is_dropped_w
 fn the_slot_loss_needs_the_registered_assemble_class_type() {
     let (bytes, scope, mut types) = short_closing_fixture_with_slot(
         [SCOPE, SECOND_CONSTRUCTION],
-        OptionalTailReference::Absent,
+        OptionalTailReference::Present,
     );
     types.remove(&u64::from(SCOPE));
     let parsed = parse_scope(&bytes, &scope).expect("the scope envelope");
     for type_guid in [None, Some(JOINT_TYPE_GUID)] {
         assert!(
-            unverified_short_closing_slot(&bytes, &parsed, type_guid, &types).is_none(),
+            unverified_slot_reference(&bytes, &parsed, type_guid, &types).is_none(),
             "{type_guid:?}"
         );
     }
@@ -261,9 +298,8 @@ fn the_slot_loss_needs_the_registered_assemble_class_type() {
 const LABEL_UNITS: usize = 15;
 
 #[test]
-fn a_labeled_tail_of_the_omitted_slot_length_has_no_slot_loss() {
-    let (bytes, scope, _, mut types) = fixture(false, false, false, 8);
-    types.remove(&u64::from(SCOPE));
+fn a_labeled_tail_of_the_omitted_slot_length_has_no_slot_form() {
+    let (bytes, scope, _, _) = fixture(false, false, false, 8);
     let ordinal_at = usize::try_from(scope.feature_ordinal_offset()).unwrap();
     let mut out = bytes[..ordinal_at].to_vec();
     out.extend(1_u32.to_le_bytes());
@@ -306,5 +342,5 @@ fn a_labeled_tail_of_the_omitted_slot_length_has_no_slot_loss() {
                 )
         )
     );
-    assert!(unverified_short_closing_slot(&out, &parsed, Some(TYPE_GUID), &types).is_none());
+    assert_eq!(short_closing_slot(&parsed), None);
 }
