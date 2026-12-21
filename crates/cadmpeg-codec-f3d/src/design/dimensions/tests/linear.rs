@@ -1662,3 +1662,48 @@ fn diagonal_annotation_dimension_projects_only_distinct_point_loci() {
         [SketchConstraintDefinition::Native { .. }]
     ));
 }
+
+#[test]
+fn an_aligned_point_dimension_is_a_euclidean_distance() {
+    let frame_bytes = |first: [f64; 3], second: [f64; 3], kind_mask: u64| {
+        let mut bytes = Vec::new();
+        for value in first.into_iter().chain(second) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&kind_mask.to_le_bytes());
+        bytes
+    };
+    let on_one_row = |kind_mask| {
+        project_two_point_annotation(
+            2.0,
+            [40, 41],
+            [Point2::new(2.0, 2.0), Point2::new(0.0, 2.0)],
+            frame_bytes([2.0, 2.0, 0.0], [0.0, 2.0, 0.0], kind_mask),
+        )
+    };
+    assert!(matches!(
+        on_one_row(0x4000).as_slice(),
+        [SketchConstraintDefinition::DistanceLoci { .. }]
+    ));
+    assert!(matches!(
+        on_one_row(0x40_0000).as_slice(),
+        [SketchConstraintDefinition::HorizontalDistance { .. }]
+    ));
+
+    let on_a_diagonal = |kind_mask| {
+        project_two_point_annotation(
+            2.0,
+            [40, 41],
+            [Point2::new(0.0, 0.0), Point2::new(2.0, 2.0)],
+            frame_bytes([1.0, 7.0, 0.0], [6.0, 7.0, 0.0], kind_mask),
+        )
+    };
+    assert!(matches!(
+        on_a_diagonal(0x4000).as_slice(),
+        [SketchConstraintDefinition::Native { .. }]
+    ));
+    assert!(matches!(
+        on_a_diagonal(0x40_0000).as_slice(),
+        [SketchConstraintDefinition::HorizontalDistance { .. }]
+    ));
+}

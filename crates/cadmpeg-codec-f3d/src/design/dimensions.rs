@@ -4969,7 +4969,7 @@ fn oriented_annotation_point_dimension(
     use crate::design::sketches::SketchConstraintDefinition as Definition;
     use crate::layout::dimension_annotation_payload_points as payload_points;
 
-    if frame.kind_mask() == Some(LINEAR_DIAMETER_KIND) {
+    if frame.kind_mask() == Some(LINEAR_DIAMETER_KIND) || frame.kind_mask() == Some(ALIGNED_KIND) {
         return None;
     }
     if !parameter.source_kind_str().starts_with("Linear Dimension")
@@ -5029,7 +5029,8 @@ fn oriented_annotation_point_dimension(
 
 /// The horizontal or vertical distance between two points that measures
 /// `evaluated_mm`. Where both directions measure it, the kind mask of the frame
-/// selects one.
+/// selects one. An aligned frame measures along the two points and has no
+/// directional distance.
 fn directional_point_dimension(
     entities: &[&crate::design::sketches::SketchEntity],
     evaluated_mm: f64,
@@ -5039,6 +5040,9 @@ fn directional_point_dimension(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
+    if kind_mask == Some(ALIGNED_KIND) {
+        return None;
+    }
     let [first, second] = entities else {
         return None;
     };
@@ -5737,8 +5741,9 @@ const LINEAR_DIAMETER_KIND: u64 = 0x2_0000_0000;
 const ELLIPSE_MAJOR_RADIUS_KIND: u64 = 0x100_0000;
 const ELLIPSE_MINOR_RADIUS_KIND: u64 = 0x200_0000;
 
-/// The kind masks of a horizontal and a vertical linear dimension (f3d.md
-/// §3.1, Sketch dimensions).
+/// The kind masks of an aligned, a horizontal and a vertical linear dimension
+/// (f3d.md §3.1, Sketch dimensions).
+const ALIGNED_KIND: u64 = 0x4000;
 const HORIZONTAL_KIND: u64 = 0x40_0000;
 const VERTICAL_KIND: u64 = 0x80_0000;
 
