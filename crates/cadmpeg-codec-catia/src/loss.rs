@@ -303,7 +303,8 @@ pub(crate) enum CatiaLossCode {
     /// The face is omitted from the display tessellation. The note's leading
     /// count is the number of omitted faces.
     GeometryDisplayMeshFacesUnmapped,
-    /// An indexed visualization-point header does not admit one coordinate table.
+    /// Several complete indexed visualization-point tables store different
+    /// points, and the face runs select no table.
     ///
     /// `docs/formats/catia.md` §5.4.2. The display tessellation is omitted.
     GeometryDisplayMeshTableUnreadable,

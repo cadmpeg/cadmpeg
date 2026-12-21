@@ -52,7 +52,9 @@ current levels require those matrices and representative fixtures.
   ulp. Entry, secondary, and scalar counts use `count()`, and a mode-0
   attribute prefix is the same header. A face with a handle outside the
   admitted rows is omitted and reported as `geometry.display-mesh-face-unmapped`.
-  A recognized header that admits no coordinate table is
+  Several complete tables that store different points pair to a face run
+  by vertex-table containment, then by the nearest preceding table.
+  Several complete tables that the face runs do not select are
   `geometry.display-mesh-table-unreadable`.
 
 - Consolidated support tags remain separate from carrier offsets, record order,

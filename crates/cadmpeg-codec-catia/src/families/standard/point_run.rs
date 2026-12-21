@@ -84,6 +84,8 @@ struct Solid {
 pub(crate) struct DisplaySpine {
     pub(crate) face_start: usize,
     pub(crate) face_count: usize,
+    /// The counted vertex table after the point-run table.
+    pub(crate) vertices: Vec<[f64; 3]>,
 }
 
 /// Face run of a parsed point-run spine, or `None` when `main` is not that spine.
@@ -92,6 +94,7 @@ pub(crate) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     Some(DisplaySpine {
         face_start: spine.face_start,
         face_count: spine.face_count,
+        vertices: spine.vertices,
     })
 }
 
