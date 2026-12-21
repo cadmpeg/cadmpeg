@@ -9,6 +9,7 @@ pub(crate) mod bend_data;
 mod blend;
 mod bounding_box;
 pub(crate) mod dome;
+pub(crate) mod loft;
 pub(crate) mod pmark_close;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
@@ -19,14 +20,18 @@ mod direction_face;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
 mod framed_end;
+mod guid_pairs;
+pub(crate) mod helix;
 mod hole_data;
 mod mark_word_guid;
 mod mirror_faces;
 pub(crate) mod mirror_stock;
+mod offset_block;
 mod own_bytes;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
 mod revolve_head;
+mod short_head;
 mod sketched_bend;
 mod thread;
 
@@ -269,54 +274,6 @@ const TOLERANCE_ZEROS: usize = 6;
 /// The zero bytes a `moDimTolerance_c` writes after its last f64 triple, in a file whose `swVersion` is
 /// below [`NAMED_STRING_VERSION`].
 const TOLERANCE_ZEROS_BEFORE_10000: usize = 2;
-
-/// The values of the u32 word that follows the block after a helix's u32 `6`.
-const HELIX_FLAG_WORDS: [u32; 2] = [0, 1];
-
-/// The bytes that open the table of range records a helix can carry in front of its display objects: a byte `1` and
-/// u32 `2`.
-const HELIX_TABLE_MARK: [u8; 5] = [1, 2, 0, 0, 0];
-
-/// The head of a range record of that table: u32 `8`, u32 `16` and u32 `1`.
-const HELIX_RECORD_HEAD: [u8; 12] = [8, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0];
-
-/// The longest run of zero bytes that a helix writes before its display objects.
-const HELIX_ZERO_RUN: usize = 200;
-
-/// Skips the zero bytes at the read position, up to [`HELIX_ZERO_RUN`].
-fn skip_helix_zeros(reader: &mut Reader<'_>) -> Res<()> {
-    let mut zeros = 0;
-    while reader.byte(reader.p + zeros)? == 0 && zeros < HELIX_ZERO_RUN {
-        zeros += 1;
-    }
-    reader.skip(zeros);
-    Ok(())
-}
-
-/// The table of range records in front of a helix's display objects: [`HELIX_TABLE_MARK`] and records. A record is
-/// [`HELIX_RECORD_HEAD`], a u32 count of `1` or `2` and that many f64. Returns the number of records, `0` where the
-/// table is absent.
-fn helix_table(reader: &mut Reader<'_>) -> Res<usize> {
-    if !reader.eq(reader.p, &HELIX_TABLE_MARK)
-        || !reader.eq(reader.p + HELIX_TABLE_MARK.len(), &HELIX_RECORD_HEAD)
-    {
-        return Ok(0);
-    }
-    reader.skip(HELIX_TABLE_MARK.len());
-    let mut records = 0;
-    while reader.eq(reader.p, &HELIX_RECORD_HEAD) {
-        reader.skip(HELIX_RECORD_HEAD.len());
-        let count = reader.u32()?;
-        if !matches!(count, 1 | 2) {
-            return Err(bad("helix table record"));
-        }
-        for _ in 0..count {
-            reader.f64()?;
-        }
-        records += 1;
-    }
-    Ok(records)
-}
 
 /// The most identifiers a cut-list item's lead holds.
 // resource-cap: MAX_CUT_ITEM_IDS = 1
@@ -1216,16 +1173,6 @@ fn profile_instance_head_zeros(
     }
 }
 
-/// The u32 word that follows the 18-byte block of a helix: `0` or `1`.
-fn helix_flag(reader: &mut Reader<'_>) -> Res<u32> {
-    let word = reader.u32()?;
-    if HELIX_FLAG_WORDS.contains(&word) {
-        Ok(word)
-    } else {
-        Err(bad("helix u32 0 or 1"))
-    }
-}
-
 /// Whether the bytes from the reader's position to the component of a cut-list item at `end` are whole
 /// little-endian u32 words, each at most `0xffff` or i32 `-1`: identifiers and counts, among which no
 /// object stands.
@@ -1388,32 +1335,6 @@ pub(crate) const PROFILE_OWNERS: &[&str] = &[
     "moCut_c",
     "moRevolution_c",
     "moRevCut_c",
-];
-
-/// `PLNDATA` = the four plane-data classes + `CONSTRAINTPLN` + `REFPLN`.
-pub(crate) const PLNDATA: &[&str] = &[
-    "moDefaultRefPlnData_c",
-    "moFaceRefPlnData_c",
-    "moAbsoluteRefPlnData_c",
-    "moFixedRefPlnData_c",
-    "moConstraintCoincPlaneRefplaneData_c",
-    "moConstraintMidPlaneRefplaneData_c",
-    "moConstraintCoincLinePerpPlaneRefplaneData_c",
-    "moConstraintCoincTwoLinesRefplaneData_c",
-    "moConstraintCoincCurveRefplaneData_c",
-    "moConstraintCoincLineParallelPlaneRefplaneData_c",
-    "moConstraintCoincLineAtAnglePlaneRefplaneData_c",
-    "moConstraintCoincTwoPointsPerpPlnRefplaneData_c",
-    "moConstraintCoincLinePerpLineRefplaneData_c",
-    "moConstraintPerpPlnTanOneCylinderRefplaneData_c",
-    "moConstraintTanCylAtAnglePlaneRefplaneData_c",
-    "moConstraintCoincLineTanOneCylinderRefplaneData_c",
-    "moConstraintCoincPointPerpTwoPlnsRefplaneData_c",
-    "moPerLinePtRefPlnData_c",
-    "moLinePtRefPlnData_c",
-    "moFacePtRefPlnData_c",
-    "moRefAtAngleData_c",
-    "moRefThreePtsData_c",
 ];
 
 /// Three i32 -12345.
@@ -1619,9 +1540,6 @@ pub(crate) fn backlink(r: &Reader<'_>, q: usize) -> bool {
     q + 10 <= r.len() && r.pu16(q).is_ok_and(|w| 0 < w && w < 0x8000) && r.zeros(q + 2, 8)
 }
 
-/// The zero bytes between u32 `1` and the fixed bytes of a block's short head.
-const SHORT_HEAD_ZEROS: usize = 4;
-
 /// How far a feature block's tail string can follow its children when the feature writes its
 /// own values before it.
 const BLOCK_TAIL_REACH: usize = 512;
@@ -1679,7 +1597,7 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         let kid = block_kid(reader, owner.as_ref())?;
         let plane = kid.obj_class() == Some("moRefPlane_c");
         kids.push(kid);
-        if plane && isclass(reader, reader.p, PLNDATA)? {
+        if plane && ref_plane::plndata_at(reader, reader.p)? {
             reader.ptr(None)?;
         }
         while class == "moFoldUpDownSketchFolder_c"
@@ -1813,6 +1731,12 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     if class == "moSM3dBend_c" && sketched_bend::further_children(reader, &mut kids)? {
         return Ok(V::from(kids));
     }
+    while class == "moTemplateFlatPattern_c"
+        && count != 0
+        && isclass(reader, reader.p, short_head::UI_BEND)?
+    {
+        kids.push(reader.ptr(Some(short_head::UI_BEND))?);
+    }
     while class == "moFoldUpDownSketchFolder_c" && isclass(reader, reader.p, &["moProfileRef_w"])? {
         // A fold folder's profile references after its children.
         kids.push(reader.ptr(Some(&["moProfileRef_w"]))?);
@@ -1831,11 +1755,11 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     }
     let hole_flag = hole_flag_without_input_word(reader, class, count)?;
     let mut word = reader.pu16(reader.p)?;
-    let short_head = count != 0
-        && hole_flag.is_none()
-        && reader.eq(reader.p, &[1, 0, 0, 0])
-        && reader.zeros(reader.p + 4, 4)
-        && tailat(reader, reader.p + 8 + fixed(class))?.is_some();
+    let head_lead = (count != 0 && hole_flag.is_none())
+        .then(|| short_head::lead(reader, fixed(class)))
+        .transpose()?
+        .flatten();
+    let short_head = head_lead == Some(0);
     if short_head
         || (count != 0
             && reader.eq(reader.p, &[1, 0, 0, 0])
@@ -1852,7 +1776,10 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     let inputs_end = reader.p;
     let mut found = hole_flag
         .map(|_| HOLE_INPUTS_END_TO_STRING - fixed(class))
-        .or(short_head.then_some(SHORT_HEAD_ZEROS));
+        .or(short_head.then_some(short_head::ZEROS))
+        .or(head_lead
+            .filter(|&lead| lead != 0)
+            .map(|lead| lead + 4 + short_head::ZEROS));
     for zeros_ in [12_usize, 14, 10, 16, 8, 2] {
         if found.is_none()
             && reader.zeros(reader.p, zeros_)
@@ -2256,6 +2183,9 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             && reader.eq(reader.p + 14, &[1, 0, 0, 0])
         {
             (14, false)
+        } else if loft::body_list_head_at(reader, reader.p) {
+            // Ten zero bytes and u32 `1`, then u32 `1` and the bodies.
+            (loft::BODY_LIST_HEAD_ZEROS, false)
         } else if !reader.eq(reader.p + 18, &[1, 0, 0, 0])
             && reader.zeros(reader.p, BODY_HEAD_SHORT_ZEROS + 18)
         {
@@ -2271,6 +2201,9 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         }
         if !short {
             reader.expect_bytes(&[1, 0, 0, 0], "")?;
+        }
+        if count == loft::BODY_LIST_HEAD_ZEROS && reader.eq(reader.p, &[1, 0, 0, 0]) {
+            padding = loft::head_bodies(reader)?;
         }
     }
     let mut head = V::map([
@@ -4668,6 +4601,8 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             || vertex_block_at(reader)
         {
             // The reader stands inside the block's first bytes.
+        } else if offset_block::offset_block_at(reader) {
+            reader.skip(offset_block::LEN);
         } else {
             return Err(bad(format!("extrusion 76-byte block at +{}", reader.p)));
         }
@@ -5227,13 +5162,11 @@ fn pmark_entries_end(r: &Reader<'_>, at: usize) -> Option<usize> {
 /// or ten zero bytes; or, when the lists word is `1`, a GUID `CString` and fourteen zero bytes.
 fn inplace_bare_pmark_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     let lists = inplace_pmark_lists_end(r, at)?;
-    let word = r.pu32(lists).ok().filter(|&w| w <= 1)?;
-    let body = lists + 8;
-    if word == 1 && r.eq(body, &FFFEFF) {
-        let end = body + 4 + 2 * usize::from(r.byte(body + 3).ok()?);
-        return (r.zeros(end, PMARK_CLOSE_ZEROS) && objat(r, end + PMARK_CLOSE_ZEROS))
-            .then_some(end + PMARK_CLOSE_ZEROS);
+    if let Some(end) = guid_pairs::pairs_end(r, lists) {
+        return Some(end);
     }
+    let body = lists + 8;
+    r.pu32(lists).ok().filter(|&w| w <= 1)?;
     let close = pmark_entries_end(r, body)?;
     if !r.zeros(close, 4) {
         return None;
@@ -6789,50 +6722,6 @@ const COMPOSITE_CURVE_WORD_MAX: u32 = 16;
 const COMPOSITE_CURVE_EMPTY_ZEROS: usize = 12;
 /// How far a composite curve's compressed body can follow its feature block.
 const COMPOSITE_CURVE_GAP: usize = 400;
-
-/// The bytes between a helix's u32 `6` and its two flag words: six zero
-/// bytes and an f64.
-const HELIX_FLAGS_LEAD: usize = 14;
-
-/// `moHelix_c`.
-pub(crate) fn helix(reader: &mut Reader<'_>) -> Res<V> {
-    let count = feature(reader, "moHelix_c")?;
-    reader.expect_bytes(&[0, 0], "helix u16 0")?;
-    let found = reader.u16()?;
-    ptrs(reader, usize::from(found))?;
-    let mut length = 142;
-    for found in std::iter::once(142_usize).chain((136..160).step_by(2)) {
-        if isblob(reader, reader.p + found)? && reader.eq(reader.p + found + 10, &BLOB_MARK) {
-            length = found;
-            break;
-        }
-    }
-    reader.skip(length);
-    sketch::blob(reader)?;
-    reader.expect_bytes(&[6, 0, 0, 0], "helix u32 6")?;
-    reader.skip(HELIX_FLAGS_LEAD);
-    let first = reader.u32()?;
-    let flag = helix_flag(reader)?;
-    if flag == 0 && first > 1 {
-        return Err(bad(format!("helix flags {first} {flag}")));
-    }
-    let value = f64s(reader, 5)?;
-    skip_helix_zeros(reader)?;
-    let records = helix_table(reader)?;
-    if records != 0 {
-        skip_helix_zeros(reader)?;
-    }
-    let mut dims = Vec::new();
-    displays(reader, &mut dims)?;
-    reader.expect_bytes(&[0], "helix u8 0")?;
-    Ok(V::map([
-        ("n", count),
-        ("values", list(value)),
-        ("flag", V::from(flag)),
-        ("table", len_v(records)?),
-        ("dims", len_v(dims.len())?),
-    ]))
-}
 
 /// The most items a cut list folder lists.
 const CUT_LIST_ITEMS: usize = 64;
@@ -9432,97 +9321,6 @@ fn attribute_parameter_at(r: &Reader<'_>, at: usize) -> bool {
         && r.known
             .get(&u32::from(w & 0x7fff))
             .is_some_and(|c| c.ends_with("Parameter_c"))
-}
-
-/// The most bytes a loft's block spans between its objects.
-const LOFT_FRAME_REACH: usize = 32768;
-
-/// The classes a loft's block holds among its values.
-const LOFT_MEMBERS: &[&str] = &[
-    "moGeneralCurveRef_w",
-    "moCompEntGroup_c",
-    "moContourChooser_c",
-    "moWireContact_c",
-    "moLoftSynchRef_c",
-    "moCompProfile_c",
-    "moCompEdge_c",
-    "moCompFace_c",
-];
-
-/// The u32 `1` and u16 `1` before a loft cut's units.
-const LOFT_CUT_UNITS_LEAD: [u8; 6] = [1, 0, 0, 0, 1, 0];
-
-/// `moBlend_c`, `moBlendCut_c`: a loft or a loft cut: a feature, a body head,
-/// the profile ids, a closing id, the option words (a loft cut's units), a
-/// mark record, the profile curves, the wire contact pairs and a block that
-/// ends at the next named object. The block is open item EV-10.
-pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
-    let class = r.last_class().map_or_else(String::new, |c| c.to_string());
-    let mut n = feature(r, &class)?;
-    let head = bodyhead(r, &class)?;
-    let (profiles, closing) = if isclass(r, r.p, PMARK)? {
-        (V::None, 0)
-    } else {
-        let profiles = loft_ids(r)?;
-        let closing = r.u32()?;
-        r.expect_zeros(8, "loft zeros after the profile ids")?;
-        if r.eq(r.p, &LOFT_CUT_UNITS_LEAD) {
-            // A loft cut's u32 `1` and u16 `1`, then its per-body units.
-            r.skip(LOFT_CUT_UNITS_LEAD.len());
-            units(r)?;
-        } else {
-            r.expect_bytes(&LOFT_OPTIONS, "loft options")?;
-        }
-        (profiles, closing)
-    };
-    let mark = r.ptr(Some(PMARK))?;
-    r.u32()?;
-    let k = r.u16()?;
-    let mut curves = Vec::new();
-    for _ in 0..k {
-        curves.push(V::from(r.ptr(None)?));
-    }
-    let c = r.u16()?;
-    let mut contacts = Vec::new();
-    for _ in 0..c {
-        let contact = r.ptr(Some(&["moWireContact_c"]))?;
-        let curve = r.ptr(None)?;
-        contacts.push(V::List(vec![V::from(contact), V::from(curve)]));
-    }
-    let at = r.p;
-    let mut parts = Vec::new();
-    framed_members(r, &mut parts, LOFT_MEMBERS, LOFT_FRAME_REACH, false)?;
-    let block = r.slice(at, r.p - at).to_vec();
-    n.set("head", head);
-    n.set("profiles", profiles);
-    n.set("closing", V::from(closing));
-    n.set("mark", V::from(mark));
-    n.set("curves", V::from(curves));
-    n.set("contacts", V::from(contacts));
-    n.set("parts", V::from(parts));
-    n.set("block", V::Bytes(block));
-    Ok(n)
-}
-
-/// The bytes after a loft's closing id and zero bytes: u32 `1` and the
-/// option words.
-const LOFT_OPTIONS: [u8; 30] = [
-    1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
-];
-/// The most profile ids a loft holds.
-const LOFT_PROFILES: u32 = 1024;
-
-/// A loft's u32 profile count and that many u32 profile ids.
-fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
-    let n = r.u32()?;
-    if n > LOFT_PROFILES {
-        return Err(bad(format!("loft profile count {n}")));
-    }
-    let mut ids = Vec::new();
-    for _ in 0..n {
-        ids.push(V::from(r.u32()?));
-    }
-    Ok(V::from(ids))
 }
 
 /// `moAPattern_c`: a fill pattern: a feature, its body head and its mark

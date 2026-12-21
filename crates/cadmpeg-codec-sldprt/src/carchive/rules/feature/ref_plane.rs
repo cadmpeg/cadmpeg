@@ -51,6 +51,7 @@ pub(crate) const CONSTRAINTPLN: &[&str] = &[
     "moConstraintCoincTwoPointsPerpPlnRefplaneData_c",
     "moConstraintCoincLinePerpLineRefplaneData_c",
     "moConstraintPerpPlnTanOneCylinderRefplaneData_c",
+    "moConstraintPrllPlnTanOneCylinderRefplaneData_c",
     "moConstraintTanCylAtAnglePlaneRefplaneData_c",
     "moConstraintCoincLineTanOneCylinderRefplaneData_c",
     "moConstraintCoincPointPerpTwoPlnsRefplaneData_c",
@@ -64,6 +65,25 @@ pub(crate) const REFPLN: &[&str] = &[
     "moRefAtAngleData_c",
     "moRefThreePtsData_c",
 ];
+
+/// The plane-data classes that are in neither `CONSTRAINTPLN` nor `REFPLN`.
+const PLANE_DATA: &[&str] = &[
+    "moDefaultRefPlnData_c",
+    "moFaceRefPlnData_c",
+    "moAbsoluteRefPlnData_c",
+    "moFixedRefPlnData_c",
+];
+
+/// `PLNDATA`: the object at `at` is of one of the four plane-data classes, of `CONSTRAINTPLN` or
+/// of `REFPLN`.
+pub(crate) fn plndata_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
+    for names in [PLANE_DATA, CONSTRAINTPLN, REFPLN] {
+        if isclass(reader, at, names)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 /// `moRefPlane_c`, `moRefAxis_c` (both called with `c` = `moRefPlane_c`).
 pub(crate) fn refplane(r: &mut Reader<'_>, c: &str) -> Res<V> {
@@ -175,6 +195,13 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
         r.st.sk.set_byref(true);
         let mut refs = byref_refs(r);
         while let Ok(count) = refs {
+            if let Some(end) = bare_face_end(r)? {
+                // A face written without its reference class, in its in-context form: the last
+                // reference.
+                r.p = end;
+                refs = Ok(count + 1);
+                break;
+            }
             let bare = r.zeros(r.p + 46, PLANE_REF_BARE_ZEROS)
                 && objat(r, r.p + 46 + PLANE_REF_BARE_ZEROS + 24);
             if r.eq(r.p, &[0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
@@ -477,6 +504,48 @@ pub(super) fn byref_flag_tail_at(r: &Reader<'_>, at: usize) -> bool {
         && r.eq(at + 4, &[1, 0, 0, 0])
         && r.zeros(at + 8, BYREF_FLAG_TAIL - 8)
         && objat(r, at + BYREF_FLAG_TAIL)
+}
+
+/// The zero bytes between a bare face's context component and its i32 `-1`.
+const BARE_FACE_CONTEXT_ZEROS: usize = 12;
+/// The f64 of a bare face's plane before its frame: a box, a point and a normal.
+const BARE_FACE_PLANE_VALUES: usize = 10;
+
+/// Whether u16 `0`, u16 `1` and a context component stand at `at`.
+pub(super) fn bare_face_context_at(r: &Reader<'_>, at: usize) -> bool {
+    r.zeros(at, 2)
+        && r.eq(at + 2, &[1, 0])
+        && r.tagged_class_at(at + 4)
+            .is_some_and(|c| &**c == "moContextChainComponent_c")
+}
+
+/// Where a plane's face reference written without its reference class ends: u16 `0`, a
+/// `moCompFace_c`, u16 `0`, u16 `1` and a context component, twelve zero bytes and i32 `-1`, the
+/// box, point and normal (ten f64), a flag byte, twelve f64 (three when the flag is `0`) and f64
+/// `1`. `None`, with the reader where it was, when that form does not stand at the reader.
+pub(super) fn bare_face_end(r: &mut Reader<'_>) -> Res<Option<usize>> {
+    if !(r.zeros(r.p, 2) && isclass(r, r.p + 2, &["moCompFace_c"])?) {
+        return Ok(None);
+    }
+    let snapshot = r.snapshot();
+    r.skip(2);
+    r.ptr(None)?;
+    if bare_face_context_at(r, r.p) {
+        r.skip(4);
+        r.ptr(None)?;
+        if r.zeros(r.p, BARE_FACE_CONTEXT_ZEROS) && r.ffs(r.p + BARE_FACE_CONTEXT_ZEROS, 4) {
+            r.skip(BARE_FACE_CONTEXT_ZEROS + 4);
+            f64s(r, BARE_FACE_PLANE_VALUES)?;
+            let flag = r.u8()?;
+            f64s(r, if flag != 0 { 12 } else { 3 })?;
+            if flag <= 1 && r.f64()? == 1.0 {
+                let end = r.p;
+                return Ok(Some(end));
+            }
+        }
+    }
+    r.restore(snapshot);
+    Ok(None)
 }
 
 fn byref_refs(r: &mut Reader<'_>) -> Res<usize> {

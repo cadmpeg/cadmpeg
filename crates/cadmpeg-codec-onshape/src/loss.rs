@@ -9,6 +9,7 @@ pub(super) enum OnshapeLossCode {
     ExtrudeBodyFaceUnsupported,
     ExtrudeFaceOrientationAssumed,
     HistoryNotSupported,
+    SketchFaceProducerUnresolved,
     HoleVersionUnsupported,
     ModifyFilletNative,
     MoveFaceNative,
@@ -121,6 +122,7 @@ impl OnshapeLossCode {
             Self::PatternNotSupported => "pattern.not-supported",
             Self::SplitConsumedToolRetained => "split.consumed-tool-retained",
             Self::SplitDeleteFaceNotSupported => "split-delete-face.not-supported",
+            Self::SketchFaceProducerUnresolved => "history.sketch-face-producer-unresolved",
             Self::HistoryNotSupported => "history.not-supported",
             Self::HoleVersionUnsupported => "hole.version-unsupported",
             Self::VariableEvaluated => "history.variable-evaluated",
@@ -217,6 +219,10 @@ mod tests {
 
     #[test]
     fn external_loss_codes_are_pinned() {
+        assert_eq!(
+            OnshapeLossCode::SketchFaceProducerUnresolved.code(),
+            "history.sketch-face-producer-unresolved"
+        );
         assert_eq!(
             OnshapeLossCode::EvaluationUnresolved.code(),
             "history.evaluation-unresolved"

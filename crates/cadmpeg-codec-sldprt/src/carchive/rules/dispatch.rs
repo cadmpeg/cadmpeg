@@ -77,8 +77,8 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moSurfaceBodyRef_w" => |r| feature::bodyref(r),
         "moDerivedFeatRef_w" => |r| refs::derivedfeatref(r),
         "moBendSketchLineData_c" => |r| feature::bendsketchline(r),
-        "moBlend_c" => |r| either(r, feature::blend, feature::loft),
-        "moBlendCut_c" => |r| feature::loft(r),
+        "moBlend_c" => |r| either(r, feature::blend, feature::loft::loft),
+        "moBlendCut_c" => |r| feature::loft::loft(r),
         "moBoss_c" => |r| feature::extrusion(r, "moExtrusion_c"),
         "moCStringHandle_c" => |r| idrep::cstringhandle(r),
         "moCirPatternSurfIdRep2_c" => |r| idrep::rep(r),
@@ -125,6 +125,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moConfigTableFolder_c" => |r| feature::nonefolder(r, "moConfigTableFolder_c"),
         "moConstSurfRef_w" => |r| sketch::sketchextref(r),
         "moConstraintCoincCurveRefplaneData_c" => |r| feature::ref_plane::refplndata(r),
+        "moConstraintPrllPlnTanOneCylinderRefplaneData_c" => |r| feature::ref_plane::refplndata(r),
         "moConstraintCoincLineAtAnglePlaneRefplaneData_c" => |r| feature::ref_plane::refplndata(r),
         "moConstraintCoincLineParallelPlaneRefplaneData_c" => |r| feature::ref_plane::refplndata(r),
         "moConstraintCoincLinePerpLineRefplaneData_c" => |r| feature::ref_plane::refplndata(r),
@@ -330,7 +331,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moTableFolder_c" => |r| feature::nonefolder(r, "moTableFolder_c"),
         "moGeneralCurveRef_w" => |r| sketch::sketchextref(r),
         "moLoftSynchRef_c" => |r| sketch::sketchextref(r),
-        "moHelix_c" => |r| feature::helix(r),
+        "moHelix_c" => |r| feature::helix::helix(r),
         "moHem_c" => |r| feature::hem(r),
         "moEdgeData_c" => |r| feature::single_object(r),
         "moMPLEdgeElem" => |r| feature::single_object(r),
@@ -469,6 +470,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moOffsetRefSurface_c" => |r| feature::surfacefeature(r),
         "moSolidToSheetMetal_c" => |r| feature::framedfeature(r),
         "moSingleBendData_c" => |r| feature::bend_data::singlebenddata(r),
+        "moTwoAxisRefPointData_c" | "moAxisSurfaceRefPointData_c" => {
+            |r| feature::axis::tworefpoint(r)
+        }
         "moCosmeticThread_c" | "moDerivedCosmeticThread_c" => |r| feature::framedfeature(r),
         "moSplit_c" | "moCreateAssemFeat_c" => |r| feature::framedfeature(r),
         "moSplitItem_c" => |r| feature::split_item(r),
