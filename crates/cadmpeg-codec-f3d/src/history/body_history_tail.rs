@@ -213,56 +213,142 @@ fn collect_with_work(
         });
         let limit = work.remaining();
         let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(limit, workers));
-        let results = crate::scoped::ordered(groups.len(), |g| {
-            let (history_index, group_jobs) = &groups[g];
-            let history_index = *history_index;
-            let local = WorkBudget::drawing_from(&pool, limit);
-            let history = &histories[history_index];
-            let states = crate::history_records::states::history_state_index(history);
-            let mut window = SlidingTopologies::new(history);
-            let mut ordered_jobs = group_jobs.clone();
-            if let Some(ref win) = window {
-                ordered_jobs.sort_by_key(|&(job_index, _, change)| {
-                    let pos = change
-                        .placement
-                        .filter(|placement| placement.history == history_index)
-                        .and_then(|placement| {
-                            let state = states.get(&placement.state_id).copied().flatten()?;
-                            win.position_of(state)
-                        })
-                        .map(|pos| {
-                            if pos + 1 == history.states().len() {
-                                0
-                            } else {
-                                pos
-                            }
+        let results = if groups.len() < workers {
+            let mut work_items = Vec::new();
+            for &(history_index, ref group_jobs) in &groups {
+                let history = &histories[history_index];
+                if group_jobs.len() >= 4 {
+                    let states = crate::history_records::states::history_state_index(history);
+                    let window = SlidingTopologies::new(history);
+                    let mut ordered_jobs = group_jobs.clone();
+                    if let Some(ref win) = window {
+                        ordered_jobs.sort_by_key(|&(job_index, _, change)| {
+                            let pos = change
+                                .placement
+                                .filter(|placement| placement.history == history_index)
+                                .and_then(|placement| {
+                                    let state =
+                                        states.get(&placement.state_id).copied().flatten()?;
+                                    win.position_of(state)
+                                })
+                                .map(|pos| {
+                                    if pos + 1 == history.states().len() {
+                                        0
+                                    } else {
+                                        pos
+                                    }
+                                });
+                            (pos.is_none(), pos, job_index)
                         });
-                    (pos.is_none(), pos, job_index)
-                });
-            }
-            let mut touch_cache = FastMap::default();
-            let mut revisions = None;
-            let mut group_tails = Vec::new();
-            let mut store = TouchStore::Window {
-                cache: &mut touch_cache,
-                window: &mut window,
-            };
-            for (job_index, body, change) in ordered_jobs {
-                if let Some(tail) = eval_job(
-                    changes,
-                    histories,
-                    (history_index, history, body, change),
-                    &local,
-                    &states,
-                    &mut store,
-                    &mut revisions,
-                ) {
-                    group_tails.push((job_index, tail));
+                    }
+                    let chunk_count = workers.min(group_jobs.len() / 2).max(1);
+                    let chunk_len = ordered_jobs.len().div_ceil(chunk_count);
+                    for chunk in ordered_jobs.chunks(chunk_len) {
+                        work_items.push((history_index, chunk.to_vec(), true));
+                    }
+                } else {
+                    work_items.push((history_index, group_jobs.clone(), false));
                 }
             }
-            drop(window);
-            (!local.exhausted()).then_some(group_tails)
-        });
+            crate::scoped::ordered(work_items.len(), |idx| {
+                let (history_index, ordered_jobs, use_warm) = &work_items[idx];
+                let history_index = *history_index;
+                let local = WorkBudget::drawing_from(&pool, limit);
+                let history = &histories[history_index];
+                let states = crate::history_records::states::history_state_index(history);
+                let mut touch_cache = FastMap::default();
+                let mut revisions = None;
+                let mut group_tails = Vec::new();
+                if *use_warm {
+                    let mut store = TouchStore::Local(&mut touch_cache);
+                    for &(job_index, body, change) in ordered_jobs {
+                        if let Some(tail) = eval_job(
+                            changes,
+                            histories,
+                            (history_index, history, body, change),
+                            &local,
+                            &states,
+                            &mut store,
+                            &mut revisions,
+                        ) {
+                            group_tails.push((job_index, tail));
+                        }
+                    }
+                } else {
+                    let mut window = SlidingTopologies::new(history);
+                    let mut store = TouchStore::Window {
+                        cache: &mut touch_cache,
+                        window: &mut window,
+                    };
+                    for &(job_index, body, change) in ordered_jobs {
+                        if let Some(tail) = eval_job(
+                            changes,
+                            histories,
+                            (history_index, history, body, change),
+                            &local,
+                            &states,
+                            &mut store,
+                            &mut revisions,
+                        ) {
+                            group_tails.push((job_index, tail));
+                        }
+                    }
+                    drop(window);
+                }
+                (!local.exhausted()).then_some(group_tails)
+            })
+        } else {
+            crate::scoped::ordered(groups.len(), |g| {
+                let (history_index, group_jobs) = &groups[g];
+                let history_index = *history_index;
+                let local = WorkBudget::drawing_from(&pool, limit);
+                let history = &histories[history_index];
+                let states = crate::history_records::states::history_state_index(history);
+                let mut window = SlidingTopologies::new(history);
+                let mut ordered_jobs = group_jobs.clone();
+                if let Some(ref win) = window {
+                    ordered_jobs.sort_by_key(|&(job_index, _, change)| {
+                        let pos = change
+                            .placement
+                            .filter(|placement| placement.history == history_index)
+                            .and_then(|placement| {
+                                let state = states.get(&placement.state_id).copied().flatten()?;
+                                win.position_of(state)
+                            })
+                            .map(|pos| {
+                                if pos + 1 == history.states().len() {
+                                    0
+                                } else {
+                                    pos
+                                }
+                            });
+                        (pos.is_none(), pos, job_index)
+                    });
+                }
+                let mut touch_cache = FastMap::default();
+                let mut revisions = None;
+                let mut group_tails = Vec::new();
+                let mut store = TouchStore::Window {
+                    cache: &mut touch_cache,
+                    window: &mut window,
+                };
+                for (job_index, body, change) in ordered_jobs {
+                    if let Some(tail) = eval_job(
+                        changes,
+                        histories,
+                        (history_index, history, body, change),
+                        &local,
+                        &states,
+                        &mut store,
+                        &mut revisions,
+                    ) {
+                        group_tails.push((job_index, tail));
+                    }
+                }
+                drop(window);
+                (!local.exhausted()).then_some(group_tails)
+            })
+        };
         if results.iter().all(Option::is_some) && work.charge_by(limit - pool.remaining()) {
             let mut indexed = results.into_iter().flatten().flatten().collect::<Vec<_>>();
             indexed.sort_unstable_by_key(|(job_index, _)| *job_index);
