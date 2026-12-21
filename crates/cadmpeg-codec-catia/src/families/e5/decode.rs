@@ -291,6 +291,7 @@ parameter_range: None,
         let mut topology_annotations = annotations.copy_transaction();
         let mut original_curves = Vec::new();
         let mut unused_surfaces = Vec::new();
+        let mut orientation_undecided = false;
         let topology_transferred = if let Some(topology) = topology.as_ref() {
             original_curves = std::mem::take(&mut topology_ir.geometry.curves);
             for curve in &original_curves {
@@ -305,7 +306,12 @@ parameter_range: None,
                 &mut admission,
                 &mut unused_surfaces,
             ) {
-                Ok(transferred) => transferred,
+                Ok(E5Transfer::Done) => true,
+                Ok(E5Transfer::Orientation) => {
+                    orientation_undecided = true;
+                    false
+                }
+                Ok(E5Transfer::Unclosed) => false,
                 Err(error) => return Some(Err(error)),
             };
             if transferred {
@@ -382,6 +388,14 @@ parameter_range: None,
                 ));
             }
             let (face_records, cause) = match topology.as_ref() {
+                Some(topology) if orientation_undecided => (
+                    topology
+                        .faces
+                        .iter()
+                        .map(|face| face.record_id)
+                        .collect::<std::collections::BTreeSet<_>>(),
+                    "the face orientation of the result body is not decided",
+                ),
                 Some(topology) => (
                     topology
                         .faces
@@ -1442,6 +1456,13 @@ struct E5Ownership {
     face_shell: HashMap<u32, ShellId>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum E5Transfer {
+    Done,
+    Unclosed,
+    Orientation,
+}
+
 fn transfer_e5_topology(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     (ir, annotations): (
@@ -1453,12 +1474,12 @@ fn transfer_e5_topology(
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
     unused_surfaces: &mut Vec<Surface>,
-) -> Result<bool, cadmpeg_core::CodecError> {
+) -> Result<E5Transfer, cadmpeg_core::CodecError> {
     if topology.vertex_refs.len() != ir.geometry.vertices.len()
         || topology.vertex_refs.len() != ir.geometry.points.len()
         || topology.vertex_refs.is_empty()
     {
-        return Ok(false);
+        return Ok(E5Transfer::Unclosed);
     }
 
     for curve in ir.geometry.curves.drain(..) {
@@ -1503,7 +1524,7 @@ fn transfer_e5_topology(
     let Some(mut boundary) =
         plan_e5_boundary(ctx, topology, &surface_for_ref, &point_for_ref, refusal)?
     else {
-        return Ok(false);
+        return Ok(E5Transfer::Unclosed);
     };
     for face in &mut boundary.faces {
         for _body in &topology.bodies {}
@@ -1513,7 +1534,7 @@ fn transfer_e5_topology(
             .flat_map(|body| &body.faces)
             .find(|occurrence| occurrence.record_id == face.source.record_id)
         else {
-            return Ok(false);
+            return Ok(E5Transfer::Unclosed);
         };
         if root.orientation == crate::families::e5::graph::Sign::Negative {
             face.sense = match face.sense {
@@ -1522,7 +1543,7 @@ fn transfer_e5_topology(
             };
         }
         let Some((_, decoded_surface)) = surface_for_ref.get(&face.source.surface) else {
-            return Ok(false);
+            return Ok(E5Transfer::Unclosed);
         };
         if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) =
             &decoded_surface.geometry
@@ -1531,15 +1552,37 @@ fn transfer_e5_topology(
             for loop_ in &face.loops {
                 let Some(sense) = e5_plane_boundary_sense(plane, loop_, &boundary.edge_curves)
                 else {
-                    return Ok(false);
+                    return Ok(E5Transfer::Orientation);
                 };
                 if face_sense.is_some_and(|existing| existing != sense) {
-                    return Ok(false);
+                    return Ok(E5Transfer::Orientation);
                 }
                 face_sense = Some(sense);
             }
             let Some(sense) = face_sense else {
-                return Ok(false);
+                return Ok(E5Transfer::Orientation);
+            };
+            face.sense = sense;
+        } else if e5_chart_periodic_axes(&decoded_surface.geometry).is_some() {
+            let mut face_sense = None;
+            for loop_ in &face.loops {
+                let Some(sense) = e5_chart_boundary_sense(
+                    ctx,
+                    &decoded_surface.geometry,
+                    loop_,
+                    &boundary.pcurves,
+                    &boundary.pcurve_use_reversed,
+                )?
+                else {
+                    return Ok(E5Transfer::Orientation);
+                };
+                if face_sense.is_some_and(|existing| existing != sense) {
+                    return Ok(E5Transfer::Orientation);
+                }
+                face_sense = Some(sense);
+            }
+            let Some(sense) = face_sense else {
+                return Ok(E5Transfer::Orientation);
             };
             face.sense = sense;
         }
@@ -1554,7 +1597,7 @@ fn transfer_e5_topology(
     );
 
     let Some(e5_ownership) = resolve_e5_ownership(ctx, topology)? else {
-        return Ok(false);
+        return Ok(E5Transfer::Unclosed);
     };
     let E5Ownership { bodies, face_shell } = e5_ownership;
 
@@ -1584,19 +1627,19 @@ fn transfer_e5_topology(
     {
         return match error {
             cadmpeg_core::CodecError::ResourceLimit(_) => Err(error),
-            _ => Ok(false),
+            _ => Ok(E5Transfer::Unclosed),
         };
     }
     if let Err(error) = emit_e5_pcurves(ir, annotations, &boundary.pcurves, admission) {
         return match error {
             cadmpeg_core::CodecError::ResourceLimit(_) => Err(error),
-            _ => Ok(false),
+            _ => Ok(E5Transfer::Unclosed),
         };
     }
     if let Err(error) = emit_e5_bodies(ir, annotations, &bodies, admission) {
         return match error {
             cadmpeg_core::CodecError::ResourceLimit(_) => Err(error),
-            _ => Ok(false),
+            _ => Ok(E5Transfer::Unclosed),
         };
     }
     if !emit_e5_faces_loops_coedges(crate::families::e5::decode::EmitE5FacesLoopsCoedgesInputs {
@@ -1610,9 +1653,9 @@ fn transfer_e5_topology(
         boundary: &boundary,
         admission,
     })? {
-        return Ok(false);
+        return Ok(E5Transfer::Unclosed);
     }
-    Ok(true)
+    Ok(E5Transfer::Done)
 }
 
 /// Lowers every face loop to boundary curves, pcurves, and intersection contexts,
@@ -2073,6 +2116,131 @@ fn e5_plane_boundary_sense(
     } else {
         Sense::Reversed
     })
+}
+
+fn e5_chart_periodic_axes(surface: &SurfaceGeometry) -> Option<(bool, bool)> {
+    match surface {
+        SurfaceGeometry::Solved(
+            SolvedSurfaceGeometry::Cylinder(_)
+            | SolvedSurfaceGeometry::Cone(_)
+            | SolvedSurfaceGeometry::Sphere(_),
+        ) => Some((true, false)),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => Some((true, true)),
+        _ => None,
+    }
+}
+
+fn e5_unwrap_periodic(previous: f64, mut value: f64, period: f64) -> f64 {
+    let half = period * 0.5;
+    while value - previous > half {
+        value -= period;
+    }
+    while previous - value > half {
+        value += period;
+    }
+    value
+}
+
+/// Orient a cylinder, cone, sphere, or torus face from its oriented pcurve chart area.
+fn e5_chart_boundary_sense(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    surface: &SurfaceGeometry,
+    loop_: &E5LoopPlan<'_>,
+    pcurves: &BTreeMap<u32, (PcurveGeometry, [f64; 2])>,
+    pcurve_use_reversed: &BTreeMap<(u32, usize), bool>,
+) -> Result<Option<Sense>, cadmpeg_core::CodecError> {
+    let Some((periodic_u, periodic_v)) = e5_chart_periodic_axes(surface) else {
+        return Ok(None);
+    };
+    let period = std::f64::consts::TAU;
+    let mut points = Vec::<Point2>::new();
+    for member in &loop_.members {
+        let Some((geometry, range)) = pcurves.get(&member.source.pcurve) else {
+            return Ok(None);
+        };
+        let Some(&pcurve_reversed) =
+            pcurve_use_reversed.get(&(loop_.source.record_id, member.orientation.serialized_index))
+        else {
+            return Ok(None);
+        };
+        let range = if member.orientation.reversed ^ pcurve_reversed {
+            [range[1], range[0]]
+        } else {
+            *range
+        };
+        for step in 0..=8 {
+            let parameter = range[0] + (range[1] - range[0]) * f64::from(step) / 8.0;
+            let Some(sample) =
+                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::pcurve_uv(ctx, geometry, parameter),
+                )?)?
+            else {
+                return Ok(None);
+            };
+            let mut point = sample.get();
+            if let Some(previous) = points.last().copied() {
+                if periodic_u {
+                    point.u = e5_unwrap_periodic(previous.u, point.u, period);
+                }
+                if periodic_v {
+                    point.v = e5_unwrap_periodic(previous.v, point.v, period);
+                }
+                if (point.u - previous.u).abs() <= EPS_E5_DECODE_EXACT_GEOMETRY
+                    && (point.v - previous.v).abs() <= EPS_E5_DECODE_EXACT_GEOMETRY
+                {
+                    continue;
+                }
+            }
+            points.push(point);
+        }
+    }
+    if points.len() < 3 {
+        return Ok(None);
+    }
+    let first = points[0];
+    let last = points[points.len() - 1];
+    let close_u = if periodic_u {
+        e5_unwrap_periodic(last.u, first.u, period)
+    } else {
+        first.u
+    };
+    let close_v = if periodic_v {
+        e5_unwrap_periodic(last.v, first.v, period)
+    } else {
+        first.v
+    };
+    if (close_u - first.u).abs() > EPS_E5_DECODE_POSITION
+        || (close_v - first.v).abs() > EPS_E5_DECODE_POSITION
+        || (last.u - first.u).abs() > EPS_E5_DECODE_POSITION
+        || (last.v - first.v).abs() > EPS_E5_DECODE_POSITION
+    {
+        return Ok(None);
+    }
+    let mut area = 0.0;
+    let mut magnitude = 0.0;
+    for (index, point) in points.iter().enumerate() {
+        let next = points[(index + 1) % points.len()];
+        let integral = point.u * next.v - next.u * point.v;
+        if !integral.is_finite() {
+            return Ok(None);
+        }
+        area += integral;
+        magnitude += integral.abs();
+    }
+    area *= 0.5;
+    magnitude *= 0.5;
+    if !area.is_finite()
+        || !magnitude.is_finite()
+        || area.abs() <= EPS_E5_DECODE_EXACT_GEOMETRY * magnitude
+    {
+        return Ok(None);
+    }
+    let outer = loop_.source.outer;
+    Ok(Some(if (area > 0.0) == outer {
+        Sense::Forward
+    } else {
+        Sense::Reversed
+    }))
 }
 
 /// Drops surfaces no face, intersection side, or surface curve references.
@@ -3737,6 +3905,125 @@ mod route_tests {
         }
     }
 
+    #[test]
+    fn e5_chart_boundary_area_composes_traversal_and_role() {
+        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("valid CylinderSurface fixture"),
+        ));
+        let line = |origin: [f64; 2], direction: [f64; 2]| {
+            PcurveGeometry::Line(
+                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+                    Point2::new(origin[0], origin[1]),
+                    Point2::new(direction[0], direction[1]),
+                )
+                .expect("line pcurve"),
+            )
+        };
+        let pcurves = BTreeMap::from([
+            (
+                20,
+                (
+                    line([0.0, 0.0], [1.0, 0.0]),
+                    [0.0, std::f64::consts::FRAC_PI_2],
+                ),
+            ),
+            (
+                21,
+                (
+                    line([std::f64::consts::FRAC_PI_2, 0.0], [0.0, 1.0]),
+                    [0.0, 10.0],
+                ),
+            ),
+            (
+                22,
+                (
+                    line([std::f64::consts::FRAC_PI_2, 10.0], [-1.0, 0.0]),
+                    [0.0, std::f64::consts::FRAC_PI_2],
+                ),
+            ),
+            (23, (line([0.0, 10.0], [0.0, -1.0]), [0.0, 10.0])),
+        ]);
+        let reversed = BTreeMap::from([
+            ((1, 0), false),
+            ((1, 1), false),
+            ((1, 2), false),
+            ((1, 3), false),
+        ]);
+        for (outer, reverse_members, expected) in [
+            (true, false, cadmpeg_ir::topology::Sense::Forward),
+            (true, true, cadmpeg_ir::topology::Sense::Reversed),
+            (false, false, cadmpeg_ir::topology::Sense::Reversed),
+            (false, true, cadmpeg_ir::topology::Sense::Forward),
+        ] {
+            let order = if reverse_members {
+                [3_usize, 2, 1, 0]
+            } else {
+                [0, 1, 2, 3]
+            };
+            let loop_ = E5Loop {
+                record_id: 1,
+                surface: 2,
+                members: e5_loop_members(&[20, 21, 22, 23], &[10, 11, 12, 13], &[false; 4]),
+                oriented_members: Some(
+                    order
+                        .into_iter()
+                        .map(|serialized_index| E5OrientedMember {
+                            serialized_index,
+                            reversed: reverse_members,
+                        })
+                        .collect(),
+                ),
+                outer,
+                absolute_orientation: crate::families::e5::graph::Sign::Positive,
+            };
+            let plan =
+                crate::test_support::with_service_context(|_ctx| super::E5LoopPlan::admit(&loop_))
+                    .expect("service budget");
+            let sense = crate::test_support::with_service_context(|ctx| {
+                super::e5_chart_boundary_sense(ctx, &cylinder, &plan, &pcurves, &reversed)
+            })
+            .expect("service budget")
+            .expect("chart area evaluation");
+            assert_eq!(sense, expected);
+        }
+        let wrapping = E5Loop {
+            record_id: 1,
+            surface: 2,
+            members: e5_loop_members(&[20], &[10], &[false]),
+            oriented_members: Some(vec![E5OrientedMember {
+                serialized_index: 0,
+                reversed: false,
+            }]),
+            outer: true,
+            absolute_orientation: crate::families::e5::graph::Sign::Positive,
+        };
+        let wrapping_plan =
+            crate::test_support::with_service_context(|_ctx| super::E5LoopPlan::admit(&wrapping))
+                .expect("service budget");
+        let wrapping_pcurves = BTreeMap::from([(
+            20,
+            (line([0.0, 0.0], [1.0, 0.0]), [0.0, std::f64::consts::TAU]),
+        )]);
+        let wrapping_reversed = BTreeMap::from([((1, 0), false)]);
+        let wrapping_sense = crate::test_support::with_service_context(|ctx| {
+            super::e5_chart_boundary_sense(
+                ctx,
+                &cylinder,
+                &wrapping_plan,
+                &wrapping_pcurves,
+                &wrapping_reversed,
+            )
+        })
+        .expect("service budget");
+        assert_eq!(wrapping_sense, None);
+    }
+
     fn fixture_pcurve_on_surface(
         pcurve: &E5Pcurve,
         surface: &E5Surface,
@@ -4636,16 +4923,19 @@ mod route_tests {
         let mut annotations = AnnotationBuilder::new();
         crate::test_support::with_service_context(|ctx| {
             let mut admission = super::FamilyEntityAdmission::new(ctx);
-            assert!(super::transfer_e5_topology(
-                ctx,
-                (&mut ir, &mut annotations),
-                &topology,
-                std::slice::from_ref(&surface),
-                &mut crate::nurbs::LaneRefusals::new(),
-                &mut admission,
-                &mut Vec::new()
-            )
-            .expect("transfer E5 topology"));
+            assert_eq!(
+                super::transfer_e5_topology(
+                    ctx,
+                    (&mut ir, &mut annotations),
+                    &topology,
+                    std::slice::from_ref(&surface),
+                    &mut crate::nurbs::LaneRefusals::new(),
+                    &mut admission,
+                    &mut Vec::new(),
+                )
+                .expect("transfer E5 topology"),
+                super::E5Transfer::Done
+            );
         });
         assert_eq!(
             ir.geometry.coedges[0].pcurves[0]

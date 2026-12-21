@@ -491,8 +491,11 @@ current levels require those matrices and representative fixtures.
   traversal; a missing body root or conflicting relation abstains.
 - Analytic E5 face orientation composes the face and root relations. Plane
   faces use the signed area of their oriented line/circle boundaries in the
-  fitted chart. Outer and inner loops must give the same face sense; an
-  unsupported boundary carrier, zero area, or disagreement abstains.
+  fitted chart. Cylinder, cone, sphere, and torus faces use the signed area
+  of their oriented occurrence pcurves in the carrier chart, with periodic
+  coordinates unwrapped by nearest period. Outer and inner loops must give
+  the same face sense; an unsupported boundary carrier, zero area, a wrapping
+  loop, or disagreement abstains.
 - E5 edges require five object references followed by exactly one allocation
   terminal. The admitted terminal values are `01`, `02`, `21`, `22`, `25`,
   `29`, and `2a`; value and addressing form remain separate from endpoint
