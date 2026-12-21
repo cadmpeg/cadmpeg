@@ -1552,26 +1552,6 @@ Parsed by:
 | 113 | 8 | `mark_u` | `f64` | little | spec | mark_u:f64le |
 | 121 | 8 | `mark_v` | `f64` | little | spec | mark_v:f64le |
 
-## `e5_cylinder_long`
-
-Spec §9 · layout: byte offsets · size: 137 B
-
-Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `lead` | `u8` | little | spec | Both lengths store `80 origin:f64le[3] · value `128` |
-| 1 | 24 | `origin` | `f64[3]` | little | spec | origin:f64le[3] |
-| 25 | 24 | `frame_u` | `f64[3]` | little | spec | frame_u:f64le[3] |
-| 49 | 24 | `frame_v` | `f64[3]` | little | spec | frame_v:f64le[3] |
-| 73 | 8 | `radius` | `f64` | little | spec | radius:f64le u_range:f64le[2] |
-| 81 | 16 | `u_range` | `f64[2]` | little | spec | u_range:f64le[2] |
-| 97 | 16 | `v_range` | `f64[2]` | little | spec | v_range:f64le[2] |
-| 113 | 8 | `mark_u` | `f64` | little | spec | mark_u:f64le |
-| 121 | 8 | `mark_v` | `f64` | little | spec | mark_v:f64le |
-| 129 | 8 | `trailing` | `f64` | little | spec | trailing:f64le |
-
 ## `b5_line_profile`
 
 Spec §6.7 · layout: byte offsets · size: 73 B
