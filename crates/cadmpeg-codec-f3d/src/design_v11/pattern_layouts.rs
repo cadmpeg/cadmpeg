@@ -258,6 +258,14 @@ pub(super) fn mirror(
     ))
 }
 
+/// The circular payload read: the count, total angle and axis of the
+/// construction parsed, and the one payload that names its count owner,
+/// total-angle owner and axis record gave its symmetric byte and its
+/// suppressed-instance keys.
+fn circular_payload_read(stored: &DesignCircularPatternConstruction) -> bool {
+    stored.symmetric.is_some() && stored.suppressed.is_some()
+}
+
 fn circle(
     stored: &DesignCircularPatternConstruction,
     instances: &mut Vec<InstanceOverride>,
@@ -266,15 +274,23 @@ fn circle(
     const EPS_FULL_TURN: f64 = 1e-9;
     let angle = stored.angle.get();
     let full = (angle - std::f64::consts::TAU).abs() <= EPS_FULL_TURN;
-    let travel = if full || stored.axis_separator_flag_offset.is_none() {
-        ""
-    } else {
-        " and its separator byte is assumed not to reverse the direction of travel"
-    };
-    source.assume(
-        F3dLossCode::FeatureCircularPatternControlsAssumed,
-        format_args!("the instances are assumed to have equal spacing{travel} (DR-1030)"),
-    );
+    let separator = !full && stored.axis_separator_flag_offset.is_some();
+    if !circular_payload_read(stored) {
+        let travel = if separator {
+            " and its separator byte is assumed not to reverse the direction of travel"
+        } else {
+            ""
+        };
+        source.assume(
+            F3dLossCode::FeatureCircularPatternControlsAssumed,
+            format_args!("the instances are assumed to have equal spacing{travel} (DR-1030)"),
+        );
+    } else if separator {
+        source.assume(
+            F3dLossCode::FeatureCircularPatternControlsAssumed,
+            "its separator byte is assumed not to reverse the direction of travel (DR-327)",
+        );
+    }
     let symmetric = stored.symmetric.as_ref().map(|value| value.value);
     let sides = match symmetric {
         Some(true) => {
