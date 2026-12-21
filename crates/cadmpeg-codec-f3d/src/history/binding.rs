@@ -2851,6 +2851,12 @@ enum ContainerOutcome {
     Multi,
 }
 
+enum InertClass {
+    Inert,
+    NeedsSubtypeAdmission,
+    Read,
+}
+
 struct PreparedIncremental {
     reason: Option<&'static str>,
     container: ContainerOutcome,
@@ -2903,6 +2909,7 @@ struct Binder<'a> {
     seen_faces_scratch: MarkSet<SlotId>,
     affected_bodies_scratch: MarkSet<SlotId>,
     old_inert_scratch: MarkSet<SlotId>,
+    inert_subtype_admit_scratch: Vec<SlotId>,
     old_container_covered_scratch: MarkSet<SlotId>,
     container_keys_scratch: MarkSet<SlotId>,
     old_changed_edges_scratch: MarkSet<SlotId>,
@@ -2989,6 +2996,7 @@ impl<'a> Binder<'a> {
             seen_faces_scratch: MarkSet::with_capacity(cap),
             affected_bodies_scratch: MarkSet::with_capacity(cap),
             old_inert_scratch: MarkSet::with_capacity(cap),
+            inert_subtype_admit_scratch: Vec::new(),
             old_container_covered_scratch: MarkSet::with_capacity(cap),
             container_keys_scratch: MarkSet::with_capacity(cap),
             old_changed_edges_scratch: MarkSet::with_capacity(cap),
@@ -3988,28 +3996,32 @@ impl<'a> Binder<'a> {
         }
     }
 
-    /// Whether no walk reads the record of `slot` after the change. Every
-    /// record's subtype references are admitted, so a record with one is
-    /// read.
-    fn new_inert_id<V: SlotVersions>(
+    /// How the decode treats an uncovered slot after the change.
+    fn new_inert_class<V: SlotVersions>(
         &self,
         id: SlotId,
         versions: &V,
         free_edges: &MarkSet<SlotId>,
         covered: impl Fn(SlotId) -> bool,
-    ) -> bool {
+    ) -> InertClass {
         let Some(record) = self.live.table_get(id) else {
-            return true;
+            return InertClass::Inert;
         };
         let covered =
             |id: SlotId| covered(id) || self.wires.contains(id) || free_edges.contains(id);
+        if covered(id) || !self.inert_id(record, covered) {
+            return InertClass::Read;
+        }
         let slot = self.interner.slot(id);
-        versions
+        if versions
             .revision_of(slot)
             .and_then(|revision| self.revision_subtypes.get(&revision))
-            .is_none_or(|meta| meta.references.is_empty())
-            && !covered(id)
-            && self.inert_id(record, covered)
+            .is_some_and(|meta| !meta.references.is_empty())
+        {
+            InertClass::NeedsSubtypeAdmission
+        } else {
+            InertClass::Inert
+        }
     }
 
     #[cfg(test)]
@@ -4179,16 +4191,32 @@ impl<'a> Binder<'a> {
                     .contains(id)
         };
         let free_edges = std::cell::OnceCell::new();
-        let old_covered = self.expanded_scratch.items().iter().all(|&id| {
-            covered(id)
-                || (self.old_inert_scratch.contains(id)
-                    && self.new_inert_id(
-                        id,
-                        versions,
-                        free_edges.get_or_init(|| self.free_edge_slots()),
-                        covered,
-                    ))
-        });
+        self.inert_subtype_admit_scratch.clear();
+        let mut old_covered = true;
+        for &id in self.expanded_scratch.items() {
+            if covered(id) {
+                continue;
+            }
+            if !self.old_inert_scratch.contains(id) {
+                old_covered = false;
+                break;
+            }
+            match self.new_inert_class(
+                id,
+                versions,
+                free_edges.get_or_init(|| self.free_edge_slots()),
+                covered,
+            ) {
+                InertClass::Inert => {}
+                InertClass::NeedsSubtypeAdmission => {
+                    self.inert_subtype_admit_scratch.push(id);
+                }
+                InertClass::Read => {
+                    old_covered = false;
+                    break;
+                }
+            }
+        }
         let mut old_edge_ownership: FastMap<SlotId, bool> = FastMap::default();
         if let Some(limit) = self.saved_limit {
             self.seen_faces_scratch.clear();
@@ -4523,7 +4551,12 @@ impl<'a> Binder<'a> {
             .items()
             .iter()
             .filter(|&&id| self.live.contains(id))
-            .count();
+            .count()
+            + self
+                .inert_subtype_admit_scratch
+                .iter()
+                .filter(|&&id| !self.input_scratch.contains(id) && self.live.contains(id))
+                .count();
         let container_cost = if prepared.fast_containers {
             0
         } else {
@@ -4548,7 +4581,7 @@ impl<'a> Binder<'a> {
         {
             return Some(Err(OverBudget));
         }
-        let input_records = sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        let input_records = self.input_and_admit_records();
         let container = match prepared.container {
             ContainerOutcome::None => ParallelContainerPlan::None,
             ContainerOutcome::Borrowed(body) => {
@@ -4661,6 +4694,31 @@ impl<'a> Binder<'a> {
         })
     }
 
+    /// Input records for an incremental decode, including uncovered inert
+    /// records whose subtype references must still be admitted.
+    fn input_and_admit_records(&self) -> Vec<&'a Record> {
+        if self.inert_subtype_admit_scratch.is_empty() {
+            return sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        }
+        let mut records: Vec<(i64, &'a Record)> = self
+            .input_scratch
+            .items()
+            .iter()
+            .chain(
+                self.inert_subtype_admit_scratch
+                    .iter()
+                    .filter(|&&id| !self.input_scratch.contains(id)),
+            )
+            .filter_map(|&id| {
+                self.live
+                    .table_get(id)
+                    .map(|record| (self.interner.slot(id), record))
+            })
+            .collect();
+        records.sort_unstable_by_key(|&(slot, _)| slot);
+        records.into_iter().map(|(_, record)| record).collect()
+    }
+
     /// Every live record, in slot order.
     fn ordered_records(&self) -> Vec<&'a Record> {
         if self.interner.has_overflow() {
@@ -4713,7 +4771,7 @@ impl<'a> Binder<'a> {
                     .with_save_format_version(version),
             );
         }
-        let input_records = sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        let input_records = self.input_and_admit_records();
         let Some(part) = decode_record_list(
             ctx,
             &input_records,
