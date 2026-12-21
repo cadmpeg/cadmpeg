@@ -1159,12 +1159,17 @@ impl ReplaySolves {
         items: &[I],
         read: impl Fn(&DecodeContext<'_>, &I) -> Result<Option<usize>, ResourceLimit> + Sync,
     ) -> Result<Vec<Option<usize>>, ResourceLimit> {
-        let leased = workers.min(items.len());
+        // Forks draw from one pool. A later rail can otherwise spend the
+        // last entity before an earlier cached rail replays its charge.
+        // Limit speculation only; unstarted items still run in input order.
+        let speculative = usize::try_from(ctx.policy().limits.max_entities)
+            .map_or(items.len(), |limit| items.len().min(limit));
+        let leased = workers.min(speculative);
         let permit = solves.map(|shared| shared.blend_workers(leased));
         let fork_workers = permit.as_ref().map_or(leased, |permit| permit.count);
         let shared_projections = solves.map(|site| &site.shared.projections);
         let mut starts = if fork_workers > 1 {
-            ctx.fork_prefix(fork_workers, items, |ctx, item| {
+            ctx.fork_prefix(fork_workers, &items[..speculative], |ctx, item| {
                 Projections::scoped(shared_projections, || read(ctx, item)).ok()
             })
         } else {

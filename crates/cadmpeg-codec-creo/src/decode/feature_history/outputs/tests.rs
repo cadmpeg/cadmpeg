@@ -139,6 +139,20 @@ fn thickened_feature() -> SourceUnitCarriers {
 }
 
 #[test]
+fn prior_body_tracks_suffix_updates_and_full_rebuilds() {
+    let mut carriers = thickened_feature();
+    let body = BodyId::mint("creo:feature:extrusion#50:body".to_string()).unwrap();
+    carriers.apply_feature_outputs(0, vec![Some(vec![body.clone()])]);
+    assert!(carriers.prior_body());
+    carriers.apply_feature_outputs(1, vec![]);
+    assert!(carriers.prior_body());
+    carriers.apply_feature_outputs(0, vec![Some(vec![])]);
+    assert!(!carriers.prior_body());
+    carriers.features_mut()[0].outputs.push(body);
+    assert!(carriers.prior_body());
+}
+
+#[test]
 fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
     let scan = crate::test_support::empty_container_scan();
     let mut ir = CadIr::empty();

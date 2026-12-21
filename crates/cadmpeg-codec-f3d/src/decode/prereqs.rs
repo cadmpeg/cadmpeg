@@ -257,7 +257,6 @@ fn read(
         history_index,
         primary_given_up,
         recipes,
-        materials,
         types,
         parameters,
         headers,
@@ -286,11 +285,10 @@ fn read(
         } else {
             Ok(Vec::new())
         });
-        let primary_given_up = scan_on!(11, || {
+        let primary_given_up = scan_on!(2, || {
             crate::design::decode::meta::primary_frames_given_up(scan)
         });
-        let materials = scan_on!(1, || crate::materials::decode_design_assignments(scan));
-        let types = scan_on!(2, || crate::design::decode::meta::decode_types(scan));
+        let types = scan_on!(1, || crate::design::decode::meta::decode_types(scan));
         let recipes = scan_on!(3, || if geometry_only {
             Ok(Vec::new())
         } else {
@@ -337,7 +335,6 @@ fn read(
             history_index(),
             primary_given_up(),
             recipes(),
-            materials(),
             types(),
             parameters(),
             headers(),
@@ -351,7 +348,6 @@ fn read(
     let history_index = history_index?;
     let primary_given_up = primary_given_up?;
     let construction_recipes = recipes?;
-    let design_material_assignments = materials?;
     let design_types = types?;
     let crate::design::decode::parameters::DecodedParameters {
         parameters: design_parameters,
@@ -551,7 +547,7 @@ fn read(
     Ok(ProductPrereqs {
         given_up,
         construction_recipes,
-        design_material_assignments,
+        design_material_assignments: Vec::new(),
         design_types,
         design_parameters,
         design_parameter_unparsed,

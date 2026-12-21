@@ -693,6 +693,9 @@ impl Graph {
         }
         // At the first differing step a reader accepts earlier siblings,
         // or either side for unstated order. Each bucket fires only once.
+        // Intern each matching prefix by parent, container and member slot.
+        // Zero denotes the empty prefix.
+        let mut prefixes = BTreeMap::new();
         let mut paths = BTreeMap::new();
         let mut roots = BTreeMap::<_, Vec<usize>>::new();
         for (at, entry) in self.entries.iter().enumerate() {
@@ -700,28 +703,36 @@ impl Graph {
                 match history.extent(anchor) {
                     Some(Extent::Root(root)) => roots.entry(root).or_default().push(at),
                     Some(Extent::Path(steps, inclusive)) => {
-                        let mut prefix = Vec::new();
+                        let mut prefix = 0usize;
+                        // The terminal container does not block earlier ancestors.
+                        let blocked = steps.split_last().and_then(|(_, ancestors)| {
+                            ancestors
+                                .iter()
+                                .rposition(|step| step.order == ContainerOrder::Unordered)
+                        });
                         for (level, step) in steps.iter().enumerate() {
                             let last = level + 1 == steps.len();
                             let readers = paths
-                                .entry((prefix.clone(), step.container.clone()))
+                                .entry((prefix, step.container.clone()))
                                 .or_insert_with(Readers::default);
                             if step.order == ContainerOrder::Unstated {
                                 readers.later.entry(step.index).or_default().push(at);
                             }
                             if step.order == ContainerOrder::Unstated
                                 || (step.order == ContainerOrder::Ordered
-                                    && (last
-                                        || steps[level..steps.len() - 1]
-                                            .iter()
-                                            .all(|up| up.order != ContainerOrder::Unordered)))
+                                    && blocked.is_none_or(|barrier| level > barrier))
                             {
                                 readers.earlier.entry(step.index).or_default().push(at);
                             }
                             if last && inclusive {
                                 readers.equal.entry(step.index).or_default().push(at);
                             }
-                            prefix.push((step.container.clone(), step.index));
+                            if !last {
+                                let next = prefixes.len() + 1;
+                                prefix = *prefixes
+                                    .entry((prefix, step.container.clone(), step.index))
+                                    .or_insert(next);
+                            }
                         }
                     }
                     None => {}
@@ -729,9 +740,9 @@ impl Graph {
             }
         }
         let mut root_readers = BTreeMap::<_, Vec<_>>::new();
-        for (root, readers) in &roots {
+        for &root in roots.keys() {
             for id in history.features_of(root) {
-                root_readers.entry(id).or_default().push(readers);
+                root_readers.entry(id).or_default().push(root);
             }
         }
         let mut features: Vec<_> = found.features.iter().cloned().collect();
@@ -750,13 +761,14 @@ impl Graph {
                 }
             };
             for id in features.drain(..) {
-                for readers in root_readers.remove(&id).into_iter().flatten() {
-                    fire(readers);
+                for root in root_readers.remove(&id).into_iter().flatten() {
+                    if let Some(readers) = roots.remove(root) {
+                        fire(&readers);
+                    }
                 }
-                let mut prefix = Vec::new();
+                let mut prefix = 0usize;
                 for step in history.path(&Member::Feature(id)).unwrap_or_default() {
-                    if let Some(readers) = paths.get_mut(&(prefix.clone(), step.container.clone()))
-                    {
+                    if let Some(readers) = paths.get_mut(&(prefix, step.container.clone())) {
                         if let Some(ids) = readers.equal.remove(&step.index) {
                             fire(&ids);
                         }
@@ -773,7 +785,11 @@ impl Graph {
                             fire(&bucket.remove());
                         }
                     }
-                    prefix.push((step.container.clone(), step.index));
+                    let Some(&next) = prefixes.get(&(prefix, step.container.clone(), step.index))
+                    else {
+                        break;
+                    };
+                    prefix = next;
                 }
             }
         }
@@ -786,6 +802,90 @@ impl Dependents {
         match node {
             DependencyNode::Feature(feature) => self.features.insert(feature),
             DependencyNode::Parameter(parameter) => self.parameters.insert(parameter),
+        }
+    }
+}
+
+#[test]
+fn indexed_dependents_match_fixed_point() {
+    use ContainerOrder::{Ordered, Unordered, Unstated};
+
+    let orders = [Ordered, Unordered, Unstated];
+    let ids = [0, 1, 2, 3, 4].map(|i| FeatureId::mint(format!("test:s:feature#{i}")).unwrap());
+    let currents = Currents::new();
+    for outer in orders {
+        for middle in orders {
+            for inner in orders {
+                let mut history = History::default();
+                let path = [outer, middle, inner].map(|order| Step {
+                    container: ContainerId::mint("test:s:container#root").unwrap(),
+                    order,
+                    index: 1,
+                });
+                let mut path = path;
+                path[1].container = ContainerId::mint("test:s:container#middle").unwrap();
+                path[2].container = ContainerId::mint("test:s:container#inner").unwrap();
+                for (i, (level, index)) in [(0, 0), (1, 0), (2, 0), (2, 1), (2, 2)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let mut own = path[..=level].to_vec();
+                    own[level].index = index;
+                    history.paths.insert(Member::Feature(ids[i].clone()), own);
+                }
+                let entries: Vec<_> = ids
+                    .iter()
+                    .enumerate()
+                    .map(|(i, id)| Entry {
+                        node: DependencyNode::Feature(id.clone()),
+                        context: Context::feature(&history, id),
+                        mentions: BTreeSet::new(),
+                        states: match i {
+                            1 => vec![StateRead::At(Position::After(Member::Feature(
+                                ids[3].clone(),
+                            )))],
+                            3 | 4 => vec![StateRead::Input],
+                            _ => vec![],
+                        },
+                    })
+                    .collect();
+                let graph = Graph {
+                    index: entries
+                        .iter()
+                        .enumerate()
+                        .map(|(i, e)| (e.node.clone(), i))
+                        .collect(),
+                    reverse: vec![vec![], vec![], vec![], vec![], vec![2]],
+                    entries,
+                };
+                for seed in &graph.entries {
+                    let mut expected = Dependents::default();
+                    expected.insert(seed.node.clone());
+                    loop {
+                        let before = expected.features.len();
+                        for (i, entry) in graph.entries.iter().enumerate() {
+                            if entry.context.reads_depend(
+                                &entry.states,
+                                &history,
+                                &currents,
+                                &expected.features,
+                            ) {
+                                expected.insert(entry.node.clone());
+                            }
+                            if expected.features.contains(&ids[i]) {
+                                for &next in &graph.reverse[i] {
+                                    expected.insert(graph.entries[next].node.clone());
+                                }
+                            }
+                        }
+                        if before == expected.features.len() {
+                            break;
+                        }
+                    }
+                    let actual = graph.dependents(&history, &currents, [seed.node.clone()]);
+                    assert_eq!(actual.features, expected.features);
+                }
+            }
         }
     }
 }

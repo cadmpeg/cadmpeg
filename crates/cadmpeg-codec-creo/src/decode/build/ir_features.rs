@@ -58,12 +58,17 @@ pub(in crate::decode) fn refresh_feature_outputs(
     output_index: &FeatureOutputIndex<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let outputs = output_index.outputs_of_each(ctx, source_carriers.features())?;
-    for (feature, outputs) in source_carriers.features_mut().iter_mut().zip(outputs) {
-        if let Some(outputs) = outputs {
-            feature.outputs = outputs;
-        }
-    }
+    refresh_outputs_from(ctx, output_index, source_carriers, 0)
+}
+
+fn refresh_outputs_from(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    output_index: &FeatureOutputIndex<'_, '_>,
+    source_carriers: &mut SourceUnitCarriers,
+    start: usize,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let outputs = output_index.outputs_of_each(ctx, &source_carriers.features()[start..])?;
+    source_carriers.apply_feature_outputs(start, outputs);
     Ok(())
 }
 
@@ -192,10 +197,19 @@ pub(super) fn emit_model_features(
         pending_outputs = true;
         geometry_generator_feature_count += 1;
     }
+    let mut refreshed = 0;
     if pending_outputs {
         refresh_feature_outputs(ctx, &output_index, source_carriers)?;
+        refreshed = source_carriers.features().len();
     }
-    for listing in listings {
+    let mut ids = source_carriers
+        .features()
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect::<BTreeSet<_>>();
+    let listing_count = listings.len();
+    for (position, listing) in listings.into_iter().enumerate() {
+        let before = source_carriers.features().len();
         match listing {
             Listing::Operation(operation) => emit_operation_feature(
                 ctx,
@@ -217,7 +231,21 @@ pub(super) fn emit_model_features(
             )?,
             Listing::Row(_) => {}
         }
-        refresh_feature_outputs(ctx, &output_index, source_carriers)?;
+        // Sweep inference only asks whether any earlier feature has a body.
+        // A path through an older operation can only expose a body already
+        // counted at that operation. Generated edges still resolve via the IR.
+        // Duplicate IDs can invalidate earlier producer links, so rebuild then,
+        // and always resolve the complete history for downstream consumers.
+        for feature in &source_carriers.features()[before..] {
+            if !ids.insert(feature.id.clone()) {
+                refreshed = 0;
+            }
+        }
+        if position + 1 == listing_count {
+            refreshed = 0;
+        }
+        refresh_outputs_from(ctx, &output_index, source_carriers, refreshed)?;
+        refreshed = source_carriers.features().len();
     }
     Ok(geometry_generator_feature_count)
 }

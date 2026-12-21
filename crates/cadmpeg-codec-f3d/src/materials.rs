@@ -1229,7 +1229,7 @@ pub(crate) fn decode_with_body_bindings<'a>(
     body_bindings: &[DesignBodyBinding],
 ) -> Result<DecodedMaterials, CodecError> {
     let assets = decode_assets(ctx, scan)?;
-    let assignments = assignments_from_streams(&assets.bulkstreams)?;
+    let assignments = assets.design_assignments()?;
     bind_with_body_bindings(ctx, scan, assets, &assignments, body_bindings)
 }
 
@@ -1405,20 +1405,22 @@ fn decoded_color(values: [f64; 4]) -> Option<Color> {
         .flatten()
 }
 
-pub(crate) fn decode_design_assignments(
+impl DecodedMaterialAssets {
+    pub(crate) fn design_assignments(&self) -> Result<Vec<DesignMaterialAssignment>, CodecError> {
+        assignments_from_streams(&self.bulkstreams)
+    }
+}
+
+#[cfg(test)]
+fn decode_design_assignments(
     scan: &ContainerScan,
 ) -> Result<Vec<DesignMaterialAssignment>, CodecError> {
-    let mut out = Vec::new();
-    for entry in scan
+    let entries = scan
         .entries
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
-        if let Some(stream) = scan_one_design_bulkstream(scan, &entry.name)? {
-            out.extend(assignments_from_streams(std::slice::from_ref(&stream))?);
-        }
-    }
-    Ok(out)
+        .collect::<Vec<_>>();
+    assignments_from_streams(&scan_design_bulkstreams(scan, &entries, 1)?)
 }
 
 fn assignments_from_streams(

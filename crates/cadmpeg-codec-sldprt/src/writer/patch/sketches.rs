@@ -169,18 +169,6 @@ impl Patcher<'_> {
         for (at, geometry) in &mut changes {
             std::mem::swap(&mut self.source.sketch_entities[*at].geometry, geometry);
         }
-        let lane_id = self
-            .source
-            .sketches
-            .iter()
-            .find(|s| &s.id == sketch)
-            .and_then(|s| s.native_ref.as_ref());
-        let backup = self
-            .native
-            .feature_input_lanes
-            .iter()
-            .position(|lane| Some(&lane.id) == lane_id)
-            .map(|i| (i, self.native.feature_input_lanes[i].native_payload.clone()));
         let result = patch_line_profile(
             &self.source,
             sketch,
@@ -190,11 +178,6 @@ impl Patcher<'_> {
         );
         for (at, geometry) in changes.into_iter().rev() {
             self.source.sketch_entities[at].geometry = geometry;
-        }
-        if result.is_err() {
-            if let Some((i, payload)) = backup {
-                self.native.feature_input_lanes[i].native_payload = payload;
-            }
         }
         Ok(result?)
     }
@@ -248,22 +231,10 @@ impl Patcher<'_> {
                 geometry,
             );
         }
-        // Spatial markers can span multiple lanes.
-        let backup = self
-            .native
-            .feature_input_lanes
-            .iter()
-            .enumerate()
-            .map(|(i, lane)| (i, lane.native_payload.clone()))
-            .collect::<Vec<_>>();
+        // The patcher validates all lanes before applying any writes.
         let result = patch_spatial_sketch(&self.source, sketch, &mut self.native);
         for (at, geometry) in changes.into_iter().rev() {
             self.source.spatial_sketch_entities[at].geometry = geometry;
-        }
-        if result.is_err() {
-            for (i, payload) in backup {
-                self.native.feature_input_lanes[i].native_payload = payload;
-            }
         }
         Ok(result?)
     }
