@@ -1002,3 +1002,86 @@ fn version_0_to_3_multi_reference_paths_pose_occurrences_and_drop_removed_tails(
     project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut Vec::new()).unwrap();
     assert!((ir.model.occurrences[0].transform.unwrap().rows()[0][3] - 25.0).abs() < 1e-9);
 }
+
+/// A version-4 table with an empty path, the path-ordinal marker `marker`
+/// with `values`, a cross-segment reference, the entry cursor `cursor`, and
+/// one entry for each X translation.
+fn history_frame(marker: u8, values: &[u32], cursor: u32, translations: &[f64]) -> Vec<u8> {
+    let mut body = 3_u32.to_le_bytes().to_vec();
+    body.extend(b"318");
+    body.extend(20_u64.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    body.extend([0; 6]);
+    body.extend(0_u32.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    body.push(marker);
+    body.extend(u32::try_from(values.len()).unwrap().to_le_bytes());
+    for value in values {
+        body.extend(value.to_le_bytes());
+    }
+    body.push(1);
+    body.extend(8_u64.to_le_bytes());
+    body.extend([0, 1]);
+    body.extend(1_u32.to_le_bytes());
+    body.extend(local_reference(3));
+    body.extend(cursor.to_le_bytes());
+    body.extend(u32::try_from(translations.len()).unwrap().to_le_bytes());
+    for (index, translation) in translations.iter().enumerate() {
+        body.extend([1, 0]);
+        body.extend(local_reference(30 + u64::try_from(index).unwrap()));
+        body.push(0);
+        let mut matrix = IDENTITY_ROWS;
+        matrix[0][3] = *translation;
+        for value in matrix.into_iter().flatten() {
+            body.extend(value.to_le_bytes());
+        }
+    }
+    body
+}
+
+#[test]
+fn a_pose_history_keeps_every_entry_and_the_cursor() {
+    let body = history_frame(3, &[1], 1, &[0.0, 1.0, 2.0]);
+    let history = parse_history(&body, 4).expect("pose history");
+    assert!(history.path_record_indices.is_empty());
+    assert_eq!(history.cursor, Some(1));
+    let entries = history
+        .entries
+        .iter()
+        .map(|entry| (entry.operation_record_index, entry.matrix[0][3]))
+        .collect::<Vec<_>>();
+    assert_eq!(entries, [(30, 0.0), (31, 1.0), (32, 2.0)]);
+    for end in 0..body.len() {
+        assert!(
+            parse_history(&body[..end], 4).is_none(),
+            "truncated at {end}"
+        );
+    }
+    // An empty path names no occurrence record, so it states no current pose.
+    assert!(parse(&history_frame(3, &[1], 0, &[1.0])).is_none());
+    // The cursor is none, or an entry of the run.
+    let open = history_frame(3, &[1], u32::MAX, &[1.0]);
+    assert_eq!(parse_history(&open, 4).unwrap().cursor, None);
+    assert!(parse_history(&history_frame(3, &[1], 1, &[1.0]), 4).is_none());
+    // Value counts and markers of an empty path.
+    assert!(parse_history(&history_frame(3, &[6, 15], 0, &[1.0]), 4).is_some());
+    let empty = parse_history(&history_frame(2, &[], u32::MAX, &[]), 4).unwrap();
+    assert!(empty.entries.is_empty());
+    assert!(parse_history(&history_frame(2, &[1], 0, &[1.0]), 4).is_none());
+    assert!(parse_history(&history_frame(4, &[1], 0, &[1.0]), 4).is_none());
+    // The path-ordinal field is a version-4 member.
+    assert!(parse_history(&body, 3).is_none());
+}
+
+#[test]
+fn a_pose_history_reads_the_path_forms_of_every_version() {
+    let long = frame(6, true);
+    for version in 1..=4 {
+        let history = parse_history(&long, version).expect("pose history");
+        assert_eq!(history.path_record_indices, [10], "version {version}");
+        assert_eq!(history.cursor, Some(0));
+    }
+    assert!(parse_history(&long, 0).is_none());
+    assert!(parse_history(&frame(2, true), 0).is_some());
+    assert!(parse_history(&long, 5).is_none());
+}
