@@ -208,9 +208,11 @@ fn result_out_feature(
     if hits.next().is_some() {
         return None;
     }
-    let entity = match &segment.value {
-        CatiaSegmentValue::FieldOf { record, name, .. } if name == "ResultOUT" => record.entity_id,
-        CatiaSegmentValue::Token(reference) => reference.entity_id,
+    let (entity, token) = match &segment.value {
+        CatiaSegmentValue::FieldOf { record, name, .. } if name == "ResultOUT" => {
+            (record.entity_id, false)
+        }
+        CatiaSegmentValue::Token(reference) => (reference.entity_id, true),
         _ => return None,
     };
     listed[..at]
@@ -221,7 +223,12 @@ fn result_out_feature(
         .iter()
         .find(|member| member.entity_id == entity)
         .and_then(|member| member_class(member, by_entity))?;
-    produces_body(class).then_some(entity)
+    let selects = if token {
+        class == "Solid"
+    } else {
+        produces_body(class)
+    };
+    selects.then_some(entity)
 }
 
 fn join_solids(
@@ -437,4 +444,75 @@ fn entity_of(id: &str) -> Option<u32> {
 
 fn body_native_ref(graph_offset: u64, entity_id: Option<u32>) -> Option<Identity> {
     Identity::new(crate::native::design_object_id(graph_offset, entity_id?)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::result_out_feature;
+    use crate::native::feature_tree::{
+        CatiaCompactSegment, CatiaFeatureContainer, CatiaFeatureMember, CatiaFeatureReference,
+        CatiaFeatureTarget, CatiaFieldToken, CatiaSegmentValue,
+    };
+    use crate::native::CatiaDesignClass;
+
+    fn class(name: &str) -> CatiaDesignClass {
+        CatiaDesignClass {
+            entry: name.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn member(entity_id: u32, class_name: &str) -> CatiaFeatureMember {
+        CatiaFeatureMember {
+            payload_offset: 0,
+            entity_id,
+            persistent_id: entity_id,
+            target: Some(CatiaFeatureTarget {
+                entity_record: format!("entity-{entity_id}"),
+                object_record: format!("object-{entity_id}"),
+                class: Some(class(class_name)),
+            }),
+        }
+    }
+
+    fn body_with_token_result(entity_id: u32) -> CatiaFeatureContainer {
+        CatiaFeatureContainer {
+            id: "body".to_owned(),
+            object_graph: "graph".to_owned(),
+            object_record: "object-body".to_owned(),
+            entity_record: "entity-body".to_owned(),
+            entity_id: 1,
+            class: class("MechanicalTool"),
+            segments: vec![CatiaCompactSegment {
+                payload_offset: 0,
+                tag: CatiaFieldToken::Tag(34),
+                entry: "ResultOUT".to_owned(),
+                name: "ResultOUT".to_owned(),
+                value: CatiaSegmentValue::Token(CatiaFeatureReference {
+                    payload_offset: 0,
+                    entity_id,
+                    target: None,
+                }),
+            }],
+            unsegmented_payload_offset: None,
+        }
+    }
+
+    #[test]
+    fn a_token_result_selects_only_a_solid_record() {
+        let listed = [member(10, "Pad"), member(11, "Solid")];
+        let by_entity = BTreeMap::new();
+        let to_solid = body_with_token_result(11);
+        assert_eq!(
+            result_out_feature(&to_solid, &listed, listed.len(), &by_entity),
+            Some(11)
+        );
+        let to_pad = body_with_token_result(10);
+        assert_eq!(
+            result_out_feature(&to_pad, &listed, listed.len(), &by_entity),
+            None
+        );
+    }
 }
