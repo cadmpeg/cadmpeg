@@ -9,7 +9,6 @@ mod hole;
 mod pattern;
 mod picks;
 pub(super) mod revolve;
-mod sheet;
 mod sizes;
 mod surface;
 mod swept;
@@ -535,7 +534,6 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Loft => Some(swept::loft(reader)),
         OperationFamily::Rib => Some(swept::rib(reader)),
         OperationFamily::Sweep => Some(swept::sweep(reader)),
-        OperationFamily::SheetMetal => Some(sheet::read(reader)),
         _ => None,
     }
 }

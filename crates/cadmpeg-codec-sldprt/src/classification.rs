@@ -46,9 +46,6 @@ pub(crate) enum FeatureClass {
     SplitFace,
     Combine,
     CutWithSurface,
-    SheetMetalBend,
-    SheetMetalUnfold,
-    SheetMetalFold,
     DeleteBody,
     DeleteFace,
     ReplaceFace,
@@ -277,11 +274,6 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moExtendRefSurface_c" => NativeClassKind::Operation(FeatureClass::ExtendSurface),
         "moRuledSrfFromEdge_c" => NativeClassKind::Operation(FeatureClass::RuledSurface),
         "moSurfCut_c" => NativeClassKind::Operation(FeatureClass::CutWithSurface),
-        "moOneBend_c" | "moSM3dBend_c" | "moSketchBend_c" => {
-            NativeClassKind::Operation(FeatureClass::SheetMetalBend)
-        }
-        "moUnFold_c" => NativeClassKind::Operation(FeatureClass::SheetMetalUnfold),
-        "moFold_c" => NativeClassKind::Operation(FeatureClass::SheetMetalFold),
         "moPlanarSurface_c" => NativeClassKind::PlanarSurface,
         "moDelFace_c" => NativeClassKind::Operation(FeatureClass::DeleteFace),
         "moMoveFace_c" => NativeClassKind::Operation(FeatureClass::MoveFace),
@@ -654,11 +646,6 @@ mod tests {
             ("moCoordSys_c", FeatureClass::CoordinateSystem),
             ("moPLine_c", FeatureClass::SplitFace),
             ("moScale_c", FeatureClass::Scale),
-            ("moOneBend_c", FeatureClass::SheetMetalBend),
-            ("moSM3dBend_c", FeatureClass::SheetMetalBend),
-            ("moSketchBend_c", FeatureClass::SheetMetalBend),
-            ("moUnFold_c", FeatureClass::SheetMetalUnfold),
-            ("moFold_c", FeatureClass::SheetMetalFold),
         ] {
             assert_eq!(
                 classify(&feature("Feature", "localized", "localized", Some(class))),

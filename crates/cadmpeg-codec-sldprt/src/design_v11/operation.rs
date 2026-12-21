@@ -202,9 +202,6 @@ fn family(feature: &Feature, class: FeatureClass) -> Option<OperationFamily> {
         FeatureClass::TrimSurface | FeatureClass::SplitFace | FeatureClass::CutWithSurface => {
             OperationFamily::Split
         }
-        FeatureClass::SheetMetalBend
-        | FeatureClass::SheetMetalUnfold
-        | FeatureClass::SheetMetalFold => OperationFamily::SheetMetal,
         FeatureClass::Combine => OperationFamily::Combine,
         FeatureClass::DeleteBody => OperationFamily::DeleteBodies,
         FeatureClass::DeleteFace => OperationFamily::DeleteFaces,

@@ -2790,8 +2790,6 @@ charges the loss `design.sheet-wall-first-flag-unread` for it, because the
 first flag, which a flange of two thicknesses may set, is unread; the pairs
 `0`, `1` and `0`, `0` carry no such loss.
 
-The decoder types a bend (`moOneBend_c`, `moSM3dBend_c`, `moSketchBend_c`) as a sheet-metal bend, an unfold (`moUnFold_c`) as an unfold and a fold (`moFold_c`) as a refold. Their bend lines, angles, radii, fixed faces and bend sets are unread.
-
 A Convert to Sheet Metal (`moSolidToSheetMetal_c`) writes its bend features
 (`moOneBend_c`) after it, and its parameters in a `moCompSheetmetalFeat_c`
 after them. Each bend is a child of the conversion's feature block and ends with its
