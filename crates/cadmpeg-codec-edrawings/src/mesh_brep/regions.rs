@@ -86,14 +86,20 @@ impl Regions {
         mesh: &Mesh,
         split: &[usize],
     ) -> Result<(), MeshBrepError> {
+        if split.is_empty() {
+            return Ok(());
+        }
+        let mut groups: std::collections::BTreeMap<_, Vec<usize>> =
+            split.iter().map(|&r| (r, Vec::new())).collect();
+        for (t, r) in self.region_of.iter().enumerate() {
+            if let Some(group) = groups.get_mut(r) {
+                group.push(t);
+            }
+        }
         for &region in split {
-            let members: Vec<usize> = self
-                .region_of
-                .iter()
-                .enumerate()
-                .filter(|&(_, &r)| r == region)
-                .map(|(t, _)| t)
-                .collect();
+            let Some(members) = groups.remove(&region) else {
+                continue;
+            };
             for (position, &t) in members.iter().enumerate() {
                 let plane = Region {
                     origin: centroid(mesh, t)?,

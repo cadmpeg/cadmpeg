@@ -14,6 +14,7 @@ use cadmpeg_ir::design::edit::ResolvedOccurrence;
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, Storage};
 use cadmpeg_registry::InputCatalog;
@@ -22,7 +23,7 @@ use serde_json::Value;
 
 use super::semantic::{self, Cell, Table};
 use crate::application::refusal::ApplicationError;
-use crate::design_projection::{definition_label, select_configuration, select_scope};
+use crate::design_projection::{select_configuration, select_scope};
 
 const INSTANCE_HEADER: &[&str] = &[
     "path",
@@ -102,7 +103,24 @@ fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
         Some(scope) => vec![scope],
         None => roots(ir),
     };
+    let mut definitions = BTreeMap::new();
+    let mut owners = BTreeMap::new();
+    for definition in &ir.model.product_definitions {
+        definitions.entry(&definition.id).or_insert(definition);
+        for id in &definition.occurrences {
+            owners.entry(id).or_insert(&definition.id);
+        }
+    }
     let mut walk = Walk {
+        definitions,
+        owners,
+        names: ir
+            .model
+            .occurrences
+            .iter()
+            .rev()
+            .map(|o| (&o.id, o.name.as_deref()))
+            .collect(),
         ir,
         requested: requested.map(|record| &record.id),
         rows: Vec::new(),
@@ -133,6 +151,9 @@ struct Instance {
 
 struct Walk<'a> {
     ir: &'a CadIr,
+    definitions: BTreeMap<&'a ProductDefinitionId, &'a ProductDefinition>,
+    owners: BTreeMap<&'a OccurrenceId, &'a ProductDefinitionId>,
+    names: BTreeMap<&'a OccurrenceId, Option<&'a str>>,
     requested: Option<&'a ConfigurationId>,
     rows: Vec<Instance>,
 }
@@ -199,16 +220,13 @@ impl Walk<'_> {
             return Ok(());
         }
         let listed = self
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| &definition.id == id)
-            .map(|definition| definition.occurrences.clone())
-            .unwrap_or_default();
+            .definitions
+            .get(id)
+            .copied()
+            .map_or(&[][..], |d| d.occurrences.as_slice());
         for occurrence in listed {
             let mut path = ancestors.to_vec();
-            path.push(occurrence);
+            path.push(occurrence.clone());
             let prototype = self.visit(&path)?;
             self.definition(&prototype, &path, seen)?;
         }
@@ -231,32 +249,29 @@ impl Walk<'_> {
             .resolved_occurrences(&steps, self.requested)?
             .with_context(|| format!("occurrence {} is not in the document", id.as_str()))?;
         let last = levels.last().context("an occurrence path is empty")?;
-        let record = ir
-            .model
-            .occurrences
-            .iter()
-            .find(|occurrence| &occurrence.id == id);
-        let owner = cadmpeg_ir::products::owner(&ir.model.product_definitions, &path[0])
-            .map(|definition| &definition.id);
-        let definition = ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.id == last.prototype);
+        let owner = self.owners.get(&path[0]).copied();
+        let definition = self.definitions.get(&last.prototype).copied();
         self.rows.push(Instance {
             path: path.iter().map(|id| id.as_str().to_owned()).collect(),
             id: id.as_str().to_owned(),
-            name: record
-                .and_then(|record| record.name.clone())
+            name: self
+                .names
+                .get(id)
+                .copied()
+                .flatten()
+                .map(str::to_owned)
                 .filter(|name| !name.is_empty()),
             parent: path
                 .len()
                 .checked_sub(2)
                 .map(|at| path[at].as_str().to_owned()),
             prototype: last.prototype.as_str().to_owned(),
-            prototype_name: definition_label(ir, &last.prototype),
+            prototype_name: definition
+                .and_then(|d| d.label.as_ref().or(d.source_name.as_ref()))
+                .filter(|name| !name.trim().is_empty())
+                .cloned(),
             external_doc: definition.and_then(|definition| external_doc(&definition.storage)),
-            suppressed: suppressed(ir, owner, &levels),
+            suppressed: suppressed(&self.definitions, owner, &levels),
             visible: visible(&levels),
             transform_kind: composed(&levels).map(transform_kind),
         });
@@ -268,16 +283,12 @@ impl Walk<'_> {
 /// is inactive, `Some(false)` where every occurrence states that it is not
 /// suppressed, else unknown.
 fn suppressed(
-    ir: &CadIr,
+    definitions: &BTreeMap<&ProductDefinitionId, &ProductDefinition>,
     owner: Option<&ProductDefinitionId>,
     levels: &[ResolvedOccurrence],
 ) -> Option<bool> {
-    let inactive = |id: &ProductDefinitionId| {
-        ir.model
-            .product_definitions
-            .iter()
-            .any(|definition| &definition.id == id && definition.active == Some(false))
-    };
+    let inactive =
+        |id: &ProductDefinitionId| definitions.get(id).is_some_and(|d| d.active == Some(false));
     if owner.is_some_and(inactive)
         || levels
             .iter()
