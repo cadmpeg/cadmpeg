@@ -943,6 +943,8 @@ pub(crate) enum F3dLossCode {
     /// `PROFILE_REFERENCE_LOST` record. The member contributes a region only
     /// when its complete group resolves.
     FeatureProfileMemberReferenceLost,
+    /// A typed profile selection stores curve entries of kind `0`, which are read as entries of kind `2`.
+    FeatureProfileEntryKindAssumed,
     /// Extrude profile picks that exceed the carried regions of their Sketch
     /// name its text on the reading that each pick is one glyph.
     FeatureProfileTextGlyphsAssumed,
@@ -1193,6 +1195,13 @@ pub(crate) enum F3dLossCode {
     MeshBodyUnjoined,
     /// A mesh Design record that the current mesh bodies do not use.
     MeshRecordUnjoined,
+    /// The vertices of a mesh stored in a Design stream read in the design
+    /// frame.
+    MeshInlineFrameAssumed,
+    /// A mesh stored in a Design stream stated as a mesh of the current model.
+    MeshInlineCurrentAssumed,
+    /// The meshes stored in the Design streams could not be decoded.
+    MeshInlineUndecoded,
     /// Mesh attribute channels have no settled stored-element layout.
     MeshAttributeNotTransferred,
     MeshGuidBytesUninterpreted,
@@ -2074,6 +2083,7 @@ impl F3dLossCode {
             Self::FeatureProfileRegionIdentitiesStale => "feature.profile-region-identities-stale",
             Self::FeatureProfileRegionUnresolved => "feature.profile-region-unresolved",
             Self::FeatureProfileMemberReferenceLost => "feature.profile-member-reference-lost",
+            Self::FeatureProfileEntryKindAssumed => "feature.profile-entry-kind-assumed",
             Self::FeatureProfileTextGlyphsAssumed => "feature.profile-text-glyphs-assumed",
             Self::FeatureProfileTextGlyphsNative => "feature.profile-text-glyphs-native",
             Self::FeatureProfileCutRegionsAssumed => "feature.profile-cut-regions-assumed",
@@ -2315,6 +2325,9 @@ impl F3dLossCode {
             Self::MeshContainerMissing => "mesh.container-missing",
             Self::MeshBodyUnjoined => "mesh.body-unjoined",
             Self::MeshRecordUnjoined => "mesh.record-unjoined",
+            Self::MeshInlineFrameAssumed => "mesh.inline-frame-assumed",
+            Self::MeshInlineCurrentAssumed => "mesh.inline-current-assumed",
+            Self::MeshInlineUndecoded => "mesh.inline-undecoded",
             Self::MeshAttributeNotTransferred => "mesh.attribute-not-transferred",
             Self::MeshGuidBytesUninterpreted => "mesh.guid-bytes-uninterpreted",
             Self::MeshComponentFlagUninterpreted => "mesh.component-flag-uninterpreted",
@@ -2492,6 +2505,8 @@ impl F3dLossCode {
             Self::SceneVisibilityNative => Severity::Warning,
             Self::SettingsUpAxisRecordZeroAssumed => Severity::Warning,
             Self::BendStationaryRoleAssumed
+            | Self::MeshInlineFrameAssumed
+            | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
             | Self::UnfoldSelectionSlotsAssumed
@@ -2592,6 +2607,7 @@ impl F3dLossCode {
             | Self::ParameterOrderBudgetExceeded
             | Self::HistoryRecordFramingFailed
             | Self::MeshContainerUndecoded
+            | Self::MeshInlineUndecoded
             | Self::MeshOnlyDesignUntransferred
             | Self::DesignRecordsUntransferred
             | Self::MissingGeometryStream
@@ -2944,6 +2960,7 @@ impl F3dLossCode {
             | Self::FeatureProfileRegionIdentitiesStale
             | Self::FeatureProfileRegionUnresolved
             | Self::FeatureProfileMemberReferenceLost
+            | Self::FeatureProfileEntryKindAssumed
             | Self::FeatureProfileTextGlyphsAssumed
             | Self::FeatureProfileTextGlyphsNative
             | Self::FeatureProfileCutRegionsAssumed
@@ -3201,6 +3218,8 @@ impl F3dLossCode {
             Self::SceneVisibilityNative => LossTaxonomy::RecordNotTyped,
             Self::SettingsUpAxisRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::BendStationaryRoleAssumed
+            | Self::MeshInlineFrameAssumed
+            | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
             | Self::UnfoldSelectionSlotsAssumed
@@ -3595,6 +3614,7 @@ impl F3dLossCode {
             | Self::FeatureProfileRegionIdentitiesStale
             | Self::FeatureProfileRegionUnresolved
             | Self::FeatureProfileMemberReferenceLost
+            | Self::FeatureProfileEntryKindAssumed
             | Self::FeatureProfileTextGlyphsAssumed
             | Self::FeatureProfileTextGlyphsNative
             | Self::FeatureProfileCutRegionsAssumed
@@ -3837,6 +3857,7 @@ impl F3dLossCode {
             }
             Self::MeshRecordUnjoined => LossTaxonomy::RecordNotTyped,
             Self::MeshContainerUndecoded
+            | Self::MeshInlineUndecoded
             | Self::DialectLayerCollision
             | Self::FlaggedBaseFeatureBodySelected
             | Self::DesignSketchLocusUnplaced
@@ -4412,6 +4433,7 @@ mod tests {
                 "feature.profile-region-identities-stale",
                 "feature.profile-region-unresolved",
                 "feature.profile-member-reference-lost",
+                "feature.profile-entry-kind-assumed",
                 "feature.profile-text-glyphs-assumed",
                 "feature.profile-text-glyphs-native",
                 "feature.profile-island-absence-assumed",
@@ -4556,6 +4578,9 @@ mod tests {
                 "mesh.container-missing",
                 "mesh.body-unjoined",
                 "mesh.record-unjoined",
+                "mesh.inline-frame-assumed",
+                "mesh.inline-current-assumed",
+                "mesh.inline-undecoded",
                 "mesh.attribute-not-transferred",
                 "mesh.guid-bytes-uninterpreted",
                 "mesh.component-flag-uninterpreted",

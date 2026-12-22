@@ -58,6 +58,7 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSelectedRegions};
 use crate::records::feature::thread::DesignThreadConstruction;
+use crate::records::inline_mesh::DesignInlineMesh;
 use crate::records::mesh::DesignMeshBody;
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::placement_construction::DesignPlacementConstruction;
@@ -125,6 +126,7 @@ pub(super) struct Index<'a> {
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
     /// The mesh imports that list a body without a joined mesh.
     partial_meshes: HashSet<(&'a str, u32)>,
+    inline_meshes: HashMap<(&'a str, u32), Option<&'a DesignInlineMesh>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
@@ -680,6 +682,9 @@ impl<'a> Index<'a> {
             bindings,
             meshes,
             partial_meshes,
+            inline_meshes: unique(records.design_inline_meshes.iter().filter_map(|mesh| {
+                Some(((native_stream(&mesh.id)?, mesh.scope_record_index), mesh))
+            })),
             canvases: unique(records.design_canvas_images.iter().filter_map(|image| {
                 Some(((native_stream(&image.id)?, image.scope_record_index), image))
             })),
@@ -831,6 +836,17 @@ impl<'a> Read<'a> {
                 .partial_meshes
                 .contains(&(stream, scope.record_index))
         })
+    }
+
+    /// The one mesh that the `Mesh` scope `scope` stores in its stream.
+    pub(super) fn inline_mesh(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignInlineMesh> {
+        *self
+            .index
+            .inline_meshes
+            .get(&(native_stream(&scope.id)?, scope.record_index))?
     }
 
     /// The image record of the canvas `scope`.
