@@ -425,21 +425,26 @@ pub(super) fn propagate_endpoint_relation_domains(
             }
         }
         let mut queue = VecDeque::new();
+        let mut queued = HashSet::new();
         if first_pass && dirty_faces.is_empty() {
             for (face, arcs) in constraints.arcs.iter().enumerate() {
                 for arc in 0..arcs.len() {
                     queue.push_back((face, arc));
+                    queued.insert((face, arc));
                 }
             }
         } else {
             for face in dirty_faces.drain(..) {
                 for &incoming in &constraints.incoming[face] {
-                    queue.push_back(incoming);
+                    if queued.insert(incoming) {
+                        queue.push_back(incoming);
+                    }
                 }
             }
         }
         first_pass = false;
         while let Some((face, arc_index)) = queue.pop_front() {
+            queued.remove(&(face, arc_index));
             let arc = &constraints.arcs[face][arc_index];
             let neighbor_active = &active[arc.neighbor];
             let before = domains[face].len();
@@ -470,7 +475,9 @@ pub(super) fn propagate_endpoint_relation_domains(
                 .iter()
                 .filter(|&&(source, _)| source != arc.neighbor)
             {
-                queue.push_back(incoming);
+                if queued.insert(incoming) {
+                    queue.push_back(incoming);
+                }
             }
         }
         // A pair present with one value in every surviving choice of one face

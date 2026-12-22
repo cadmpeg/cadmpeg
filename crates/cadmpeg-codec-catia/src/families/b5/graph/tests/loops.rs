@@ -850,6 +850,44 @@ fn targeted_surface_resolution_stops_a_deep_offset_chain_at_its_own_bound() {
 }
 
 #[test]
+fn targeted_surface_resolution_resolves_each_shared_offset_once() {
+    const OFFSETS: u32 = 40;
+    let plane = B5Surface::Plane {
+        origin: crate::test_support::test_b5::point([0.0; 3]),
+        frame: crate::test_support::test_b5::plane_frame([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        direction_v: crate::test_support::test_b5::exact_unit([0.0, 1.0, 0.0]),
+        u_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
+        v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
+    };
+    let records = (1..=OFFSETS)
+        .map(|object_id| {
+            let next = 0x80 + u8::try_from(object_id + 1).expect("compact reference");
+            let mut payload = vec![0x82, next, next];
+            payload.extend_from_slice(&0.0f64.to_le_bytes());
+            payload.push(0x15);
+            for value in [-2.0f64, 3.0, -4.0, 5.0] {
+                payload.extend_from_slice(&value.to_le_bytes());
+            }
+            (
+                object_id,
+                Some(B5Record {
+                    offset: 0,
+                    family: 0xb5,
+                    class: 0x30,
+                    object_id,
+                    payload,
+                }),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let resolved = HashMap::from([(OFFSETS + 1, Some(plane.clone()))]);
+    assert_eq!(
+        resolve_targeted_surface(1, &records, &HashMap::new(), &resolved, &HashMap::new()),
+        Some(plane)
+    );
+}
+
+#[test]
 fn targeted_surface_resolution_has_no_alias_depth_limit() {
     let records = (1u32..=20)
         .map(|object_id| {

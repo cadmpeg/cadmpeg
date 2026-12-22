@@ -1053,10 +1053,14 @@ impl FaceFactorGraph {
         budget: &WorkBudget,
     ) -> Option<bool> {
         let mut queue = VecDeque::new();
+        let mut queued = vec![false; self.arcs.len()];
         for arc in initial {
-            queue.push_back(arc);
+            if !std::mem::replace(&mut queued[arc], true) {
+                queue.push_back(arc);
+            }
         }
         while let Some(arc_index) = queue.pop_front() {
+            queued[arc_index] = false;
             let arc = &self.arcs[arc_index];
             let mut changed = false;
             for (configuration, supports) in arc.supports.iter().enumerate() {
@@ -1084,7 +1088,9 @@ impl FaceFactorGraph {
                 return Some(false);
             }
             for &incoming in &self.incoming[arc.left] {
-                queue.push_back(incoming);
+                if !std::mem::replace(&mut queued[incoming], true) {
+                    queue.push_back(incoming);
+                }
             }
         }
         Some(true)
@@ -1214,15 +1220,18 @@ fn prune_face_configuration_support(
     let mut neighbors =
         ctx.alloc_filled(domains.len(), Vec::new(), "catia_face_config_neighbors")?;
     let mut queue = VecDeque::new();
+    let mut queued = HashSet::new();
     for left in 0..domains.len() {
         for right in 0..domains.len() {
             if left != right && !edge_sets[left].is_disjoint(&edge_sets[right]) {
                 neighbors[left].push(right);
                 queue.push_back((left, right));
+                queued.insert((left, right));
             }
         }
     }
     while let Some((left, right)) = queue.pop_front() {
+        queued.remove(&(left, right));
         let word_count = domains[right].len().div_ceil(index_from_u32(u64::BITS));
         let mut present = HashMap::<usize, Vec<u64>>::new();
         let mut matching = HashMap::<(usize, [usize; 2]), Vec<u64>>::new();
@@ -1295,7 +1304,7 @@ fn prune_face_configuration_support(
                 retain
             });
             for &neighbor in &neighbors[left] {
-                if neighbor != right {
+                if neighbor != right && queued.insert((neighbor, left)) {
                     queue.push_back((neighbor, left));
                 }
             }
