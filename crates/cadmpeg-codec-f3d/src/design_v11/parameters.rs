@@ -263,6 +263,9 @@ pub(crate) fn project(
     records
 }
 
+/// The unit text Fusion stores for a parameter that has none.
+const NO_UNITS: &str = "No Units";
+
 fn record(
     parameter: &Parameter,
     scope: ProductDefinitionId,
@@ -284,6 +287,7 @@ fn record(
                 ),
                 (None, unit) => (
                     unit.as_ref()
+                        .filter(|unit| unit.as_str() != NO_UNITS)
                         .and_then(|unit| NonBlankString::new(format!("f3d:{unit}")))
                         .map_or(ValueKind::Quantity(Quantity::REAL), ValueKind::Native),
                     1.0,
