@@ -1734,6 +1734,19 @@ pub(crate) struct SketchDerivation {
         deserialize_with = "deserialize_resolved_sketch_source"
     )]
     pub(crate) resolved_sketch_source: Option<SketchDerivationSketchSource>,
+    /// Candidate B-rep entities matched across distinct preceding sibling
+    /// histories when the primary entering state held no match and no
+    /// auxiliary locator carries a transform placement. `state_picks` binds a
+    /// candidate only when exactly one is uniquely live in the sketch's
+    /// entering evaluation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sibling_candidates: Vec<SketchDerivationResolvedSource>,
+    /// Single-level occurrence placement record indices (`CE2913AA`) referenced
+    /// by compact `2E3AC990` -> `549FBB80` auxiliary locators on a `2CA5A1CD`
+    /// group, used by `state_picks` to filter `sibling_candidates` to the
+    /// referenced component's B-rep history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sibling_occurrence_records: Vec<u32>,
 }
 
 /// One persistent tensor-product surface owned by a spatial Fusion sketch.

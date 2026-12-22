@@ -826,7 +826,7 @@ pub(super) fn joint_activation_offsets_hold(
     let Some(activation) = motion.activation else {
         return true;
     };
-    if !motion.entry_words.is_empty() || motion.freedoms.len() > 3 {
+    if motion.entry_words.iter().any(|entry| entry.word != 3) || motion.freedoms.len() > 3 {
         return false;
     }
     let (Some(first), Some(last)) = (motion.freedoms.first(), motion.freedoms.last()) else {

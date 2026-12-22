@@ -12,8 +12,8 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::test_object_graph::{
     catalog_stream, entity_backed_object_graph, object_graph_from_records, object_graph_record,
-    sequential_entity_backed_object_graph, standard_catpart_with_nested_design_objects,
-    value_block_stream,
+    separator_head, sequential_entity_backed_object_graph,
+    standard_catpart_with_nested_design_objects, value_block_stream, SeparatorField,
 };
 use crate::CatiaCodec;
 
@@ -127,12 +127,10 @@ fn design_reference_cell_retained_limit_refuses_json_record() {
 #[test]
 fn native_design_objects_preserve_payload_references_to_target_owners() {
     let bytes = sequential_entity_backed_object_graph(&[
-        object_graph_record(
-            &[0x04, 0x01, 0x81, 0x83],
-            &[0x3b, 0x82, 0x81, 0x83, 0x81, 0x83, 0xfe],
-        ),
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0x81, 0x81, 0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x85], &[0x81, 0x81, 0xfe]),
+        SeparatorField::new(0x04, 0xa3, 1, 3, None)
+            .with_payload(&[0x3b, 0x82, 0x81, 0x84, 0x81, 0x84, 0xfe]),
+        SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&[0x81, 0x82, 0xfe]),
+        SeparatorField::new(0x04, 0xa5, 3, 5, None).with_payload(&[0x81, 0x82, 0xfe]),
     ]);
     let native = crate::native::CatiaNative::decode(&bytes);
     assert_eq!(native.design_objects.len(), 2);
@@ -260,9 +258,9 @@ fn native_design_objects_preserve_payload_references_to_target_owners() {
 #[test]
 fn native_design_objects_preserve_storage_relations_before_payload_relations() {
     let bytes = sequential_entity_backed_object_graph(&[
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84, 0x83], &[0x81, 0x83, 0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x81, 0x85], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x86], &[0xfe]),
+        SeparatorField::new(0x04, 0xa4, 1, 4, Some(3)).with_payload(&[0x81, 0x84, 0xfe]),
+        SeparatorField::new(0x04, 0xa5, 1, 5, None).with_payload(&[0xfe]),
+        SeparatorField::new(0x04, 0xa6, 3, 6, None).with_payload(&[0xfe]),
     ]);
     let bytes = [b"V5_CFV2\0".as_slice(), &[0; 8], bytes.as_slice()].concat();
     let native = crate::native::CatiaNative::decode(&bytes);
@@ -320,8 +318,8 @@ fn native_design_objects_preserve_storage_relations_before_payload_relations() {
 #[test]
 fn native_design_objects_preserve_relations_to_unowned_fields() {
     let records = [
-        object_graph_record(&[0x04, 0x01, 0x81], &[0x81, 0x82, 0xfe]),
-        object_graph_record(&[0x04, 0x01, 0xe5, 0xff, 0xff, 0xff, 0xe4], &[0xfe]),
+        SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&[0x81, 0x83, 0xfe]),
+        object_graph_record(&[0x04, 0x01, 0xe5, 0xff, 0xff, 0xff, 0xe4], &[0xfe]).into(),
     ];
     let bytes = sequential_entity_backed_object_graph(&records);
     let bytes = [b"V5_CFV2\0".as_slice(), &[0; 8], bytes.as_slice()].concat();
@@ -361,10 +359,7 @@ fn native_design_objects_preserve_relations_to_unowned_fields() {
 
 #[test]
 fn native_design_objects_preserve_reflexive_field_relations() {
-    let records = [object_graph_record(
-        &[0x04, 0x01, 0x81],
-        &[0x81, 0x81, 0xfe],
-    )];
+    let records = [SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&[0x81, 0x82, 0xfe])];
     let bytes = sequential_entity_backed_object_graph(&records);
     let bytes = [b"V5_CFV2\0".as_slice(), &[0; 8], bytes.as_slice()].concat();
     let decoded = CatiaCodec
@@ -410,9 +405,9 @@ fn native_design_objects_preserve_reflexive_field_relations() {
 #[test]
 fn native_object_references_select_sparse_entity_identities() {
     let records = [
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0x81, 0x83, 0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x85], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x87, 0x86], &[0xfe]),
+        SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&[0x81, 0x84, 0xfe]),
+        SeparatorField::new(0x04, 0xa5, 3, 5, None).with_payload(&[0xfe]),
+        SeparatorField::new(0x04, 0xa6, 7, 6, None).with_payload(&[0xfe]),
     ];
     let native =
         crate::native::CatiaNative::decode(&entity_backed_object_graph(&records, &[1, 3, 7]));
@@ -455,9 +450,9 @@ fn native_object_references_select_sparse_entity_identities() {
 #[test]
 fn design_object_class_copies_are_charged_before_they_are_made() {
     let mut bytes = sequential_entity_backed_object_graph(&[
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0x81, 0x83, 0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x81, 0x85], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x86], &[0xfe]),
+        SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&[0x81, 0x84, 0xfe]),
+        SeparatorField::new(0x04, 0xa5, 1, 5, None).with_payload(&[0xfe]),
+        SeparatorField::new(0x04, 0xa6, 3, 6, None).with_payload(&[0xfe]),
     ]);
     bytes.extend(catalog_stream(&[
         "CATCatalogManager",
@@ -485,9 +480,9 @@ fn design_object_class_copies_are_charged_before_they_are_made() {
 #[test]
 fn native_design_relations_preserve_both_endpoint_schema_classes() {
     let mut bytes = sequential_entity_backed_object_graph(&[
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0x81, 0x83, 0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x81, 0x85], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x86], &[0xfe]),
+        SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&[0x81, 0x84, 0xfe]),
+        SeparatorField::new(0x04, 0xa5, 1, 5, None).with_payload(&[0xfe]),
+        SeparatorField::new(0x04, 0xa6, 3, 6, None).with_payload(&[0xfe]),
     ]);
     bytes.extend(catalog_stream(&[
         "CATCatalogManager",
@@ -600,8 +595,8 @@ fn null_storage_roles_are_not_unresolved_storage_links() {
 #[test]
 fn native_design_objects_preserve_unresolved_owner_identities() {
     let bytes = object_graph_from_records(&[
-        object_graph_record(&[0x04, 0x01, 0x80, 0x81], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x84, 0x81], &[0xfe]),
+        object_graph_record(&separator_head(0x04, 0xa1, 0, None), &[0xfe]),
+        object_graph_record(&separator_head(0x04, 0xa1, 4, None), &[0xfe]),
     ]);
     let native = crate::native::CatiaNative::decode(&bytes);
     let graph = &native.object_graphs[0];
@@ -623,13 +618,13 @@ fn native_design_objects_preserve_unresolved_owner_identities() {
 
 #[test]
 fn native_design_objects_retain_and_validate_parallel_reference_tables() {
-    let list_a = [0x3b, 0x82, 0x81, 0x83, 0x81, 0x84, 0x85, 0xfe];
-    let list_b = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x83, 0x86, 0xfe];
+    let list_a = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x85, 0x85, 0xfe];
+    let list_b = [0x3b, 0x82, 0x81, 0x85, 0x81, 0x84, 0x86, 0xfe];
     let mut bytes = sequential_entity_backed_object_graph(&[
-        object_graph_record(&[0x04, 0x01, 0x81, 0x83], &list_a),
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84], &list_b),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x83], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x84], &[0xfe]),
+        SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&list_a),
+        SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&list_b),
+        SeparatorField::new(0x04, 0xa3, 3, 3, None).with_payload(&[0xfe]),
+        SeparatorField::new(0x04, 0xa4, 3, 4, None).with_payload(&[0xfe]),
     ]);
     bytes.extend(catalog_stream(&[
         "CATCatalogManager",
@@ -763,14 +758,14 @@ fn native_design_objects_retain_and_validate_parallel_reference_tables() {
         Err(cadmpeg_ir::NativeConvertError::InvalidOwner(_))
     ));
 
-    let null_list_a = [0x3b, 0x82, 0x81, 0x83, 0x81, 0x85, 0x85, 0xfe];
-    let null_list_b = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x85, 0x86, 0xfe];
+    let null_list_a = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x86, 0x85, 0xfe];
+    let null_list_b = [0x3b, 0x82, 0x81, 0x85, 0x81, 0x86, 0x86, 0xfe];
     let terminal_null =
         crate::native::CatiaNative::decode(&sequential_entity_backed_object_graph(&[
-            object_graph_record(&[0x04, 0x01, 0x81, 0x83], &null_list_a),
-            object_graph_record(&[0x04, 0x01, 0x81, 0x84], &null_list_b),
-            object_graph_record(&[0x04, 0x01, 0x83, 0x83], &[0xfe]),
-            object_graph_record(&[0x04, 0x01, 0x83, 0x84], &[0xfe]),
+            SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&null_list_a),
+            SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&null_list_b),
+            SeparatorField::new(0x04, 0xa3, 3, 3, None).with_payload(&[0xfe]),
+            SeparatorField::new(0x04, 0xa4, 3, 4, None).with_payload(&[0xfe]),
         ]));
     let null_table = terminal_null.design_objects[0]
         .parallel_reference_table
@@ -783,12 +778,12 @@ fn native_design_objects_retain_and_validate_parallel_reference_tables() {
             && cell.design_object().is_none()
     }));
 
-    let three_references = [0x3b, 0x83, 0x81, 0x83, 0x81, 0x84, 0x81, 0x83, 0x86, 0xfe];
+    let three_references = [0x3b, 0x83, 0x81, 0x84, 0x81, 0x85, 0x81, 0x84, 0x86, 0xfe];
     let mismatched = sequential_entity_backed_object_graph(&[
-        object_graph_record(&[0x04, 0x01, 0x81, 0x83], &list_a),
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84], &three_references),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x85], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x84, 0x86], &[0xfe]),
+        SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&list_a),
+        SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&three_references),
+        SeparatorField::new(0x04, 0xa5, 3, 5, None).with_payload(&[0xfe]),
+        SeparatorField::new(0x04, 0xa6, 4, 6, None).with_payload(&[0xfe]),
     ]);
     assert!(
         crate::native::CatiaNative::decode(&mismatched).design_objects[0]
@@ -799,13 +794,13 @@ fn native_design_objects_retain_and_validate_parallel_reference_tables() {
 
 #[test]
 fn parallel_reference_row_match_requires_distinct_target_fields() {
-    let list_a = [0x3b, 0x82, 0x81, 0x83, 0x81, 0x83, 0x85, 0xfe];
-    let list_b = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x83, 0x86, 0xfe];
+    let list_a = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x84, 0x85, 0xfe];
+    let list_b = [0x3b, 0x82, 0x81, 0x85, 0x81, 0x84, 0x86, 0xfe];
     let mut bytes = sequential_entity_backed_object_graph(&[
-        object_graph_record(&[0x04, 0x01, 0x81, 0x83], &list_a),
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84], &list_b),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x83], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x84], &[0xfe]),
+        SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&list_a),
+        SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&list_b),
+        SeparatorField::new(0x04, 0xa3, 3, 3, None).with_payload(&[0xfe]),
+        SeparatorField::new(0x04, 0xa4, 3, 4, None).with_payload(&[0xfe]),
     ]);
     bytes.extend(catalog_stream(&[
         "CATCatalogManager",
@@ -834,9 +829,9 @@ fn parallel_reference_row_match_requires_distinct_target_fields() {
 #[test]
 fn native_design_objects_follow_first_field_order() {
     let bytes = object_graph_from_records(&[
-        object_graph_record(&[0x04, 0x01, 0x83, 0x81], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x81], &[0xfe]),
+        object_graph_record(&separator_head(0x04, 0xa1, 3, None), &[0xfe]),
+        object_graph_record(&separator_head(0x04, 0xa1, 1, None), &[0xfe]),
+        object_graph_record(&separator_head(0x04, 0xa1, 3, None), &[0xfe]),
     ]);
     let native = crate::native::CatiaNative::decode(&bytes);
 
@@ -925,13 +920,13 @@ fn design_objects_rederive_to_the_decoded_objects() {
 #[test]
 fn parallel_reference_table_rederives_to_the_decoded_table() {
     use std::collections::HashMap;
-    let list_a = [0x3b, 0x82, 0x81, 0x83, 0x81, 0x84, 0x85, 0xfe];
-    let list_b = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x83, 0x86, 0xfe];
+    let list_a = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x85, 0x85, 0xfe];
+    let list_b = [0x3b, 0x82, 0x81, 0x85, 0x81, 0x84, 0x86, 0xfe];
     let mut bytes = sequential_entity_backed_object_graph(&[
-        object_graph_record(&[0x04, 0x01, 0x81, 0x83], &list_a),
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84], &list_b),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x83], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x84], &[0xfe]),
+        SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&list_a),
+        SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&list_b),
+        SeparatorField::new(0x04, 0xa3, 3, 3, None).with_payload(&[0xfe]),
+        SeparatorField::new(0x04, 0xa4, 3, 4, None).with_payload(&[0xfe]),
     ]);
     bytes.extend(catalog_stream(&[
         "CATCatalogManager",
