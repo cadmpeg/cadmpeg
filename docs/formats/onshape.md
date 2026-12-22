@@ -891,6 +891,10 @@ Assembly Part Studio geometry uses the `partstudios/<id>/features.json`,
 members from section 2. A Part instance selects that prefix with its
 `elementId`; its `partId` selects a part within that studio.
 
+An assembly whose parts all belong to other documents has no `partstudios`
+member. `manifest.json` with an `assemblies/<id>/definition.json` member
+identifies it as an Onshape bundle.
+
 `rootAssembly.occurrences` stores placements. `path` is the ordered array of
 instance IDs from the root. `transform` holds 16 row-major coefficients. The
 matrix maps prototype coordinates to root assembly coordinates. Translation
