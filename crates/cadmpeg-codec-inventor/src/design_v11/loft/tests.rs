@@ -955,3 +955,28 @@ fn loft_point_map_member_failure_keeps_the_whole_operand_native() {
     assert!(!partial.point_map_native);
     assert_eq!(partial.point_map.len(), 2);
 }
+
+#[test]
+fn partial_body_requires_one_owned_solid_loft_label() {
+    use crate::feature::loft_sweep::slots::{LOFT_CLASS, SURFACE_LOFT_CLASS};
+    use crate::feature::tests::test_label;
+
+    let source = test_feature(20, 14, &[]);
+    let mut inventory = FeatureInventory::default();
+    assert_eq!(partial_body(&source, &inventory), None);
+    inventory.labels.push(test_label(21, 1, LOFT_CLASS, &[]));
+    assert_eq!(partial_body(&source, &inventory), None);
+    inventory.labels.push(test_label(20, 2, LOFT_CLASS, &[]));
+    assert_eq!(partial_body(&source, &inventory), Some(BodyForm::Solid));
+    // The qualifier does not change the record that the owner selects.
+    inventory.labels[1]
+        .edit(|label| label.header.owner = crate::pmdc::PmDcReference::from_packed(21));
+    assert!(!inventory.labels[1].header.owner.qualified());
+    assert_eq!(partial_body(&source, &inventory), Some(BodyForm::Solid));
+    inventory
+        .labels
+        .push(test_label(20, 3, SURFACE_LOFT_CLASS, &[]));
+    assert_eq!(partial_body(&source, &inventory), None);
+    inventory.labels = vec![test_label(20, 2, SURFACE_LOFT_CLASS, &[])];
+    assert_eq!(partial_body(&source, &inventory), None);
+}
