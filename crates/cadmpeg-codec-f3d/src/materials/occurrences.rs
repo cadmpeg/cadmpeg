@@ -685,6 +685,7 @@ pub(crate) fn bind(
     let kept = assumed.len();
     let unclear = unclear.len();
     let root_bodies = root_bodies.len();
+    let root_hidden = root_hidden.len();
 
     let base_colors = ir
         .model
@@ -771,7 +772,7 @@ pub(crate) fn bind(
         paths: paths.len(),
         versions: versions.len(),
         root_bodies,
-        root_hidden: root_hidden.len(),
+        root_hidden,
         materials: appearances.materials,
     })
 }
