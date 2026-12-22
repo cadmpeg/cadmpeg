@@ -446,3 +446,207 @@ fn work_plane_edge_recipe_terminal_delta_admits_four_and_five_only() {
         5
     ));
 }
+
+#[test]
+fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() {
+    use cadmpeg_ir::geometry::{
+        analytic::PlaneSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{ShellId, SurfaceId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
+
+    let surface = |id: &str, origin: Point3, normal: Vector3, u_axis: Vector3| Surface {
+        id: SurfaceId::mint(id).unwrap(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(origin, normal, u_axis).unwrap(),
+        )),
+        source_object: None,
+    };
+    let face = |id: &str, surf: &str, sense: Sense| Face {
+        id: FaceId::mint(id).unwrap(),
+        shell: ShellId::mint("f3d:brep:shell#1").unwrap(),
+        surface: SurfaceId::mint(surf).unwrap(),
+        sense,
+        loops: FaceLoops::Unspecified { loops: Vec::new() },
+        name: None,
+        color: None,
+        tolerance: None,
+    };
+    let run_case = |surf_origin: Point3,
+                    surf_normal: Vector3,
+                    sense: Sense,
+                    planar: bool|
+     -> (Picked, Vec<LossNote>, Vec<Mark>) {
+        let base = feature(
+            "f3d:model:feature#base",
+            None,
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        );
+        let scope = scope_at(DesignFeatureKind::WorkPlane, SCOPE);
+        let operation = json::from_value(cadmpeg_core::json!({
+            "kind": "datum", "value": {
+                "element": {"kind": "plane", "value": {
+                    "inputs": [{
+                        "role": {"subject": "whole", "relation": {"kind": "offset"}},
+                        "value": {"kind": "length", "value": {"kind": "parameter", "value": "f3d:model:parameter#d1"}},
+                        "reference": {"kind": "picks", "value": {
+                            "at": {"kind": "input"}, "picks": {"kind": "named", "value": [{
+                                "target": {"kind": "native", "value": {}},
+                                "native": {"codec": "f3d", "value": {"kind": "integers", "value": [101]}},
+                                "witness": {
+                                    "curves": [],
+                                    "surface": {
+                                        "kind": "plane",
+                                        "origin": {"x": 0.0, "y": 0.0, "z": 5.0},
+                                        "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                                        "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0}
+                                    }
+                                }
+                            }]}
+                        }}
+                    }],
+                    "after": [],
+                    "resolved": {
+                        "origin": {"x": 0.0, "y": 0.0, "z": 15.0},
+                        "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                        "x_axis": {"x": 1.0, "y": 0.0, "z": 0.0}
+                    },
+                    "resolved_in": {}
+                }}, "native_options": {}, "source_settings": {}
+            }
+        }))
+        .unwrap();
+        let datum = feature("f3d:model:feature#datum", Some(&scope.id), operation);
+        let datum_id = datum.id.clone();
+        let base_id = base.id.clone();
+        let surf_rec = if planar {
+            surface(
+                "f3d:brep:surface#1",
+                surf_origin,
+                surf_normal,
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+        } else {
+            Surface {
+                id: SurfaceId::mint("f3d:brep:surface#1").unwrap(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+                source_object: None,
+            }
+        };
+        let topology = Topology {
+            surfaces: vec![surf_rec],
+            faces: vec![face("f3d:brep:entity#7", "f3d:brep:surface#1", sense)],
+            ..Topology::default()
+        };
+        let (mut ir, definition) = base_ir(vec![base, datum], Some((&base_id, topology)));
+        let mut records = Records::default();
+        records.design_parameter_scopes.push(scope);
+        records
+            .design_face_operands
+            .push(face_operand(101, 0, vec![7]));
+        let mut marks = vec![Mark {
+            feature: datum_id.clone(),
+            field: "value.element.value.inputs.0.reference.value.picks.value.0.witness".to_owned(),
+            exactness: Exactness::Inferred,
+        }];
+        let mut losses = vec![F3dLossCode::WorkPlaneOffsetParentInferred.note(format!(
+            "feature {datum_id}: the plane states its offset from its parent plane"
+        ))];
+        resolve(
+            &mut ir,
+            &records,
+            &definition,
+            &Inputs {
+                scope_histories: &HashMap::new(),
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            &mut marks,
+            &mut losses,
+        )
+        .unwrap();
+        let FeatureOperation::Datum(datum) = &ir.design.features[1].definition.operation else {
+            panic!("expected datum")
+        };
+        let DatumElement::Plane(plane) = &datum.element else {
+            panic!("expected plane")
+        };
+        let Some(InputReference::Picks(selection)) = &plane.inputs[0].reference else {
+            panic!("expected picks")
+        };
+        let Picks::Named(members) = &selection.picks else {
+            panic!("expected named picks")
+        };
+        (members.as_slice()[0].clone(), losses, marks)
+    };
+
+    let (pick, losses, marks) = run_case(
+        Point3::new(3.0, -4.0, 5.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Sense::Forward,
+        true,
+    );
+    assert_eq!(
+        pick.resolved,
+        Some(vec![EntityRef::Face(
+            FaceId::mint("f3d:brep:entity#7").unwrap()
+        )])
+    );
+    assert!(losses.is_empty(), "{losses:?}");
+    assert!(marks.iter().all(|m| m.exactness != Exactness::Inferred));
+    assert!(marks.iter().any(|m| {
+        m.field == "value.element.value.inputs.0.reference.value.picks.value.0.resolved"
+            && m.exactness == Exactness::Derived
+    }));
+
+    let (pick, losses, _) = run_case(
+        Point3::new(0.0, 0.0, 5.0),
+        Vector3::new(0.0, 0.0, -1.0),
+        Sense::Reversed,
+        true,
+    );
+    assert!(pick.resolved.is_some());
+    assert!(losses.is_empty(), "{losses:?}");
+
+    for (label, origin, normal, sense, planar) in [
+        (
+            "opposite outward normal",
+            Point3::new(0.0, 0.0, 5.0),
+            Vector3::new(0.0, 0.0, -1.0),
+            Sense::Forward,
+            true,
+        ),
+        (
+            "offset mismatch",
+            Point3::new(0.0, 0.0, 6.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Sense::Forward,
+            true,
+        ),
+        (
+            "non-planar surface",
+            Point3::new(0.0, 0.0, 5.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Sense::Forward,
+            false,
+        ),
+    ] {
+        let (pick, losses, marks) = run_case(origin, normal, sense, planar);
+        assert!(pick.resolved.is_none(), "{label}");
+        assert!(pick.native.is_none(), "{label}");
+        assert!(
+            losses
+                .iter()
+                .any(|l| l.code == F3dLossCode::WorkPlaneOffsetParentInferred.kind()),
+            "{label}: {losses:?}"
+        );
+        assert!(
+            !losses
+                .iter()
+                .any(|l| l.code == F3dLossCode::FeatureDatumElementUnresolved.kind()),
+            "{label}: {losses:?}"
+        );
+        assert!(marks.iter().any(|m| m.exactness == Exactness::Inferred));
+    }
+}
