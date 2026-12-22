@@ -106,11 +106,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-1006. Coordinate System construction inputs and frame ownership
 
-**Question.** Which type registration identifies a timeline Coordinate System, and how do its construction references select the origin, axes, and containing frame?
+**Question.** How do the construction references of a `JointOrigin` or `CoordinateSystem` frame select its origin and axes, and which space contains a `JointOrigin` frame?
 
-**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. Admitted solved frames transfer to v11 datum frames. The construction record that a frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The input references of a version-16 carrier after its count stay in the source. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
+**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. `f3d.md` §3.1 "A `CoordinateSystem` scope stores its solved frame" gives the frame of a scope whose input is a vertex or a planar face with base axes along the component axes. The decoder reads a `CoordinateSystem` carrier with three or four inputs by the layout of the carriers with one and two inputs, and charges `feature.coordinate-system-input-count-assumed`. Admitted solved frames transfer to v11 datum frames. The construction record that a frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The input references of a version-16 carrier after its count stay in the source. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
 
-**Need.** Bind the type registration, carrier frame, occurrence space, input roles, offset signs, and axis flags to final geometry in independent designs. Establish the relation between the timeline label Coordinate System and the registered JointOrigin type.
+**Need.** Saves of a Coordinate System on an inclined face, on an edge, with picked axes, and with three and four inputs, with the API origin and axes of each. Bind the carrier frame, occurrence space, input roles, offset signs, and axis flags of a `JointOrigin` to final geometry.
 
 ### DR-817. Silhouette Split direction selection
 
@@ -1030,6 +1030,18 @@ The version-3 `Assemble` scope (`f3d.md` §3.1, version-3 `Assemble` tail) has t
 **Known.** `f3d.md` §3.1 "**Revolve result body.**" gives the browser-node member and the body-presentation owner, which references one `Body` owner of type `CD57BC48-50EC-47DC-975A-FB6DEA72F4DA`, type version `4`, twice. That `Body` owner has no paired header. After the indexed header it stores nine zero bytes, the byte `1`, and u32 `0`, and it references the snapshot body-map companion (type `E55D0457-898F-4A8E-B1A5-C85BDBA8794F`), the body map (type `74CA4562-59F8-4C97-8AD1-F8297C21F9AA`), a record of type `372234A0-2A6C-4122-8047-E74DBA04F326`, and the component aggregate. Its length is 89, 107, 151, or 1163 bytes in a plain-reference stream and 415 bytes in a stream with serializer magic `1234`; the 107-, 151-, 1163- and 415-byte forms also reference body-presentation owners. "Records of a sketch-driven Extrude" gives the 103-byte form of the `Body` owner of an `Extrude`. The body-presentation owner of type version `18` stores, after the indexed header, ten zero bytes, or nine zero bytes, the byte `1`, and u32 `0`, and then u32 `2`. The body-presentation owner of type version `19` starts with the prefix `sketch_extrude_body_presentation_owner_prefix` and the LP-UTF16 name `0_` followed by its own decimal record index.
 
 **Need.** A design of one Sketch and one one-sided new-body `Revolve`, saved in a stream with serializer magic `1234`: the `Body` owner of its result body compared with the 103-byte form.
+
+### DR-4206. Body operand whose design link and face clauses name two bodies
+
+**Question.** Which body does a body-recipe member select when its design link names one body of the preceding state and its persistent-face clauses agree on another one?
+
+**Known.** `f3d.md` §3.1 "The ordered persistent-face clauses of a body-recipe member identify its body" gives both identities and their order. A body browser node of the member names the linked body when the recipe stores the Design id of the last clause. When the recipe stores the id of an earlier clause, the browser node names the linked body in some members and the body of the clauses in others.
+
+**Need.** A design with two bodies and a feature that selects one of them, saved before and after an earlier feature changes its operation from Join to New Body.
+
+**Conflict.** None.
+
+**Note.** A selection between two different bodies, with no browser node that names the selected one, reports `feature.body-design-link-assumed`.
 
 ### DR-1045. Clauses and body recipe of a body that other features changed
 
@@ -2441,6 +2453,18 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 **Known.** `f3d.md` §3.1 "**Edge recipe as a face-recipe node.**" gives both readings. In most of these members the first side selects an edge that another member of the group also selects, and the node selects an edge that no other member selects. The persistent names of a recipe can also name the faces of a like-named copy, and the node then binds the edge of the copy. The recipes that bind such a copy have a persistent name without a face. The deletion test refuses that edge when the operation keeps it. The decoder takes the edge of the node and reports `history.edge-selection-recipe-node-assumed` in both cases, unless a first-side reading selects the same edge.
 
 **Need.** A patterned body with two like-named copies of one edge, and one `Fillet` that rounds the edge on both copies, with the edges that Fusion shows for each set. A second save rounds one copy only.
+
+### DR-4220. First prefix operand of a SurfaceDeleteFace recipe
+
+**Question.** Does the first prefix operand of a `SurfaceDeleteFace` member's recipe always name the selected face?
+
+**Known.** `f3d.md` §3.1 "For a `SurfaceDeleteFace` bounded-face member" gives the rules that select a face. On an open sheet whose deleted face has boundary edges with one incident face, the first prefix operand names the deleted face.
+
+**Need.** Saves that delete one face of an open sheet, for faces with one, two, and three shared edges, and a save that deletes two faces of one sheet: the first prefix operand of each member compared with the face that Fusion deletes.
+
+**Conflict.** None.
+
+**Note.** A selection by this operand reports `feature.surface-delete-face-first-operand-assumed`.
 
 ### DR-170. Unresolved DeleteFace operand bindings
 

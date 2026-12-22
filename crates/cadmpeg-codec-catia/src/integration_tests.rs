@@ -627,7 +627,7 @@ fn sketch_geometry_without_construction_state_stays_native() {
 fn operation_schema_buckets_stay_native_without_feature_ownership() {
     use crate::test_support::test_container::outer_container_catpart;
     use crate::test_support::test_object_graph::{
-        catalog_stream, entity_backed_object_graph, object_graph_record,
+        catalog_stream, entity_backed_object_graph, object_graph_record, SeparatorField,
     };
     for label in [
         "EdgeFillet",
@@ -640,13 +640,11 @@ fn operation_schema_buckets_stay_native_without_feature_ownership() {
     ] {
         let mut stream = entity_backed_object_graph(
             &[
-                object_graph_record(&[0x54, 0x01, 0x82, 0x84, 0x83], &[0xfe]),
-                object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]),
-                object_graph_record(&[0x14, 0x01, 0x81, 0x86], &[0xfe]),
-                object_graph_record(
-                    &[0x14, 0x01, 0x81, 0x87],
-                    &[0xf5, 0x83, 0x81, 0x83, 0x81, 0x82, 0x81, 0xfe],
-                ),
+                SeparatorField::new(0x54, 0xa4, 2, 4, Some(3)).with_payload(&[0xfe]),
+                object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]).into(),
+                SeparatorField::new(0x14, 0xa6, 1, 6, None).with_payload(&[0xfe]),
+                SeparatorField::new(0x14, 0xa7, 1, 7, None)
+                    .with_payload(&[0xf5, 0x83, 0x81, 0x84, 0x81, 0x83, 0x81, 0xfe]),
             ],
             &[1, 2, 3, 4],
         );
@@ -707,16 +705,16 @@ fn operation_schema_buckets_stay_native_without_feature_ownership() {
 fn scoped_standalone_definition_chains_stay_native() {
     use crate::test_support::test_container::outer_container_catpart;
     use crate::test_support::test_object_graph::{
-        catalog_stream, entity_table_record, entity_table_record_with_definition_and_value,
-        object_graph_from_records, object_graph_record,
+        catalog_stream, entity_table_record, object_graph_record, paired_object_graph,
+        SeparatorField,
     };
-    let mut stream = entity_table_record(1);
-    stream.extend(entity_table_record(2));
     let mut definition = vec![0, 0, 0x32];
     definition.extend(7_u32.to_le_bytes());
     definition.push(0x32);
     definition.extend(8_u32.to_le_bytes());
-    let mut parameter = entity_table_record_with_definition_and_value(3, &definition, &[0xfe]);
+    let sketch = SeparatorField::new(0x54, 0xa4, 2, 4, Some(3));
+    let end_limit = SeparatorField::new(0x14, 0xa6, 1, 6, None).defined_by(&definition);
+    let mut parameter = end_limit.entity_record(3, &[0xfe]);
     parameter[6] = 2;
     parameter.extend([0x84, 0x88, 0x82, 0x32]);
     parameter.extend(7_u32.to_le_bytes());
@@ -725,19 +723,24 @@ fn scoped_standalone_definition_chains_stay_native() {
     parameter.extend([0x81, 0x4a]);
     let length = u32::try_from(parameter.len()).expect("fixture record length");
     parameter[2..6].copy_from_slice(&length.to_le_bytes());
-    stream.extend(parameter);
-    stream.push(0xde);
-    stream.extend(object_graph_from_records(&[
-        object_graph_record(&[0x54, 0x01, 0x82, 0x84, 0x83], &[0xfe]),
-        object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]),
-        object_graph_record(&[0x14, 0x01, 0x81, 0x86], &[0xfe]),
-    ]));
+    let mut stream = paired_object_graph(
+        [
+            sketch.entity_record(1, &[]),
+            entity_table_record(2),
+            parameter,
+        ],
+        &[
+            sketch.object_record(&[0xfe]),
+            object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]),
+            end_limit.object_record(&[0xfe]),
+        ],
+    );
     stream.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
         "catalogLinks",
         "",
-        "Sketch",
+        "PRTSketch",
         "CurrentFeature",
         "EndLimit",
         "Angle",
