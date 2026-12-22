@@ -1455,20 +1455,21 @@ fn replays_grid_slow<P: GridPole>(
         .count()
 }
 
-/// Fast-path point-only evaluation without constructing `FastPointCache` or
-/// `SurfacePointLanes`.
+/// Fast-path point-only evaluation without constructing `FastPointCache`,
+/// reusing and returning span indices.
 #[inline]
-pub(super) fn surface_point_only(
+pub(super) fn surface_point_only_hinted(
     surface: &NurbsSurface,
     at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
     charged: bool,
-) -> Option<([FiniteReal; 3], usize)> {
+) -> Option<([FiniteReal; 3], usize, [usize; 2])> {
     let lanes = if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        surface_point_with_support::<CUBIC_SUPPORT, false>(surface, at, None, charged)?
+        surface_point_with_support::<CUBIC_SUPPORT, false>(surface, at, span_hints, charged)?
     } else {
-        surface_point_with_support::<INLINE_SUPPORT, false>(surface, at, None, charged)?
+        surface_point_with_support::<INLINE_SUPPORT, false>(surface, at, span_hints, charged)?
     };
-    Some((lanes.point, lanes.point_work))
+    Some((lanes.point, lanes.point_work, lanes.spans))
 }
 
 #[inline]
