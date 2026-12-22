@@ -11461,6 +11461,49 @@ Unstated regions:
 - `0..101` (101 B): Scope envelope or uninterpreted bytes.
 - `299..620` (321 B): Scope envelope follows the edge groups.
 
+## `body_container_owner`
+
+Spec §3.1 · layout: byte offsets · size: 126 B
+
+A Body-container owner record that a Body container names.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `header` | `bytes[11]` | little | spec | the indexed header |
+| 11 | 8 | `zero_a` | `bytes[8]` | little | spec | eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 19 | 5 | `control` | `bytes[5]` | little | spec | five control bytes |
+| 24 | 11 | `tracking` | `bytes[11]` | little | spec | a tracking reference |
+| 35 | 8 | `zero_b` | `bytes[8]` | little | spec | eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 43 | 4 | `ordinal` | `u32` | little | spec | the u32 owner ordinal |
+| 47 | 11 | `body_container` | `bytes[11]` | little | spec | the reference to the Body container |
+| 58 | 11 | `second_tracking` | `bytes[11]` | little | spec | a second tracking reference |
+| 69 | 11 | `sketch_collection` | `bytes[11]` | little | spec | the reference to the sketch collection |
+| 80 | 11 | `construction_collection` | `bytes[11]` | little | spec | the reference to the construction collection |
+| 91 | 4 | `zero_c` | `u32` | little | spec | u32 `0` · value `0` |
+| 95 | 20 | `paired_header` | `bytes[20]` | little | spec | a paired header |
+| 115 | 11 | `roster` | `bytes[11]` | little | spec | the reference to the owner roster |
+
+## `body_container_owner_roster_head`
+
+Spec §3.1 · layout: byte offsets · size: 50 B
+
+The owner references and the component-definition reference follow.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `header` | `bytes[11]` | little | spec | the indexed header |
+| 11 | 10 | `zero_a` | `bytes[10]` | little | spec | ten zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 21 | 1 | `flag` | `u8` | little | spec | a flag byte `1` · value `1` |
+| 22 | 4 | `last_ordinal` | `u32` | little | spec | the u32 highest owner ordinal |
+| 26 | 20 | `paired_header` | `bytes[20]` | little | spec | a second paired header |
+| 46 | 4 | `owner_count` | `u32` | little | spec | the u32 owner count |
+
 ## `operation_table_header`
 
 Spec §1.4 · layout: byte offsets · size: 15 B
