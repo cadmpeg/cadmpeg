@@ -2389,6 +2389,34 @@ pub(crate) fn bind_parameter_companion_payloads<S: std::hash::BuildHasher>(
     bound
 }
 
+/// The number of companions of each stream scope whose interval passes a
+/// parameter (f3d-open-items.md DR-4322).
+pub(crate) fn companions_past_a_parameter<S: std::hash::BuildHasher>(
+    companions: &[DesignParameterCompanion],
+    inputs: &ParameterCompanionInputs<'_, S>,
+) -> std::collections::BTreeMap<String, usize> {
+    let bounds = CompanionBounds::new(
+        inputs.parameters,
+        inputs.owners,
+        inputs.scopes,
+        inputs.headers,
+    );
+    let mut counts = std::collections::BTreeMap::new();
+    for companion in companions {
+        let Some(stream) = native_stream(companion.id()) else {
+            continue;
+        };
+        if inputs
+            .stream_lengths
+            .get(stream)
+            .is_some_and(|&length| bounds.interval_passes_a_parameter(companion, length))
+        {
+            *counts.entry(stream.to_owned()).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
 /// The entity headers, scope preambles and construction recipes that cut and
 /// fill a companion's interval, indexed by stream.
 struct CompanionOwnedRecords<'a> {

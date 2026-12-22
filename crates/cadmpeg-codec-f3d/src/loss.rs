@@ -637,6 +637,9 @@ pub(crate) enum F3dLossCode {
     /// Decoded parameters set the flag byte of a nine-byte or ten-byte
     /// expression trailer that the decoder reads as the driven flag.
     ParameterDrivenFlagAssumed,
+    /// The payload of a parameter companion passes a parameter with the null
+    /// owner in the wide form.
+    ParameterCompanionPayloadAssumed,
     /// Decoded parameter owners store a set final flag byte in the compact trailer.
     ParameterOwnerTrailerFlagUninterpreted,
     /// Decoded compact null-owner parameters have no owner binding.
@@ -1923,6 +1926,7 @@ impl F3dLossCode {
             Self::ParameterTrailerFlagUninterpreted => "parameter.trailer-flag-uninterpreted",
             Self::ParameterHeaderFlagUninterpreted => "parameter.header-flag-uninterpreted",
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
+            Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::ParameterOwnerTrailerFlagUninterpreted => {
                 "parameter.owner-trailer-flag-uninterpreted"
             }
@@ -2877,6 +2881,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterCompanionPayloadAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -3548,6 +3553,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterCompanionPayloadAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -4354,6 +4360,7 @@ mod tests {
                 "parameter.trailer-flag-uninterpreted",
                 "parameter.header-flag-uninterpreted",
                 "parameter.driven-flag-assumed",
+                "parameter.companion-payload-assumed",
                 "parameter.owner-trailer-flag-uninterpreted",
                 "parameter.owner-unstored",
                 "parameter.owner-unrecognized",

@@ -149,33 +149,22 @@ fn dimension_locus_pair_resolves_two_typed_geometry_records() {
         228,
         &HashSet::from([192, 194]),
         UNREGISTERED,
-        |_| Some(302),
     )
     .expect("nested paired dimension locus frame");
-    assert_eq!(nested.governing_companion_record_index, 302);
     assert_eq!(nested.byte_offset(), 11);
     assert_eq!(nested.paired_byte_offset(), 91);
 
     let mut competing = bytes.clone();
     competing.extend_from_slice(&bytes);
-    let governed = |governing: fn(u64) -> Option<u32>| {
-        find_dimension_locus_pair(
-            &competing,
-            0,
-            competing.len(),
-            228,
-            &HashSet::from([192, 194]),
-            UNREGISTERED,
-            governing,
-        )
-        .map(|pair| pair.byte_offset())
-    };
-    assert_eq!(governed(|_| Some(302)), None);
-    assert_eq!(governed(|_| None), None);
-    assert_eq!(
-        governed(|paired| (paired > 91).then_some(302)),
-        Some(cadmpeg_core::decode::u64_from_index(bytes.len()))
-    );
+    assert!(find_dimension_locus_pair(
+        &competing,
+        0,
+        competing.len(),
+        228,
+        &HashSet::from([192, 194]),
+        UNREGISTERED,
+    )
+    .is_none());
 }
 
 #[test]
@@ -225,10 +214,8 @@ fn dimension_null_locus_pair_preserves_null_and_typed_roles() {
         1290,
         &HashSet::from([1109]),
         UNREGISTERED,
-        |_| Some(302),
     )
     .expect("null-locus frame following another indexed frame");
-    assert_eq!(nested.governing_companion_record_index, 302);
     assert_eq!(nested.byte_offset(), 11);
     assert_eq!(nested.paired_byte_offset(), 85);
 

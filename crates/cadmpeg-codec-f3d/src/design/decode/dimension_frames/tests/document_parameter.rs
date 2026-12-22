@@ -8,23 +8,13 @@ use crate::records::parameters::{
 };
 use crate::records::references::DesignClassTag;
 
-const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-const OWNER: u32 = 70;
-const SKETCH_ENTITY: u32 = 201;
+pub(super) const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+pub(super) const OWNER: u32 = 70;
+pub(super) const SKETCH_ENTITY: u32 = 201;
 
 fn parameter(owner: Option<u32>, source_kind: &str, byte_offset: u64) -> DesignParameter {
     let record = parameter_record(owner, "1 mm", source_kind, Some("mm"), "p", 0.1);
     located(&record, byte_offset)
-}
-
-/// The bytes of a dimension parameter with the null owner that clears its
-/// document flag.
-pub(super) fn null_owner_dimension() -> Vec<u8> {
-    const EXPRESSION: &str = "1 mm";
-    let mut record = parameter_record(None, EXPRESSION, "Linear Dimension-2", Some("mm"), "p", 0.1);
-    let document_flag = 36 + 4 + 2 * EXPRESSION.len() + 8;
-    assert_eq!(std::mem::replace(&mut record[document_flag], 0), 1);
-    record
 }
 
 pub(super) fn located(record: &[u8], byte_offset: u64) -> DesignParameter {
@@ -35,25 +25,7 @@ pub(super) fn located(record: &[u8], byte_offset: u64) -> DesignParameter {
         .expect("located parameter")
 }
 
-/// The Sketch entity header with `suffix`.
-pub(super) fn sketch_entity(suffix: u32) -> DesignEntityHeader {
-    DesignEntityHeader {
-        id: format!("{}:entity#{suffix}", crate::ids::native_scope(STREAM)),
-        byte_offset: 0,
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{suffix}"))
-            .unwrap(),
-        class_tag: DesignClassTag::try_from("269".to_owned()).unwrap(),
-        optional_slot_present: false,
-        registration: DesignEntityRegistration::new(
-            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
-            None,
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
-        )
-        .unwrap(),
-    }
-}
-
-fn annotation_frame(bytes: &mut Vec<u8>) {
+pub(super) fn annotation_frame(bytes: &mut Vec<u8>) {
     annotation_frame_with_null_slot(bytes, 0);
 }
 
@@ -120,7 +92,23 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         std::num::NonZeroU64::MIN,
         owner_offset + 30,
     );
-    let entity = sketch_entity(SKETCH_ENTITY);
+    let entity = DesignEntityHeader {
+        id: format!(
+            "{}:entity#{SKETCH_ENTITY}",
+            crate::ids::native_scope(STREAM)
+        ),
+        byte_offset: 0,
+        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{SKETCH_ENTITY}"))
+            .unwrap(),
+        class_tag: DesignClassTag::try_from("269".to_owned()).unwrap(),
+        optional_slot_present: false,
+        registration: DesignEntityRegistration::new(
+            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
+            None,
+            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+        )
+        .unwrap(),
+    };
 
     let archive = super::registered_null_locus::archive(&bytes, None);
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
@@ -161,7 +149,10 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         assert_eq!(frame.governing_owner_record_index, OWNER);
         assert_eq!(frame.governing_companion_record_index, 72);
 
-        let mut null_owner = located(&null_owner_dimension(), 0);
+        let mut record = parameter_record(None, "1 mm", "Linear Dimension-2", Some("mm"), "p", 0.1);
+        let document_flag = 36 + 4 + 2 * "1 mm".len() + 8;
+        assert_eq!(std::mem::replace(&mut record[document_flag], 0), 1);
+        let mut null_owner = located(&record, 0);
         null_owner.record_index = 5;
         assert_ne!(
             null_owner.kind(),
@@ -238,7 +229,23 @@ fn decode_with_registration(null_slot: u32, registered: Option<u64>) -> usize {
         std::num::NonZeroU64::MIN,
         owner_offset + 30,
     );
-    let entity = sketch_entity(SKETCH_ENTITY);
+    let entity = DesignEntityHeader {
+        id: format!(
+            "{}:entity#{SKETCH_ENTITY}",
+            crate::ids::native_scope(STREAM)
+        ),
+        byte_offset: 0,
+        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{SKETCH_ENTITY}"))
+            .unwrap(),
+        class_tag: DesignClassTag::try_from("269".to_owned()).unwrap(),
+        optional_slot_present: false,
+        registration: DesignEntityRegistration::new(
+            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
+            None,
+            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+        )
+        .unwrap(),
+    };
 
     let archive = super::registered_null_locus::archive(&bytes, registered);
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {

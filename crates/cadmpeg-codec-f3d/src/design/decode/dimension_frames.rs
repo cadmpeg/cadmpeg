@@ -12,6 +12,7 @@ use crate::design::decode::meta::{
 };
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
+use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
 use crate::layout::dimension_annotation_genesis_metadata as annotation_genesis;
 use crate::layout::dimension_annotation_metadata_header as annotation_metadata;
@@ -1114,7 +1115,6 @@ pub(crate) fn decode_dimension_locus_pairs(
             companion.record_index(),
             geometry_indices,
             null_locus,
-            |paired| by_offset.following(companion.id(), paired),
         ) else {
             continue;
         };
@@ -1123,6 +1123,13 @@ pub(crate) fn decode_dimension_locus_pairs(
             ":design-dimension-locus-pair#",
             pair.byte_offset(),
         );
+        let Some(governing_companion_record_index) =
+            by_offset.following(&pair.id, pair.paired_byte_offset())
+        else {
+            continue;
+        };
+        pair.governing_companion_record_index = governing_companion_record_index;
+
         out.push(pair);
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1170,8 +1177,6 @@ impl<'a> DimensionOwners<'a> {
     }
 }
 
-/// The one paired-locus frame in `start..end` that `governing` gives the
-/// companion of its dimension for.
 fn find_dimension_locus_pair(
     bytes: &[u8],
     start: usize,
@@ -1179,19 +1184,16 @@ fn find_dimension_locus_pair(
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
     null_locus: NullLocus,
-    governing: impl Fn(u64) -> Option<u32>,
 ) -> Option<DesignDimensionLocusPair> {
     let parse = |at| {
-        let mut pair = parse_dimension_locus_pair(
+        parse_dimension_locus_pair(
             bytes,
             at,
             companion_record_index,
             geometry_indices,
             null_locus,
         )
-        .filter(|pair| pair.paired_byte_offset() < u64_from_index(end))?;
-        pair.governing_companion_record_index = governing(pair.paired_byte_offset())?;
-        Some(pair)
+        .filter(|pair| pair.paired_byte_offset() < u64_from_index(end))
     };
     let mut candidate = parse(start);
     let mut position = start.checked_add(1);
@@ -1366,7 +1368,6 @@ pub(crate) fn decode_dimension_null_locus_pairs(
             companion.record_index(),
             geometry_indices,
             null_locus,
-            |paired| by_offset.following(companion.id(), paired),
         ) else {
             continue;
         };
@@ -1375,14 +1376,19 @@ pub(crate) fn decode_dimension_null_locus_pairs(
             ":design-dimension-null-locus-pair#",
             pair.byte_offset(),
         );
+        let Some(governing_companion_record_index) =
+            by_offset.following(&pair.id, pair.paired_byte_offset())
+        else {
+            continue;
+        };
+        pair.governing_companion_record_index = governing_companion_record_index;
+
         out.push(pair);
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
 }
 
-/// The one null-locus frame in `start..end` that `governing` gives the
-/// companion of its dimension for.
 fn find_dimension_null_locus_pair(
     bytes: &[u8],
     start: usize,
@@ -1390,19 +1396,16 @@ fn find_dimension_null_locus_pair(
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
     null_locus: NullLocus,
-    governing: impl Fn(u64) -> Option<u32>,
 ) -> Option<DesignDimensionLocusPair> {
     let parse = |at| {
-        let mut pair = parse_dimension_null_locus_pair(
+        parse_dimension_null_locus_pair(
             bytes,
             at,
             companion_record_index,
             geometry_indices,
             null_locus,
         )
-        .filter(|pair| pair.paired_byte_offset() < u64_from_index(end))?;
-        pair.governing_companion_record_index = governing(pair.paired_byte_offset())?;
-        Some(pair)
+        .filter(|pair| pair.paired_byte_offset() < u64_from_index(end))
     };
     let mut candidate = parse(start);
     let mut position = start.checked_add(1);
@@ -2234,6 +2237,15 @@ enum MemberOf {
     Several,
 }
 
+/// Whether a companion interval passes `parameter` instead of ending there: a
+/// frame with the wide expression trailer and the null owner that is no
+/// document parameter (f3d-open-items.md DR-4322).
+fn companion_interval_passes(parameter: &DesignParameter) -> bool {
+    parameter.owner_record_index().is_none()
+        && parameter.kind() != DesignParameterKind::User
+        && parameter.expression_trailer_length() == Some(u64_from_index(wide_trailer::LEN))
+}
+
 /// Record offsets that end the byte interval a parameter companion owns,
 /// indexed by stream.
 pub(crate) struct CompanionBounds<'a> {
@@ -2241,8 +2253,8 @@ pub(crate) struct CompanionBounds<'a> {
     owner_scopes: HashMap<(&'a str, u32), u32>,
     /// Sorted offsets of owner, parameter and scope records.
     record_offsets: HashMap<&'a str, Vec<usize>>,
-    /// The same offsets without the parameters that end no companion interval.
-    interval_ends: HashMap<&'a str, Vec<usize>>,
+    /// Offsets of the parameters that a companion interval passes.
+    passed_parameters: HashMap<&'a str, HashSet<usize>>,
     /// Record headers that a scope lists as a reference member, sorted by
     /// offset.
     member_headers: HashMap<&'a str, Vec<(usize, MemberOf)>>,
@@ -2264,35 +2276,32 @@ impl<'a> CompanionBounds<'a> {
             }
         }
         let mut record_offsets = HashMap::<_, Vec<usize>>::new();
-        let mut interval_ends = HashMap::<_, Vec<usize>>::new();
-        for (id, offset, ends_interval) in owners
+        let mut passed_parameters = HashMap::<_, HashSet<usize>>::new();
+        for parameter in parameters {
+            if let (Some(stream), Ok(offset)) = (
+                native_stream(&parameter.id),
+                usize::try_from(parameter.byte_offset()),
+            ) {
+                record_offsets.entry(stream).or_default().push(offset);
+                if companion_interval_passes(parameter) {
+                    passed_parameters.entry(stream).or_default().insert(offset);
+                }
+            }
+        }
+        for (id, offset) in owners
             .iter()
-            .map(|owner| (owner.id().as_str(), owner.byte_offset(), true))
-            .chain(parameters.into_iter().map(|parameter| {
-                (
-                    parameter.id.as_str(),
-                    parameter.byte_offset(),
-                    parameter.owner_record_index().is_some()
-                        || parameter.kind() == DesignParameterKind::User,
-                )
-            }))
+            .map(|owner| (owner.id().as_str(), owner.byte_offset()))
             .chain(
                 scopes
                     .iter()
-                    .map(|scope| (scope.id.as_str(), scope.byte_offset(), true)),
+                    .map(|scope| (scope.id.as_str(), scope.byte_offset())),
             )
         {
             if let (Some(stream), Ok(offset)) = (native_stream(id), usize::try_from(offset)) {
                 record_offsets.entry(stream).or_default().push(offset);
-                if ends_interval {
-                    interval_ends.entry(stream).or_default().push(offset);
-                }
             }
         }
-        for offsets in record_offsets
-            .values_mut()
-            .chain(interval_ends.values_mut())
-        {
+        for offsets in record_offsets.values_mut() {
             offsets.sort_unstable();
         }
         let mut member_of = HashMap::new();
@@ -2329,7 +2338,7 @@ impl<'a> CompanionBounds<'a> {
         Self {
             owner_scopes,
             record_offsets,
-            interval_ends,
+            passed_parameters,
             member_headers,
         }
     }
@@ -2345,8 +2354,8 @@ impl<'a> CompanionBounds<'a> {
 
     /// The byte interval `companion` owns: from its payload to the next owner,
     /// parameter, or scope record, or to the next reference member of a scope
-    /// other than the companion's owning scope. A dimension or feature-input
-    /// parameter with the null owner stays inside the interval.
+    /// other than the companion's owning scope. The interval passes the
+    /// parameters of `passed_parameters`.
     pub(super) fn interval(
         &self,
         companion: &DesignParameterCompanion,
@@ -2361,10 +2370,12 @@ impl<'a> CompanionBounds<'a> {
             .payload_byte_offset()
             .and_then(|offset| usize::try_from(offset).ok())?;
         let after = companion.byte_offset();
-        let record = self.interval_ends.get(stream).and_then(|offsets| {
-            offsets
-                .get(offsets.partition_point(|&offset| u64_from_index(offset) <= after))
+        let record = self.record_offsets.get(stream).and_then(|offsets| {
+            let passed = self.passed_parameters.get(stream);
+            offsets[offsets.partition_point(|&offset| u64_from_index(offset) <= after)..]
+                .iter()
                 .copied()
+                .find(|offset| passed.is_none_or(|passed| !passed.contains(offset)))
         });
         let header = self.member_headers.get(stream).and_then(|rows| {
             rows[rows.partition_point(|&(offset, _)| u64_from_index(offset) <= after)..]
@@ -2381,6 +2392,20 @@ impl<'a> CompanionBounds<'a> {
             .min()
             .unwrap_or(stream_length);
         (start <= end && end <= stream_length).then_some((start, end))
+    }
+
+    /// Whether the interval of `companion` passes a parameter.
+    pub(super) fn interval_passes_a_parameter(
+        &self,
+        companion: &DesignParameterCompanion,
+        stream_length: usize,
+    ) -> bool {
+        native_stream(companion.id())
+            .and_then(|stream| self.passed_parameters.get(stream))
+            .zip(self.interval(companion, stream_length))
+            .is_some_and(|(passed, (start, end))| {
+                passed.iter().any(|offset| (start..end).contains(offset))
+            })
     }
 }
 

@@ -2726,6 +2726,16 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
+### DR-4322. Companion of the records after a parameter with the null owner
+
+**Question.** To which parameter companion do the locus groups, the construction recipes and the other records between a dimension or feature-input parameter with the null owner and the next owned parameter belong?
+
+**Known.** A parameter with the null owner has no owner record and no companion. The locus groups after it name their Sketch and their loci, and no companion, owner or parameter. Their owner roles state auxiliary relations, which carry no dimensional parameter. An annotated dimension frame after it names the owner of its dimension. The order of the records is the same in the wide form and in the shorter forms. After a parameter of a shorter form, the decoder ends the payload of the companion before it. It reads the groups as sketch relations and each annotated frame without a containing companion, and it reads no locus pair there. After a parameter with the null owner, the wide expression trailer and document flag `0`, the payload of the companion before it continues to the next record that ends a payload. The groups, the locus pairs, the annotated frames and the recipes there belong to that companion. The decoder reports `parameter.companion-payload-assumed` for each stream with such a payload.
+
+**Need.** A stored reference from a companion to the records of its payload, or a design in which a record after a parameter with the null owner carries the value of the dimension before it.
+
+**Conflict.** The two readings differ in the containing companion of records with the same order.
+
 ### DR-240. Presentation frame whose label states another value
 
 **Question.** Which dimension does a direct presentation frame govern when its label states a value that differs from the first following dimension owner's parameter?

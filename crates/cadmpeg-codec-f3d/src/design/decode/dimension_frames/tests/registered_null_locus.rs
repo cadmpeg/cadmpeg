@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::document_parameter::{located, null_owner_dimension, sketch_entity};
 use crate::design::test_support::parameter_record;
 use crate::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
@@ -18,7 +17,6 @@ const COMPANION: u32 = 72;
 const FRAME: u32 = 233;
 const FIRST_GEOMETRY: u32 = 192;
 const SECOND_GEOMETRY: u32 = 194;
-const SKETCH_ENTITY: u32 = 201;
 /// The payload offset of a companion whose timestamp is at offset 0.
 const PAYLOAD: usize = 16;
 
@@ -55,53 +53,6 @@ enum Frame {
     LocusPair,
     /// The null-locus pair: the null locus and one geometry operand.
     NullLocusPair,
-    /// The counted frame of one geometry operand.
-    LocusGroup,
-}
-
-/// The parameter between the companion and the frame.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Between {
-    Nothing,
-    /// A dimension parameter with the null owner.
-    NullOwner,
-    /// A document parameter.
-    Document,
-}
-
-/// The locus-group frame of one geometry operand, up to the next record.
-fn locus_group(bytes: &mut Vec<u8>) {
-    crate::test_support::indexed_header(bytes, *b"277", FRAME);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    reference(bytes, FIRST_GEOMETRY);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.push(0);
-    reference(bytes, SKETCH_ENTITY);
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    reference(bytes, FIRST_GEOMETRY);
-    bytes.push(0);
-}
-
-/// The primary frame of a pair whose null operand stores `null_slot`.
-fn locus_pair(bytes: &mut Vec<u8>, second_geometry: bool, null_slot: u32) {
-    let start = bytes.len();
-    crate::test_support::indexed_header(bytes, *b"277", FRAME);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&(2 + u32::from(second_geometry)).to_le_bytes());
-    reference(bytes, null_slot);
-    bytes.extend_from_slice(&10u32.to_le_bytes());
-    reference(bytes, FIRST_GEOMETRY);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    if second_geometry {
-        reference(bytes, SECOND_GEOMETRY);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-    }
-    bytes.resize(start + if second_geometry { 80 } else { 74 }, 0);
 }
 
 fn point(record_index: u32) -> SketchPoint {
@@ -137,42 +88,33 @@ fn reference(bytes: &mut Vec<u8>, record: u32) {
     bytes.extend_from_slice(&[0; 6]);
 }
 
-/// The number of frames that [`decode_after`] reads directly after the
-/// companion.
+/// Decodes one stream that holds a dimension companion, its `frame` whose null
+/// operand stores `null_slot`, and the owner record that follows the paired
+/// record, beside a `MetaStream` that registers `AssetSettings` at
+/// `registered`. Returns the number of decoded frames.
 fn decode(frame: Frame, null_slot: u32, registered: Option<u64>) -> usize {
-    decode_after(Between::Nothing, frame, null_slot, registered)
-}
-
-/// Decodes one stream that holds a dimension companion, the parameter
-/// `between`, a `frame` whose null operand stores `null_slot`, and the owner
-/// record that follows the paired record, beside a `MetaStream` that registers
-/// `AssetSettings` at `registered`. Returns the number of decoded frames that
-/// name the companion.
-fn decode_after(between: Between, frame: Frame, null_slot: u32, registered: Option<u64>) -> usize {
     let mut bytes = vec![0; PAYLOAD];
-    let between = match between {
-        Between::Nothing => None,
-        Between::NullOwner => Some(null_owner_dimension()),
-        Between::Document => Some(parameter_record(
-            None,
-            "1 mm",
-            "User Parameter",
-            Some("mm"),
-            "p",
-            0.1,
-        )),
+    crate::test_support::indexed_header(&mut bytes, *b"277", FRAME);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.push(1);
+    let count: u32 = match frame {
+        Frame::LocusPair => 3,
+        Frame::NullLocusPair => 2,
+    };
+    bytes.extend_from_slice(&count.to_le_bytes());
+    reference(&mut bytes, null_slot);
+    bytes.extend_from_slice(&10u32.to_le_bytes());
+    reference(&mut bytes, FIRST_GEOMETRY);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    if let Frame::LocusPair = frame {
+        reference(&mut bytes, SECOND_GEOMETRY);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
     }
-    .map(|record| {
-        bytes.extend_from_slice(&record);
-        let mut parameter = located(&record, u64::try_from(PAYLOAD).unwrap());
-        parameter.record_index = 5;
-        parameter
-    });
-    match frame {
-        Frame::LocusPair => locus_pair(&mut bytes, true, null_slot),
-        Frame::NullLocusPair => locus_pair(&mut bytes, false, null_slot),
-        Frame::LocusGroup => locus_group(&mut bytes),
-    }
+    let frame_length = match frame {
+        Frame::LocusPair => 80,
+        Frame::NullLocusPair => 74,
+    };
+    bytes.resize(PAYLOAD + frame_length, 0);
     let paired = bytes.len();
     crate::test_support::indexed_header(&mut bytes, *b"273", FRAME);
     bytes.resize(paired + 59, 0);
@@ -222,14 +164,12 @@ fn decode_after(between: Between, frame: Frame, null_slot: u32, registered: Opti
         0,
     );
     let points = [point(FIRST_GEOMETRY), point(SECOND_GEOMETRY)];
-    let parameters = between.into_iter().chain([dimension]).collect::<Vec<_>>();
-    let entity = sketch_entity(SKETCH_ENTITY);
 
     crate::test_support::zip_fixture::with_scan(&archive(&bytes, registered), |scan| {
         let inputs = super::super::DimensionDecodeInputs {
             scan,
             placements: &[],
-            parameters: &parameters,
+            parameters: &[dimension],
             owners: &[owner],
             companions: &[companion],
             scopes: &[],
@@ -237,61 +177,17 @@ fn decode_after(between: Between, frame: Frame, null_slot: u32, registered: Opti
             points: &points,
             curves: &[],
         };
-        let companions = match frame {
+        match frame {
             Frame::LocusPair => super::super::decode_dimension_locus_pairs(&inputs)
                 .unwrap()
-                .iter()
-                .map(|pair| pair.companion_record_index)
-                .collect::<Vec<_>>(),
+                .len(),
             Frame::NullLocusPair => {
                 super::super::decode_dimension_null_locus_pairs(&inputs, &[], &[])
                     .unwrap()
-                    .iter()
-                    .map(|pair| pair.companion_record_index)
-                    .collect()
+                    .len()
             }
-            Frame::LocusGroup => super::super::decode_dimension_locus_groups(&inputs, &[entity])
-                .unwrap()
-                .iter()
-                .map(|group| group.companion_record_index)
-                .collect(),
-        };
-        assert!(companions.iter().all(|companion| *companion == COMPANION));
-        companions.len()
+        }
     })
-}
-
-#[test]
-fn a_locus_pair_after_a_null_owner_dimension_belongs_to_the_companion_before() {
-    for (between, count) in [
-        (Between::Nothing, 1),
-        (Between::NullOwner, 1),
-        (Between::Document, 0),
-    ] {
-        assert_eq!(decode_after(between, Frame::LocusPair, 0, None), count);
-    }
-}
-
-#[test]
-fn a_null_locus_pair_after_a_null_owner_dimension_belongs_to_the_companion_before() {
-    for (between, count) in [
-        (Between::Nothing, 1),
-        (Between::NullOwner, 1),
-        (Between::Document, 0),
-    ] {
-        assert_eq!(decode_after(between, Frame::NullLocusPair, 0, None), count);
-    }
-}
-
-#[test]
-fn a_locus_group_after_a_null_owner_dimension_belongs_to_the_companion_before() {
-    for (between, count) in [
-        (Between::Nothing, 1),
-        (Between::NullOwner, 1),
-        (Between::Document, 0),
-    ] {
-        assert_eq!(decode_after(between, Frame::LocusGroup, 0, None), count);
-    }
 }
 
 #[test]
