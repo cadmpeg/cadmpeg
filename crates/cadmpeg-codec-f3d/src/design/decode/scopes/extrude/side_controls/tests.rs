@@ -84,13 +84,13 @@ fn controls(
     controls
 }
 
-fn stated((first, second_prefix, second): Fields) -> Option<DesignExtrudeSideControls> {
-    Some(DesignExtrudeSideControls {
+fn stated((first, second_prefix, second): Fields) -> DesignExtrudeSideControls {
+    DesignExtrudeSideControls {
         first,
         second_prefix,
         second,
         shape_target: None,
-    })
+    }
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn each_nonzero_control_field_of_a_through_all_side_is_kept() {
         ] {
             assert_eq!(
                 controls(typed, (direction, 0), extents, fields, extent),
-                stated(fields),
+                Some(stated(fields)),
                 "typed {typed}, direction {direction}, {extents:?}, {fields:?}"
             );
         }
@@ -128,7 +128,7 @@ fn a_second_side_field_of_target_option_zero_is_kept_with_every_value() {
     ] {
         assert_eq!(
             controls(false, (2, 0), [1, second], fields, extent),
-            stated(fields)
+            Some(stated(fields))
         );
     }
 }
@@ -243,7 +243,7 @@ fn a_legacy_through_all_side_keeps_its_control_word() {
                 Some(DesignExtrudeExtent::OneSidedThroughAll)
             );
             let controls = exact_extrude_side_controls(&bytes, prologue, false, &members);
-            let expected = (control != 0).then_some((control, 0, 0)).and_then(stated);
+            let expected = (control != 0).then(|| stated((control, 0, 0)));
             assert_eq!(
                 controls, expected,
                 "reference count {reference_count}, control {control}"
