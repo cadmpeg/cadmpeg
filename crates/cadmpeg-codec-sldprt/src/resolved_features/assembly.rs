@@ -208,6 +208,7 @@ pub(crate) fn lanes(
             }));
             sheet_allowances.extend(allowances);
             let mut scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
+            let mut lengths = super::setbacks::measured_lengths(source.payload());
             if let Some(config_name) = configuration_name(section) {
                 if let Some(config) = scan.sections().find_map(|other| {
                     other
@@ -215,6 +216,7 @@ pub(crate) fn lanes(
                         .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
                         .map(|_| other.payload())
                 }) {
+                    lengths.extend(super::setbacks::measured_lengths(config));
                     if config.windows(9).any(|window| window == b"moScale_c") {
                         let readings = (
                             super::names::class_declarations(config, &lane.id),
@@ -237,6 +239,7 @@ pub(crate) fn lanes(
                     }
                 }
             }
+            exact.insert_measured_lengths(&lane.id, lengths);
             super::scale_tail::store_scales(scales, histories);
             for cabinet in tails.cabinets {
                 let mut features = histories
