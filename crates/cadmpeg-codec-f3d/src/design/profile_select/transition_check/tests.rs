@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compare, inner, Checked, Inner, Stored};
+use super::{compare, inner, Checked, Inner, Stored, StoredRegion, StoredRing};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
@@ -61,6 +61,7 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
             .iter()
             .map(|index| HashSet::from([circle(*index)]))
             .collect(),
+        picked_holes: Vec::new(),
         hole_lost: Vec::new(),
         closed: closed.iter().copied().map(disc).collect(),
         complete,
@@ -347,9 +348,9 @@ fn the_stored_rings_decide_what_an_inner_loop_is() {
         ([YES, NO, NO, YES], Inner::Region),
         ([YES, NO, YES, NO], Inner::Part),
         ([YES, NO, YES, YES], Inner::Region),
-        ([YES, YES, NO, NO], Inner::Hole),
+        ([YES, YES, NO, NO], Inner::HoleAndRegion),
         ([YES, YES, NO, YES], Inner::HoleAndRegion),
-        ([YES, YES, YES, NO], Inner::Hole),
+        ([YES, YES, YES, NO], Inner::HoleAndRegion),
         ([YES, YES, YES, YES], Inner::HoleAndRegion),
     ] {
         assert_eq!(inner(case), expected, "{case:?}");
@@ -377,6 +378,92 @@ fn a_shown_hole_is_no_region_of_its_own() {
             panic!("an assumption: {shown:?}");
         };
         assert_eq!(profile, regions(vec![expected]));
+    }
+}
+
+/// Two selected regions share a ring: the large disc without the small one, and
+/// the small one. The transition shows the large loop, both, or the first
+/// region with its hole.
+#[test]
+fn a_hole_that_is_picked_too_is_a_region_of_the_profile() {
+    let shared = |complete| Stored {
+        closed: if complete {
+            vec![region(3, &[0]), disc(0)]
+        } else {
+            Vec::new()
+        },
+        holes: HashSet::from([circle(0)]),
+        picked_holes: vec![HashSet::from([circle(0)])],
+        ..stored(&[3, 0], &[3, 0], &[], complete)
+    };
+    let whole = |outer, holes| SketchProfileRegion::loops(outer, holes).unwrap();
+    let regions = |regions| PlanarProfileRef::sketch_regions(sketch_id(), regions).unwrap();
+    let both = regions(vec![whole(3, vec![0]), whole(0, Vec::new())]);
+    for (shown, expected) in [
+        (loops(&[3]), &both),
+        (loops(&[3, 0]), &both),
+        (regions(vec![whole(3, vec![0])]), &both),
+        (
+            regions(vec![region(3, &[0])]),
+            &regions(vec![region(3, &[0]), whole(0, Vec::new())]),
+        ),
+    ] {
+        let Checked::Assumed(profile) = check(&shown, shared(false)) else {
+            panic!("an assumption: {shown:?}");
+        };
+        assert_eq!(&profile, expected);
+    }
+    for shown in [&[3][..], &[3, 0]] {
+        let Checked::Stored(profile) = check(&loops(shown), shared(true)) else {
+            panic!("the stored rings: {shown:?}");
+        };
+        assert_eq!(profile, both);
+    }
+}
+
+/// The hole ring of one selected region has the identities 1 and 2. Another
+/// selected region that names one of them is the hole, unless the Sketch holds
+/// another curve of its exterior ring.
+#[test]
+fn a_hole_ring_around_another_selected_region_is_picked() {
+    /// The held curves of the hole ring; the names and the held curves of the
+    /// other exterior ring; whether the hole is picked, and whether it is lost.
+    type Case = (
+        &'static [usize],
+        &'static [u32],
+        &'static [usize],
+        bool,
+        bool,
+    );
+    const CASES: [Case; 8] = [
+        (&[], &[1, 2], &[], false, false),
+        (&[], &[1, 9], &[], false, false),
+        (&[], &[9], &[], false, true),
+        (&[], &[1, 9], &[1], false, true),
+        (&[0], &[1, 2], &[0], true, false),
+        (&[0], &[1, 9], &[0], true, false),
+        (&[0], &[1, 9], &[0, 1], false, false),
+        (&[0], &[9], &[], false, false),
+    ];
+    let ring = |names: &[u32], held: &[usize]| StoredRing {
+        names: names.iter().copied().collect(),
+        held: held.iter().copied().map(circle).collect(),
+    };
+    for (held, names, other_held, picked, lost) in CASES {
+        let mut rings = stored(&[], &[], &[], false);
+        rings.take_holes(&[
+            StoredRegion {
+                exteriors: vec![ring(&[3], &[3])],
+                holes: vec![ring(&[1, 2], held)],
+            },
+            StoredRegion {
+                exteriors: vec![ring(names, other_held)],
+                holes: Vec::new(),
+            },
+        ]);
+        let case = (held, names, other_held);
+        assert_eq!(!rings.picked_holes.is_empty(), picked, "{case:?}");
+        assert_eq!(!rings.hole_lost.is_empty(), lost, "{case:?}");
     }
 }
 

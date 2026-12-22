@@ -593,3 +593,37 @@ fn a_shown_hole_of_an_open_ring_stays_out_of_the_profile() {
         }
     }
 }
+
+/// Two selected regions share a ring, as the hole of the one and around the
+/// other. The Sketch lost the whole ring or one curve of it, and holds a square
+/// in its place.
+#[test]
+fn a_picked_region_inside_an_open_region_stays_in_the_profile() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend(SQUARE);
+    let outer = RECTANGLE.map(|(id, ..)| (id, [1, 1]));
+    let lost = [(DIVIDER, [1, 1])];
+    let mut open = SQUARE.map(|(id, ..)| (id, [1, 1]));
+    open[3].0 = DIVIDER;
+    let whole = |outer, holes| SketchProfileRegion::loops(outer, holes).unwrap();
+    let both = [whole(0, vec![1]), whole(1, Vec::new())];
+    for form in [Form::Counted, Form::Group] {
+        for picks in [&[BOTTOM][..], &[BOTTOM, SQUARE[0].0]] {
+            for (ring, divided) in [(&lost[..], true), (&open[..], false)] {
+                let bound = bind_form(
+                    form,
+                    &segments,
+                    &[&RECTANGLE, &SQUARE],
+                    &[(0, false, &outer), (0, true, ring), (1, false, ring)],
+                    picks,
+                );
+                assert_eq!(bound.regions(), both);
+                assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+                assert_eq!(
+                    bound.holds(F3dLossCode::FeatureProfileRegionDivisionAssumed),
+                    divided
+                );
+            }
+        }
+    }
+}
