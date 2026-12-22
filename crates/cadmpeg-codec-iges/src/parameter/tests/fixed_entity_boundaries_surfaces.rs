@@ -1,15 +1,13 @@
 use super::assert_no_groups;
 use super::assert_sole_boundary;
 use super::assert_sole_groups;
+use super::by_sequence;
+use super::directory_target_with_form;
 use super::integer_parameter_record;
 use super::token_parameter_record;
-use crate::parameter::analyze_trailing_pointer_groups_for_global_table;
-use crate::parameter::entity_primary_end;
-use crate::parameter::groups_for_candidate;
-use crate::parameter::structural_pointer_group_candidates;
+use super::valid_generic_starts;
 use crate::parameter::TokenValue;
 use crate::test_support::directory_target;
-use std::collections::BTreeMap;
 
 #[test]
 fn analytic_surface_forms_follow_fixed_primary_boundaries() {
@@ -27,9 +25,8 @@ fn analytic_surface_forms_follow_fixed_primary_boundaries() {
         (198, 0, vec![198, 5, 7, 4, 1], 5),
         (198, 1, vec![198, 5, 7, 4, 1, 9], 6),
     ] {
-        let mut source = directory_target(7, entity_type);
-        source.form = form;
-        let directory = BTreeMap::from([(1, &association), (3, &property), (7, &source)]);
+        let source = directory_target_with_form(7, entity_type, form);
+        let directory = by_sequence([&association, &property, &source]);
         let mut values = primary;
         values.extend([1, 1, 1, 3]);
         assert_sole_groups(
@@ -58,21 +55,15 @@ fn analytic_surface_table_boundaries_precede_valid_generic_alternatives() {
         (198, 0, vec![198, 5, 7, 4, 1], 5),
         (198, 1, vec![198, 5, 7, 4, 1, 9], 6),
     ] {
-        let mut source = directory_target(7, entity_type);
-        source.form = form;
-        let directory = BTreeMap::from([(1, &association_1), (3, &property), (7, &source)]);
+        let source = directory_target_with_form(7, entity_type, form);
+        let directory = by_sequence([&association_1, &property, &source]);
         let mut values = primary;
         values.extend([2, 1, 1, 1, 3]);
         let record = integer_parameter_record(7, &values);
-        let valid_starts = structural_pointer_group_candidates(&record)
-            .into_iter()
-            .filter(|candidate| {
-                groups_for_candidate(&record, &directory, *candidate)
-                    .is_some_and(|groups| groups.fully_valid().is_some())
-            })
-            .map(|candidate| candidate.token_start)
-            .collect::<Vec<_>>();
-        assert_eq!(valid_starts, vec![expected_start, expected_start + 1]);
+        assert_eq!(
+            valid_generic_starts(&record, &directory),
+            [expected_start, expected_start + 1]
+        );
 
         assert_sole_groups(&record, &directory, expected_start, &[1, 1], &[3]);
     }
@@ -94,9 +85,8 @@ fn analytic_surface_complete_wrong_fields_keep_boundary_and_truncated_spans_do_n
         (198, 0, vec![198, 5, 7, 4, 1], 5),
         (198, 1, vec![198, 5, 7, 4, 1, 9], 6),
     ] {
-        let mut source = directory_target(7, entity_type);
-        source.form = form;
-        let directory = BTreeMap::from([(1, &association), (3, &property), (7, &source)]);
+        let source = directory_target_with_form(7, entity_type, form);
+        let directory = by_sequence([&association, &property, &source]);
 
         let mut wrong = primary
             .iter()
@@ -152,9 +142,8 @@ fn type304_forms_use_fixed_and_counted_boundaries() {
             5,
         ),
     ] {
-        let mut source = directory_target(5, 304);
-        source.form = form;
-        let directory = BTreeMap::from([(1, &association), (3, &property), (5, &source)]);
+        let source = directory_target_with_form(5, 304, form);
+        let directory = by_sequence([&association, &property, &source]);
         let record = token_parameter_record(5, values);
         assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
     }
@@ -166,12 +155,7 @@ fn type304_table_boundary_precedes_valid_generic_alternative() {
     let association_3 = directory_target(3, 212);
     let property_5 = directory_target(5, 406);
     let source = directory_target(7, 304);
-    let directory = BTreeMap::from([
-        (1, &association_1),
-        (3, &association_3),
-        (5, &property_5),
-        (7, &source),
-    ]);
+    let directory = by_sequence([&association_1, &association_3, &property_5, &source]);
 
     for (form, values, expected_start) in [
         (
@@ -218,22 +202,12 @@ fn type304_table_boundary_precedes_valid_generic_alternative() {
             8,
         ),
     ] {
-        let mut form_source = directory_target(7, 304);
-        form_source.form = form;
+        let form_source = directory_target_with_form(7, 304, form);
         let mut form_directory = directory.clone();
         form_directory.insert(7, &form_source);
         let record = integer_parameter_record(7, &values);
-        let generic = structural_pointer_group_candidates(&record);
-        let valid_starts = generic
-            .into_iter()
-            .filter(|candidate| {
-                groups_for_candidate(&record, &form_directory, *candidate)
-                    .is_some_and(|groups| groups.fully_valid().is_some())
-            })
-            .map(|candidate| candidate.token_start)
-            .collect::<Vec<_>>();
         assert_eq!(
-            valid_starts,
+            valid_generic_starts(&record, &form_directory),
             if form == 1 { vec![4, 5] } else { vec![7, 8] },
             "Form {form}"
         );
@@ -316,9 +290,8 @@ fn type304_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             8,
         ),
     ] {
-        let mut source = directory_target(5, 304);
-        source.form = form;
-        let directory = BTreeMap::from([(1, &association), (3, &property), (5, &source)]);
+        let source = directory_target_with_form(5, 304, form);
+        let directory = by_sequence([&association, &property, &source]);
         let record = token_parameter_record(5, wrong_fields);
         assert_sole_boundary(&record, &directory, expected_start);
 
@@ -333,7 +306,7 @@ fn type304_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
 fn type310_nested_boundary_follows_character_and_motion_counts() {
     let association = directory_target(1, 212);
     let source = directory_target(5, 310);
-    let directory = BTreeMap::from([(1, &association), (5, &source)]);
+    let directory = by_sequence([&association, &source]);
     for (values, expected_start) in [
         (
             vec![
@@ -404,23 +377,7 @@ fn type310_nested_boundary_follows_character_and_motion_counts() {
         ),
     ] {
         let record = token_parameter_record(5, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1,
-            "expected_start={expected_start}"
-        );
-        assert_eq!(
-            analysis.valid_candidate_count(),
-            1,
-            "expected_start={expected_start}"
-        );
-        let groups = analysis.groups().expect("Type 310 nested boundary");
-        assert_eq!(groups.token_start, expected_start);
+        let groups = assert_sole_boundary(&record, &directory, expected_start);
         assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
     }
 }
@@ -431,12 +388,7 @@ fn type310_nested_boundary_precedes_valid_generic_alternative() {
     let association_3 = directory_target(3, 212);
     let property_5 = directory_target(5, 406);
     let source = directory_target(7, 310);
-    let directory = BTreeMap::from([
-        (1, &association_1),
-        (3, &association_3),
-        (5, &property_5),
-        (7, &source),
-    ]);
+    let directory = by_sequence([&association_1, &association_3, &property_5, &source]);
     let record = token_parameter_record(
         7,
         vec![
@@ -474,16 +426,7 @@ fn type310_nested_boundary_precedes_valid_generic_alternative() {
             5.into(),
         ],
     );
-    let generic = structural_pointer_group_candidates(&record);
-    let valid_starts = generic
-        .into_iter()
-        .filter(|candidate| {
-            groups_for_candidate(&record, &directory, *candidate)
-                .is_some_and(|groups| groups.fully_valid().is_some())
-        })
-        .map(|candidate| candidate.token_start)
-        .collect::<Vec<_>>();
-    assert_eq!(valid_starts, vec![22, 23]);
+    assert_eq!(valid_generic_starts(&record, &directory), [22, 23]);
 
     assert_sole_groups(&record, &directory, 23, &[3], &[5, 5, 5, 5, 5, 5]);
 }
@@ -493,7 +436,7 @@ fn type310_complete_wrong_fields_keep_boundary_and_malformed_spans_do_not_recove
     let association = directory_target(3, 212);
     let property = directory_target(5, 406);
     let source = directory_target(7, 310);
-    let directory = BTreeMap::from([(3, &association), (5, &property), (7, &source)]);
+    let directory = by_sequence([&association, &property, &source]);
     let wrong_fields = token_parameter_record(
         7,
         vec![

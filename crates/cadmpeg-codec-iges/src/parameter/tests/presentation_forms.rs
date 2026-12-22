@@ -1,18 +1,16 @@
 use super::assert_no_groups;
 use super::assert_sole_groups;
+use super::by_sequence;
+use super::generic_starts;
 use super::integer_parameter_record;
+use super::property_table_entries;
 use super::token_parameter_record;
-use crate::parameter::structural_pointer_group_candidates;
 use crate::parameter::TokenValue;
-use crate::test_support::directory_target;
-use std::collections::BTreeMap;
 
 #[test]
 fn type406_form32_table_boundary_precedes_generic_candidate() {
-    let association = directory_target(3, 212);
-    let mut source = directory_target(1, 406);
-    source.form = 32;
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(32);
+    let directory = by_sequence(&entries);
     let record = token_parameter_record(
         1,
         vec![
@@ -28,19 +26,17 @@ fn type406_form32_table_boundary_precedes_generic_candidate() {
             TokenValue::Integer(0),
         ],
     );
-    let generic = structural_pointer_group_candidates(&record);
-    assert!(generic.iter().any(|candidate| candidate.token_start == 4));
-    assert!(generic.iter().any(|candidate| candidate.token_start == 5));
+    let generic = generic_starts(&record);
+    assert!(generic.contains(&4));
+    assert!(generic.contains(&5));
 
     assert_sole_groups(&record, &directory, 5, &[3, 3, 3], &[]);
 }
 
 #[test]
 fn type406_form32_malformed_np_or_span_does_not_enable_generic_recovery() {
-    let association = directory_target(3, 212);
-    let mut source = directory_target(1, 406);
-    source.form = 32;
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(32);
+    let directory = by_sequence(&entries);
     for values in [
         vec![
             TokenValue::Integer(406),
@@ -96,10 +92,8 @@ fn type406_form32_malformed_np_or_span_does_not_enable_generic_recovery() {
 
 #[test]
 fn type406_form33_entity_table_boundary_follows_fixed_values() {
-    let association = directory_target(3, 212);
-    let mut source = directory_target(1, 406);
-    source.form = 33;
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(33);
+    let directory = by_sequence(&entries);
     for values in [
         vec![
             TokenValue::Integer(406),
@@ -145,10 +139,8 @@ fn type406_form33_entity_table_boundary_follows_fixed_values() {
 
 #[test]
 fn type406_form33_table_boundary_precedes_generic_candidate() {
-    let association = directory_target(3, 212);
-    let mut source = directory_target(1, 406);
-    source.form = 33;
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(33);
+    let directory = by_sequence(&entries);
     let record = token_parameter_record(
         1,
         vec![
@@ -165,19 +157,17 @@ fn type406_form33_table_boundary_precedes_generic_candidate() {
             TokenValue::Integer(0),
         ],
     );
-    let generic = structural_pointer_group_candidates(&record);
-    assert!(generic.iter().any(|candidate| candidate.token_start == 4));
-    assert!(generic.iter().any(|candidate| candidate.token_start == 6));
+    let generic = generic_starts(&record);
+    assert!(generic.contains(&4));
+    assert!(generic.contains(&6));
 
     assert_sole_groups(&record, &directory, 4, &[3; 5], &[]);
 }
 
 #[test]
 fn type406_form33_malformed_np_or_span_does_not_enable_generic_recovery() {
-    let association = directory_target(3, 212);
-    let mut source = directory_target(1, 406);
-    source.form = 33;
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(33);
+    let directory = by_sequence(&entries);
     for values in [
         vec![
             TokenValue::Integer(406),
@@ -245,10 +235,8 @@ fn type406_form33_malformed_np_or_span_does_not_enable_generic_recovery() {
 
 #[test]
 fn type406_form2_entity_table_boundary_follows_fixed_values() {
-    let mut source = directory_target(1, 406);
-    source.form = 2;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(2);
+    let directory = by_sequence(&entries);
     let record = integer_parameter_record(1, &[406, 3, 0, 1, 2, 1, 3, 0]);
 
     assert_sole_groups(&record, &directory, 5, &[3], &[]);
@@ -256,25 +244,19 @@ fn type406_form2_entity_table_boundary_follows_fixed_values() {
 
 #[test]
 fn type406_form2_table_boundary_precedes_generic_candidate() {
-    let mut source = directory_target(1, 406);
-    source.form = 2;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(2);
+    let directory = by_sequence(&entries);
     let record = integer_parameter_record(1, &[406, 3, 0, 1, 1, 3, 0]);
 
-    let generic = structural_pointer_group_candidates(&record);
-    assert_eq!(generic.len(), 1);
-    assert_eq!(generic[0].token_start, 4);
+    assert_eq!(generic_starts(&record), [4]);
 
     assert_no_groups(&record, &directory);
 }
 
 #[test]
 fn type406_form2_malformed_np_or_span_does_not_enable_generic_recovery() {
-    let mut source = directory_target(1, 406);
-    source.form = 2;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(2);
+    let directory = by_sequence(&entries);
     for values in [
         vec![406, 2, 0, 1, 1, 3, 0],
         vec![406, 4, 0, 1, 2, 3, 0],
@@ -291,10 +273,8 @@ fn type406_form2_malformed_np_or_span_does_not_enable_generic_recovery() {
 
 #[test]
 fn type406_form3_entity_table_boundary_follows_fixed_values() {
-    let mut source = directory_target(1, 406);
-    source.form = 3;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(3);
+    let directory = by_sequence(&entries);
     let record = token_parameter_record(
         1,
         vec![
@@ -313,24 +293,20 @@ fn type406_form3_entity_table_boundary_follows_fixed_values() {
 
 #[test]
 fn type406_form3_table_boundary_precedes_generic_candidate() {
-    let mut source = directory_target(1, 406);
-    source.form = 3;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(3);
+    let directory = by_sequence(&entries);
     let record = integer_parameter_record(1, &[406, 2, 1, 3, 0]);
 
-    let generic = structural_pointer_group_candidates(&record);
-    assert!(generic.iter().any(|candidate| candidate.token_start == 2));
+    let generic = generic_starts(&record);
+    assert!(generic.contains(&2));
 
     assert_no_groups(&record, &directory);
 }
 
 #[test]
 fn type406_form3_malformed_np_or_span_does_not_enable_generic_recovery() {
-    let mut source = directory_target(1, 406);
-    source.form = 3;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(3);
+    let directory = by_sequence(&entries);
     for values in [
         vec![
             TokenValue::Integer(406),
@@ -362,10 +338,8 @@ fn type406_form3_malformed_np_or_span_does_not_enable_generic_recovery() {
 
 #[test]
 fn type406_form8_entity_table_boundary_follows_fixed_values() {
-    let mut source = directory_target(1, 406);
-    source.form = 8;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(8);
+    let directory = by_sequence(&entries);
     for pin_number in [
         TokenValue::String(b"PA7".to_vec().into()),
         TokenValue::Integer(17),
@@ -388,24 +362,20 @@ fn type406_form8_entity_table_boundary_follows_fixed_values() {
 
 #[test]
 fn type406_form8_table_boundary_precedes_generic_candidate() {
-    let mut source = directory_target(1, 406);
-    source.form = 8;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(8);
+    let directory = by_sequence(&entries);
     let record = integer_parameter_record(1, &[406, 1, 1, 3, 0]);
 
-    let generic = structural_pointer_group_candidates(&record);
-    assert!(generic.iter().any(|candidate| candidate.token_start == 2));
+    let generic = generic_starts(&record);
+    assert!(generic.contains(&2));
 
     assert_no_groups(&record, &directory);
 }
 
 #[test]
 fn type406_form8_malformed_np_or_span_does_not_enable_generic_recovery() {
-    let mut source = directory_target(1, 406);
-    source.form = 8;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(8);
+    let directory = by_sequence(&entries);
     for values in [
         vec![
             TokenValue::Integer(406),
@@ -424,10 +394,8 @@ fn type406_form8_malformed_np_or_span_does_not_enable_generic_recovery() {
 
 #[test]
 fn type406_form9_entity_table_boundary_follows_fixed_values() {
-    let mut source = directory_target(1, 406);
-    source.form = 9;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(9);
+    let directory = by_sequence(&entries);
     for first_number in [
         TokenValue::String(b"GENERIC".to_vec().into()),
         TokenValue::Integer(1),
@@ -453,10 +421,8 @@ fn type406_form9_entity_table_boundary_follows_fixed_values() {
 
 #[test]
 fn type406_form9_table_boundary_precedes_generic_candidate() {
-    let mut source = directory_target(1, 406);
-    source.form = 9;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(9);
+    let directory = by_sequence(&entries);
     let record = token_parameter_record(
         1,
         vec![
@@ -471,18 +437,16 @@ fn type406_form9_table_boundary_precedes_generic_candidate() {
         ],
     );
 
-    let generic = structural_pointer_group_candidates(&record);
-    assert!(generic.iter().any(|candidate| candidate.token_start == 5));
+    let generic = generic_starts(&record);
+    assert!(generic.contains(&5));
 
     assert_no_groups(&record, &directory);
 }
 
 #[test]
 fn type406_form9_malformed_np_or_span_does_not_enable_generic_recovery() {
-    let mut source = directory_target(1, 406);
-    source.form = 9;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(9);
+    let directory = by_sequence(&entries);
     for values in [
         vec![
             TokenValue::Integer(406),
@@ -509,10 +473,8 @@ fn type406_form9_malformed_np_or_span_does_not_enable_generic_recovery() {
 
 #[test]
 fn type406_form10_entity_table_boundary_follows_fixed_values() {
-    let mut source = directory_target(1, 406);
-    source.form = 10;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(10);
+    let directory = by_sequence(&entries);
     for first_value in [
         TokenValue::Integer(1),
         TokenValue::Integer(2),
@@ -541,10 +503,8 @@ fn type406_form10_entity_table_boundary_follows_fixed_values() {
 
 #[test]
 fn type406_form10_table_boundary_precedes_generic_candidate() {
-    let mut source = directory_target(1, 406);
-    source.form = 10;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(10);
+    let directory = by_sequence(&entries);
     let record = token_parameter_record(
         1,
         vec![
@@ -561,18 +521,16 @@ fn type406_form10_table_boundary_precedes_generic_candidate() {
         ],
     );
 
-    let generic = structural_pointer_group_candidates(&record);
-    assert!(generic.iter().any(|candidate| candidate.token_start == 7));
+    let generic = generic_starts(&record);
+    assert!(generic.contains(&7));
 
     assert_no_groups(&record, &directory);
 }
 
 #[test]
 fn type406_form10_malformed_np_or_span_does_not_enable_generic_recovery() {
-    let mut source = directory_target(1, 406);
-    source.form = 10;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(10);
+    let directory = by_sequence(&entries);
     for values in [
         vec![
             TokenValue::Integer(406),
@@ -603,10 +561,8 @@ fn type406_form10_malformed_np_or_span_does_not_enable_generic_recovery() {
 
 #[test]
 fn type406_form13_entity_table_boundary_follows_conditional_values() {
-    let mut source = directory_target(1, 406);
-    source.form = 13;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(13);
+    let directory = by_sequence(&entries);
     for (np, values, expected_start) in [
         (
             2,
@@ -657,10 +613,8 @@ fn type406_form13_entity_table_boundary_follows_conditional_values() {
 
 #[test]
 fn type406_form13_table_boundary_precedes_generic_candidate() {
-    let mut source = directory_target(1, 406);
-    source.form = 13;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(13);
+    let directory = by_sequence(&entries);
     for values in [
         vec![
             TokenValue::Integer(406),
@@ -680,16 +634,13 @@ fn type406_form13_table_boundary_precedes_generic_candidate() {
             TokenValue::Integer(0),
         ],
     ] {
-        let generic =
-            structural_pointer_group_candidates(&token_parameter_record(1, values.clone()));
+        let generic = generic_starts(&token_parameter_record(1, values.clone()));
         let expected_generic_start = if values[1] == TokenValue::Integer(2) {
             3
         } else {
             4
         };
-        assert!(generic
-            .iter()
-            .any(|candidate| candidate.token_start == expected_generic_start));
+        assert!(generic.contains(&expected_generic_start));
 
         let record = token_parameter_record(1, values);
         assert_no_groups(&record, &directory);
@@ -698,10 +649,8 @@ fn type406_form13_table_boundary_precedes_generic_candidate() {
 
 #[test]
 fn type406_form13_malformed_np_or_span_does_not_enable_generic_recovery() {
-    let mut source = directory_target(1, 406);
-    source.form = 13;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(13);
+    let directory = by_sequence(&entries);
     for values in [
         vec![
             TokenValue::Integer(406),
