@@ -10506,6 +10506,50 @@ Parsed by:
 | 24 | 1 | `distance_type` | `u8` | little | spec | The next byte is the distance type |
 | 25 | 4 | `entry_count` | `u32` | little | spec | A u32 entry count, that many sixteen-byte entries |
 
+## `rectangular_pattern_older_payload_prefix`
+
+Spec §Assembly operands · layout: byte offsets · size: 125 B
+
+Offsets are those of the plain reference spelling. The typed spelling moves every field after a reference 40 bytes later.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The older pattern payload form has a 125-byte prefix. |
+| 11 | 8 | `zero_head` | `bytes[8]` | little | spec | The older pattern payload form has a 125-byte prefix. |
+| 19 | 1 | `flag` | `u8` | little | spec | The older pattern payload form has a 125-byte prefix. |
+| 20 | 4 | `count` | `u32` | little | spec | The older pattern payload form has a 125-byte prefix. |
+| 24 | 11 | `u_count` | `bytes[11]` | little | spec | The older pattern payload form has a 125-byte prefix. |
+| 35 | 4 | `zero_middle` | `bytes[4]` | little | spec | The older pattern payload form has a 125-byte prefix. |
+| 39 | 11 | `v_count` | `bytes[11]` | little | spec | The older pattern payload form has a 125-byte prefix. |
+| 50 | 5 | `zero_tail` | `bytes[5]` | little | spec | Five zero bytes at offset 50 replace the zero run |
+| 55 | 24 | `v_direction` | `f64[3]` | little | spec | every field from the V displacement onward is eight bytes earlier |
+| 79 | 11 | `u_distance` | `bytes[11]` | little | spec | every field from the V displacement onward is eight bytes earlier |
+| 90 | 11 | `v_distance` | `bytes[11]` | little | spec | every field from the V displacement onward is eight bytes earlier |
+| 101 | 1 | `symmetric` | `u8` | little | spec | every field from the V displacement onward is eight bytes earlier |
+| 102 | 1 | `symmetric_two` | `u8` | little | spec | every field from the V displacement onward is eight bytes earlier |
+| 103 | 11 | `v_count_repeat` | `bytes[11]` | little | spec | every field from the V displacement onward is eight bytes earlier |
+| 114 | 11 | `u_direction` | `bytes[11]` | little | spec | every field from the V displacement onward is eight bytes earlier |
+
+## `rectangular_pattern_older_payload_distribution`
+
+Spec §Assembly operands · layout: byte offsets · size: 17 B
+
+Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` by its length.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `body_count` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel |
+| 4 | 4 | `compute_option` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel |
+| 8 | 4 | `seed_kind` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel |
+| 12 | 1 | `distance_type` | `u8` | little | spec | the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel |
+| 13 | 4 | `entry_count` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel |
+
 ## `rectangular_pattern_payload_suffix`
 
 Spec §Assembly operands · layout: byte offsets · size: 37 B
