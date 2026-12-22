@@ -3572,7 +3572,7 @@ The decoder states a boundary feature (`moNetBlend_c`) as a loft whose sections 
 
 A weldment feature (`moWeldmentFeature_c`) keeps its native kind with the `weldment` timeline marker, and a save-bodies feature (`moCreateAssemFeat_c`) with the `body_export` marker. Neither changes a body.
 
-The decoder states a mirrored part (`moMirrorStock_c`) as a stored copy that keeps its link to the source part, with no body binding. The link's source part, configuration, mirror plane and placement are unread (`feature.mirrored-part-link-unread`).
+The decoder states a mirrored part (`moMirrorStock_c`) as a stored copy that keeps its link to the source part, with no body binding. The link's source part, configuration, mirror plane and placement are unread (`feature.mirrored-part-link-unread`). The decoder states a saved body (`moSavedExtBody_c`), a copy of a body of another part, in the same way; its source part, configuration and placement are unread (`feature.saved-body-link-unread`).
 
 The decoder states a structural member (`moWeldMemberFeat_c`) as a sweep whose profile (a weldment library profile), path segments, profile placement, trims and merged segments are unread.
 
