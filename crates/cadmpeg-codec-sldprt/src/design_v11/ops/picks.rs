@@ -9,15 +9,17 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
-    Selection,
+    Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
+    PathStep, PickContext, PickTarget, Picked, Picks, Selection, StepRef,
 };
 
 use super::super::names::native;
 use super::super::read::selections::Stored;
 use super::super::sketch::pick;
 use super::Reader;
+use crate::carchive::reader::{ComponentPath, ForeignEntity};
 
 impl Reader<'_> {
     /// The picks of `edges`: each by the names of the two faces beside it and
@@ -79,14 +81,63 @@ impl Reader<'_> {
         }
     }
 
-    /// State that the decoder does not resolve a pick of `picks`, where one is
+    /// The pick of the face of `list` in another document of the assembly that the part is edited
+    /// in. The document is not read, so the pick keeps the stored identity of the face there.
+    pub(super) fn foreign(&mut self, list: &[u32], foreign: &ForeignEntity) -> Option<Picked> {
+        let target = foreign.target.as_deref()?;
+        let assembly = crate::assembly::native::external_definition(&target.assembly, None);
+        let path = |place: &ComponentPath| {
+            let steps = place.instances.iter().map(|instance| {
+                Some(PathStep {
+                    occurrence: StepRef::Native(NativeName {
+                        codec: cadmpeg_ir::codec_id!("sldprt"),
+                        value: NativeNameValue::Text(NonBlankString::new(instance.as_str())?),
+                    }),
+                    configuration: None,
+                })
+            });
+            steps.collect::<Option<Vec<_>>>().map(OccurrencePath)
+        };
+        let configuration = target
+            .configuration
+            .as_deref()
+            .and_then(NonBlankString::new)
+            .map(ConfigurationRef::Named);
+        let own = foreign
+            .own
+            .as_deref()
+            .filter(|own| own.assembly == target.assembly)
+            .and_then(path);
+        let mut picked = pick(PickTarget::Native { within: None });
+        picked.native = Some(native(list));
+        picked.context = Some(PickContext::InContext {
+            assembly: DefinitionRef {
+                definition: assembly.id.clone(),
+                configuration: configuration.clone(),
+            },
+            own,
+            target: Some(path(target)?),
+        });
+        let out = &mut self.out.foreign;
+        out.definitions.insert(assembly.id.clone(), assembly);
+        out.picked.push(self.feature.id.clone());
+        if configuration.is_some() {
+            out.configured.push(self.feature.id.clone());
+        }
+        Some(picked)
+    }
+
+    /// State that the decoder does not resolve a pick of `picks` in this part, where one is
     /// native.
     pub(super) fn native_picks<O: MemberOrder>(&mut self, picks: &Picks<O>) {
         let Picks::Named(picks) = picks else {
             return;
         };
-        let mut targets = picks.as_slice().iter().map(|pick| &pick.target);
-        if targets.any(|target| matches!(target, PickTarget::Native { .. }))
+        let mut own = picks
+            .as_slice()
+            .iter()
+            .filter(|pick| pick.context.is_none());
+        if own.any(|pick| matches!(pick.target, PickTarget::Native { .. }))
             && self.out.native.last() != Some(&self.feature.id)
         {
             self.out.native.push(self.feature.id.clone());

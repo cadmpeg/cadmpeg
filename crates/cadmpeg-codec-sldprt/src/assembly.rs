@@ -48,7 +48,7 @@ use self::solved::{Arrangement, DisplayPlacements};
 mod joints;
 mod mates;
 mod mirror;
-mod native;
+pub(crate) mod native;
 mod solved;
 
 /// Section that holds the component instance tree.

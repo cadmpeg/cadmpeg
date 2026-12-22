@@ -183,14 +183,19 @@ fn exact_settings_rule(
         if view.take(10)?.iter().any(|byte| *byte != 0) {
             continue;
         }
-        view.u32_le()?;
         let parsed = (|| {
+            if version != 3 {
+                view.u32_le()?;
+            }
             for _ in 0..slots {
                 if view.unread().first() == Some(&0) {
                     view.skip(1)?;
                 } else {
                     local(&mut view, types, None)?;
                 }
+            }
+            if version == 3 {
+                view.u32_le()?;
             }
             let rule = local(&mut view, types, Some(RULE_GUID))?.value;
             if version == 3 {

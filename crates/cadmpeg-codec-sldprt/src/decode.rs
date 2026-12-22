@@ -4595,6 +4595,12 @@ fn project_design(
             if let Some(root) = projection.root.take() {
                 ir.model.product_definitions.push(root);
             }
+            for external in std::mem::take(&mut projection.external) {
+                let definitions = &mut ir.model.product_definitions;
+                if !definitions.iter().any(|held| held.id == external.id) {
+                    definitions.push(external);
+                }
+            }
             Ok(projection)
         }
         Err(error) => {

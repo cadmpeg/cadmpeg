@@ -19,6 +19,18 @@ fn local_references_distinguish_null_present_and_malformed_frames() {
 }
 
 fn fixture(version: u32, rule_reference_tail: &[u8]) -> (Vec<u8>, PrimaryRecordFrame) {
+    fixture_with(version == 2, version, rule_reference_tail, 4, &[])
+}
+
+/// A settings frame of `version` whose mask word stands before or after its
+/// optional references; `present` pairs a slot with the record it names.
+fn fixture_with(
+    mask_first: bool,
+    version: u32,
+    rule_reference_tail: &[u8],
+    mask: u32,
+    present: &[(usize, u64)],
+) -> (Vec<u8>, PrimaryRecordFrame) {
     fn header(bytes: &mut Vec<u8>, tag: [u8; 3]) {
         bytes.extend_from_slice(&3u32.to_le_bytes());
         bytes.extend_from_slice(&tag);
@@ -32,8 +44,18 @@ fn fixture(version: u32, rule_reference_tail: &[u8]) -> (Vec<u8>, PrimaryRecordF
     let mut bytes = Vec::new();
     header(&mut bytes, *b"256");
     bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&4u32.to_le_bytes());
-    bytes.extend_from_slice(if version == 2 { &[0; 7] } else { &[0; 9] });
+    if mask_first {
+        bytes.extend_from_slice(&mask.to_le_bytes());
+    }
+    for slot in 0..if version == 2 { 7 } else { 9 } {
+        match present.iter().find(|(at, _)| *at == slot) {
+            Some((_, index)) => reference(&mut bytes, *index),
+            None => bytes.push(0),
+        }
+    }
+    if !mask_first {
+        bytes.extend_from_slice(&mask.to_le_bytes());
+    }
     reference(&mut bytes, 51);
     bytes.extend_from_slice(rule_reference_tail);
     reference(&mut bytes, 52);
@@ -64,7 +86,7 @@ fn settings_frames_require_exact_boundary_version_flags_and_typed_links() {
         let registrations = registrations(version);
         let fields =
             parse_settings(&bytes, frame, version, &primary, &types, &registrations).unwrap();
-        assert_eq!(fields.mask, Some(4));
+        assert_eq!(fields.mask, 4);
         assert_eq!(fields.inputs.version(), version);
         assert_eq!(
             fields.inputs.rule_reference_tail_width(),
@@ -163,32 +185,6 @@ fn settings_frames_require_exact_boundary_version_flags_and_typed_links() {
         .is_none());
         assert!(parse_settings(&bytes, frame, 4, &primary, &types, &registrations).is_none());
     }
-    // Mask `1` with the first optional input present stores `01 00 00 00 01`
-    // where the leading-reference form stores a reference; the mask-and-slots
-    // reading closes and takes precedence.
-    let primary = HashSet::from([50, 51, 52, 53, 54, 55]);
-    let (mut bytes, mut frame) = fixture(3, &[0, 0]);
-    let start = crate::layout::indexed_design_record_header::LEN + settings_prefix::OVERRIDE_MASK;
-    let mut optional = 1u32.to_le_bytes().to_vec();
-    optional.push(1);
-    optional.extend_from_slice(&55u64.to_le_bytes());
-    optional.extend_from_slice(&[0; 2 + 8]);
-    let added = optional.len() - (4 + 9);
-    bytes.splice(start..start + 4 + 9, optional);
-    frame.member_end += added;
-    frame.end += added;
-    let fields = parse_settings(&bytes, frame, 3, &primary, &types, &registrations(3)).unwrap();
-    assert_eq!(fields.mask, Some(1));
-    let mut slots = [None; 9];
-    slots[0] = Some(55);
-    assert_eq!(
-        fields.inputs,
-        DesignSheetMetalSettingsInputs::V3 {
-            slots,
-            rule_reference_tail: V3RuleReferenceTail::ZeroPair,
-        }
-    );
-    assert_eq!(fields.inputs.leading_reference(), None);
 }
 
 fn registrations(version: u32) -> Vec<crate::records::entity_header::SegmentTypeData> {
@@ -214,90 +210,50 @@ fn registrations(version: u32) -> Vec<crate::records::entity_header::SegmentType
         .collect()
 }
 
-/// A version-3 frame whose first byte after the ten zero bytes is `01`: a
-/// present reference to record 55, twelve zero bytes, then the rule reference.
-fn leading_reference_fixture(rule_reference_tail: &[u8]) -> (Vec<u8>, PrimaryRecordFrame) {
-    let (mut bytes, mut frame) = fixture(3, rule_reference_tail);
-    let start = crate::layout::indexed_design_record_header::LEN + settings_prefix::OVERRIDE_MASK;
-    let mut prefix = vec![1];
-    prefix.extend_from_slice(&55u64.to_le_bytes());
-    prefix.extend_from_slice(&[0; 2 + V3_LEADING_ZERO_RUN]);
-    let replaced = 4 + 9;
-    let added = prefix.len() - replaced;
-    bytes.splice(start..start + replaced, prefix);
-    frame.member_end += added;
-    frame.end += added;
-    (bytes, frame)
-}
-
 #[test]
-fn leading_reference_frames_keep_the_reference_in_place_of_the_mask() {
-    let primary = HashSet::from([50, 51, 52, 53, 54, 55]);
+fn each_version_stores_its_mask_on_its_side_of_the_optional_references() {
+    const MASK: u32 = 0x0504_0302;
     let types = HashMap::from([(51, (RULE_GUID, 0)), (52, (PRESENTATION_GUID, 0))]);
-    let registrations = registrations(3);
-    for tail in [&[0, 0][..], &[1, 0, 0][..]] {
-        let (bytes, frame) = leading_reference_fixture(tail);
-        let fields = parse_settings(&bytes, frame, 3, &primary, &types, &registrations).unwrap();
-        assert_eq!(fields.mask, None);
-        assert_eq!(
-            fields.inputs,
-            DesignSheetMetalSettingsInputs::V3LeadingReference {
-                first: 55,
-                rule_reference_tail: if tail == [0, 0] {
-                    V3RuleReferenceTail::ZeroPair
-                } else {
-                    V3RuleReferenceTail::OneZeroPair
-                },
+    let primary = HashSet::from([50, 51, 52, 53, 54, 60, 68]);
+    let last_primary = HashSet::from([50, 51, 52, 53, 54, 60]);
+    for (version, tail, count) in [
+        (2, &[0; 4][..], 7),
+        (3, &[0, 0][..], 9),
+        (3, &[1, 0, 0][..], 9),
+    ] {
+        let registrations = registrations(version);
+        let parse = |mask_first, mask, present: &[(usize, u64)], primary: &HashSet<u64>| {
+            let (bytes, frame) = fixture_with(mask_first, version, tail, mask, present);
+            parse_settings(&bytes, frame, version, primary, &types, &registrations)
+        };
+        let own_order = version == 2;
+        for slot in 0..count {
+            for present in [vec![(slot, 68)], vec![(slot, 68), (0, 60)]] {
+                for mask in [0, 4, 0xf0, 0x700, MASK] {
+                    let fields = parse(own_order, mask, &present, &primary).unwrap();
+                    assert_eq!(fields.mask, mask);
+                    let mut slots = vec![None; count];
+                    for (at, index) in present.iter().rev() {
+                        slots[*at] = Some(*index);
+                    }
+                    assert_eq!(fields.inputs.slots(), slots);
+                    assert_eq!(fields.inputs.version(), version);
+                    assert_eq!(
+                        (
+                            fields.rule,
+                            fields.presentation,
+                            fields.owner,
+                            fields.context
+                        ),
+                        (51, 52, 53, 54)
+                    );
+                }
+                assert!(parse(own_order, 4, &present, &last_primary).is_none());
+                assert!(parse(!own_order, MASK, &present, &primary).is_none());
             }
-        );
-        assert_eq!(fields.inputs.leading_reference(), Some(55));
-        assert_eq!(
-            (
-                fields.rule,
-                fields.presentation,
-                fields.owner,
-                fields.context
-            ),
-            (51, 52, 53, 54)
-        );
-        let prefix = crate::layout::indexed_design_record_header::LEN;
-        let zero_run = prefix + settings_prefix::OVERRIDE_MASK + 11;
-        for offset in [
-            prefix + settings_prefix::OVERRIDE_MASK + 9,
-            zero_run,
-            zero_run + V3_LEADING_ZERO_RUN - 1,
-        ] {
-            let mut invalid = bytes.clone();
-            invalid[offset] = 1;
-            assert!(parse_settings(&invalid, frame, 3, &primary, &types, &registrations).is_none());
         }
-        assert!(parse_settings(
-            &bytes,
-            frame,
-            3,
-            &HashSet::from([50, 51, 52, 53, 54]),
-            &types,
-            &registrations
-        )
-        .is_none());
-        let mut short_run = bytes.clone();
-        short_run.remove(zero_run);
-        assert!(parse_settings(
-            &short_run,
-            PrimaryRecordFrame {
-                member_end: frame.member_end - 1,
-                end: frame.end - 1,
-                ..frame
-            },
-            3,
-            &primary,
-            &types,
-            &registrations
-        )
-        .is_none());
+        assert!(parse(!own_order, 4, &[], &primary).is_none());
     }
-    let (bytes, frame) = leading_reference_fixture(&[0, 0]);
-    assert!(parse_settings(&bytes, frame, 2, &primary, &types, &registrations).is_none());
 }
 
 #[test]
@@ -450,17 +406,27 @@ fn decode_two_frames(
 }
 
 #[test]
-fn leading_reference_frames_decode_without_loss() {
-    for tail in [&[0, 0][..], &[1, 0, 0][..]] {
-        let first = leading_reference_fixture(tail);
-        let (settings, given_up) = decode_two_frames(3, tail, first, &[55]);
+fn version_three_overrides_decode_without_loss() {
+    for (tail, mask, overridden) in [
+        (&[0, 0][..], 0, None),
+        (&[1, 0, 0][..], 4, Some((1, 56))),
+        (&[1, 0, 0][..], 0x700, Some((8, 56))),
+    ] {
+        let present = std::iter::once((0, 55))
+            .chain(overridden)
+            .collect::<Vec<_>>();
+        let first = fixture_with(false, 3, tail, mask, &present);
+        let (settings, given_up) = decode_two_frames(3, tail, first, &[55, 56]);
         assert!(given_up.is_empty());
         let records: Vec<_> = settings
             .iter()
             .map(|record| (record.record_index, record.mask))
             .collect();
-        assert_eq!(records, [(50, None), (150, Some(4))]);
-        assert_eq!(settings[0].inputs.leading_reference(), Some(55));
+        assert_eq!(records, [(50, mask), (150, 4)]);
+        assert_eq!(settings[0].inputs.slots()[0], Some(55));
+        if let Some((slot, index)) = overridden {
+            assert_eq!(settings[0].inputs.slots()[slot], Some(index));
+        }
         assert_eq!(
             (
                 settings[0].rule_record_index,
