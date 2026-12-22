@@ -4869,7 +4869,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
-### DR-1290. Component Insert frames outside the generation map
+### DR-4360. Component Insert frames outside the generation map
 
 **Question.** Does the scope tail of a `Component Insert` frame change the relation, the carrier or the placement of the insert?
 

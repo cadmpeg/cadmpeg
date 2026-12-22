@@ -1282,7 +1282,7 @@ fn decode_header_chunk(
                     )?
                 {
                     losses.push(crate::loss::F3dLossCode::FeatureComponentInsertFrameFormAssumed.note(format!(
-                        "{}: the {}-byte Component Insert frame is read as the {form}-byte frame with the same prologue; its scope tail is assumed not to change the insert (DR-1290).",
+                        "{}: the {}-byte Component Insert frame is read as the {form}-byte frame with the same prologue; its scope tail is assumed not to change the insert (DR-4360).",
                         scope.id,
                         scope.canonical_name_frame_length().unwrap_or_default(),
                     )));
