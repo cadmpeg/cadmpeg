@@ -947,6 +947,12 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeProfileUnresolved,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
+    /// Operands of another document of the assembly, whose geometry the part backs up with the
+    /// reference.
+    DesignInContextCopyUnread,
+    /// References to another document that read the configuration name of their chain as the
+    /// configuration of the assembly.
+    DesignInContextConfigurationAssumed,
     /// A fillet that names no `D1` among its dimensions states its radius in
     /// its one dimension that is not the conic ratio.
     DesignFilletRadiusFromRemaining,
@@ -1515,6 +1521,8 @@ impl SldprtLossCode {
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
+            Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
+            Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -1876,6 +1884,8 @@ impl SldprtLossCode {
             | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignInContextCopyUnread
+            | Self::DesignInContextConfigurationAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -2092,6 +2102,8 @@ impl SldprtLossCode {
             | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignInContextCopyUnread
+            | Self::DesignInContextConfigurationAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -2828,6 +2840,8 @@ mod tests {
                 "design.pattern-spacing-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
+                "design.in-context-copy-unread",
+                "design.in-context-configuration-assumed",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",

@@ -217,6 +217,36 @@ impl Read<'_> {
         Some((self.stored_edges(record, lane, operands), assumed))
     }
 
+    /// The points, in metres, between which the length dimension `name` of `record` is measured,
+    /// in each lane that writes them: from the setback to the edge, for a chamfer.
+    pub(in crate::design_v11) fn measured(
+        &self,
+        record: &records::Feature,
+        name: &str,
+    ) -> Vec<([f64; 3], [f64; 3])> {
+        let Some(feature) = record.source_value() else {
+            return Vec::new();
+        };
+        let sources = self
+            .histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .filter_map(records::Feature::source_value);
+        let before = sources
+            .filter(|source| *source < feature)
+            .max()
+            .unwrap_or(0);
+        let exact = self.objects.witnessed.exact_profiles;
+        self.lanes
+            .iter()
+            .filter_map(|lane| {
+                let lengths = exact.measured_lengths(&lane.id);
+                crate::resolved_features::setbacks::of_feature(lengths, name, before, feature)
+            })
+            .map(|length| (length.start, length.end))
+            .collect()
+    }
+
     /// The lane that holds the edge vectors of `record`, and those vectors.
     fn owned_edges(
         &self,

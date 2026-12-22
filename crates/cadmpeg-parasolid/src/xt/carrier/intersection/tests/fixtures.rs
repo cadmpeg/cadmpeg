@@ -277,7 +277,7 @@ pub(super) fn put_vec3(record: &mut [u8], at: usize, xyz: [f64; 3]) {
 /// One fixed-length record: a `00 <tag>` header then zeroed payload the caller
 /// fills at the documented offsets.
 pub(super) fn record(tag: u8, len: usize) -> Vec<u8> {
-    let mut record = vec![u8::default(); len];
+    let mut record = [u8::default()].repeat(len);
     record[0] = 0x00;
     record[1] = tag;
     record
@@ -487,7 +487,7 @@ pub(super) fn ext11_charted_intersection_curve_stream() -> Vec<u8> {
         .windows(8)
         .position(|window| window == [0, 40, 0, 0, 0, 2, 0, 20])
         .expect("chart record");
-    let mut entries = vec![0u8; 2 * 11 * 8];
+    let mut entries = [0u8; 2 * 11 * 8].to_vec();
     for (index, point) in [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0]].into_iter().enumerate() {
         let at = index * 88;
         put_vec3(&mut entries, at, point);
@@ -518,7 +518,7 @@ fn two_support_charted_intersection_curve_stream_with_second_plane_axis(
         .expect("UV record");
     stream[uv + 2..uv + 6].copy_from_slice(&8u32.to_be_bytes());
     stream[uv + 8] = 4;
-    let mut values = vec![0u8; 8 * 8];
+    let mut values = [0u8; 8 * 8].to_vec();
     for (index, value) in [0.0, 0.0, 0.0, 0.0, 0.01, 0.0, 0.01, 0.0]
         .into_iter()
         .enumerate()

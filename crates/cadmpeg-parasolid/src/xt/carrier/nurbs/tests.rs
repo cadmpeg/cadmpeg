@@ -403,7 +403,7 @@ fn nurbs_scanners_defer_unreferenced_lane_materialization() {
     const ARRAY_COUNT: usize = 65_535;
     const PAYLOAD_CANDIDATES: usize = 64;
     const PAYLOAD_COUNT: usize = 32_768;
-    let mut arrays = vec![0; ARRAY_CANDIDATES * 8 + 8 + ARRAY_COUNT * 2];
+    let mut arrays = [0].repeat(ARRAY_CANDIDATES * 8 + 8 + ARRAY_COUNT * 2);
     for index in 0..ARRAY_CANDIDATES {
         let pos = index * 8;
         let reference = u16::try_from(index + 11).expect("fixture value fits u16");
@@ -417,7 +417,7 @@ fn nurbs_scanners_defer_unreferenced_lane_materialization() {
     assert_eq!(parsed_arrays.u16s.len(), ARRAY_CANDIDATES);
     assert!(curves(&arrays).0.is_empty());
 
-    let mut payloads = vec![0; PAYLOAD_CANDIDATES * 16 + 15 + PAYLOAD_COUNT * 8];
+    let mut payloads = [0].repeat(PAYLOAD_CANDIDATES * 16 + 15 + PAYLOAD_COUNT * 8);
     for index in 0..PAYLOAD_CANDIDATES {
         let pos = index * 16;
         let reference = u16::try_from(index + 11).expect("fixture value fits u16");
@@ -1462,7 +1462,7 @@ fn duplicate_descriptors_differing_in_control_reference_reject() {
 
 #[test]
 fn nurbs_surface_reads_an_inline_control_value_node() {
-    let mut bytes = vec![0u8; 100];
+    let mut bytes = [0u8; 100].to_vec();
     bytes[0..2].copy_from_slice(&[0, 126]);
     bytes[2..4].copy_from_slice(&20_u16.to_be_bytes());
     bytes[6..8].copy_from_slice(&2_u16.to_be_bytes());
