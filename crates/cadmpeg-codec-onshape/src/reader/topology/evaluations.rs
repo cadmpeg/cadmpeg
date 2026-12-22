@@ -173,24 +173,10 @@ fn records(
         let mut vertices = std::collections::BTreeSet::new();
         for vertex in optional_rows(body, "vertices")? {
             let native = text(vertex, "id")?;
-            let position = vector(
-                vertex
-                    .get("point")
-                    .ok_or("rollback vertex point is missing")?,
-                1000.0,
-            )?;
-            add(
-                &mut topology.points,
-                json!({"id":id("point", native),"position":xyz(position)}),
-            )?;
-            add(
-                &mut topology.vertices,
-                json!({"id":id("vertex", native),"point":id("point", native)}),
-            )?;
-            name("vertex", &id("vertex", native), native);
             vertices.insert(native);
         }
         let mut members = Vec::new();
+        let first_edge = topology.edges.len();
         for edge in optional_rows(body, "edges")? {
             let edge_native = text(edge, "id")?;
             let edge_id = id("edge", edge_native);
@@ -249,6 +235,43 @@ fn records(
             name("edge", &edge_id, edge_native);
             add(&mut topology.edges, record)?;
             members.push(json!({"kind":"wire_edge","id":edge_id}));
+        }
+        let used: BTreeSet<_> = topology.edges[first_edge..]
+            .iter()
+            .filter_map(|edge| edge.ends.as_ref())
+            .flat_map(|ends| [ends.start.as_str(), ends.end.as_str()])
+            .map(str::to_owned)
+            .collect();
+        for vertex in optional_rows(body, "vertices")? {
+            let native = text(vertex, "id")?;
+            let vertex_id = id("vertex", native);
+            if !used.contains(&vertex_id) {
+                if body.get("type").and_then(Value::as_str) == Some("POINT") {
+                    members.push(json!({"kind":"free_vertex","id":vertex_id}));
+                } else {
+                    report.push_coded(
+                        native,
+                        OnshapeLossCode::EvaluationVertexUnowned,
+                        "rollback vertex has no retained edge and is not in a point body",
+                    );
+                    continue;
+                }
+            }
+            let position = vector(
+                vertex
+                    .get("point")
+                    .ok_or("rollback vertex point is missing")?,
+                1000.0,
+            )?;
+            add(
+                &mut topology.points,
+                json!({"id":id("point", native),"position":xyz(position)}),
+            )?;
+            add(
+                &mut topology.vertices,
+                json!({"id":vertex_id,"point":id("point", native)}),
+            )?;
+            name("vertex", &vertex_id, native);
         }
         add(
             &mut topology.shells,
