@@ -442,6 +442,24 @@ fn bound_mirror_plane_in(
     design_types: &[crate::records::entity_header::SegmentType],
     stored_previous: bool,
 ) -> Option<crate::records::feature::patterns::DesignPlane> {
+    bound_mirror_plane_with_history_count(
+        primary_identity,
+        persistent_identity,
+        face,
+        design_types,
+        stored_previous,
+        1,
+    )
+}
+
+fn bound_mirror_plane_with_history_count(
+    primary_identity: u64,
+    persistent_identity: Option<u64>,
+    face: i64,
+    design_types: &[crate::records::entity_header::SegmentType],
+    stored_previous: bool,
+    history_count: usize,
+) -> Option<crate::records::feature::patterns::DesignPlane> {
     use crate::history_records::AsmHistoricalPlane;
     use cadmpeg_ir::math::{Point3, Vector3};
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
@@ -514,63 +532,68 @@ fn bound_mirror_plane_in(
         })
         .into_iter()
         .collect::<Vec<_>>();
-    let state = |state_id, topology, next_ref| {
-        (
-            AsmDeltaState {
-                id: format!("history:state#{state_id}"),
-                parent: "history".into(),
-                byte_offset: 0,
-                state_id,
-                version_flag: 1,
-                state_flag: 0,
-                previous_ref: None,
-                next_ref,
-                node_index: state_id,
-                partner_ref: None,
-                owner_ref: 0,
-                bulletin_boards: Vec::new(),
-                records: Vec::new(),
-                transition: None,
-            },
-            Some(topology),
-            Vec::new(),
-        )
-    };
-    let history = crate::test_support::history::history(
-        "history".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(2, AsmHistoricalTopology::default(), Some(1)),
-            state(
-                1,
-                AsmHistoricalTopology {
-                    faces: vec![face],
-                    face_surfaces: vec![AsmHistoricalCarrierBinding {
-                        entity: face,
-                        carrier: 200,
-                    }]
-                    .into(),
-                    surface_planes: vec![AsmHistoricalPlane {
-                        surface: 200,
-                        origin: Point3::new(1.0, 2.0, 3.0),
-                        normal: Vector3::new(0.0, 0.0, 1.0),
-                    }]
-                    .into(),
-                    ..Default::default()
-                },
+    let histories = (0..history_count)
+        .map(|ordinal| {
+            let history_id = format!("history#{ordinal}");
+            let state = |state_id, topology, next_ref| {
+                (
+                    AsmDeltaState {
+                        id: format!("{history_id}:state#{state_id}"),
+                        parent: history_id.clone(),
+                        byte_offset: 0,
+                        state_id,
+                        version_flag: 1,
+                        state_flag: 0,
+                        previous_ref: None,
+                        next_ref,
+                        node_index: state_id,
+                        partner_ref: None,
+                        owner_ref: 0,
+                        bulletin_boards: Vec::new(),
+                        records: Vec::new(),
+                        transition: None,
+                    },
+                    Some(topology),
+                    Vec::new(),
+                )
+            };
+            crate::test_support::history::history(
+                history_id.clone(),
+                0,
                 None,
-            ),
-        ],
-    );
+                false,
+                vec![
+                    state(2, AsmHistoricalTopology::default(), Some(1)),
+                    state(
+                        1,
+                        AsmHistoricalTopology {
+                            faces: vec![face],
+                            face_surfaces: vec![AsmHistoricalCarrierBinding {
+                                entity: face,
+                                carrier: 200,
+                            }]
+                            .into(),
+                            surface_planes: vec![AsmHistoricalPlane {
+                                surface: 200,
+                                origin: Point3::new(1.0, 2.0, 3.0),
+                                normal: Vector3::new(0.0, 0.0, 1.0),
+                            }]
+                            .into(),
+                            ..Default::default()
+                        },
+                        None,
+                    ),
+                ],
+            )
+        })
+        .collect::<Vec<_>>();
     bind_mirror_selection_planes(
         std::slice::from_mut(&mut scope),
         std::slice::from_ref(&group),
         std::slice::from_ref(&operand),
         &[],
         &identities,
-        std::slice::from_ref(&history),
+        &histories,
         design_types,
     );
     scope
@@ -1226,4 +1249,60 @@ fn a_mirror_scope_without_a_stored_preceding_state_takes_it_from_its_history() {
         bound_mirror_plane_in(10, None, 10, &origin, true),
     );
     assert!(bound_mirror_plane_in(10, None, 10, &origin, false).is_some());
+}
+
+#[test]
+fn origin_mirror_planes_do_not_require_a_unique_history_pair() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+
+    let types =
+        crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39);
+    for (identity, normal) in [
+        (42, Vector3::new(0.0, 0.0, 1.0)),
+        (43, Vector3::new(0.0, 1.0, 0.0)),
+        (44, Vector3::new(1.0, 0.0, 0.0)),
+    ] {
+        let expected = crate::records::feature::patterns::DesignPlane::from_parts(
+            FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            FiniteVector3::new(normal).unwrap(),
+        )
+        .unwrap();
+        for history_count in [0, 2] {
+            for stored_previous in [false, true] {
+                assert_eq!(
+                    bound_mirror_plane_with_history_count(
+                        identity,
+                        None,
+                        10,
+                        &types,
+                        stored_previous,
+                        history_count
+                    ),
+                    Some(expected),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn historical_mirror_planes_still_require_a_unique_history_pair() {
+    let types =
+        crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39);
+    assert!(bound_mirror_plane_with(10, None, 10, &types).is_some());
+    for history_count in [0, 2] {
+        assert_eq!(
+            bound_mirror_plane_with_history_count(10, None, 10, &types, true, history_count),
+            None
+        );
+        assert_eq!(
+            bound_mirror_plane_with_history_count(40, None, 10, &types, true, history_count),
+            None
+        );
+        assert_eq!(
+            bound_mirror_plane_with_history_count(42, None, 10, &[], true, history_count),
+            None
+        );
+    }
 }
