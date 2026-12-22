@@ -446,13 +446,12 @@ fn encode_wire_body_smbh(
     native_ident(&mut records, "asmheader")?;
     native_string(&mut records, "231.6.3.65535")?;
     records.push(0x11);
+    let mut next_transform = 0;
     for ((ordinal, body), owned) in geometry.bodies.iter().enumerate().zip(ownership.bodies()) {
         let region_ordinal = owned.first_region;
         let shell_ordinal = owned.first_shell;
-        let transform_ordinal = geometry.bodies[..ordinal]
-            .iter()
-            .filter(|candidate| candidate.transform.is_some())
-            .count();
+        let transform_ordinal = next_transform;
+        next_transform += usize::from(body.transform.is_some());
         native_ident(&mut records, "body")?;
         native_ref(
             &mut records,

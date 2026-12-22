@@ -161,33 +161,6 @@ fn surface_cache_with_stored_fit(toks: &[Token]) -> Option<NurbsSurface> {
     Some(surface)
 }
 
-/// The fit tolerance that follows the face-surface cache chosen by
-/// [`surface_cache`], in millimetres.
-pub fn surface_cache_fit_tolerance(toks: &[Token]) -> Option<f64> {
-    let (_, tolerance) = surface_cache_block(toks)?;
-    tolerance
-}
-
-/// [`surface_cache_fit_tolerance`], following subtype-table references to the
-/// scope that holds the cache.
-pub fn surface_cache_fit_tolerance_resolving_refs(
-    toks: &[Token],
-    table: &toks::SubtypeTable,
-) -> Option<f64> {
-    if let Some((_, tolerance)) = surface_cache_block(toks) {
-        return tolerance;
-    }
-    cache_from_subtype_refs(toks, table, |scope| {
-        Ok::<_, std::convert::Infallible>(
-            surface_cache_block(scope.tokens()).map_or(CacheLookup::Missing, |(_, tolerance)| {
-                CacheLookup::Found(tolerance)
-            }),
-        )
-    })
-    .and_then(Result::ok)
-    .flatten()
-}
-
 /// The face-surface cache and the double that follows its block.
 fn surface_cache_block(toks: &[Token]) -> Option<(NurbsSurface, Option<f64>)> {
     let scope = toks::cache_scope(toks)?;

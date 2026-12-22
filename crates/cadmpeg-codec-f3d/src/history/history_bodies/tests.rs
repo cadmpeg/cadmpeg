@@ -369,7 +369,7 @@ fn the_body_cap_skips_the_last_feature_of_interleaved_histories() {
 }
 
 #[test]
-fn the_work_cap_pays_for_features_in_order_and_for_each_of_them() {
+fn the_work_cap_pays_for_features_in_order_and_for_an_archive_once() {
     let bytes = carrier_bytes(RefWidth::Four);
     let read = |states: &[i64], limit: usize| {
         let wants = states
@@ -382,8 +382,11 @@ fn the_work_cap_pays_for_features_in_order_and_for_each_of_them() {
         (kinds, losses, limit - work.remaining())
     };
     let cost = |states: &[i64]| read(states, MAX_HISTORY_BODY_WORK).2;
-    assert_eq!(cost(&[12, 12]), 2 * cost(&[12]));
-    assert_eq!(cost(&[12, 13]), cost(&[12]) + cost(&[13]));
+    let again = cost(&[12, 12]) - cost(&[12]);
+    assert!(0 < again && again < cost(&[12]));
+    assert_eq!(cost(&[12, 12, 12]), cost(&[12, 12]) + again);
+    assert_eq!(cost(&[12, 13]), cost(&[13]) + again);
+    assert_eq!(cost(&[13, 12]), cost(&[12, 13]));
     for states in [[12, 13], [13, 12]] {
         let (kinds, losses, _) = read(&states, cost(&states) - 1);
         assert_eq!(kinds, [(0, BodyKind::Solid)], "states {states:?}");
@@ -408,12 +411,9 @@ fn one_walk_holds_the_states_of_later_wants_until_their_last_read() {
     let wants = [12, 13, 12].map(|state| want(0, 0, state, 1));
     let mut tables = StateTables::new(&wants);
     for (position, held) in [vec![12, 13], vec![12], vec![]].into_iter().enumerate() {
-        assert_eq!(
-            tables
-                .at(position, &wants[position], &history, cached)
-                .len(),
-            1
-        );
+        assert!(tables
+            .at(position, &wants[position], &history, cached)
+            .is_some());
         tables.release(position, &wants[position]);
         let mut states = tables.held.keys().map(|key| key.1).collect::<Vec<_>>();
         states.sort_unstable();

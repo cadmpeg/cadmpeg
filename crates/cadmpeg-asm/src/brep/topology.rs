@@ -231,23 +231,22 @@ pub(super) fn keep_faces_and_carriers_dense(
                     decodes.surface_cache(ctx, &surf_rec.tokens)
                 };
                 if let Some(ns) = cache {
-                    surface_geo.insert(
-                        surf_ref,
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ns?)),
-                    );
+                    let ns = ns?;
                     if untyped {
                         reach.cached_unknown_procedural_surfaces.insert(
                             surf_ref,
-                            nurbs::core::surface_cache_fit_tolerance_resolving_refs(
-                                &surf_rec.tokens,
-                                token_table,
-                            ),
+                            ns.cache_fit_tolerance()
+                                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                         );
                         count_kind(
                             &mut out.stats.other_record_kinds,
                             "cached-procedural-surface-untyped",
                         );
                     }
+                    surface_geo.insert(
+                        surf_ref,
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ns)),
+                    );
                     out.stats.nurbs_surfaces += 1;
                 }
             }

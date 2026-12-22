@@ -192,12 +192,12 @@ pub(super) fn output_history<'a>(
 }
 
 /// The record revisions of the states that wants read, held from the walk that
-/// reaches them to the last want that reads them.
+/// reaches them to the last want that reads them. The history of a want holds
+/// one state of its number.
 struct StateTables {
     /// The position of the last want of each source and state.
     last_use: HashMap<(usize, i64), usize>,
-    /// The tables of each state number of a source, in walk order.
-    held: HashMap<(usize, i64), Vec<FastMap<i64, i64>>>,
+    held: HashMap<(usize, i64), FastMap<i64, i64>>,
     rows: usize,
 }
 
@@ -214,21 +214,22 @@ impl StateTables {
         }
     }
 
-    /// The tables of the state of `want`, the want at `position`. A walk of
-    /// `history` for them also holds the tables of the states that later wants
-    /// read, up to [`MAX_HISTORY_BODY_WORK`] rows.
+    /// The table of the state of `want`, the want at `position`, or `None`
+    /// where its history holds no such state. A walk of `history` for it also
+    /// holds the tables of the states that later wants read, up to
+    /// [`MAX_HISTORY_BODY_WORK`] rows.
     fn at(
         &mut self,
         position: usize,
         want: &Want,
         history: &AsmHistory,
         cached: &CachedRecordArchive,
-    ) -> &[FastMap<i64, i64>] {
+    ) -> Option<&FastMap<i64, i64>> {
         let key = (want.source, want.state);
         if !self.held.contains_key(&key) {
             self.walk(position, key, history, cached);
         }
-        self.held.get(&key).map_or(&[], Vec::as_slice)
+        self.held.get(&key)
     }
 
     fn walk(
@@ -239,58 +240,40 @@ impl StateTables {
         cached: &CachedRecordArchive,
     ) {
         let states = history.states();
-        let mut rows = self.rows;
-        // `None` marks a state whose tables do not fit.
-        let mut read = HashMap::from([(key, Some(Vec::new()))]);
         cadmpeg_asm::history::walk_entity_versions_hashed::<FastBuildHasher>(
             &history.changes,
             cached.active_count,
             &cached.archived_ids,
             |state_index, versions| {
                 let visited = (key.0, states[state_index].state_id);
-                if self.held.contains_key(&visited)
-                    || self
-                        .last_use
-                        .get(&visited)
-                        .is_none_or(|last| *last < position)
-                {
+                let read_later = self
+                    .last_use
+                    .get(&visited)
+                    .is_some_and(|last| *last >= position);
+                if !read_later || self.held.contains_key(&visited) {
                     return;
                 }
-                let entry = read.entry(visited).or_insert_with(|| Some(Vec::new()));
-                let Some(tables) = entry else {
-                    return;
-                };
                 let added = work_units(versions.len());
-                if visited != key && rows + added > MAX_HISTORY_BODY_WORK {
-                    rows -= table_rows(tables);
-                    *entry = None;
+                if visited != key && self.rows + added > MAX_HISTORY_BODY_WORK {
                     return;
                 }
-                rows += added;
+                self.rows += added;
                 // A clone would keep the capacity of the largest state.
-                tables.push(versions.iter().map(|(&slot, &rev)| (slot, rev)).collect());
+                let table = versions.iter().map(|(&slot, &rev)| (slot, rev)).collect();
+                self.held.insert(visited, table);
             },
-        );
-        self.rows = rows;
-        self.held.extend(
-            read.into_iter()
-                .filter_map(|(state, tables)| Some((state, tables?))),
         );
     }
 
-    /// Drops the tables that no want after `position` reads.
+    /// Drops the table that no want after `position` reads.
     fn release(&mut self, position: usize, want: &Want) {
         let key = (want.source, want.state);
         if self.last_use.get(&key) == Some(&position) {
-            if let Some(tables) = self.held.remove(&key) {
-                self.rows -= table_rows(&tables);
+            if let Some(table) = self.held.remove(&key) {
+                self.rows -= work_units(table.len());
             }
         }
     }
-}
-
-fn table_rows(tables: &[FastMap<i64, i64>]) -> usize {
-    tables.iter().map(|table| work_units(table.len())).sum()
 }
 
 /// Reads the body of each of `wants`, in their order, at its state of its
@@ -307,6 +290,7 @@ fn read_kinds(
 ) -> Result<Vec<(usize, BodyKind)>, CodecError> {
     let mut kinds = Vec::new();
     let mut headers = HashMap::new();
+    let mut archives = HashSet::new();
     let mut tables = StateTables::new(wants);
     for (position, want) in wants.iter().enumerate() {
         let header = match headers.entry(want.source) {
@@ -321,19 +305,19 @@ fn read_kinds(
             continue;
         };
         let archive = &cached.archive;
-        let mut subtypes_charged = false;
-        for versions in tables.at(position, want, history, cached) {
-            if kinds.len() >= MAX_HISTORY_BODIES
-                || !work.charge_by(work_units(versions.len()))
-                || (!subtypes_charged && !work.charge_by(work_units(archive.0.len())))
-            {
-                losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-                    "{} body slot {} state {} exceeds the history body cap",
-                    want.feature, want.slot, want.state
-                )));
-                continue;
-            }
-            subtypes_charged = true;
+        let Some(versions) = tables.at(position, want, history, cached) else {
+            continue;
+        };
+        // The subtype table of an archive is built once.
+        if kinds.len() >= MAX_HISTORY_BODIES
+            || !work.charge_by(work_units(versions.len()))
+            || (archives.insert(want.source) && !work.charge_by(work_units(archive.0.len())))
+        {
+            losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+                "{} body slot {} state {} exceeds the history body cap",
+                want.feature, want.slot, want.state
+            )));
+        } else {
             match read_kind(
                 ctx,
                 (archive, versions),
