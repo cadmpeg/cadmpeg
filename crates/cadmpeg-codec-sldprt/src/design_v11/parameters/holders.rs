@@ -7,7 +7,8 @@
 //! record. A dimension added later takes a number after another record, and
 //! that record does not have it.
 
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -35,6 +36,7 @@ impl<'a> Decoded<'a> {
                 .iter()
                 .map(|name| (name.id.as_str(), name.value.as_str()))
                 .collect::<HashMap<_, _>>();
+            let borne = borne_once(lane.scalars.iter().filter_map(|scalar| scalar.object_id));
             for scalar in lane
                 .scalars
                 .iter()
@@ -43,7 +45,10 @@ impl<'a> Decoded<'a> {
                 let Some(&name) = names.get(scalar.name.as_str()) else {
                     continue;
                 };
-                let Some(sketch) = scalar.object_id.and_then(|object| holders.of(object, name))
+                let Some(sketch) = scalar
+                    .object_id
+                    .filter(|object| borne.contains(object))
+                    .and_then(|object| holders.of(object, name))
                 else {
                     continue;
                 };
@@ -56,9 +61,25 @@ impl<'a> Decoded<'a> {
             }
         }
         for (dimension, scalars) in held {
-            self.named.entry(dimension).or_insert(scalars);
+            if let Entry::Vacant(entry) = self.named.entry(dimension) {
+                entry.insert(scalars);
+                self.numbered.insert(dimension);
+            }
         }
     }
+}
+
+/// The object numbers of `numbers` that one object holds: a number that
+/// several objects hold names none of them.
+fn borne_once(numbers: impl Iterator<Item = u32>) -> HashSet<u32> {
+    let (mut once, mut again) = (HashSet::new(), HashSet::new());
+    for number in numbers {
+        if !once.insert(number) {
+            again.insert(number);
+        }
+    }
+    once.retain(|number| !again.contains(number));
+    once
 }
 
 /// The history records in the order of their object numbers.

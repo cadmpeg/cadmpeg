@@ -950,6 +950,8 @@ pub(crate) enum SldprtLossCode {
     /// Operands of another document of the assembly, whose geometry the part backs up with the
     /// reference.
     DesignInContextCopyUnread,
+    /// Dimensions of a `Config-N` stream whose sketch follows from the order of the object numbers.
+    DesignParameterOwnerAssumed,
     /// References to another document that read the configuration name of their chain as the
     /// configuration of the assembly.
     DesignInContextConfigurationAssumed,
@@ -1522,6 +1524,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
+            Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
@@ -1885,6 +1888,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
+            | Self::DesignParameterOwnerAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
@@ -2103,6 +2107,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
+            | Self::DesignParameterOwnerAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
@@ -2841,6 +2846,7 @@ mod tests {
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",
+                "design.parameter-owner-assumed",
                 "design.in-context-configuration-assumed",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",

@@ -52,6 +52,9 @@ impl<'a> Decoded<'a> {
             }
             if let Some(scalars) = self.named.get(&(source.id.as_str(), name)).cloned() {
                 self.named.insert((record.id.as_str(), name), scalars);
+                if self.numbered.contains(&(source.id.as_str(), name)) {
+                    self.numbered.insert((record.id.as_str(), name));
+                }
             }
         }
     }
@@ -148,6 +151,7 @@ mod tests {
                 (("Base", "D2"), scalar(0.033)),
                 (("Own", "D1"), scalar(0.5)),
             ]),
+            numbered: std::collections::HashSet::new(),
         };
         decoded.repeat_dimensions(&histories);
         ["D1", "D2"]
