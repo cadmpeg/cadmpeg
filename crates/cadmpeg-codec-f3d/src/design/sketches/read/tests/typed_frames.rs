@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -23,6 +24,7 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 
 const STREAM: &str = "f3d:A";
 const SKETCH_ENTITY: u32 = 100;
+const OTHER_SKETCH_ENTITY: u32 = 200;
 const COMPANION: u32 = 22;
 
 fn class_tag(tag: &str) -> DesignClassTag {
@@ -129,21 +131,29 @@ fn horizontal(record_index: u32, v: f64, length: f64) -> SketchCurveIdentity {
     }
 }
 
-/// The dimension relations of the sketch with `curves` and the dimension `d4`.
+/// The dimension relations of `curves` and the dimension `d4` of the sketch
+/// `SKETCH_ENTITY`, beside the sketch `OTHER_SKETCH_ENTITY`.
 fn dimensions(
     curves: &[SketchCurveIdentity],
     frames: &[DesignDimensionAnnotationFrame],
     recipes: &[DesignDimensionRecipeRecord],
 ) -> (Vec<SketchConstraint>, Vec<LossNote>) {
     let foot_origin = BTreeSet::new();
-    let placement = DesignSketchPlacement {
+    let owning_placement = DesignSketchPlacement {
         scope_record_index: Some(10),
         entity_id: format!("Sketch_{SKETCH_ENTITY}").try_into().unwrap(),
         ..placement(STREAM)
     };
+    let other_placement = DesignSketchPlacement {
+        id: format!("{STREAM}:design-sketch-placement#other"),
+        scope_record_index: Some(12),
+        entity_id: format!("Sketch_{OTHER_SKETCH_ENTITY}").try_into().unwrap(),
+        record_index: 13,
+        ..placement(STREAM)
+    };
     let sources = Sources {
         features: &[],
-        placements: &[placement],
+        placements: &[owning_placement, other_placement],
         foot_origin: &foot_origin,
         points: &[],
         curves,
@@ -174,12 +184,18 @@ fn dimensions(
     (sketches.constraints, losses)
 }
 
+/// The entity of the line `record_index`, whose secondary identity is
+/// `secondary`, in the sketch of `constraint`.
+fn line_id(constraint: &SketchConstraint, record_index: u64, secondary: u64) -> SketchEntityId {
+    crate::ids::neutral_sketch_curve_id(&constraint.sketch, record_index, secondary)
+}
+
 /// Asserts that `frame` gives the one relation, between the lines 40 and 41,
-/// and that one loss names it and the constraint `repeated`.
+/// and that one loss names it and the constraint `repeated` over `members`.
 fn assert_replaces(
     frame: &DesignDimensionAnnotationFrame,
     repeated: &SketchConstraint,
-    members: usize,
+    members: &str,
     (constraints, losses): (Vec<SketchConstraint>, Vec<LossNote>),
 ) {
     let [constraint] = constraints.as_slice() else {
@@ -187,7 +203,8 @@ fn assert_replaces(
     };
     assert!(matches!(
         &constraint.definition,
-        Definition::Distance { entities, .. } if entities.len() == 2
+        Definition::Distance { entities, .. }
+            if *entities == [line_id(constraint, 40, 0), line_id(constraint, 41, 0)]
     ));
     assert_eq!(constraint.native_ref.as_deref(), Some(frame.id.as_str()));
     let [loss] = losses.as_slice() else {
@@ -197,7 +214,7 @@ fn assert_replaces(
     assert!(loss.message.contains(&format!("frame {} ", frame.id)));
     assert!(loss
         .message
-        .contains(&format!("{} over {members} members", repeated.id.as_str())));
+        .contains(&format!("{} over {members}.", repeated.id.as_str())));
 }
 
 #[test]
@@ -218,7 +235,12 @@ fn a_typed_frame_of_two_lines_replaces_the_repeated_length() {
     ));
     assert!(losses.is_empty());
     let read = dimensions(&curves, std::slice::from_ref(&frame), &[]);
-    assert_replaces(&frame, repeated, 3, read);
+    assert_replaces(
+        &frame,
+        repeated,
+        "3 lines that are each as long as the value",
+        read,
+    );
 }
 
 #[test]
@@ -240,7 +262,119 @@ fn a_typed_frame_of_two_lines_replaces_the_repeated_distance_of_a_recipe() {
     ));
     assert!(losses.is_empty());
     let read = dimensions(&curves, std::slice::from_ref(&frame), &[recipe()]);
-    assert_replaces(&frame, repeated, 2, read);
+    assert_replaces(
+        &frame,
+        repeated,
+        "2 pairs that each measure the value",
+        read,
+    );
+}
+
+/// The lines 40 and 41 are the value of `d4` apart in another sketch than the
+/// container of the frame.
+#[test]
+fn a_typed_frame_of_lines_of_another_sketch_keeps_the_repeated_length() {
+    let other = |record_index, v| SketchCurveIdentity {
+        owner_reference: Some(OTHER_SKETCH_ENTITY),
+        ..horizontal(record_index, v, 4.0)
+    };
+    let curves = [
+        other(40, 0.0),
+        other(41, 2.0),
+        horizontal(42, 0.0, 2.0),
+        horizontal(43, 7.0, 2.0),
+    ];
+    let frame = typed_annotation_of(STREAM, vec![0; 148]);
+    let (unread, _) = dimensions(&curves, &[], &[]);
+    assert!(matches!(
+        unread.as_slice(),
+        [SketchConstraint {
+            definition: Definition::RepeatedLength { .. },
+            ..
+        }]
+    ));
+    let (constraints, losses) = dimensions(&curves, std::slice::from_ref(&frame), &[]);
+    assert_eq!(constraints, unread);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::DimensionCompanionRelationAssumed.kind()
+    );
+}
+
+/// The frame of `d4` that names line 40 only.
+fn one_line_frame() -> DesignDimensionAnnotationFrame {
+    annotation_frame(&AnnotationFrameSpec {
+        stream: STREAM,
+        typed: true,
+        container: 31,
+        governed_companion: COMPANION,
+        governing_owner: 21,
+        sketch: SKETCH_ENTITY,
+        member: 40,
+    })
+}
+
+/// The two frames of `d4` give a distance of the lines 40 and 41, and the
+/// offset of line 40 that a search finds.
+#[test]
+fn a_typed_frame_of_two_lines_beside_a_searched_offset_keeps_the_repeated_length() {
+    let mut curves = [
+        horizontal(40, 0.0, 2.0),
+        horizontal(41, 2.0, 2.0),
+        horizontal(42, 9.0, 2.0),
+    ];
+    curves[1].secondary_id = 7;
+    let frames = [typed_annotation_of(STREAM, vec![0; 148]), one_line_frame()];
+    let (unread, _) = dimensions(&curves, &[], &[]);
+    assert!(matches!(
+        unread.as_slice(),
+        [SketchConstraint {
+            definition: Definition::RepeatedLength { .. },
+            ..
+        }]
+    ));
+    let (constraints, losses) = dimensions(&curves, &frames, &[]);
+    assert_eq!(constraints, unread);
+    assert_eq!(losses.len(), frames.len());
+    for frame in &frames {
+        assert!(losses.iter().any(|loss| {
+            loss.code == F3dLossCode::DimensionCompanionRelationAssumed.kind()
+                && loss.message.contains(&format!("frame {} ", frame.id))
+        }));
+    }
+}
+
+/// The driven frame stores a measured value of 3 mm, which the distance of the
+/// lines 40 and 41 does not equal. Their offset equals the parameter value.
+#[test]
+fn an_offset_of_two_named_lines_replaces_the_repeated_length() {
+    let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)];
+    curves[1].secondary_id = 7;
+    let mut annotation = vec![0; 148];
+    annotation[97..105].copy_from_slice(&0.3_f64.to_le_bytes());
+    annotation[129] = 1;
+    annotation[146] = 1;
+    let frame = typed_annotation_of(STREAM, annotation);
+    let (constraints, losses) = dimensions(&curves, std::slice::from_ref(&frame), &[]);
+    let [constraint] = constraints.as_slice() else {
+        panic!("one frame relation: {constraints:?}");
+    };
+    assert!(matches!(
+        &constraint.definition,
+        Definition::Offset { pairs, .. } if matches!(
+            pairs.as_slice(),
+            [pair] if pair.source == line_id(constraint, 40, 0)
+                && pair.result == line_id(constraint, 41, 7)
+        )
+    ));
+    assert_eq!(constraint.native_ref.as_deref(), Some(frame.id.as_str()));
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(loss.code, F3dLossCode::DimensionFrameRelationAssumed.kind());
 }
 
 /// The frame names line 40, whose length is the value of the dimension. A
@@ -249,15 +383,7 @@ fn a_typed_frame_of_two_lines_replaces_the_repeated_distance_of_a_recipe() {
 fn a_typed_frame_of_one_line_keeps_the_repeated_length() {
     let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)];
     curves[1].secondary_id = 7;
-    let frame = annotation_frame(&AnnotationFrameSpec {
-        stream: STREAM,
-        typed: true,
-        container: 31,
-        governed_companion: COMPANION,
-        governing_owner: 21,
-        sketch: SKETCH_ENTITY,
-        member: 40,
-    });
+    let frame = one_line_frame();
     let (unread, _) = dimensions(&curves, &[], &[]);
     assert!(matches!(
         unread.as_slice(),

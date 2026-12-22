@@ -470,8 +470,9 @@ pub(crate) fn annotation_frame(
     }
 }
 
-/// [`annotation_of`] with every reference spelled as a 51-byte typed local
-/// reference, and paired flag byte `0`.
+/// The dimension annotation frame of the operands 40 and 41 after a null operand,
+/// with every reference spelled as a 51-byte typed local reference, and paired
+/// flag byte `0`.
 pub(crate) fn typed_annotation_of(
     stream: &str,
     annotation_bytes: Vec<u8>,

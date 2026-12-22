@@ -5,7 +5,9 @@ use cadmpeg_ir::math::Point2;
 use super::super::EPS_DIMENSION_PROJECTION_LINEAR;
 use super::driven::measured;
 use super::{exact_pair, ExactPair};
-use crate::design::dimensions::{ReplacedMeasure, TypedFrameConflicts};
+use crate::design::dimensions::{
+    MeasuredMembers, RepeatedMeasure, ReplacedMeasures, TypedFrameConflicts,
+};
 use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
@@ -87,10 +89,13 @@ fn a_typed_frame_states_its_points_where_two_lines_have_the_measured_length() {
         conflicts,
         TypedFrameConflicts {
             kept: Vec::new(),
-            replaced: vec![ReplacedMeasure {
+            replaced: vec![ReplacedMeasures {
                 frame: frame.id.clone(),
-                constraint: repeated.id.as_str().to_owned(),
-                members: 2,
+                measures: [RepeatedMeasure {
+                    constraint: repeated.id.as_str().to_owned(),
+                    members: MeasuredMembers::Lines(2),
+                }]
+                .into(),
             }],
         }
     );

@@ -217,24 +217,30 @@ fn charge_typed_frame_conflicts(conflicts: &TypedFrameConflicts, losses: &mut Ve
             format!("Typed-reference dimension frame {frame} states a relation other than the kept relation of its parameter; the companion relation is kept.")
         }),
         crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
-        "a relation other than the kept relation of its parameter",
+        "state a relation other than the kept relation of their parameter; the companion relation is kept",
         losses,
     );
     charge_frames(
         conflicts.replaced.iter().map(|replaced| {
+            let measures = replaced
+                .measures
+                .iter()
+                .map(|measure| format!("the repeated relation {} over {}", measure.constraint, measure.members))
+                .collect::<Vec<_>>()
+                .join(" and ");
             format!(
-                "Typed-reference dimension frame {} states one relation of its parameter; the relation of the frame is stated, and the repeated relation {} over {} members that measure the same value is not.",
-                replaced.frame, replaced.constraint, replaced.members
+                "Typed-reference dimension frame {} states one relation of its parameter, which replaces {measures}.",
+                replaced.frame
             )
         }),
         crate::loss::F3dLossCode::DimensionFrameRelationAssumed,
-        "one relation of its parameter in place of a repeated relation",
+        "each state one relation of their parameter, which replaces a repeated relation",
         losses,
     );
 }
 
 /// Charge `code` with each of `notes`, up to [`TYPED_FRAME_NOTES`], and once
-/// for the count of the rest. `statement` tells what a frame states.
+/// for the count of the rest. `statement` tells what those frames state.
 fn charge_frames(
     mut notes: impl ExactSizeIterator<Item = String>,
     code: crate::loss::F3dLossCode,
@@ -250,7 +256,7 @@ fn charge_frames(
     let rest = notes.len();
     if rest != 0 {
         losses.push(code.note(format!(
-            "{rest} further typed-reference dimension frame(s) each state {statement}."
+            "{rest} further typed-reference dimension frame(s) {statement}."
         )));
     }
 }
