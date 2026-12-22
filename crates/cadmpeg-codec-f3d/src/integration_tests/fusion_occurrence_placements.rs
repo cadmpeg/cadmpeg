@@ -2,7 +2,7 @@
 //! CC0 Fusion saves of component occurrences whose placements are set when the
 //! occurrence is created or moved after it.
 
-use std::io::Cursor;
+use std::io::{Cursor, Read, Write};
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
@@ -136,13 +136,83 @@ fn a_component_path_from_before_a_move_into_a_component_gives_no_pose() {
     ] {
         let result = decoded(bytes);
         assert_placements(&result, &[ORIGIN_A, OUTER, ("B", moved, X, Y)]);
-        let superseded = F3dLossCode::LocalOccurrencePathPoseSuperseded.kind();
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == superseded));
+        let superseded = messages(&result, F3dLossCode::LocalOccurrencePathPoseSuperseded);
+        assert!(matches!(superseded[..], [message] if !message.contains("assumed")));
+        assert!(messages(&result, F3dLossCode::LocalOccurrencePathNumbersUnresolved).is_empty());
     }
+}
+
+fn messages(result: &cadmpeg_ir::DecodeResult, code: F3dLossCode) -> Vec<&str> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code.kind())
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+/// `archive` with the occurrence number `from` of the ACT instance record of
+/// `target` replaced by `to`.
+fn renumbered(archive: &[u8], target: u64, (from, to): (u32, u32)) -> Vec<u8> {
+    let run = |number: u32| {
+        let mut run = vec![1];
+        run.extend_from_slice(&target.to_le_bytes());
+        run.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
+        run.extend_from_slice(&number.to_le_bytes());
+        run
+    };
+    let (from, to) = (run(from), run(to));
+    let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = crate::zip_write::file_options(zip::CompressionMethod::Deflated);
+    for index in 0..source.len() {
+        let mut entry = source.by_index(index).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        let mut payload = Vec::new();
+        entry.read_to_end(&mut payload).unwrap();
+        if name.ends_with("FusionACTSegmentType1/BulkStream.dat") {
+            let found = payload
+                .windows(from.len())
+                .enumerate()
+                .filter(|(_, window)| *window == from)
+                .map(|(at, _)| at)
+                .collect::<Vec<_>>();
+            let [at] = found[..] else {
+                panic!("{} ACT records have the number", found.len());
+            };
+            payload[at..at + to.len()].copy_from_slice(&to);
+        }
+        out.start_file(name, options).unwrap();
+        out.write_all(&payload).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+/// Two ACT instance records have the number of `B:1`, so the number names
+/// neither occurrence and the elements of the record select `B:1`.
+#[test]
+fn a_number_of_two_occurrences_leaves_the_record_applied_with_a_loss() {
+    const A_RECORD: u64 = 253;
+    let archive = renumbered(
+        include_bytes!("../../../../corpus/f3d/occurrence_moved_into_component.f3d"),
+        A_RECORD,
+        (1, 2),
+    );
+    let result = decoded(&archive);
+    assert_placements(
+        &result,
+        &[
+            ORIGIN_A,
+            ("Outer", [0.0, 80.0, 40.0], X, Y),
+            ("B", [30.0, -65.0, -28.0], X, Y),
+        ],
+    );
+    let unresolved = messages(&result, F3dLossCode::LocalOccurrencePathNumbersUnresolved);
+    assert!(
+        matches!(unresolved[..], [message] if message.starts_with("1 component-path carrier(s)"))
+    );
+    assert!(messages(&result, F3dLossCode::LocalOccurrencePathPoseSuperseded).is_empty());
 }
 
 #[test]

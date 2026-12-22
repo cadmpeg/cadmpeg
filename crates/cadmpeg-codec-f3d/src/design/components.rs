@@ -471,8 +471,9 @@ struct Projector<'a> {
     current_poses: usize,
     /// Local occurrences placed at their component-path pose.
     path_poses: PathPoseOutcome,
-    /// Component-path carriers whose stored occurrence chain is superseded.
-    superseded_paths: BTreeSet<(&'a str, u64)>,
+    /// Component-path carriers whose stored occurrence chain is not the
+    /// present containing chain.
+    chain_findings: paths::ChainFindings<'a>,
     derived: DerivedProjectionLosses,
 }
 
@@ -604,9 +605,12 @@ struct PathPoseOutcome {
     blocked_streams: BTreeSet<String>,
     /// Carriers whose stored occurrence chain is superseded and whose elements
     /// still name an expanded occurrence.
-    superseded: usize,
+    superseded: BTreeMap<paths::Supersession, usize>,
     /// Expanded instances that superseded carriers alone name.
-    superseded_instances: BTreeSet<String>,
+    superseded_instances: BTreeMap<String, paths::Supersession>,
+    /// Carriers whose occurrence numbers give no chain and whose elements name
+    /// an expanded occurrence.
+    unresolved_numbers: usize,
 }
 
 /// One expanded local occurrence, for path resolution.
@@ -770,7 +774,7 @@ impl<'a> Projector<'a> {
             rejected: BTreeSet::new(),
             current_poses: 0,
             path_poses: PathPoseOutcome::default(),
-            superseded_paths: paths::superseded_paths(
+            chain_findings: paths::chain_findings(
                 sources.paths,
                 sources.occurrences,
                 sources.components,
@@ -821,7 +825,7 @@ impl<'a> Projector<'a> {
         &self,
         carrier: &'c DesignComponentOccurrence,
     ) -> Option<&'c crate::records::xref::XrefCurrentPose> {
-        paths::current_pose(carrier, &self.superseded_paths)
+        paths::current_pose(carrier, &self.chain_findings.superseded)
     }
 
     /// The component-path pose of a carrier that the stream's root component
@@ -1360,7 +1364,7 @@ impl<'a> Projector<'a> {
         }
         let mut resolved = BTreeMap::<usize, Vec<&DesignComponentPath>>::new();
         let mut ambiguous = Vec::<(&DesignComponentPath, Vec<usize>)>::new();
-        let mut superseded_only = BTreeSet::<usize>::new();
+        let mut superseded_only = BTreeMap::<usize, paths::Supersession>::new();
         for path in self.sources.paths {
             use crate::records::component_path::DesignComponentPathElementKind as Kind;
             let stream = crate::ids::native_stream(&path.id).unwrap_or_default();
@@ -1414,6 +1418,10 @@ impl<'a> Projector<'a> {
                     })
                     .is_some_and(|root| root.root_entity == carrier.owner_entity)
             });
+            let unresolved_numbers = self
+                .chain_findings
+                .unresolved_numbers
+                .contains(&(stream, path.carrier_record_index));
             // A root-contained current pose is applied by its own route, but
             // only to a carrier that was placed; a path that names an
             // unplaced carrier resolves to nothing and blocks its stream.
@@ -1425,6 +1433,7 @@ impl<'a> Projector<'a> {
                     .iter()
                     .any(|instance| instance.stream == stream && instance.record == *target)
             {
+                self.path_poses.unresolved_numbers += usize::from(unresolved_numbers);
                 continue;
             }
             let named = occurrences
@@ -1461,23 +1470,34 @@ impl<'a> Projector<'a> {
                 .map(|(ordinal, _)| ordinal)
                 .collect::<Vec<_>>();
             let superseded = self
-                .superseded_paths
-                .contains(&(stream, path.carrier_record_index));
+                .chain_findings
+                .superseded
+                .get(&(stream, path.carrier_record_index))
+                .copied();
+            if !matching.is_empty() {
+                self.path_poses.unresolved_numbers += usize::from(unresolved_numbers);
+                if let Some(supersession) = superseded {
+                    *self.path_poses.superseded.entry(supersession).or_default() += 1;
+                    for ordinal in matching {
+                        superseded_only
+                            .entry(ordinal)
+                            .and_modify(|found| *found = supersession.max(*found))
+                            .or_insert(supersession);
+                    }
+                    continue;
+                }
+            }
             match matching.as_slice() {
                 [] => {
                     self.path_poses.unresolved += 1;
                     self.path_poses.blocked_streams.insert(stream.to_owned());
-                }
-                ordinals if superseded => {
-                    self.path_poses.superseded += 1;
-                    superseded_only.extend(ordinals);
                 }
                 [ordinal] => resolved.entry(*ordinal).or_default().push(path),
                 _ => ambiguous.push((path, matching)),
             }
         }
         let claimed = resolved.keys().copied().collect::<BTreeSet<_>>();
-        for ordinal in superseded_only {
+        for (ordinal, supersession) in superseded_only {
             if !claimed.contains(&ordinal)
                 && !ambiguous
                     .iter()
@@ -1485,7 +1505,7 @@ impl<'a> Projector<'a> {
             {
                 self.path_poses
                     .superseded_instances
-                    .insert(instances[ordinal].key.clone());
+                    .insert(instances[ordinal].key.clone(), supersession);
             }
         }
         let rows_of = |path: &DesignComponentPath| {
@@ -1711,7 +1731,7 @@ impl<'a> Projector<'a> {
             carrier.needs_object_pose_proof()
                 && carrier.transform().is_some()
                 && !self.path_poses.applied_instances.contains(key)
-                && !self.path_poses.superseded_instances.contains(key)
+                && !self.path_poses.superseded_instances.contains_key(key)
         };
         let mut rejected = self
             .occurrences
@@ -1914,7 +1934,9 @@ impl<'a> Projector<'a> {
             .sources
             .occurrences
             .iter()
-            .filter(|carrier| paths::current_pose(carrier, &self.superseded_paths).is_some())
+            .filter(|carrier| {
+                paths::current_pose(carrier, &self.chain_findings.superseded).is_some()
+            })
             .count()
             .checked_sub(self.current_poses)
             .and_then(|count| {
@@ -1923,7 +1945,7 @@ impl<'a> Projector<'a> {
                         .occurrences
                         .iter()
                         .filter(|carrier| {
-                            paths::current_pose(carrier, &self.superseded_paths).is_some()
+                            paths::current_pose(carrier, &self.chain_findings.superseded).is_some()
                                 && self.path_poses.applied_carriers.contains(&carrier.id)
                         })
                         .count(),
@@ -2026,11 +2048,26 @@ impl<'a> Projector<'a> {
                 self.path_poses.unresolved
             )));
         }
-        if self.path_poses.superseded != 0 {
-            losses.push(F3dLossCode::LocalOccurrencePathPoseSuperseded.note(format!(
-                "{} component-path carrier(s) store an occurrence chain that the component structure does not contain; their poses are older than the present container of the occurrence and stay native; {} occurrence(s) that no other carrier names take the placement in their present container",
-                self.path_poses.superseded,
-                self.path_poses.superseded_instances.len()
+        for (supersession, count) in &self.path_poses.superseded {
+            let instances = self
+                .path_poses
+                .superseded_instances
+                .values()
+                .filter(|found| *found == supersession)
+                .count();
+            losses.push(F3dLossCode::LocalOccurrencePathPoseSuperseded.note(match supersession {
+                paths::Supersession::OccurrenceMoved => format!(
+                    "{count} component-path carrier(s) state by occurrence numbers a chain from before the move of their occurrence into another component; their poses are older than the present container and stay native; {instances} occurrence(s) that no other carrier names take the placement in their present container"
+                ),
+                paths::Supersession::Assumed => format!(
+                    "{count} component-path carrier(s) store an occurrence chain that the component structure does not contain; their poses are assumed to be older than the present container of the occurrence and stay native; {instances} occurrence(s) that no other carrier names take the placement in their present container (DR-1244)"
+                ),
+            }));
+        }
+        if self.path_poses.unresolved_numbers != 0 {
+            losses.push(F3dLossCode::LocalOccurrencePathNumbersUnresolved.note(format!(
+                "{} component-path carrier(s) close with occurrence numbers that give no chain of local occurrences to their target; their elements select the occurrence, and the chain is assumed not to be superseded (DR-1244)",
+                self.path_poses.unresolved_numbers
             )));
         }
         if self.path_poses.disagreeing != 0 {

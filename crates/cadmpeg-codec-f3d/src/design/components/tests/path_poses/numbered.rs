@@ -9,6 +9,8 @@ const MODULE_NUMBER: u32 = 1;
 const SUB_NUMBER: u32 = 2;
 const LEAF_NUMBER: u32 = 3;
 const UNKNOWN_NUMBER: u32 = 9;
+const UNKNOWN: u64 = 999;
+const SECOND_MODULE: u64 = 400;
 
 /// `path` with a closing run of no reference and `numbers`.
 pub(super) fn numbered_frame(path: DesignComponentPath, numbers: &[u32]) -> DesignComponentPath {
@@ -90,5 +92,104 @@ fn a_numbered_chain_without_the_present_container_does_not_pose_the_occurrence()
     assert!(!has(
         &present,
         F3dLossCode::LocalOccurrencePathPoseSuperseded
+    ));
+}
+
+#[test]
+fn the_age_of_a_record_is_assumed_unless_numbers_show_that_the_occurrence_moved() {
+    let (carriers, components) = numbered_fixture();
+    let rows = pose(EYE, [2.0, 3.0, 4.0]);
+    let elements = [(159, Kind::Component), (LEAF, Kind::Occurrence)];
+    let referenced = |chain: &[u64]| closing_frame(path(901, &elements, rows), chain).0;
+    let id = instance(&carriers, &[100, 500, 600]);
+    let stored = world(&project(&carriers, &components, &[]), &id);
+    let assumed = |paths: &[DesignComponentPath]| {
+        let projection = project(&carriers, &components, paths);
+        assert_close(world(&projection, &id), stored);
+        assert!(!has(
+            &projection,
+            F3dLossCode::LocalOccurrencePathNumbersUnresolved
+        ));
+        projection
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::LocalOccurrencePathPoseSuperseded.kind())
+            .map(|loss| loss.message.contains("assumed"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(assumed(&[leaf_path(&[LEAF_NUMBER], rows)]), [false]);
+    assert_eq!(
+        assumed(&[leaf_path(&[MODULE_NUMBER, LEAF_NUMBER], rows)]),
+        [false]
+    );
+    assert_eq!(
+        assumed(&[leaf_path(&[SUB_NUMBER, LEAF_NUMBER], rows)]),
+        [true]
+    );
+    assert_eq!(assumed(&[referenced(&[LEAF])]), [true]);
+    assert_eq!(assumed(&[referenced(&[SUB_MODULE, LEAF])]), [true]);
+    assert_eq!(
+        assumed(&[leaf_path(&[LEAF_NUMBER], rows), referenced(&[LEAF])]),
+        [false, true]
+    );
+}
+
+#[test]
+fn numbers_that_give_no_chain_to_the_target_leave_the_elements_to_decide_with_a_loss() {
+    let (carriers, components) = numbered_fixture();
+    let rows = pose(EYE, [2.0, 3.0, 4.0]);
+    let id = instance(&carriers, &[100, 500, 600]);
+    for numbers in [
+        &[UNKNOWN_NUMBER][..],
+        &[UNKNOWN_NUMBER, LEAF_NUMBER],
+        &[MODULE_NUMBER, SUB_NUMBER],
+    ] {
+        let projection = project(&carriers, &components, &[leaf_path(numbers, rows)]);
+        assert_close(world(&projection, &id), millimetres(rows));
+        assert!(message(
+            &projection,
+            F3dLossCode::LocalOccurrencePathNumbersUnresolved
+        )
+        .starts_with("1 component-path carrier(s)"));
+        assert!(!has(
+            &projection,
+            F3dLossCode::LocalOccurrencePathPoseSuperseded
+        ));
+    }
+    let numbers = [MODULE_NUMBER, SUB_NUMBER, LEAF_NUMBER];
+    let elements = [(159, Kind::Component), (LEAF, Kind::Occurrence)];
+    let referenced = closing_frame(path(901, &elements, rows), &[UNKNOWN, LEAF]).0;
+    for record in [leaf_path(&numbers, rows), referenced] {
+        let projection = project(&carriers, &components, &[record]);
+        assert_close(world(&projection, &id), millimetres(rows));
+        assert!(!has(
+            &projection,
+            F3dLossCode::LocalOccurrencePathNumbersUnresolved
+        ));
+    }
+}
+
+#[test]
+fn a_root_contained_pose_with_an_unresolved_number_is_reported() {
+    let (mut carriers, components) = fixture(2);
+    let rows = pose(EYE, [2.0, 3.0, 4.0]);
+    let elements = [(100, Kind::Component), (SECOND_MODULE, Kind::Occurrence)];
+    let path = numbered_frame(path(900, &elements, rows), &[UNKNOWN_NUMBER]);
+    let at = carriers
+        .iter()
+        .position(|carrier| u64::from(carrier.record_index) == SECOND_MODULE)
+        .unwrap();
+    carriers[at].current_pose = Some(crate::records::xref::XrefCurrentPose {
+        carrier_record_index: 900,
+        frame_bytes: path.frame_bytes.clone(),
+        transform: Some(rows.try_into().unwrap()),
+    });
+    let projection = project(&carriers, &components, &[path]);
+    let module = instance(&carriers, &[400]);
+    assert_close(world(&projection, &module), millimetres(rows));
+    assert!(has(&projection, F3dLossCode::LocalOccurrenceCurrentPose));
+    assert!(has(
+        &projection,
+        F3dLossCode::LocalOccurrencePathNumbersUnresolved
     ));
 }
