@@ -691,7 +691,7 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
                 feature: FeatureId::mint("sldprt:model:feature#b").unwrap(),
                 operation: dome(&[2]),
                 at: after(&a),
-                derived: vec![FieldName::from_static("definition")],
+                derived: vec![cadmpeg_ir::field_name!("definition")],
             }],
             ..Between::default()
         };

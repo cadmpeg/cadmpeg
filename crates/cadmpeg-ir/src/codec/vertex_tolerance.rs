@@ -829,7 +829,7 @@ fn write_into_delta(
 }
 
 /// The annotated field of a vertex's tolerance.
-const TOLERANCE: FieldName = FieldName::from_static("tolerance");
+const TOLERANCE: FieldName = crate::field_name!("tolerance");
 
 /// The fields whose `derived` mark states a kernel convention the decoder
 /// converted on a record it read: a unit direction of a solved carrier's

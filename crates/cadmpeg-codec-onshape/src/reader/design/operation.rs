@@ -338,7 +338,7 @@ fn read<'a>(
         let typed = match kind {
             Some(kind) if kind.starts_with("sheetMetal") => {
                 return sheet_metal::project(source, context)
-                    .map(|operation| (operation, None))
+                    .map(|operation| (operation, sheet_metal::assumption(source)))
                     .map_err(|refusal| {
                         if matches!(refusal.cause, Cause::Parameter(_) | Cause::Parameters) {
                             unresolved(source, refusal)
@@ -762,17 +762,13 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         )?),
         Some("THROUGH_ALL") => Limit::ThroughAll,
         Some("UP_TO_NEXT") => Limit::Next,
-        Some(bound @ ("UP_TO_SURFACE" | "UP_TO_BODY")) => Limit::ToGeometry {
-            target: picks::selected_in(
-                source,
-                if bound == "UP_TO_SURFACE" {
-                    "endBoundEntityFace"
-                } else {
-                    "endBoundEntityBody"
-                },
-                context.state(source).as_deref(),
-            )?,
-            offset: source
+        Some(bound @ ("UP_TO_SURFACE" | "UP_TO_BODY")) => {
+            let key = if bound == "UP_TO_SURFACE" {
+                "endBoundEntityFace"
+            } else {
+                "endBoundEntityBody"
+            };
+            let offset = source
                 .flag("hasOffset")?
                 .then(|| {
                     distance(
@@ -782,10 +778,26 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
                     )
                     .map(LimitOffset::Translated)
                 })
-                .transpose()?,
-            extend: (bound == "UP_TO_SURFACE").then_some(Dimension::Literal(true)),
-            far: None,
-        },
+                .transpose()?;
+            let plane = if offset.is_none() {
+                picks::datum_construction(source, key)?
+            } else {
+                None
+            };
+            if let Some(plane) = plane {
+                Limit::ToPlane(plane)
+            } else {
+                Limit::ToGeometry {
+                    target: match picks::datum_native(source, key)? {
+                        Some(target) => target,
+                        None => picks::selected_in(source, key, context.state(source).as_deref())?,
+                    },
+                    offset,
+                    extend: (bound == "UP_TO_SURFACE").then_some(Dimension::Literal(true)),
+                    far: None,
+                }
+            }
+        }
         _ => return Err("endBound is outside the admitted extrusion limits".into()),
     };
     let reversed = if features::parameter(source.record, "oppositeExtrudeDirection").is_ok() {
@@ -877,13 +889,16 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             Some("ENTITY") => {
                 source.usage.account(&["startOffsetDistance"]);
                 source.usage.account(&["startOffsetOppositeDirection"]);
-                ExtrudeOrigin::Faces {
-                    faces: picks::selected_in(
-                        source,
-                        "startOffsetEntity",
-                        context.state(source).as_deref(),
-                    )?,
-                    offset: None,
+                match picks::datum_construction(source, "startOffsetEntity")? {
+                    Some(plane) => ExtrudeOrigin::Plane(plane),
+                    None => ExtrudeOrigin::Faces {
+                        faces: picks::selected_in(
+                            source,
+                            "startOffsetEntity",
+                            context.state(source).as_deref(),
+                        )?,
+                        offset: None,
+                    },
                 }
             }
             _ => return Err("startOffsetBound does not name an admitted start".into()),

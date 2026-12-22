@@ -134,6 +134,7 @@ pub(crate) struct State {
     /// Faces of bodies that no composite consumes.
     live_faces: BTreeSet<String>,
     edges: BTreeMap<String, Value>,
+    absent_edges: BTreeMap<String, String>,
     complete_vertices: bool,
     vertices: BTreeSet<String>,
 }
@@ -436,7 +437,7 @@ impl<'a> Inputs<'a> {
             .sampling_report
             .try_borrow_mut()
             .map_err(|_| "edge sampling report is already in use")?;
-        let state = load(
+        let mut state = load(
             self.bundle,
             self.prefix,
             ordinal,
@@ -444,6 +445,66 @@ impl<'a> Inputs<'a> {
             feature,
             &mut report,
         )?;
+        for parameter in optional_rows(feature, "parameters").unwrap_or_default() {
+            for query in optional_rows(parameter, "queries").unwrap_or_default() {
+                for native in optional_rows(query, "deterministicIds").unwrap_or_default() {
+                    let Some(native) = native.as_str() else {
+                        continue;
+                    };
+                    if state.edges.contains_key(native) {
+                        continue;
+                    }
+                    let mut found = Vec::new();
+                    for &at in &self.indices {
+                        let Ok(response) = self
+                            .bundle
+                            .json(&format!("{}/bodydetails/{at}.json", self.prefix))
+                        else {
+                            continue;
+                        };
+                        if super::microversion(response, "microversionId", self.mid).is_err() {
+                            continue;
+                        }
+                        if optional_rows(response, "bodies")
+                            .unwrap_or_default()
+                            .iter()
+                            .any(|body| {
+                                body.get("edges")
+                                    .and_then(Value::as_array)
+                                    .is_some_and(|edges| {
+                                        edges.iter().any(|edge| {
+                                            edge.get("id").and_then(Value::as_str) == Some(native)
+                                        })
+                                    })
+                            })
+                        {
+                            found.push(at);
+                        }
+                    }
+                    let sketch = self
+                        .features
+                        .iter()
+                        .filter(|feature| {
+                            feature.get("featureType").and_then(Value::as_str) == Some("newSketch")
+                        })
+                        .any(|feature| {
+                            feature
+                                .get("entities")
+                                .and_then(Value::as_array)
+                                .is_some_and(|entities| {
+                                    entities.iter().any(|entity| {
+                                        entity.get("entityId").and_then(Value::as_str)
+                                            == Some(native)
+                                    })
+                                })
+                        });
+                    state.absent_edges.insert(
+                        native.to_owned(),
+                        absent_edge_case(ordinal, &found, sketch).to_owned(),
+                    );
+                }
+            }
+        }
         if matches!(
             feature.get("featureType").and_then(Value::as_str),
             Some("fillet" | "chamfer")
@@ -872,6 +933,20 @@ fn operands(response: &Value) -> Mapping<Operands<'_>> {
     Ok(result)
 }
 
+fn absent_edge_case(ordinal: usize, states: &[usize], sketch: bool) -> &'static str {
+    if states.contains(&(ordinal + 1)) {
+        "feature own result"
+    } else if states.iter().any(|&at| at > ordinal) {
+        "later state"
+    } else if states.iter().any(|&at| at < ordinal) {
+        "earlier state only"
+    } else if sketch {
+        "sketch edge"
+    } else {
+        "no captured state"
+    }
+}
+
 fn load(
     bundle: &Bundle,
     prefix: &str,
@@ -1004,6 +1079,7 @@ fn load_response(
         faces,
         live_faces,
         edges,
+        absent_edges: BTreeMap::new(),
         complete_vertices,
         vertices,
     })
@@ -1198,7 +1274,15 @@ impl State {
                     .as_str()
                     .ok_or_else(|| refuse("a deterministic id is not a string".into()))?;
                 if !stored.contains_key(native) {
-                    return Err(refuse(format!("deterministic {kind} id {native} is absent at this feature's rollback index")));
+                    let case = if kind == "edges" {
+                        self.absent_edges.get(native).map(String::as_str)
+                    } else {
+                        None
+                    };
+                    let detail = case
+                        .map(|case| format!("; {case}; no input edge identity is proved"))
+                        .unwrap_or_default();
+                    return Err(refuse(format!("deterministic {kind} id {native} is absent at this feature's rollback index{detail}")));
                 }
                 if !selected.insert(native) {
                     return Err(refuse("a deterministic selection repeats an id".into()));
@@ -1543,6 +1627,7 @@ impl State {
             },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),
+            absent_edges: BTreeMap::new(),
             complete_vertices: true,
             vertices: BTreeSet::new(),
             edges: edges

@@ -2134,6 +2134,9 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                 ProceduralSurfaceDefinition::Replica { source, .. } => {
                     s.surface_normal_reversed(source.as_str())
                 }
+                ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
+                    chart.is_some_and(geometry::WrittenChart::reverses_normal)
+                }
                 _ => false,
             };
             Some((id, reference, chart, reversed_normal))

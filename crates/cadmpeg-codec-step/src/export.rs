@@ -1557,6 +1557,23 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Records a loss about one region, which the note names by its id.
+    fn region_loss(&mut self, region: &str, code: StepLossCode, message: String) {
+        self.losses.push(code.note(message).with_entity(region));
+    }
+
+    fn region_relation_loss(
+        &mut self,
+        region: &str,
+        identity: String,
+        code: StepLossCode,
+        message: String,
+    ) {
+        if self.topology_relation_losses.insert(identity) {
+            self.region_loss(region, code, message);
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn build(&mut self) {
         self.build_with_workers(cadmpeg_core::parallelism());
@@ -3169,7 +3186,8 @@ impl<'a> Builder<'a> {
         }
         let outer = self.emit_shell_serial(outer_id.as_str(), closed, false);
         if outer.is_none() && !self.is_zero_area_shell(outer_id.as_str()) {
-            self.topology_relation_loss(
+            self.region_relation_loss(
+                region.id.as_str(),
                 format!("region:{}:outer-shell:{}", region.id, outer_id),
                 StepLossCode::RegionNoWritableOuterShell,
                 format!("region {} has no writable outer shell", region.id),
@@ -3184,7 +3202,8 @@ impl<'a> Builder<'a> {
             if let Some(void) = self.emit_shell_serial(sid.as_str(), closed, void_reversed) {
                 voids.push(void);
             } else if !self.is_zero_area_shell(sid.as_str()) {
-                self.topology_relation_loss(
+                self.region_relation_loss(
+                    region.id.as_str(),
                     format!("region:{}:void-shell:{}", region.id, sid),
                     StepLossCode::RegionOmittedVoidShell,
                     format!(
@@ -3206,7 +3225,8 @@ impl<'a> Builder<'a> {
             return;
         };
         if closed && !solid && !partial {
-            self.loss(
+            self.region_loss(
+                region.id.as_str(),
                 StepLossCode::RegionSolidReducedToSheet,
                 format!(
                     "region {} was written as a surface model because its solid shells are incomplete or open",
@@ -3440,7 +3460,8 @@ impl<'a> Builder<'a> {
             }
         }
         if !edges.is_empty() {
-            self.loss(
+            self.region_loss(
+                region.id.as_str(),
                 StepLossCode::RegionEdgesRecovered,
                 format!(
                     "region {} retained {} edges as wire geometry outside their original topology",
@@ -3486,7 +3507,8 @@ impl<'a> Builder<'a> {
         if points.is_empty() {
             return;
         }
-        self.loss(
+        self.region_loss(
+            region.id.as_str(),
             StepLossCode::RegionVerticesRecovered,
             format!(
                 "region {} retained {} vertices as points after their topology was omitted",

@@ -55,6 +55,7 @@ mod fusion_two_sided_extrude;
 mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
+mod inline_mesh;
 mod measured_geometry;
 mod modeling_history_slice;
 mod module_layering;
@@ -75,6 +76,7 @@ mod sidecarless_routes;
 mod sketch_regions;
 mod split_face_secondary_proof;
 mod state_picks;
+mod sweep_guide_rails;
 mod tracking_path_headers;
 mod treatment_losses;
 
