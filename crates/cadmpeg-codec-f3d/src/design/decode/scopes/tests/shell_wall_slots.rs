@@ -539,7 +539,10 @@ fn the_shifted_cornered_prefix_reads_its_flags_by_position_with_a_loss() {
                 )),
                 "{message}"
             );
-            assert_eq!(message.contains("offset 21"), head_flag == 1, "{message}");
+            assert!(
+                message.contains(&format!("Boolean {head_flag} at primary-header offset 21")),
+                "{message}"
+            );
             let slots = operation.wall_slots.unwrap();
             assert_eq!(slots.tangent_chain, tangent_chain == 1);
             assert_eq!(slots.rounded_corners, rounded_corners == 1);
@@ -563,27 +566,66 @@ fn the_shifted_cornered_prefix_reads_its_flags_by_position_with_a_loss() {
 }
 
 #[test]
-fn the_shifted_compact_prefix_names_a_set_boolean_after_its_head() {
-    let mut fixture = prefixed(Prefix::Compact, true, Some(INSIDE), None);
-    fixture.corrupt = Some((21, 1));
-    let (operation, losses) = fixture.decode_with_losses();
-    assert_eq!(operation.unwrap().thickness_record_index, INSIDE);
-    assert_eq!(losses.len(), 1);
-    assert!(
-        losses[0]
-            .message
-            .contains("Boolean 1 at primary-header offset 21"),
-        "{}",
-        losses[0].message
-    );
+fn the_shifted_compact_prefix_keeps_both_of_its_booleans() {
+    for head_flag in [0, 1] {
+        for flag in [0, 1] {
+            let mut fixture = prefixed(Prefix::Compact, true, Some(INSIDE), None);
+            fixture.flag = flag;
+            fixture.corrupt = Some((21, head_flag));
+            let (operation, losses) = fixture.decode_with_losses();
+            let operation = operation.unwrap();
+            assert_eq!(operation.thickness_record_index, INSIDE);
+            assert_eq!(
+                operation.prefix_flag,
+                Some(DesignShellPrefixFlag {
+                    value: head_flag == 1,
+                    offset: 21,
+                })
+            );
+            assert_eq!(losses.len(), 1);
+            let message = &losses[0].message;
+            for stored in [
+                format!("Boolean {flag} at byte 25 (primary-header offset 25"),
+                format!("Boolean {head_flag} at primary-header offset 21"),
+            ] {
+                assert!(message.contains(&stored), "{message}");
+            }
+        }
+    }
 }
 
 #[test]
-fn two_walls_need_two_scalars_and_a_further_reference() {
+fn the_unshifted_cornered_prefix_assumes_nothing() {
+    for tangent_chain in [0, 1] {
+        for rounded_corners in [0, 1] {
+            let mut fixture = Fixture::new(Some(INSIDE), Some(OUTSIDE));
+            fixture.tangent_chain = tangent_chain;
+            fixture.rounded_corners = rounded_corners;
+            let (operation, losses) = fixture.decode_with_losses();
+            assert_eq!(operation.unwrap().prefix_flag, None);
+            assert!(losses.is_empty(), "{losses:?}");
+        }
+    }
+}
+
+#[test]
+fn two_walls_of_one_scalar_read_only_in_the_unshifted_prefix() {
     for shifted in [false, true] {
         let mut same = prefixed(Prefix::Cornered, shifted, Some(INSIDE), Some(INSIDE));
         same.table = vec![GROUP, MEMBER, INSIDE, INSIDE];
-        assert_eq!(same.decode(), None);
+        let actual = same.decode();
+        assert_eq!(actual.is_some(), !shifted);
+        if let Some(actual) = actual {
+            assert_eq!(actual.thickness.get(), 0.25);
+            let outside = actual.wall_slots.unwrap().outside.unwrap();
+            assert_eq!(outside.thickness.get(), 0.25);
+        }
+    }
+}
+
+#[test]
+fn two_walls_need_a_further_reference() {
+    for shifted in [false, true] {
         let mut no_other = prefixed(Prefix::Cornered, shifted, Some(INSIDE), Some(OUTSIDE));
         no_other.table = vec![GROUP, INSIDE, OUTSIDE];
         assert_eq!(no_other.decode(), None);
@@ -604,8 +646,8 @@ fn the_compact_boolean_is_stored_reported_and_leaves_the_wall_direction() {
             assert_eq!(
                 operation.prefix_flag,
                 Some(DesignShellPrefixFlag {
-                    value: flag == 1,
-                    offset,
+                    value: flag == 1 && !shifted,
+                    offset: 48_192 + 21,
                 })
             );
             assert_eq!(losses.len(), 1);

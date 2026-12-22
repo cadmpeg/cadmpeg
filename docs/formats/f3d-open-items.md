@@ -3549,11 +3549,11 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-315. Boolean of the compact Shell prefix
 
-**Question.** Which `Shell` option does the Boolean before the wall slots of the compact prefix store?
+**Question.** Which `Shell` option does the Boolean before the wall slots of the compact prefix store, and where does this prefix store the corner type?
 
-**Known.** `f3d.md` §3.1 "One of two prefixes precedes the slots" defines the prefix and its shifted form. The byte is `0` or `1`. The present wall slot sets the wall direction: inside-slot scopes with either value of the byte add their walls inside the kept faces. The cornered prefix stores the tangent-chain Boolean at the same offset. The decoder stores the byte and its offset in the `prefix_flag` field of the native `Shell` operation and reports `feature.shell-prefix-flag-assumed` with the value and offset for each such scope.
+**Known.** `f3d.md` §3.1 "One of two prefixes precedes the slots" defines the prefix and its shifted form. The byte is `0` or `1`. The present wall slot sets the wall direction: inside-slot scopes with either value of the byte add their walls inside the kept faces. The unshifted cornered prefix stores the tangent-chain Boolean at offset 21, where the unshifted compact prefix stores this byte. The decoder reports `feature.shell-prefix-flag-assumed` with the value and offset of the byte for each such scope. The `prefix_flag` field of the native `Shell` operation stores the Boolean at offset 21 and its offset; in the shifted form that is the Boolean of DR-625, and the report alone gives this byte. The neutral `Shell` states no corner type.
 
-**Need.** Controlled saves of one `Shell` in the compact prefix that change only the tangent-chain option.
+**Need.** Controlled saves of one `Shell` in the compact prefix that change only the tangent-chain option, and saves that change only the corner type.
 
 **Conflict.** None.
 
@@ -3563,7 +3563,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Known.** `f3d.md` §3.1 "After the slots and their zero bytes" defines the count and the marked references, which are outside the ordered reference table. Each referenced record stores a 36-code-unit LP-UTF16 GUID, a marked reference, and a marked reference to the owning `Shell` scope. The decoder keeps their record indices in `auxiliary_references`, projects the `Shell` from its wall slot and face group, and reports `feature.shell-auxiliary-references-native`.
 
-**Need.** Controlled saves of one `Shell` with zero, one, and two auxiliary references, with the result bodies, that show the user action which adds each reference.
+**Need.** Controlled saves of one `Shell` with zero, one, and two auxiliary references, with the result bodies, that show the user action which adds each reference, and a save of an unshifted prefix with a nonzero count.
 
 **Conflict.** None.
 
@@ -3599,15 +3599,15 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-625. Option bytes of the shifted Shell prefixes
 
-**Question.** Do the bytes at offsets 25 and 26 of the shifted cornered `Shell` prefix store the tangent-chain and corner Booleans, is the inside slot first when offset 26 is `1`, and what does the Boolean at offset 21 of the shifted prefixes select?
+**Question.** Do the bytes at offsets 25 and 26 of the shifted cornered `Shell` prefix store the tangent-chain and corner Booleans, is the inside slot first when offset 26 is `1`, what does the Boolean at offset 21 of the shifted prefixes select, and which fields preserve the wall direction when the envelope tail is incomplete?
 
-**Known.** `f3d.md` §3.1 "Both prefixes have a shifted form" gives the bytes at offsets 25 and 26 the positions of the tangent-chain and corner Booleans of the cornered prefix, four bytes later. The slots follow them, inside first when offset 26 is `0`. The unshifted prefix stores `1` for rounded corners. A new `Shell` with rounded corners uses the unshifted form, also after an edit of its thickness, of the timeline position, of its suppression, or of a feature before it.
+**Known.** `f3d.md` §3.1 "Both prefixes have a shifted form" gives the offsets. The bytes at offsets 25 and 26 lie four bytes after the tangent-chain and corner Booleans of the unshifted cornered prefix, and the slots follow them as in that prefix, inside first when offset 26 is `0`. The unshifted prefix stores `1` for rounded corners. A new `Shell` with rounded corners uses the unshifted form, also after an edit of its thickness, of the timeline position, of its suppression, or of a feature before it.
 
-**Need.** Saves of one `Shell` in the shifted cornered form that change only the tangent chain and only the corner type, and the condition that makes a save use the shifted form.
+**Need.** Saves of one `Shell` in the shifted cornered form that change only the tangent chain and only the corner type, the condition that makes a save use the shifted form, and scopes with an incomplete tail.
 
 **Conflict.** None.
 
-**Note.** The decoder reads offsets 25 and 26 of the shifted cornered prefix by their positions and reports `feature.shell-prefix-flag-assumed`. It keeps the Boolean at offset 21 in the `prefix_flag` field of the native `Shell` operation. When offset 26 is `1`, it reads the slots inside first and also reports `feature.shell-slot-order-assumed`. In the shifted compact prefix, the `feature.shell-prefix-flag-assumed` note names offset 21 when it stores `1`.
+**Note.** The decoder reads offsets 25 and 26 of the shifted cornered prefix by their positions and reports `feature.shell-prefix-flag-assumed`. It keeps the Boolean at offset 21 in the `prefix_flag` field of the native `Shell` operation. When offset 26 is `1`, it reads the slots inside first and also reports `feature.shell-slot-order-assumed`. In the shifted compact prefix, the `feature.shell-prefix-flag-assumed` note and the `prefix_flag` field also give the Boolean at offset 21. A shifted cornered scope whose two slots name one scalar stays native. Partial Shell projection reports `feature.native-value-omitted`. Unresolved values and selections remain in `shell:source` with their references and byte locations.
 
 ### DR-4386. Selected faces of a stored tangent chain
 

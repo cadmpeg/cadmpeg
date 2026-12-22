@@ -857,7 +857,7 @@ pub(crate) mod shell_wall_slot_scope_prefix {
 /// Spec §3.1. Record length 27 B.
 ///
 /// ```text
-/// Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 27. The shifted compact prefix has no corner Boolean, and its slots start at offset 26.
+/// Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 27. The shifted compact prefix has no second Boolean, and its slots start at offset 26.
 /// ```
 pub(crate) mod shell_shifted_wall_slot_scope_prefix {
     /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
@@ -870,10 +870,10 @@ pub(crate) mod shell_shifted_wall_slot_scope_prefix {
     pub(crate) const HEAD_FLAG: usize = 21;
     /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
     pub(crate) const ZERO_RUN_3: usize = 22;
-    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
-    pub(crate) const TANGENT_CHAIN: usize = 25;
-    /// Offset of `rounded_corners` (`u8`). Spec §3.1.
-    pub(crate) const ROUNDED_CORNERS: usize = 26;
+    /// Offset of `option_flag` (`u8`). Spec §3.1.
+    pub(crate) const OPTION_FLAG: usize = 25;
+    /// Offset of `second_option_flag` (`u8`). Spec §3.1.
+    pub(crate) const SECOND_OPTION_FLAG: usize = 26;
 }
 
 /// Byte offsets for the `copy_paste_bodies_scope_prefix` record.

@@ -2190,7 +2190,7 @@ kind = "byte"
 section = "3.1"
 anchor = "Both prefixes have a shifted form"
 size = 27
-note = "Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 27. The shifted compact prefix has no corner Boolean, and its slots start at offset 26."
+note = "Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 27. The shifted compact prefix has no second Boolean, and its slots start at offset 26."
 
 [[record.field]]
 name = "indexed_header"
@@ -2229,18 +2229,18 @@ source = "spec"
 anchor = "offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero"
 
 [[record.field]]
-name = "tangent_chain"
+name = "option_flag"
 offset = 25
 type = "u8"
 source = "spec"
-anchor = "The Boolean is then at offset 25"
+anchor = "The shifted compact prefix stores a Boolean at offset 25"
 
 [[record.field]]
-name = "rounded_corners"
+name = "second_option_flag"
 offset = 26
 type = "u8"
 source = "spec"
-anchor = "each later field lies four bytes after its offset above"
+anchor = "The shifted cornered prefix stores a Boolean at offset 25 and a Boolean at offset 26"
 
 [[record]]
 name = "copy_paste_bodies_scope_prefix"

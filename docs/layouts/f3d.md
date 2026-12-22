@@ -764,7 +764,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 27 B
 
-Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 27. The shifted compact prefix has no corner Boolean, and its slots start at offset 26.
+Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 27. The shifted compact prefix has no second Boolean, and its slots start at offset 26.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thicken_shell.rs`
@@ -776,8 +776,8 @@ Parsed by:
 | 20 | 1 | `head` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero · value `1` |
 | 21 | 1 | `head_flag` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero |
 | 22 | 3 | `zero_run_3` | `bytes[3]` | little | spec | offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero |
-| 25 | 1 | `tangent_chain` | `u8` | little | spec | The Boolean is then at offset 25 |
-| 26 | 1 | `rounded_corners` | `u8` | little | spec | each later field lies four bytes after its offset above |
+| 25 | 1 | `option_flag` | `u8` | little | spec | The shifted compact prefix stores a Boolean at offset 25 |
+| 26 | 1 | `second_option_flag` | `u8` | little | spec | The shifted cornered prefix stores a Boolean at offset 25 and a Boolean at offset 26 |
 
 ## `copy_paste_bodies_scope_prefix`
 
