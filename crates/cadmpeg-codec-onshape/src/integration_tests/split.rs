@@ -311,7 +311,7 @@ fn split_controls_and_extension() {
     for (key, value, accepted, reason) in [
         ("inactiveTrim", json!(false), true, "inactiveTrim"),
         ("activeTrim", json!(true), false, "activeTrim"),
-        ("keepTools", json!(false), false, "consuming"),
+        ("keepTools", json!(false), false, "tool: "),
         ("splitType", json!("FACE"), false, "projectionType"),
         ("extendToCompletion", json!(true), true, ""),
     ] {
@@ -1057,7 +1057,7 @@ fn a_revolve_axis_on_a_cylindrical_face_keeps_its_dependency_and_no_fallback_los
     review::validate(result);
 }
 
-fn input_face_split(target: &str, tool: Value) -> Vec<u8> {
+fn input_face_split(target: &str, tool: &Value) -> Vec<u8> {
     review::edit(
         &bundle(
             "splitPart",
@@ -1081,7 +1081,7 @@ fn input_face_split(target: &str, tool: Value) -> Vec<u8> {
 
 #[test]
 fn split_part_resolves_unclassified_face_at_input() {
-    let result = review::decode(&input_face_split("body", query("tool", "splitter")));
+    let result = review::decode(&input_face_split("body", &query("tool", "splitter")));
     let op = review::design_operation(result.ir(), "Corner round");
     assert_eq!(op["kind"], "split");
     assert_eq!(op["value"]["mode"]["method"]["kind"], "intersect");
@@ -1105,7 +1105,7 @@ fn split_part_refuses_operands_absent_at_input() {
     ] {
         let mut tool = query("tool", "splitter");
         tool["queries"][0]["deterministicIds"] = json!(ids);
-        let result = review::decode(&input_face_split(target, tool));
+        let result = review::decode(&input_face_split(target, &tool));
         assert_eq!(
             review::design_operation(result.ir(), "Corner round")["kind"],
             "unresolved"
