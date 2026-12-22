@@ -781,6 +781,70 @@ fn the_shared_ceiling_bounds_remaining_body_proofs() {
     );
 }
 
+/// Every sequence of two comparisons over three states, the newest of which
+/// updates slot 1, deletes slot 2 and inserts slot 11.
+#[test]
+fn state_revisions_do_not_depend_on_the_earlier_comparisons() {
+    use crate::history_records::AsmEntityVersion;
+
+    let revisions = [
+        vec![(1, 1), (2, 2), (3, 3)],
+        vec![(1, 1), (2, 102), (3, 3)],
+        vec![(1, 201), (3, 3), (11, 211)],
+    ];
+    let source = three_state_history(true);
+    let states = source
+        .states()
+        .iter()
+        .zip(revisions.iter().rev())
+        .map(|(state, rows)| {
+            let versions = rows
+                .iter()
+                .map(|&(entity_ref, record_ref)| AsmEntityVersion {
+                    entity_ref,
+                    record_ref,
+                })
+                .collect();
+            (
+                state.clone(),
+                Some(AsmHistoricalTopology::default()),
+                versions,
+            )
+        })
+        .collect();
+    let history = crate::test_support::history::history(source.id.clone(), 0, None, false, states);
+    let state = |rank: usize| &history.states()[2 - rank];
+    let rows = |found: StateRevisions<'_>| {
+        (0..=11)
+            .filter_map(|slot| Some((slot, *found.get(slot)?)))
+            .collect::<Vec<_>>()
+    };
+    let pairs = (0..3)
+        .flat_map(|before| (0..3).map(move |after| (before, after)))
+        .collect::<Vec<_>>();
+    for first in &pairs {
+        for second in &pairs {
+            let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
+            let mut replay = Revisions::new(&history);
+            for &(before, after) in [first, second] {
+                let older = rows(replay.at(state(before), &work).unwrap());
+                let newer = rows(replay.after(state(before), state(after), &work).unwrap());
+                assert_eq!(older, revisions[before], "{first:?} then {second:?}");
+                assert_eq!(newer, revisions[after], "{first:?} then {second:?}");
+            }
+        }
+    }
+    let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
+    let mut replay = Revisions::new(&history);
+    replay.at(state(1), &work).unwrap();
+    replay.after(state(1), state(2), &work).unwrap();
+    let paid = work.remaining();
+    replay.at(state(1), &work).unwrap();
+    replay.after(state(1), state(2), &work).unwrap();
+    replay.at(state(2), &work).unwrap();
+    assert_eq!(work.remaining(), paid, "a replayed transition is paid once");
+}
+
 #[test]
 fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     let history = history();
@@ -1165,7 +1229,7 @@ fn body_record_equality_ignores_attribute_links_and_native_keys_and_keeps_change
             let found = versions.at(&history.states()[index], &budget).unwrap();
             for slot in topology(false).slots() {
                 assert_eq!(
-                    found.get(&slot),
+                    found.get(slot),
                     Some(&(slot + offset)),
                     "state {index}, slot {slot}"
                 );

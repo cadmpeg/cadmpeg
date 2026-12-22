@@ -14,7 +14,9 @@ use crate::history_records::chain::SlidingTopologies;
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::PlacedState;
 use crate::history_records::tail::TailRecord;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::history_records::{
+    AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
+};
 use crate::loss::F3dLossCode;
 
 /// Reserve work for state chains and cached body lookups.
@@ -1307,19 +1309,19 @@ fn same_body(
     rows!(19, curve_axes, curve);
     rows!(20, edge_samples, edge);
     rows!(21, face_samples, face);
-    let lookup = |versions: Option<&FastMap<i64, i64>>, topology: &AsmHistoricalTopology| {
+    let lookup = |versions: Option<StateRevisions<'_>>, topology: &AsmHistoricalTopology| {
         left_slots
             .iter()
             .map(|slot| {
                 work.charge_by(1);
                 versions
                     .filter(|_| topology.has_slot(*slot))
-                    .and_then(|versions| versions.get(slot).copied())
+                    .and_then(|versions| versions.get(*slot).copied())
             })
             .collect::<Vec<_>>()
     };
     let older = lookup(revisions.at(before, work), left);
-    let newer = lookup(revisions.at(after, work), right);
+    let newer = lookup(revisions.after(before, after, work), right);
     older.into_iter().zip(newer).all(|(older, newer)| {
         older
             .and_then(|revision| archive.get(&revision))
@@ -1378,10 +1380,14 @@ fn attribute_only(
     )) {
         return false;
     }
-    let lookup = |versions: &FastMap<i64, i64>, slots: &[i64]| {
+    let lookup = |versions: StateRevisions<'_>, slots: &[i64]| {
         slots
             .iter()
-            .map(|slot| versions.get(slot).and_then(|revision| cached.get(revision)))
+            .map(|slot| {
+                versions
+                    .get(*slot)
+                    .and_then(|revision| cached.get(revision))
+            })
             .collect::<Vec<_>>()
     };
     let Some((old_updated, old_deleted)) = revisions
@@ -1390,7 +1396,7 @@ fn attribute_only(
     else {
         return false;
     };
-    let Some((new_updated, new_inserted)) = revisions.at(after, work).map(|new| {
+    let Some((new_updated, new_inserted)) = revisions.after(before, after, work).map(|new| {
         (
             lookup(new, &records.updated),
             lookup(new, &records.inserted),
@@ -1436,6 +1442,31 @@ struct Revisions<'h> {
     order: Vec<usize>,
     applied: usize,
     versions: FastMap<i64, i64>,
+    ahead: Option<RevisionChanges>,
+}
+
+/// The revision of each slot that the states of rank `first..end` change,
+/// `None` for a slot they delete.
+struct RevisionChanges {
+    first: usize,
+    end: usize,
+    slots: FastMap<i64, Option<i64>>,
+}
+
+/// The record revision of each slot after one state.
+#[derive(Clone, Copy)]
+struct StateRevisions<'r> {
+    versions: &'r FastMap<i64, i64>,
+    ahead: Option<&'r FastMap<i64, Option<i64>>>,
+}
+
+impl<'r> StateRevisions<'r> {
+    fn get(self, slot: i64) -> Option<&'r i64> {
+        match self.ahead.and_then(|ahead| ahead.get(&slot)) {
+            Some(changed) => changed.as_ref(),
+            None => self.versions.get(&slot),
+        }
+    }
 }
 
 impl<'h> Revisions<'h> {
@@ -1461,26 +1492,44 @@ impl<'h> Revisions<'h> {
             order,
             applied: 0,
             versions: FastMap::default(),
+            ahead: None,
             nodes,
         }
     }
 
+    /// The transition of the state of rank `rank`, paid for from `work`.
+    fn transition(&self, rank: usize, work: &WorkBudget) -> Option<&'h AsmHistoricalTransition> {
+        let index = *self.order.get(rank)?;
+        let delta = self.history.states().get(index)?.transition.as_ref()?;
+        work.charge_by(work_units(
+            delta.records.deleted.len() + delta.record_revisions.len(),
+        ))
+        .then_some(delta)
+    }
+
     /// The revisions after `state`. `None` when `state` is not in the chain,
     /// a state up to it has no transition, or `work` runs out.
-    fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<&FastMap<i64, i64>> {
+    fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<StateRevisions<'_>> {
         let rank = *self.ranks.get(&std::ptr::from_ref(state))?;
         if self.applied > rank + 1 {
             self.applied = 0;
             self.versions.clear();
         }
         while self.applied <= rank {
-            let index = *self.order.get(self.applied)?;
-            let delta = self.history.states().get(index)?.transition.as_ref()?;
-            if !work.charge_by(work_units(
-                delta.records.deleted.len() + delta.record_revisions.len(),
-            )) {
-                return None;
+            if let Some(ahead) = self
+                .ahead
+                .take_if(|ahead| ahead.first == self.applied && ahead.end <= rank + 1)
+            {
+                for (slot, revision) in ahead.slots {
+                    match revision {
+                        Some(revision) => self.versions.insert(slot, revision),
+                        None => self.versions.remove(&slot),
+                    };
+                }
+                self.applied = ahead.end;
+                continue;
             }
+            let delta = self.transition(self.applied, work)?;
             for slot in &delta.records.deleted {
                 self.versions.remove(slot);
             }
@@ -1492,7 +1541,49 @@ impl<'h> Revisions<'h> {
             );
             self.applied += 1;
         }
-        Some(&self.versions)
+        Some(StateRevisions {
+            versions: &self.versions,
+            ahead: None,
+        })
+    }
+
+    /// The revisions after `state`, held as the changes since `before`, so
+    /// that a later request for `before` replays nothing. `None` as for
+    /// [`Self::at`].
+    fn after(
+        &mut self,
+        before: &AsmDeltaState,
+        state: &AsmDeltaState,
+        work: &WorkBudget,
+    ) -> Option<StateRevisions<'_>> {
+        let first = *self.ranks.get(&std::ptr::from_ref(before))? + 1;
+        let end = *self.ranks.get(&std::ptr::from_ref(state))? + 1;
+        if end <= first {
+            return self.at(state, work);
+        }
+        self.at(before, work)?;
+        if !self
+            .ahead
+            .as_ref()
+            .is_some_and(|ahead| ahead.first == first && ahead.end == end)
+        {
+            let mut slots = FastMap::default();
+            for rank in first..end {
+                let delta = self.transition(rank, work)?;
+                slots.extend(delta.records.deleted.iter().map(|slot| (*slot, None)));
+                slots.extend(
+                    delta
+                        .record_revisions
+                        .iter()
+                        .map(|row| (row.entity_ref, Some(row.record_ref))),
+                );
+            }
+            self.ahead = Some(RevisionChanges { first, end, slots });
+        }
+        Some(StateRevisions {
+            versions: &self.versions,
+            ahead: self.ahead.as_ref().map(|ahead| &ahead.slots),
+        })
     }
 }
 

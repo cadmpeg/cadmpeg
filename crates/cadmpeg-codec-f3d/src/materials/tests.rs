@@ -1741,6 +1741,41 @@ fn a_body_node_candidate_reads_the_strings_between_the_marker_and_the_visual_tok
     );
 }
 
+/// Each sequence of up to seven strings over a marker, two nodes and an
+/// unnamed string, read at every token by one window and by a direct scan.
+#[test]
+fn a_moving_body_node_window_reads_the_strings_of_each_token() {
+    const APPEARANCE_MARKER: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
+    const VALUES: [&str; 4] = [APPEARANCE_MARKER, "Node-A", "node-b", "other"];
+    let nodes = std::collections::HashMap::from([
+        ("node-a".to_string(), 7u64),
+        ("node-b".to_string(), 9u64),
+    ]);
+    for case in 0..VALUES.len().pow(7) {
+        let strings = (0..7)
+            .map(|place| {
+                let value = VALUES[case / VALUES.len().pow(place) % VALUES.len()];
+                (0usize, value.to_string())
+            })
+            .collect::<Vec<_>>();
+        let mut window = crate::materials::BodyNodeWindow::new(&strings, &nodes);
+        for token in 0..strings.len() {
+            let named = strings[..=token]
+                .iter()
+                .rposition(|(_, value)| value == APPEARANCE_MARKER)
+                .map(|marker| {
+                    strings[marker.saturating_sub(3)..token]
+                        .iter()
+                        .filter_map(|(_, value)| nodes.get(&value.to_lowercase()).copied())
+                        .collect::<std::collections::BTreeSet<_>>()
+                })
+                .unwrap_or_default();
+            let expected = named.first().copied().filter(|_| named.len() == 1);
+            assert_eq!(window.candidate(token), expected, "{strings:?} at {token}");
+        }
+    }
+}
+
 #[test]
 fn a_protein_appearance_record_truncated_past_its_guid_is_refused() {
     // The record states its schema and GUID and then declares a third string

@@ -562,6 +562,7 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
         Some(result)
     }
 
+    #[cfg(test)]
     fn apply(&self, family: &mut Vec<R>) -> Result<(), AsmTransitionError> {
         self.apply_inner(family, false)
     }
@@ -1396,11 +1397,21 @@ impl AsmHistoricalTransition {
                 return Err(AsmTransitionError::InvalidUpdate);
             }
         }
-        let delta = AsmHistoricalRowDelta {
-            set: self.record_revisions.clone(),
-            removed: self.records.deleted.clone(),
-        };
-        delta.apply(versions).map_err(|error| match error {
+        if self.record_revisions.is_empty() && self.records.deleted.is_empty() {
+            return Ok(());
+        }
+        if !ordered_keys(versions) {
+            return Err(AsmTransitionError::UnsortedFamily);
+        }
+        replace_key_runs(
+            versions,
+            |row| row.entity_ref,
+            self.record_revisions
+                .iter()
+                .map(|row| (row.entity_ref, std::slice::from_ref(row))),
+            &self.records.deleted,
+        )
+        .map_err(|error| match error {
             AsmTransitionError::RemovedRowAbsent => AsmTransitionError::DeletedAbsent,
             error => error,
         })
@@ -1620,6 +1631,23 @@ impl AsmHistoricalTopology {
         .copied()
         .collect()
     }
+}
+
+/// The most record versions that a replay of the states holds after a state.
+fn peak_versions(states: &[AsmDeltaState], ordinals_newest_first: &[usize]) -> usize {
+    ordinals_newest_first
+        .iter()
+        .rev()
+        .filter_map(|&ordinal| states.get(ordinal)?.transition.as_ref())
+        .scan(0usize, |held, transition| {
+            *held = held
+                .checked_add(transition.records.inserted.len())
+                .and_then(|held| held.checked_sub(transition.records.deleted.len()))
+                .unwrap_or(0);
+            Some(*held)
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 fn reserve_topology_prefix(
@@ -1931,6 +1959,13 @@ fn reserve_topology_prefix(
             }
         };
     }
+    macro_rules! finish_reserve_shared {
+        ($field:ident, $idx:expr) => {
+            if peak[$idx] > start[$idx] {
+                topology.$field.reserve_total(peak[$idx]);
+            }
+        };
+    }
     finish_reserve!(bodies, 0);
     finish_reserve!(regions, 1);
     finish_reserve!(shells, 2);
@@ -1943,31 +1978,31 @@ fn reserve_topology_prefix(
     finish_reserve!(surfaces, 9);
     finish_reserve!(curves, 10);
     finish_reserve!(pcurves, 11);
-    finish_reserve!(surface_radii, 12);
-    finish_reserve!(surface_cylinders, 13);
-    finish_reserve!(surface_planes, 14);
-    finish_reserve!(surface_axes, 15);
-    finish_reserve!(surface_cones, 16);
-    finish_reserve!(curve_axes, 17);
-    finish_reserve!(body_regions, 18);
-    finish_reserve!(region_shells, 19);
-    finish_reserve!(shell_faces, 20);
-    finish_reserve!(shell_wire_edges, 21);
-    finish_reserve!(shell_free_vertices, 22);
-    finish_reserve!(body_design_links, 23);
-    finish_reserve!(face_loops, 24);
-    finish_reserve!(loop_coedges, 25);
-    finish_reserve!(coedge_topology, 26);
-    finish_reserve!(edge_vertices, 27);
-    finish_reserve!(face_surfaces, 28);
-    finish_reserve!(face_senses, 29);
-    finish_reserve!(vertex_points, 30);
-    finish_reserve!(edge_curves, 31);
-    finish_reserve!(coedge_pcurves, 32);
-    finish_reserve!(point_positions, 33);
-    finish_reserve!(edge_samples, 34);
-    finish_reserve!(face_samples, 35);
-    finish_reserve!(persistent_subentity_tags, 36);
+    finish_reserve_shared!(surface_radii, 12);
+    finish_reserve_shared!(surface_cylinders, 13);
+    finish_reserve_shared!(surface_planes, 14);
+    finish_reserve_shared!(surface_axes, 15);
+    finish_reserve_shared!(surface_cones, 16);
+    finish_reserve_shared!(curve_axes, 17);
+    finish_reserve_shared!(body_regions, 18);
+    finish_reserve_shared!(region_shells, 19);
+    finish_reserve_shared!(shell_faces, 20);
+    finish_reserve_shared!(shell_wire_edges, 21);
+    finish_reserve_shared!(shell_free_vertices, 22);
+    finish_reserve_shared!(body_design_links, 23);
+    finish_reserve_shared!(face_loops, 24);
+    finish_reserve_shared!(loop_coedges, 25);
+    finish_reserve_shared!(coedge_topology, 26);
+    finish_reserve_shared!(edge_vertices, 27);
+    finish_reserve_shared!(face_surfaces, 28);
+    finish_reserve_shared!(face_senses, 29);
+    finish_reserve_shared!(vertex_points, 30);
+    finish_reserve_shared!(edge_curves, 31);
+    finish_reserve_shared!(coedge_pcurves, 32);
+    finish_reserve_shared!(point_positions, 33);
+    finish_reserve_shared!(edge_samples, 34);
+    finish_reserve_shared!(face_samples, 35);
+    finish_reserve_shared!(persistent_subentity_tags, 36);
 }
 
 impl AsmHistory {
@@ -2047,6 +2082,7 @@ impl AsmHistory {
         let mut topology = AsmHistoricalTopology::default();
         reserve_topology_prefix(&self.states, &order, &mut topology);
         let mut versions = Vec::new();
+        drop(versions.try_reserve(peak_versions(&self.states, &order)));
         for index in order.into_iter().rev() {
             let transition = self.states[index]
                 .transition
@@ -2291,6 +2327,11 @@ impl AsmHistory {
                         order.len() - 1 - at,
                         Arc::new(materialized.clone()),
                     ));
+                    reserve_topology_prefix(
+                        &self.states,
+                        &slice[offset - offset.min(spacing)..offset],
+                        &mut materialized,
+                    );
                 }
             }
             Some(Arc::new(materialized))
@@ -2461,6 +2502,12 @@ impl AsmHistory {
                 cache.checkpoint(ordinal, rank, &arc);
                 drop(cache_guard);
                 (guard.notify)(rank / spacing);
+                let next = order.len()
+                    - 1
+                    - rank
+                        .checked_add(spacing)
+                        .map_or(target_rank, |next| next.min(target_rank));
+                reserve_topology_prefix(&self.states, &order[next..pos], &mut materialized);
             }
         }
         drop(guard);

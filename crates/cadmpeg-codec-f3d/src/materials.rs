@@ -1878,6 +1878,7 @@ fn is_lowercase_guid(value: &str) -> bool {
 fn collect_browser_body_appearances(bytes: &[u8]) -> Vec<(u64, DesignVisualToken)> {
     let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
     let strings = lp_utf16_strings(bytes);
+    let mut window = BodyNodeWindow::new(&strings, &nodes);
     let mut out = Vec::new();
     for (index, (_, marker)) in strings.iter().enumerate() {
         // The visual token is the string before the marker, so a marker at the
@@ -1894,7 +1895,7 @@ fn collect_browser_body_appearances(bytes: &[u8]) -> Vec<(u64, DesignVisualToken
         let Ok(visual) = DesignVisualToken::try_from(visual_text) else {
             continue;
         };
-        if let Some(entity_suffix) = body_node_candidate(&strings, visual_index, &nodes) {
+        if let Some(entity_suffix) = window.candidate(visual_index) {
             out.push((entity_suffix, visual));
         }
     }
@@ -1934,43 +1935,86 @@ pub(crate) fn browser_body_appearances(
     dedup_browser_body_appearances(ctx, collect_browser_body_appearances(bytes))
 }
 
-/// The browser-node entity the strings before one visual token name.
-///
-/// `visual_index` is the index of the visual token itself, which
-/// `browser_body_appearances` proved is the string before the marker. The
-/// candidate window is the strings between the appearance marker and that
-/// token, so the token's own index bounds it and no index is derived twice.
+/// The browser-node entities a run of strings names.
+#[derive(Clone, Copy)]
+enum NamedEntity {
+    None,
+    One(u64),
+    Several,
+}
+
+/// The candidate window of successive visual tokens: the three strings before
+/// the last appearance marker at or before the token, and every string from
+/// that marker to the token, which is outside it.
+struct BodyNodeWindow<'a> {
+    strings: &'a [(usize, String)],
+    nodes: &'a std::collections::HashMap<String, u64>,
+    /// The end of the window.
+    end: usize,
+    /// The entities the window names, where a marker opens one.
+    named: Option<NamedEntity>,
+}
+
+impl<'a> BodyNodeWindow<'a> {
+    fn new(
+        strings: &'a [(usize, String)],
+        nodes: &'a std::collections::HashMap<String, u64>,
+    ) -> Self {
+        Self {
+            strings,
+            nodes,
+            end: 0,
+            named: None,
+        }
+    }
+
+    /// The one entity the window of the token at `visual_index` names. The
+    /// indexes of successive calls do not decrease.
+    fn candidate(&mut self, visual_index: usize) -> Option<u64> {
+        const APPEARANCE_MARKER: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
+        for index in self.end..=visual_index {
+            if self.strings[index].1 == APPEARANCE_MARKER {
+                self.named = Some(NamedEntity::None);
+                for before in index - index.min(3)..index {
+                    self.include(before);
+                }
+            }
+            if index < visual_index {
+                self.include(index);
+            }
+        }
+        self.end = visual_index;
+        match self.named {
+            Some(NamedEntity::One(entity)) => Some(entity),
+            Some(NamedEntity::None | NamedEntity::Several) | None => None,
+        }
+    }
+
+    fn include(&mut self, index: usize) {
+        let Some(named) = &mut self.named else {
+            return;
+        };
+        if matches!(named, NamedEntity::Several) {
+            return;
+        }
+        let Some(&entity) = self.nodes.get(&self.strings[index].1.to_ascii_lowercase()) else {
+            return;
+        };
+        *named = match *named {
+            NamedEntity::None => NamedEntity::One(entity),
+            NamedEntity::One(previous) if previous == entity => NamedEntity::One(entity),
+            NamedEntity::One(_) | NamedEntity::Several => NamedEntity::Several,
+        };
+    }
+}
+
+#[cfg(test)]
 fn body_node_candidate(
     strings: &[(usize, String)],
     visual_index: usize,
     nodes: &std::collections::HashMap<String, u64>,
 ) -> Option<u64> {
-    const APPEARANCE_MARKER: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
-    let marker = strings[..=visual_index]
-        .iter()
-        .rposition(|(_, value)| value == APPEARANCE_MARKER)?;
-    // Include the three strings before the marker and every string after it.
-    let mut first = None;
-    for (_, (_, candidate)) in strings[..visual_index]
-        .iter()
-        .enumerate()
-        .filter(|(ordinal, _)| *ordinal >= marker || ordinal.abs_diff(marker) <= 3)
-    {
-        let mut folded = String::new();
-        folded.extend(
-            candidate
-                .chars()
-                .map(|character| character.to_ascii_lowercase()),
-        );
-        let Some(&entity) = nodes.get(&folded) else {
-            continue;
-        };
-        if first.is_some_and(|previous| previous != entity) {
-            return None;
-        }
-        first = Some(entity);
-    }
-    first
+    BodyNodeWindow::new(strings, nodes).candidate(visual_index)
 }
 
 /// Admit an appearance asset GUID as an appearance identity key.

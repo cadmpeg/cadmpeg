@@ -221,6 +221,27 @@ fn run(
     Vec<(FeatureId, BodyKind)>,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    let (_, kinds, losses) = run_states(
+        bytes,
+        width,
+        &std::iter::repeat_n(state, count).collect::<Vec<_>>(),
+        work,
+    );
+    (kinds, losses)
+}
+
+/// [`read_kinds`] for a want of the body of slot 1 at each of `states`, with
+/// a work cap of `work`.
+fn run_states(
+    bytes: &[u8],
+    width: RefWidth,
+    states: &[i64],
+    work: usize,
+) -> (
+    Vec<usize>,
+    Vec<(FeatureId, BodyKind)>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
     let mut allowance = u64::MAX;
@@ -236,8 +257,9 @@ fn run(
     .unwrap();
     history.retain_state_headers();
     let feature = FeatureId::mint("f3d:model:feature#base").unwrap();
-    let wants = (0..count)
-        .map(|_| Want {
+    let wants = states
+        .iter()
+        .map(|&state| Want {
             feature: &feature,
             state,
             slot: 1,
@@ -245,7 +267,7 @@ fn run(
         .collect::<Vec<_>>();
     let mut kinds = Vec::new();
     let mut losses = Vec::new();
-    read_kinds(
+    let decoded = read_kinds(
         &ctx,
         bytes,
         &history,
@@ -255,7 +277,7 @@ fn run(
         &mut losses,
     )
     .unwrap();
-    (kinds, losses)
+    (decoded, kinds, losses)
 }
 
 fn solid() -> (FeatureId, BodyKind) {
@@ -275,6 +297,21 @@ fn a_body_reads_at_an_earlier_state_and_at_the_last_one() {
             assert_eq!(kinds, [solid()], "state {state}");
         }
     }
+}
+
+#[test]
+fn one_walk_reads_the_wants_of_each_state_and_names_those_it_decodes() {
+    let bytes = carrier_bytes(RefWidth::Four);
+    let (mut decoded, kinds, losses) = run_states(
+        &bytes,
+        RefWidth::Four,
+        &[12, 99, 13, 12],
+        MAX_HISTORY_BODY_WORK,
+    );
+    decoded.sort_unstable();
+    assert_eq!(decoded, [0, 2, 3], "no state is numbered 99");
+    assert_eq!(kinds, [solid(), solid(), solid()]);
+    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]

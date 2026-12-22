@@ -457,7 +457,6 @@ fn encode_wire_body_smbh(
         native_ref(
             &mut records,
             owner_attribute_ref(
-                target,
                 attributes,
                 AttributeOwner::Body(body),
                 ordinal,
@@ -987,7 +986,6 @@ fn encode_face_topology_smbh(
         native_ref(
             &mut records,
             owner_attribute_ref(
-                target,
                 attributes,
                 AttributeOwner::Body(body),
                 body_ordinal,
@@ -1156,7 +1154,6 @@ fn encode_face_topology_smbh(
         native_ref(
             &mut records,
             owner_attribute_ref(
-                target,
                 attributes,
                 AttributeOwner::Face(face),
                 face_ordinal_global,
@@ -1453,7 +1450,6 @@ fn encode_face_topology_smbh(
         native_ref(
             &mut records,
             link_chain_attribute_ref(
-                target,
                 attributes,
                 &cadmpeg_ir::attributes::AttributeTarget::Coedge(coedge.id.clone()),
                 attribute_start,
@@ -1804,14 +1800,13 @@ fn encode_source_less_edges_vertices_points(
             },
         )?;
         let persistent =
-            edge_persistent_attribute_ref(target, attributes, edge, edge_ordinal, attribute_start)?;
+            edge_persistent_attribute_ref(attributes, edge, edge_ordinal, attribute_start)?;
         native_ref(
             records,
             if let Some(reference) = persistent {
                 reference
             } else {
                 link_chain_attribute_ref(
-                    target,
                     attributes,
                     &cadmpeg_ir::attributes::AttributeTarget::Edge(edge.id.clone()),
                     attribute_start,
@@ -1854,7 +1849,6 @@ fn encode_source_less_edges_vertices_points(
         native_ref(
             records,
             link_chain_attribute_ref(
-                target,
                 attributes,
                 &cadmpeg_ir::attributes::AttributeTarget::Vertex(vertex.id.clone()),
                 attribute_start,

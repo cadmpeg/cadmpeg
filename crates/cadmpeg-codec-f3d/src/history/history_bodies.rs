@@ -43,8 +43,14 @@ pub(crate) fn derived_base_snapshots(
 ) -> Result<(), CodecError> {
     use crate::records::feature::derived_base::DesignDerivedBaseSnapshot;
 
-    let work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
-    let mut kinds = Vec::new();
+    /// The scopes whose bodies one history holds.
+    struct Reads<'a> {
+        history: &'a AsmHistory,
+        entry: &'a str,
+        /// The position of each scope with its feature, state and body slot.
+        scopes: Vec<(usize, FeatureId, i64, i64)>,
+    }
+
     if !scopes
         .iter()
         .any(|scope| scope.derived_base_source.is_some())
@@ -69,7 +75,9 @@ pub(crate) fn derived_base_snapshots(
                 .or_insert(Some(history));
         }
     }
-    for scope in scopes {
+    let mut reads = Vec::<Reads<'_>>::new();
+    let mut reads_of_blob = HashMap::new();
+    for (position, scope) in scopes.iter().enumerate() {
         let Some(source) = scope.derived_base_source.as_ref() else {
             continue;
         };
@@ -110,36 +118,49 @@ pub(crate) fn derived_base_snapshots(
         let [slot] = topology.bodies.as_slice() else {
             continue;
         };
-        let slot = *slot;
-        let Some(facts) = container::history_breps(scan).find(|facts| {
-            history.id.starts_with(&crate::ids::native_scoped_id(
-                &facts.name,
-                "asm-history",
-                "",
-            ))
-        }) else {
-            continue;
-        };
-        let feature = crate::record_ids::neutral_feature_id(scope);
-        let read = kinds.len();
-        scan.with_entry_bytes(&facts.name, |bytes| {
-            read_kinds(
-                ctx,
-                bytes,
+        let read = *reads_of_blob.entry(blob).or_insert_with(|| {
+            let facts = container::history_breps(scan).find(|facts| {
+                history.id.starts_with(&crate::ids::native_scoped_id(
+                    &facts.name,
+                    "asm-history",
+                    "",
+                ))
+            })?;
+            reads.push(Reads {
                 history,
-                &[Want {
-                    feature: &feature,
-                    state: current,
-                    slot,
-                }],
-                &mut kinds,
-                &work,
-                losses,
-            )
+                entry: &facts.name,
+                scopes: Vec::new(),
+            });
+            Some(reads.len() - 1)
+        });
+        if let Some(read) = read {
+            reads[read].scopes.push((
+                position,
+                crate::record_ids::neutral_feature_id(scope),
+                current,
+                *slot,
+            ));
+        }
+    }
+    let work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
+    let mut kinds = Vec::new();
+    for read in &reads {
+        let wants = read
+            .scopes
+            .iter()
+            .map(|(_, feature, state, slot)| Want {
+                feature,
+                state: *state,
+                slot: *slot,
+            })
+            .collect::<Vec<_>>();
+        let decoded = scan.with_entry_bytes(read.entry, |bytes| {
+            read_kinds(ctx, bytes, read.history, &wants, &mut kinds, &work, losses)
         })?;
-        if kinds.len() > read {
-            if let Some(source) = &mut scope.derived_base_source {
-                source.snapshot = Some(DesignDerivedBaseSnapshot { body_slot: slot });
+        for want in decoded {
+            let (position, _, _, body_slot) = read.scopes[want];
+            if let Some(source) = &mut scopes[position].derived_base_source {
+                source.snapshot = Some(DesignDerivedBaseSnapshot { body_slot });
             }
         }
     }
@@ -172,7 +193,7 @@ pub(super) fn output_history<'a>(
 }
 
 /// Adds to `kinds` the feature and kind of each body of `wants` that decodes
-/// at its state of `history`.
+/// at its state of `history`. Returns the positions of those wants.
 fn read_kinds(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -181,15 +202,23 @@ fn read_kinds(
     kinds: &mut Vec<(FeatureId, BodyKind)>,
     work: &WorkBudget,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<usize>, CodecError> {
+    let mut decoded = Vec::new();
     let Some(header) = cadmpeg_asm::asm_header::parse(bytes) else {
-        return Ok(());
+        return Ok(decoded);
     };
     let states = history.states();
     let Some(cached) = history.cached_record_archive() else {
-        return Ok(());
+        return Ok(decoded);
     };
     let archive = &cached.archive;
+    let mut wants_of_state = HashMap::<_, Vec<_>>::new();
+    for (position, want) in wants.iter().enumerate() {
+        wants_of_state
+            .entry(want.state)
+            .or_default()
+            .push((position, want));
+    }
     let mut subtypes_charged = false;
     let mut failure = None;
     cadmpeg_asm::history::walk_entity_versions_hashed::<
@@ -203,7 +232,7 @@ fn read_kinds(
                 return;
             }
             let state_id = states[state_index].state_id;
-            for want in wants.iter().filter(|want| want.state == state_id) {
+            for &(position, want) in wants_of_state.get(&state_id).into_iter().flatten() {
                 if kinds.len() >= MAX_HISTORY_BODIES
                     || !work.charge_by(work_units(versions.len()))
                     || (!subtypes_charged && !work.charge_by(work_units(archive.0.len())))
@@ -221,7 +250,10 @@ fn read_kinds(
                     (&header.metadata, &cached.subtypes, bytes.len()),
                     want.slot,
                 ) {
-                    Ok(Ok(kind)) => kinds.push((want.feature.clone(), kind)),
+                    Ok(Ok(kind)) => {
+                        kinds.push((want.feature.clone(), kind));
+                        decoded.push(position);
+                    }
                     Ok(Err(Unbuilt::Undecoded)) => {
                         losses.push(F3dLossCode::FeatureHistoryBodyUndecoded.note(format!(
                             "{} body slot {} state {state_id} has an incomplete or invalid geometry closure",
@@ -241,10 +273,7 @@ fn read_kinds(
             }
         },
     );
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    Ok(())
+    failure.map_or(Ok(decoded), Err)
 }
 
 #[cfg(test)]
