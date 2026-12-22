@@ -309,6 +309,12 @@ pub(crate) enum F3dLossCode {
     /// An `As-built` scope stated as a rigid group, whose joint record holds no
     /// kind code of a rigid group.
     AssemblyRigidGroupAssumed,
+    /// Joint and rigid-group scopes whose owner collection names no single
+    /// component: their features leave the component out.
+    AssemblyJointOwnerUnread,
+    /// Rigid groups whose component has no path to each member: the member
+    /// paths start at the scope's definition and the component is left out.
+    AssemblyRigidGroupComponentOmitted,
     /// Projected Design assembly joints whose motion record stores a
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
@@ -1651,6 +1657,8 @@ impl F3dLossCode {
             Self::AssemblyDesignJointUnprojected => "assembly.design-joint-unprojected",
             Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
             Self::AssemblyRigidGroupAssumed => "assembly.rigid-group-assumed",
+            Self::AssemblyJointOwnerUnread => "assembly.joint-owner-unread",
+            Self::AssemblyRigidGroupComponentOmitted => "assembly.rigid-group-component-omitted",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
@@ -2672,6 +2680,8 @@ impl F3dLossCode {
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyRigidGroupAssumed
+            | Self::AssemblyJointOwnerUnread
+            | Self::AssemblyRigidGroupComponentOmitted
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -3718,6 +3728,8 @@ impl F3dLossCode {
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyRigidGroupAssumed
+            | Self::AssemblyJointOwnerUnread
+            | Self::AssemblyRigidGroupComponentOmitted
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -4091,6 +4103,8 @@ mod tests {
                 "assembly.joint-activation-assumed",
                 "assembly.rigid-group-majority-assumed",
                 "assembly.rigid-group-assumed",
+                "assembly.joint-owner-unread",
+                "assembly.rigid-group-component-omitted",
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",

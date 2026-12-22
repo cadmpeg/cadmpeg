@@ -1575,7 +1575,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Conflict.** None.
 
-**Note.** The zero-count path selects the current document root. Its identity GUIDs remain native.
+**Note.** The zero-count path selects the component that owns the scope. Its identity GUIDs remain native.
 
 ### DR-4277. Rigid as-built joint of a version-4 joint record
 

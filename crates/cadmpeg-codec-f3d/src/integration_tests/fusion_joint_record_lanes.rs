@@ -7,6 +7,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, JointKind, JointMotion};
 
 use super::decode;
+use crate::loss::F3dLossCode;
 
 /// The motion and the limits of each design joint, in feature order.
 pub(super) fn joint_motions(
@@ -90,4 +91,37 @@ fn joint_record_lanes_select_the_joint_kind_and_limits() {
     let (minimum, maximum) = literal_bounds(linear, cadmpeg_ir::scalar::Length::get);
     assert!((minimum + 5.0).abs() < 1e-12);
     assert!((maximum - 20.0).abs() < 1e-12);
+}
+
+/// The joints were made in `Component1`, before the later of its components:
+/// each belongs to it and picks the occurrences that it holds.
+#[test]
+fn joints_made_in_a_component_belong_to_it() {
+    let result =
+        decode(include_bytes!("../../../../corpus/f3d/joint_record_freedom_lanes.f3d").to_vec());
+    let ir = result.ir();
+    let owners = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Joint(joint) => {
+                assert!(!format!("{joint:?}").contains("InContext"), "{joint:?}");
+                Some(feature.component.as_ref())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let component = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.label.as_deref() == Some("Component1"))
+        .expect("Component1");
+    assert_eq!(owners, [Some(&component.id); 9]);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::AssemblyJointOwnerUnread.kind()));
 }
