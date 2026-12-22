@@ -11,7 +11,6 @@ use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, unique_feature_revolution_extent,
 };
 use crate::feature::schema::SchemaClass;
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, ShellId};
@@ -105,7 +104,6 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
     #[cfg(test)]
     pub(in super::super) fn output_bodies(
         &self,
-        ctx: &DecodeContext<'_>,
         features: &[FeatureRecord],
         feature_id: u32,
     ) -> Result<Vec<BodyId>, CodecError> {
@@ -115,7 +113,7 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
             features,
             positions: &positions,
         };
-        HistoryOutputs::new(self, admitted).output_bodies(ctx, feature_id)
+        HistoryOutputs::new(self, admitted).output_bodies(feature_id)
     }
 
     /// Extend the identity index after an append. Duplicates invalidate earlier lookups.
@@ -140,7 +138,6 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
     /// Recompute only the suffix, resolving producers against the entire history.
     pub(in super::super) fn outputs_of_each_from(
         &self,
-        ctx: &DecodeContext<'_>,
         features: &[FeatureRecord],
         positions: &BTreeMap<String, Option<usize>>,
         start: usize,
@@ -156,7 +153,7 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
             .iter()
             .map(|feature| {
                 crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
-                    .map(|feature_id| history.output_bodies(ctx, feature_id))
+                    .map(|feature_id| history.output_bodies(feature_id))
                     .transpose()
             })
             .collect()
@@ -271,21 +268,18 @@ struct HistoryOutputs<'q, 'a, 's> {
     acyclic: BTreeMap<u32, Vec<BodyId>>,
 }
 
-/// The walk from one queried feature. Each feature contributes once: a repeat
-/// visit can only repeat bodies that the walk already holds, or closes a cycle.
-struct OutputWalk {
-    root: u32,
-    root_is_cyclic: bool,
-    visited: BTreeSet<u32>,
-    emitted: BTreeSet<BodyId>,
-    outputs: Vec<BodyId>,
+/// Bodies in the order that they are first stated.
+#[derive(Default)]
+struct DistinctBodies {
+    stated: BTreeSet<BodyId>,
+    bodies: Vec<BodyId>,
 }
 
-impl OutputWalk {
-    fn emit(&mut self, bodies: &[BodyId]) {
+impl DistinctBodies {
+    fn extend(&mut self, bodies: &[BodyId]) {
         for body in bodies {
-            if self.emitted.insert(body.clone()) {
-                self.outputs.push(body.clone());
+            if self.stated.insert(body.clone()) {
+                self.bodies.push(body.clone());
             }
         }
     }
@@ -300,55 +294,37 @@ impl<'q, 'a, 's> HistoryOutputs<'q, 'a, 's> {
         }
     }
 
-    fn output_bodies(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        feature_id: u32,
-    ) -> Result<Vec<BodyId>, CodecError> {
-        let mut walk = OutputWalk {
-            root: feature_id,
-            root_is_cyclic: false,
-            visited: BTreeSet::new(),
-            emitted: BTreeSet::new(),
-            outputs: Vec::new(),
-        };
-        self.visit(ctx, feature_id, &mut walk)?;
-        if !walk.root_is_cyclic {
-            self.acyclic.insert(feature_id, walk.outputs.clone());
-        }
-        Ok(walk.outputs)
-    }
-
-    fn visit(
-        &self,
-        ctx: &DecodeContext<'_>,
-        feature_id: u32,
-        walk: &mut OutputWalk,
-    ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("creo feature output history")?;
-        if !walk.visited.insert(feature_id) {
-            walk.root_is_cyclic |= feature_id == walk.root;
-            return Ok(());
-        }
-        if let Some(outputs) = self.acyclic.get(&feature_id) {
-            walk.emit(outputs);
-            return Ok(());
-        }
-        let own = self.index.own_outputs(feature_id)?;
-        walk.emit(&own.bodies);
-        match &own.edges {
-            EdgeOutputs::Current(bodies) => walk.emit(bodies),
-            EdgeOutputs::Generated(producers) => {
-                for &producer in producers {
-                    self.visit(ctx, producer, walk)?;
-                }
+    fn output_bodies(&mut self, feature_id: u32) -> Result<Vec<BodyId>, CodecError> {
+        let mut outputs = DistinctBodies::default();
+        let mut reaches_itself = false;
+        // Each feature contributes once: a repeat visit can only repeat bodies
+        // that `outputs` already holds, or closes a cycle.
+        let mut visited = BTreeSet::new();
+        let mut pending = vec![feature_id];
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                reaches_itself |= id == feature_id;
+                continue;
             }
-            EdgeOutputs::None => {}
+            if let Some(bodies) = self.acyclic.get(&id) {
+                outputs.extend(bodies);
+                continue;
+            }
+            let own = self.index.own_outputs(id)?;
+            outputs.extend(&own.bodies);
+            let mut producers = Vec::new();
+            match &own.edges {
+                EdgeOutputs::Current(bodies) => outputs.extend(bodies),
+                EdgeOutputs::Generated(generators) => producers.extend(generators),
+                EdgeOutputs::None => {}
+            }
+            producers.extend(consumed_features(&self.admitted, id));
+            pending.extend(producers.into_iter().rev());
         }
-        for producer in consumed_features(&self.admitted, feature_id) {
-            self.visit(ctx, producer, walk)?;
+        if !reaches_itself {
+            self.acyclic.insert(feature_id, outputs.bodies.clone());
         }
-        Ok(())
+        Ok(outputs.bodies)
     }
 }
 

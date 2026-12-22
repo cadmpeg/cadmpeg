@@ -6757,17 +6757,15 @@ pub(crate) fn expression_helix(
     })())
 }
 
-/// Decode positional `crv_array` rows whose terminal suffix has one
-/// syntactically valid boundary. Callers that have decoded the enclosing
-/// `srf_array` should use [`topology_rows_with_face_ids`] so an ambiguous
-/// reference boundary can be resolved by its face roles.
+/// [`topology_rows_from_section`] of a payload whose `srf_array` identifiers
+/// are not known.
 #[cfg(test)]
 fn topology_rows(payload: &[u8]) -> Vec<CurveTopologyRow> {
     topology_rows_with_face_ids(payload, None)
 }
 
-/// Decode standard topology rows using the enclosing `srf_array` identifier
-/// set to resolve variable-width reference boundaries.
+/// [`topology_rows_from_section`] of a payload, with the identifiers of the
+/// enclosing `srf_array`.
 #[cfg(test)]
 fn topology_rows_with_face_ids(
     payload: &[u8],
@@ -7771,17 +7769,16 @@ fn curve_opaque_spans(body: &[u8], claimed: &[bool]) -> Vec<CurveParameterOpaque
     opaque_spans
 }
 
-/// Decode analytic bodies from positional curve rows with one valid terminal
-/// topology suffix. Use [`parameter_records_with_face_ids`] when the enclosing
-/// `srf_array` identifiers are available.
+/// [`parameter_records_from_section`] of a payload whose `srf_array`
+/// identifiers are not known.
 #[cfg(test)]
 fn parameter_records(payload: &[u8]) -> Vec<CurveParameterRecord> {
     crate::decode::with_service_context(|ctx| parameter_records_with_face_ids(ctx, payload, None))
         .expect("test curve parameter records")
 }
 
-/// Decode analytic bodies using the enclosing `srf_array` identifier set to
-/// resolve variable-width reference boundaries.
+/// [`parameter_records_from_section`] of a payload, with the identifiers of
+/// the enclosing `srf_array`.
 #[cfg(test)]
 fn parameter_records_with_face_ids(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,

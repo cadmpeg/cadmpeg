@@ -110,10 +110,9 @@ fn generated_edge_outputs_follow_producer_history_before_ir_feature_insertion() 
     });
 
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, &[], 10)
-        )
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(&[], 10)
+            .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#70:body".to_string()).expect("identity grammar")]
     );
 }
@@ -177,10 +176,9 @@ fn suffix_refresh_follows_an_earlier_producers_generated_input() {
         1
     ));
     let index = FeatureOutputIndex::new(&scan, &ir);
-    let outputs = crate::decode::with_service_context(|ctx| {
-        index.outputs_of_each_from(ctx, carriers.features(), &positions, 1)
-    })
-    .unwrap();
+    let outputs = index
+        .outputs_of_each_from(carriers.features(), &positions, 1)
+        .unwrap();
     assert_eq!(outputs, vec![Some(vec![body])]);
 }
 
@@ -214,22 +212,18 @@ fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
     let mut carriers = thickened_feature();
 
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, carriers.features(), 10)
-        )
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(carriers.features(), 10)
+            .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
 
-    crate::decode::with_service_context(|ctx| {
-        super::super::dependencies::reconcile_feature_links(
-            ctx,
-            &scan,
-            &ir,
-            &mut carriers,
-            &BTreeMap::new(),
-        )
-    })
+    super::super::dependencies::reconcile_feature_links(
+        &scan,
+        &ir,
+        &mut carriers,
+        &BTreeMap::new(),
+    )
     .expect("the fixture feature links reconcile");
     assert_eq!(
         carriers.features()[0].outputs,
@@ -293,10 +287,9 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
     let carriers = thickened_feature();
 
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, carriers.features(), 10)
-        )
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(carriers.features(), 10)
+            .expect("compute the feature output bodies"),
         vec![
             BodyId::mint("creo:generated:result#10".to_string()).expect("identity grammar"),
             BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar"),
@@ -309,9 +302,9 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
         RegionId::mint("creo:ambiguous:region#10".to_string()).expect("identity grammar"),
     ));
     assert_eq!(
-        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(&scan, &duplicate_shell)
-            .output_bodies(ctx, carriers.features(), 10))
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &duplicate_shell)
+            .output_bodies(carriers.features(), 10)
+            .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
 
@@ -322,21 +315,17 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
         Vec::new(),
     ));
     assert_eq!(
-        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(
-            &scan,
-            &duplicate_region
-        )
-        .output_bodies(ctx, carriers.features(), 10))
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &duplicate_region)
+            .output_bodies(carriers.features(), 10)
+            .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
 
     let features = [carriers.features(), carriers.features()].concat();
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, &features, 10)
-        )
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(&features, 10)
+            .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:generated:result#10".to_string()).expect("identity grammar")]
     );
 }
@@ -404,11 +393,32 @@ fn shared_producers_are_walked_once_per_query() {
         ir.geometry.bodies[0].id.clone(),
     ];
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, &features, 1)
-        )
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(&features, 1)
+            .expect("compute the feature output bodies"),
         expected
+    );
+}
+
+#[test]
+fn a_long_chain_of_consuming_features_has_the_bodies_of_each_link() {
+    const LINKS: u32 = 1_000;
+    let links: Vec<(u32, [u32; 1])> = (1..LINKS).map(|id| (id, [id + 1])).collect();
+    let consumers: Vec<(u32, &[u32])> = links
+        .iter()
+        .map(|(id, consumed)| (*id, &consumed[..]))
+        .collect();
+    let features = consuming_features(&consumers);
+    let scan = crate::test_support::empty_container_scan();
+    let mut ir = CadIr::empty();
+    ir.geometry
+        .bodies
+        .extend([extrusion_body(1), extrusion_body(LINKS)]);
+    assert_eq!(
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(&features, 1)
+            .expect("compute the feature output bodies"),
+        [extrusion_body(1).id, extrusion_body(LINKS).id]
     );
 }
 
@@ -422,10 +432,9 @@ fn outputs_of_a_producer_cycle_do_not_depend_on_query_order() {
     let index = FeatureOutputIndex::new(&scan, &ir);
     let mut positions = BTreeMap::new();
     FeatureOutputIndex::index_features(&mut positions, &features, 0);
-    let outputs = crate::decode::with_service_context(|ctx| {
-        index.outputs_of_each_from(ctx, &features, &positions, 0)
-    })
-    .expect("compute the feature output bodies");
+    let outputs = index
+        .outputs_of_each_from(&features, &positions, 0)
+        .expect("compute the feature output bodies");
     let bodies = |ids: &[u32]| {
         Some(
             ids.iter()
