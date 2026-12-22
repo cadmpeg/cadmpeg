@@ -19,7 +19,7 @@ use sha2::Digest as _;
 
 use crate::decode::{DecodeContext, DepthGuard, ResourceLimit};
 use crate::digest_stream::Sha256Stream;
-use crate::serde_erase::{serialize_with, SerAdapter, SerError};
+use crate::serde_erase::{serialize_with, PrettyVecRenderer, RenderError, SerAdapter, SerError};
 use crate::CodecError;
 
 /// How a pretty-JSON walk writes floating-point numbers.
@@ -135,17 +135,44 @@ pub fn render_pretty_at(
     out: &mut Vec<u8>,
     write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
 ) -> Result<usize, FiniteJsonError> {
-    let walk = WalkShared::new(floats, level, None);
-    let _current = CurrentWalk::replace(None);
-    let guard = FiniteGuard::new(None, floats, None, &walk);
-    let writer: &mut dyn std::io::Write = out;
-    let mut json = serde_json::Serializer::with_formatter(writer, PrettyLines::new(&walk.level));
-    let outcome = serialize_with(FiniteSerializer::new(&mut json, &guard), write);
-    if let Some(value) = guard.refused() {
-        return Err(FiniteJsonError::NonFinite(value));
+    let mut batch = PrettyBatch::new(floats);
+    batch.render_at(level, out, write)
+}
+
+/// Reusable pretty-JSON renderer for formatting multiple values in a chunk
+/// without resetting thread-local walk state or reallocating the container
+/// stack on each value.
+pub struct PrettyBatch {
+    renderer: PrettyVecRenderer,
+    _current: CurrentWalk,
+}
+
+impl PrettyBatch {
+    /// Creates a batch renderer with float policy `floats`, clearing the
+    /// current walk of this thread until dropped.
+    #[must_use]
+    pub fn new(floats: JsonFloats) -> Self {
+        Self {
+            renderer: PrettyVecRenderer::new(floats),
+            _current: CurrentWalk::replace(None),
+        }
     }
-    outcome.map_err(FiniteJsonError::Serialize)?;
-    Ok(walk.peak.get())
+
+    /// Appends the pretty JSON text of one value at indentation `level` to
+    /// `out`, returning the deepest nesting the value enters.
+    pub fn render_at(
+        &mut self,
+        level: usize,
+        out: &mut Vec<u8>,
+        write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
+    ) -> Result<usize, FiniteJsonError> {
+        self.renderer
+            .render_into(level, out, write)
+            .map_err(|err| match err {
+                RenderError::NonFinite(value) => FiniteJsonError::NonFinite(value),
+                RenderError::Serialize(error) => FiniteJsonError::Serialize(error),
+            })
+    }
 }
 
 /// What a pretty-JSON walk shares with the values it writes.
@@ -925,5 +952,199 @@ mod tests {
             let expected = serde_json::to_string_pretty(sample).unwrap();
             assert_eq!(written(sample), expected);
         }
+    }
+
+    #[test]
+    fn pretty_vec_serializer_matches_erased_writer_and_depth_and_refusals() {
+        use super::{render_pretty_at, PrettyBatch};
+        use std::collections::BTreeMap;
+
+        #[derive(serde::Serialize)]
+        struct UnitStruct;
+
+        #[derive(serde::Serialize)]
+        struct NewtypeStruct(i32);
+
+        #[derive(serde::Serialize)]
+        struct TupleStruct(bool, f32);
+
+        #[derive(serde::Serialize)]
+        enum EnumSamples {
+            Unit,
+            Newtype(String),
+            Tuple(i16, Vec<u8>),
+            Struct { a: Option<f64>, b: [i32; 2] },
+            EmptyTuple(),
+            EmptyStruct {},
+        }
+
+        struct RawChunk<'a>(&'a str);
+        impl serde::Serialize for RawChunk<'_> {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeStruct;
+                let mut st = s.serialize_struct("$serde_json::private::RawValue", 1)?;
+                st.serialize_field("$serde_json::private::RawValue", self.0)?;
+                st.end()
+            }
+        }
+
+        #[derive(serde::Serialize)]
+        struct AllTypes {
+            b: bool,
+            i8_v: i8,
+            i16_v: i16,
+            i32_v: i32,
+            i64_v: i64,
+            i128_v: i128,
+            u8_v: u8,
+            u16_v: u16,
+            u32_v: u32,
+            u64_v: u64,
+            u128_v: u128,
+            f32_neg_zero: f32,
+            f64_neg_zero: f64,
+            ch: char,
+            escaped: String,
+            opt_none: Option<u32>,
+            opt_some: Option<u32>,
+            unit: (),
+            unit_s: UnitStruct,
+            newtype_s: NewtypeStruct,
+            tuple_s: TupleStruct,
+            variants: Vec<EnumSamples>,
+            int_map: BTreeMap<i32, &'static str>,
+            empty_seq: Vec<i32>,
+            empty_map: BTreeMap<String, i32>,
+        }
+
+        let mut int_map = BTreeMap::new();
+        int_map.insert(-5, "neg");
+        int_map.insert(42, "ans\"\\");
+
+        let value = AllTypes {
+            b: true,
+            i8_v: -12,
+            i16_v: -1234,
+            i32_v: -123_456,
+            i64_v: i64::MIN,
+            i128_v: -1_000_000_000_000_000_000_000,
+            u8_v: 255,
+            u16_v: 65_535,
+            u32_v: 4_000_000_000,
+            u64_v: u64::MAX,
+            u128_v: 1_000_000_000_000_000_000_000,
+            f32_neg_zero: -0.0,
+            f64_neg_zero: -0.0,
+            ch: 'λ',
+            escaped: "line1\nline2\t\"quoted\"\\\u{0007}".to_owned(),
+            opt_none: None,
+            opt_some: Some(7),
+            unit: (),
+            unit_s: UnitStruct,
+            newtype_s: NewtypeStruct(99),
+            tuple_s: TupleStruct(false, 1.25),
+            variants: vec![
+                EnumSamples::Unit,
+                EnumSamples::Newtype("nv".to_owned()),
+                EnumSamples::Tuple(3, vec![1, 2]),
+                EnumSamples::Struct {
+                    a: Some(2.5),
+                    b: [4, 5],
+                },
+                EnumSamples::EmptyTuple(),
+                EnumSamples::EmptyStruct {},
+            ],
+            int_map,
+            empty_seq: Vec::new(),
+            empty_map: BTreeMap::new(),
+        };
+
+        let mut expected = Vec::new();
+        write_pretty_json_erased(
+            None,
+            JsonFloats::Canonical,
+            None,
+            &mut expected,
+            &|adapter| serde::Serialize::serialize(&value, adapter),
+        )
+        .unwrap();
+
+        let mut actual = Vec::new();
+        let depth = render_pretty_at(0, JsonFloats::Canonical, &mut actual, &|adapter| {
+            serde::Serialize::serialize(&value, adapter)
+        })
+        .unwrap();
+        assert_eq!(actual, expected);
+        assert!(depth >= 4);
+
+        let mut indented = Vec::new();
+        let mut batch = PrettyBatch::new(JsonFloats::Canonical);
+        let d_indented = batch
+            .render_at(3, &mut indented, &|adapter| {
+                serde::Serialize::serialize(&value, adapter)
+            })
+            .unwrap();
+        assert_eq!(d_indented, depth);
+        let prefix_expected = String::from_utf8(expected.clone())
+            .unwrap()
+            .replace('\n', "\n      ");
+        assert_eq!(String::from_utf8(indented).unwrap(), prefix_expected);
+
+        // Non-finite refusal precedence: first non-finite value wins.
+        let mut buf = Vec::new();
+        let err = batch
+            .render_at(0, &mut buf, &|adapter| {
+                serde::Serialize::serialize(&vec![1.0_f64, f64::INFINITY, f64::NAN], adapter)
+            })
+            .unwrap_err();
+        assert!(matches!(err, super::FiniteJsonError::NonFinite(v) if v.is_infinite() && v > 0.0));
+
+        let mut buf_f32 = Vec::new();
+        let err_f32 = render_pretty_at(0, JsonFloats::Canonical, &mut buf_f32, &|adapter| {
+            serde::Serialize::serialize(&vec![f32::NAN, f32::NEG_INFINITY], adapter)
+        })
+        .unwrap_err();
+        assert!(matches!(err_f32, super::FiniteJsonError::NonFinite(v) if v.is_nan()));
+
+        // Raw JSON chunk inside PrettyBatch emits verbatim.
+        let mut raw_out = Vec::new();
+        let raw_depth = batch
+            .render_at(1, &mut raw_out, &|adapter| {
+                serde::Serialize::serialize(&vec![RawChunk("{\n    \"k\": 1\n  }")], adapter)
+            })
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(raw_out).unwrap(),
+            "[\n    {\n    \"k\": 1\n  }\n  ]"
+        );
+        assert_eq!(raw_depth, 3);
+    }
+
+    #[test]
+    fn pretty_vec_serializer_matches_erased_depth_at_all_nesting_shapes() {
+        use super::{render_pretty_at, write_pretty_json_erased, JsonFloats};
+        let mut deep = crate::json!({"leaf": [1, {"k": "v"}]});
+        for level in 0..150 {
+            deep = if level % 2 == 0 {
+                crate::json!([deep, level])
+            } else {
+                crate::json!({"a": deep, "b": []})
+            };
+        }
+        let mut expected = Vec::new();
+        write_pretty_json_erased(
+            None,
+            JsonFloats::Canonical,
+            None,
+            &mut expected,
+            &|adapter| serde::Serialize::serialize(&deep, adapter),
+        )
+        .unwrap();
+        let mut actual = Vec::new();
+        render_pretty_at(0, JsonFloats::Canonical, &mut actual, &|adapter| {
+            serde::Serialize::serialize(&deep, adapter)
+        })
+        .unwrap();
+        assert_eq!(actual, expected);
     }
 }

@@ -371,6 +371,7 @@ pub(crate) enum Feature<'a> {
         plane: bool,
         valid_source: bool,
         linked: bool,
+        suppressed: bool,
     },
     /// A `CLSID_JMPart` with this function name and state word.
     PartState(&'a str, u32),
@@ -406,6 +407,15 @@ pub(crate) fn feature_document_named(
     last: Option<u32>,
     names: &[(u32, &str)],
 ) -> Vec<u8> {
+    feature_document_streams(features, last, names, &[])
+}
+
+pub(crate) fn feature_document_streams(
+    features: &[Feature<'_>],
+    last: Option<u32>,
+    names: &[(u32, &str)],
+    extra: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut classes = vec![
         "ReferencePlaneObject",
         "CLSID_JMPart",
@@ -433,8 +443,9 @@ pub(crate) fn feature_document_named(
                 plane,
                 valid_source,
                 linked,
+                suppressed,
             } => {
-                let mut body = part_body("JMPartCopyFunction");
+                let mut body = part_body_state("JMPartCopyFunction", u32::from(*suppressed) * 0x10);
                 let end = body.len();
                 body.resize(end + crate::layout::part_copy::SECOND_SOURCE + 4, 0);
                 let source_id = 1000 + id * 10;
@@ -544,8 +555,18 @@ pub(crate) fn feature_document_named(
         ));
     }
     if !names.is_empty() {
-        streams.push(("PartsLiteData", names_stream(names)));
+        let mut data = names_stream(names);
+        for (_, bytes) in extra.iter().filter(|(name, _)| *name == "PartsLiteData") {
+            data.extend_from_slice(bytes);
+        }
+        streams.push(("PartsLiteData", data));
     }
+    streams.extend(
+        extra
+            .iter()
+            .filter(|(name, _)| names.is_empty() || *name != "PartsLiteData")
+            .cloned(),
+    );
     document(&streams)
 }
 
@@ -778,7 +799,7 @@ fn feature_with_streams(
 }
 
 /// The class names of [`extent_document`], by form.
-pub(crate) const EXTENT_CLASSES: [&str; 19] = [
+pub(crate) const EXTENT_CLASSES: [&str; 20] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
     "CLSID_JMGroup",
@@ -798,6 +819,7 @@ pub(crate) const EXTENT_CLASSES: [&str; 19] = [
     "CLSID_JMRefAxis",
     "CLSID_JMKeyPointExtent",
     "CLSID_JMTopologyProxy",
+    "CLSID_JExtRefObject",
 ];
 
 /// An object a feature's parameter slot names.
@@ -805,6 +827,8 @@ pub(crate) const EXTENT_CLASSES: [&str; 19] = [
 pub(crate) enum Slot {
     /// A key-point extent that names a vertex proxy with a model point in metres.
     KeyPoint([f64; 3]),
+    /// An external reference with an optional stored vertex point.
+    ExternalKeyPoint(Option<[f64; 3]>),
     /// The slot holds `0`.
     Empty,
     /// A `Double Value Object` with this value.
@@ -849,7 +873,7 @@ fn dim_body(p: usize, target: u32, repeat: u32, value: f64) -> Vec<u8> {
 
 fn slot_object(id: u32, slot: Slot) -> Option<Object> {
     let (form, body) = match slot {
-        Slot::KeyPoint(_) => {
+        Slot::KeyPoint(_) | Slot::ExternalKeyPoint(_) => {
             let mut body = vec![0_u8; 360 - 8];
             put_words(&mut body, 200, &[id + 1000]);
             (17, body)
@@ -995,16 +1019,27 @@ pub(crate) fn extent_document_with_streams(
             let at = end + after;
             body[at..at + 4].copy_from_slice(&id.to_le_bytes());
             extra.push(object);
-            if let Slot::KeyPoint(point) = slot {
+            if matches!(slot, Slot::KeyPoint(_) | Slot::ExternalKeyPoint(_)) {
+                let point = match slot {
+                    Slot::KeyPoint(point) | Slot::ExternalKeyPoint(Some(point)) => Some(point),
+                    _ => None,
+                };
                 let mut proxy = vec![0_u8; 16];
-                proxy.extend_from_slice(&[0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]);
-                proxy.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0, 0x36, 0x9b, 0x41, 2]);
-                for value in point {
-                    proxy.extend_from_slice(&value.to_le_bytes());
+                if let Some(point) = point {
+                    proxy.extend_from_slice(&[0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]);
+                    proxy
+                        .extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0, 0x36, 0x9b, 0x41, 2]);
+                    for value in point {
+                        proxy.extend_from_slice(&value.to_le_bytes());
+                    }
                 }
                 extra.push(Object {
                     id: id + 1000,
-                    form: 18,
+                    form: if matches!(slot, Slot::ExternalKeyPoint(_)) {
+                        19
+                    } else {
+                        18
+                    },
                     flags: 0,
                     body: proxy,
                 });
