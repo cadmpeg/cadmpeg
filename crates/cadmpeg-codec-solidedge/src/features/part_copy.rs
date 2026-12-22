@@ -12,6 +12,7 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::DefinitionRef;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -171,96 +172,44 @@ pub(super) fn project(
     Ok(())
 }
 
-pub(crate) fn resolve_bodies(
-    ctx: &DecodeContext<'_>,
-    snapshot: &crate::container::DocStreams<'_, '_>,
-    keys: &BTreeMap<u32, cadmpeg_ir::ids::BodyId>,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    let entries = match snapshot
-        .stream(crate::parts_lite::STREAM)
-        .map(|entry| snapshot.open(ctx, entry))
-    {
-        Some(Ok(view)) => crate::parts_lite::entries(view.window()),
-        Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-        Some(Err(_)) | None => BTreeMap::new(),
-    };
-    let design_bodies = ir
+/// State the result body of a part copy that is the only feature that can
+/// change a body, when the document has one design body.
+pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut Vec<LossNote>) {
+    let root = ir
         .model
         .product_definitions
         .iter()
-        .find(|definition| definition.is_root())
-        .map(|definition| definition.bodies.as_slice())
-        .unwrap_or_default();
-    let single_feature = ir
-        .design
-        .features
-        .iter()
-        .filter(|feature| !feature.definition.operation.cannot_change_state())
-        .count()
-        == 1;
-    // The model holds each body in its final state only.
-    let last_change = ir.design.features.iter().rposition(|feature| {
-        !feature.definition.operation.cannot_change_state()
-            && !matches!(
-                feature.definition.operation,
-                FeatureOperation::Stored {
-                    origin: StoredOrigin::Linked(_),
-                    ..
-                }
-            )
-    });
-    let mut names = BTreeMap::new();
-    for feature in &ir.design.features {
-        if let Some(name) = &feature.name {
-            *names.entry(name.as_str()).or_insert(0_usize) += 1;
-        }
-    }
-    let resolved = ir
+        .find(|definition| definition.is_root());
+    let sole_body = match root.map(|definition| definition.bodies.as_slice()) {
+        Some([body]) if designed.contains(body) => Some(body.clone()),
+        _ => None,
+    };
+    let mut changing = ir
         .design
         .features
         .iter()
         .enumerate()
-        .map(|(position, feature)| {
-            if last_change.is_some_and(|change| change > position) {
-                return None;
-            }
-            let named = feature
-                .name
-                .as_deref()
-                .filter(|name| names.get(name) == Some(&1));
-            let links = entries
-                .iter()
-                .filter(|(_, entry)| Some(entry.creator.as_str()) == named)
-                .collect::<Vec<_>>();
-            if let [(identifier, _)] = links.as_slice() {
-                keys.get(*identifier)
-                    .filter(|body| design_bodies.contains(body))
-                    .cloned()
-            } else if links.is_empty() && single_feature && design_bodies.len() == 1 {
-                design_bodies
-                    .first()
-                    .filter(|body| keys.values().any(|key| key == *body))
-                    .cloned()
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    for (feature, body) in ir.design.features.iter_mut().zip(resolved) {
+        .filter(|(_, feature)| !feature.definition.operation.cannot_change_state());
+    let sole_feature = match (changing.next(), changing.next()) {
+        (Some((position, _)), None) => Some(position),
+        _ => None,
+    };
+    for (position, feature) in ir.design.features.iter_mut().enumerate() {
         if let FeatureOperation::Stored {
             bodies,
             origin: StoredOrigin::Linked(_),
             ..
         } = &mut feature.definition.operation
         {
-            *bodies = body.map(|body| vec![body]);
+            *bodies = sole_body
+                .clone()
+                .filter(|_| sole_feature == Some(position))
+                .map(|body| vec![body]);
             if bodies.is_none() {
                 losses.push(SolidEdgeLossCode::FeaturePartCopyUnread.note(
-                    "part-copy result body is unresolved: a later feature can change it, or it has no unique creator link and is not the sole feature's body"));
+                    "part-copy result body is unresolved: another feature can change a body, or the document does not store one design body",
+                ));
             }
         }
     }
-    Ok(())
 }

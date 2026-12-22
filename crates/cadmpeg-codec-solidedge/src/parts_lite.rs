@@ -27,7 +27,6 @@ const KIND_ADDED_DESIGN: u32 = 15;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Entry {
     pub(crate) displayed: bool,
-    pub(crate) creator: String,
     pub(crate) name: Option<String>,
 }
 
@@ -91,12 +90,6 @@ fn body_entry(bytes: &[u8], start: usize) -> Option<(u32, Entry)> {
         word(entry::BODY_ID)?,
         Entry {
             displayed: flags & DISPLAYED != 0,
-            creator: String::from_utf16(
-                &(0..count - 1)
-                    .map(|unit| View::u16_le_at(feature_name, unit * 2))
-                    .collect::<Option<Vec<_>>>()?,
-            )
-            .ok()?,
             name: body_name_at(bytes, tail),
         },
     ))

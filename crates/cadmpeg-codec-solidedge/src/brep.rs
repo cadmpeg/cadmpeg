@@ -225,7 +225,8 @@ pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u
         .collect()
 }
 
-pub(crate) fn design_body_keys(records: &PrimaryRecords<'_>, stream: u32) -> Vec<(u32, BodyId)> {
+/// The bodies of the partition that have the design role.
+pub(crate) fn design_bodies(records: &PrimaryRecords<'_>, stream: u32) -> Vec<BodyId> {
     let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
     let roles = role_values(&nodes);
     nodes
@@ -233,12 +234,7 @@ pub(crate) fn design_body_keys(records: &PrimaryRecords<'_>, stream: u32) -> Vec
         .filter(|node| {
             node.kind() == kind::BODY && body_role(&roles, node.index()) == Some(ROLE_DESIGN)
         })
-        .filter_map(|node| {
-            Some((
-                body_identifier(&roles, node.index())?,
-                body_id(stream, node.index()),
-            ))
-        })
+        .map(|node| body_id(stream, node.index()))
         .collect()
 }
 
