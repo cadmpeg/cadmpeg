@@ -79,6 +79,7 @@ pub(in crate::design_v11) fn work_plane(record: u32) -> DesignParameterScope {
         .try_into()
         .unwrap(),
     );
+    plane.work_plane_frame_mut().unwrap().work_plane_entity = record.checked_sub(1);
     plane
 }
 

@@ -119,6 +119,7 @@ pub(crate) fn solved_frame(
         reference: None,
         work_plane_construction: None,
         input_selections: None,
+        work_plane_entity: None,
     })
 }
 
@@ -211,6 +212,22 @@ const WORK_PLANE_FEATURE_NAME_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A4
 const WORK_PLANE_FEATURE_NAME_BASE_TYPE_GUID: &str = "1E5F6CE7-7544-4DE1-8C7B-6BACF6DC8E40";
 const WORK_PLANE_FEATURE_NAME_VERSION: u32 = 1;
 
+/// Whether `entity`, the record of a constructed plane entity, stands directly
+/// before `scope` and `registrations` lists it only under the type and version
+/// of a constructed plane entity.
+pub(crate) fn is_entity_before_scope(
+    registrations: &crate::design::decode::operands::work_constructions::Registrations<'_>,
+    entity: u32,
+    scope: u32,
+) -> bool {
+    entity.checked_add(1) == Some(scope)
+        && matches!(
+            registrations.get(&u64::from(entity)).map(Vec::as_slice),
+            Some([(guid, WORK_PLANE_FEATURE_NAME_VERSION)])
+                if guid.eq_ignore_ascii_case(WORK_PLANE_FEATURE_NAME_TYPE_GUID)
+        )
+}
+
 fn parse_constructed_plane_display_name(
     framed_bytes: &[u8],
     entity_id: u64,
@@ -262,15 +279,21 @@ pub(crate) enum WorkPlaneFeatureName {
     Conflict,
 }
 
-pub(crate) fn decode_work_plane_feature_names(
+/// A constructed plane entity that references a `WorkPlane` scope.
+struct ConstructedPlaneEntity {
+    entry_name: String,
+    entity_id: u64,
+    scope_record_index: u32,
+    display_name: Option<String>,
+}
+
+fn decode_constructed_plane_entities(
     scan: &crate::container::ContainerScan,
-) -> Result<std::collections::BTreeMap<(String, u32), WorkPlaneFeatureName>, cadmpeg_core::CodecError>
-{
+) -> Result<Vec<ConstructedPlaneEntity>, cadmpeg_core::CodecError> {
     use crate::design::decode::meta::{metadata_for_bulk_stream, scan_typed_primary_frames};
     use crate::records::entity_header::DESIGN_MODULE_GEOMETRY;
-    use std::collections::BTreeMap;
 
-    let mut out: BTreeMap<(String, u32), WorkPlaneFeatureName> = BTreeMap::new();
+    let mut out = Vec::new();
 
     for entry in scan.entries.iter().filter(|entry| {
         scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
@@ -306,33 +329,90 @@ pub(crate) fn decode_work_plane_feature_names(
             let Some(framed_bytes) = bytes.get(frame.start..frame.end) else {
                 continue;
             };
-            let Some((feature_rec_u32, name_str)) =
+            let Some((scope_record_index, display_name)) =
                 parse_constructed_plane_display_name(framed_bytes, frame.entity_id)
             else {
                 continue;
             };
 
-            let key = (entry.name.clone(), feature_rec_u32);
-            out.entry(key)
-                .and_modify(|existing| match existing {
-                    WorkPlaneFeatureName::Unique(prev) if *prev != name_str => {
-                        *existing = WorkPlaneFeatureName::Conflict;
-                    }
-                    WorkPlaneFeatureName::Unique(_) | WorkPlaneFeatureName::Conflict => {}
-                })
-                .or_insert(WorkPlaneFeatureName::Unique(name_str));
+            out.push(ConstructedPlaneEntity {
+                entry_name: entry.name.clone(),
+                entity_id: frame.entity_id,
+                scope_record_index,
+                display_name,
+            });
         }
     }
 
     Ok(out)
 }
 
-pub(crate) fn bind_feature_names(
+fn feature_names(
+    entities: &[ConstructedPlaneEntity],
+) -> std::collections::BTreeMap<(String, u32), WorkPlaneFeatureName> {
+    let mut out = std::collections::BTreeMap::new();
+    for entity in entities {
+        let name = &entity.display_name;
+        out.entry((entity.entry_name.clone(), entity.scope_record_index))
+            .and_modify(|existing| match existing {
+                WorkPlaneFeatureName::Unique(prev) if prev != name => {
+                    *existing = WorkPlaneFeatureName::Conflict;
+                }
+                WorkPlaneFeatureName::Unique(_) | WorkPlaneFeatureName::Conflict => {}
+            })
+            .or_insert_with(|| WorkPlaneFeatureName::Unique(name.clone()));
+    }
+    out
+}
+
+/// Give each `WorkPlane` frame the constructed plane entity that stands
+/// directly before its scope and references the scope.
+fn bind_plane_entities(
+    entities: &[ConstructedPlaneEntity],
+    scopes: &mut [DesignParameterScope],
+    types: &[crate::records::entity_header::SegmentType],
+) {
+    let mut by_stream = std::collections::BTreeMap::<&str, Vec<&ConstructedPlaneEntity>>::new();
+    for entity in entities {
+        by_stream
+            .entry(&entity.entry_name)
+            .or_default()
+            .push(entity);
+    }
+    for (entry_name, entities) in by_stream {
+        let registrations =
+            crate::design::decode::operands::work_constructions::stream_registrations(
+                types, entry_name,
+            );
+        let bound = entities
+            .into_iter()
+            .filter_map(|entity| {
+                let record = u32::try_from(entity.entity_id).ok()?;
+                is_entity_before_scope(&registrations, record, entity.scope_record_index)
+                    .then_some((entity.scope_record_index, record))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        for scope in scopes.iter_mut().filter(|scope| {
+            native_stream(&scope.id)
+                .is_some_and(|stream| crate::ids::native_scope_matches(stream, entry_name))
+        }) {
+            let entity = bound.get(&scope.record_index).copied();
+            if let Some(frame) = scope.work_plane_frame_mut() {
+                frame.work_plane_entity = entity;
+            }
+        }
+    }
+}
+
+/// Bind the constructed plane entities of the design to their `WorkPlane`
+/// scopes: the entity record and the display name.
+pub(crate) fn bind_constructed_planes(
     scan: &crate::container::ContainerScan,
     scopes: &mut [DesignParameterScope],
+    types: &[crate::records::entity_header::SegmentType],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let decoded = match decode_work_plane_feature_names(scan) {
-        Ok(decoded) => decoded,
+    let entities = match decode_constructed_plane_entities(scan) {
+        Ok(entities) => entities,
         Err(error) => {
             return vec![
                 crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded.note(format!(
@@ -341,6 +421,8 @@ pub(crate) fn bind_feature_names(
             ];
         }
     };
+    bind_plane_entities(&entities, scopes, types);
+    let decoded = feature_names(&entities);
     let mut losses = Vec::new();
     for scope in scopes {
         if scope.kind() != DesignFeatureKind::WorkPlane {

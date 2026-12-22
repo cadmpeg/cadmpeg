@@ -501,7 +501,7 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
         (Some(0), None) if saved => {
             const TARGET: &str = "the target of the extent";
             let group = source.group(DesignOperandRole::ROLE_0X5);
-            match group.and_then(|group| extrude::plane(group, TARGET, source)) {
+            match group.and_then(|group| extrude::travel_plane(group, TARGET, source)) {
                 Some(plane) => Limit::ToPlane(plane),
                 None => Limit::ToGeometry {
                     target: source.members(group, TARGET),

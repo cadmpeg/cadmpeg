@@ -608,7 +608,36 @@ pub(super) fn body_form(solid: Option<bool>) -> Option<BodyForm> {
     })
 }
 
-/// The plane that `group` selects as a limit or a start.
+/// The plane that `group` selects as a limit or a start of the travel. A work
+/// plane is an assumption where the entity that the selection names does not
+/// reference its scope (DR-400).
+pub(super) fn travel_plane(
+    group: &Group,
+    operand: &'static str,
+    source: &mut Source<'_>,
+) -> Option<Construction<kinds::Plane>> {
+    let plane = plane(group, operand, source)?;
+    let named = group
+        .members()
+        .first()
+        .and_then(|member| source.read.named_work_plane(source.scope, member.value));
+    if let Some(scope) = named.filter(|scope| {
+        scope
+            .work_plane_frame()
+            .is_none_or(|frame| frame.work_plane_entity.is_none())
+    }) {
+        source.assume(
+            F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
+            format_args!(
+                "{operand} is read from work plane scope {}, the record after the identity of its selection; no constructed plane entity at that identity references the scope (DR-400)",
+                scope.record_index
+            ),
+        );
+    }
+    Some(plane)
+}
+
+/// The plane that `group` selects.
 pub(super) fn plane(
     group: &Group,
     operand: &'static str,
@@ -876,7 +905,7 @@ fn to_group(
         return Limit::Unread;
     };
     let offset = offset.filter(|offset| offset.value != 0.0);
-    if let Some(plane) = plane(group, TARGET, source) {
+    if let Some(plane) = travel_plane(group, TARGET, source) {
         return Limit::ToPlane(match offset {
             Some(offset) => offset_plane(plane, side, offset, native_options, source, losses),
             None => plane,
@@ -1029,7 +1058,7 @@ fn origin(
         });
     };
     if stored.is_none() {
-        if let Some(plane) = plane(group, START, source) {
+        if let Some(plane) = travel_plane(group, START, source) {
             return Some(ExtrudeOrigin::Plane(plane));
         }
     }
