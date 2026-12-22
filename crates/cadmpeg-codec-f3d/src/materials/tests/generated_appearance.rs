@@ -3,7 +3,7 @@
 use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
-use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
+use crate::test_support::zip_fixture::{f3d_with_smbh_and_protein, with_scan};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::DecodeOptions;
 use std::io::{Cursor, Write};
@@ -742,6 +742,31 @@ fn a_suffix_in_two_snapshot_pairs_binds_nothing_and_keeps_the_bodies() {
     assert_eq!(owner_losses(&result), 1);
 }
 
+#[test]
+fn an_owner_of_a_history_only_pair_is_resolved_and_binds_nothing() {
+    let archive = one_rgba_owner_archive(&RgbaBodyMaps {
+        modern: Some(&[(42, 985)]),
+        snapshot: None,
+    });
+    let decoded = crate::test_support::native_fixture::decode_full(&archive);
+    let live = f3d_native(decoded.ir()).design_body_bindings.clone();
+    assert_eq!(live.len(), 1);
+    for (history_only, losses) in [(true, 0), (false, 1)] {
+        let mut bindings = live.clone();
+        bindings[0].body = None;
+        bindings[0].history_only = history_only;
+        with_scan(&archive, |scan| {
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let materials =
+                crate::materials::decode_with_body_bindings(&ctx, scan, &bindings).unwrap();
+            assert!(materials.bindings.is_empty());
+            assert!(materials.physical_materials.is_empty());
+            assert!(materials.mass_properties.is_empty());
+            assert_eq!(materials.losses.len(), losses, "{history_only}");
+        });
+    }
+}
+
 type Decoded = cadmpeg_ir::codec::DecodeResult;
 
 fn owner_losses(result: &Decoded) -> usize {
@@ -766,8 +791,13 @@ fn assert_binds_nothing(result: &Decoded) {
         .all(|body| body.name.is_none()));
 }
 
-/// Decode a design whose one presentation owner has the entity suffix 985.
+/// Decode the design of [`one_rgba_owner_archive`].
 fn decode_one_rgba_owner(maps: &RgbaBodyMaps<'_>) -> Decoded {
+    crate::test_support::native_fixture::decode_full(&one_rgba_owner_archive(maps))
+}
+
+/// A design whose one presentation owner has the entity suffix 985.
+fn one_rgba_owner_archive(maps: &RgbaBodyMaps<'_>) -> Vec<u8> {
     let vis = "11111111-2222-3333-4444-555555555521";
     let phys = "22222222-2222-3333-4444-555555555521";
     let aspect = "33333333-2222-3333-4444-555555555521";
@@ -775,7 +805,7 @@ fn decode_one_rgba_owner(maps: &RgbaBodyMaps<'_>) -> Decoded {
         &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
         &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
     );
-    crate::test_support::native_fixture::decode_full(&synthetic_rgba_f3d_with_maps(
+    synthetic_rgba_f3d_with_maps(
         maps,
         &[RgbaOwnerSpec {
             entity: 985,
@@ -786,7 +816,7 @@ fn decode_one_rgba_owner(maps: &RgbaBodyMaps<'_>) -> Decoded {
             visual_guid: vis,
         }],
         &protein,
-    ))
+    )
 }
 
 #[test]

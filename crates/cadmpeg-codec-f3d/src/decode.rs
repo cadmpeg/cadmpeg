@@ -1115,7 +1115,7 @@ fn report_design_projection_gaps(
             &mut report.losses,
             F3dLossCode::HistoryOnlyBodyOmitted,
             format_args!(
-                "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`.",
+                "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`; its appearance, physical material, and display name stay in its native records.",
                 gaps.history_only_body_bindings
             ),
         );

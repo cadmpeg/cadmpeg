@@ -2132,7 +2132,7 @@ fn unique_appearance<'a>(
 }
 
 enum ResolvedBodyEntry<'a> {
-    Unique(Option<&'a BodyId>),
+    Unique(&'a DesignBodyBinding),
     Ambiguous,
 }
 
@@ -2154,7 +2154,7 @@ fn index_body_bindings<'a>(
         );
         map.entry(key)
             .and_modify(|entry| *entry = ResolvedBodyEntry::Ambiguous)
-            .or_insert_with(|| ResolvedBodyEntry::Unique(binding.body.as_ref()));
+            .or_insert_with(|| ResolvedBodyEntry::Unique(binding));
     }
     map
 }
@@ -2170,6 +2170,26 @@ fn resolved_body_for_map_pair_indexed(
     entity_suffix: u64,
     entity_suffix_offset: u64,
 ) -> Result<Option<BodyId>, CodecError> {
+    Ok(binding_for_map_pair_indexed(
+        body_index,
+        owner_id,
+        asm_body_key,
+        asm_body_key_offset,
+        entity_suffix,
+        entity_suffix_offset,
+    )?
+    .and_then(|binding| binding.body.clone()))
+}
+
+/// The Design body binding of one exact ordered body-map pair.
+fn binding_for_map_pair_indexed<'a>(
+    body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'a>>,
+    owner_id: &str,
+    asm_body_key: u64,
+    asm_body_key_offset: u64,
+    entity_suffix: u64,
+    entity_suffix_offset: u64,
+) -> Result<Option<&'a DesignBodyBinding>, CodecError> {
     let owner_stream = crate::ids::native_stream(owner_id).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "F3D material owner has no native stream: {owner_id}"
@@ -2183,7 +2203,7 @@ fn resolved_body_for_map_pair_indexed(
         entity_suffix_offset,
     )) {
         None => Ok(None),
-        Some(ResolvedBodyEntry::Unique(body)) => Ok(body.cloned()),
+        Some(ResolvedBodyEntry::Unique(binding)) => Ok(Some(*binding)),
         Some(ResolvedBodyEntry::Ambiguous) => Err(CodecError::malformed(format_args!(
             "F3D material owner {owner_id} matches multiple exact body-map pairs"
         ))),
@@ -2689,15 +2709,18 @@ fn resolve_body_physical_materials(
                     map_pair.asm_key_offset,
                 ),
             };
-            let Some(body) = resolved_body_for_map_pair_indexed(
+            let binding = binding_for_map_pair_indexed(
                 body_index,
                 &owner_id,
                 map_pair.asm_key,
                 u64_from_index(map_pair.asm_key_offset),
                 presentation.entity_suffix,
                 u64_from_index(map_pair.entity_suffix_offset()),
-            )?
-            else {
+            )?;
+            if binding.is_some_and(|binding| binding.history_only) {
+                continue;
+            }
+            let Some(body) = binding.and_then(|binding| binding.body.clone()) else {
                 losses.push(F3dLossCode::BodyPresentationOwnerUnresolved.note(format!(
                     "Body-presentation owner {owner_id} (ASM body key {}) resolves to no active model body; its native record stays retained and its appearance, physical material, and display name stay unbound.",
                     map_pair.asm_key
