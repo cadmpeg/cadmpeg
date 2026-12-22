@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(json::from_value::<UnknownRecord>(wire).unwrap(), record);
         let mut ir = crate::CadIr::empty();
         ir.native
-            .namespace_mut(crate::codec_id!("synthetic"))
+            .namespace_any_mut(crate::codec_id!("synthetic"))
             .set_arena(
                 &crate::native::test_ctx(),
                 "unknowns",
@@ -272,7 +272,7 @@ mod tests {
         assert_eq!(parsed, ir);
         let raw = parsed
             .native
-            .namespace("synthetic")
+            .namespace_any("synthetic")
             .unwrap()
             .arena_as::<UnknownRecord>("unknowns")
             .unwrap();

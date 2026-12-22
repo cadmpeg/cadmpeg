@@ -990,7 +990,7 @@ fn decoded_operation_frames_resolve_unique_offset_store_targets() {
     let namespace = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant");
     let common_frames = namespace
         .arena_as::<FeatureOperationCommonFrame>("feature_operation_common_frames")

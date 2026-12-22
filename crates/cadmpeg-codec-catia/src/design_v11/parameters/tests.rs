@@ -75,7 +75,7 @@ fn a_literal_parameter_holds_its_stored_value() {
         result
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("native namespace"),
     )
     .expect("load CATIA native records");

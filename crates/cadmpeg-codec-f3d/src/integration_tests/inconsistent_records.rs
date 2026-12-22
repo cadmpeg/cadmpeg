@@ -20,7 +20,10 @@ const BASE_LOST_EDGES: usize = 1;
 /// The lost-edge references bound by the construction group at record index
 /// `GROUP`.
 fn group_lost_edge_references(ir: &CadIr) -> Vec<Value> {
-    let native = ir.native.namespace("f3d").expect("F3D native namespace");
+    let native = ir
+        .native
+        .namespace_any("f3d")
+        .expect("F3D native namespace");
     let groups = &native.arenas()["design_construction_operand_groups"];
     let group = groups
         .iter()
@@ -37,7 +40,10 @@ fn group_lost_edge_references(ir: &CadIr) -> Vec<Value> {
 }
 
 fn lost_edge_record_count(ir: &CadIr) -> usize {
-    let native = ir.native.namespace("f3d").expect("F3D native namespace");
+    let native = ir
+        .native
+        .namespace_any("f3d")
+        .expect("F3D native namespace");
     native.arenas()["lost_edge_references"].len()
 }
 

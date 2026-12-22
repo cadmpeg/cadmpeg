@@ -75,7 +75,11 @@ fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult
         }
     }
     assert_eq!(nurbs, 20);
-    let native = decoded.ir().native.namespace("catia").expect("native data");
+    let native = decoded
+        .ir()
+        .native
+        .namespace_any("catia")
+        .expect("native data");
     let charts: Vec<crate::native::a5_chart::CatiaConsolidatedA5Chart> = native
         .arena_as("consolidated_a5_charts")
         .expect("reload native chart records");

@@ -144,6 +144,7 @@ fn selection() -> DesignProfileCurveSelection {
                         secondary_id: 0,
                         primary_id_offset: 588 + u64::try_from(i).unwrap() * 40,
                         entry_fields: [0, 1, 1],
+                        assumed_kind: None,
                     })
                     .collect(),
             }],
@@ -404,6 +405,7 @@ fn a_missing_hole_keeps_the_selection_native() {
                     secondary_id: 0,
                     primary_id_offset: 793,
                     entry_fields: [0, 1, 1],
+                    assumed_kind: None,
                 }],
             });
         },

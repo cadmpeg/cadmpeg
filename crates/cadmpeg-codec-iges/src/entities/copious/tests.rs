@@ -496,7 +496,7 @@ fn semantic_copious_projection_uses_entity_boundary_before_generic_candidate() {
         .iter()
         .any(|loss| loss.message.contains("tuple array is truncated")));
 
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let copious = &native.arenas()["copious_data"][0];
     assert_eq!(copious.fields().unwrap()["declared_tuple_count"], 2);
     assert_eq!(
@@ -554,7 +554,7 @@ fn decode_separates_copious_points_vectors_and_presentation_forms() {
         .unwrap();
     assert_eq!(points.ir().geometry.points.len(), 2);
     assert_eq!(points.ir().geometry.vertices.len(), 2);
-    let native = points.ir().native.namespace("iges").unwrap();
+    let native = points.ir().native.namespace_any("iges").unwrap();
     assert_eq!(native.arenas()["copious_data"].len(), 1);
     assert_eq!(
         native.arenas()["copious_data"][0].fields().unwrap()["tuples"][0][5],

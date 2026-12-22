@@ -2334,9 +2334,9 @@ fn plan_steps_parallel<'a>(
     env: &ParallelBindEnv<'a>,
 ) -> Option<Planned<'a>> {
     let target_k = if states.len() >= 120 {
-        4
+        env.workers.min(8)
     } else if states.len() >= 72 {
-        3
+        env.workers.min(4)
     } else {
         2
     };
