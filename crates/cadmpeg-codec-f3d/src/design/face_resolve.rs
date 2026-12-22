@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve face-selection operands and extrude start planes.
 
-use crate::design::dimensions::{planar_point, sketch_normal_sign};
+use crate::design::dimensions::sketch_normal_sign;
 use crate::design::parameters::design_angle_unit;
 use crate::design::profiles::PlanarProfileRef;
 use crate::ids::native_stream;
@@ -2096,7 +2096,8 @@ fn placement_origin_scale(placement: &DesignSketchPlacement) -> f64 {
     }
 }
 
-pub(super) fn sketch_curve_is_spatial(curve: &SketchCurveIdentity) -> bool {
+pub(super) fn sketch_curve_is_spatial(curve: &SketchCurveIdentity, linear_tolerance: f64) -> bool {
+    let planar_point = |point: &Point3| point.is_finite() && point.z.abs() <= linear_tolerance;
     match curve.geometry.as_ref() {
         Some(SketchCurveGeometry::Line { start, end, .. }) => {
             !(planar_point(start.as_raw()) && planar_point(end.as_raw()))
