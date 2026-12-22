@@ -286,3 +286,15 @@ Known: Rollback body-detail responses store `origin` and `normal` for `PLANE`, a
 Need: Save a part with planar faces, cylinders, and circular edges rotated to align with each world axis, and compare rollback surface/curve records and exported STEP axis placements.
 
 Note: Rollback evaluations synthesize the reference direction as the axis crossed with world `+X` (or `+Y` when `|axis.x| >= 0.9`) and charge `history.evaluation-reference-direction-assumed`.
+
+## ONSHAPE-4065F — Extrude termination on a selected face
+
+Question: Where an extrude ends on a selected face, does the face extend beyond its boundary, and which intersection ends the extrude when its surface has more than one along the travel?
+
+Known: An `UP_TO_SURFACE` extrude stores the face in `endBoundEntityFace`, with an optional `hasOffset`, `offsetDistance` and `offsetOppositeDirection`. It stores no extension control and no intersection choice. A plane that crosses the travel has one intersection. A cylinder can have two.
+
+Need: Save an extrude toward a cylinder that the complete profile meets twice, with the convex half and then the concave half selected. Save an extrude whose profile extends past the boundary of the selected face. Compare the end faces in the rollback state after each extrude.
+
+Conflict: The two intersections of one surface give different lengths.
+
+Note: The decoder reads the face as extended and charges `extrude.face-extension-assumed`. It reads the first intersection and charges `extrude.first-intersection-assumed` where the face is not a stored plane.

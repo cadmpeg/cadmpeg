@@ -601,6 +601,10 @@ fn record_kind(arena: &str) -> &str {
     }
 }
 
+pub(super) fn require_surface_carrier(surface: &Value) -> Result<(), String> {
+    carrier(surface, true, &mut BTreeSet::new()).map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

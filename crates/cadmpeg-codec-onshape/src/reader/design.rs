@@ -698,6 +698,14 @@ pub(super) fn project<'a>(
                 if let Some(reason) = operation::mirror_plane_unresolved(source, &operation) {
                     note(notes, OnshapeLossCode::MirrorPlaneUnresolved, name, &reason);
                 }
+                if let Some(assumed) = operation::face_extension_assumed(&operation) {
+                    note(
+                        notes,
+                        OnshapeLossCode::ExtrudeFaceExtensionAssumed,
+                        name,
+                        assumed,
+                    );
+                }
                 if matches!(operation, FeatureOperation::Split(_)) {
                     if let Some(assumed) = operation::split_side_assumed(source) {
                         note(notes, OnshapeLossCode::SplitSideAssumed, name, assumed);
