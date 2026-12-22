@@ -38698,7 +38698,7 @@ name = "paired_header"
 offset = 26
 type = "bytes[20]"
 source = "spec"
-anchor = "a second paired header"
+anchor = "a paired header"
 
 [[record.field]]
 name = "owner_count"

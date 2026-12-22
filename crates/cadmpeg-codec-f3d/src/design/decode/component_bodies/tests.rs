@@ -6,15 +6,17 @@ use cadmpeg_core::decode::u64_from_index;
 use zip::CompressionMethod;
 
 use crate::records::bodies::DesignBodyBinding;
-use crate::records::body_ownership::roster::{
-    OWNER_BASE_GUID, OWNER_GUID, ROSTER_BASE_GUID, ROSTER_GUID,
-};
+use crate::records::body_ownership::roster::{OWNER_BASE_GUID, OWNER_GUID, ROSTER_GUID};
+use crate::records::body_ownership::{COMPONENT_GUID, CONTAINER_BASE_GUID};
+use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 use crate::test_support::component_body_fixture::{body_type, container_type};
 use crate::test_support::{indexed_header, lp_utf16};
 
 const COMPONENT: u32 = 40;
+const OTHER_COMPONENT: u32 = 41;
 const ROSTER: u32 = 60;
 const OTHER_ROSTER: u32 = 61;
+const UNREAD_ROSTER: u32 = 62;
 const FIRST_OWNER: u32 = 69;
 const OWNER: u32 = 70;
 const OTHER_OWNER: u32 = 71;
@@ -23,11 +25,27 @@ const UNLISTED: u32 = 351;
 const CONTAINER: u32 = 501;
 const OTHER_CONTAINER: u32 = 502;
 
+#[derive(Clone, Copy)]
+enum Form {
+    Paired,
+    Single,
+    SingleZero,
+    InlineTyped,
+}
+
 /// One Body container that names an owner record, and the records that join
 /// that owner to a component definition.
 #[derive(Clone)]
 struct RosterDesign {
-    paired: bool,
+    form: Form,
+    /// The target of a second container that lists the same body, and whether
+    /// that container is the first in the stream.
+    other_container: Option<(u32, bool)>,
+    owner_module: &'static str,
+    owner_base: &'static str,
+    roster_module: &'static str,
+    roster_base: &'static str,
+    unread_roster: bool,
     owner_container: u32,
     owner_roster: u32,
     owner_padding: usize,
@@ -43,7 +61,13 @@ struct RosterDesign {
 impl Default for RosterDesign {
     fn default() -> Self {
         Self {
-            paired: true,
+            form: Form::Paired,
+            other_container: None,
+            owner_module: "Fusion",
+            owner_base: OWNER_BASE_GUID,
+            roster_module: "Fusion",
+            roster_base: CONTAINER_BASE_GUID,
+            unread_roster: false,
             owner_container: CONTAINER,
             owner_roster: ROSTER,
             owner_padding: 0,
@@ -62,6 +86,61 @@ fn local(bulk: &mut Vec<u8>, target: u32) {
     bulk.push(1);
     bulk.extend_from_slice(&u64::from(target).to_le_bytes());
     bulk.extend_from_slice(&[0, 0]);
+}
+
+fn typed(bulk: &mut Vec<u8>, target: u32, guid: &str) {
+    bulk.push(1);
+    bulk.extend_from_slice(&u64::from(target).to_le_bytes());
+    bulk.extend_from_slice(&36_u32.to_le_bytes());
+    bulk.extend_from_slice(guid.as_bytes());
+    bulk.extend_from_slice(&[0, 0]);
+}
+
+fn container_record(bulk: &mut Vec<u8>, record: u32, form: Form, owner: u32) {
+    indexed_header(bulk, *b"260", record);
+    bulk.extend_from_slice(&[7; 9]);
+    bulk.extend_from_slice(&1_u32.to_le_bytes());
+    if matches!(form, Form::InlineTyped) {
+        typed(bulk, LISTED, BODY_PRESENTATION_TYPE_GUID);
+        typed(bulk, owner, COMPONENT_GUID);
+        return;
+    }
+    local(bulk, LISTED);
+    match form {
+        Form::Paired => {
+            bulk.extend_from_slice(&1_u32.to_le_bytes());
+            local(bulk, LISTED);
+            bulk.extend_from_slice(&1_u32.to_le_bytes());
+        }
+        Form::SingleZero => bulk.extend_from_slice(&0_u32.to_le_bytes()),
+        Form::Single | Form::InlineTyped => {}
+    }
+    local(bulk, owner);
+}
+
+fn owner_record(bulk: &mut Vec<u8>, record: u32, container: u32, roster: u32) {
+    indexed_header(bulk, *b"261", record);
+    bulk.extend_from_slice(&[0; 8]);
+    bulk.extend_from_slice(&[1, 1, 0, 0, 0]);
+    local(bulk, 2);
+    bulk.extend_from_slice(&[0; 8]);
+    bulk.extend_from_slice(&1_u32.to_le_bytes());
+    local(bulk, container);
+    for target in [3, 4, 5] {
+        local(bulk, target);
+    }
+    bulk.extend_from_slice(&0_u32.to_le_bytes());
+    paired_header(bulk, record);
+    local(bulk, roster);
+}
+
+fn component_record(bulk: &mut Vec<u8>, record: u32, roster: u32, links: usize) {
+    indexed_header(bulk, *b"259", record);
+    bulk.extend_from_slice(&[7; 5]);
+    for _ in 0..links {
+        local(bulk, roster);
+    }
+    bulk.push(7);
 }
 
 fn paired_header(bulk: &mut Vec<u8>, record: u32) {
@@ -111,12 +190,9 @@ impl RosterDesign {
             indexed_header(&mut bulk, *b"258", body);
         }
         start(&bulk, COMPONENT);
-        indexed_header(&mut bulk, *b"259", COMPONENT);
-        bulk.extend_from_slice(&[7; 5]);
-        for _ in 0..self.component_links {
-            local(&mut bulk, ROSTER);
-        }
-        bulk.push(7);
+        component_record(&mut bulk, COMPONENT, ROSTER, self.component_links);
+        start(&bulk, OTHER_COMPONENT);
+        component_record(&mut bulk, OTHER_COMPONENT, OTHER_ROSTER, 1);
         start(&bulk, ROSTER);
         roster_record(
             &mut bulk,
@@ -131,38 +207,27 @@ impl RosterDesign {
             roster_record(&mut bulk, OTHER_ROSTER, count, owners, *component);
         }
         start(&bulk, OWNER);
-        indexed_header(&mut bulk, *b"261", OWNER);
-        bulk.extend_from_slice(&[0; 8]);
-        bulk.extend_from_slice(&[1, 1, 0, 0, 0]);
-        local(&mut bulk, 2);
-        bulk.extend_from_slice(&[0; 8]);
-        bulk.extend_from_slice(&1_u32.to_le_bytes());
-        local(&mut bulk, self.owner_container);
-        for target in [3, 4, 5] {
-            local(&mut bulk, target);
-        }
-        bulk.extend_from_slice(&0_u32.to_le_bytes());
-        paired_header(&mut bulk, OWNER);
-        local(&mut bulk, self.owner_roster);
+        owner_record(&mut bulk, OWNER, self.owner_container, self.owner_roster);
         bulk.resize(bulk.len() + self.owner_padding, 0);
-        start(&bulk, CONTAINER);
-        indexed_header(&mut bulk, *b"260", CONTAINER);
-        bulk.extend_from_slice(&[7; 9]);
-        bulk.extend_from_slice(&1_u32.to_le_bytes());
-        local(&mut bulk, LISTED);
-        if self.paired {
-            bulk.extend_from_slice(&1_u32.to_le_bytes());
-            local(&mut bulk, LISTED);
-            bulk.extend_from_slice(&1_u32.to_le_bytes());
+        start(&bulk, OTHER_OWNER);
+        owner_record(&mut bulk, OTHER_OWNER, OTHER_CONTAINER, OTHER_ROSTER);
+        let mut order = vec![(CONTAINER, self.form, OWNER)];
+        if let Some((target, first)) = self.other_container {
+            order.insert(usize::from(!first), (OTHER_CONTAINER, Form::Paired, target));
         }
-        local(&mut bulk, OWNER);
+        for (container, form, owner) in &order {
+            start(&bulk, *container);
+            container_record(&mut bulk, *container, *form, *owner);
+        }
         let bodies = [u64::from(LISTED), u64::from(UNLISTED)];
-        let owners = [u64::from(OWNER)];
-        let containers = [u64::from(CONTAINER)];
-        let rosters = self.other_roster.as_ref().map_or_else(
-            || vec![u64::from(ROSTER)],
-            |_| vec![u64::from(ROSTER), u64::from(OTHER_ROSTER)],
-        );
+        let owners = [u64::from(OWNER), u64::from(OTHER_OWNER)];
+        let containers = order
+            .iter()
+            .map(|(container, ..)| u64::from(*container))
+            .collect::<Vec<_>>();
+        let mut rosters = vec![u64::from(ROSTER)];
+        rosters.extend(self.other_roster.iter().map(|_| u64::from(OTHER_ROSTER)));
+        rosters.extend(self.unread_roster.then_some(u64::from(UNREAD_ROSTER)));
         let types = [
             (
                 crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
@@ -186,25 +251,25 @@ impl RosterDesign {
                 &bodies[..],
             ),
             (
-                crate::records::body_ownership::COMPONENT_GUID,
-                crate::records::body_ownership::CONTAINER_BASE_GUID,
+                COMPONENT_GUID,
+                CONTAINER_BASE_GUID,
                 16,
                 "Component",
-                &[40][..],
+                &[40, 41][..],
             ),
             container_type(&containers),
             (
                 OWNER_GUID,
-                OWNER_BASE_GUID,
+                self.owner_base,
                 self.owner_version,
-                "Fusion",
+                self.owner_module,
                 &owners[..],
             ),
             (
                 ROSTER_GUID,
-                ROSTER_BASE_GUID,
+                self.roster_base,
                 self.roster_version,
-                "Fusion",
+                self.roster_module,
                 &rosters[..],
             ),
         ];
@@ -266,9 +331,9 @@ impl RosterDesign {
 
 #[test]
 fn a_container_owner_takes_the_component_definition_of_its_roster() {
-    for paired in [true, false] {
+    for form in [Form::Paired, Form::Single, Form::SingleZero] {
         let design = RosterDesign {
-            paired,
+            form,
             ..Default::default()
         };
         assert_eq!(design.listed_owner(), Some(u64::from(COMPONENT)));
@@ -313,6 +378,55 @@ fn a_container_owner_without_every_link_leaves_its_bodies_unresolved() {
             "the owner has another version",
             RosterDesign {
                 owner_version: 2,
+                ..valid.clone()
+            },
+        ),
+        (
+            "the owner has another module",
+            RosterDesign {
+                owner_module: "Body",
+                ..valid.clone()
+            },
+        ),
+        (
+            "the owner has another base type",
+            RosterDesign {
+                owner_base: CONTAINER_BASE_GUID,
+                ..valid.clone()
+            },
+        ),
+        (
+            "the roster has another module",
+            RosterDesign {
+                roster_module: "Body",
+                ..valid.clone()
+            },
+        ),
+        (
+            "the roster has another base type",
+            RosterDesign {
+                roster_base: OWNER_BASE_GUID,
+                ..valid.clone()
+            },
+        ),
+        (
+            "an inline-typed reference names the owner as a component definition",
+            RosterDesign {
+                form: Form::InlineTyped,
+                ..valid.clone()
+            },
+        ),
+        (
+            "the list of a second roster is unread",
+            RosterDesign {
+                other_roster: Some((vec![OTHER_OWNER, OTHER_OWNER], UNLISTED)),
+                ..valid.clone()
+            },
+        ),
+        (
+            "a registered roster has no record",
+            RosterDesign {
+                unread_roster: true,
                 ..valid.clone()
             },
         ),
@@ -391,4 +505,34 @@ fn an_unrelated_roster_does_not_change_the_owner() {
         ..Default::default()
     };
     assert_eq!(design.listed_owner(), Some(u64::from(COMPONENT)));
+}
+
+#[test]
+fn a_direct_owner_outranks_a_roster_owner_in_either_record_order() {
+    for component in [COMPONENT, OTHER_COMPONENT] {
+        for first in [true, false] {
+            let design = RosterDesign {
+                other_container: Some((component, first)),
+                ..Default::default()
+            };
+            assert_eq!(design.listed_owner(), Some(u64::from(component)));
+            assert!(design
+                .bindings()
+                .iter()
+                .filter_map(|binding| binding.component_owner.as_ref())
+                .all(|owner| owner.roster.is_none()));
+        }
+    }
+}
+
+#[test]
+fn two_rosters_that_give_a_body_different_components_leave_it_unresolved() {
+    for first in [true, false] {
+        let design = RosterDesign {
+            other_container: Some((OTHER_OWNER, first)),
+            other_roster: Some((vec![OTHER_OWNER], OTHER_COMPONENT)),
+            ..Default::default()
+        };
+        assert_eq!(design.listed_owner(), None);
+    }
 }

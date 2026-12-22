@@ -189,7 +189,7 @@ fn fusion_registration(
 #[test]
 fn the_validator_admits_a_roster_owner_only_with_its_registered_records() {
     use crate::records::body_ownership::roster::{
-        roster_links, OWNER_BASE_GUID, OWNER_GUID, ROSTER_BASE_GUID, ROSTER_GUID,
+        roster_links, OWNER_BASE_GUID, OWNER_GUID, ROSTER_GUID,
     };
     let decode = cadmpeg_core::decode::test_support::service_decode_context();
     let reference = |target: u64| {
@@ -238,7 +238,7 @@ fn the_validator_admits_a_roster_owner_only_with_its_registered_records() {
                     200,
                 ),
                 fusion_registration(70, OWNER_GUID, OWNER_BASE_GUID, owner_version, 300),
-                fusion_registration(80, ROSTER_GUID, ROSTER_BASE_GUID, roster_version, 400),
+                fusion_registration(80, ROSTER_GUID, CONTAINER_BASE_GUID, roster_version, 400),
             ],
             ..Default::default()
         };

@@ -14,7 +14,6 @@ use crate::layout::body_container_owner_roster_head as roster_layout;
 pub(crate) const OWNER_GUID: &str = "074F9459-89C2-4B7D-8AB4-DCE67AE944FE";
 pub(crate) const OWNER_BASE_GUID: &str = "63D6AD42-466A-40B7-9CCD-EB21BC500EF6";
 pub(crate) const ROSTER_GUID: &str = "7E84430B-74C7-4B67-92D0-4131A0B79109";
-pub(crate) const ROSTER_BASE_GUID: &str = "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081";
 
 /// The roster references that join a Body-container owner to its component
 /// definition.
@@ -90,6 +89,13 @@ impl RosterLinks<'_> {
             component: reference(component)?,
         })
     }
+}
+
+/// The bytes that the owners of `record` and their proofs retain at most.
+pub(crate) fn roster_retained_bytes(record: &[u8]) -> usize {
+    let per_owner =
+        2 * std::mem::size_of::<u64>() + std::mem::size_of::<(u64, Option<OwnerRoster>)>();
+    (record.len() / LOCAL_REFERENCE_BYTES).saturating_mul(per_owner)
 }
 
 /// Read the counted owner list and the closing component reference of a roster

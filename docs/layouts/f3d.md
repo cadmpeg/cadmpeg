@@ -11501,7 +11501,7 @@ Parsed by:
 | 11 | 10 | `zero_a` | `bytes[10]` | little | spec | ten zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 21 | 1 | `flag` | `u8` | little | spec | a flag byte `1` · value `1` |
 | 22 | 4 | `last_ordinal` | `u32` | little | spec | the u32 highest owner ordinal |
-| 26 | 20 | `paired_header` | `bytes[20]` | little | spec | a second paired header |
+| 26 | 20 | `paired_header` | `bytes[20]` | little | spec | a paired header |
 | 46 | 4 | `owner_count` | `u32` | little | spec | the u32 owner count |
 
 ## `operation_table_header`

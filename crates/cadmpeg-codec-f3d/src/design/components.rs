@@ -358,7 +358,11 @@ fn agreed_fallback_bodies(
         let Some(stream) = crate::ids::native_stream(sibling.id()) else {
             continue;
         };
-        let Some(owner) = sibling.component_owner.as_ref() else {
+        let Some(owner) = sibling
+            .component_owner
+            .as_ref()
+            .filter(|owner| owner.roster.is_none())
+        else {
             continue;
         };
         let Some(record) = owner.component_for(sibling.entity_suffix) else {
@@ -1797,6 +1801,8 @@ impl<'a> Projector<'a> {
             .flat_map(|definition| &definition.bodies)
             .collect::<BTreeSet<_>>();
         let mut unbound = BTreeMap::<&str, BTreeSet<BodyId>>::new();
+        let mut roster_owners = 0_usize;
+        let mut grouped_roster_owners = 0_usize;
         for binding in self.sources.body_bindings {
             let Some(body) = binding.body.as_ref() else {
                 continue;
@@ -1804,7 +1810,24 @@ impl<'a> Projector<'a> {
             let Some(stream) = crate::ids::native_stream(binding.id()) else {
                 continue;
             };
-            if binding.component_owner.is_none()
+            let through_roster = binding
+                .component_owner
+                .as_ref()
+                .filter(|owner| owner.roster.is_some());
+            let grouped = through_roster.is_some_and(|owner| {
+                self.sources
+                    .components
+                    .get(stream)
+                    .is_some_and(|components| {
+                        !owned_bodies.contains(body)
+                            && owner
+                                .component_for(binding.entity_suffix)
+                                .is_none_or(|record| !components.roots.contains_key(&record))
+                    })
+            });
+            grouped_roster_owners += usize::from(grouped);
+            roster_owners += usize::from(through_roster.is_some() && !grouped);
+            if (binding.component_owner.is_none() || grouped)
                 && self
                     .sources
                     .bodies
@@ -1899,19 +1922,8 @@ impl<'a> Projector<'a> {
             .body_bindings
             .iter()
             .filter(|binding| binding.body.is_some() && binding.component_owner_unresolved)
-            .count();
-        let roster_owners = self
-            .sources
-            .body_bindings
-            .iter()
-            .filter(|binding| {
-                binding.body.is_some()
-                    && binding
-                        .component_owner
-                        .as_ref()
-                        .is_some_and(|owner| owner.roster.is_some())
-            })
-            .count();
+            .count()
+            + grouped_roster_owners;
         let mut losses: Vec<LossNote> = self
             .unplaced
             .into_iter()

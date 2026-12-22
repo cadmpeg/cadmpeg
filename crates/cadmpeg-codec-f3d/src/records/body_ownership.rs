@@ -118,6 +118,16 @@ impl Form {
 }
 
 impl BodyOwnership {
+    /// Whether the membership names its owner by an untyped reference.
+    pub(crate) fn names_untyped_owner(&self) -> bool {
+        matches!(
+            self.references,
+            BodyOwnershipReferences::LocalSingle { .. }
+                | BodyOwnershipReferences::LocalSingleZero { .. }
+                | BodyOwnershipReferences::Local { .. }
+        )
+    }
+
     /// The component definition that owns `body`.
     pub(crate) fn component_for(&self, body: u64) -> Option<u64> {
         let owner = self.owner_for(body)?;
@@ -130,7 +140,7 @@ impl BodyOwnership {
     }
 
     /// The record that the Body container of `body` names as its owner.
-    fn owner_for(&self, body: u64) -> Option<u64> {
+    pub(crate) fn owner_for(&self, body: u64) -> Option<u64> {
         if self.body_ordinal >= self.body_count {
             return None;
         }
