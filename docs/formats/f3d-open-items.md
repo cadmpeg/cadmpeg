@@ -3751,17 +3751,17 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Note.** DR-333 tracks the candidate-face meaning of prefix record index `1`.
 
-### DR-343. Chamfer angle where the support faces meet at an obtuse angle
+### DR-343. Chamfer angle of source kind `rotateAngle`
 
-**Question.** How does the angle of a distance-angle chamfer determine the second setback where its support faces meet at more than 90 degrees?
+**Question.** How does an angle of source kind `rotateAngle` or `Angle` determine the second setback of a chamfer?
 
-**Known.** Where the faces meet at 45 degrees, a distance of 2 mm and an angle of 30 degrees give a second setback of 1.0353 mm: the angle is the angle between the reference face and the chamfer face. An operation with a `leftDistance` of 0.4 mm and a `rotateAngle` of 30 degrees has input plane normals `(0, 0, 1)` and `(0.8660254037844384, 0, 0.5000000000000004)`, so its faces meet at 120 degrees. Its result treatment plane has normal `(0.6265218814381287, 0, 0.779403831193578)`. The stored distance is the setback on the second input plane, and the other setback is approximately 0.230940108 mm, the distance multiplied by the tangent of the angle.
+**Known.** `f3d.md` §3.1 "The scope reference names the Chamfer scope" gives the rule for source kind `Rotate Angle`, which holds for support faces that meet at 45, 90, and 120 degrees. An operation with a `leftDistance` of 0.4 mm and a `rotateAngle` of 30 degrees has input plane normals `(0, 0, 1)` and `(0.8660254037844384, 0, 0.5000000000000004)`, so its faces meet at 120 degrees. Its result treatment plane has normal `(0.6265218814381287, 0, 0.779403831193578)`. The stored distance is the setback on the second input plane, and the other setback is approximately 0.230940108 mm, the distance multiplied by the tangent of the angle.
 
-**Need.** A distance-angle chamfer saved by a current version on an edge whose faces meet at 120 degrees, in both setback assignments, with both setbacks. It separates a rule for obtuse edges from a rule for the parameter kinds `leftDistance` and `rotateAngle`.
+**Need.** Chamfers with a `rotateAngle` parameter on edges whose faces meet at acute, right, and obtuse angles, with both setbacks. Compare them with the distance multiplied by the tangent of the angle.
 
-**Conflict.** The result plane of the 120 degree operation forms an angle of approximately 21.2 degrees with the second input plane and 38.8 degrees with the first. Each differs from the stored 30 degrees.
+**Conflict.** The result plane of that operation forms an angle of approximately 21.2 degrees with the second input plane and 38.8 degrees with the first. Each differs from the stored 30 degrees, which the rule for `Rotate Angle` would give.
 
-**Note.** Projection reports `feature.chamfer-angle-reference-assumed` when it reads the stored angle as the neutral reference-face angle.
+**Note.** Projection reads each source kind as the neutral reference-face angle. It reports `feature.chamfer-angle-reference-assumed` for a kind other than `Rotate Angle`.
 
 ### DR-640. Chamfer parameter recovery from incomplete definitions
 

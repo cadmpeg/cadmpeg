@@ -11,7 +11,7 @@ use crate::test_support::design_facts::{feature, operation, rows, scalar, wire};
 use crate::F3dCodec;
 
 /// The document and the sets of its one Chamfer. The decode charges no assumed
-/// reference face.
+/// reference face or angle.
 fn chamfer(bytes: &[u8]) -> (Value, Vec<Value>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -20,9 +20,11 @@ fn chamfer(bytes: &[u8]) -> (Value, Vec<Value>) {
     assert!(validation.is_ok(), "{validation:#?}");
     let losses = &result.report().losses;
     assert!(
-        !losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::ChamferReferenceFaceAssumed.kind()),
+        !losses.iter().any(|loss| [
+            F3dLossCode::ChamferReferenceFaceAssumed.kind(),
+            F3dLossCode::ChamferAngleReferenceAssumed.kind(),
+        ]
+        .contains(&loss.code)),
         "{losses:#?}"
     );
     let ir = wire(result.ir());
@@ -62,10 +64,13 @@ fn each_sided_chamfer_set_states_its_reference_side() {
 }
 
 #[test]
-fn a_chamfer_of_an_acute_edge_keeps_its_stored_angle() {
-    let (ir, sets) = chamfer(include_bytes!(
-        "../../../../corpus/f3d/chamfer_angle_acute_edge.f3d"
-    ));
-    let fields = [("distance", 2.0), ("angle", std::f64::consts::FRAC_PI_6)];
-    assert_size(&ir, &sets[0], "distance_angle", fields, false);
+fn a_chamfer_of_an_oblique_edge_keeps_its_stored_angle() {
+    for bytes in [
+        &include_bytes!("../../../../corpus/f3d/chamfer_angle_acute_edge.f3d")[..],
+        &include_bytes!("../../../../corpus/f3d/chamfer_angle_obtuse_edge.f3d")[..],
+    ] {
+        let (ir, sets) = chamfer(bytes);
+        let fields = [("distance", 2.0), ("angle", std::f64::consts::FRAC_PI_6)];
+        assert_size(&ir, &sets[0], "distance_angle", fields, false);
+    }
 }

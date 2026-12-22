@@ -3802,6 +3802,18 @@ sha256 = "3bc14fb9ce3ca98ff0896d4146d968dd87db362e666db6d1a554764531124ec7"
 notes = "CC0 Fusion API save. A 30 x 30 mm right triangular prism 30 mm deep. One Chamfer of 2 mm and 30 degrees on the edge where two faces meet at 45 degrees."
 
 [[file]]
+filename = "f3d/chamfer_angle_obtuse_edge.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "c20642b145d144fc46f55e84185fb27756b8ad94392fc77f5330d4f41bd66ec5"
+notes = "CC0 Fusion API save. A triangular prism 30 mm deep. One Chamfer of 2 mm and 30 degrees on the edge where two faces meet at 120 degrees."
+
+[[file]]
 filename = "f3d/chamfer_three_set_kinds.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

@@ -528,7 +528,10 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
             "the first size of a set that covers a face group or states no reversal is read as the size on its reference face (DR-341)",
         );
     }
-    if matches!(size, Some(ChamferSize::DistanceAngle { .. })) {
+    // The angle of a `Rotate Angle` parameter is settled.
+    if matches!(size, Some(ChamferSize::DistanceAngle { .. }))
+        && (source.held("Rotate Angle").is_empty() || !source.held("rotateAngle").is_empty())
+    {
         source.assume(
             F3dLossCode::ChamferAngleReferenceAssumed,
             "the stored angle is read as the angle from the face of the distance (DR-343)",

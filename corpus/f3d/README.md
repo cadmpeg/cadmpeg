@@ -158,6 +158,7 @@ Built through the Fusion API in Fusion `2706.1.17`. The setbacks are measured on
 | `chamfer_two_distances_flipped.f3d` | Two distances `2` and `4 mm`, flipped, on the edge at `(0, 0)` of a `40 × 30 × 10 mm` box | `4 mm` on the `x = 0` face, `2 mm` on the `y = 0` face |
 | `chamfer_three_set_kinds.f3d` | Same box: distance `1 mm` at `(0, 0)`, distances `1` and `2 mm` at `(40, 0)`, distance `2 mm` with `30°` at `(40, 30)` | `1` and `2 mm` at `(40, 0)`; `2` and `1.1547 mm` at `(40, 30)` |
 | `chamfer_angle_acute_edge.f3d` | Distance `2 mm` with `30°` on the edge of a triangular prism where the `x = 30` face and the `z = x` face meet at `45°` | `2 mm` on the `z = x` face, `1.0353 mm` on the `x = 30` face |
+| `chamfer_angle_obtuse_edge.f3d` | Distance `2 mm` with `30°` on the edge of a triangular prism where two faces meet at `120°` | `2 mm` on both faces |
 
 ### Shells
 
