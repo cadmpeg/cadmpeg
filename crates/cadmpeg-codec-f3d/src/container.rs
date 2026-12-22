@@ -1213,8 +1213,8 @@ fn scan_in<'a, 'h: 'a>(
     mut buffers: Option<&mut ProjectionBuffers<'a, 'h>>,
     workers: usize,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    const WAVE_BYTES: u64 = 64 * 1024 * 1024;
-    const WAVE_ENTRIES: usize = 64;
+    const WAVE_BYTES: u64 = 128 * 1024 * 1024;
+    const WAVE_ENTRIES: usize = 128;
     #[cfg(test)]
     crate::test_support::scan_counts::record(root);
     let source_image = root.window();

@@ -782,6 +782,7 @@ impl StateReader {
             subtypes: &'a cadmpeg_asm::nurbs::toks::SubtypeTable,
             archive: &'a crate::history_records::archive::HistoricalRecordArchive,
             tolerances: &'a Tolerances,
+            frozen_carriers: Option<std::sync::Arc<cadmpeg_asm::brep::carriers::FrozenCarriers>>,
         }
         impl DecoderFactory<'_> {
             fn make<'b>(
@@ -790,11 +791,18 @@ impl StateReader {
                 seq: u64,
                 unit_workers: usize,
             ) -> StateDecoder<'b> {
+                let carriers = match &self.frozen_carriers {
+                    Some(frozen) => cadmpeg_asm::brep::carriers::StreamCarriers::with_frozen(
+                        self.subtypes,
+                        std::sync::Arc::clone(frozen),
+                    ),
+                    None => cadmpeg_asm::brep::carriers::StreamCarriers::new(self.subtypes),
+                };
                 StateDecoder {
                     blob: self.blob,
                     prefix: self.prefix,
                     header: self.header,
-                    carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(self.subtypes),
+                    carriers,
                     archive: self.archive,
                     tolerances: self.tolerances,
                     budget,
@@ -816,17 +824,18 @@ impl StateReader {
             archived_ids,
             subtypes,
         } = input;
-        let factory = DecoderFactory {
+        let mut factory = DecoderFactory {
             blob: decoder.blob,
             prefix: held.prefix,
             header: decoder.header,
             subtypes,
             archive: decoder.archive,
             tolerances: &self.tolerances,
+            frozen_carriers: None,
         };
 
         let head_unit_workers = (workers / 2).max(1);
-        let head_decoder = factory.make(&self.work, 0, head_unit_workers);
+        let mut head_decoder = factory.make(&self.work, 0, head_unit_workers);
         let wave_width = workers.max(2);
         let seg_min = 16;
         let seg_size = wanted.len().div_ceil(wave_width).max(seg_min);
@@ -934,7 +943,13 @@ impl StateReader {
                 head = Some(Err("the state revision work bound is reached".to_owned()));
             }
         }
+        let frozen_carriers = std::mem::replace(
+            &mut head_decoder.carriers,
+            cadmpeg_asm::brep::carriers::StreamCarriers::new(subtypes),
+        )
+        .into_frozen();
         drop(head_decoder);
+        factory.frozen_carriers = Some(std::sync::Arc::new(frozen_carriers));
 
         let Some(Ok((head_id, found))) = head else {
             if head.is_some() {
@@ -2322,10 +2337,10 @@ impl Ambiguous {
 
 fn parallel_wave_plan(active_count: i64, max_workers: usize) -> (usize, Option<usize>) {
     let active_records = usize::try_from(active_count).ok();
-    let mem_budget: usize = 256 << 20;
+    let mem_budget: usize = 1_152 << 20;
     let wave_width =
         active_records
-            .and_then(|n| n.checked_mul(4096))
+            .and_then(|n| n.checked_mul(1_850))
             .map_or(1, |est_worker_bytes| {
                 let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
                     max_workers.min(8)
@@ -2344,12 +2359,15 @@ mod wave_plan_tests {
 
     #[test]
     fn large_active_histories_respect_memory_budget() {
-        let (w200, _) = parallel_wave_plan(200_000, 16);
-        assert_eq!(w200, 0);
+        let (w300, _) = parallel_wave_plan(299_000, 16);
+        assert_eq!(w300, 2);
+
+        let (w180, _) = parallel_wave_plan(180_000, 16);
+        assert_eq!(w180, 3);
 
         let (w50, min50) = parallel_wave_plan(50_000, 16);
-        assert_eq!(w50, 1);
-        assert_eq!(min50, Some(24));
+        assert_eq!(w50, 8);
+        assert_eq!(min50, Some(32));
 
         let (w1, _) = parallel_wave_plan(10_000, 1);
         assert_eq!(w1, 1);

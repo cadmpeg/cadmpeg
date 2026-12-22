@@ -5804,9 +5804,8 @@ impl SelectedBreps {
             Vec<Result<ModelStream, CodecError>>,
         ) -> Result<(), CodecError>,
     ) -> Result<Option<PendingBeside>, CodecError> {
-        const WAVE_BYTES: u64 = 48 << 20;
-        const INFLIGHT_BYTES: u64 = 32 << 20;
-        const HEAVY_BYTES: u64 = 8 << 20;
+        const WAVE_BYTES: u64 = 256 << 20;
+        const INFLIGHT_BYTES: u64 = 160 << 20;
         if breps.len() == 1 && workers >= 2 {
             let (streams, pending) = self.decode(ctx, scan, breps, workers);
             merge(breps, streams)?;
@@ -5829,12 +5828,10 @@ impl SelectedBreps {
                 end += 1;
             }
             let wave = &breps[pos..end];
-            let mut schedule = cadmpeg_core::decode::ForkOptions {
+            let schedule = cadmpeg_core::decode::ForkOptions {
                 workers,
                 max_inflight_weight: Some(INFLIGHT_BYTES),
-            }
-            .with_heavy_weight(HEAVY_BYTES);
-            schedule.max_heavy_concurrent = 1;
+            };
             let (forks, wave_pending) = if wave_index == 0 {
                 ctx.fork_each_with_beside(
                     schedule,
