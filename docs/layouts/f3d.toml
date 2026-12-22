@@ -5697,6 +5697,137 @@ source = "spec"
 anchor = "a marked same-segment mesh-body reference at offset 21"
 
 [[record]]
+name = "inline_mesh_scope"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/inline_mesh.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A `Mesh` scope stores one triangle mesh in its Design stream"
+size = 36
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Its indexed header is followed by ten zero bytes, the u32 mesh count `1`"
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "Its indexed header is followed by ten zero bytes, the u32 mesh count `1`"
+
+[[record.field]]
+name = "mesh_count"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "the u32 mesh count `1` at offset 21"
+
+[[record.field]]
+name = "mesh_reference"
+offset = 25
+type = "bytes[11]"
+source = "spec"
+anchor = "the marked mesh-record reference at offset 25"
+
+[[record]]
+name = "inline_mesh_record"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/inline_mesh.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The mesh record has type GUID"
+size = 113
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "box_corners"
+offset = 21
+type = "bytes[48]"
+source = "spec"
+anchor = "as six f64 values at offset 21"
+
+[[record.gap]]
+offset = 69
+size = 8
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "scope_reference"
+offset = 77
+type = "bytes[11]"
+source = "spec"
+anchor = "the marked scope reference at offset 77"
+
+[[record.gap]]
+offset = 88
+size = 21
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "coordinate_count"
+offset = 109
+type = "u32"
+source = "spec"
+anchor = "the u32 coordinate count `3v` at offset 109"
+
+[[record]]
+name = "inline_mesh_topology"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/inline_mesh.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A 44-byte topology block follows the coordinates"
+size = 44
+
+[[record.field]]
+name = "coordinate_count_copy"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the coordinate count again at block offset 0"
+
+[[record.gap]]
+offset = 4
+size = 4
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "triangle_count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the triangle count `t` at block offset 8"
+
+[[record.gap]]
+offset = 12
+size = 16
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "corner_count"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "the corner count `3t` at block offsets 28 and 40"
+
+[[record.gap]]
+offset = 32
+size = 8
+note = "Bytes that the decoder does not read."
+
+[[record.field]]
+name = "corner_count_copy"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "the corner count `3t` at block offsets 28 and 40"
+
+[[record]]
 name = "mesh_face_groups_scope_prefix"
 kind = "byte"
 section = "3.1"
@@ -31972,16 +32103,16 @@ name = "profile_loop_curve_entry"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands.rs"
 kind = "byte"
 section = "3.1"
-anchor = "Each entry is u32 `2`, the u64 sketch-curve primary identity"
+anchor = "Each entry is u32 `0` or `2`, the u64 sketch-curve primary identity"
 size = 40
-note = "The entry kind is 2 with typed references, and 3 or 2 with compact references. The traversal flag is the first of the three operands; DR-124 tracks its reading in typed entries."
+note = "The entry kind is 0 or 2 with typed references, and 3 or 2 with compact references. The traversal flag is the first of the three operands; DR-124 tracks its reading in typed entries."
 
 [[record.field]]
 name = "kind"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "Each entry is u32 `2`, the u64 sketch-curve primary identity"
+anchor = "Each entry is u32 `0` or `2`, the u64 sketch-curve primary identity"
 
 [[record.field]]
 name = "primary_id"
@@ -46432,6 +46563,168 @@ offset = 184
 type = "bytes[11]"
 source = "spec"
 anchor = "The compact spacing direction form is a 195-byte frame."
+
+[[record]]
+name = "rectangular_pattern_typed_compact_spacing_direction_record"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+size = 395
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "selection_kind"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "origin"
+offset = 25
+type = "f64[3]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "displacement"
+offset = 49
+type = "f64[3]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "zero_run_16"
+offset = 73
+type = "bytes[16]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "entity_kind"
+offset = 89
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "selection_count"
+offset = 93
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "selection_reference"
+offset = 97
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "zero_run_2"
+offset = 148
+type = "bytes[2]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "auxiliary_count"
+offset = 150
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "auxiliary_reference"
+offset = 154
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "role"
+offset = 205
+type = "u64"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "zero_run_after_role"
+offset = 213
+type = "bytes[10]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "opaque_index"
+offset = 223
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "opaque_scalar"
+offset = 227
+type = "f64"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "opaque_index_repeat"
+offset = 235
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "index_plus_two_reference"
+offset = 239
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "separator_zero_run"
+offset = 290
+type = "bytes[2]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "index_plus_one_reference"
+offset = 292
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "scope_separator"
+offset = 343
+type = "u8"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "scope_reference"
+offset = 344
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
 
 [[record]]
 name = "rectangular_pattern_compact_extent_direction_record"
