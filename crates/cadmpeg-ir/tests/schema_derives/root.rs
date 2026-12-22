@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
+use cadmpeg_core::schema_docs::check_descriptions;
 use cadmpeg_core::serde_erase::json;
 
 use cadmpeg_ir::annotations::{FieldName, NonEmptyMap};
@@ -15,9 +16,32 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, HistoricalBodyId, Identity};
 use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::units::{
+    OrthogonalPlaneFrame, PerpendicularUnitPlaneFrame, RightHandedUnitCoordinateFrame,
+};
 use cadmpeg_ir::{
     cadir_json_schema, CadIr, Exactness, SourceObjectAssociation, StreamName, IR_VERSION,
 };
+
+/// No committed schema reaches these types. The sidecar schema leaves
+/// `report` open.
+#[test]
+fn every_part_of_the_uncommitted_schemas_has_a_description() {
+    macro_rules! check {
+        ($($root:ty),* $(,)?) => {$(
+            let schema = json::to_value(schemars::schema_for!($root)).unwrap();
+            assert_eq!(check_descriptions(&schema), [""; 0], stringify!($root));
+        )*};
+    }
+    check!(
+        ContainerSummary,
+        DecodeReport,
+        ExportReport,
+        OrthogonalPlaneFrame,
+        PerpendicularUnitPlaneFrame,
+        RightHandedUnitCoordinateFrame,
+    );
+}
 
 #[test]
 fn exactness_schemas_preserve_field_and_population_admission() {

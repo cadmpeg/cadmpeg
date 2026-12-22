@@ -2764,6 +2764,12 @@ impl<'a> F3dDecodeSession<'a> {
                         sketch_entities: self.sketches.entities.len()
                             + self.sketches.spatial_entities.len(),
                         reference_images: self.native.design_canvas_images.len(),
+                        rolled_back_scopes: self
+                            .native
+                            .design_parameter_scopes
+                            .iter()
+                            .filter(|scope| scope.tail_flags.is_some_and(|flags| flags.rolled_back))
+                            .count(),
                         design_records: self.native.geometry_record_count(),
                         xref_unparsed: xref.is_err(),
                         design_decoded: projected
@@ -3021,7 +3027,7 @@ fn standalone(
         &mut decoded.records.design_parameter_scopes,
         &std::collections::BTreeMap::new(),
     )?;
-    decoded.body.losses.extend(owned);
+    decoded.body.losses.extend(owned.losses);
     let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
     decoded.body.losses.extend(root_identity);
     crate::design::decode::units::state_document_units(
@@ -3419,7 +3425,7 @@ fn decode_scanned_document<'a>(
 
 /// Projected mesh geometry and the Design records that own it.
 struct MeshProjection {
-    /// Number of joined mesh-body containers.
+    /// Number of projected mesh bodies, from containers and Design streams.
     count: usize,
     /// Number of decoded mesh geometry containers that no Design mesh body joins.
     unjoined: usize,
@@ -3554,6 +3560,69 @@ fn mesh_texture_asset(
     .map_err(CodecError::Malformed)
 }
 
+/// The meshes that `Mesh` scopes store in the Design streams, each a triangle
+/// list of the document root. Returns their number.
+fn project_inline_meshes(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &mut CadIr,
+    native: &mut F3dNative,
+    report: &mut DecodeBody,
+) -> Result<usize, CodecError> {
+    let meshes = match crate::design::decode::inline_mesh::decode_inline_meshes(ctx, scan) {
+        Ok(meshes) => meshes,
+        Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
+        Err(e) => {
+            push_loss_vec(
+                &mut report.losses,
+                F3dLossCode::MeshInlineUndecoded,
+                format_args!("the meshes of the Design streams could not be decoded: {e}"),
+            );
+            return Ok(0);
+        }
+    };
+    let count = meshes.len();
+    for (record, geometry) in meshes {
+        let mesh = cadmpeg_ir::tessellation::TessellationMesh::from_corner_lanes(
+            geometry.vertices,
+            geometry.triangles,
+            None,
+        )
+        .map_err(|error| {
+            CodecError::malformed(format_args!("inline mesh record {}: {error}", record.id))
+        })?;
+        let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
+            cadmpeg_ir::tessellation::TessellationId::mint(record.tessellation_id.clone())
+                .map_err(|error| CodecError::Malformed(error.to_string()))?,
+            mesh,
+            Vec::new(),
+        )
+        .map_err(|error| CodecError::Malformed(error.to_string()))?
+        .with_of(cadmpeg_ir::tessellation::Meshed::definition(
+            crate::tree::file_root_id(),
+        ));
+        push_loss_vec(
+            &mut report.losses,
+            F3dLossCode::MeshInlineFrameAssumed,
+            format_args!(
+                "mesh {}: its vertices are read in the frame of the design",
+                record.id
+            ),
+        );
+        push_loss_vec(
+            &mut report.losses,
+            F3dLossCode::MeshInlineCurrentAssumed,
+            format_args!(
+                "mesh {}: it is stated as a mesh of the current model; the decoder does not read whether its scope is suppressed or rolled back, or whether a later item changes or removes it (DR-4169)",
+                record.id
+            ),
+        );
+        ir.model.tessellations.push(tessellation);
+        native.design_inline_meshes.push(record);
+    }
+    Ok(count)
+}
+
 /// Project each mesh body's container geometry into the tessellation arena.
 ///
 /// A mesh body carries no B-rep topology: its geometry is a triangle list, and
@@ -3568,6 +3637,7 @@ fn project_mesh_bodies(
     report: &mut DecodeBody,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<MeshProjection, CodecError> {
+    let inline = project_inline_meshes(ctx, scan, ir, native, report)?;
     let decoded = match crate::design::decode::mesh::decode_mesh_bodies(ctx, scan) {
         Ok(decoded) => decoded,
         Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
@@ -3593,7 +3663,7 @@ fn project_mesh_bodies(
                 );
             }
             return Ok(MeshProjection {
-                count: 0,
+                count: inline,
                 unjoined: 0,
             });
         }
@@ -3703,7 +3773,7 @@ fn project_mesh_bodies(
     }
     let mut unresolved = std::collections::BTreeMap::new();
     let projection = MeshProjection {
-        count: bodies.len(),
+        count: bodies.len() + inline,
         unjoined,
     };
     for mut body in bodies {
@@ -4124,6 +4194,8 @@ pub(crate) struct DesignCarriers {
     pub(crate) declared_bodies: usize,
     pub(crate) sketch_entities: usize,
     pub(crate) reference_images: usize,
+    /// Parameter scopes whose read item tail sets the rolled-back flag.
+    pub(crate) rolled_back_scopes: usize,
     /// Design carriers that state geometry: feature timeline items, indexed
     /// record headers outside the parameter machinery, sketch placements and
     /// relations, component occurrences, mesh features and the other carriers
@@ -4172,15 +4244,7 @@ pub(crate) fn apply_carrier_classification(
                 && carriers.sketch_entities == 0
                 && carriers.reference_images == 0
                 && untransferred_mesh_containers.is_none();
-            apply_bodyless_design_classification(
-                report,
-                carriers.selected_brep_streams,
-                carriers.text_brep_streams,
-                carriers.declared_bodies,
-                carriers.sketch_entities,
-                carriers.reference_images,
-                empty,
-            );
+            apply_bodyless_design_classification(report, carriers, empty);
             if !report.transfer.geometry_transferred() && carriers.design_records > 0 {
                 push_loss_vec(
                     &mut report.losses,
@@ -4229,14 +4293,18 @@ fn apply_mesh_body_classification(report: &mut DecodeBody, brep_streams: usize, 
 /// that is `empty` (the caller's rule) holds neither.
 fn apply_bodyless_design_classification(
     report: &mut DecodeBody,
-    brep_streams: usize,
-    text_brep_streams: usize,
-    declared_bodies: usize,
-    sketch_entities: usize,
-    reference_images: usize,
-    empty: bool,
+    carriers: &DesignCarriers,
+    empty_design: bool,
 ) {
-    let empty_design = empty;
+    let &DesignCarriers {
+        selected_brep_streams: brep_streams,
+        text_brep_streams,
+        declared_bodies,
+        sketch_entities,
+        reference_images,
+        rolled_back_scopes,
+        ..
+    } = carriers;
     if brep_streams != 0
         || text_brep_streams != 0
         || declared_bodies != 0
@@ -4259,21 +4327,33 @@ fn apply_bodyless_design_classification(
         ));
         return;
     }
+    // Sketches of rolled-back scopes are among the entities, so the note calls
+    // the entities the complete geometry only where no scope is rolled back.
+    let sketches = if rolled_back_scopes == 0 {
+        format!("its {sketch_entities} sketch entity(s) are its complete geometry")
+    } else {
+        format!("its {sketch_entities} sketch entity(s) require no BREP geometry")
+    };
     let message = match (sketch_entities, reference_images) {
         (0, _) => format!(
             "presentation-only design: the document declares no body, and its {reference_images} reference-image timeline object(s) require no BREP geometry"
         ),
-        (_, 0) => format!(
-            "sketch-only design: the document declares no body, and its {sketch_entities} sketch entity(s) are its complete geometry"
-        ),
+        (_, 0) => format!("sketch-only design: the document declares no body, and {sketches}"),
         _ => format!(
-            "bodyless design: the document declares no body; its {sketch_entities} sketch entity(s) are its complete geometry, and its {reference_images} reference-image timeline object(s) require no BREP geometry"
+            "bodyless design: the document declares no body; {sketches}, and its {reference_images} reference-image timeline object(s) require no BREP geometry"
         ),
+    };
+    let marker = if rolled_back_scopes == 0 {
+        String::new()
+    } else {
+        format!(
+            "; {rolled_back_scopes} parameter scope(s) store the rolled-back flag, and their results are outside the current model"
+        )
     };
 
     report
         .losses
-        .push(F3dLossCode::BodylessDesignCarrier.note(message));
+        .push(F3dLossCode::BodylessDesignCarrier.note(format!("{message}{marker}")));
 }
 
 /// Reclassify a BREP-less assembly document: its model is the placement of
@@ -6696,6 +6776,7 @@ pub(crate) fn resolve_face_appearance_bindings(
     let appearance_index = materials::AppearanceIndex::new(&ir.model.appearances);
     let mut new_bindings = Vec::new();
     let mut losses = Vec::new();
+    let mut unresolved = 0_usize;
     for (face_guid, assignment) in assignments_by_guid {
         let Some(faces) = faces_by_guid.get(face_guid) else {
             continue;
@@ -6720,6 +6801,7 @@ pub(crate) fn resolve_face_appearance_bindings(
                 }
             }
             let Some(appearance) = appearance.as_ref() else {
+                unresolved += usize::from(assignment.visual_guid.is_some());
                 continue;
             };
             let Some(visual_guid) = assignment.visual_guid else {
@@ -6761,6 +6843,11 @@ pub(crate) fn resolve_face_appearance_bindings(
     }
     drop(bound_faces);
     ir.model.appearance_bindings.extend(new_bindings);
+    if unresolved != 0 {
+        losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
+            "{unresolved} face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image."
+        )));
+    }
     Ok(losses)
 }
 

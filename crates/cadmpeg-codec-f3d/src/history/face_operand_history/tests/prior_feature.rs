@@ -7,6 +7,7 @@ use crate::history_records::{
     AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
     AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
@@ -234,6 +235,253 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
             ))
         ]);
     }
+}
+
+/// The faces that an operand of a `SurfaceDeleteFace` selects when the
+/// operation deletes `deleted`, with the codes of its losses. The first prefix
+/// operand names face 100. Without `complete`, face 103 is the one face that
+/// no reference names, and one node is unread. Without `linked`, no state
+/// chain joins the state to the one before it.
+fn removed_faces(
+    deleted: i64,
+    complete: bool,
+    linked: bool,
+) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    deletion_case(
+        DesignFeatureKind::SurfaceDeleteFace,
+        deleted,
+        complete,
+        linked,
+        |_| {},
+    )
+}
+
+/// `removed_faces` for a scope of `kind`, with `edit` applied to the operand.
+/// The operation also changes face 101 where it keeps it.
+fn deletion_case(
+    kind: DesignFeatureKind,
+    deleted: i64,
+    complete: bool,
+    linked: bool,
+    edit: impl FnOnce(&mut DesignFaceOperand),
+) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    let mut previous = topology();
+    for face in 0..4 {
+        previous
+            .persistent_subentity_tags
+            .push(AsmHistoricalPersistentSubentityTag {
+                entity_kind: AsmHistoricalEntityKind::Face,
+                entity_ref: 100 + face,
+                selector: 1,
+                token: format!("face{face}"),
+                token_integer: 0,
+                design_references: vec![face],
+                ordinal: 0,
+            });
+    }
+    let mut result = previous.clone();
+    result.faces.retain(|face| *face != deleted);
+    result.face_loops.retain(|row| row.owner_ref != deleted);
+    result
+        .loop_coedges
+        .retain(|row| row.owner_ref != deleted + 100);
+    result
+        .coedge_topology
+        .retain(|row| row.owner_loop != deleted + 100);
+    result
+        .persistent_subentity_tags
+        .retain(|tag| tag.entity_ref != deleted);
+    let mut operand = operand();
+    if !complete {
+        operand.recipe_nodes.pop();
+        operand.recipe_references.truncate(3);
+    }
+    operand.candidate_faces = vec![crate::ids::brep_face_id(103)];
+    operand.unreferenced_candidate_faces = operand.candidate_faces.clone();
+    edit(&mut operand);
+    let scope = DesignParameterScope::empty("f3d:test:scope#10", kind, 10);
+    let versions = |record_ref| {
+        vec![crate::history_records::AsmEntityVersion {
+            entity_ref: 101,
+            record_ref,
+        }]
+    };
+    let [earlier, current] = [1, 2].map(|state_id| {
+        let mut row = state(state_id);
+        row.node_index = state_id;
+        row
+    });
+    let history = crate::test_support::history::history(
+        "f3d:test:history#1".into(),
+        0,
+        None,
+        false,
+        vec![
+            (current, Some(result), versions(2)),
+            (earlier, Some(previous.clone()), versions(1)),
+        ],
+    );
+    let unlinked = state(3);
+    let histories = Vec::new();
+    let held = crate::history_records::HeldTopologies::new(&histories);
+    let mut withdrawals = Withdrawals::default();
+    bind_historical_face_operand_candidates(
+        &mut operand,
+        &FaceOperandTransition {
+            scope: &scope,
+            history: &history,
+            state: if linked {
+                &history.states()[0]
+            } else {
+                &unlinked
+            },
+            previous: &history.states()[1],
+            topology: &previous,
+            held: &held,
+        },
+        &[super::group(0x10_0000_0000, 21, 10)],
+        &crate::history_records::fast_map::FastMap::default(),
+        &mut FaceOperandCaches::default(),
+        &mut withdrawals,
+    )
+    .unwrap();
+    let codes = withdrawals
+        .losses
+        .into_iter()
+        .map(|loss| loss.code)
+        .collect();
+    (operand, codes)
+}
+
+#[test]
+fn a_surface_delete_face_selects_the_deleted_face_that_its_recipe_names_first() {
+    let (operand, losses) = removed_faces(100, false, true);
+    assert_eq!(operand.resolved_face_slots, [100]);
+    assert!(operand.preceding_candidate_faces.is_empty());
+    assert_eq!(
+        losses,
+        [F3dLossCode::FeatureSurfaceDeleteFaceFirstOperandAssumed.kind()]
+    );
+}
+
+#[test]
+fn a_surface_delete_face_keeps_the_deleted_face_of_its_complete_boundary() {
+    let (operand, losses) = removed_faces(100, true, true);
+    assert_eq!(operand.resolved_face_slots, [100]);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_surface_delete_face_selects_no_face_that_the_operation_keeps() {
+    for complete in [false, true] {
+        let (operand, losses) = removed_faces(101, complete, true);
+        assert!(operand.resolved_face_slots.is_empty());
+        assert!(operand.preceding_candidate_faces.is_empty());
+        assert!(losses.is_empty(), "{losses:?}");
+    }
+}
+
+#[test]
+fn a_surface_delete_face_without_a_transition_reports_its_unconfirmed_face() {
+    let unconfirmed = F3dLossCode::FeatureSurfaceDeleteFaceUnconfirmed.kind();
+    let (operand, losses) = removed_faces(100, true, false);
+    assert_eq!(operand.resolved_face_slots, [100]);
+    assert_eq!(losses, [unconfirmed.clone()]);
+    let (operand, losses) = removed_faces(100, false, false);
+    assert_eq!(operand.resolved_face_slots, [100]);
+    assert_eq!(
+        losses,
+        [
+            F3dLossCode::FeatureSurfaceDeleteFaceFirstOperandAssumed.kind(),
+            unconfirmed
+        ]
+    );
+}
+
+#[test]
+fn a_delete_face_drops_the_face_of_its_complete_boundary_that_the_operation_keeps() {
+    let case = |deleted, linked| {
+        deletion_case(DesignFeatureKind::DeleteFace, deleted, true, linked, |_| {})
+    };
+    let (operand, losses) = case(100, true);
+    assert_eq!(operand.resolved_face_slots, [100]);
+    assert!(losses.is_empty(), "{losses:?}");
+    let (operand, losses) = case(101, true);
+    assert!(operand.resolved_face_slots.is_empty());
+    assert!(losses.is_empty(), "{losses:?}");
+    let (operand, losses) = case(100, false);
+    assert_eq!(operand.resolved_face_slots, [100]);
+    assert_eq!(losses, [F3dLossCode::FeatureDeleteFaceUnconfirmed.kind()]);
+}
+
+/// The prefix bytes of a grouped reference frame of four groups, each with one
+/// operand that names `reference`.
+fn grouped_prefix(reference: u32) -> Vec<u8> {
+    let mut prefix = vec![0; 10];
+    for value in [1u32, 4] {
+        prefix.extend_from_slice(&value.to_le_bytes());
+    }
+    for selector in 1u32..=4 {
+        prefix.extend_from_slice(&1u32.to_le_bytes());
+        prefix.extend_from_slice(&selector.to_le_bytes());
+        prefix.extend_from_slice(b"7");
+        prefix.extend_from_slice(&[0; 4]);
+        for value in [1, reference] {
+            prefix.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    prefix.extend_from_slice(&0u32.to_le_bytes());
+    prefix
+}
+
+#[test]
+fn a_delete_face_drops_a_kept_face_that_its_grouped_references_name() {
+    // The grouped references name face 101 as a topology face.
+    let case = |deleted| {
+        let prefix = grouped_prefix(101);
+        assert!(
+            crate::design::decode::dimension_frames::is_grouped_recipe_reference_frame(&prefix)
+        );
+        deletion_case(
+            DesignFeatureKind::DeleteFace,
+            deleted,
+            false,
+            true,
+            |operand| {
+                operand.recipe_prefix_bytes = prefix.into();
+                for reference in &mut operand.recipe_references {
+                    reference.design_reference = 101;
+                }
+            },
+        )
+    };
+    assert_eq!(case(101).0.resolved_face_slots, [101]);
+    assert!(case(100).0.resolved_face_slots.is_empty());
+}
+
+#[test]
+fn a_delete_face_keeps_the_one_deleted_face_of_a_mixed_set_under_a_loss() {
+    let case = |selected: &[i64], deleted: &[i64]| {
+        let mut operand = operand();
+        operand.resolved_face_slots = selected.to_vec();
+        let mut withdrawals = Withdrawals::default();
+        super::super::keep_deleted_face(
+            &mut operand,
+            Some(&deleted.iter().copied().collect()),
+            &mut withdrawals,
+        );
+        let codes = withdrawals
+            .losses
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect::<Vec<_>>();
+        (operand.resolved_face_slots, codes)
+    };
+    let dropped = F3dLossCode::FeatureDeleteFaceKeptCandidateDropped.kind();
+    assert_eq!(case(&[100, 101], &[100, 102]), (vec![100], vec![dropped]));
+    assert_eq!(case(&[100, 102], &[100, 102]), (vec![100, 102], vec![]));
+    assert_eq!(case(&[100, 101, 102], &[100, 102]), (vec![], vec![]));
+    assert_eq!(case(&[101], &[100]), (vec![], vec![]));
 }
 
 #[test]

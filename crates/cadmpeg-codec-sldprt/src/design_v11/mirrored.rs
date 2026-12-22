@@ -11,6 +11,8 @@ use crate::records::FeatureHistory;
 const MIRRORED_PART_CLASS: &str = "moMirrorStock_c";
 /// The class of a saved body: a copy of a body of another part.
 const SAVED_BODY_CLASS: &str = "moSavedExtBody_c";
+/// The class of an inserted part: a copy of the bodies of another part.
+const INSERTED_PART_CLASS: &str = "moStock_c";
 
 /// The loss and the unread link fields of a copy of a body of another part, by its `class`.
 fn link_unread(class: Option<&str>) -> Option<(SldprtLossCode, &'static str)> {
@@ -24,11 +26,16 @@ fn link_unread(class: Option<&str>) -> Option<(SldprtLossCode, &'static str)> {
             SldprtLossCode::FeatureSavedBodyLinkUnread,
             "the source part, its configuration and the placement of the saved body",
         )),
+        INSERTED_PART_CLASS => Some((
+            SldprtLossCode::FeatureInsertedPartLinkUnread,
+            "the source part, its configuration and the placement of the inserted part",
+        )),
         _ => None,
     }
 }
 
-/// States each mirrored part and each saved body as a stored copy that keeps its link to the source part.
+/// States each mirrored part, inserted part and saved body as a stored copy that keeps its link to
+/// the source part.
 pub(super) fn project(
     features: &mut [Feature],
     histories: &[FeatureHistory],
@@ -89,7 +96,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mirrored_parts_and_saved_bodies_charge_their_own_link_losses() {
+    fn mirrored_parts_inserted_parts_and_saved_bodies_charge_their_own_link_losses() {
         assert_eq!(
             link_unread(Some("moMirrorStock_c")).map(|(code, _)| code),
             Some(SldprtLossCode::FeatureMirroredPartLinkUnread)
@@ -97,6 +104,10 @@ mod tests {
         assert_eq!(
             link_unread(Some("moSavedExtBody_c")).map(|(code, _)| code),
             Some(SldprtLossCode::FeatureSavedBodyLinkUnread)
+        );
+        assert_eq!(
+            link_unread(Some("moStock_c")).map(|(code, _)| code),
+            Some(SldprtLossCode::FeatureInsertedPartLinkUnread)
         );
         assert_eq!(link_unread(Some("moBaseBody_c")), None);
         assert_eq!(link_unread(None), None);

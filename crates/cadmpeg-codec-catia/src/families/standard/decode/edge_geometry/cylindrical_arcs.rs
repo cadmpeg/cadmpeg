@@ -2898,7 +2898,7 @@ mod tests {
 
     #[test]
     fn repair_ir_revolution_winding_syncs_cap_rebuilds_plane_pcurve_and_charges_dropped() {
-        use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey, FieldName};
+        use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey};
         use cadmpeg_ir::document::CadIr;
         use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
@@ -3235,7 +3235,7 @@ mod tests {
                 .get(&AnnotationKey::from(&pc_cap))
                 .and_then(|note| note
                     .fields()
-                    .get(&FieldName::from_static("geometry"))
+                    .get(&cadmpeg_ir::field_name!("geometry"))
                     .copied()),
             Some(Exactness::Derived)
         );

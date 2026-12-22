@@ -78,3 +78,32 @@ fn validation_accepts_a_collection_with_two_scopes() {
 fn validation_accepts_bodies_that_share_a_guid_record() {
     assert!(invalid_mesh_features(&super::collection::shared_guid_graph(), None).is_empty());
 }
+
+#[test]
+fn mesh_leftovers_are_listed_in_ascending_order() {
+    let lists = |entries: &[u32], guids: &[u32]| {
+        super::super::no_mesh_leftovers(
+            STREAM,
+            [
+                ("entry names", entries.to_vec()),
+                ("GUIDs", guids.to_vec()),
+                ("bodies", Vec::new()),
+                ("textures", Vec::new()),
+                ("wrappers", Vec::new()),
+                ("scopes", Vec::new()),
+            ],
+        )
+    };
+    assert!(lists(&[], &[]).is_ok());
+    let expected = "F3D Design mesh graph leftovers in Design/BulkStream.dat: entry names [7, 212, 357], GUIDs [211, 356], bodies [], textures [], wrappers [], scopes []";
+    for (entries, guids) in [
+        ([357, 7, 212], [356, 211]),
+        ([212, 357, 7], [211, 356]),
+        ([7, 212, 357], [356, 211]),
+    ] {
+        let Err(CodecError::Malformed(message)) = lists(&entries, &guids) else {
+            panic!("a graph with leftovers is refused")
+        };
+        assert_eq!(message, expected);
+    }
+}

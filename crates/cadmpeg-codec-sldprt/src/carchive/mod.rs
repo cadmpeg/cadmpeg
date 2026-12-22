@@ -25,6 +25,9 @@ mod tests;
 pub(crate) mod reader;
 pub(crate) mod rules;
 
+/// The first map index that a class tag states in its long form.
+const LONG_TAG_INDEX_FROM: u32 = 0x7fff;
+
 pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError {
     use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
     let limit = ctx.policy().limits.max_recursion_depth;
@@ -70,6 +73,8 @@ pub(crate) struct Walk {
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
     /// Class names known from `Config-N` and walked declarations, by u16 map tag.
     pub(crate) known_tags: std::collections::HashMap<u16, String>,
+    /// The classes whose map index only a long class tag states (`0x7fff` and above), by index.
+    pub(crate) long_tags: std::collections::HashMap<u32, String>,
     /// The `moPMarkRecord_c` objects read, each with the named object that
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
@@ -400,6 +405,12 @@ fn read<'b>(
         .iter()
         .filter_map(|(&index, name)| u16::try_from(index).ok().map(|tag| (tag, name.to_string())))
         .collect();
+    let long_tags = r
+        .known
+        .iter()
+        .filter(|(&index, _)| index >= LONG_TAG_INDEX_FROM)
+        .map(|(&index, class)| (index, class.to_string()))
+        .collect();
     let walk = Walk {
         stop_site,
         stop_at: r.p,
@@ -416,6 +427,7 @@ fn read<'b>(
         face_refs: r.face_refs,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
+        long_tags,
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
         sheet_allowances: r.sheet_allowances,
