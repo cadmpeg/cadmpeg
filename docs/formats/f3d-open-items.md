@@ -94,11 +94,35 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Note.** The writer creates the table with the `tableName` and `tableType` `Configurations`, a table id and asset ids it generates as version-8 UUIDs from the entry name, `tableVersion` `1`, empty `cachedRevIds` and `testRowData`, and charges `export:record.residual-unavailable` naming the table document. When the writer adds a column, it adds one `testRowData` entry with the value of the active row, members in key order and a `ParameterDoubleValue` `Value` in database units, and charges `export:record.residual-unavailable` naming the table document. A property column that the writer adds takes the `object` `id` of the first property column of its table; in a table with no property column, it takes a version-8 UUID that the writer generates from the entry name, and the writer charges `export:record.residual-unavailable` naming the property. The writer updates `testRowData` when the active row changes, a column takes another value in that row, or a parameter of the column takes another expression or value in the Design stream. The writer uses the active row to update the known members of each affected entry. It adds a missing entry when it adds the column, rewrites the Design parameter, or changes an entry for a table that already has an active row. It writes entry members in key order and charges `export:record.residual-unavailable` naming the table document. A stored entry whose column has no value in the active row keeps its members. The writer charges `export:value.unwritable` naming each column whose entry remains different from the active row or cannot be written.
 
+### DR-4237. Body-presentation records whose browser node names another body
+
+**Question.** Which body shows the appearance of a body-presentation record whose browser-node GUID resolves to an entity suffix other than the index of the record?
+
+**Known.** The visual token of such a record equals, with few exceptions, the token of the record of the body that the GUID names. The entity suffix that the GUID names can also have no record. With the appearance library id after its visual token, the decoder binds the appearance to the body that the GUID names, and charges `material.body-appearance-owner-assumed` unless the record of that body gives the same appearance. With the physical-material library id, the decoder binds no appearance from such a record. A solved body that then states no appearance charges `material.body-appearance-unread`.
+
+**Need.** A design saved before and after a body is copied, with the browser-node GUIDs and visual tokens of both body-presentation records and the appearance of each body.
+
+### DR-4237A. Body appearance and default face colour in body-presentation records of the other type versions
+
+**Question.** In a body-presentation record of a type version other than `15`, `16`, `18`, and `19`, does the last visual token name the appearance that the body shows? In a type version other than `18` and `19`, does the colour `(0, 0, 0, 1)` of a face entry state no colour? When the physical-material library id follows the last visual token, which member states whether the appearance is that of the material or set on the body?
+
+**Known.** `f3d.md` §3.1 "The named-owner form uses" gives the pair and its meaning, and `f3d.md` §3.2 "Legacy per-face appearance assignments live" gives the face entry. The decoder reads the other versions in the same way and charges `material.body-presentation-version-assumed`. An appearance of the physical-material library that is set on a body can have the library preset of the material and another colour, so the preset does not separate the two cases. The decoder binds the appearance to the body in both cases.
+
+**Need.** The appearance of each body and each painted face, as Fusion shows them, for a design with a body-presentation record of type version `13` or `17`. Two saves of a body in a current version, one with the appearance of its material and one with an appearance of the physical-material library set on it.
+
+### DR-4237B. Visual tokens of user libraries
+
+**Question.** Which appearance does a body-presentation record select when its last visual token has a library id other than the appearance library id, the physical-material library id, and the pair `08861000-1D69-CF2A-C082-CBD98E7E5D7F`, `005E1000-55CE-AFB6-81A1-36E3EF077C5F`, and is it set on the body or that of the material?
+
+**Known.** `f3d.md` §3.1 "The named-owner form uses" gives the members. The library id can be a GUID or a path. The decoder binds no appearance from such a token. A solved body that then states no appearance charges `material.body-appearance-unread`.
+
+**Need.** A save of a body with an appearance of a user library, a save of a body with a material of a user library, and a save of a body that takes its appearance from such a material, each with the appearance and its source as Fusion shows them.
+
 ### DR-1014. Order of a body-override appearance and the body's material assignment
 
 **Question.** When a body has a material assignment that names one appearance and a body-override record that names a different appearance, which appearance does Fusion show on the body?
 
-**Known.** The material assignment of a body is its named-owner body-presentation record. `f3d.md` §3.1 "The named-owner form uses" gives what its visual token names. The decoder reads two forms as a body-override record: a bare-owner body-presentation record of the same body (`f3d.md` §3.1 "The bare-owner form stores"), and a visual token followed by the appearance library id `BA5EE55E-9982-449B-9D66-9F036540E140` whose preceding strings, from three strings before the latest physical-material library id, name one body through a browser-node GUID. The named-owner record of a body with an appearance set on it has the second form, and both readings of that record name one appearance. A body whose records name one appearance shows that appearance.
+**Known.** The material assignment of a body is its named-owner body-presentation record. `f3d.md` §3.1 "The named-owner form uses" gives what its visual token names. The decoder reads the material appearance of a record of a type version below `19` when its browser-node GUID names its own body. The decoder reads two forms as a body-override record: a bare-owner body-presentation record of the same body (`f3d.md` §3.1 "The bare-owner form stores"), and a visual token in a body-presentation record, followed by the appearance library id `BA5EE55E-9982-449B-9D66-9F036540E140`, whose preceding strings in that record, from three strings before the latest physical-material library id, name one body through a browser-node GUID. It also reads a record of type `10506394-5BEB-4090-9B33-CF4AC5EBF26D`, which sets an appearance on a component or occurrence path, as an override of the body that the strings before it in the stream name. The named-owner record of a body with an appearance set on it has the second form, and both readings of that record name one appearance. A body whose records name one appearance shows that appearance.
 
 **Need.** A design whose body has a bare-owner record, saved after the appearance set on the body is changed to one other than the visual token of that bare-owner record, with the visual tokens of the named-owner and bare-owner records of the body and the appearance that Fusion shows on the body.
 
@@ -3105,17 +3129,15 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
-### DR-474. Mesh operation selector values and fixed fields
+### DR-474. Zero byte of a mesh reduction
 
-**Question.** Which methods do `MeshRepair` method selector `2` and rebuild selectors `1` and `3` name, and what do the fixed zero fields of the `MeshReduce` and `MeshRemesh` scopes and the u32 `1` after the `MeshRemesh` edge-length owner store?
+**Question.** What does the zero byte at offset 36 of a `MeshReduce` scope store?
 
-**Known.** Method `0` closes holes, `1` stitches and removes, and `3` rebuilds. Rebuild selector `0` is fast and `2` is accurate. The decoder does not project repair, reduce, or remesh selectors or fixed fields into typed neutral fields; it reports omitted fields with `feature.native-value-omitted` and keeps the feature native.
+**Known.** `f3d.md` §3.1 "A `MeshReduce` scope stores the tolerance owner reference at offset 21" gives the fields around the byte, which follows the distribution selector. In a `MeshRemesh` scope, the preserve-boundaries Boolean follows the shape-preservation owner. The decoder reports another value of the byte as a nonstandard scope field with `feature.native-value-omitted`.
 
-**Need.** Controlled saves of each repair method and rebuild type, and of remesh and reduce operations with each dialog option changed alone.
+**Need.** Reductions of a mesh with an open boundary that change one dialog option at a time.
 
 **Conflict.** None.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-475. Section curves of a mesh section
 
@@ -3435,13 +3457,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-290. PathPattern settings scalars at offsets 94 and 124
+### DR-290. First placement distance of a flipped path pattern
 
-**Question.** What do the f64 values at offsets 94 and 124 of a path-pattern settings record encode?
+**Question.** What does the f64 at offset 94 of a path-pattern settings record encode when the flip flag is `1`?
 
-**Known.** `f3d.md` §3.1 gives the path-pattern settings record. The f64 at offset 94 is 3.0 on a line path whose adjacent spacing is 3 cm and whose start point is at path parameter 0. It is −1.92699 on a circular-arc path of radius 5 cm with a 2 cm spacing and its start point at path parameter π/4. The f64 at offset 124 is 0.5 on that arc path and zero on the line path. The decoder reads neither value.
+**Known.** `f3d.md` §3.1 "The path-pattern scope prefix names its settings record" gives the record. It states the value for flip flag `0`: the adjacent spacing minus the path length from the path start to the pattern start point. The decoder reads neither this value nor the start fraction at offset 124.
 
-**Need.** Saves that vary the spacing and the start point on one path, with the two values compared against the instance positions.
+**Need.** Saves of one path pattern with a start fraction other than zero that differ in the flip flag alone, with the two values compared against the instance positions.
 
 **Conflict.** None.
 
@@ -4206,7 +4228,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** A compact identity can also match a topology identity in the captured history.
 
-**Note.** DR-290 tracks the scalar controls at settings offsets 94 and 124. When `reordered` is true, spacing stays `Spacing::Native("f3d:path_spacing")`, `sides` and `orientation` stay `None`, and all five values are kept as `f3d:path_*` native options. Unavailable placement controls report `feature.design-operand-omitted`.
+**Note.** DR-290 tracks the first placement distance at settings offset 94 of a flipped pattern. When `reordered` is true, spacing stays `Spacing::Native("f3d:path_spacing")`, `sides` and `orientation` stay `None`, and all five values are kept as `f3d:path_*` native options. Unavailable placement controls report `feature.design-operand-omitted`.
 
 ### DR-550. Captured component-position semantics and frame
 
@@ -4756,7 +4778,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** Why does a solved body that a `RemoveBody` scope names stay visible in the BREP blob of the design?
 
-**Known.** A `RemoveBody` scope stores no history state. The second reference run of the reference tail of its body group names body browser nodes, and the body-map pair of each node entity suffix has a solved body. In one design with 41 such nodes, 24 solved bodies have a body-visibility record that hides them and 17 have no visibility record. The records do not settle which body a node names when the transition into the state of its creating scope inserts several bodies and its body-map pair is history-only, nor which body a node with a solved pair names when the transition inserts one body of another number.
+**Known.** A `RemoveBody` scope stores no history state. The second reference run of the reference tail of its body group names body browser nodes, and the body-map pair of each node entity suffix has a solved body. In one design with 41 such nodes, 24 solved bodies have a body-visibility record that hides them and 17 have no visibility record. The records do not settle which body a node names when the transition into the state of its creating scope inserts several bodies and its body-map pair is history-only, nor which body a node with a solved pair names when the transition inserts one body of another number that does not survive in the preceding or creating state.
 
 **Need.** A saved design in which a `RemoveBody` removes a body that no later feature restores, with the final BREP and its body-visibility records, and a design in which the removed body is absent from the final BREP.
 
