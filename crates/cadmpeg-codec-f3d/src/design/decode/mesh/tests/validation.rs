@@ -78,3 +78,41 @@ fn validation_accepts_a_collection_with_two_scopes() {
 fn validation_accepts_bodies_that_share_a_guid_record() {
     assert!(invalid_mesh_features(&super::collection::shared_guid_graph(), None).is_empty());
 }
+
+#[test]
+fn validation_accepts_a_placed_scene_node() {
+    let mut graph = synthetic_mesh_graph(false);
+    let mut transform = [0.0; 16];
+    for diagonal in 0..4 {
+        transform[diagonal * 5] = 1.0;
+    }
+    super::losses::replace_frame(&mut graph, SCENE_NODE_TYPE_GUID, 107, |_| {
+        placed_mesh_scene_node_record(
+            266,
+            107,
+            105,
+            106,
+            transform,
+            [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+        )
+    });
+    assert!(invalid_mesh_features(&graph, None).is_empty());
+}
+
+#[test]
+fn validation_accepts_a_collection_with_an_unjoined_body() {
+    let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
+    let second = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
+        .unwrap()
+        .into_iter()
+        .find(|frame| frame.entity_id == 117)
+        .unwrap()
+        .start;
+    // The second body names a wrapper that no record is.
+    put_reference(&mut graph.bytes, second + mesh_body::WRAPPER_REFERENCE, 140);
+    let feature = super::collection::parse_mesh_graph(&graph)
+        .features
+        .remove(0);
+    assert_eq!(feature.unjoined_bodies().len(), 1);
+    assert!(invalid_mesh_features(&graph, None).is_empty());
+}

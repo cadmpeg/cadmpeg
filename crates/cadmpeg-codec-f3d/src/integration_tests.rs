@@ -56,6 +56,7 @@ mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
 mod measured_geometry;
+mod mesh_current_bodies;
 mod modeling_history_slice;
 mod module_layering;
 mod optional_payloads;

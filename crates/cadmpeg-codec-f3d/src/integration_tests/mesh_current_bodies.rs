@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Current mesh bodies of a design whose segment also stores the records of
+//! earlier mesh states, of consumed bodies or of bodies that do not join.
+
+use crate::test_support::mesh_design_fixture::{f3d_with_mesh_bodies, MeshBodyCase};
+
+/// The least and greatest corner of each current mesh, in millimetres.
+fn boxes(bytes: &'static [u8]) -> Vec<[[f64; 3]; 2]> {
+    let result = super::corpus_decode(bytes);
+    let mut boxes = result
+        .ir()
+        .model
+        .tessellations
+        .iter()
+        .map(|tessellation| {
+            tessellation.vertices().into_iter().fold(
+                [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
+                |[least, greatest], point| {
+                    let point = point.get();
+                    let point = [point.x, point.y, point.z];
+                    [
+                        std::array::from_fn(|axis| least[axis].min(point[axis])),
+                        std::array::from_fn(|axis| greatest[axis].max(point[axis])),
+                    ]
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    boxes.sort_by(|left, right| {
+        let corner = |mesh: &[[f64; 3]; 2]| mesh[0];
+        corner(left)
+            .partial_cmp(&corner(right))
+            .expect("finite corners")
+    });
+    boxes
+}
+
+fn assert_boxes(bytes: &'static [u8], expected: &[[[f64; 3]; 2]]) {
+    let actual = boxes(bytes);
+    assert_eq!(actual.len(), expected.len(), "{actual:?}");
+    for (actual, expected) in actual.iter().zip(expected) {
+        for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
+            assert!((actual - expected).abs() < 1e-4, "{actual} {expected}");
+        }
+    }
+}
+
+/// A tessellated 20 mm box is a current mesh body. Its record names its Scene
+/// state without a Scene node.
+#[test]
+fn a_tessellated_box_transfers_its_mesh() {
+    assert_boxes(
+        include_bytes!("../../../../corpus/f3d/tessellate_one_body.f3d"),
+        &[[[-10.0, -10.0, 0.0], [10.0, 10.0, 20.0]]],
+    );
+    assert_boxes(
+        include_bytes!("../../../../corpus/f3d/tessellate_two_bodies.f3d"),
+        &[
+            [[-30.0, -10.0, 0.0], [-10.0, 10.0, 20.0]],
+            [[10.0, -10.0, 0.0], [30.0, 10.0, 20.0]],
+        ],
+    );
+}
+
+/// A reduce keeps the tessellated body and the records of the mesh before it.
+#[test]
+fn a_reduced_tessellated_box_transfers_its_current_mesh() {
+    let bytes = include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d");
+    assert_boxes(bytes, &[[[-10.0, -10.0, 0.0], [10.0, 10.0, 20.0]]]);
+}
+
+/// The leg of each decoded triangle in millimetres, ascending, and the `mesh`
+/// loss codes of a generated design.
+fn legs(cases: &[MeshBodyCase]) -> (Vec<f64>, Vec<String>) {
+    let result = super::decode(f3d_with_mesh_bodies(cases));
+    let mut legs = result
+        .ir()
+        .model
+        .tessellations
+        .iter()
+        .map(|tessellation| {
+            tessellation
+                .vertices()
+                .into_iter()
+                .map(|point| point.get().x)
+                .fold(0.0, f64::max)
+        })
+        .collect::<Vec<_>>();
+    legs.sort_by(f64::total_cmp);
+    let codes = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.local_code().to_owned())
+        .filter(|code| {
+            [
+                "mesh.body-unjoined",
+                "mesh.record-unjoined",
+                "mesh.container-unjoined",
+                "mesh.container-undecoded",
+            ]
+            .contains(&code.as_str())
+        })
+        .collect();
+    (legs, codes)
+}
+
+#[test]
+fn an_imported_mesh_body_transfers_its_mesh() {
+    assert_eq!(legs(&[MeshBodyCase::imported(2.0)]), (vec![20.0], vec![]));
+}
+
+/// The mesh of the state before the operation stays out of the model.
+#[test]
+fn a_changed_mesh_body_transfers_the_mesh_of_its_newest_state() {
+    let changed = MeshBodyCase {
+        earlier: Some(3.0),
+        ..MeshBodyCase::imported(2.0)
+    };
+    assert_eq!(
+        legs(&[changed]),
+        (vec![20.0], vec!["mesh.container-unjoined".to_owned()])
+    );
+}
+
+#[test]
+fn a_body_that_an_operation_makes_transfers_beside_an_imported_one() {
+    let made = MeshBodyCase {
+        imported: false,
+        ..MeshBodyCase::imported(3.0)
+    };
+    assert_eq!(
+        legs(&[MeshBodyCase::imported(2.0), made]),
+        (vec![20.0, 30.0], vec![])
+    );
+}
+
+/// The collection does not list a tool body that a combine consumes.
+#[test]
+fn a_consumed_mesh_body_leaves_the_listed_body() {
+    for imported in [true, false] {
+        let consumed = MeshBodyCase {
+            listed: false,
+            imported,
+            ..MeshBodyCase::imported(3.0)
+        };
+        let (legs, codes) = legs(&[MeshBodyCase::imported(2.0), consumed]);
+        assert_eq!(legs, [20.0]);
+        assert_eq!(codes, ["mesh.record-unjoined", "mesh.container-unjoined"]);
+    }
+}
+
+#[test]
+fn a_body_that_names_its_scene_state_directly_transfers_its_mesh() {
+    for imported in [true, false] {
+        let direct = MeshBodyCase {
+            imported,
+            direct_state: true,
+            ..MeshBodyCase::imported(2.0)
+        };
+        assert_eq!(legs(&[direct]), (vec![20.0], vec![]));
+    }
+}
+
+#[test]
+fn a_body_without_its_wrapper_costs_its_own_mesh() {
+    let unwrapped = MeshBodyCase {
+        wrapped: false,
+        ..MeshBodyCase::imported(3.0)
+    };
+    let (legs, codes) = legs(&[MeshBodyCase::imported(2.0), unwrapped]);
+    assert_eq!(legs, [20.0]);
+    assert_eq!(codes, ["mesh.body-unjoined", "mesh.container-unjoined"]);
+}

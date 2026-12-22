@@ -136,11 +136,13 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
     Some(operation)
 }
 
-/// A mesh import contributes a mesh for each of its bodies.
+/// A mesh import contributes a mesh for each of its bodies. The mesh of a body
+/// that a later operation changed is that operation's.
 pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let meshes = source.read.meshes(source.scope);
     let tessellations = meshes
         .iter()
+        .filter(|body| body.geometry_scope_record_index.is_none())
         .filter_map(|body| body.tessellation_id.as_deref())
         .filter_map(|id| cadmpeg_ir::tessellation::TessellationId::mint(id).ok())
         .collect::<Vec<_>>();

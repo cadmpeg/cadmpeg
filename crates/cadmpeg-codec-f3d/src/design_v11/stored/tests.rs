@@ -222,6 +222,35 @@ fn a_mesh_import_contributes_the_mesh_of_each_of_its_bodies() {
 }
 
 #[test]
+fn a_mesh_import_leaves_the_mesh_of_a_later_operation_to_that_operation() {
+    let import = |changed: &[usize]| {
+        let mut document = Document::new([scope(DesignFeatureKind::BaseMeshFeature)]);
+        let mut feature = mesh_feature_fixture(
+            &format!("{STREAM}:design-mesh-feature#{SCOPE}"),
+            SCOPE,
+            &[
+                Some("f3d:model:tessellation#1"),
+                Some("f3d:model:tessellation#2"),
+            ],
+        );
+        for ordinal in changed {
+            let body = feature.body_at_mut(*ordinal).expect("mesh body");
+            body.geometry_scope_record_index = Some(SCOPE + 1);
+        }
+        document.records.design_mesh_features.push(feature);
+        document.stated()
+    };
+    let stated = import(&[1]);
+    assert!(stated.marked && stated.lost("a mesh"));
+    let FeatureOperation::Stored { tessellations, .. } = &stated.operation else {
+        panic!("expected stored geometry")
+    };
+    assert_eq!(tessellations.len(), 1);
+    assert_eq!(tessellations[0].as_str(), "f3d:model:tessellation#1");
+    assert!(unresolved(&import(&[0, 1])));
+}
+
+#[test]
 fn a_form_states_its_cages_where_every_one_is_read() {
     let cage = |key: u32| SubdSurface {
         id: SubdId::mint(format!("f3d:form:subd#{key}")).unwrap(),
