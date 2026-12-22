@@ -342,6 +342,10 @@ pub(crate) enum InventorLossCode {
     FeatureBodySelectionNative,
     /// A history work plane's stored in-plane axes are not orthonormal.
     FeatureWorkPlaneFrameNative,
+    /// The flat-pattern model has no decoded fixed-face operand.
+    FeatureFlatPatternFixedFaceUnstated,
+    /// A flat-pattern definition reads as a flat-pattern operation.
+    FeatureFlatPatternDefinitionAssumed,
     /// A history work axis stores a zero span and states no direction.
     FeatureWorkAxisSpanNative,
     /// A history work point stores an origin outside the finite model space.
@@ -858,6 +862,8 @@ impl InventorLossCode {
             Self::FeatureSplitTrimSideNative => "feature.split-trim-side-native",
             Self::FeatureSplitFaceSelectionNative => "feature.split-face-selection-native",
             Self::FeatureSplitFaceControlsAssumed => "feature.split-face-controls-assumed",
+            Self::FeatureFlatPatternFixedFaceUnstated => "feature.flat-pattern-fixed-face-unstated",
+            Self::FeatureFlatPatternDefinitionAssumed => "feature.flat-pattern-definition-assumed",
             Self::FeatureWorkPlaneFrameNative => "feature.work-plane-frame-native",
             Self::FeatureWorkAxisSpanNative => "feature.work-axis-span-native",
             Self::FeatureWorkPointOriginNative => "feature.work-point-origin-native",
@@ -1130,6 +1136,8 @@ impl InventorLossCode {
             | Self::FeatureSplitTrimSideNative
             | Self::FeatureSplitFaceControlsAssumed
             | Self::FeatureSplitFaceSelectionNative
+            | Self::FeatureFlatPatternFixedFaceUnstated
+            | Self::FeatureFlatPatternDefinitionAssumed
             | Self::FeatureWorkPlaneFrameNative
             | Self::FeatureWorkAxisSpanNative
             | Self::FeatureWorkPointOriginNative
