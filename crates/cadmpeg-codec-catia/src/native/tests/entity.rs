@@ -22,11 +22,11 @@ use crate::test_support::test_formula::{
 };
 use crate::test_support::test_object_graph::{
     catalog_stream, entity_backed_object_graph, entity_table_record_with_definition_and_value,
-    entity_table_record_with_value, inline_object_graph_record, object_graph_from_records,
-    object_graph_record, standard_catpart_with_crossing_entity_value_packet,
+    inline_object_graph_record, object_graph_from_records, object_graph_record,
+    paired_object_graph, separator_head, standard_catpart_with_crossing_entity_value_packet,
     standard_catpart_with_entity_value_schema_selection,
     standard_catpart_with_numeric_entity_value_pair,
-    standard_catpart_with_repeated_reference_schema_selection,
+    standard_catpart_with_repeated_reference_schema_selection, SeparatorField,
 };
 use crate::CatiaCodec;
 
@@ -59,11 +59,11 @@ fn inline_entity_and_object_records_pair_by_extent_and_cardinality() {
 
 #[test]
 fn native_namespace_retains_and_validates_definition_schema_selections() {
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])];
-    let mut bytes =
-        entity_table_record_with_definition_and_value(1, &[0, 0, 0x32, 4, 0, 0, 0], &[]);
-    bytes.push(0xde);
-    bytes.extend(object_graph_from_records(&records));
+    let field = SeparatorField::new(0x04, 0xa1, 1, 1, None).defined_by(&[0, 0, 0x32, 4, 0, 0, 0]);
+    let mut bytes = paired_object_graph(
+        [field.entity_record(1, &[])],
+        &[field.object_record(&[0xfe])],
+    );
     bytes.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
@@ -98,10 +98,10 @@ fn native_namespace_retains_and_validates_definition_schema_selections() {
 #[test]
 fn native_namespace_retains_and_validates_repeated_reference_suffixes() {
     let payload = [
-        0xb0, 0x83, 0x81, 0xbc, 0x81, 0xbe, 0x81, 0xb1, 0x83, 0x81, 0xbc, 0x81, 0xbe, 0xd1, 0x80,
+        0xb0, 0x83, 0x81, 0xbd, 0x81, 0xbf, 0x81, 0xb2, 0x83, 0x81, 0xbd, 0x81, 0xbf, 0xd1, 0x80,
         0xfe,
     ];
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x81], &payload)];
+    let records = [SeparatorField::new(0x04, 0xa1, 1, 1, None).with_payload(&payload)];
     let native = crate::native::CatiaNative::decode(&entity_backed_object_graph(&records, &[1]));
     let suffix = native.object_graphs[0].records[0]
         .repeated_reference_suffix()
@@ -140,10 +140,10 @@ fn load_tampered_object_record(
 #[test]
 fn native_namespace_rejects_an_object_record_subtype_disagreeing_with_its_payload() {
     let payload = [
-        0xb0, 0x83, 0x81, 0xbc, 0x81, 0xbe, 0x81, 0xb1, 0x83, 0x81, 0xbc, 0x81, 0xbe, 0xd1, 0x80,
+        0xb0, 0x83, 0x81, 0xbd, 0x81, 0xbf, 0x81, 0xb2, 0x83, 0x81, 0xbd, 0x81, 0xbf, 0xd1, 0x80,
         0xfe,
     ];
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x81], &payload)];
+    let records = [SeparatorField::new(0x04, 0xa1, 1, 1, None).with_payload(&payload)];
     let native = crate::native::CatiaNative::decode(&entity_backed_object_graph(&records, &[1]));
     assert_eq!(
         native.object_graphs[0].records[0].subtype(),
@@ -196,10 +196,11 @@ fn native_namespace_retains_and_validates_complete_entity_numeric_pairs() {
         0x91, 0x84, 0xe8, 0xe4, 0x07, 0x37, 0x83, 0x81, 0xe6, 0, 0, 0, 0, 0, 0, 0x12, 0x40, 0xe8,
         0xfe, 0xfe,
     ];
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])];
-    let mut bytes = entity_table_record_with_value(1, &value);
-    bytes.push(0xde);
-    bytes.extend(object_graph_from_records(&records));
+    let field = SeparatorField::new(0x04, 0xa1, 1, 1, None);
+    let bytes = paired_object_graph(
+        [field.entity_record(1, &value)],
+        &[field.object_record(&[0xfe])],
+    );
 
     let native = crate::native::CatiaNative::decode(&bytes);
     let pair = native.entity_records[0]
@@ -260,20 +261,15 @@ fn native_namespace_retains_and_validates_complete_entity_reference_signatures()
         0x32, 3, 0, 0, 0, 0x82, 0xe8, 0xe0, 0x0a, 0x37, 0x85, 0x81, b'2', b'(', b'E', b')', 0xfe,
         0x32, 4, 0, 0, 0, 0x82, 0xe9, 0xe0, 0x17, 0x08, 0x37, 0xfe, 0xfe, 0xfe,
     ];
-    let records = [
-        object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x82, 0x81], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x81], &[0xfe]),
-    ];
-    let mut bytes = entity_table_record_with_value(1, &value);
-    bytes.extend(entity_table_record_with_value(2, &value));
-    bytes.extend(entity_table_record_with_definition_and_value(
-        3,
-        &[0x01],
-        &[0xfe],
-    ));
-    bytes.push(0xde);
-    bytes.extend(object_graph_from_records(&records));
+    let fields = [1, 2, 3].map(|owner| SeparatorField::new(0x04, 0xa1, owner, 1, None));
+    let bytes = paired_object_graph(
+        [
+            fields[0].entity_record(1, &value),
+            fields[1].entity_record(2, &value),
+            fields[2].entity_record(3, &[0xfe]),
+        ],
+        &fields.map(|field| field.object_record(&[0xfe])),
+    );
 
     let native = crate::native::CatiaNative::decode(&bytes);
     let signature = native.entity_records[0]
@@ -467,10 +463,11 @@ fn native_namespace_tokenizes_and_validates_complete_entity_values() {
     let mut value = vec![0x32, 4, 0, 0, 0, 0x87, 0xe6];
     value.extend_from_slice(&12.5_f64.to_bits().to_le_bytes());
     value.extend_from_slice(&[0x87, 0xe8, 0xfe]);
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])];
-    let mut bytes = entity_table_record_with_value(1, &value);
-    bytes.push(0xde);
-    bytes.extend(object_graph_from_records(&records));
+    let field = SeparatorField::new(0x04, 0xa1, 1, 1, None);
+    let bytes = paired_object_graph(
+        [field.entity_record(1, &value)],
+        &[field.object_record(&[0xfe])],
+    );
 
     let native = crate::native::CatiaNative::decode(&bytes);
     let fields = native.entity_records[0].value_fields();
@@ -1326,7 +1323,7 @@ fn the_minimal_parsed_entity_frame_is_the_empty_nested_body() {
     let mut bytes = frame.clone();
     bytes.push(0xde);
     bytes.extend(object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0x81, 0x81],
+        &separator_head(0x04, 0xa1, 1, None),
         &[0xfe],
     )]));
 
@@ -1347,11 +1344,11 @@ fn the_minimal_parsed_entity_frame_is_the_empty_nested_body() {
 
 #[test]
 fn derived_definition_schema_selections_match_decoded_record() {
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])];
-    let mut bytes =
-        entity_table_record_with_definition_and_value(1, &[0, 0, 0x32, 4, 0, 0, 0], &[]);
-    bytes.push(0xde);
-    bytes.extend(object_graph_from_records(&records));
+    let field = SeparatorField::new(0x04, 0xa1, 1, 1, None).defined_by(&[0, 0, 0x32, 4, 0, 0, 0]);
+    let mut bytes = paired_object_graph(
+        [field.entity_record(1, &[])],
+        &[field.object_record(&[0xfe])],
+    );
     bytes.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
@@ -1395,20 +1392,15 @@ fn entities_sharing_a_reference_signature_form_one_cohort() {
         0x32, 3, 0, 0, 0, 0x82, 0xe8, 0xe0, 0x0a, 0x37, 0x85, 0x81, b'2', b'(', b'E', b')', 0xfe,
         0x32, 4, 0, 0, 0, 0x82, 0xe9, 0xe0, 0x17, 0x08, 0x37, 0xfe, 0xfe, 0xfe,
     ];
-    let records = [
-        object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x82, 0x81], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x83, 0x81], &[0xfe]),
-    ];
-    let mut bytes = entity_table_record_with_value(1, &value);
-    bytes.extend(entity_table_record_with_value(2, &value));
-    bytes.extend(entity_table_record_with_definition_and_value(
-        3,
-        &[0x01],
-        &[0xfe],
-    ));
-    bytes.push(0xde);
-    bytes.extend(object_graph_from_records(&records));
+    let fields = [1, 2, 3].map(|owner| SeparatorField::new(0x04, 0xa1, owner, 1, None));
+    let bytes = paired_object_graph(
+        [
+            fields[0].entity_record(1, &value),
+            fields[1].entity_record(2, &value),
+            fields[2].entity_record(3, &[0xfe]),
+        ],
+        &fields.map(|field| field.object_record(&[0xfe])),
+    );
     let native = crate::native::CatiaNative::decode(&bytes);
     assert_eq!(native.reference_signature_cohorts.len(), 1);
     let cohorts = super::super::derive_reference_signature_cohorts(&native.entity_records);
@@ -1418,10 +1410,11 @@ fn entities_sharing_a_reference_signature_form_one_cohort() {
 #[test]
 fn schema_selector_value_reads_as_one_selector_field() {
     let value = [0x32, 4, 0, 0, 0];
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])];
-    let mut bytes = entity_table_record_with_value(1, &value);
-    bytes.push(0xde);
-    bytes.extend(object_graph_from_records(&records));
+    let field = SeparatorField::new(0x04, 0xa1, 1, 1, None);
+    let bytes = paired_object_graph(
+        [field.entity_record(1, &value)],
+        &[field.object_record(&[0xfe])],
+    );
     let native = crate::native::CatiaNative::decode(&bytes);
     let record = &native.entity_records[0];
     let fields = record.value_fields();

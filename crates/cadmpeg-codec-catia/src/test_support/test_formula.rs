@@ -5,8 +5,39 @@ use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::standard_catpart;
 use crate::test_support::test_object_graph::{
     catalog_stream, entity_table_record, entity_table_record_with_definition_and_value,
-    object_graph_from_records, object_graph_record,
+    object_graph_from_records, object_graph_record, paired_object_graph, payload_reference,
+    SeparatorField,
 };
+
+const FORMULA_KIND: u8 = 0xa1;
+const EXPRESSION_KIND: u8 = 0xa2;
+const PARAMETER_KIND: u8 = 0xa3;
+const PROGRAM_KIND: u8 = 0xa4;
+
+/// The field of a relation-expression entity whose definition is `prefix`.
+fn expression_field(prefix: &[u8]) -> SeparatorField {
+    SeparatorField::new(0x04, EXPRESSION_KIND, 1, 4, None).defined_by(prefix)
+}
+
+/// The field of a formula entity whose definition is `prefix`.
+fn formula_field(prefix: &[u8]) -> SeparatorField {
+    SeparatorField::new(0x04, FORMULA_KIND, 1, 4, None).defined_by(prefix)
+}
+
+/// The field of a named parameter; its definition holds no schema selector.
+fn parameter_field() -> SeparatorField {
+    SeparatorField::new(0x04, PARAMETER_KIND, 1, 4, None)
+}
+
+/// Payload of a formula that writes `expression` to `output`.
+fn formula_payload(formula: u32, expression: u32, output: u32) -> Vec<u8> {
+    let mut payload = vec![0xf9, 0x84];
+    for entity_id in [formula, expression, output] {
+        payload.extend(payload_reference(entity_id));
+    }
+    payload.extend([0xd1, 0x80, 0xfe]);
+    payload
+}
 
 pub(crate) fn standard_catpart_with_relation_expression(parameter_role: &str) -> Vec<u8> {
     standard_catpart_with_relation_expression_signature(
@@ -28,10 +59,11 @@ pub(crate) fn standard_catpart_with_relation_expression_signature(
         value.extend_from_slice(&ordinal.to_le_bytes());
     }
     value.push(0xfe);
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe])];
-    let mut stream = entity_table_record_with_definition_and_value(1, &definition, &value);
-    stream.push(0xde);
-    stream.extend(object_graph_from_records(&records));
+    let field = expression_field(&definition);
+    let mut stream = paired_object_graph(
+        [field.entity_record(1, &value)],
+        &[field.object_record(&[0xfe])],
+    );
     stream.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
@@ -87,10 +119,11 @@ fn standard_catpart_with_parser_version_relation_expression_roles(
         value.extend_from_slice(&ordinal.to_le_bytes());
     }
     value.push(0xfe);
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe])];
-    let mut stream = entity_table_record_with_definition_and_value(1, &definition, &value);
-    stream.push(0xde);
-    stream.extend(object_graph_from_records(&records));
+    let field = expression_field(&definition);
+    let mut stream = paired_object_graph(
+        [field.entity_record(1, &value)],
+        &[field.object_record(&[0xfe])],
+    );
     let mut entries = vec![
         "CATCatalogManager",
         "catalogManager",
@@ -123,10 +156,11 @@ pub(crate) fn standard_catpart_with_unprefixed_parser_version_relation_expressio
         value.extend_from_slice(&ordinal.to_le_bytes());
     }
     value.push(0xfe);
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe])];
-    let mut stream = entity_table_record_with_definition_and_value(1, &definition, &value);
-    stream.push(0xde);
-    stream.extend(object_graph_from_records(&records));
+    let field = expression_field(&definition);
+    let mut stream = paired_object_graph(
+        [field.entity_record(1, &value)],
+        &[field.object_record(&[0xfe])],
+    );
     stream.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
@@ -198,9 +232,9 @@ pub(crate) fn standard_catpart_with_relation_program_instance_class(
     atom(&mut instance_payload, stored_self_entity_id);
     instance_payload.push(0xfe);
 
-    standard_catpart_with_relation_program_payload(
-        &[0x12, 0x8a, 0x80],
-        &instance_payload,
+    standard_catpart_with_relation_program_records(
+        entity_table_record(2),
+        object_graph_record(&[0x12, 0x8a, 0x80], &instance_payload),
         context_class,
     )
 }
@@ -255,39 +289,41 @@ pub(crate) fn standard_catpart_with_lead54_relation_program_instance_class(
     atom(&mut instance_payload, 129);
     instance_payload.push(0xfe);
 
-    standard_catpart_with_relation_program_payload(
-        &[0x54, 0x01, 0x82, 0x80, 0x81],
-        &instance_payload,
+    let field = SeparatorField::new(0x54, PROGRAM_KIND, 2, 0, Some(1));
+    standard_catpart_with_relation_program_records(
+        field.entity_record(2, &[]),
+        field.object_record(&instance_payload),
         context_class,
     )
 }
 
-fn standard_catpart_with_relation_program_payload(
-    head: &[u8],
-    instance_payload: &[u8],
+/// Entity 1 is a relation expression of class `context_class`. Catalog entries 4
+/// and 5 are both `context_class`: the separator class reads definition key 5 as
+/// one-based, and the expression frame reads it as zero-based.
+fn standard_catpart_with_relation_program_records(
+    instance_entity: Vec<u8>,
+    instance_object: Vec<u8>,
     context_class: &str,
 ) -> Vec<u8> {
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0, 0x32, 4, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0, 0x32, 5, 0, 0, 0];
     let mut expression_value = Vec::new();
-    for ordinal in 5_u32..=10 {
+    for ordinal in 6_u32..=11 {
         expression_value.push(0x32);
         expression_value.extend_from_slice(&ordinal.to_le_bytes());
     }
     expression_value.push(0xfe);
 
-    let mut stream =
-        entity_table_record_with_definition_and_value(1, &definition, &expression_value);
-    stream.extend(entity_table_record(2));
-    stream.push(0xde);
-    stream.extend(object_graph_from_records(&[
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe]),
-        object_graph_record(head, instance_payload),
-    ]));
+    let field = expression_field(&definition);
+    let mut stream = paired_object_graph(
+        [field.entity_record(1, &expression_value), instance_entity],
+        &[field.object_record(&[0xfe]), instance_object],
+    );
     stream.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
         "catalogLinks",
         "",
+        context_class,
         context_class,
         "Boolean",
         "log(min(100,max(20*#1_,#2_)/#2_))/log(100)/2",
@@ -473,15 +509,13 @@ pub(crate) fn standard_catpart_with_two_selector_value(
     suffix: &[u8],
 ) -> Vec<u8> {
     let value = [0x32, 4, 0, 0, 0, 0x32, 5, 0, 0, 0, 0xfe];
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe])];
-    let mut entity = entity_table_record_with_definition_and_value(1, &[0x01], &value);
+    let field = parameter_field();
+    let mut entity = field.entity_record(1, &value);
     entity[6] = 2;
     entity.extend_from_slice(suffix);
     let entity_len = u32::try_from(entity.len()).expect("bounded entity record");
     entity[2..6].copy_from_slice(&entity_len.to_le_bytes());
-    let mut stream = entity;
-    stream.push(0xde);
-    stream.extend(object_graph_from_records(&records));
+    let mut stream = paired_object_graph([entity], &[field.object_record(&[0xfe])]);
     stream.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
@@ -500,15 +534,13 @@ pub(crate) fn standard_catpart_with_two_selector_value(
 pub(crate) fn standard_catpart_with_range_interval(encoded_range: &[u8], suffix: &[u8]) -> Vec<u8> {
     let mut value = vec![0x32, 4, 0, 0, 0];
     value.extend_from_slice(encoded_range);
-    let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe])];
-    let mut entity = entity_table_record_with_definition_and_value(1, &[0x01], &value);
+    let field = parameter_field();
+    let mut entity = field.entity_record(1, &value);
     entity[6] = 2;
     entity.extend_from_slice(suffix);
     let entity_len = u32::try_from(entity.len()).expect("bounded entity record");
     entity[2..6].copy_from_slice(&entity_len.to_le_bytes());
-    let mut stream = entity;
-    stream.push(0xde);
-    stream.extend(object_graph_from_records(&records));
+    let mut stream = paired_object_graph([entity], &[field.object_record(&[0xfe])]);
     stream.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
@@ -719,20 +751,19 @@ pub(crate) fn standard_catpart_with_typed_formula_inputs_and_object_payload(
     }
     expression_value.push(0xfe);
 
-    let mut stream = entity_table_record_with_definition_and_value(1, &formula_definition, &[0xfe]);
-    stream.extend(entity_table_record_with_definition_and_value(
-        2,
-        &expression_definition,
-        &expression_value,
-    ));
+    let formula = formula_field(&formula_definition);
+    let expression = expression_field(&expression_definition);
+    let mut entities = vec![
+        formula.entity_record(1, &[0xfe]),
+        expression.entity_record(2, &expression_value),
+    ];
     let parameter = |entity_id, name_ordinal: u32, binding_ordinal: u32, value: Option<f64>| {
         let mut parameter_value = vec![0x32];
         parameter_value.extend_from_slice(&name_ordinal.to_le_bytes());
         parameter_value.push(0x32);
         parameter_value.extend_from_slice(&binding_ordinal.to_le_bytes());
         parameter_value.push(0xfe);
-        let mut parameter =
-            entity_table_record_with_definition_and_value(entity_id, &[0x01], &parameter_value);
+        let mut parameter = parameter_field().entity_record(entity_id, &parameter_value);
         parameter[6] = 2;
         parameter.extend_from_slice(&[0x85, 0x96, 0x82, 0x6a]);
         match value {
@@ -750,7 +781,7 @@ pub(crate) fn standard_catpart_with_typed_formula_inputs_and_object_payload(
     for (index, (_, _, _, _, value)) in inputs.iter().enumerate() {
         let entity_id = 3 + u8::try_from(index).expect("bounded input count");
         let name_ordinal = 12 + 2 * u32::try_from(index).expect("bounded input count");
-        stream.extend(parameter(
+        entities.push(parameter(
             entity_id.into(),
             name_ordinal,
             name_ordinal + 1,
@@ -759,7 +790,7 @@ pub(crate) fn standard_catpart_with_typed_formula_inputs_and_object_payload(
     }
     if duplicate_binding {
         let entity_id = 3 + u8::try_from(inputs.len()).expect("bounded input count");
-        stream.extend(parameter(
+        entities.push(parameter(
             entity_id.into(),
             12_u32,
             13_u32,
@@ -769,42 +800,27 @@ pub(crate) fn standard_catpart_with_typed_formula_inputs_and_object_payload(
     let output_entity_id =
         3 + u8::try_from(inputs.len()).expect("bounded input count") + u8::from(duplicate_binding);
     let output_name_ordinal = 12 + 2 * u32::try_from(inputs.len()).expect("bounded input count");
-    stream.extend(parameter(
+    entities.push(parameter(
         output_entity_id.into(),
         output_name_ordinal,
         output_name_ordinal + 1,
         output_value,
     ));
-    stream.push(0xde);
+    let empty_parameter = parameter_field().object_record(&[0xfe]);
     let mut records = vec![
-        object_graph_record(
-            &[0x04, 0x01, 0x81, 0x84],
-            &[
-                0xf9,
-                0x84,
-                0x81,
-                0x81,
-                0x81,
-                0x82,
-                0x81,
-                parameter_entity_id,
-                0xd1,
-                0x80,
-                0xfe,
-            ],
-        ),
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe]),
+        formula.object_record(&formula_payload(1, 2, parameter_entity_id.into())),
+        expression.object_record(&[0xfe]),
     ];
     records.extend(
         inputs
             .iter()
-            .map(|_| object_graph_record(&[0x04, 0x01, 0x81, 0x84], input_object_payload)),
+            .map(|_| parameter_field().object_record(input_object_payload)),
     );
     if duplicate_binding {
-        records.push(object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe]));
+        records.push(empty_parameter.clone());
     }
-    records.push(object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe]));
-    stream.extend(object_graph_from_records(&records));
+    records.push(empty_parameter);
+    let mut stream = paired_object_graph(entities, &records);
     let input_signature = inputs
         .iter()
         .map(|(symbol, input_type, _, _, _)| format!("{symbol} : #In {input_type}"))
@@ -891,8 +907,7 @@ pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec
         payload.push(0x32);
         payload.extend_from_slice(&binding.to_le_bytes());
         payload.push(0xfe);
-        let mut entity =
-            entity_table_record_with_definition_and_value(entity_id, &[0x01], &payload);
+        let mut entity = parameter_field().entity_record(entity_id, &payload);
         entity[6] = 2;
         entity.extend_from_slice(&[0x85, 0x96, 0x82, 0x6a]);
         match value {
@@ -907,80 +922,50 @@ pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec
         entity[2..6].copy_from_slice(&len.to_le_bytes());
         entity
     };
-    let formula_object = |owner: u8, expression: u8, output: u8| {
-        object_graph_record(
-            &[0x04, 0x01, 0x81, 0x84],
-            &[
-                0xf9,
-                0x84,
-                0x81,
-                0x80 + owner,
-                0x81,
-                0x80 + expression,
-                0x81,
-                output,
-                0xd1,
-                0x80,
-                0xfe,
-            ],
-        )
+    let formula = formula_field(&definition(4));
+    let expression = expression_field(&definition(5));
+    let formula_object = |formula_id: u32, expression_id: u32, output_id: u32| {
+        formula.object_record(&formula_payload(formula_id, expression_id, output_id))
     };
-    let empty_object = || object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe]);
+    let expression_object = || expression.object_record(&[0xfe]);
+    let parameter_object = || parameter_field().object_record(&[0xfe]);
 
-    let mut stream = entity_table_record_with_definition_and_value(1, &definition(4), &[0xfe]);
-    stream.extend(entity_table_record_with_definition_and_value(
-        2,
-        &definition(5),
-        &expression_value([6, 7, 8, 9, 10, 11]),
-    ));
-    stream.extend(parameter(3, 12, 13, Some(1.0)));
-    stream.extend(parameter(
-        4,
-        14,
-        15,
-        (!literal_outputs).then_some(if cyclic { 3.0 } else { 2.0 }),
-    ));
-    stream.extend(entity_table_record_with_definition_and_value(
-        5,
-        &definition(4),
-        &[0xfe],
-    ));
-    stream.extend(entity_table_record_with_definition_and_value(
-        6,
-        &definition(5),
-        &expression_value(if duplicate_terminal {
-            [6, 7, 8, 9, 10, 11]
-        } else {
-            [16, 17, 8, 18, 10, 11]
-        }),
-    ));
-    stream.extend(parameter(7, 19, 20, (!literal_outputs).then_some(3.0)));
-    if duplicate_intermediate {
-        stream.extend(entity_table_record_with_definition_and_value(
-            8,
-            &definition(4),
-            &[0xfe],
-        ));
-        stream.extend(entity_table_record_with_definition_and_value(
-            9,
-            &definition(5),
-            &expression_value([6, 7, 8, 9, 10, 11]),
-        ));
-    }
-    stream.push(0xde);
+    let mut entities = vec![
+        formula.entity_record(1, &[0xfe]),
+        expression.entity_record(2, &expression_value([6, 7, 8, 9, 10, 11])),
+        parameter(3, 12, 13, Some(1.0)),
+        parameter(
+            4,
+            14,
+            15,
+            (!literal_outputs).then_some(if cyclic { 3.0 } else { 2.0 }),
+        ),
+        formula.entity_record(5, &[0xfe]),
+        expression.entity_record(
+            6,
+            &expression_value(if duplicate_terminal {
+                [6, 7, 8, 9, 10, 11]
+            } else {
+                [16, 17, 8, 18, 10, 11]
+            }),
+        ),
+        parameter(7, 19, 20, (!literal_outputs).then_some(3.0)),
+    ];
     let mut objects = vec![
         formula_object(1, 2, 4),
-        empty_object(),
-        empty_object(),
-        empty_object(),
+        expression_object(),
+        parameter_object(),
+        parameter_object(),
         formula_object(5, 6, if duplicate_terminal { 4 } else { 7 }),
-        empty_object(),
-        empty_object(),
+        expression_object(),
+        parameter_object(),
     ];
     if duplicate_intermediate {
-        objects.extend([formula_object(8, 9, 4), empty_object()]);
+        entities.push(formula.entity_record(8, &[0xfe]));
+        entities.push(expression.entity_record(9, &expression_value([6, 7, 8, 9, 10, 11])));
+        objects.extend([formula_object(8, 9, 4), expression_object()]);
     }
-    stream.extend(object_graph_from_records(&objects));
+    let mut stream = paired_object_graph(entities, &objects);
     let first_expression = if cyclic { "#3_ /4" } else { "#1_ /2+1mm" };
     let first_placeholder = if cyclic { "#3_ " } else { "#1_ " };
     let first_signature = if cyclic {

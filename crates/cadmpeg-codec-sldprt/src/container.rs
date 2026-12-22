@@ -41,10 +41,6 @@ pub(crate) const MARKER: [u8; 6] = block_hdr::MARKER_VALUE;
 /// The stated `version` of the native outer header (spec §1.1).
 const NATIVE_VERSION: u32 = 4;
 
-/// Resource ceiling on the expansion of one native block.
-// resource-cap: MAX_UNCOMP = 2
-const MAX_UNCOMP: usize = 512 * 1024 * 1024;
-
 /// Classified decompressed payload signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PayloadFamily {
@@ -535,7 +531,7 @@ enum ForkedBlock {
 fn try_block_fork(ctx: &DecodeContext<'_>, root: View<'_>, off: usize) -> Option<ForkedBlock> {
     let bytes = root.window();
     let (frame, payload_start, payload_end) = read_block_frame(bytes, off)?;
-    if index_from_u32(frame.uncomp_sz) > MAX_UNCOMP {
+    if u64::from(frame.uncomp_sz) > ctx.per_expand_allowance() {
         return Some(ForkedBlock::Skip);
     }
     let abs_start = root.start().checked_add(payload_start)?;
@@ -586,17 +582,42 @@ fn try_block_fork(ctx: &DecodeContext<'_>, root: View<'_>, off: usize) -> Option
     }))
 }
 
+fn record_unadmitted_frame(
+    bytes: &[u8],
+    off: usize,
+    per_expand: u64,
+    unreadable: &mut Vec<native_layout::UnreadableFrame>,
+    oversized: &mut Vec<native_layout::OversizedFrame>,
+) {
+    let Some((frame, _, end)) = read_block_frame(bytes, off).filter(|(_, start, _)| {
+        bytes
+            .get(off + block_hdr::LEN..*start)
+            .and_then(nibble_swap_name)
+            .is_some()
+    }) else {
+        return;
+    };
+    let declared = u64::from(frame.uncomp_sz);
+    if declared <= per_expand {
+        unreadable.push((off, end));
+    } else {
+        oversized.push((off, end, declared));
+    }
+}
+
 fn walk_native_markers_with_workers(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
     max_workers: usize,
 ) -> Result<NativeMarkers, CodecError> {
     let bytes = root.window();
+    let per_expand = ctx.per_expand_allowance();
     let mut blocks = Vec::new();
     let mut directory = Vec::new();
     let mut cache_cells = Vec::new();
     let mut given_up = Vec::new();
     let mut unreadable_frames = Vec::new();
+    let mut oversized_frames = Vec::new();
     let offsets: Vec<usize> = if bytes.len() > outer_hdr::LEN {
         memchr::memmem::find_iter(&bytes[outer_hdr::LEN..], &MARKER)
             .map(|rel| outer_hdr::LEN + rel)
@@ -611,7 +632,7 @@ fn walk_native_markers_with_workers(
             continue;
         }
         if let Some((frame, _, payload_end)) = read_block_frame(bytes, off) {
-            if index_from_u32(frame.uncomp_sz) <= MAX_UNCOMP {
+            if u64::from(frame.uncomp_sz) <= per_expand {
                 cands.push((off_idx, off));
                 cand_end = payload_end;
             }
@@ -687,16 +708,14 @@ fn walk_native_markers_with_workers(
             cache_cells.push(cell);
         } else if let Some(entry) = try_directory_entry(bytes, off) {
             directory.push(entry);
-        } else if let Some((_, _, end)) =
-            read_block_frame(bytes, off).filter(|(frame, start, _)| {
-                index_from_u32(frame.uncomp_sz) <= MAX_UNCOMP
-                    && bytes
-                        .get(off + block_hdr::LEN..*start)
-                        .and_then(nibble_swap_name)
-                        .is_some()
-            })
-        {
-            unreadable_frames.push((off, end));
+        } else {
+            record_unadmitted_frame(
+                bytes,
+                off,
+                per_expand,
+                &mut unreadable_frames,
+                &mut oversized_frames,
+            );
         }
         cursor = off + 1;
     }
@@ -728,16 +747,14 @@ fn walk_native_markers_with_workers(
                 cache_cells.push(cell);
             } else if let Some(entry) = try_directory_entry(bytes, i) {
                 directory.push(entry);
-            } else if let Some((_, _, end)) =
-                read_block_frame(bytes, i).filter(|(frame, start, _)| {
-                    index_from_u32(frame.uncomp_sz) <= MAX_UNCOMP
-                        && bytes
-                            .get(i + block_hdr::LEN..*start)
-                            .and_then(nibble_swap_name)
-                            .is_some()
-                })
-            {
-                unreadable_frames.push((i, end));
+            } else {
+                record_unadmitted_frame(
+                    bytes,
+                    i,
+                    per_expand,
+                    &mut unreadable_frames,
+                    &mut oversized_frames,
+                );
             }
             i += 1;
         }
@@ -746,6 +763,8 @@ fn walk_native_markers_with_workers(
         bytes,
         &mut blocks,
         &mut unreadable_frames,
+        &oversized_frames,
+        per_expand,
         &mut cache_cells,
         &mut directory,
     )?;
@@ -1316,9 +1335,10 @@ fn try_block(
     let Some((frame, payload_start, payload_end)) = read_block_frame(bytes, off) else {
         return Ok(None);
     };
-    // A marker candidate that declares more than the block ceiling is not a
-    // block; the marker walk continues with the next candidate.
-    if index_from_u32(frame.uncomp_sz) > MAX_UNCOMP {
+    // A marker candidate that declares more than the session's per-expansion
+    // allowance is skipped here without fusing; native_layout reports a
+    // resource limit if the ZIP directory references it.
+    if u64::from(frame.uncomp_sz) > ctx.per_expand_allowance() {
         return Ok(None);
     }
     let Some(abs_start) = root.start().checked_add(payload_start) else {
