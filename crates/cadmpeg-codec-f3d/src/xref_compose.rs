@@ -357,6 +357,7 @@ pub(crate) mod operation_pose {
         token: NativeToken,
         scan: &crate::container::ContainerScan<'_>,
         ir: &cadmpeg_ir::CadIr,
+        paths: &[crate::records::component_path::DesignComponentPath],
         losses: &mut Vec<LossNote>,
     ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
         let mut result = BTreeMap::new();
@@ -412,14 +413,8 @@ pub(crate) mod operation_pose {
                 "design_component_occurrences",
             )
             .collect::<Result<Vec<_>, _>>()?;
-        let paths = ns
-            .arena_iter_as_for_decode::<crate::records::component_path::DesignComponentPath>(
-                ctx,
-                "design_component_paths",
-            )
-            .collect::<Result<Vec<_>, _>>()?;
         let superseded =
-            crate::design::components::paths::superseded_paths(&paths, &locals, &components);
+            crate::design::components::paths::superseded_paths(paths, &locals, &components);
         let mut occ_records = BTreeMap::<&str, (&str, u64)>::new();
         for r in &xrefs {
             if let Some(source) = &r.placement_source {
