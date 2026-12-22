@@ -9,6 +9,7 @@ use crate::records::dimensions::DesignDimensionAnnotationFrame;
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const CONTAINER: u32 = 10;
 const GOVERNED: u32 = 20;
+const PREVIOUS: u32 = 5;
 
 /// A frame with the null locus and one measured member, in the payload of
 /// companion `CONTAINER`, that governs the dimension of companion `GOVERNED`.
@@ -36,4 +37,20 @@ fn a_companion_that_holds_a_plain_frame_of_another_dimension_is_a_container() {
 #[test]
 fn a_companion_that_holds_a_typed_frame_keeps_its_own_dimension_payload() {
     assert!(container_only_dimension_companions(&[], &[], &[frame(51)], &[], &[]).is_empty());
+}
+
+#[test]
+fn a_companion_that_a_typed_frame_governs_keeps_its_dimension_payload() {
+    let governing = annotation_frame(&AnnotationFrameSpec {
+        stream: STREAM,
+        typed: true,
+        container: PREVIOUS,
+        governed_companion: CONTAINER,
+        governing_owner: 3,
+        sketch: 5,
+        member: 12,
+    });
+    assert!(
+        container_only_dimension_companions(&[], &[], &[governing, frame(11)], &[], &[]).is_empty()
+    );
 }
