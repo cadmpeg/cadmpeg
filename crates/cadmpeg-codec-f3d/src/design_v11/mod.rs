@@ -1285,9 +1285,11 @@ fn joint_inputs<'a>(
         .filter(|scope| joined.contains(scope.id.as_str()))
         .filter_map(|scope| {
             let stream = crate::ids::native_stream(&scope.id)?;
-            let rigid = crate::design::assembly::rigid_as_built_kind(scope);
-            let group =
-                rigid.is_some_and(|kind| kind != crate::design::assembly::RigidAsBuilt::Joint);
+            let rigid = crate::design::assembly::rigid_as_built_kind(
+                scope,
+                crate::design::assembly::joint_record_version(scope, &records.design_types),
+            );
+            let group = rigid.is_some_and(crate::design::assembly::RigidAsBuilt::is_group);
             let motions = crate::design::assembly::scope_joint_motions(
                 scope,
                 stream,
@@ -1300,7 +1302,7 @@ fn joint_inputs<'a>(
                         && scope.kind()
                             == crate::records::feature::scope::DesignFeatureKind::AsBuilt,
                     group,
-                    group_assumed: rigid == Some(crate::design::assembly::RigidAsBuilt::Unstated),
+                    rigid,
                     additional_members: scope
                         .assembly_alignment()
                         .map_or(&[], |alignment| alignment.additional_members.as_slice()),
