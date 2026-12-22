@@ -268,11 +268,13 @@ fn a_current_source_pair_scope_without_both_states_names_no_owner() {
     for states in [(None, None), (None, Some(2))] {
         for captured in [false, true] {
             let mut scope = source_pair(72, (2, 8), 50, captured);
+            let source = scope.derived_base_source.take();
             scope
                 .try_edit(|draft| {
                     (draft.history_state_id, draft.previous_history_state_id) = states;
                 })
                 .unwrap();
+            scope.derived_base_source = source;
             let owner = captured.then_some(50);
             assert_eq!(derived_base_owner(&scope), owner, "{states:?}");
             assert_eq!(
