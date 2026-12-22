@@ -78,16 +78,21 @@ pub(crate) fn superseded_paths<'a>(
                 target = Some(carrier);
             }
             let target = target?;
-            let names = |kind, record_index| {
-                path.elements
-                    .iter()
-                    .any(|element| element.kind == kind && element.record_index == record_index)
-            };
-            let names_target = names(Kind::Component, target.component_record_index)
-                && names(Kind::Occurrence, u64::from(target.record_index));
-            (names_target && !contained).then_some((stream, path.carrier_record_index))
+            (names_target(path, target) && !contained)
+                .then_some((stream, path.carrier_record_index))
         })
         .collect()
+}
+
+/// Whether the elements of `path` name `carrier` and its component.
+fn names_target(path: &DesignComponentPath, carrier: &DesignComponentOccurrence) -> bool {
+    let names = |kind, record_index| {
+        path.elements
+            .iter()
+            .any(|element| element.kind == kind && element.record_index == record_index)
+    };
+    names(Kind::Component, carrier.component_record_index)
+        && names(Kind::Occurrence, u64::from(carrier.record_index))
 }
 
 /// The pose of the one two-element component path that names `carrier`, unless
@@ -104,8 +109,8 @@ pub(crate) fn current_pose<'c>(
 }
 
 /// The carriers, by native record, that have a two-element component path and no
-/// pose from a record: that path is superseded, and no other record with a
-/// chain that is not superseded closes with the carrier.
+/// pose from a record: that path is superseded, and no record with a chain that
+/// is not superseded has the carrier as its target.
 pub(crate) fn superseded_poses(
     paths: &[DesignComponentPath],
     occurrences: &[DesignComponentOccurrence],
@@ -115,24 +120,20 @@ pub(crate) fn superseded_poses(
     if superseded.is_empty() {
         return BTreeSet::new();
     }
-    let posed = paths
-        .iter()
-        .filter_map(|path| {
-            let stream = crate::ids::native_stream(&path.id)?;
-            if superseded.contains(&(stream, path.carrier_record_index)) {
-                return None;
-            }
-            Some((stream, *super::closing_references(path)?.last()?))
+    let posed = |carrier: &DesignComponentOccurrence| {
+        paths.iter().any(|path| {
+            crate::ids::native_stream(&path.id).is_some_and(|stream| {
+                crate::ids::native_stream(&carrier.id) == Some(stream)
+                    && !superseded.contains(&(stream, path.carrier_record_index))
+            }) && names_target(path, carrier)
         })
-        .collect::<BTreeSet<_>>();
+    };
     occurrences
         .iter()
         .filter(|carrier| {
             carrier.current_pose.is_some()
                 && current_pose(carrier, &superseded).is_none()
-                && crate::ids::native_stream(&carrier.id).is_some_and(|stream| {
-                    !posed.contains(&(stream, u64::from(carrier.record_index)))
-                })
+                && !posed(carrier)
         })
         .map(|carrier| carrier.id.clone())
         .collect()
