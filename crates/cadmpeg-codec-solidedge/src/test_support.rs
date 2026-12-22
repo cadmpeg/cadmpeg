@@ -712,10 +712,21 @@ pub(crate) fn sketch_document(
     named: u32,
     groups: Vec<Vec<Object>>,
 ) -> Vec<u8> {
+    sketch_document_with_classes(function, after, named, groups, &SKETCH_CLASSES)
+}
+
+/// [`sketch_document`] whose type table names its forms `classes`.
+pub(crate) fn sketch_document_with_classes(
+    function: &str,
+    after: usize,
+    named: u32,
+    groups: Vec<Vec<Object>>,
+    classes: &[&str],
+) -> Vec<u8> {
     feature_with_groups(
         part_body_with_profile(function, after, named),
         groups.into_iter().flatten().collect(),
-        &SKETCH_CLASSES,
+        classes,
     )
 }
 

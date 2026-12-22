@@ -992,6 +992,31 @@ fn copy_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
     ))
 }
 
+/// Whether the cluster holds an object of an older operand class that the
+/// decoder reads with an assumed layout, and `read` accepts that layout's class.
+pub(crate) fn holds_assumed_class(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    read: impl Fn(&str) -> bool,
+) -> bool {
+    cluster.objects().any(|object| {
+        types
+            .assumed_class(object.form, object.flags)
+            .is_some_and(&read)
+    })
+}
+
+/// Charge `feature.legacy-operands-assumed` once for the document.
+pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
+    let note = SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(
+        "older class names use the corresponding profile, curve, axis, pattern, dimension, \
+         hole-property and topology-proxy layouts, and the current suppression bit",
+    );
+    if losses.iter().all(|loss| loss.code != note.code) {
+        losses.push(note);
+    }
+}
+
 /// Read the feature order of the document and state it as one timeline on
 /// `definition`. A stream that does not parse adds `feature.storage-unread`.
 /// A document with feature objects and no navigator adds
@@ -1090,10 +1115,8 @@ pub(crate) fn project<'a>(
             "feature order uses the predecessor chain and unique mirror or pattern carriers",
         ));
     }
-    if types.has_legacy_feature_storage() {
-        losses.push(SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(
-            "older class names use the corresponding profile, curve, axis, pattern, dimension, hole-property and topology-proxy layouts, and the current suppression bit",
-        ));
+    if types.has_legacy_feature_storage() || holds_assumed_class(&cluster, &types, |_| true) {
+        charge_legacy_operands(losses);
     }
     let mut notes = Vec::new();
     let wanted: BTreeSet<u32> = listed

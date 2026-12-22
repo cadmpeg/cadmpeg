@@ -293,18 +293,21 @@ items in order. A feature is an object of class `CLSID_JMPart` or
 ### 4.2 Feature kind
 
 Older type declarations use `PartObject`, `GrouFeatureObject`,
-`JMPartOwner`, `Profile Object` and `JMPartReference Object` for
-`CLSID_JMPart`, `CLSID_JMGroup`, `CLSID_JMPartOwner`, `CLSID_JProfile`
-and `CLSID_JMPartReference`. `ReferencePlaneObject` keeps its name.
+`JMPartOwner` and `JMPartReference Object` for `CLSID_JMPart`,
+`CLSID_JMGroup`, `CLSID_JMPartOwner` and `CLSID_JMPartReference`.
+`ReferencePlaneObject` keeps its name.
 `Pattern Profile Object`, `JDim Object`, `Hole Data Holder` and
 `TopologyProxyObject` use `CLSID_JPatternProfile`, `CLSID_JDim`,
 `CLSID_JMHolePropData` and `CLSID_JMTopologyProxy` layouts under
 `feature.legacy-operands-assumed`.
-`Profile2d Object`, `Line Object`, `Circle Object`, `Arc Object`,
-`Hole2d Object`, `ReferenceAxisObject` and `Rectangular Pattern Object`
-use `CLSID_JProfile2d`, `CLSID_JLine2d`, `CLSID_JCircle2d`, `CLSID_JArc2d`,
+`Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
+`Arc Object`, `Hole2d Object`, `ReferenceAxisObject` and
+`Rectangular Pattern Object` use `CLSID_JProfile`, `CLSID_JProfile2d`,
+`CLSID_JLine2d`, `CLSID_JCircle2d`, `CLSID_JArc2d`,
 `CLSID_JHole2d`, `CLSID_JMRefAxis` and `CLSID_JPattern2d` layouts under
-that assumption.
+that assumption. The decoder charges the code when an object of one of
+these classes is in the features, assembly patterns or drawing dimensions
+that it reads, with or without a `PartObject` declaration.
 The older base-tab profile, thickness and side slots are four bytes before
 the corresponding slots in §5.3 and §15.2. The decoder applies this shift
 under the same assumption code.
