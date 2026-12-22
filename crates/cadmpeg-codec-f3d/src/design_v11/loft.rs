@@ -90,11 +90,15 @@ pub(super) fn loft(
         }
         None => None,
     };
+    let scope_start = source.scope.byte_offset();
+    if stored.merge_flag.is_none() && !stored.has_four_flags(scope_start) {
+        source.unstated(MERGE_SETTING);
+    }
     let merge_tangent = stored.merge_flag.and_then(|flag| {
         let merge = flag.set();
         if merge.is_none() {
-            source.unstated("the tangent-edge merge setting");
-        } else if stored.has_compact_prefix(source.scope.byte_offset()) {
+            source.unstated(MERGE_SETTING);
+        } else if stored.has_compact_prefix(scope_start) {
             source.assume(
                 F3dLossCode::FeatureLoftMergeFlagAssumed,
                 "its compact scope prefix stores the tangent-edge merge flag before the result operation, as the standard prefix does (DR-331)",
@@ -172,6 +176,15 @@ const CONDITION_POINT_TANGENT: u32 = 5;
 const FIRST_CONDITION: &str = "the end condition of its first section (DR-331)";
 const LAST_CONDITION: &str = "the end condition of its last section (DR-331)";
 
+const MERGE_SETTING: &str = "the tangent-edge merge setting (DR-331)";
+
+/// Charge an edge alignment other than the default.
+fn alignment(stored: Option<DesignLoftEndCondition>, source: &mut Source<'_>) {
+    if stored.is_some_and(|stored| stored.alignment != 0) {
+        source.unstated("the edge alignment of a section (DR-331)");
+    }
+}
+
 /// The parameter of `quantity` that the owner record `record` holds.
 fn owned<T>(
     record: Option<u32>,
@@ -198,9 +211,7 @@ fn section_condition(
         source.unstated(operand);
         return None;
     };
-    if stored.alignment != 0 {
-        source.unstated("the edge alignment of a section (DR-331)");
-    }
+    alignment(Some(stored), source);
     let weight = |source: &mut Source<'_>| {
         owned(
             stored.weight_owner,
@@ -243,6 +254,7 @@ fn point_condition(
     operand: &'static str,
     source: &mut Source<'_>,
 ) -> Option<PointCondition> {
+    alignment(stored, source);
     match stored {
         Some(stored) if stored.value == CONDITION_POINT_SHARP => Some(PointCondition::Sharp),
         Some(stored) if stored.value == CONDITION_POINT_TANGENT => Some(PointCondition::Tangent {

@@ -55,6 +55,9 @@ fn guided(
     guided_document(records, rails, centerline, conditions, groups).stated()
 }
 
+/// Offset of the result operation of a standard prefix in a scope at offset 0.
+const STANDARD_OPERATION: u64 = 29;
+
 /// A stored end condition without parameters.
 fn ended(value: u32) -> DesignLoftEndCondition {
     DesignLoftEndCondition {
@@ -77,7 +80,7 @@ fn guided_document(
     if let DesignScopePayloadMut::Loft(slot) = scope.payload_mut() {
         *slot = Some(DesignLoftConstruction {
             operation: DesignExtrudeOperation::Join,
-            operation_offset: 0,
+            operation_offset: STANDARD_OPERATION,
             reference_target: centerline,
             section_records: records.to_vec(),
             rail_groups: rails.to_vec(),
@@ -324,6 +327,16 @@ fn an_end_condition_that_is_not_read_is_unstated_and_charged() {
     };
     let aligned = stated(Some(aligned), PROFILE, Some(ended(0)));
     assert!(aligned.lost("the edge alignment of a section (DR-331)"));
+    let aligned_point = DesignLoftEndCondition {
+        alignment: 2,
+        ..ended(4)
+    };
+    let aligned_point = stated(Some(ended(0)), POINT, Some(aligned_point));
+    assert!(aligned_point.lost("the edge alignment of a section (DR-331)"));
+    assert_eq!(
+        loft(&aligned_point).end.as_ref().unwrap().condition,
+        Some(PointCondition::Sharp)
+    );
     let unweighted = stated(Some(ended(0)), POINT, Some(ended(5)));
     assert!(unweighted.lost("the weight of a point section"));
     assert_eq!(
@@ -366,6 +379,35 @@ fn a_loft_states_its_tangent_edge_merge_flag() {
             expected.map(Dimension::Literal)
         );
         assert!(!stated.noted(F3dLossCode::FeatureLoftMergeFlagAssumed));
+    }
+}
+
+#[test]
+fn a_three_flag_loft_leaves_its_merge_setting_unstated_and_charged() {
+    for operation in [
+        crate::layout::three_flag_compact_loft_operation_prefix::OPERATION,
+        crate::layout::three_flag_standard_loft_operation_prefix::OPERATION,
+    ] {
+        let mut document = guided_document(
+            &[99, 109],
+            &[],
+            None,
+            [Some(ended(0)); 2],
+            [
+                group(0, 100, &[101], PROFILE),
+                group(2, 110, &[111], PROFILE),
+                group(7, 140, &[141], BODIES),
+            ],
+        );
+        let scope = &mut document.records.design_parameter_scopes[0];
+        let start = scope.byte_offset();
+        let DesignScopePayloadMut::Loft(Some(stored)) = scope.payload_mut() else {
+            panic!("a loft scope")
+        };
+        stored.operation_offset = start + u64::try_from(operation).unwrap();
+        let stated = document.stated();
+        assert!(stated.lost("the tangent-edge merge setting (DR-331)"));
+        assert_eq!(loft(&stated).shape.merge_tangent_faces, None);
     }
 }
 
@@ -722,7 +764,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
         if let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() {
             *slot = Some(DesignLoftConstruction {
                 operation: DesignExtrudeOperation::NewBody,
-                operation_offset: 0,
+                operation_offset: STANDARD_OPERATION,
                 reference_target: None,
                 section_records: order.to_vec(),
                 rail_groups: Vec::new(),
@@ -805,7 +847,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
         if let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() {
             *slot = Some(DesignLoftConstruction {
                 operation: DesignExtrudeOperation::NewBody,
-                operation_offset: 0,
+                operation_offset: STANDARD_OPERATION,
                 reference_target: None,
                 section_records: vec![99, 109],
                 rail_groups: Vec::new(),
@@ -952,7 +994,7 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
         if let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() {
             *slot = Some(DesignLoftConstruction {
                 operation: DesignExtrudeOperation::NewBody,
-                operation_offset: 0,
+                operation_offset: STANDARD_OPERATION,
                 reference_target: None,
                 section_records: vec![group_recs[0] - 1, group_recs[1] - 1],
                 rail_groups: Vec::new(),

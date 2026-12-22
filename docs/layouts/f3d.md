@@ -3638,13 +3638,13 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 12 B
 
-Offsets are relative to the first byte of the Loft scope body. A reference follows the head at offset 12.
+Offsets are relative to the first byte of an end condition of the Loft scope body. A reference follows the head at offset 12.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `first_word` | `i32` | little | spec | an i32 at body offset 0 |
-| 4 | 4 | `second_word` | `u32` | little | spec | u32 values at body offsets 4 and 8 |
-| 8 | 4 | `third_word` | `u32` | little | spec | u32 values at body offsets 4 and 8 |
+| 0 | 4 | `first_word` | `i32` | little | spec | an i32 at head offset 0 |
+| 4 | 4 | `second_word` | `u32` | little | spec | u32 values at head offsets 4 and 8 |
+| 8 | 4 | `third_word` | `u32` | little | spec | u32 values at head offsets 4 and 8 |
 
 ## `three_flag_standard_loft_operation_prefix`
 
