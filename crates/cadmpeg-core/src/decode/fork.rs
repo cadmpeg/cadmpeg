@@ -21,7 +21,7 @@ use crate::parallelism::pool::WorkerPool;
 use crate::parallelism::Schedule;
 
 use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
-use super::transaction::{DecodeCheckpoint, DecodeTrace};
+use super::transaction::{DecodeCheckpoint, DecodeSpaceRebinding, DecodeTrace};
 use super::{DecodeArena, DecodeContext};
 
 /// Most of the pool that one fork holds in reserve per dimension.
@@ -240,7 +240,8 @@ impl DecodeContext<'_> {
     /// source and no spool; one that asks for either, where this context
     /// has it, is refused. So is a fork that charges input bytes, and one
     /// that cannot draw a charge from the pool. A fork that allocates an
-    /// address space does not commit after an earlier fork allocated one.
+    /// address space after an earlier fork allocated one commits only with
+    /// [`Self::commit_fork_rebinding`].
     pub fn fork_each<'i, I: Sync, T: Send>(
         &self,
         workers: usize,
@@ -451,7 +452,22 @@ impl DecodeContext<'_> {
     /// does not accept them: the caller then runs that item and every later
     /// one on this context.
     pub fn commit_fork<T>(&self, forked: &Forked<T>) -> bool {
-        self.accept_fork(&forked.trace)
+        self.accept_fork(&forked.trace, DecodeSpaceRebinding::is_identity)
+    }
+
+    /// Applies one fork as [`Self::commit_fork`] does, where the fork may
+    /// allocate address spaces after an earlier fork allocated some.
+    ///
+    /// `rebind` runs after all resource checks pass, as for
+    /// [`Self::accept_trace_rebinding`]: it must rebind each space of the
+    /// fork that the caller keeps and return true, or return false with the
+    /// output unchanged.
+    pub fn commit_fork_rebinding<T>(
+        &self,
+        forked: &Forked<T>,
+        rebind: impl FnOnce(&DecodeSpaceRebinding) -> bool,
+    ) -> bool {
+        self.accept_fork(&forked.trace, rebind)
     }
 }
 

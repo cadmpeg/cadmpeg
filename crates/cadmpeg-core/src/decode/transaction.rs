@@ -493,7 +493,7 @@ impl<'a> DecodeContext<'a> {
             Ok(value) if !refused => {
                 let trace = DecodeTrace::new(events, false);
                 let accepted = match fork {
-                    Some(_) => self.accept_fork(&trace),
+                    Some(_) => self.accept_fork(&trace, DecodeSpaceRebinding::is_identity),
                     None => self.accept_trace(&trace),
                 };
                 if accepted {
@@ -660,8 +660,12 @@ impl<'a> DecodeContext<'a> {
 
     /// Applies the operations of a fork of this context's fan-out, whose
     /// charges the fork already drew from the pool.
-    pub(super) fn accept_fork(&self, trace: &DecodeTrace) -> bool {
-        self.accept(trace, DecodeSpaceRebinding::is_identity, false)
+    pub(super) fn accept_fork(
+        &self,
+        trace: &DecodeTrace,
+        rebind: impl FnOnce(&DecodeSpaceRebinding) -> bool,
+    ) -> bool {
+        self.accept(trace, rebind, false)
     }
 
     /// Applies a task's operations. With `draw`, a forked context draws

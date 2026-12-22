@@ -230,7 +230,8 @@ impl ArchiveSession {
         let arena = DecodeArena::new();
         ctx.try_transaction(&arena, |local| {
             let root = outer.open_member(local, path)?;
-            let scan = crate::container::scan_member(local, root, path)?;
+            let mut scan = crate::container::scan_member(local, root, path)?;
+            scan.set_lineage_members(self.lineage.clone());
             work(local, &scan)
         })
     }

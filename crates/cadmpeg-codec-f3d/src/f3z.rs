@@ -673,7 +673,8 @@ fn finalize_result(
                 let Some(fork) = slot.take() else {
                     break;
                 };
-                if !ctx.commit_fork(&fork) {
+                // The prepared states hold no view of the member's scan.
+                if !ctx.commit_fork_rebinding(&fork, |_| true) {
                     break;
                 }
                 commit_job(&mut ir, job, fork.value)?;
