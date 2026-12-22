@@ -73,7 +73,7 @@ fn a_displayed_length_takes_the_length_scalar_under_its_name() {
             result
                 .ir()
                 .native
-                .namespace("sldprt")
+                .namespace_any("sldprt")
                 .expect("native records"),
             cadmpeg_core::decode::ResourceLimits::default(),
             result.ir().tolerances.linear,

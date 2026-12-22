@@ -1496,7 +1496,7 @@ impl SourceFidelity {
             return Ok(());
         }
         let codec = crate::native::namespace_codec(format)?;
-        let mut products: Vec<crate::NativeUnknownRecord> = match ir.native.namespace(format) {
+        let mut products: Vec<crate::NativeUnknownRecord> = match ir.native.namespace_any(format) {
             Some(namespace) => namespace.arena_as_for_decode(ctx, "unknowns")?,
             None => Vec::new(),
         };
@@ -1573,7 +1573,7 @@ impl SourceFidelity {
         let arena_name = cadmpeg_core::nonblank_literal!("unknowns");
 
         ir.native
-            .namespace_mut(codec)
+            .namespace_any_mut(codec)
             .arenas_mut()
             .insert(arena_name, native_records);
         self.retained_records.extend(retained);

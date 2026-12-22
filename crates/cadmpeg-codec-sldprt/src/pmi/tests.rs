@@ -1355,6 +1355,7 @@ fn u16_precision_survives_plain_patch_round_trip() {
         &mut payload,
         &|_| true,
         &cadmpeg_core::decode::test_support::desktop_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
     )
     .unwrap();
     assert_eq!(&payload[offset..offset + 3], &[0xcd, 0x00, 0x03]);
@@ -1425,6 +1426,7 @@ fn a_count_beyond_float_precision_keeps_the_stored_value_and_is_named() {
         &mut patched,
         &|_| true,
         &cadmpeg_core::decode::test_support::desktop_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
     )
     .unwrap();
     assert_eq!(patched, payload);
@@ -1487,7 +1489,7 @@ fn pmi_patch_admits_records_at_the_maximum_field_depth() {
         fields,
     )
     .unwrap();
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt"));
+    let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("sldprt"));
     namespace.arenas_mut().insert(
         cadmpeg_core::nonblank_literal!("pmi_dimensions"),
         vec![record],
@@ -1511,7 +1513,8 @@ fn pmi_patch_admits_records_at_the_maximum_field_depth() {
             "block",
             &mut [],
             &|_| true,
-            &cadmpeg_core::decode::test_support::desktop_decode_context()
+            &cadmpeg_core::decode::test_support::desktop_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec)
         ),
         Err(cadmpeg_core::CodecError::ResourceLimit(_))
     ));

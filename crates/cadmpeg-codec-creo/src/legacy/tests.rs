@@ -807,7 +807,7 @@ fn legacy_principal_unit_sets_the_source_length_scale() {
     let reals = &result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .expect("Creo namespace")
         .arenas()["legacy_real_values"];
     assert_eq!(reals.len(), 1);
@@ -822,7 +822,7 @@ fn legacy_principal_unit_sets_the_source_length_scale() {
     let integers = &result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .expect("Creo namespace")
         .arenas()["legacy_integer_values"];
     assert_eq!(integers.len(), 1);
@@ -837,7 +837,7 @@ fn legacy_principal_unit_sets_the_source_length_scale() {
     let objects = &result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .expect("Creo namespace")
         .arenas()["legacy_objects"];
     assert_eq!(objects.len(), 1);
@@ -848,7 +848,7 @@ fn legacy_principal_unit_sets_the_source_length_scale() {
     let strings = &result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .expect("Creo namespace")
         .arenas()["legacy_string_values"];
     assert_eq!(strings.len(), 2);
@@ -944,7 +944,7 @@ fn legacy_numbered_numeric_families_emit_exact_native_values() {
     let native = result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .expect("Creo namespace");
     assert_eq!(native.arenas()["legacy_type_5_values"].len(), 2);
     assert_eq!(native.arenas()["legacy_type_6_values"].len(), 2);
@@ -1004,7 +1004,7 @@ fn legacy_type_3_and_type_4_emit_exact_scalar_bytes() {
     let native = result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .expect("Creo namespace");
     assert_eq!(native.arenas()["legacy_type_3_values"].len(), 2);
     assert_eq!(native.arenas()["legacy_type_4_values"].len(), 1);
