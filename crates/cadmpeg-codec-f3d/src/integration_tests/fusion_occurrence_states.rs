@@ -596,10 +596,11 @@ fn a_component_created_after_a_body_leaves_the_owner_of_the_body() {
 #[test]
 fn a_body_that_moves_to_a_new_component_changes_its_owner_at_its_item() {
     // Items 2 and 4 make the bodies P1 and P2 in the root component. Item 5
-    // gives P1 to a new component.
+    // gives P1 to a new component. The record of the source body of P1 names
+    // the Body container of the root component.
     let (_, losses, result) = evaluated(save!("occurrence_states_body_to_component"));
     assert!(losses.is_empty(), "{losses:?}");
-    assert!(charges(&result, F3dLossCode::ComponentBodyOwnerFallback));
+    assert!(!charges(&result, F3dLossCode::ComponentBodyOwnerFallback));
     let ir = result.ir();
     let [occurrence] = ir.model.occurrences.as_slice() else {
         panic!("one occurrence");

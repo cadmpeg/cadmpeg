@@ -266,7 +266,10 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     } else {
         reader.turn(sensed)
     };
-    let adds = record.input_class.as_deref() == Some("moRevolution_c");
+    let adds = matches!(
+        record.input_class.as_deref(),
+        Some("moRevolution_c" | "moRevolutionThin_c")
+    );
     let source_op = source_boolean(record);
     let output = match source_op {
         Some(SourceBoolean::NewBody) => SolidOutput {

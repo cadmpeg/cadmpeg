@@ -140,7 +140,13 @@ struct TableHeader {
 }
 
 pub(crate) fn path_record_indices(body: &[u8]) -> Option<Vec<u32>> {
-    TableForm::of_version(4)
+    path_record_indices_for_version(4, body)
+}
+
+/// The occurrence path of the table `body` of type version `version`, by the
+/// first form of that version that reads a header with a path.
+pub(crate) fn path_record_indices_for_version(version: u32, body: &[u8]) -> Option<Vec<u32>> {
+    TableForm::of_version(version)
         .iter()
         .find_map(|form| {
             parse_header(body, *form).filter(|header| !header.path_record_indices.is_empty())

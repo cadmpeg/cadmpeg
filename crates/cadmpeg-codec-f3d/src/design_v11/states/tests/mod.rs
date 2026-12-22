@@ -599,7 +599,7 @@ fn walks(
         .map(EntityRef::id)
         .collect::<std::collections::HashSet<_>>();
     let records = Current::new(current.records());
-    let native = std::sync::OnceLock::new();
+    let shared_ids = super::SharedDocumentIds::default();
     let mut reach = Reach::default();
     let mut out = Vec::new();
     for (at, read) in reads.iter().enumerate() {
@@ -618,7 +618,7 @@ fn walks(
                     ctx: stopping.ctx,
                     ir: stopping.ir,
                     fidelity: stopping.fidelity,
-                    native: &native,
+                    shared_ids: &shared_ids,
                     carried: std::collections::HashMap::new(),
                     digests: super::DigestCache::default(),
                 }));
@@ -806,6 +806,7 @@ fn run_stopping(
     let mut stops = Vec::new();
     let mut marks = Marks::new();
     let mut head_consumed = BTreeMap::new();
+    let shared_ids = super::SharedDocumentIds::default();
     let mut reader = Reader {
         poses: &crate::design_v11::state_poses::StatePoses::default(),
         workers: 1,
@@ -818,6 +819,7 @@ fn run_stopping(
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),
+        shared_ids: &shared_ids,
         digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
         head_consumed: &mut head_consumed,
