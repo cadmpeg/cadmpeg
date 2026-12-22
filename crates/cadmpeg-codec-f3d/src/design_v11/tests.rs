@@ -958,6 +958,41 @@ fn parameters_keep_declared_units_and_stored_values() {
     assert_eq!(projected[3].unit, None);
 }
 
+/// Fusion states a unitless parameter's unit as "No Units". It is a dimensionless real, so an
+/// expression that reads it is a neutral tree that type-checks, not source text.
+#[test]
+fn a_parameter_in_no_units_is_a_dimensionless_real_other_expressions_can_read() {
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    let legacy = [
+        parameter("steps", None, "4", "No Units", 4.0),
+        Parameter {
+            dependencies: vec![parameter_id("steps")],
+            ..parameter("twice", None, "steps * 2", "", 8.0)
+        },
+    ];
+    let projected = super::parameters::project(
+        &legacy,
+        &HashMap::new(),
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(projected[0].kind, Some(ValueKind::Quantity(Quantity::REAL)));
+    assert_eq!(projected[0].unit, None);
+    assert_eq!(
+        projected[0].value,
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+            cadmpeg_ir::scalar::FiniteReal::new(4.0).unwrap()
+        ))
+    );
+    assert!(matches!(
+        &projected[1].definition,
+        ParameterDefinition::Expression(Expression::Neutral(_))
+    ));
+}
+
 fn source(tokens: Vec<ExpressionToken<ParameterRef>>) -> Expression {
     Expression::Source {
         dialect: ExpressionDialect::Fusion,
@@ -1776,6 +1811,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
 mod definition_incomplete;
 mod member_component;
 mod parameter_display;
+mod parameter_only;
 mod timeline_items;
 mod timeline_match;
 

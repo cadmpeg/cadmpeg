@@ -262,6 +262,30 @@ pub(crate) fn timeline_items(
         .collect()
 }
 
+/// The last scope of each derived base group of several scopes, keyed by the
+/// stream and record index of its first scope. The group's owner is an item of
+/// `timelines` and no scope of the group is one, so the state after the owner's
+/// item is the state after the last scope.
+pub(crate) fn derived_base_result_scopes<'a>(
+    scopes: &'a [super::scope::DesignParameterScope],
+    timelines: &[crate::records::entity_header::DesignFeatureTimeline],
+) -> std::collections::HashMap<(&'a str, u32), &'a super::scope::DesignParameterScope> {
+    let items = timeline_items(timelines);
+    derived_base_groups(scopes)
+        .into_iter()
+        .filter(|((stream, owner), group)| {
+            items.contains(&(*stream, u64::from(*owner)))
+                && !group
+                    .iter()
+                    .any(|scope| items.contains(&(*stream, u64::from(scope.record_index))))
+        })
+        .filter_map(|((stream, _), group)| match group.as_slice() {
+            [first, .., last] => Some(((stream, first.record_index), *last)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// `outputs` in the order of the scopes of a derived base group, each scope
 /// contributing the outputs of its own history state.
 pub(crate) fn derived_base_output_order(
