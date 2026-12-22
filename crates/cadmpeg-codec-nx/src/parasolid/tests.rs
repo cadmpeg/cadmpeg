@@ -621,7 +621,7 @@ fn partial_indexes_retain_structural_members_without_reordering_indexed_members(
         "SCH_INDEXED_1_13006",
     ));
     for reverse_index in [false, true] {
-        let mut payload = vec![0; 24];
+        let mut payload = [0; 24].to_vec();
         for (at, word) in [(12, 1_u32), (16, 1), (20, 24)] {
             payload[at..at + 4].copy_from_slice(&word.to_le_bytes());
         }
@@ -690,7 +690,7 @@ fn indexed_wrapper_families_bound_the_exact_compressed_member() {
         (0xc000_0005, 33, 5, 37, 4),
         (0xc000_0007, 45, 7, 45, 5),
     ] {
-        let mut header = vec![0; fixed_len + extension];
+        let mut header = [0].repeat(fixed_len + extension);
         header[..4].copy_from_slice(&marker.to_le_bytes());
         header[4..8].copy_from_slice(&member_len.to_le_bytes());
         if fixed_len == 16 {
@@ -730,7 +730,7 @@ fn duplicate_indexed_starts_require_one_compressed_extent_in_either_order() {
         for reverse in [false, true] {
             let actual = u32::try_from(member.len()).unwrap();
             let other = actual.checked_add_signed(difference).unwrap();
-            let mut header = vec![0; 24];
+            let mut header = [0; 24].to_vec();
             header[..4].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
             header[4..8].copy_from_slice(&actual.to_le_bytes());
             header[16..20].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
@@ -838,7 +838,7 @@ fn supplemental_members_cannot_enclose_an_indexed_member() {
         .windows(inner_header.len())
         .position(|bytes| bytes == inner_header)
         .unwrap();
-    let mut payload = vec![0; 24];
+    let mut payload = [0; 24].to_vec();
     for (at, word) in [
         (0, u32::try_from(24 + inner_wrapper).unwrap()),
         (12, 1),
@@ -861,7 +861,7 @@ fn unresolved_index_targets_do_not_address_nearby_structural_members() {
     let member = zlib_compress(&expanded);
     let length = u32::try_from(member.len()).unwrap();
     for (fixed_len, code, version) in [(33, 37_u32, 4_u16), (45, 45, 5)] {
-        let mut header = vec![0; fixed_len];
+        let mut header = [0].repeat(fixed_len);
         header[..4].copy_from_slice(&0xc000_0000_u32.to_le_bytes());
         header[4..8].copy_from_slice(&length.to_le_bytes());
         header[8..12].copy_from_slice(&code.to_le_bytes());
@@ -896,7 +896,7 @@ fn indexed_member_length_must_equal_the_checksum_validated_extent() {
     ] {
         for declared_len in [member.len() - 1, member.len() + 1] {
             let length = u32::try_from(declared_len).unwrap().to_le_bytes();
-            let mut header = vec![0; fixed_len];
+            let mut header = [0].repeat(fixed_len);
             header[..4].copy_from_slice(&marker.to_le_bytes());
             header[4..8].copy_from_slice(&length);
             if fixed_len == 16 {
@@ -931,17 +931,17 @@ fn indexed_member_length_must_equal_the_checksum_validated_extent() {
 fn indexed_wrapper_headers_reject_inconsistent_lengths_versions_and_truncation() {
     let member = zlib_compress(b"indexed member");
     let member_len = u32::try_from(member.len()).unwrap();
-    let mut a0 = vec![0; 16];
+    let mut a0 = [0; 16].to_vec();
     a0[..4].copy_from_slice(&0xa000_0000_u32.to_le_bytes());
     a0[4..8].copy_from_slice(&member_len.to_le_bytes());
     a0[8..12].copy_from_slice(&member_len.to_le_bytes());
-    let mut c0 = vec![0; 45];
+    let mut c0 = [0; 45].to_vec();
     c0[..4].copy_from_slice(&0xc000_0000_u32.to_le_bytes());
     c0[4..8].copy_from_slice(&member_len.to_le_bytes());
     c0[8..12].copy_from_slice(&45_u32.to_le_bytes());
     c0[12..14].copy_from_slice(&5_u16.to_le_bytes());
     c0[14..18].copy_from_slice(&member_len.to_le_bytes());
-    let mut c0_33 = vec![0; 33];
+    let mut c0_33 = [0; 33].to_vec();
     c0_33[..4].copy_from_slice(&0xc000_0000_u32.to_le_bytes());
     c0_33[4..8].copy_from_slice(&member_len.to_le_bytes());
     c0_33[8..12].copy_from_slice(&37_u32.to_le_bytes());
@@ -1107,7 +1107,7 @@ fn unresolved_index_targets_do_not_probe_for_nonstructural_members() {
     let member = zlib_compress(b"PS\0\0 (partition) SCH_DECOY text without owned records");
     let length = u32::try_from(member.len()).unwrap();
     for (fixed_len, code, version) in [(33, 37_u32, 4_u16), (45, 45, 5)] {
-        let mut header = vec![0; fixed_len];
+        let mut header = [0].repeat(fixed_len);
         header[..4].copy_from_slice(&0xc000_0000_u32.to_le_bytes());
         header[4..8].copy_from_slice(&length.to_le_bytes());
         header[8..12].copy_from_slice(&code.to_le_bytes());
@@ -1157,7 +1157,7 @@ fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
     // stream end, so the candidates declare about 2^31 name bytes.
     let header = b"PS\0\0 (partition) SCH_TEST_1_9999";
     let first = header.len();
-    let mut stream = vec![b'.'; 1 << 18];
+    let mut stream = b".".repeat(1 << 18);
     stream[..first].copy_from_slice(header);
     for offset in (first..stream.len() - 8).step_by(16) {
         let name_len = u32::try_from(stream.len() - offset - 8).unwrap();

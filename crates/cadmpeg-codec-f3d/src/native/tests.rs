@@ -300,7 +300,7 @@ fn decode_transfers_generated_tolerant_coedge_parameters_and_topology() {
             .iter()
             .map(|parameters| parameters.parameter_range.get())
             .collect::<Vec<_>>(),
-        vec![[0.25, 0.75]; 3]
+        [[0.25, 0.75]; 3].to_vec()
     );
     assert!(f3d_native(decoded.ir())
         .tolerant_coedge_parameters
@@ -413,7 +413,7 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
                 .iter()
                 .map(|parameters| parameters.extension.clone())
                 .collect::<Vec<_>>(),
-            vec![expected; 3]
+            [(); 3].map(|()| expected.clone())
         );
     }
 }
@@ -458,17 +458,16 @@ fn tolerant_coedge_extension_ignores_payload_identifiers() {
             .iter()
             .map(|parameters| parameters.extension.clone())
             .collect::<Vec<_>>(),
-        vec![
-            cadmpeg_asm::brep::records::TolerantCoedgeExtension::EmbeddedCurve {
+        [(); 3].map(
+            |()| cadmpeg_asm::brep::records::TolerantCoedgeExtension::EmbeddedCurve {
                 target: None,
                 curve_reversed: true,
                 payload_token_count: 1,
                 parameter_range: Some(
                     cadmpeg_ir::units::FiniteVector::new([-2.0, 3.0]).expect("finite interval"),
                 ),
-            };
-            3
-        ]
+            }
+        )
     );
 }
 
@@ -1624,7 +1623,7 @@ fn nested_protein_decode_honors_operator_per_expand_ceiling() {
     use cadmpeg_core::decode::ResourceDimension;
 
     let target = b"AssetData/InstanceProperties.bin";
-    let payload = vec![b'x'; 64 * 1024];
+    let payload = b"x".repeat(64 * 1024);
     let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
     nested
