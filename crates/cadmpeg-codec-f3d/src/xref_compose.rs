@@ -908,7 +908,7 @@ pub(crate) mod operation_pose {
             }
             if assumed_frame
                 && poses.get(key).is_some_and(|pose| {
-                    pose.outer_record_index.is_some() && !matches!(pose.table_version, Some(1 | 2))
+                    pose.outer_record_index.is_some() && !pose.has_settled_form()
                 })
             {
                 assumed_frames += 1;
@@ -1000,14 +1000,14 @@ pub(crate) mod operation_pose {
         let assumed_versions = applied
             .iter()
             .filter(|key| {
-                poses
-                    .get(*key)
-                    .is_some_and(|pose| pose.table_version == Some(3))
+                poses.get(*key).is_some_and(|pose| {
+                    matches!(pose.table_version, Some(2 | 3)) && !pose.has_settled_form()
+                })
             })
             .count();
         if assumed_versions != 0 {
             losses.push(F3dLossCode::OperationPoseVersionAssumed.note(format!(
-                "{assumed_versions} occurrence definition(s) take the pose of a version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-1253)."
+                "{assumed_versions} occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-1253)."
             )));
         }
         if !applied.is_empty() {
