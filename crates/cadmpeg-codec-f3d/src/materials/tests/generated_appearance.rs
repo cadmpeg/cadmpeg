@@ -426,10 +426,12 @@ struct RgbaOwnerSpec<'a> {
 }
 
 /// The body maps of a synthetic Design stream. Each map that is present names
-/// its own two-body blob.
+/// its own two-body blob, and a modern map without pairs names none.
 struct RgbaBodyMaps<'a> {
     modern: Option<&'a [(u64, u64)]>,
     snapshot: Option<&'a [(u64, u64)]>,
+    /// The bodies of a Base Feature that stores the result-run flag `1`.
+    edited_base_feature: Option<[u32; 2]>,
 }
 
 fn synthetic_rgba_f3d(
@@ -441,6 +443,7 @@ fn synthetic_rgba_f3d(
         &RgbaBodyMaps {
             modern: Some(body_map_pairs),
             snapshot: None,
+            edited_base_feature: None,
         },
         owners,
         protein_zip,
@@ -480,8 +483,13 @@ fn synthetic_rgba_f3d_with_maps(
     let mut snapshot_lists = Vec::new();
     let mut blobs = Vec::new();
     if let Some(pairs) = maps.modern {
+        let blob = if pairs.is_empty() {
+            ""
+        } else {
+            blobs.push("BREP.synthetic.smbh");
+            "BREP.synthetic.smbh"
+        };
         modern_entities.push(899_u64);
-        blobs.push("BREP.synthetic.smbh");
         records.push((899_u64, u64::try_from(bulk.len()).unwrap()));
         lp_ascii(&mut bulk, "257");
         bulk.extend_from_slice(&899_u32.to_le_bytes());
@@ -489,7 +497,7 @@ fn synthetic_rgba_f3d_with_maps(
         push_map_pairs(&mut bulk, pairs);
         bulk.extend_from_slice(&1793_u64.to_le_bytes());
         bulk.extend_from_slice(&0_u32.to_le_bytes());
-        lp_utf16(&mut bulk, "BREP.synthetic.smbh");
+        lp_utf16(&mut bulk, blob);
     }
     if let Some(pairs) = maps.snapshot {
         snapshot_entities.push(890_u64);
@@ -531,6 +539,17 @@ fn synthetic_rgba_f3d_with_maps(
         bulk.extend_from_slice(&[1, 1]);
         lp_utf16(&mut bulk, owner.visual_guid);
         lp_utf16(&mut bulk, APPEARANCE_LIBRARY_ID);
+    }
+
+    let mut scope_entities = Vec::new();
+    if let Some(bodies) = maps.edited_base_feature {
+        scope_entities.push(1_400_u64);
+        records.push((1_400_u64, u64::try_from(bulk.len()).unwrap()));
+        bulk.extend_from_slice(
+            &crate::test_support::typed_reference_scopes::flagged_base_feature_scope(
+                "262", 1_400, bodies,
+            ),
+        );
     }
 
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
@@ -576,6 +595,13 @@ fn synthetic_rgba_f3d_with_maps(
                 0,
                 DESIGN_MODULE_BODY,
                 &snapshot_lists,
+            ),
+            (
+                "11111111-2222-3333-4444-555555555555",
+                "",
+                0,
+                "",
+                &scope_entities,
             ),
         ],
         &records,
@@ -710,6 +736,7 @@ fn rgba_body_presentation_owners_bind_two_bodies_appearances_and_physical_materi
     assert_two_rgba_owners_bind(&RgbaBodyMaps {
         modern: Some(&[(42, 985), (43, 987)]),
         snapshot: None,
+        edited_base_feature: None,
     });
 }
 
@@ -718,6 +745,16 @@ fn presentation_owners_bind_through_the_snapshot_maps_of_a_stream_without_a_mode
     assert_two_rgba_owners_bind(&RgbaBodyMaps {
         modern: None,
         snapshot: Some(&[(42, 985), (43, 987)]),
+        edited_base_feature: None,
+    });
+}
+
+#[test]
+fn presentation_owners_bind_through_the_snapshot_maps_of_an_edited_base_feature() {
+    assert_two_rgba_owners_bind(&RgbaBodyMaps {
+        modern: Some(&[]),
+        snapshot: Some(&[(42, 985), (43, 987)]),
+        edited_base_feature: Some([985, 987]),
     });
 }
 
@@ -726,6 +763,7 @@ fn a_snapshot_map_beside_a_modern_map_joins_no_presentation_owner() {
     let result = decode_one_rgba_owner(&RgbaBodyMaps {
         modern: Some(&[(42, 987)]),
         snapshot: Some(&[(42, 985)]),
+        edited_base_feature: None,
     });
     assert_binds_nothing(&result);
     assert_eq!(owner_losses(&result), 1);
@@ -736,6 +774,7 @@ fn a_suffix_in_two_snapshot_pairs_binds_nothing_and_keeps_the_bodies() {
     let result = decode_one_rgba_owner(&RgbaBodyMaps {
         modern: None,
         snapshot: Some(&[(42, 985), (43, 985)]),
+        edited_base_feature: None,
     });
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_binds_nothing(&result);
@@ -747,6 +786,7 @@ fn an_owner_of_a_history_only_pair_is_resolved_and_binds_nothing() {
     let archive = one_rgba_owner_archive(&RgbaBodyMaps {
         modern: Some(&[(42, 985)]),
         snapshot: None,
+        edited_base_feature: None,
     });
     let decoded = crate::test_support::native_fixture::decode_full(&archive);
     let live = f3d_native(decoded.ir()).design_body_bindings.clone();
