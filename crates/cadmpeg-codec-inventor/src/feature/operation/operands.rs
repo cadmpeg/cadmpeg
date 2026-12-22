@@ -84,6 +84,7 @@ pub(crate) enum FaceRead {
 pub(crate) struct FilletSet {
     pub(crate) edges: EdgeRead,
     pub(crate) radius: PositiveLength,
+    pub(crate) stations: Vec<(cadmpeg_ir::units::FinitePoint3, PositiveLength, String)>,
 }
 
 /// The stored values of a chamfer whose support side does not read. The first

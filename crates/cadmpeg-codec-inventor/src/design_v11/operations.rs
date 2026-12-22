@@ -237,6 +237,31 @@ pub(super) fn project(
                 }
             }
             bind_operands(&mut definition.operation, recorded, &binding);
+            if let (Operation::Fillet { sets }, FeatureOperation::Fillet(fillet)) =
+                (recorded, &mut definition.operation)
+            {
+                if sets.iter().any(|set| !set.stations.is_empty()) {
+                    losses.push(InventorLossCode::FeatureVariableFilletControlsAssumed.note("Variable edge fillet uses the constant edge-fillet Boolean reading; interpolation is unspecified and the set control is read as false continuity."));
+                }
+                for (source, target) in sets.iter().zip(&mut fillet.sets) {
+                    if let cadmpeg_ir::design::ops::dressup::FilletSet::Edges { section, .. } =
+                        target
+                    {
+                        if let Some(cadmpeg_ir::design::ops::dressup::FilletSize::Variable(
+                            stations,
+                        )) = &mut section.size
+                        {
+                            for (station, (_, _, native)) in
+                                stations.points.iter_mut().zip(&source.stations)
+                            {
+                                if let Some(Some(id)) = values.get(native.as_str()) {
+                                    station.value = Some(Dimension::Parameter((*id).clone()));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if let (Operation::Shell { overrides, .. }, FeatureOperation::Shell(shell)) =
                 (recorded, &mut definition.operation)
             {

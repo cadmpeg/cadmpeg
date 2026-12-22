@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Constant-radius fillet operands and refusal causes.
 
+pub(super) mod variable;
+
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily,
@@ -10,6 +12,9 @@ use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeReason {
+    StationCount,
+    StationPoint,
+    ChainOrder,
     Slots,
     Law,
     Slot(usize),
@@ -27,6 +32,16 @@ pub(crate) enum NativeReason {
 impl NativeReason {
     pub(crate) fn note(self) -> cadmpeg_ir::report::loss::LossNote {
         let reason = match self {
+            Self::StationCount => {
+                "variable-radius station list count is invalid or has fewer than two stations"
+                    .into()
+            }
+            Self::StationPoint => {
+                "variable-radius station point is unresolved or off the picked edge".into()
+            }
+            Self::ChainOrder => {
+                "variable-radius set has several edges without proven chain order".into()
+            }
             Self::Slots => "property vector lacks the constant-radius operands".into(),
             Self::Law => "slot 11 has an unresolved fillet law".into(),
             Self::Slot(slot) => format!("slot {slot} has an auxiliary construction operand"),

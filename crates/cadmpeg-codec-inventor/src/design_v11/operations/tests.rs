@@ -310,10 +310,12 @@ fn fillet_keeps_every_set_and_radius() {
     let FeatureOperation::Fillet(value) = admit(&operation::Operation::Fillet {
         sets: vec![
             operands::FilletSet {
+                stations: Vec::new(),
                 edges: edges(SELECTION),
                 radius: positive(2.0),
             },
             operands::FilletSet {
+                stations: Vec::new(),
                 edges: edges("inventor:pmdc:selection#second"),
                 radius: positive(3.0),
             },

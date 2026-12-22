@@ -49,7 +49,38 @@ pub(super) fn fillet(sets: &[FilletSet]) -> Projected<FeatureOperation> {
                 Ok(new::FilletSet::Edges {
                     edges: selections::edges(&set.edges)?,
                     section: new::FilletSection {
-                        size: Some(new::FilletSize::Radius(Dimension::Literal(set.radius))),
+                        size: Some(if set.stations.is_empty() {
+                            new::FilletSize::Radius(Dimension::Literal(set.radius))
+                        } else {
+                            let [edge] = set.edges.input_edges() else {
+                                return Err("variable fillet requires one proven input edge");
+                            };
+                            let mut points = Vec::new();
+                            for (point, radius, _) in &set.stations {
+                                if !station_on_endpoint(*point, &edge.sample) {
+                                    return Err("variable fillet station is off the picked edge");
+                                }
+                                points.push(new::ValueStation {
+                                    at: new::StationAt::Point(Construction::<kinds::Point> {
+                                        resolved: Some(*point),
+                                        inputs: Vec::new(),
+                                        after: Vec::new(),
+                                        solution: None,
+                                        mode: None,
+                                        resolved_in: BTreeMap::default(),
+                                    }),
+                                    value: Some(Dimension::Literal(
+                                        cadmpeg_ir::scalar::NonNegativeLength::new(radius.get())
+                                            .ok_or("invalid station radius")?,
+                                    )),
+                                });
+                            }
+                            new::FilletSize::Variable(new::Stations {
+                                points,
+                                law: None,
+                                chain_start: None,
+                            })
+                        }),
                         profile: None,
                         weight: None,
                     },
@@ -388,9 +419,35 @@ pub(super) fn thread(
     })))
 }
 
+fn station_on_endpoint(
+    point: FinitePoint3,
+    edge: &crate::feature::edge_selection::geometry::EdgeGeometry,
+) -> bool {
+    const EPS_STATION_ENDPOINT_MM: f64 = 1.0e-5;
+    [edge.start, edge.end]
+        .iter()
+        .any(|end| point.as_raw().distance(*end.as_raw()) <= EPS_STATION_ENDPOINT_MM)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variable_station_must_equal_a_picked_endpoint() {
+        use crate::feature::edge_selection::geometry::EdgeGeometry;
+        use cadmpeg_ir::math::{Point3, Vector3};
+        let point = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).unwrap();
+        let edge = EdgeGeometry {
+            start: point(0.0, 0.0, 0.0),
+            end: point(0.0, 0.0, 20.0),
+            interior: point(0.0, 0.0, 10.0),
+            tangent: UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        };
+        assert!(station_on_endpoint(edge.start, &edge));
+        assert!(station_on_endpoint(edge.end, &edge));
+        assert!(!station_on_endpoint(point(1.0, 0.0, 20.0), &edge));
+    }
 
     #[test]
     fn offset_surface_copy_and_legacy_move() {

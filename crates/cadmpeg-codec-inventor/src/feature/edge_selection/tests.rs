@@ -221,6 +221,7 @@ fn feature_with_generated_group() -> (Vec<Node>, Operations) {
     let consumer = node(1, "test-2");
     let operation = Operation::Fillet {
         sets: vec![FilletSet {
+            stations: Vec::new(),
             edges: EdgeRead::Generated {
                 edges: vec![GeneratedEdge {
                     feature: producer.id.clone(),
