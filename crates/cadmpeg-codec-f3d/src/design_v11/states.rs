@@ -571,7 +571,7 @@ fn role(operation: &FeatureOperation) -> Role {
             _ => Role::Geometry,
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
-            Some("Ground" | "MotionLink" | "Canvas") => Role::Inert,
+            Some("Ground" | "MotionLink" | "Canvas" | "CoordinateSystem") => Role::Inert,
             Some(
                 "NewComponent"
                 | "Paste"

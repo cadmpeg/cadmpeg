@@ -247,3 +247,28 @@ fn trailing_current_and_unresolved_inert_items_emit_no_evaluation() {
     };
     assert_eq!([&b.of, &a.of], [&after("b"), &after("a")]);
 }
+
+#[test]
+fn coordinate_system_forwards_only_the_preceding_stored_state() {
+    let mut design = design(&["a", "frame", "b"], "b", Vec::new());
+    set_op(&mut design, "frame", native_inert("CoordinateSystem", None));
+    let (stored, reads) = two_state_fixture();
+    let outcome = run(
+        &design,
+        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
+        &stored,
+        &reads,
+        &[Consumed::default()],
+        &no_fidelity(),
+    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    let [frame, a] = outcome.evaluations.as_slice() else {
+        panic!("expected frame and a: {:#?}", outcome.evaluations);
+    };
+    assert_eq!(frame.of, after("frame"));
+    assert_eq!(content(frame).1.records.points, vec![point("p", 1.0)]);
+    assert_eq!(content(a).0, &StateBase::Evaluation(frame.id.clone()));
+    assert!(content(a).1.records.points.is_empty());
+    assert!(content(a).1.removed.is_empty());
+    assert!(frame.native_ref.is_none());
+}
