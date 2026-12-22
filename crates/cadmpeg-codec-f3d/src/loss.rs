@@ -644,6 +644,14 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     /// A face material GUID names distinct visual tokens without a selection rule.
     FaceAppearanceAmbiguous,
+    /// Face assignments name visual tokens that no decoded appearance has.
+    FaceAppearanceUnresolved,
+    /// Bodies whose records store a visual token state no appearance.
+    BodyAppearanceUnread,
+    /// Body-presentation records of a type version without a settled meaning are read as the others.
+    BodyPresentationVersionAssumed,
+    /// Bodies take their appearance from the record of another body that names them.
+    BodyAppearanceOwnerAssumed,
     /// Parameter expression symbols name same-stream parameters without an edge.
     ParameterExpressionUnbound,
     /// The design omits parameters of a document without a design scope of its own.
@@ -1906,6 +1914,10 @@ impl F3dLossCode {
             Self::ParameterUnitUntyped => "parameter.unit-untyped",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
+            Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
+            Self::BodyAppearanceUnread => "material.body-appearance-unread",
+            Self::BodyPresentationVersionAssumed => "material.body-presentation-version-assumed",
+            Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
             Self::ParameterReferencedDesignUnscoped => "parameter.referenced-design-unscoped",
             Self::ParameterOwnerOutsideTimeline => "parameter.owner-outside-timeline",
@@ -2845,6 +2857,10 @@ impl F3dLossCode {
             | Self::ParameterUnitUntyped
             | Self::MaterialDistanceUnitUntyped
             | Self::FaceAppearanceAmbiguous
+            | Self::FaceAppearanceUnresolved
+            | Self::BodyAppearanceUnread
+            | Self::BodyPresentationVersionAssumed
+            | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
@@ -3796,6 +3812,10 @@ impl F3dLossCode {
             | Self::HistoryOnlyBodyOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::MaterialDistanceUnitUntyped => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
+            | Self::FaceAppearanceUnresolved
+            | Self::BodyAppearanceUnread
+            | Self::BodyPresentationVersionAssumed
+            | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::BodyOverrideSuperseded => LossTaxonomy::AppearanceReduced,
             Self::XrefOwnerUnresolved
@@ -4306,6 +4326,10 @@ mod tests {
                 "parameter.unit-untyped",
                 "material.distance-unit-untyped",
                 "material.face-appearance-ambiguous",
+                "material.face-appearance-unresolved",
+                "material.body-appearance-unread",
+                "material.body-presentation-version-assumed",
+                "material.body-appearance-owner-assumed",
                 "parameter.expression-unbound",
                 "parameter.referenced-design-unscoped",
                 "parameter.owner-outside-timeline",
