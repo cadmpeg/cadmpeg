@@ -32,6 +32,7 @@ pub(crate) mod cut_paste;
 pub(crate) mod design_facts;
 pub(crate) mod inline_mesh_fixture;
 pub(crate) mod mesh_feature;
+pub(crate) mod occurrence_tree;
 pub(crate) mod origin_types;
 pub(crate) mod parameter_machinery;
 pub(crate) mod procedural_support;
