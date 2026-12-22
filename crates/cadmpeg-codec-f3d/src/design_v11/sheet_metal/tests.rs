@@ -1588,7 +1588,8 @@ fn a_bend_line_carries_no_witness_of_an_edge_with_an_equal_identity() {
     let interior =
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0))
             .unwrap();
-    for spatial in [false, true] {
+    // The line is on a planar sketch, on a spatial sketch, or not read.
+    for (curve, spatial) in [(100, false), (100, true), (999, false)] {
         let mut bend = scope(DesignFeatureKind::Bend);
         bend.try_edit(|draft| {
             draft.previous_history_state_id = Some(4);
@@ -1602,13 +1603,17 @@ fn a_bend_line_carries_no_witness_of_an_edge_with_an_equal_identity() {
             &[101, 105],
             DesignOperandRole::ROLE_0X21,
         )]);
-        let (mut document, _, entity_ids) = with_sketch_and_curves(base, &[100]);
-        let target = if spatial {
+        let (mut document, sketch, entity_ids) = with_sketch_and_curves(base, &[100]);
+        let target = if curve != 100 {
+            PickTarget::Native {
+                within: Some(cadmpeg_ir::design::selection::NativeOwner::Sketch(sketch)),
+            }
+        } else if spatial {
             move_to_spatial_sketch(&mut document.sketches)
         } else {
             PickTarget::SketchEntity(entity_ids[0].clone())
         };
-        let mut line = curve_selection(0, 101, 100);
+        let mut line = curve_selection(0, 101, curve);
         line.resolved_edge_slot = Some(31);
         let edge = entity(105, 42, Some(31));
         document.records.design_entity_selection_operands = vec![line, edge];

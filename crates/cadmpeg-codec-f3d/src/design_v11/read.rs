@@ -1056,46 +1056,54 @@ impl<'a> Read<'a> {
 
     /// The pick of the operand of `scope` at `record`.
     pub(super) fn pick(&self, scope: &'a DesignParameterScope, record: u32) -> Picked {
-        let target = self
-            .target(scope, record)
-            .unwrap_or(PickTarget::Native { within: None });
-        // The sketch and the curve of a selection are numbers of Design records.
-        // The history numbers its entities on its own, so an edge or a face with
-        // one of these numbers has no relation to the curve.
-        let witness = if is_sketch_entity(&target) && !self.is_one_number(scope, record) {
-            None
-        } else {
-            self.witness(scope, record)
+        let target = self.target(scope, record);
+        // The numbers of a selection that names a design object are numbers of
+        // Design records. The history numbers its entities on its own, so an
+        // edge with one of these numbers has no relation to the object.
+        let witness = match &target {
+            None => self.witness(scope, record),
+            Some(target) if self.is_curve_of_one_number(scope, record, target) => {
+                self.witness(scope, record)
+            }
+            Some(PickTarget::Native { .. }) => self.face_witness(scope, record),
+            Some(_) => None,
         };
         Picked {
             witness,
-            ..named(target, record)
+            ..named(
+                target.unwrap_or(PickTarget::Native { within: None }),
+                record,
+            )
         }
     }
 
-    /// Whether the operand of `scope` at `record` stores one number alone.
-    fn is_one_number(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
-        self.entity(scope, record)
+    /// Whether `target` is a sketch entity that the operand of `scope` at
+    /// `record` names by one number alone.
+    fn is_curve_of_one_number(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+        target: &PickTarget,
+    ) -> bool {
+        matches!(
+            target,
+            PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_)
+        ) && self
+            .entity(scope, record)
             .is_some_and(DesignEntitySelectionOperand::is_compact_three_record)
     }
 
     /// The operands of `scope` whose one number names a sketch curve and an
-    /// edge or a face of the state before the feature.
+    /// entity of the state before the feature.
     pub(super) fn sketch_or_body_operands(&self, scope: &'a DesignParameterScope) -> BTreeSet<u32> {
         let members = self.groups(scope).iter().flat_map(|group| group.members());
         let members = members.map(|member| member.value);
         members
             .chain(scope.reference_members().values().copied())
             .filter(|record| {
-                self.is_one_number(scope, *record)
-                    && native_stream(&scope.id).is_some_and(|stream| {
-                        let key = (stream, scope.record_index, *record);
-                        self.index.edges.contains_key(&key)
-                            || self.index.group_faces.contains_key(&key)
-                    })
-                    && self
-                        .target(scope, *record)
-                        .is_some_and(|target| is_sketch_entity(&target))
+                self.target(scope, *record)
+                    .is_some_and(|target| self.is_curve_of_one_number(scope, *record, &target))
+                    && self.witness(scope, *record).is_some()
             })
             .collect()
     }
@@ -1945,6 +1953,34 @@ impl<'a> Read<'a> {
     /// The geometry of the entity that the operand at `record` resolves to in
     /// the state before the feature.
     fn witness(&self, scope: &'a DesignParameterScope, record: u32) -> Option<Witness> {
+        if self.names_face(scope, record) {
+            return self.face_witness(scope, record);
+        }
+        let key = (native_stream(&scope.id)?, scope.record_index, record);
+        let (recipe, slot) = (*self.index.edges.get(&key)?)?;
+        let state = recipe.or(scope.previous_history_state_id())?;
+        Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
+    }
+
+    /// Whether the operand at `record` resolves to one face.
+    fn names_face(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        self.face(scope, record)
+            .is_some_and(|operand| operand.resolved_face_slots.len() == 1)
+            || self.hole_start_face(scope, record).is_some()
+            || native_stream(&scope.id).is_some_and(|stream| {
+                let key = (stream, scope.record_index, record);
+                matches!(self.index.group_faces.get(&key), Some(Some(_)))
+            })
+    }
+
+    /// The geometry of the face that the operand at `record` resolves to in
+    /// the state before the feature.
+    fn face_witness(&self, scope: &'a DesignParameterScope, record: u32) -> Option<Witness> {
+        let input = |state: i64, slot: i64| {
+            Self::input(scope, state, DesignGroupEntity::Face, slot)
+                .map(|face| face.witness.clone())
+        };
+        let previous = scope.previous_history_state_id();
         if let Some([slot]) = self
             .face(scope, record)
             .map(|operand| operand.resolved_face_slots.as_slice())
@@ -1954,31 +1990,16 @@ impl<'a> Read<'a> {
                 .iter()
                 .filter(|group| group.members().iter().any(|member| member.value == record))
                 .find_map(|group| group.selected.as_ref().map(|selected| selected.state_id));
-            if let Some(face) = selected
-                .and_then(|state| Self::input(scope, state, DesignGroupEntity::Face, *slot))
-                .or_else(|| {
-                    scope
-                        .previous_history_state_id()
-                        .and_then(|state| Self::input(scope, state, DesignGroupEntity::Face, *slot))
-                })
-            {
-                return Some(face.witness.clone());
-            }
-            return None;
+            return selected
+                .and_then(|state| input(state, *slot))
+                .or_else(|| input(previous?, *slot));
         }
         if let Some((slot, _)) = self.hole_start_face(scope, record) {
-            let state = scope.previous_history_state_id()?;
-            return Self::input(scope, state, DesignGroupEntity::Face, slot)
-                .map(|face| face.witness.clone());
+            return input(previous?, slot);
         }
         let key = (native_stream(&scope.id)?, scope.record_index, record);
-        if let Some(Some((state, slot))) = self.index.group_faces.get(&key) {
-            return Self::input(scope, *state, DesignGroupEntity::Face, *slot)
-                .map(|face| face.witness.clone());
-        }
-        let (recipe, slot) = (*self.index.edges.get(&key)?)?;
-        let state = recipe.or(scope.previous_history_state_id())?;
-        Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
+        let (state, slot) = (*self.index.group_faces.get(&key)?)?;
+        input(state, slot)
     }
 
     /// The face slot that the face selection of the Hole `scope` at `record`
@@ -2330,13 +2351,6 @@ fn principal(entity: OriginEntity) -> PickTarget {
         },
         container: None,
     }
-}
-
-fn is_sketch_entity(target: &PickTarget) -> bool {
-    matches!(
-        target,
-        PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_)
-    )
 }
 
 pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {

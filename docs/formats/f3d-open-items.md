@@ -851,7 +851,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Conflict.** None.
 
-**Note.** The decoder reads such a number as the Sketch curve, keeps the geometry of the edge as the witness of the pick, and reports `feature.selection-sketch-or-body-assumed`.
+**Note.** The decoder reads such a number as the Sketch curve, keeps the geometry of the edge as the witness of the pick, and reports `feature.selection-sketch-or-body-assumed`. It reads a sole identity that names a `WorkPlane`, a `WorkPoint` or an origin entity as that entity.
 
 ### DR-258. Second marked reference of the 87-byte scope tail
 
