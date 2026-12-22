@@ -1,25 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::{
+    header, typed_reference, typed_relation, COMPANION_TYPE_GUID, COMPONENT_INSERT_TYPE_GUID,
+    NULL_GUID,
+};
 use crate::records::feature::assembly_features::{
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
-
-pub(super) const COMPONENT_INSERT_TYPE_GUID: &str = "428B5C6E-8F2C-42D7-83B7-2C09BD91F83E";
-const COMPANION_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
-const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
-
-fn header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(&class_tag);
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-}
-
-pub(super) fn typed_reference(bytes: &mut Vec<u8>, target: u32, type_guid: &str) {
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(type_guid.as_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-}
 
 /// The 290-byte typed scope prefix through its null GUID.
 fn typed_scope_prefix(relation: u32, identity: u64, matrix: [[f64; 4]; 4]) -> Vec<u8> {
@@ -34,20 +20,6 @@ fn typed_scope_prefix(relation: u32, identity: u64, matrix: [[f64; 4]; 4]) -> Ve
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend(crate::bytes::lp_utf16_bytes(NULL_GUID).unwrap());
-    bytes
-}
-
-/// A typed 177-byte relation, its paired header, and the scope header.
-pub(super) fn typed_relation(carrier_type: &str, scope_type: &str, scope: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    header(&mut bytes, *b"351", 20);
-    bytes.extend_from_slice(&[0; 10]);
-    typed_reference(&mut bytes, 10, carrier_type);
-    bytes.extend_from_slice(&[0, 0]);
-    typed_reference(&mut bytes, 21, COMPANION_TYPE_GUID);
-    bytes.push(0);
-    typed_reference(&mut bytes, scope, scope_type);
-    header(&mut bytes, *b"266", 20);
     bytes
 }
 

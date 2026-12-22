@@ -4,9 +4,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use super::compact_legacy_insert::{
-    compact_carrier, header, legacy_target, NULL_GUID, ROLE, TRANSFORM,
-};
+use super::{compact_carrier, header, legacy_target, NULL_GUID, ROLE, TRANSFORM};
 use crate::records::feature::scope::DesignParameterScope;
 
 const IDENTITY: u64 = 0x1122_3344_5566_7788;
@@ -459,12 +457,17 @@ fn typed_fixture(
     carrier_matrix: Option<[[f64; 4]; 4]>,
     relation_scope: u32,
 ) -> (Vec<u8>, DesignParameterScope) {
-    use super::typed_insert::{typed_reference, typed_relation, COMPONENT_INSERT_TYPE_GUID};
+    use super::{typed_reference, typed_relation, COMPONENT_INSERT_TYPE_GUID};
     use crate::records::feature::assembly_features::{
         DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
     };
     let mut bytes =
-        crate::xref::tests::repeated_target_occurrence_record(ROLE, 10, 6, carrier_matrix);
+        crate::test_support::repeated_target_placement::repeated_target_occurrence_record(
+            ROLE,
+            10,
+            6,
+            carrier_matrix,
+        );
     bytes.extend(typed_relation(
         OCCURRENCE_PLACEMENT_TYPE_GUID,
         COMPONENT_INSERT_TYPE_GUID,

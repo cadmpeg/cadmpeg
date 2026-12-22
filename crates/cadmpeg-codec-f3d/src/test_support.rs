@@ -487,6 +487,7 @@ pub(crate) mod history_stream;
 pub(crate) mod body_map_fixture;
 
 pub(crate) mod component_insert_fixture;
+pub(crate) mod repeated_target_placement;
 
 pub(crate) mod lost_edge_fixture;
 

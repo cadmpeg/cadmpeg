@@ -4107,4 +4107,4 @@ fn decode_rigid_matrix(bytes: &[u8], at: usize) -> Option<[[f64; 4]; 4]> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
