@@ -3,6 +3,7 @@
 //! earlier mesh states, of consumed bodies or of bodies that do not join.
 
 use crate::test_support::mesh_design_fixture::{f3d_with_mesh_bodies, BodyScope, MeshBodyCase};
+use cadmpeg_ir::design::feature::FeatureOperation;
 
 /// The least and greatest corner of each current mesh, in millimetres.
 fn boxes(bytes: &'static [u8]) -> Vec<[[f64; 3]; 2]> {
@@ -171,4 +172,52 @@ fn a_body_without_its_wrapper_costs_its_own_mesh() {
     let (legs, codes) = legs(&[MeshBodyCase::imported(2.0), unwrapped]);
     assert_eq!(legs, [20.0]);
     assert_eq!(codes, ["mesh.body-unjoined", "mesh.container-unjoined"]);
+}
+
+/// The meaning of the two mesh references of a face-group scope is not
+/// settled. The import keeps the mesh of a body whose state it names.
+#[test]
+fn a_mesh_import_keeps_the_mesh_of_a_body_that_a_face_group_scope_names() {
+    let grouped = |size, earlier| MeshBodyCase {
+        earlier: Some(earlier),
+        face_groups: true,
+        ..MeshBodyCase::imported(size)
+    };
+    for cases in [
+        &[grouped(2.0, 3.0)][..],
+        &[
+            MeshBodyCase::imported(2.0),
+            grouped(3.0, 4.0),
+            MeshBodyCase::imported(5.0),
+        ],
+    ] {
+        let result = super::decode(f3d_with_mesh_bodies(cases));
+        let ir = result.ir();
+        let mut meshes = ir
+            .model
+            .tessellations
+            .iter()
+            .map(|mesh| mesh.id.as_str())
+            .collect::<Vec<_>>();
+        meshes.sort_unstable();
+        assert_eq!(meshes.len(), cases.len());
+        let imports = ir
+            .design
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Stored { tessellations, .. } => Some(tessellations),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [import] = imports.as_slice() else {
+            panic!("one mesh import: {:#?}", ir.design.features)
+        };
+        let mut imported = import
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect::<Vec<_>>();
+        imported.sort_unstable();
+        assert_eq!(imported, meshes);
+    }
 }
