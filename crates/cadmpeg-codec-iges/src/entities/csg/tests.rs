@@ -12,6 +12,7 @@ use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
+use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::test_support::test_solids_and_structure::{
     explicit_tetrahedron_solid_with_boolean_file, nested_brep_boolean_file, primitive_solids_file,
@@ -182,9 +183,7 @@ fn decode_rejects_invalid_csg_primitive_dimensions_semantically() {
         status: "00000000",
         parameters: "160,1,2,0,0,0,0,0,1;".into(),
     }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert_eq!(
         result.ir().native.namespace_any("iges").unwrap().arenas()["primitive_solids"].len(),
         1
@@ -297,9 +296,7 @@ fn decode_applies_declared_real_significance_to_solid_sweep_axes() {
                 parameters: format!("164,1,5,{axis};"),
             },
         ]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
 
         let sweep_loss = result
             .report()
@@ -332,9 +329,7 @@ fn decode_brackets_solid_profile_closure_at_the_global_resolution() {
                 parameters: "164,1,5,0,0,1;".into(),
             },
         ]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
 
         let closure_loss = result.report().losses.iter().any(|loss| {
             loss.message
@@ -577,9 +572,7 @@ fn decode_rejects_cyclic_boolean_tree_references() {
             parameters: "180,3,-1,-3,1;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert_eq!(
         result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"].len(),
         2

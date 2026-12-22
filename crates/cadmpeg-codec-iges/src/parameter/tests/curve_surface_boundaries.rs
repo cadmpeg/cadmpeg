@@ -1,15 +1,16 @@
+use super::assert_no_groups;
+use super::assert_sole_groups;
+use super::association_links;
+use super::integer_parameter_record;
+use super::reports_ambiguous_boundary;
+use super::token_parameter_record;
 use crate::parameter::analyze_trailing_pointer_groups_for_global_table;
 use crate::parameter::entity_primary_end;
-use crate::parameter::ParameterRecord;
-use crate::parameter::Token;
 use crate::parameter::TokenValue;
+use crate::test_support::decode;
 use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::IgesCodec;
-use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::Codec;
 use std::collections::BTreeMap;
-use std::io::Cursor;
 
 #[test]
 fn type126_entity_table_boundary_uses_k_and_degree() {
@@ -27,43 +28,9 @@ fn type126_entity_table_boundary_uses_k_and_degree() {
         values[expected_start] = 1;
         values[expected_start + 1] = 1;
         values[expected_start + 2] = 0;
-        let record = ParameterRecord {
-            directory_sequence: 3,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            tokens: values
-                .into_iter()
-                .map(|value| Token {
-                    value: TokenValue::Integer(value),
-                    span: 0..0,
-                })
-                .collect(),
-            parameter_end: expected_start + 3,
-            comment: Vec::new(),
-        };
+        let record = integer_parameter_record(3, &values);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1,
-            "Form {form}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1, "Form {form}");
-        let groups = analysis.groups().expect("Type 126 table boundary");
-        assert_eq!(groups.token_start, expected_start, "Form {form}");
-        assert_eq!(
-            groups.associations().copied().collect::<Vec<_>>(),
-            vec![1],
-            "Form {form}"
-        );
-        assert!(
-            groups.properties().copied().collect::<Vec<_>>().is_empty(),
-            "Form {form}"
-        );
+        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
     }
 }
 
@@ -81,38 +48,15 @@ fn type126_entity_table_boundary_precedes_valid_generic_alternative() {
         (23, &target_23),
         (25, &curve),
     ]);
-    let record = ParameterRecord {
-        directory_sequence: 25,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: [
+    let record = integer_parameter_record(
+        25,
+        &[
             126, 1, 1, 0, 0, 1, 0, 18, 21, 23, 23, 21, 21, 21, 21, 21, 23, 21, 21, 21, 23, 1, 1, 1,
             1, 7, 0,
-        ]
-        .into_iter()
-        .map(|value| Token {
-            value: TokenValue::Integer(value),
-            span: 0..0,
-        })
-        .collect(),
-        parameter_end: 27,
-        comment: Vec::new(),
-    };
+        ],
+    );
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 126 table boundary");
-    assert_eq!(groups.token_start, 24);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![7]);
-    assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+    assert_sole_groups(&record, &directory, 24, &[7], &[]);
 }
 
 #[test]
@@ -137,33 +81,9 @@ fn type126_malformed_k_or_degree_does_not_enable_generic_recovery() {
         ];
         values[1] = k;
         values[2] = degree;
-        let record = ParameterRecord {
-            directory_sequence: 25,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            tokens: values
-                .into_iter()
-                .map(|value| Token {
-                    value: TokenValue::Integer(value),
-                    span: 0..0,
-                })
-                .collect(),
-            parameter_end: 27,
-            comment: Vec::new(),
-        };
+        let record = integer_parameter_record(25, &values);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            0,
-            "K={k}, M={degree}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0, "K={k}, M={degree}");
-        assert!(analysis.groups().is_none(), "K={k}, M={degree}");
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -182,35 +102,9 @@ fn type112_entity_table_boundary_uses_segment_count() {
         values[expected_start] = 1;
         values[expected_start + 1] = 1;
         values[expected_start + 2] = 0;
-        let record = ParameterRecord {
-            directory_sequence: 3,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            tokens: values
-                .into_iter()
-                .map(|value| Token {
-                    value: TokenValue::Integer(value),
-                    span: 0..0,
-                })
-                .collect(),
-            parameter_end: expected_start + 3,
-            comment: Vec::new(),
-        };
+        let record = integer_parameter_record(3, &values);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 112 table boundary");
-        assert_eq!(groups.token_start, expected_start);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
     }
 }
 
@@ -230,38 +124,15 @@ fn type112_entity_table_boundary_precedes_valid_generic_alternatives() {
         (39, &target_39),
         (41, &spline),
     ]);
-    let record = ParameterRecord {
-        directory_sequence: 41,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: [
+    let record = integer_parameter_record(
+        41,
+        &[
             112, 3, 0, 3, 1, 1, 3, 25, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 39, 17, 7, 1, 15, 17, 7, 1,
             15, 17, 7, 1, 1, 1, 0,
-        ]
-        .into_iter()
-        .map(|value| Token {
-            value: TokenValue::Integer(value),
-            span: 0..0,
-        })
-        .collect(),
-        parameter_end: 34,
-        comment: Vec::new(),
-    };
+        ],
+    );
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 112 table boundary");
-    assert_eq!(groups.token_start, 31);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-    assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+    assert_sole_groups(&record, &directory, 31, &[1], &[]);
 }
 
 #[test]
@@ -286,33 +157,9 @@ fn type112_malformed_segment_count_does_not_enable_generic_recovery() {
             15, 17, 7, 1, 1, 1, 0,
         ];
         values[4] = segment_count;
-        let record = ParameterRecord {
-            directory_sequence: 41,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            tokens: values
-                .into_iter()
-                .map(|value| Token {
-                    value: TokenValue::Integer(value),
-                    span: 0..0,
-                })
-                .collect(),
-            parameter_end: 34,
-            comment: Vec::new(),
-        };
+        let record = integer_parameter_record(41, &values);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            0,
-            "N={segment_count}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0, "N={segment_count}");
-        assert!(analysis.groups().is_none(), "N={segment_count}");
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -360,35 +207,9 @@ fn type106_entity_table_boundary_uses_interpretation_width() {
         let mut copious = directory_target(3, 106);
         copious.form = form;
         let directory = BTreeMap::from([(1, &association), (3, &copious)]);
-        let record = ParameterRecord {
-            directory_sequence: 3,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            tokens: values
-                .into_iter()
-                .map(|value| Token {
-                    value: TokenValue::Integer(value),
-                    span: 0..0,
-                })
-                .collect(),
-            parameter_end: expected_start + 3,
-            comment: Vec::new(),
-        };
+        let record = integer_parameter_record(3, &values);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 106 table boundary");
-        assert_eq!(groups.token_start, expected_start);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
     }
 }
 
@@ -398,32 +219,9 @@ fn type106_form_interpretation_mismatch_does_not_enable_generic_recovery() {
     let mut copious = directory_target(3, 106);
     copious.form = 11;
     let directory = BTreeMap::from([(1, &association), (3, &copious)]);
-    let record = ParameterRecord {
-        directory_sequence: 3,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: [106, 2, 1, 1, 1, 0]
-            .into_iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
-            .collect(),
-        parameter_end: 6,
-        comment: Vec::new(),
-    };
+    let record = integer_parameter_record(3, &[106, 2, 1, 1, 1, 0]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        0
-    );
-    assert_eq!(analysis.valid_candidate_count(), 0);
-    assert!(analysis.groups().is_none());
+    assert_no_groups(&record, &directory);
 }
 
 #[test]
@@ -432,32 +230,9 @@ fn type106_form63_rejects_nonplanar_interpretation_for_boundary_recovery() {
     let mut copious = directory_target(3, 106);
     copious.form = 63;
     let directory = BTreeMap::from([(1, &association), (3, &copious)]);
-    let record = ParameterRecord {
-        directory_sequence: 3,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: [106, 2, 2, 0, 0, 0, 0, 0, 0, 1, 1, 0]
-            .into_iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
-            .collect(),
-        parameter_end: 12,
-        comment: Vec::new(),
-    };
+    let record = integer_parameter_record(3, &[106, 2, 2, 0, 0, 0, 0, 0, 0, 1, 1, 0]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        0
-    );
-    assert_eq!(analysis.valid_candidate_count(), 0);
-    assert!(analysis.groups().is_none());
+    assert_no_groups(&record, &directory);
 }
 
 #[test]
@@ -483,32 +258,9 @@ fn type116_entity_table_boundary_keeps_defaulted_display_pointer_slot() {
     ];
 
     for values in token_values {
-        let record = ParameterRecord {
-            directory_sequence: 3,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            tokens: values
-                .into_iter()
-                .map(|value| Token { value, span: 0..0 })
-                .collect(),
-            parameter_end: 8,
-            comment: Vec::new(),
-        };
+        let record = token_parameter_record(3, values);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 116 table boundary");
-        assert_eq!(groups.token_start, 5);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+        assert_sole_groups(&record, &directory, 5, &[1], &[]);
     }
 }
 
@@ -516,20 +268,7 @@ fn type116_entity_table_boundary_keeps_defaulted_display_pointer_slot() {
 fn multiple_valid_trailing_pointer_group_boundaries_are_ambiguous() {
     let association = directory_target(1, 402);
     let directory = BTreeMap::from([(1, &association)]);
-    let record = ParameterRecord {
-        directory_sequence: 1,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: [116, 0, 0, 2, 1, 1, 0]
-            .into_iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
-            .collect(),
-        parameter_end: 7,
-        comment: Vec::new(),
-    };
+    let record = integer_parameter_record(1, &[116, 0, 0, 2, 1, 1, 0]);
 
     let analysis = analyze_trailing_pointer_groups_for_global_table(
         &record,
@@ -546,34 +285,25 @@ fn multiple_valid_trailing_pointer_group_boundaries_are_ambiguous() {
 
 #[test]
 fn decode_uses_type116_boundary_without_assigning_malformed_groups() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[
-                OwnedTestEntity {
-                    entity_type: 116,
-                    form: 0,
-                    label: "BAD".into(),
-                    status: "00000000",
-                    parameters: "116,4,3,3,3,3,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 0,
-                    label: "ASSOC".into(),
-                    status: "00000000",
-                    parameters: "402;".into(),
-                },
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity {
+            entity_type: 116,
+            form: 0,
+            label: "BAD".into(),
+            status: "00000000",
+            parameters: "116,4,3,3,3,3,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 402,
+            form: 0,
+            label: "ASSOC".into(),
+            status: "00000000",
+            parameters: "402;".into(),
+        },
+    ]));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
+    assert!(!reports_ambiguous_boundary(&result));
 
     let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
@@ -599,269 +329,189 @@ fn decode_uses_type116_boundary_without_assigning_malformed_groups() {
 #[test]
 fn decode_uses_type116_entity_boundary_for_explicit_and_omitted_display_pointer() {
     for parameters in ["116,1,2,3,0,1,1,0;", "116,1,2,3,,1,1,0;"] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file(&[
-                    OwnedTestEntity {
-                        entity_type: 402,
-                        form: 7,
-                        label: "GROUP".into(),
-                        status: "00000000",
-                        parameters: "402,1,3;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 116,
-                        form: 0,
-                        label: "POINT".into(),
-                        status: "00000000",
-                        parameters: parameters.into(),
-                    },
-                ])),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file(&[
+            OwnedTestEntity {
+                entity_type: 402,
+                form: 7,
+                label: "GROUP".into(),
+                status: "00000000",
+                parameters: "402,1,3;".into(),
+            },
+            OwnedTestEntity {
+                entity_type: 116,
+                form: 0,
+                label: "POINT".into(),
+                status: "00000000",
+                parameters: parameters.into(),
+            },
+        ]));
 
-        assert!(!result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
-        let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
-            .iter()
-            .find(|record| record.id() == "iges:entity:directory#3")
-            .unwrap();
+        assert!(!reports_ambiguous_boundary(&result));
         assert_eq!(
-            source.fields().unwrap()["association_links"]
-                .as_array()
-                .unwrap(),
-            &[cadmpeg_core::json!("iges:entity:directory#1")]
+            association_links(&result, "iges:entity:directory#3"),
+            cadmpeg_core::json!(["iges:entity:directory#1"])
         );
     }
 }
 
 #[test]
 fn decode_uses_type102_entity_boundary_for_form7_association() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 7,
-                    label: "GROUP".into(),
-                    status: "00000000",
-                    parameters: "402,1,7;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 110,
-                    form: 0,
-                    label: "LINEA".into(),
-                    status: "00010000",
-                    parameters: "110,0,0,0,1,0,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 110,
-                    form: 0,
-                    label: "LINEB".into(),
-                    status: "00010000",
-                    parameters: "110,1,0,0,2,0,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 102,
-                    form: 0,
-                    label: "COMPOS".into(),
-                    status: "00000000",
-                    parameters: "102,2,3,5,1,1,0;".into(),
-                },
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity {
+            entity_type: 402,
+            form: 7,
+            label: "GROUP".into(),
+            status: "00000000",
+            parameters: "402,1,7;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 110,
+            form: 0,
+            label: "LINEA".into(),
+            status: "00010000",
+            parameters: "110,0,0,0,1,0,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 110,
+            form: 0,
+            label: "LINEB".into(),
+            status: "00010000",
+            parameters: "110,1,0,0,2,0,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 102,
+            form: 0,
+            label: "COMPOS".into(),
+            status: "00000000",
+            parameters: "102,2,3,5,1,1,0;".into(),
+        },
+    ]));
 
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
-    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
-        .iter()
-        .find(|record| record.id() == "iges:entity:directory#7")
-        .unwrap();
+    assert!(!reports_ambiguous_boundary(&result));
     assert_eq!(
-        source.fields().unwrap()["association_links"]
-            .as_array()
-            .unwrap(),
-        &[cadmpeg_core::json!("iges:entity:directory#1")]
+        association_links(&result, "iges:entity:directory#7"),
+        cadmpeg_core::json!(["iges:entity:directory#1"])
     );
 }
 
 #[test]
 fn decode_uses_type106_entity_boundary_for_form7_association() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 7,
-                    label: "GROUP".into(),
-                    status: "00000000",
-                    parameters: "402,1,3;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 106,
-                    form: 11,
-                    label: "PATH".into(),
-                    status: "00000000",
-                    parameters: "106,1,2,0,0,0,1,0,1,1,0;".into(),
-                },
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity {
+            entity_type: 402,
+            form: 7,
+            label: "GROUP".into(),
+            status: "00000000",
+            parameters: "402,1,3;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 106,
+            form: 11,
+            label: "PATH".into(),
+            status: "00000000",
+            parameters: "106,1,2,0,0,0,1,0,1,1,0;".into(),
+        },
+    ]));
 
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
-    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
-        .iter()
-        .find(|record| record.id() == "iges:entity:directory#3")
-        .unwrap();
+    assert!(!reports_ambiguous_boundary(&result));
     assert_eq!(
-        source.fields().unwrap()["association_links"]
-            .as_array()
-            .unwrap(),
-        &[cadmpeg_core::json!("iges:entity:directory#1")]
+        association_links(&result, "iges:entity:directory#3"),
+        cadmpeg_core::json!(["iges:entity:directory#1"])
     );
 }
 
 #[test]
 fn decode_uses_type123_entity_boundary_for_form7_association() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 7,
-                    label: "GROUP".into(),
-                    status: "00000000",
-                    parameters: "402,1,3;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 123,
-                    form: 0,
-                    label: "DIRECT".into(),
-                    status: "00010000",
-                    parameters: "123,0,0,2,1,1,0;".into(),
-                },
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity {
+            entity_type: 402,
+            form: 7,
+            label: "GROUP".into(),
+            status: "00000000",
+            parameters: "402,1,3;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 123,
+            form: 0,
+            label: "DIRECT".into(),
+            status: "00010000",
+            parameters: "123,0,0,2,1,1,0;".into(),
+        },
+    ]));
 
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
-    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
-        .iter()
-        .find(|record| record.id() == "iges:entity:directory#3")
-        .unwrap();
+    assert!(!reports_ambiguous_boundary(&result));
     assert_eq!(
-        source.fields().unwrap()["association_links"]
-            .as_array()
-            .unwrap(),
-        &[cadmpeg_core::json!("iges:entity:directory#1")]
+        association_links(&result, "iges:entity:directory#3"),
+        cadmpeg_core::json!(["iges:entity:directory#1"])
     );
 }
 
 #[test]
 fn decode_uses_type110_entity_boundary_for_form7_association() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 7,
-                    label: "GROUPA".into(),
-                    status: "00000000",
-                    parameters: "402,1,5;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 7,
-                    label: "GROUPB".into(),
-                    status: "00000000",
-                    parameters: "402,1,5;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 110,
-                    form: 0,
-                    label: "LINE".into(),
-                    status: "00010000",
-                    parameters: "110,7,3,3,1,3,3,1,3,0;".into(),
-                },
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity {
+            entity_type: 402,
+            form: 7,
+            label: "GROUPA".into(),
+            status: "00000000",
+            parameters: "402,1,5;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 402,
+            form: 7,
+            label: "GROUPB".into(),
+            status: "00000000",
+            parameters: "402,1,5;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 110,
+            form: 0,
+            label: "LINE".into(),
+            status: "00010000",
+            parameters: "110,7,3,3,1,3,3,1,3,0;".into(),
+        },
+    ]));
 
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
-    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
-        .iter()
-        .find(|record| record.id() == "iges:entity:directory#5")
-        .unwrap();
+    assert!(!reports_ambiguous_boundary(&result));
     assert_eq!(
-        source.fields().unwrap()["association_links"]
-            .as_array()
-            .unwrap(),
-        &[cadmpeg_core::json!("iges:entity:directory#3")]
+        association_links(&result, "iges:entity:directory#5"),
+        cadmpeg_core::json!(["iges:entity:directory#3"])
     );
 }
 
 #[test]
 fn decode_uses_type402_entity_boundary_for_group_forms() {
     for form in [1_i64, 7, 14, 15] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file(&[
-                    OwnedTestEntity {
-                        entity_type: 402,
-                        form,
-                        label: "GROUP".into(),
-                        status: "00000000",
-                        parameters: "402,2,3,5,1,7,0;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 116,
-                        form: 0,
-                        label: "MEMBER1".into(),
-                        status: "00000000",
-                        parameters: "116,0,0,0,0,1,1,0;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 402,
-                        form: 7,
-                        label: "MEMBER2".into(),
-                        status: "00000000",
-                        parameters: "402,1,3,1,1,0;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 402,
-                        form: 7,
-                        label: "ASSOC".into(),
-                        status: "00000000",
-                        parameters: "402,1,5;".into(),
-                    },
-                ])),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file(&[
+            OwnedTestEntity {
+                entity_type: 402,
+                form,
+                label: "GROUP".into(),
+                status: "00000000",
+                parameters: "402,2,3,5,1,7,0;".into(),
+            },
+            OwnedTestEntity {
+                entity_type: 116,
+                form: 0,
+                label: "MEMBER1".into(),
+                status: "00000000",
+                parameters: "116,0,0,0,0,1,1,0;".into(),
+            },
+            OwnedTestEntity {
+                entity_type: 402,
+                form: 7,
+                label: "MEMBER2".into(),
+                status: "00000000",
+                parameters: "402,1,3,1,1,0;".into(),
+            },
+            OwnedTestEntity {
+                entity_type: 402,
+                form: 7,
+                label: "ASSOC".into(),
+                status: "00000000",
+                parameters: "402,1,5;".into(),
+            },
+        ]));
 
         assert!(
             result.report().losses.is_empty(),
@@ -902,40 +552,28 @@ fn decode_uses_type402_entity_boundary_for_group_forms() {
 #[test]
 fn decode_uses_type126_entity_boundary_for_form7_association() {
     for form in 0_i64..=5 {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file(&[
-                    OwnedTestEntity {
-                        entity_type: 402,
-                        form: 7,
-                        label: "GROUP".into(),
-                        status: "00000000",
-                        parameters: "402,1,3;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 126,
-                        form,
-                        label: "NURBS".into(),
-                        status: "00010000",
-                        parameters: "126,1,1,1,0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1,0,0,1,1,1,0;"
-                            .into(),
-                    },
-                ])),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file(&[
+            OwnedTestEntity {
+                entity_type: 402,
+                form: 7,
+                label: "GROUP".into(),
+                status: "00000000",
+                parameters: "402,1,3;".into(),
+            },
+            OwnedTestEntity {
+                entity_type: 126,
+                form,
+                label: "NURBS".into(),
+                status: "00010000",
+                parameters: "126,1,1,1,0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1,0,0,1,1,1,0;".into(),
+            },
+        ]));
 
         assert!(result.report().losses.is_empty(), "Form {form}");
         assert_eq!(result.ir().geometry.curves.len(), 1, "Form {form}");
-        let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
-            .iter()
-            .find(|record| record.id() == "iges:entity:directory#3")
-            .unwrap();
         assert_eq!(
-            source.fields().unwrap()["association_links"]
-                .as_array()
-                .unwrap(),
-            &[cadmpeg_core::json!("iges:entity:directory#1")],
+            association_links(&result, "iges:entity:directory#3"),
+            cadmpeg_core::json!(["iges:entity:directory#1"]),
             "Form {form}"
         );
     }
@@ -943,44 +581,29 @@ fn decode_uses_type126_entity_boundary_for_form7_association() {
 
 #[test]
 fn decode_uses_type112_entity_boundary_for_form7_association() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 7,
-                    label: "GROUP".into(),
-                    status: "00000000",
-                    parameters: "402,1,3;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 112,
-                    form: 0,
-                    label: "SPLINE".into(),
-                    status: "00010000",
-                    parameters:
-                        "112,3,0,3,1,1,3,25,1,1,1,1,1,1,1,1,1,1,1,39,17,7,1,15,17,7,1,15,17,7,1,1,1,0;"
-                            .into(),
-                },
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity {
+            entity_type: 402,
+            form: 7,
+            label: "GROUP".into(),
+            status: "00000000",
+            parameters: "402,1,3;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 112,
+            form: 0,
+            label: "SPLINE".into(),
+            status: "00010000",
+            parameters:
+                "112,3,0,3,1,1,3,25,1,1,1,1,1,1,1,1,1,1,1,39,17,7,1,15,17,7,1,15,17,7,1,1,1,0;"
+                    .into(),
+        },
+    ]));
 
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
+    assert!(!reports_ambiguous_boundary(&result));
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
-        .iter()
-        .find(|record| record.id() == "iges:entity:directory#3")
-        .unwrap();
     assert_eq!(
-        source.fields().unwrap()["association_links"]
-            .as_array()
-            .unwrap(),
-        &[cadmpeg_core::json!("iges:entity:directory#1")]
+        association_links(&result, "iges:entity:directory#3"),
+        cadmpeg_core::json!(["iges:entity:directory#1"])
     );
 }

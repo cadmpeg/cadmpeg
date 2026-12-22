@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::directory::{Hierarchy, Subordinate, UseFlag};
+use crate::test_support::decode;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -105,18 +106,13 @@ fn blank_directory_status_defaults_to_zero_fields() {
 
 #[test]
 fn eight_digit_directory_status_supplies_four_two_digit_fields() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "STATUS".into(),
-                status: "01020304",
-                parameters: "116,1,2,3,0;".into(),
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[OwnedTestEntity {
+        entity_type: 116,
+        form: 0,
+        label: "STATUS".into(),
+        status: "01020304",
+        parameters: "116,1,2,3,0;".into(),
+    }]));
     let entity = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"][0];
 
     assert_eq!(entity.fields().unwrap()["blank_status"], 1);

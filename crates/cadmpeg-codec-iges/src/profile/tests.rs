@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::BTreeMap;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::global::GlobalTable;
+use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::IgesCodec;
 
 fn matrix_admits(forms: &(Vec<i64>, bool), form: i64) -> bool {
     forms.0.contains(&form) || (forms.1 && matches!(form, 5001..=9999))
@@ -402,12 +399,7 @@ fn decode_names_forms_outside_the_closed_envelope() {
         status: "00000000",
         parameters: "430,0;".into(),
     }]);
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.as_slice()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(bytes);
     assert!(result.report().losses.iter().any(|loss| {
         loss.message
             == "IGES entity type 430 form 2 is outside the Fixed ASCII mechanical/document envelope"

@@ -4,6 +4,7 @@ use crate::entities::structure::network_connectivity_valid;
 use crate::entities::structure::subfigure_definition_directory_fields_valid;
 use crate::global::GlobalTable;
 use crate::loss::IgesLossCode;
+use crate::test_support::decode;
 use crate::test_support::test_drawing_and_trimming::{
     admitted_containing_network_file, admitted_containing_subfigure_file,
     connected_network_subfigure_file, invalid_subfigure_depth_file,
@@ -1407,9 +1408,7 @@ fn iges_4_0_rejects_a_post_4_0_connect_point_type_flag() {
         global,
     );
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     assert!(result
         .report()
@@ -1473,9 +1472,7 @@ fn invalid_network_metadata_does_not_hide_a_rejected_definition() {
             parameters: "420,1,0,0,0,1,,,,2HNI,0,-1;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(source);
     let native = result.ir().native.namespace_any("iges").unwrap();
     assert!(native.arenas()["product_occurrences"].is_empty());
     assert_eq!(

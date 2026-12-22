@@ -6,6 +6,7 @@ use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
 
 use crate::loss::IgesLossCode;
+use crate::test_support::decode;
 use crate::test_support::test_drawing_and_trimming::bounded_associativity_forms_file_with_global;
 use crate::test_support::test_drawing_and_trimming::flow_associativity_forms_file;
 use crate::test_support::test_drawing_and_trimming::label_display_without_leader_file;
@@ -217,34 +218,29 @@ fn decode_preserves_signal_and_piping_flow_class_order() {
 
 #[test]
 fn decode_rejects_a_non_geometry_flow_join_target() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[
-                OwnedTestEntity {
-                    entity_type: 132,
-                    form: 0,
-                    label: "PIPEPT".into(),
-                    status: "00000400",
-                    parameters: "132,0,0,0,0,101,1,2HP1,0,4HPIPE,0,1,1,0,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 410,
-                    form: 0,
-                    label: "VIEW".into(),
-                    status: "00000100",
-                    parameters: "410,1,1,0,0,0,0,0,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 20,
-                    label: "PIPEFLOW".into(),
-                    status: "00000200",
-                    parameters: "402,1,0,1,1,0,0,2,1,3,4HPIPE;".into(),
-                },
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity {
+            entity_type: 132,
+            form: 0,
+            label: "PIPEPT".into(),
+            status: "00000400",
+            parameters: "132,0,0,0,0,101,1,2HP1,0,4HPIPE,0,1,1,0,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 410,
+            form: 0,
+            label: "VIEW".into(),
+            status: "00000100",
+            parameters: "410,1,1,0,0,0,0,0,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 402,
+            form: 20,
+            label: "PIPEFLOW".into(),
+            status: "00000200",
+            parameters: "402,1,0,1,1,0,0,2,1,3,4HPIPE;".into(),
+        },
+    ]));
 
     assert!(result
         .report()

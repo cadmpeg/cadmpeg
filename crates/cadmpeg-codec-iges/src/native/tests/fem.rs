@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
 use cadmpeg_core::json;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
-use crate::IgesCodec;
 
 const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
 const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
@@ -74,9 +71,7 @@ fn fem_entities() -> Vec<OwnedTestEntity> {
 
 fn decode_fem(global: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     let bytes = owned_test_file_with_global(&fem_entities(), global);
-    IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
+    decode(bytes)
 }
 
 fn finite_element_parameters(topology_type: i64, node_count: usize, element_type: &str) -> String {
@@ -111,9 +106,7 @@ fn fem_topology_entities(topologies: &[(i64, usize, &str)]) -> Vec<OwnedTestEnti
 
 fn assert_fem_topologies(global: &[u8], topologies: &[(i64, usize, &str)]) {
     let bytes = owned_test_file_with_global(&fem_topology_entities(topologies), global);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let fem = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"];
     assert_eq!(fem.len(), topologies.len() + 1);
 
@@ -277,9 +270,7 @@ fn finite_element_missing_node_keeps_its_declared_slot() {
         ],
         GLOBAL_V5_0,
     );
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let element = result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"]
         .iter()
         .find(|record| record.fields().unwrap()["kind"] == "finite_element")
@@ -318,9 +309,7 @@ fn finite_element_additional_property_group_is_retained_on_generic_entity() {
         ],
         GLOBAL_V5_0,
     );
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let entity = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
         .find(|record| record.fields().unwrap()["directory_sequence"] == 5)
@@ -343,9 +332,7 @@ fn incomplete_element_result_items_do_not_allocate_or_project_values() {
         }],
         GLOBAL_V5_0,
     );
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let record = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
     assert_eq!(record.fields().unwrap()["kind"], "element_results");
     assert!(record.fields().unwrap()["elements"]

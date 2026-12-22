@@ -7,6 +7,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::global::GlobalTable;
 use crate::loss::IgesLossCode;
+use crate::test_support::decode;
 use crate::test_support::test_drawing_and_trimming::{
     out_of_table_text_template_font_file, text_display_template_forms_file,
     text_font_definition_file,
@@ -1014,12 +1015,7 @@ fn decode_reports_conflicting_body_name_properties() {
             parameters: "406,1,6HSECOND;".into(),
         },
     ];
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .expect("conflicting property file decodes");
+    let decoded = decode(owned_test_file(&entities));
     let body = decoded
         .ir()
         .geometry
@@ -1063,12 +1059,7 @@ fn decode_keeps_unattached_name_property_in_native_records() {
             parameters: "406,1,5HPOINT;".into(),
         },
     ];
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .expect("point property file decodes");
+    let decoded = decode(owned_test_file(&entities));
     assert!(decoded
         .ir()
         .geometry

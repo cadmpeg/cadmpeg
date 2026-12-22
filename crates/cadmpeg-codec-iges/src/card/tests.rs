@@ -3,8 +3,9 @@
 use std::io::Cursor;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, Confidence};
 
+use crate::test_support::decode;
 use crate::test_support::test_cards::{
     card, card_with_ending, CARD_COLUMNS, CARD_DATA_COLUMNS, CARD_LINE_BYTES,
 };
@@ -155,9 +156,7 @@ fn inspect_recovers_a_terminate_count_from_the_card_census() {
         .unwrap();
     assert_eq!(summary.entries[1].attributes["cards"], "1");
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert_eq!(
         result
             .report()
@@ -194,12 +193,7 @@ fn decode_retains_post_terminate_physical_record() {
     let mut bytes = point_file();
     bytes.extend_from_slice(b"transport padding\r\n");
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.as_slice()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(bytes);
 
     assert_eq!(
         result.ir().native.namespace_any("iges").unwrap().arenas()["cards"].len(),
@@ -227,12 +221,7 @@ fn terminate_card_remainder_is_retained_after_terminate() {
     assert_eq!(post_terminate.role.as_str(), "retained-trailing-records");
     assert_eq!(post_terminate.attributes["records"], "1");
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.as_slice()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(bytes);
 
     assert_eq!(
         result.ir().native.namespace_any("iges").unwrap().arenas()["cards"].len(),
@@ -252,12 +241,7 @@ fn decode_accepts_carriage_return_only_line_endings() {
         Confidence::High
     );
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.as_slice()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(bytes);
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert!(
         result.report().losses.is_empty(),

@@ -86,6 +86,20 @@ fn set_second_card_field(bytes: &[u8], field: usize, value: [u8; 8]) -> Vec<u8> 
     updated
 }
 
+/// The quarantine of the record at sequence 1 is the only loss.
+#[track_caller]
+fn assert_only_first_record_quarantined(result: &cadmpeg_ir::codec::DecodeResult) {
+    assert_eq!(
+        crate::test_support::reported_count(
+            result.report(),
+            IgesLossCode::ParameterDataQuarantined
+        ),
+        1
+    );
+    assert_eq!(result.report().losses.len(), 1);
+    assert_gives_up(result.report(), &[("parameter-data", 1)]);
+}
+
 #[test]
 fn an_unreadable_literal_retains_the_other_fields_and_refuses_required_geometry() {
     let bytes = point_file("116,1,2,3x4,0;");
@@ -134,15 +148,7 @@ fn a_first_token_disagreeing_with_the_entity_type_quarantines_the_parameter_data
         quarantined(&result, 1, ParameterDefect::EntityTypeTokenMismatch),
         &bytes[card_offset..card_offset + 80]
     );
-    assert_eq!(
-        crate::test_support::reported_count(
-            result.report(),
-            IgesLossCode::ParameterDataQuarantined
-        ),
-        1
-    );
-    assert_eq!(result.report().losses.len(), 1);
-    assert_gives_up(result.report(), &[("parameter-data", 1)]);
+    assert_only_first_record_quarantined(&result);
 }
 
 #[test]
@@ -328,15 +334,7 @@ fn a_record_with_no_delimiter_quarantines_the_parameter_data() {
     let result = decode(point_file("116,1,2,3,0"));
 
     quarantined(&result, 1, ParameterDefect::DelimiterMissing);
-    assert_eq!(
-        crate::test_support::reported_count(
-            result.report(),
-            IgesLossCode::ParameterDataQuarantined
-        ),
-        1
-    );
-    assert_eq!(result.report().losses.len(), 1);
-    assert_gives_up(result.report(), &[("parameter-data", 1)]);
+    assert_only_first_record_quarantined(&result);
 }
 
 #[test]
