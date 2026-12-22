@@ -287,7 +287,7 @@ Need: Save a part with planar faces, cylinders, and circular edges rotated to al
 
 Note: Rollback evaluations synthesize the reference direction as the axis crossed with world `+X` (or `+Y` when `|axis.x| >= 0.9`) and charge `history.evaluation-reference-direction-assumed`.
 
-## ONSHAPE-TBD — Hem fold placement for the outer alignment
+## ONSHAPE-4408 — Hem fold placement for the outer alignment
 
 Question: Where does the fold of a `sheetMetalHem` with `hemAlignment` `OUTER` lie relative to the selected edge?
 
