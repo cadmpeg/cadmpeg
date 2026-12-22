@@ -30,6 +30,7 @@ const AXES_REFUSED: &str =
     "has axes that are not orthonormal within the angular tolerance of the document";
 
 pub(crate) mod assembly;
+pub(crate) mod body_producers;
 pub(crate) mod evaluations;
 pub(crate) mod feature_options;
 mod loft;
