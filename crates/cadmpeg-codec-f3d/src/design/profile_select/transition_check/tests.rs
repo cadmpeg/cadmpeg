@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compare, Checked, Stored};
+use super::{compare, inner, Checked, Inner, Stored};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
@@ -57,7 +57,11 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
         outline: outline.iter().copied().map(circle).collect(),
         named: named.iter().copied().map(circle).collect(),
         holes: HashSet::new(),
-        hole_lost: false,
+        exteriors: outline
+            .iter()
+            .map(|index| HashSet::from([circle(*index)]))
+            .collect(),
+        hole_lost: Vec::new(),
         closed: closed.iter().copied().map(disc).collect(),
         complete,
         absent: false,
@@ -145,6 +149,7 @@ fn ring_with_hole() -> Stored {
     Stored {
         closed: vec![region(3, &[0])],
         holes: HashSet::from([circle(0)]),
+        exteriors: vec![HashSet::from([circle(3)])],
         ..stored(&[3, 0], &[3, 0], &[], true)
     }
 }
@@ -192,7 +197,7 @@ fn a_whole_loop_leaves_out_the_stored_loops_inside_it() {
 /// An unlisted loop inside an open ring is a hole when a whole hole ring is
 /// lost. When a curve of the exterior ring is lost, or another member adds to
 /// the selection, it only divides the area. The profile is the same when the
-/// transition shows that loop too, unless it is the hole.
+/// transition shows that loop too.
 #[test]
 fn an_unlisted_loop_is_a_hole_when_a_hole_ring_is_lost() {
     for (absent, hole_lost, holes) in [
@@ -202,13 +207,15 @@ fn an_unlisted_loop_is_a_hole_when_a_hole_ring_is_lost() {
     ] {
         let rings = || Stored {
             absent,
-            hole_lost,
+            hole_lost: hole_lost
+                .then(|| HashSet::from([circle(3)]))
+                .into_iter()
+                .collect(),
             ..stored(&[3], &[3], &[], false)
         };
         let whole = SketchProfileRegion::loops(3, holes).unwrap();
         let whole = PlanarProfileRef::sketch_regions(sketch_id(), vec![whole]).unwrap();
-        let shown: &[&[u32]] = if hole_lost { &[&[3]] } else { &[&[3], &[3, 0]] };
-        for shown in shown {
+        for shown in [&[3][..], &[3, 0]] {
             let Checked::Assumed(profile) = check(&loops(shown), rings()) else {
                 panic!("an assumption: {shown:?}");
             };
@@ -223,7 +230,7 @@ fn an_unlisted_loop_is_a_hole_when_a_hole_ring_is_lost() {
 fn an_inner_loop_that_is_a_region_of_its_own_stays_in_the_profile() {
     let rings = Stored {
         absent: true,
-        hole_lost: true,
+        hole_lost: vec![HashSet::from([circle(3)])],
         ..stored(&[3, 0], &[3, 0], &[0], false)
     };
     let Checked::Assumed(profile) = check(&loops(&[3, 0]), rings) else {
@@ -319,4 +326,93 @@ fn regions_that_contradict_open_rings_are_refused() {
         check(&loops(&[1, 2]), replaced),
         Checked::Assumed(_)
     ));
+}
+
+/// Every case of a loop inside a shown region.
+#[test]
+fn the_stored_rings_decide_what_an_inner_loop_is() {
+    const NO: bool = false;
+    const YES: bool = true;
+    // Named by an exterior ring, named by a hole ring, hole ring lost, shown.
+    for (case, expected) in [
+        ([NO, NO, NO, NO], Inner::Part),
+        ([NO, NO, NO, YES], Inner::Part),
+        ([NO, NO, YES, NO], Inner::Hole),
+        ([NO, NO, YES, YES], Inner::Hole),
+        ([NO, YES, NO, NO], Inner::Hole),
+        ([NO, YES, NO, YES], Inner::Hole),
+        ([NO, YES, YES, NO], Inner::Hole),
+        ([NO, YES, YES, YES], Inner::Hole),
+        ([YES, NO, NO, NO], Inner::Part),
+        ([YES, NO, NO, YES], Inner::Region),
+        ([YES, NO, YES, NO], Inner::Part),
+        ([YES, NO, YES, YES], Inner::Region),
+        ([YES, YES, NO, NO], Inner::Hole),
+        ([YES, YES, NO, YES], Inner::HoleAndRegion),
+        ([YES, YES, YES, NO], Inner::Hole),
+        ([YES, YES, YES, YES], Inner::HoleAndRegion),
+    ] {
+        assert_eq!(inner(case), expected, "{case:?}");
+    }
+}
+
+/// The open ring names the inner loop as its hole only. The transition shows
+/// the loop too, by index, as whole loops, or as trimmed regions.
+#[test]
+fn a_shown_hole_is_no_region_of_its_own() {
+    let whole = |outer, holes: &[u32]| SketchProfileRegion::loops(outer, holes.to_vec()).unwrap();
+    let regions = |regions| PlanarProfileRef::sketch_regions(sketch_id(), regions).unwrap();
+    for (shown, expected) in [
+        (loops(&[3, 0]), whole(3, &[0])),
+        (regions(vec![whole(3, &[0]), whole(0, &[])]), whole(3, &[0])),
+        (regions(vec![whole(3, &[]), whole(0, &[])]), whole(3, &[0])),
+        (regions(vec![region(3, &[0]), disc(0)]), region(3, &[0])),
+    ] {
+        let rings = Stored {
+            closed: Vec::new(),
+            complete: false,
+            ..ring_with_hole()
+        };
+        let Checked::Assumed(profile) = check(&shown, rings) else {
+            panic!("an assumption: {shown:?}");
+        };
+        assert_eq!(profile, regions(vec![expected]));
+    }
+}
+
+/// One stored region lost its hole ring. The unlisted loop lies inside another
+/// region, or the lost region has no held curve and the outer loop stands for
+/// it.
+#[test]
+fn a_lost_hole_ring_belongs_to_its_region() {
+    let elsewhere = Stored {
+        absent: true,
+        hole_lost: vec![HashSet::from([circle(1)])],
+        ..stored(&[1, 3], &[1, 3], &[3], false)
+    };
+    let Checked::Assumed(profile) = check(&loops(&[1, 3]), elsewhere) else {
+        panic!("an assumption");
+    };
+    let whole = |outer, holes| SketchProfileRegion::loops(outer, holes).unwrap();
+    assert_eq!(
+        profile,
+        PlanarProfileRef::sketch_regions(
+            sketch_id(),
+            vec![whole(1, Vec::new()), whole(3, Vec::new())]
+        )
+        .unwrap()
+    );
+    let without_curves = Stored {
+        absent: true,
+        exteriors: vec![HashSet::new()],
+        hole_lost: vec![HashSet::new()],
+        ..stored(&[], &[], &[], false)
+    };
+    let Checked::Assumed(profile) = check(&loops(&[3]), without_curves) else {
+        panic!("an assumption");
+    };
+    assert_eq!(
+        profile,
+        PlanarProfileRef::sketch_regions(sketch_id(), vec![whole(3, vec![0])]).unwrap()
+    );
 }
