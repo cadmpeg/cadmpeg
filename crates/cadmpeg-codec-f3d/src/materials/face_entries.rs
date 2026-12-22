@@ -40,11 +40,17 @@ pub(super) struct FaceEntries {
     pub(super) unread: Vec<String>,
 }
 
-/// One complete face entry as it is stored.
+/// One face entry as it is stored.
 struct FaceEntry {
     face_guid: String,
     color: Option<Color>,
     has_type_guid: bool,
+    /// `None` when a member after the reference has no known form.
+    named: Option<NamedAppearance>,
+}
+
+/// The members of a face entry after its reference.
+struct NamedAppearance {
     visual: String,
     selector: Option<Selector>,
     end: usize,
@@ -66,32 +72,11 @@ impl FaceEntry {
         {
             return None;
         }
-        let selector_form = *bytes.get(cursor)?;
-        cursor += 1;
-        let (visual, len) = lp_utf16_string_at(bytes, cursor)?;
-        cursor += len;
-        let (library, len) = lp_utf16_string_at(bytes, cursor)?;
-        cursor += len;
-        let (display_name, end) = lp_utf16_bounded(bytes, cursor, 0..=256)?;
-        if display_name.chars().any(char::is_control) {
-            return None;
-        }
-        let (selector, len) = lp_utf16_string_at(bytes, end)?;
-        cursor = end + len;
-        if View::f32_le_at(bytes, cursor) != Some(0.0)
-            || View::f32_le_at(bytes, cursor + size_of::<f32>()) != Some(1.0)
-        {
-            return None;
-        }
         Some(Self {
             face_guid,
             color,
             has_type_guid: type_guid.is_some(),
-            visual,
-            selector: (library == APPEARANCE_LIBRARY_ID)
-                .then(|| Selector::of(selector_form, &selector))
-                .flatten(),
-            end: cursor + 2 * size_of::<f32>(),
+            named: NamedAppearance::at(bytes, cursor),
         })
     }
 
@@ -100,12 +85,12 @@ impl FaceEntry {
     fn read_into(self, version: Option<u32>, out: &mut FaceEntries) {
         let has_version =
             !self.has_type_guid || version.is_some_and(|version| TYPED_VERSIONS.contains(&version));
-        let (Some(selector), Some(color), Ok(visual_guid), true) = (
-            self.selector,
-            self.color,
-            DesignVisualToken::try_from(self.visual),
-            has_version,
-        ) else {
+        let named = self.named.and_then(|named| {
+            let visual_guid = DesignVisualToken::try_from(named.visual).ok()?;
+            Some((named.selector?, visual_guid))
+        });
+        let (Some((selector, visual_guid)), Some(color), true) = (named, self.color, has_version)
+        else {
             out.unread.push(self.face_guid);
             return;
         };
@@ -125,6 +110,35 @@ impl FaceEntry {
         } else {
             out.assumed.push(assignment);
         }
+    }
+}
+
+impl NamedAppearance {
+    fn at(bytes: &[u8], mut cursor: usize) -> Option<Self> {
+        let selector_form = *bytes.get(cursor)?;
+        cursor += 1;
+        let (visual, len) = lp_utf16_string_at(bytes, cursor)?;
+        cursor += len;
+        let (library, len) = lp_utf16_string_at(bytes, cursor)?;
+        cursor += len;
+        let (display_name, end) = lp_utf16_bounded(bytes, cursor, 0..=256)?;
+        if display_name.chars().any(char::is_control) {
+            return None;
+        }
+        let (selector, len) = lp_utf16_string_at(bytes, end)?;
+        cursor = end + len;
+        if View::f32_le_at(bytes, cursor) != Some(0.0)
+            || View::f32_le_at(bytes, cursor + size_of::<f32>()) != Some(1.0)
+        {
+            return None;
+        }
+        Some(Self {
+            visual,
+            selector: (library == APPEARANCE_LIBRARY_ID)
+                .then(|| Selector::of(selector_form, &selector))
+                .flatten(),
+            end: cursor + 2 * size_of::<f32>(),
+        })
     }
 }
 
@@ -166,7 +180,7 @@ pub(super) fn face_entries(bytes: &[u8], version: Option<u32>) -> FaceEntries {
             from = at + 1;
             continue;
         };
-        from = entry.end;
+        from = entry.named.as_ref().map_or(at + 1, |named| named.end);
         entry.read_into(version, &mut out);
     }
     out

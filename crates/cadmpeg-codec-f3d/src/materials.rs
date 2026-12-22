@@ -48,7 +48,7 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 mod face_entries;
 
-use face_entries::face_entries;
+use face_entries::{face_entries, FaceEntries};
 
 /// The `AssetLibID` [`encode_protein`] writes for an appearance that names no
 /// library. A stored library identifier is a library GUID or a library path;
@@ -1770,7 +1770,7 @@ fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppear
         for frame in crate::metastream::primary_record_frames(&metadata, bytes.len())? {
             let version = versions.get(&frame.entity_id).copied();
             let record = &bytes[frame.start..frame.end];
-            let entries = face_entries(record, version);
+            let (entries, paired) = record_face_appearances(record, version);
             if version.is_some() {
                 out.unread.extend(entries.unread);
                 out.assumed.extend(entries.assumed);
@@ -1785,24 +1785,32 @@ fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppear
                     .count();
             }
             out.settled.extend(entries.settled);
-            out.settled.extend(modern_face_appearance_assignments(
-                record,
-                &lp_utf16_strings(record),
-            ));
+            out.settled.extend(paired);
         }
     }
     Ok(out)
 }
 
+/// Decode the entries and the paired-library assignments of one Design
+/// primary-index frame. The paired-library form starts as an entry does, and
+/// is no unread entry.
+fn record_face_appearances(
+    record: &[u8],
+    version: Option<u32>,
+) -> (FaceEntries, Vec<FaceAppearanceAssignment>) {
+    let mut entries = face_entries(record, version);
+    let paired = modern_face_appearance_assignments(record, &lp_utf16_strings(record));
+    entries
+        .unread
+        .retain(|guid| paired.iter().all(|face| face.face_guid != *guid));
+    (entries, paired)
+}
+
 /// Decode a synthetic test slice as one Design primary-index frame.
 #[cfg(test)]
 fn face_appearance_assignments(bytes: &[u8]) -> Vec<FaceAppearanceAssignment> {
-    let mut out = face_entries(bytes, None).settled;
-    out.extend(modern_face_appearance_assignments(
-        bytes,
-        &lp_utf16_strings(bytes),
-    ));
-    out
+    let (entries, paired) = record_face_appearances(bytes, None);
+    entries.settled.into_iter().chain(paired).collect()
 }
 
 /// The colour that a face entry states. An entry whose components are the
@@ -2552,7 +2560,7 @@ fn lp_utf16_strings(bytes: &[u8]) -> Vec<(usize, String)> {
             offset += 1;
             continue;
         };
-        if !(2..=256).contains(&count) || !utf16_string_prefix_is_text(bytes, payload_at, count) {
+        if count < 2 || !utf16_string_prefix_is_text(bytes, payload_at, count) {
             offset += 1;
             continue;
         }
@@ -2603,10 +2611,11 @@ fn utf16_string_prefix_is_text(bytes: &[u8], payload_at: usize, count: usize) ->
     true
 }
 
-/// Decode one LP-UTF16 string at `offset`. Rejects a count outside 2..=256,
-/// invalid UTF-16, or a control character.
+/// Decode one LP-UTF16 string at `offset`. Rejects invalid UTF-16, a control
+/// character, and a count outside 2..=256 of a string that is no visual token.
 fn lp_utf16_string_at(bytes: &[u8], offset: usize) -> Option<(String, usize)> {
-    let (value, end) = lp_utf16_bounded(bytes, offset, 2..=256)?;
+    let (value, end) = lp_utf16_bounded(bytes, offset, 2..=256)
+        .or_else(|| crate::records::presentation::lp_visual_token(bytes, offset))?;
     if value.chars().any(char::is_control) {
         return None;
     }

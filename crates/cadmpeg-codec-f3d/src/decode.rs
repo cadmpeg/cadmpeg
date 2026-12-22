@@ -6797,6 +6797,7 @@ pub(crate) fn unread_face_appearance_loss(
     ir: &CadIr,
     unread: &std::collections::BTreeSet<String>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 
     if unread.is_empty() {
@@ -6819,9 +6820,17 @@ pub(crate) fn unread_face_appearance_loss(
             faces.insert(face);
         }
     }
+    let bound = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .filter(|binding| {
+            matches!(&binding.target.entity, AppearanceTarget::Face(face) if faces.contains(face))
+        })
+        .count();
     (!faces.is_empty()).then(|| {
         F3dLossCode::FaceAppearanceUnread.note(format!(
-            "{} face(s) have an appearance entry that is not read: the version of its record, its library, or its selector has no known meaning, or its colour differs from that of its appearance (DR-4320). The entries remain in the source image.",
+            "{} face(s) have an appearance entry that is not read: the version of its record, its library, its selector, or another member has no known form, or its colour differs from that of its appearance (DR-4320). {bound} of them take the appearance of another entry. The entries remain in the source image.",
             faces.len()
         ))
     })

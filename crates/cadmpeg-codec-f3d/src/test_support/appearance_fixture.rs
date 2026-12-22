@@ -102,8 +102,7 @@ impl Design {
         }
     }
 
-    /// Replace the first string `from` of the body record by `to`, which has
-    /// the same length.
+    /// Replace the first string `from` of the body record by `to`.
     fn replace_in_body(&mut self, from: &str, to: &str) {
         let (ordinal, start) = self.body_record();
         let end = usize::try_from(self.records[ordinal + 1].1).expect("record offset");
@@ -115,7 +114,14 @@ impl Design {
             .position(|window| window == old)
             .expect("the replaced string")
             + start;
-        self.bulk[at..at + old.len()].copy_from_slice(&new);
+        self.bulk.drain(at..at + old.len());
+        self.bulk.splice(at..at, new.iter().copied());
+        for (_, offset) in &mut self.records {
+            let moved = usize::try_from(*offset).expect("record offset");
+            if moved > at {
+                *offset = u64::try_from(moved + new.len() - old.len()).expect("record offset");
+            }
+        }
     }
 
     fn body_record(&self) -> (usize, usize) {
@@ -154,6 +160,8 @@ pub(crate) struct FaceEntry {
     pub(crate) visual: &'static str,
     pub(crate) library: &'static str,
     pub(crate) selector: &'static str,
+    /// The two values after the selector.
+    pub(crate) end: [f32; 2],
 }
 
 impl FaceEntry {
@@ -169,6 +177,7 @@ impl FaceEntry {
             visual,
             library: APPEARANCE_LIBRARY_ID,
             selector: "Prism-093",
+            end: [0.0, 1.0],
         }
     }
 
@@ -188,8 +197,9 @@ impl FaceEntry {
         lp_utf16(&mut entry, self.library);
         entry.extend_from_slice(&0_u32.to_le_bytes());
         lp_utf16(&mut entry, self.selector);
-        entry.extend_from_slice(&0.0_f32.to_le_bytes());
-        entry.extend_from_slice(&1.0_f32.to_le_bytes());
+        for value in self.end {
+            entry.extend_from_slice(&value.to_le_bytes());
+        }
         entry
     }
 }
@@ -198,6 +208,11 @@ impl FaceEntry {
 /// `entry`. A material record with the browser-node GUID of the body
 /// precedes the body record, as in a design with one component.
 pub(crate) fn f3d_with_painted_face(smbh: &[u8], entry: &FaceEntry, version: u32) -> Vec<u8> {
+    f3d_with_face_entries(smbh, std::slice::from_ref(entry), version)
+}
+
+/// As [`f3d_with_painted_face`], with several entries.
+pub(crate) fn f3d_with_face_entries(smbh: &[u8], faces: &[FaceEntry], version: u32) -> Vec<u8> {
     let mut design = Design::generated();
     design.set_body_version(version);
     let (_, start) = design.body_record();
@@ -209,8 +224,9 @@ pub(crate) fn f3d_with_painted_face(smbh: &[u8], entry: &FaceEntry, version: u32
         .expect("the entity id of the body record")
         + start
         + entity_id.len();
-    let mut entries = 1_u32.to_le_bytes().to_vec();
-    entries.extend(entry.bytes());
+    let count = u32::try_from(faces.len()).expect("entry count");
+    let mut entries = count.to_le_bytes().to_vec();
+    entries.extend(faces.iter().flat_map(FaceEntry::bytes));
     design.insert(header_end, &entries);
 
     let (ordinal, start) = design.body_record();
@@ -239,7 +255,13 @@ pub(crate) fn f3d_with_painted_face(smbh: &[u8], entry: &FaceEntry, version: u32
             u64::try_from(start).expect("record offset"),
         ),
     );
-    design.archive(smbh, &[BODY_VISUAL, entry.visual])
+    let mut visuals = vec![BODY_VISUAL];
+    for face in faces {
+        if !visuals.contains(&face.visual) {
+            visuals.push(face.visual);
+        }
+    }
+    design.archive(smbh, &visuals)
 }
 
 /// How the body-presentation record of an earlier type version states the
@@ -281,6 +303,15 @@ pub(crate) fn f3d_with_body_libraries(
     design.replace_in_body(PHYSICAL_MATERIAL_LIBRARY_ID, physical);
     design.replace_in_body(APPEARANCE_LIBRARY_ID, visual);
     design.archive(smbh, &[BODY_VISUAL])
+}
+
+/// An archive whose body-presentation record stores the visual token `visual`
+/// before the library id `library`.
+pub(crate) fn f3d_with_body_visual(smbh: &[u8], visual: &str, library: &str) -> Vec<u8> {
+    let mut design = Design::generated();
+    design.replace_in_body(APPEARANCE_LIBRARY_ID, library);
+    design.replace_in_body(BODY_VISUAL, visual);
+    design.archive(smbh, &[visual])
 }
 
 /// An archive with a further record of type `of`, which stores `visual` after

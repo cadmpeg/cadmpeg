@@ -6,7 +6,9 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 
 use super::decode;
 use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
-use crate::test_support::appearance_fixture::{f3d_with_painted_face, FaceEntry, FACE_GUID};
+use crate::test_support::appearance_fixture::{
+    f3d_with_face_entries, f3d_with_painted_face, FaceEntry, FACE_GUID,
+};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_face_material_smbh;
 
 const VISUAL: &str = "00000000-2222-3333-4444-555555555555";
@@ -70,7 +72,7 @@ fn reading(entry: &FaceEntry, version: u32) -> Reading {
         matches!(&binding.target.entity, AppearanceTarget::Face(target) if *target == face.id)
             && ir.model.appearances.iter().any(|appearance| {
                 appearance.id == binding.appearance
-                    && appearance.visual_guid.as_deref() == Some(VISUAL)
+                    && appearance.visual_guid.as_deref() == Some(entry.visual)
             })
     });
     let shown = face.color.is_some_and(|color| {
@@ -153,6 +155,10 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
         ..PLAIN
     };
     let other_form = FaceEntry { form: 2, ..PLAIN };
+    let other_end = FaceEntry {
+        end: [0.0, 2.0],
+        ..PLAIN
+    };
     for (entry, expected) in [
         (PLAIN, Reading::Shown),
         (PLAIN_COLORED, Reading::Shown),
@@ -160,6 +166,7 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
         (user_library, Reading::Unread),
         (material_library, Reading::Unread),
         (other_form, Reading::Unread),
+        (other_end, Reading::Unread),
     ] {
         assert_eq!(
             reading(&entry, 19),
@@ -170,4 +177,41 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
             entry.selector
         );
     }
+}
+
+/// A token of 25 suffixes has more than 256 code units.
+#[test]
+fn an_entry_reads_a_visual_token_of_every_length() {
+    for suffixes in [24, 25, 180] {
+        let visual: &str = format!("{VISUAL}{}", "_Post2015".repeat(suffixes)).leak();
+        for entry in [PLAIN, PLAIN_COLORED] {
+            let entry = FaceEntry { visual, ..entry };
+            assert_eq!(reading(&entry, 18), Reading::Shown, "{suffixes} suffixes");
+        }
+    }
+}
+
+/// The unread entry can name another appearance than the one that is stated.
+#[test]
+fn a_face_with_a_read_and_an_unread_entry_states_the_read_one_and_a_loss() {
+    let unread = FaceEntry { form: 2, ..PLAIN };
+    let result = decode(f3d_with_face_entries(
+        &synthetic_geometry_with_face_material_smbh(FACE_GUID),
+        &[PLAIN, unread],
+        19,
+    ));
+    let bindings = &result.ir().model.appearance_bindings;
+    let faces = bindings
+        .iter()
+        .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)));
+    assert_eq!(faces.count(), 1);
+    let losses = &result.report().losses;
+    let unread = losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "material.face-appearance-unread")
+        .collect::<Vec<_>>();
+    let [loss] = unread.as_slice() else {
+        panic!("one loss: {unread:?}")
+    };
+    assert!(loss.message.contains("1 of them take"), "{}", loss.message);
 }

@@ -60,10 +60,38 @@ fn an_entry_references_the_protein_asset_manager() {
     }
 }
 
+/// The face GUID, the colour, and the reference identify an entry.
 #[test]
-fn a_truncated_entry_is_no_entry() {
+fn an_entry_that_ends_after_its_reference_is_unread() {
+    let typed_head = 76 + 4 * 4 + 51;
     let bytes = TYPED.bytes();
     for len in 0..bytes.len() {
-        assert_eq!(counts(&bytes[..len]), (0, 0, 0), "{len} bytes");
+        let unread = usize::from(len >= typed_head);
+        assert_eq!(counts(&bytes[..len]), (0, 0, unread), "{len} bytes");
     }
+}
+
+#[test]
+fn an_entry_reads_a_visual_token_up_to_4096_code_units() {
+    for (suffixes, expected) in [
+        (24, (1, 0, 0)),
+        (25, (1, 0, 0)),
+        (451, (1, 0, 0)),
+        (452, (0, 0, 1)),
+    ] {
+        let visual: &str = format!("{VISUAL}{}", "_Post2015".repeat(suffixes)).leak();
+        let bytes = FaceEntry { visual, ..TYPED }.bytes();
+        assert_eq!(counts(&bytes), expected, "{suffixes} suffixes");
+    }
+}
+
+#[test]
+fn an_unread_entry_leaves_the_entry_after_it() {
+    let mut bytes = FaceEntry {
+        end: [0.0, 2.0],
+        ..TYPED
+    }
+    .bytes();
+    bytes.extend(TYPED.bytes());
+    assert_eq!(counts(&bytes), (1, 0, 1));
 }
