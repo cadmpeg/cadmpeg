@@ -4447,6 +4447,13 @@ surface-of-revolution reductions require `ratio = 1`.
 
 ## 6. Features and datums
 
+A surface row's `feat_id` identifies its generating feature. A current body
+face on that surface proves that the feature is active. The join requires a
+unique visible surface row, a unique feature identity, and a face whose shell
+and region belong to the current body. Retained surface rows and non-visible
+geometry supply no active-state proof. A feature without this proof has an
+unstated suppression state; later features can consume all its faces.
+
 `MdlStatus` creation-event rows retain feature identities. In `typed_data(MTTyped_CreateData).created_features`, `feat_id` owns `icon_name` and `ft_type`; `prev_feat_id` is a preceding feature identity. These fields do not identify an input body. Display text that names an operation does not change its feature identifier into a body identifier. Generated surface ownership binds result geometry to a feature and does not select the material body changed by that feature.
 
 `MdlStatus` item names can contain feature-kind text as `<Kind> id <N>`. A
