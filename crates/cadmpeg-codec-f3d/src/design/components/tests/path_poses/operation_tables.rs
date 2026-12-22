@@ -176,6 +176,27 @@ fn the_record_of_the_present_chain_decides_against_the_operation_table() {
 }
 
 #[test]
+fn a_record_with_the_numbers_of_the_present_chain_decides_against_the_operation_table() {
+    let (carriers, components) = super::numbered::numbered_fixture();
+    let leaf = instance(&carriers, &[100, 500, 600]);
+    let elements = [
+        (159, Kind::Component),
+        (SUB_MODULE, Kind::Occurrence),
+        (LEAF, Kind::Occurrence),
+    ];
+    let record = super::numbered::numbered_frame(path(900, &elements, recorded()), &[1, 2, 3]);
+    let decided = decide(
+        &carriers,
+        &components,
+        &[record],
+        &[(&LEAF_CHAIN, tabled())],
+    );
+    assert_close(decided.world(&leaf), millimetres(recorded()));
+    assert_eq!(decided.notes(F3dLossCode::OperationPoseNative).len(), 1);
+    assert_eq!(decided.applied, 0);
+}
+
+#[test]
 fn a_table_that_moves_the_container_leaves_the_occurrence_at_its_record() {
     let (carriers, components) = fixture(1);
     let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];

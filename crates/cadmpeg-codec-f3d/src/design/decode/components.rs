@@ -1652,6 +1652,8 @@ pub(crate) struct StreamComponents {
     /// Component definition placed by the root instance, when exactly one names it.
     pub(crate) root_component: Option<u64>,
     pub(crate) root_instances: std::collections::BTreeSet<u64>,
+    /// The occurrence record of each occurrence number.
+    pub(crate) occurrence_numbers: std::collections::BTreeMap<u32, u64>,
     /// Later revisions of a component definition record whose context binding
     /// is not the one that defines the component.
     pub(crate) revised_definitions: usize,
@@ -1839,6 +1841,9 @@ pub(crate) fn decode_local_components(
         components.unadmitted_paths =
             crate::xref::unread_component_paths(bytes, &meta, Some(magic))?;
         components.stored_paths = crate::xref::stored_component_paths(bytes, &meta)?;
+        if components.stored_paths != 0 {
+            components.occurrence_numbers = crate::xref::operation_pose::occurrence_numbers(scan)?;
+        }
         out.insert(scope, components);
     }
     Ok(out)

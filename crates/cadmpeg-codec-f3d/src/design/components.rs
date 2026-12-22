@@ -657,15 +657,46 @@ fn local_path_reference(view: &mut cadmpeg_core::decode::View<'_>) -> Option<u64
 /// Bytes of the inline type GUID of a typed same-segment reference.
 const TYPED_PATH_REFERENCE_GUID_BYTES: usize = 36;
 
+/// The bytes of a local reference without an inline type.
+const LOCAL_REFERENCE_BYTES: usize =
+    crate::layout::local_component_occurrence_prefix::PATH_DISCRIMINATOR
+        - crate::layout::local_component_occurrence_prefix::COMPONENT_REFERENCE;
+
+/// The tag byte of a closing run that stores the numbers of its occurrences.
+const NUMBERED_CHAIN: u8 = 3;
+
 /// The references of the closing run of `path`, in stored order.
 fn closing_references(path: &DesignComponentPath) -> Option<Vec<u64>> {
+    let mut frame = closing_run(path)?;
+    let count = frame.u32_le()?;
+    let count = frame
+        .counted(u64::from(count), LOCAL_REFERENCE_BYTES)?
+        .get();
+    (0..count)
+        .map(|_| local_path_reference(&mut frame))
+        .collect()
+}
+
+/// The occurrence numbers of the closing run of `path`, outermost first, where
+/// the run stores no reference.
+fn closing_numbers(path: &DesignComponentPath) -> Option<Vec<u32>> {
+    let mut frame = closing_run(path)?;
+    if frame.u32_le()? != 0 || frame.u8()? != NUMBERED_CHAIN {
+        return None;
+    }
+    let count = frame.u32_le()?;
+    let count = frame
+        .counted(u64::from(count), std::mem::size_of::<u32>())?
+        .get();
+    (0..count).map(|_| frame.u32_le()).collect()
+}
+
+/// The frame of `path` from the count of its closing references on.
+fn closing_run(path: &DesignComponentPath) -> Option<cadmpeg_core::decode::View<'_>> {
     use crate::layout::indexed_design_record_header as header;
-    use crate::layout::local_component_occurrence_prefix as occurrence;
     use cadmpeg_core::decode::View;
     use std::mem::{size_of, size_of_val};
 
-    const LOCAL_REFERENCE_BYTES: usize =
-        occurrence::PATH_DISCRIMINATOR - occurrence::COMPONENT_REFERENCE;
     let mut frame = View::over_retained(path.frame_bytes.as_ref());
     let length = frame.u32_le()?;
     let length = frame.counted(u64::from(length), 1)?.get();
@@ -703,13 +734,7 @@ fn closing_references(path: &DesignComponentPath) -> Option<Vec<u64>> {
         (1, None) => {}
         _ => return None,
     }
-    let count = frame.u32_le()?;
-    let count = frame
-        .counted(u64::from(count), LOCAL_REFERENCE_BYTES)?
-        .get();
-    (0..count)
-        .map(|_| local_path_reference(&mut frame))
-        .collect()
+    Some(frame)
 }
 
 impl<'a> Projector<'a> {
@@ -1407,8 +1432,11 @@ impl<'a> Projector<'a> {
                 .copied()
                 .filter(|record| record != target)
                 .collect::<BTreeSet<_>>();
-            let closing = root_instances
-                .and_then(|roots| paths::occurrence_chain(path, roots))
+            let closing = self
+                .sources
+                .components
+                .get(stream)
+                .and_then(|components| paths::occurrence_chain(path, components))
                 .filter(|chain| {
                     instances.iter().any(|instance| {
                         instance.stream == stream
@@ -2000,7 +2028,7 @@ impl<'a> Projector<'a> {
         }
         if self.path_poses.superseded != 0 {
             losses.push(F3dLossCode::LocalOccurrencePathPoseSuperseded.note(format!(
-                "{} component-path carrier(s) store an occurrence chain that the component structure does not contain; their poses are assumed to be older than the present container of the occurrence and stay native; {} occurrence(s) that no other carrier names take the placement in their present container (DR-1244)",
+                "{} component-path carrier(s) store an occurrence chain that the component structure does not contain; their poses are older than the present container of the occurrence and stay native; {} occurrence(s) that no other carrier names take the placement in their present container",
                 self.path_poses.superseded,
                 self.path_poses.superseded_instances.len()
             )));

@@ -14,6 +14,7 @@ use crate::layout::operation_table_header as header;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 
 const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
+const ACT_INSTANCE_TYPE_GUID: &str = "96E1B59A-1989-4493-AA92-67E6072135F6";
 pub(crate) const TYPE_GUID: &str = "549FBB80-B890-473E-A5C0-415D3D9BF4E6";
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-9;
@@ -395,6 +396,130 @@ pub(crate) fn read(
         }
     }
     Ok(table)
+}
+
+/// The occurrence record of each occurrence number, from the ACT instance
+/// records of the Design asset. A number of several occurrences names none.
+///
+/// An ACT instance record names the segment of its occurrence, which is unique
+/// in an asset with one Design stream; another asset states no number. An ACT
+/// stream that cannot be framed states none.
+pub(crate) fn occurrence_numbers(
+    scan: &crate::container::ContainerScan<'_>,
+) -> Result<BTreeMap<u32, u64>, CodecError> {
+    let designs = scan
+        .entries
+        .iter()
+        .filter(|entry| {
+            scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
+        })
+        .count();
+    if designs != 1 {
+        return Ok(BTreeMap::new());
+    }
+    let mut numbers = BTreeMap::<u32, Option<u64>>::new();
+    for entry in scan
+        .entries
+        .iter()
+        .filter(|entry| scan.is_act_stream(entry))
+    {
+        match stream_numbers(scan, &entry.name, &mut numbers) {
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Ok(()) | Err(_) => {}
+        }
+    }
+    Ok(numbers
+        .into_iter()
+        .filter_map(|(number, occurrence)| Some((number, occurrence?)))
+        .collect())
+}
+
+/// Add the occurrence numbers of the ACT stream `name` to `numbers`.
+fn stream_numbers(
+    scan: &crate::container::ContainerScan<'_>,
+    name: &str,
+    numbers: &mut BTreeMap<u32, Option<u64>>,
+) -> Result<(), CodecError> {
+    let Some(prefix) = name.strip_suffix("BulkStream.dat") else {
+        return Ok(());
+    };
+    let meta_name = format!("{prefix}MetaStream.dat");
+    if !scan.entries.iter().any(|entry| entry.name == meta_name) {
+        return Ok(());
+    }
+    let meta = scan.parsed_metastream(&meta_name)?;
+    let instances = meta
+        .types
+        .iter()
+        .filter(|ty| {
+            ty.type_guid
+                .as_str()
+                .eq_ignore_ascii_case(ACT_INSTANCE_TYPE_GUID)
+        })
+        .flat_map(|ty| ty.entities.values().copied())
+        .collect::<std::collections::BTreeSet<_>>();
+    let bytes = scan.entry_bytes(name)?;
+    for record in crate::metastream::primary_record_frames(&meta, bytes.len())? {
+        if !instances.contains(&record.entity_id) {
+            continue;
+        }
+        let Some((number, occurrence)) = bytes
+            .get(record.start..record.member_end)
+            .and_then(|body| instance_number(body, record.entity_id))
+        else {
+            continue;
+        };
+        numbers
+            .entry(number)
+            .and_modify(|found| *found = None)
+            .or_insert(Some(occurrence));
+    }
+    Ok(())
+}
+
+/// The occurrence number of the ACT instance record `body` of entity
+/// `entity`, with the Design record of its occurrence.
+fn instance_number(body: &[u8], entity: u64) -> Option<(u32, u64)> {
+    /// Bytes of an indexed header with a three-digit class tag.
+    const INDEXED_HEADER: usize = 11;
+    class_tag(body)?;
+    if u64::from(View::u32_le_at(body, header::RECORD_INDEX)?) != entity
+        || body.get(INDEXED_HEADER..INDEXED_HEADER + 4)? != [0; 4]
+    {
+        return None;
+    }
+    let (_, after_name) = lp_ascii_strict(body, INDEXED_HEADER + 4, 0..=64)?;
+    if body.get(after_name..after_name + 3)? != [0; 3] {
+        return None;
+    }
+    let mut at = after_name + 3;
+    let names = View::u32_le_at(body, at)?;
+    at += 4;
+    for _ in 0..bounded_len(u64::from(names), 5, body.len().checked_sub(at)?)? {
+        at = lp_ascii_strict(body, at, 1..=64)?.1;
+    }
+    if body.get(at) != Some(&0) {
+        return None;
+    }
+    at += 1;
+    if take_owned_reference(body, &mut at)?.into_local()? != (entity, None) {
+        return None;
+    }
+    match take_owned_reference(body, &mut at)? {
+        crate::bytes::Reference::Null | crate::bytes::Reference::Local { .. } => {}
+        _ => return None,
+    }
+    take_owned_reference(body, &mut at)?.into_local()?;
+    at = crate::bytes::lp_utf16_bounded(body, at, 1..=64)?.1;
+    if body.get(at) != Some(&0) {
+        return None;
+    }
+    at += 1;
+    let crate::bytes::Reference::CrossSegment { target, .. } = take_owned_reference(body, &mut at)?
+    else {
+        return None;
+    };
+    Some((View::u32_le_at(body, at)?, target))
 }
 
 fn register(
