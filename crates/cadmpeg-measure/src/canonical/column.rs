@@ -2253,10 +2253,9 @@ const FAST_WEIGHT_MAX_BITS: u64 = (1023_u64 + 200) << 52;
 const FAST_COORD_MIN_BITS: u64 = (1023_u64 - 200) << 52;
 const FAST_COORD_MAX_BITS: u64 = (1023_u64 + 400) << 52;
 const FAST_SETTLED: f64 = f64::from_bits((1023 - 20) << 52);
-/// `unit_roundoff / 5e-13` where `unit_roundoff = f64::EPSILON * 0.5 = 2^-53`.
-/// Multiplying by the rounding count `(2 * (pu + pv) + 30)` gives a strict
-/// `<= 5e-13` relative error bound (2× margin under `1e-12`, zero FMA).
-const SECOND_PARTIALS_ACCEPT_UNIT: f64 = (f64::EPSILON * 0.5) / POWER_MAX_REL_ERR;
+/// Exact acceptance unit matching `cadmpeg_ir::eval::fast_nurbs` (`2^-13`),
+/// giving a strict `<= 2^-40` (`9.09e-13 < 1e-12`) relative error bound.
+const SECOND_PARTIALS_ACCEPT_UNIT: f64 = f64::from_bits((1023 - 13) << 52);
 const FAST_SECOND_DEGREE_LIMIT: usize = 5;
 const FAST_SECOND_SUPPORT: usize = FAST_SECOND_DEGREE_LIMIT + 1;
 

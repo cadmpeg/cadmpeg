@@ -296,11 +296,6 @@ impl<'curve> CurveInverter<'curve> {
                 .map_or(BoundaryWitness::NoMatch, BoundaryWitness::Found)
         } else {
             nearest_boundary_witness(&boundaries, seed, tolerance, |parameter| {
-                if let Some(distance) =
-                    self.fast_position_distance(parameter, point, tolerance, 0.0)
-                {
-                    return Ok(Some(distance));
-                }
                 Ok(self
                     .position(ctx, parameter)?
                     .map(|position| position.distance(point)))

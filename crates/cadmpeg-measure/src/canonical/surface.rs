@@ -31,6 +31,10 @@ const FAST_LS_GRAM_DET_RATIO: f64 = 1.0e-12;
 /// Minimum retained fraction of operand magnitudes to reject severe cancellation.
 const FAST_LS_CANCEL_RATIO: f64 = 1.0e-3;
 
+/// Minimum retained fraction of `|du|*|rhs|` / `|dv|*|rhs|` before falling back
+/// to exact Shewchuk dot products (relaxed so near-orthogonal foot residuals stay fast).
+const FAST_LS_ORTHO_RATIO: f64 = 1.0e-10;
+
 /// Guarded binary64 2×2 Gram least-squares solver for Gauss-Newton steps
 /// (zero FMA), falling back to exact Shewchuk `least_squares_step` on
 /// ill-conditioned, non-normal, or cancelling frames.
@@ -58,8 +62,8 @@ pub(crate) fn fast_least_squares_step(
         let r_sq = rhs.x * rhs.x + rhs.y * rhs.y + rhs.z * rhs.z;
         let du_r = (g00 * r_sq).sqrt();
         let dv_r = (g11 * r_sq).sqrt();
-        let b0_ok = r_sq == 0.0 || b0.abs() >= FAST_LS_CANCEL_RATIO * du_r;
-        let b1_ok = r_sq == 0.0 || b1.abs() >= FAST_LS_CANCEL_RATIO * dv_r;
+        let b0_ok = r_sq == 0.0 || b0.abs() >= FAST_LS_ORTHO_RATIO * du_r;
+        let b1_ok = r_sq == 0.0 || b1.abs() >= FAST_LS_ORTHO_RATIO * dv_r;
         if b0_ok && b1_ok {
             let num_u = g11 * b0 - g01 * b1;
             let num_v = g00 * b1 - g01 * b0;
