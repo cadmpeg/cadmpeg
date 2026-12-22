@@ -3,9 +3,11 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{
-    block, body_selector, f64s, feature, isclass, objat, FFFEFF, PLANE_SELECTOR_TAIL, PMARK,
+    block, body_selector, f64s, feature, isclass, objat, FFFEFF, M12345, PLANE_SELECTOR_TAIL, PMARK,
 };
 use super::sketch;
+use crate::layout::macro_curve_component_tail as curve_tail;
+use crate::layout::three_sentinel_box_block as sentinel_box;
 
 /// The bytes between a macro feature's block and its mark record.
 const MACRO_HEAD: usize = 58;
@@ -40,6 +42,53 @@ fn macro_lead_words(r: &Reader<'_>, at: usize) -> Option<usize> {
     let end = at + MACRO_LEAD_HEAD.len() + 4 + 4 * words;
     (r.pu16(end).ok().map(u32::from) == Some(k) && objat(r, end + 2)).then_some(words)
 }
+
+/// Where `count` back-references that start at `at` end: a u16 index each, or u16 `0x7fff` and a
+/// u32 index.
+fn macro_references_end(r: &Reader<'_>, at: usize, count: usize) -> Option<usize> {
+    let mut end = at;
+    for _ in 0..count {
+        end += if r.pu16(end).ok()? == LONG_REFERENCE {
+            6
+        } else {
+            2
+        };
+    }
+    Some(end)
+}
+
+/// How far the handle block of a macro feature's face component can stand after the face.
+const MACRO_FACE_HANDLE_REACH: usize = 64;
+
+/// The bytes after that block's box: u32 `0` and two u32.
+const MACRO_FACE_WORDS: usize = 12;
+
+/// Where the box of a macro feature's face component ends: within [`MACRO_FACE_HANDLE_REACH`]
+/// bytes, three i32 `-12345`, u32 `0`, the version, twelve zero bytes, four f64, u32 `0` and two
+/// u32. An object at the reader leaves the bytes to that object.
+fn face_box_end(r: &Reader<'_>) -> Option<usize> {
+    if objat(r, r.p) {
+        return None;
+    }
+    let run = r.find(&M12345, r.p, r.p + MACRO_FACE_HANDLE_REACH + M12345.len())?;
+    let values = run + sentinel_box::BOX;
+    let end = run + sentinel_box::LEN + MACRO_FACE_WORDS;
+    (sketch::three_sentinel_head_at(r, run)
+        && (0..4).all(|i| r.pf64(values + 8 * i).is_ok_and(f64::is_finite))
+        && r.zeros(run + sentinel_box::LEN, 4))
+    .then_some(end)
+}
+
+/// Whether the bytes after an edge's curve reference stand at the reader: a flag byte, two i32
+/// `-1` and six zero bytes.
+fn curve_tail_at(r: &Reader<'_>) -> bool {
+    r.byte(r.p + curve_tail::FLAG).is_ok_and(|flag| flag <= 1)
+        && r.eq(r.p + curve_tail::MINUS_ONES, &curve_tail::MINUS_ONES_VALUE)
+        && r.zeros(r.p + curve_tail::ZEROS, curve_tail::LEN - curve_tail::ZEROS)
+}
+
+/// The u16 that opens a long back-reference.
+const LONG_REFERENCE: u16 = 0x7fff;
 
 /// The words before a macro feature's component, before a u32 flag and u16 `1`.
 const MACRO_COMPONENT_LEAD: [u8; 16] = [4, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
@@ -176,16 +225,18 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     let counted = if macro_lead_words(r, lead).is_some() {
         Some(None)
     } else {
-        (ids > 0 && macro_lead_words(r, lead + 2 + 2 * ids).is_some()).then_some(Some(ids))
+        macro_references_end(r, lead + 2, ids)
+            .filter(|&end| ids > 0 && macro_lead_words(r, end).is_some())
+            .map(|_| Some(ids))
     };
     let component = if let Some(ids) = counted {
-        // An optional u16 count and that many u16 identifiers, then the counted lead.
+        // An optional u16 count and that many back-references, then the counted lead.
         r.skip(z);
         let mut values = Vec::new();
         if let Some(ids) = ids {
             r.skip(2);
             for _ in 0..ids {
-                values.push(V::from(r.u16()?));
+                values.push(V::from(super::feature::short_or_long_ref(r)?));
             }
         }
         let k = macro_lead_words(r, r.p).ok_or_else(|| bad("macro feature lead"))?;
@@ -200,6 +251,12 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
                 break;
             }
             values.push(V::from(r.ptr(None)?));
+            if curve_tail_at(r) {
+                r.skip(curve_tail::LEN);
+            } else if let Some(end) = face_box_end(r) {
+                // After a face reference: its handle block, its box, u32 `0` and two u32.
+                r.p = end;
+            }
         }
         V::List(values)
     } else if r.eq(lead, &MACRO_COMPONENT_LEAD)
@@ -307,7 +364,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::macro_mesh;
+    use super::{curve_tail_at, face_box_end, macro_mesh, macro_references_end, Reader, M12345};
     use crate::test_support::carchive::reader_over;
 
     #[test]
@@ -335,5 +392,52 @@ mod tests {
         assert_eq!(reader.macro_meshes, vec![(2, 1)]);
         reader.restore(snap);
         assert!(reader.macro_meshes.is_empty());
+    }
+
+    fn with_bytes<T>(bytes: &[u8], read: impl FnOnce(&Reader<'_>) -> T) -> T {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        read(&reader_over(&ctx, bytes))
+    }
+
+    #[test]
+    fn a_components_lead_counts_references_of_either_length() {
+        let bytes = [
+            0xd4, 0x57, 0xff, 0x7f, 0x35, 0x24, 1, 0, 0x73, 0x5b, 0xff, 0x7f,
+        ];
+        with_bytes(&bytes, |r| {
+            assert_eq!(macro_references_end(r, 0, 3), Some(10));
+            assert_eq!(macro_references_end(r, 0, 1), Some(2));
+            assert_eq!(macro_references_end(r, 10, 2), None);
+        });
+    }
+
+    #[test]
+    fn a_face_component_can_write_its_box_before_the_value_map() {
+        let mut bytes = vec![0; 20];
+        bytes.extend_from_slice(&M12345);
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&11000_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 12]);
+        for value in [-1.0_f64, 1.0, 1.0, -1.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for word in [0_u32, 0x358d, 0x3170] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        let end = bytes.len();
+        bytes.extend_from_slice(&[9, 0, 0xff, 0xfe, 0xff, 0]);
+        with_bytes(&bytes, |r| assert_eq!(face_box_end(r), Some(end)));
+        bytes[36] = 1;
+        with_bytes(&bytes, |r| assert_eq!(face_box_end(r), None));
+    }
+
+    #[test]
+    fn a_curve_component_ends_with_a_flag_two_minus_ones_and_six_zero_bytes() {
+        let mut bytes = vec![0];
+        bytes.extend_from_slice(&[0xff; 8]);
+        bytes.extend_from_slice(&[0; 6]);
+        with_bytes(&bytes, |r| assert!(curve_tail_at(r)));
+        bytes[0] = 2;
+        with_bytes(&bytes, |r| assert!(!curve_tail_at(r)));
     }
 }

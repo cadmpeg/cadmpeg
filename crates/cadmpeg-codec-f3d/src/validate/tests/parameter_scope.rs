@@ -304,6 +304,61 @@ fn assembly_datum_envelope_accepts_a_registered_joint_origin_carrier() {
         }
         native.design_record_headers.last_mut().unwrap().byte_offset += 1;
         assert_invalid(&native);
+
+        let refused = |native: &F3dNative| {
+            findings(native).iter().any(|finding| {
+                finding.check == cadmpeg_ir::report::check::Check::NativeLinks
+                    && finding.entity.as_deref()
+                        == Some(native.design_parameter_scopes[0].id.as_str())
+            })
+        };
+        let mut placed = counted;
+        placed.design_parameter_scopes.remove(0);
+        placed.design_parameter_owners.clear();
+        let evidence = |native: &mut F3dNative, frame_length, flip| {
+            let evidence = carrier_evidence(&mut native.design_parameter_scopes[0]);
+            evidence.frame_length = frame_length;
+            evidence.prefix[56] = flip;
+        };
+        for (flip, admitted) in [(0, true), (1, true), (2, false)] {
+            evidence(&mut placed, 399, flip);
+            assert_eq!(refused(&placed), !admitted, "JointOrigin flip {flip}");
+        }
+
+        let frame = placed.design_parameter_scopes[0]
+            .joint_origin_frame()
+            .cloned();
+        placed.design_parameter_scopes[0]
+            .try_edit(|draft| draft.payload = DesignScopePayload::CoordinateSystem(frame))
+            .unwrap();
+        let mut system = placed.clone();
+        system.design_types[0] = type_row(
+            0,
+            "4AE62DA3-1846-4C99-8B7F-41F09A397353",
+            0,
+            u64::from(placed.design_parameter_scopes[0].record_index),
+        );
+        evidence(&mut placed, 421, 0);
+        assert!(
+            refused(&placed),
+            "a CoordinateSystem of the JointOrigin type"
+        );
+        for (frame_length, flip, admitted) in [
+            (410, 0, true),
+            (421, 0, true),
+            (432, 0, true),
+            (443, 0, true),
+            (421, 1, false),
+            (399, 0, false),
+            (454, 0, false),
+        ] {
+            evidence(&mut system, frame_length, flip);
+            assert_eq!(
+                refused(&system),
+                !admitted,
+                "CoordinateSystem of {frame_length} bytes with byte {flip}"
+            );
+        }
     });
 }
 

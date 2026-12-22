@@ -571,6 +571,7 @@ pub(crate) fn feature_document_streams(
 }
 
 /// A member of a synthetic profile.
+#[derive(Clone, Copy)]
 pub(crate) enum Member2d {
     /// A line from (x0, y0) to (x1, y1).
     Line([f64; 4]),
@@ -578,6 +579,8 @@ pub(crate) enum Member2d {
     Circle([f64; 3]),
     /// An arc by centre x, y, radius, start angle and end angle.
     Arc([f64; 5]),
+    /// An arc with its direction byte.
+    DirectedArc([f64; 5], u8),
     /// A keypoint.
     Keypoint,
     /// A constraint.
@@ -643,7 +646,8 @@ pub(crate) fn profile_group(
             }
             Member2d::Line(values) => (8, curve_body(&values[..], 42)),
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),
-            Member2d::Arc(values) => (10, arc_body(values)),
+            Member2d::Arc(values) => (10, arc_body(values, 1)),
+            Member2d::DirectedArc(values, direction) => (10, arc_body(values, *direction)),
             Member2d::Keypoint => (11, vec![0; 8]),
             Member2d::Deleted => (DELETED_FORM, Vec::new()),
             Member2d::Constraint => (12, vec![0; 8]),
@@ -698,9 +702,10 @@ fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
     body
 }
 
-fn arc_body(values: &[f64; 5]) -> Vec<u8> {
+fn arc_body(values: &[f64; 5], direction: u8) -> Vec<u8> {
     let mut body = vec![0_u8; 51 - 8];
     put_reals(&mut body, 10, &values[..3]);
+    body[34 - 8] = direction;
     put_reals(&mut body, 35, &values[3..]);
     body
 }
@@ -1003,15 +1008,41 @@ pub(crate) fn extent_document_with_streams(
     slots: Slots,
     streams: &[(&str, Vec<u8>)],
 ) -> Vec<u8> {
+    extent_document_with_profile_side(function, frame, 200, members, slots, Slot::Empty, streams)
+}
+
+pub(crate) fn extent_document_with_profile_side(
+    function: &str,
+    frame: &ProfileFrame,
+    first_member: u32,
+    members: &[Member2d],
+    slots: Slots,
+    profile_side: Slot,
+    streams: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
     let end = body.len() - 72 - 4;
     body.resize(end + 216 + 4, 0);
-    let mut extra = profile_group(EXTENT_SET, frame, 1, 200, members);
+    let mut classes = EXTENT_CLASSES.to_vec();
+    let mut extra = profile_group(EXTENT_SET, frame, 1, first_member, members);
+    // The profile group numbers these two classes by another class list.
+    for (form, class) in [(14, "CLSID_JBspCurve2d"), (17, "CLSID_JHole2d")] {
+        let index = classes.len();
+        let mut used = false;
+        for object in extra.iter_mut().filter(|object| object.form == form) {
+            object.form = index.try_into().unwrap();
+            used = true;
+        }
+        if used {
+            classes.push(class);
+        }
+    }
     let table = [
         (100, slots.kind),
         (128, slots.side),
         (184, slots.third),
         (212, slots.angle),
+        (156, profile_side),
     ];
     for (index, (after, slot)) in table.into_iter().enumerate() {
         let id = SLOT_OBJECT + u32::try_from(index).unwrap();
@@ -1046,7 +1077,7 @@ pub(crate) fn extent_document_with_streams(
             }
         }
     }
-    feature_with_streams(body, extra, &EXTENT_CLASSES, streams)
+    feature_with_streams(body, extra, &classes, streams)
 }
 
 /// A feature of `count` profiles. Profile `broken` has a frame without a

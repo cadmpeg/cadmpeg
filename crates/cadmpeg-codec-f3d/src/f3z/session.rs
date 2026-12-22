@@ -63,7 +63,12 @@ impl F3zMember {
 /// Most members [`F3zSession::decode_reachable_members`] decodes at once. Each
 /// decode holds its member's expanded entries until it ends, and every result
 /// stays until composition takes it.
-const MEMBER_WORKERS: usize = 8;
+const MEMBER_WORKERS: usize = 4;
+
+/// Most uncompressed member working bytes allowed in flight at once during
+/// parallel member pre-decode so several large members do not collide.
+const MEMBER_INFLIGHT_WEIGHT_BUDGET: u64 = 128 << 20;
+const MEMBER_INFLIGHT_WEIGHT_WINDOW: usize = 128 << 20;
 
 /// An independent member result, including its report body and resource trace.
 ///
@@ -370,20 +375,83 @@ impl<'a> F3zSession<'a> {
     /// [`Self::decode_reachable_members`] on up to `workers` threads. Returns
     /// no result where one thread would decode every member.
     fn decode_reachable_members_on(&self, workers: usize) -> BTreeMap<String, F3zDecodedMember> {
+        struct InflightGuard<'a> {
+            lock: &'a std::sync::Mutex<(u64, usize)>,
+            cvar: &'a std::sync::Condvar,
+            weight: u64,
+        }
+        impl Drop for InflightGuard<'_> {
+            fn drop(&mut self) {
+                let mut guard = self
+                    .lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(next_bytes) = guard.0.checked_sub(self.weight) {
+                    guard.0 = next_bytes;
+                }
+                if let Some(next_count) = guard.1.checked_sub(1) {
+                    guard.1 = next_count;
+                }
+                self.cvar.notify_all();
+            }
+        }
         let mut decoded = BTreeMap::new();
         let reachable = self.reachable_members();
         if workers < 2 || reachable.len() < 2 {
             return decoded;
         }
+        let weights: Vec<u64> = reachable
+            .iter()
+            .map(|&id| self.member_working_bytes(id))
+            .collect();
+        let inflight = std::sync::Mutex::new((0_u64, 0_usize));
+        let slot_free = std::sync::Condvar::new();
+        let lock = || {
+            inflight
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
         cadmpeg_core::parallelism::stream(
             reachable.len(),
             workers,
             cadmpeg_core::parallelism::Window {
-                items: reachable.len(),
-                weight: usize::MAX,
+                items: workers.checked_mul(2).unwrap_or(reachable.len()),
+                weight: MEMBER_INFLIGHT_WEIGHT_WINDOW,
             },
-            |at| self.decode_member(reachable[at]),
-            |_| 0,
+            |at| {
+                let weight = weights[at];
+                let _guard = {
+                    let mut guard = lock();
+                    while guard.1 > 0
+                        && guard
+                            .0
+                            .checked_add(weight)
+                            .is_none_or(|sum| sum > MEMBER_INFLIGHT_WEIGHT_BUDGET)
+                    {
+                        guard = slot_free
+                            .wait(guard)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    }
+                    if let (Some(bytes), Some(count)) =
+                        (guard.0.checked_add(weight), guard.1.checked_add(1))
+                    {
+                        guard.0 = bytes;
+                        guard.1 = count;
+                    }
+                    InflightGuard {
+                        lock: &inflight,
+                        cvar: &slot_free,
+                        weight,
+                    }
+                };
+                self.decode_member(reachable[at])
+            },
+            |member| {
+                member.as_ref().map_or(0, |m| {
+                    let raw = self.member_working_bytes(&m.id);
+                    usize::try_from(raw).unwrap_or(MEMBER_INFLIGHT_WEIGHT_WINDOW)
+                })
+            },
             |_, member| {
                 if let Ok(member) = member {
                     decoded.insert(member.id.clone(), member);
@@ -392,6 +460,21 @@ impl<'a> F3zSession<'a> {
             },
         );
         decoded
+    }
+
+    fn member_working_bytes(&self, id: &str) -> u64 {
+        if let Some(ClassifiedMember::Scanned {
+            working_bytes: Some(bytes),
+            ..
+        }) = self.archive.members.get(id)
+        {
+            return *bytes;
+        }
+        self.members
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| m.bytes.checked_mul(8))
+            .unwrap_or(MEMBER_INFLIGHT_WEIGHT_BUDGET)
     }
 
     /// The decodable members that the model root reaches through member
