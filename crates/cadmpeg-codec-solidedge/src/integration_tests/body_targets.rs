@@ -77,7 +77,7 @@ fn join_and_cut_targets_use_the_shared_input_body_proof() {
 }
 
 #[test]
-fn the_sole_body_record_states_the_target_of_a_listed_cut_after_a_pattern() {
+fn the_sole_body_record_states_the_target_of_a_listed_cut_between_patterns() {
     let cut = feature_id(2);
     let bytes = extent_document(
         "JMCutoutFunction",
@@ -112,6 +112,7 @@ fn the_sole_body_record_states_the_target_of_a_listed_cut_after_a_pattern() {
         entry(0, function("JMProtrusionFunction")),
         entry(1, Kind::Group),
         entry(2, function("JMCutoutFunction")),
+        entry(3, Kind::Group),
     ];
     let record = |creator, features: &[u32]| DesignBody {
         creator,
@@ -126,7 +127,7 @@ fn the_sole_body_record_states_the_target_of_a_listed_cut_after_a_pattern() {
             Some(record(0, &[0, 2])),
             [
                 &listed[..],
-                &[entry(3, function("JMBodyStateToggleAssocFunction"))],
+                &[entry(4, function("JMBodyStateToggleAssocFunction"))],
             ]
             .concat(),
             false,
