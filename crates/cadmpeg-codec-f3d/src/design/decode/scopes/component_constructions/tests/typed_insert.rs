@@ -62,23 +62,23 @@ fn typed_insert_scope_reads_identity_relation_and_transform() {
     let bytes = typed_scope_prefix(20, 17, matrix);
     assert_eq!(bytes.len(), 290);
     assert_eq!(
-        super::super::exact_typed_matrix_insert_scope(&bytes, 0, 20),
-        Some((matrix.try_into().unwrap(), 86, 17))
+        super::super::exact_typed_insert_scope(&bytes, 0, 20, false),
+        Some((matrix.try_into().unwrap(), Some(86), 17))
     );
-    assert!(super::super::exact_typed_matrix_insert_scope(&bytes, 0, 21).is_none());
+    assert!(super::super::exact_typed_insert_scope(&bytes, 0, 21, false).is_none());
     for offset in [11, 29, 33, 42, 82, 84, 85, 214] {
         let mut changed = bytes.clone();
         changed[offset] ^= 2;
         assert!(
-            super::super::exact_typed_matrix_insert_scope(&changed, 0, 20).is_none(),
+            super::super::exact_typed_insert_scope(&changed, 0, 20, false).is_none(),
             "byte {offset}"
         );
     }
     let mut other_type = bytes.clone();
     other_type[46..82].copy_from_slice(COMPANION_TYPE_GUID.as_bytes());
-    assert!(super::super::exact_typed_matrix_insert_scope(&other_type, 0, 20).is_none());
+    assert!(super::super::exact_typed_insert_scope(&other_type, 0, 20, false).is_none());
     for end in 0..bytes.len() {
-        assert!(super::super::exact_typed_matrix_insert_scope(&bytes[..end], 0, 20).is_none());
+        assert!(super::super::exact_typed_insert_scope(&bytes[..end], 0, 20, false).is_none());
     }
 }
 
@@ -114,5 +114,54 @@ fn typed_insert_relation_names_the_carrier_and_the_scope() {
         let mut other = typed_relation(carrier_type, scope_type, 30);
         header(&mut other, *b"289", 30);
         assert!(super::super::typed_component_insert_relation(&other, 0, scope_at, 30).is_none());
+    }
+}
+
+#[test]
+fn typed_insert_scope_variants_read_only_as_variants() {
+    let matrix = [
+        [1.0, 0.0, 0.0, 2.5],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let documented = typed_scope_prefix(20, 17, matrix);
+    // Nine zero bytes and `01 00 00 00 00` before the identity move every
+    // later field four bytes later.
+    let mut marked = documented[..20].to_vec();
+    marked.extend_from_slice(&[1, 0, 0, 0, 0]);
+    marked.extend_from_slice(&documented[21..]);
+    assert_eq!(marked.len(), 294);
+    // `01 01` stores no transform: the null GUID starts at offset 86.
+    let mut identity = documented[..84].to_vec();
+    identity.extend_from_slice(&[1, 1]);
+    identity.extend_from_slice(&documented[214..]);
+    assert_eq!(identity.len(), 162);
+    let read =
+        |bytes: &[u8], variants| super::super::exact_typed_insert_scope(bytes, 0, 20, variants);
+    assert_eq!(
+        read(&marked, true),
+        Some((matrix.try_into().unwrap(), Some(90), 17))
+    );
+    assert_eq!(
+        read(&identity, true),
+        Some((
+            crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+            None,
+            17
+        ))
+    );
+    assert_eq!(read(&documented, true), read(&documented, false));
+    assert!(read(&marked, false).is_none());
+    assert!(read(&identity, false).is_none());
+    // Fourteen zero bytes, or the marker without its zero word, are no head.
+    let mut fourteen = marked.clone();
+    fourteen[20] = 0;
+    assert!(read(&fourteen, true).is_none());
+    let mut other_marker = marked.clone();
+    other_marker[21] = 1;
+    assert!(read(&other_marker, true).is_none());
+    for end in 0..identity.len() {
+        assert!(read(&identity[..end], true).is_none());
     }
 }

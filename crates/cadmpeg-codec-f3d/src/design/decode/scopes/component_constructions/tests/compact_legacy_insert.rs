@@ -6,22 +6,22 @@ use cadmpeg_core::decode::u64_from_index;
 
 use crate::records::feature::scope::DesignParameterScope;
 
-const ROLE: &str = "b2231f72-46dc-40fa-b8e8-10cd208d7df8";
-const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
-const TRANSFORM: [[f64; 4]; 4] = [
+pub(super) const ROLE: &str = "b2231f72-46dc-40fa-b8e8-10cd208d7df8";
+pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
+pub(super) const TRANSFORM: [[f64; 4]; 4] = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
     [0.0, 0.0, 1.0, 2.5],
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-fn header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
+pub(super) fn header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
     bytes.extend_from_slice(&3_u32.to_le_bytes());
     bytes.extend_from_slice(&class_tag);
     bytes.extend_from_slice(&record_index.to_le_bytes());
 }
 
-fn legacy_target(bytes: &mut Vec<u8>) {
+pub(super) fn legacy_target(bytes: &mut Vec<u8>) {
     bytes.push(1);
     bytes.extend_from_slice(&159_u64.to_le_bytes());
     bytes.push(1);
@@ -33,7 +33,7 @@ fn legacy_target(bytes: &mut Vec<u8>) {
 }
 
 /// A compact legacy typed placement with identity flag `0`.
-fn compact_carrier(ordinal: u32, matrix: [[f64; 4]; 4]) -> Vec<u8> {
+pub(super) fn compact_carrier(ordinal: u32, matrix: [[f64; 4]; 4]) -> Vec<u8> {
     let mut bytes = Vec::new();
     header(&mut bytes, *b"298", 10);
     bytes.extend_from_slice(&[0; 8]);

@@ -7,6 +7,7 @@ use crate::test_support::lp_utf16;
 
 mod compact_legacy_insert;
 mod partial_placement;
+mod tail_form_insert;
 mod typed_insert;
 
 fn tested_component_insert_construction(

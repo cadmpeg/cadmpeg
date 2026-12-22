@@ -4869,6 +4869,16 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
+### DR-1290. Component Insert frames outside the generation map
+
+**Question.** Does the scope tail of a `Component Insert` frame change the relation, the carrier or the placement of the insert?
+
+**Known.** `f3d.md` §3.1 gives the `Component Insert` generation map and the prologues of its frames. Frames also occur whose prologue is the prologue of a frame of the map and whose fixed scope tail has another of the allowed lengths: a 76-byte tail where the map has the 77-byte tail, a 77- or 87-byte tail where the map has the other, and a 78-byte tail where the map has the 88-byte tail. Their sole reference names a relation of the same generation as the frames of the map with the same prologue and a tail of the same generation: 57 bytes for the 76-, 77- and 87-byte tails, 58 bytes for the 78- and 88-byte tails. The relation names the scope by its last reference, and its first reference names a carrier of type `CE2913AA-CFE0-4F04-9102-24424ED3BCFA`. In the 76-byte tail, the reference at tail offset 19 is followed by the preceding history-state identity at tail offset 30; the 77- and 78-byte tails store a zero byte at offset 30 and the identity at offset 31; the 87- and 88-byte tails store a second marked reference at offset 30. Typed frames with the 196-byte typed tail also occur with the nine-zero-byte and `01 00 00 00 00` head and with the `01 01` identity placement; their relation is the 177-byte typed relation. The decoder reads such a frame as the frame of the map with the same prologue (`f3d.md` §3.1) and charges `feature.component-insert-frame-form-assumed`.
+
+**Need.** For each serializer generation that writes the 57-byte relation, and for the generation that writes the 58-byte relation, a document that inserts one external component at a translated position, saved before and after the item that the second marked tail reference names changes, and a document whose insert keeps a null second tail reference. Compare the relation, the carrier role, the carrier matrix and the occurrence pose of the insert in each save.
+
+**Conflict.** None.
+
 ### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
 
 **Question.** What are the binary layout and semantics of untyped T-spline cage records such as `105isolate`, and how do radial symmetry pair identifiers map unambiguously to cage topology?

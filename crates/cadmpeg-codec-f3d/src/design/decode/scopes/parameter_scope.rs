@@ -1274,7 +1274,21 @@ fn decode_header_chunk(
             alignment.form = Some(form);
         }
         {
-            let construction = exact_component_insert_construction(bytes, records, &scope)?;
+            let mut construction = exact_component_insert_construction(bytes, records, &scope)?;
+            if construction.is_none() {
+                if let Some((value, form)) =
+                    super::component_constructions::tail_form_component_insert_construction(
+                        bytes, records, &scope,
+                    )?
+                {
+                    losses.push(crate::loss::F3dLossCode::FeatureComponentInsertFrameFormAssumed.note(format!(
+                        "{}: the {}-byte Component Insert frame is read as the {form}-byte frame with the same prologue; its scope tail is assumed not to change the insert (DR-1290).",
+                        scope.id,
+                        scope.canonical_name_frame_length().unwrap_or_default(),
+                    )));
+                    construction = Some(value);
+                }
+            }
             let unresolved_placement = construction
                 .is_none()
                 .then(|| {

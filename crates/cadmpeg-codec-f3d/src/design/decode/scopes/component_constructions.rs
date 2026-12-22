@@ -40,7 +40,218 @@ pub(super) fn exact_component_insert_construction(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
 ) -> Result<Option<DesignComponentInsertConstruction>, CodecError> {
-    let parsed = (|| {
+    scope
+        .canonical_name_frame_length()
+        .and_then(|frame_length| {
+            component_insert_construction_as(bytes, records, scope, frame_length, false)
+        })
+        .transpose()
+}
+
+/// The construction of a `Component Insert` scope whose prologue and scope
+/// tail form no frame of the generation map, read as the mapped frame with
+/// the same prologue and a tail of the same relation generation, and that
+/// frame's length.
+///
+/// The 76-, 77- and 87-byte tails name the 57-byte relation, and the 78- and
+/// 88-byte tails the 58-byte relation. A typed prologue with the 196-byte
+/// typed tail is read as the typed frame. The scope has a construction only
+/// when exactly one such frame decodes it.
+pub(super) fn tail_form_component_insert_construction(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+) -> Result<Option<(DesignComponentInsertConstruction, u64)>, CodecError> {
+    let Some((frame_length, prologue, tail)) = unmapped_component_insert_frame(bytes, scope) else {
+        return Ok(None);
+    };
+    if prologue.typed {
+        let form = assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH;
+        return Ok(
+            component_insert_construction_as(bytes, records, scope, form, true)
+                .transpose()?
+                .map(|construction| (construction, form)),
+        );
+    }
+    let generation: &[u64] = if TAILS_WITH_57_BYTE_RELATION.contains(&tail) {
+        &TAILS_WITH_57_BYTE_RELATION
+    } else {
+        &TAILS_WITH_58_BYTE_RELATION
+    };
+    let mut decoded = None;
+    for &mapped_tail in prologue.mapped_tails() {
+        if !generation.contains(&mapped_tail) {
+            continue;
+        }
+        let Some(form) = (frame_length - tail).checked_add(mapped_tail) else {
+            continue;
+        };
+        let Some(construction) =
+            component_insert_construction_as(bytes, records, scope, form, false).transpose()?
+        else {
+            continue;
+        };
+        if decoded.is_some() {
+            return Ok(None);
+        }
+        decoded = Some((construction, form));
+    }
+    Ok(decoded)
+}
+
+const TAILS_WITH_57_BYTE_RELATION: [u64; 3] = [76, 77, 87];
+const TAILS_WITH_58_BYTE_RELATION: [u64; 2] = [78, 88];
+const TYPED_SCOPE_TAIL: u64 = 196;
+
+/// The canonical frame length, prologue and scope-tail length of an unlabeled
+/// `Component Insert` scope whose prologue reads from its bytes and whose
+/// tail length the fixed scope tails allow, when the generation map lists no
+/// frame of that prologue with that tail.
+fn unmapped_component_insert_frame(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+) -> Option<(u64, InsertPrologue, u64)> {
+    if scope.kind() != scope::DesignFeatureKind::ComponentInsert
+        || scope.reference_members().len() != 1
+        || scope.label.is_some()
+    {
+        return None;
+    }
+    let frame_length = scope.canonical_name_frame_length()?;
+    let tail = scope
+        .paired_byte_offset()
+        .checked_sub(scope.feature_ordinal_offset())?;
+    let prologue = InsertPrologue::read(bytes, scope)?;
+    let allowed = if prologue.typed {
+        tail == TYPED_SCOPE_TAIL
+    } else {
+        TAILS_WITH_57_BYTE_RELATION.contains(&tail) || TAILS_WITH_58_BYTE_RELATION.contains(&tail)
+    };
+    (allowed && !prologue.mapped_tails().contains(&tail) && frame_length > tail).then_some((
+        frame_length,
+        prologue,
+        tail,
+    ))
+}
+
+/// The fields before the null component GUID that select a `Component
+/// Insert` scope form, read from the scope bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InsertPrologue {
+    head: InsertPrologueHead,
+    typed: bool,
+    matrix: bool,
+}
+
+/// The bytes between the primary header and the occurrence identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InsertPrologueHead {
+    /// Ten zero bytes; the identity is at offset 21.
+    TenZero,
+    /// Fourteen zero bytes; the identity is at offset 25.
+    FourteenZero,
+    /// Nine zero bytes and `01 00 00 00 00`; the identity is at offset 25.
+    Marked,
+    /// Nine zero bytes, `01 00 00 00 00` and four zero bytes; the identity is
+    /// at offset 29.
+    MarkedShifted,
+}
+
+impl InsertPrologue {
+    fn read(bytes: &[u8], scope: &DesignParameterScope) -> Option<Self> {
+        let start = usize::try_from(scope.byte_offset()).ok()?;
+        let relation_record_index = *scope.reference_members().values().next()?;
+        let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
+        let (head, identity_at) =
+            if bytes.get(start + 11..start + 25)? == [0; 14] && bytes.get(start + 37) == Some(&1) {
+                (InsertPrologueHead::FourteenZero, 25)
+            } else if bytes.get(start + 11..start + 21)? == [0; 10] {
+                (InsertPrologueHead::TenZero, 21)
+            } else if bytes.get(start + 11..start + 20)? == [0; 9]
+                && bytes.get(start + 20..start + 25)? == [1, 0, 0, 0, 0]
+            {
+                if bytes.get(start + 25..start + 29)? == [0; 4]
+                    && bytes.get(start + 37..start + 41)? == [0; 4]
+                    && bytes.get(start + 41) == Some(&1)
+                {
+                    (InsertPrologueHead::MarkedShifted, 29)
+                } else {
+                    (InsertPrologueHead::Marked, 25)
+                }
+            } else {
+                return None;
+            };
+        let relation_at = start + identity_at + 12;
+        if bytes.get(start + identity_at + 8..relation_at)? != [0; 4] {
+            return None;
+        }
+        let typed = bytes.get(relation_at + 5..relation_at + 11)? != [0; 6];
+        let flags_at = if typed {
+            let (target, type_guid) = typed_local_reference(bytes, relation_at)?;
+            if target != relation_record_index
+                || !type_guid
+                    .eq_ignore_ascii_case(assembly_features::DERIVED_INSTANCE_RELATION_TYPE_GUID)
+            {
+                return None;
+            }
+            relation_at + crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+        } else {
+            if bytes.get(relation_at) != Some(&1)
+                || View::u32_le_at(bytes, relation_at + 1)? != relation_record_index
+            {
+                return None;
+            }
+            relation_at + 11
+        };
+        let (matrix, null_guid_at) = match bytes.get(flags_at..flags_at + 2)? {
+            [1, 1] => (false, flags_at + 2),
+            [1, 0] => {
+                rigid_transform_at(bytes, flags_at + 2)?;
+                (true, flags_at + 2 + 128)
+            }
+            _ => return None,
+        };
+        let after_null_guid =
+            fixed_utf16_ascii_eq(bytes, null_guid_at, NULL_COMPONENT_INSERT_GUID)?;
+        (after_null_guid.checked_add(3)? == table_at
+            && bytes.get(after_null_guid..table_at)? == [0; 3])
+            .then_some(Self {
+                head,
+                typed,
+                matrix,
+            })
+    }
+
+    /// The scope-tail lengths of the frames that the generation map lists
+    /// with this prologue.
+    fn mapped_tails(self) -> &'static [u64] {
+        use InsertPrologueHead::{FourteenZero, Marked, MarkedShifted, TenZero};
+        match (self.typed, self.head, self.matrix) {
+            (true, TenZero, true) => &[TYPED_SCOPE_TAIL],
+            (true, _, _) => &[],
+            (false, TenZero, true) => &[77, 87],
+            (false, TenZero, false) => &[76, 77, 87],
+            (false, Marked, true) => &[77, 87],
+            (false, Marked, false) => &[77],
+            (false, FourteenZero, true) => &[87, 88],
+            (false, FourteenZero, false) => &[77, 87, 88],
+            (false, MarkedShifted, true) => &[77, 88],
+            (false, MarkedShifted, false) => &[87, 88],
+        }
+    }
+}
+
+/// The construction of `scope` read as the `frame_length`-byte form of the
+/// generation map. `typed_prologues` also admits the marked head and the
+/// identity placement in the typed form.
+fn component_insert_construction_as(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    frame_length: u64,
+    typed_prologues: bool,
+) -> Option<Result<DesignComponentInsertConstruction, CodecError>> {
+    (|| {
         let start = usize::try_from(scope.byte_offset()).ok()?;
         let relation_record_index = *scope.reference_members().values().next()?;
         if scope.kind() != scope::DesignFeatureKind::ComponentInsert
@@ -48,7 +259,6 @@ pub(super) fn exact_component_insert_construction(
         {
             return None;
         }
-        let frame_length = scope.canonical_name_frame_length()?;
         let mut carrier_form = InsertCarrierForm::Standard;
         let (transform, transform_at, occurrence_identity) =
             match (frame_length, scope.paired_class_tag.as_str()) {
@@ -200,9 +410,7 @@ pub(super) fn exact_component_insert_construction(
                 }
                 (assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH, _) => {
                     carrier_form = InsertCarrierForm::TypedRepeatedTarget;
-                    let (transform, transform_at, occurrence_identity) =
-                        exact_typed_matrix_insert_scope(bytes, start, relation_record_index)?;
-                    (transform, Some(transform_at), occurrence_identity)
+                    exact_typed_insert_scope(bytes, start, relation_record_index, typed_prologues)?
                 }
                 _ => return None,
             };
@@ -237,7 +445,8 @@ pub(super) fn exact_component_insert_construction(
                 vec![(role, role_offset, carrier_transform_offset)],
             )
         } else if matches!(frame_length, 272 | 276 | 400 | 404) {
-            let carrier_record_index = standard_relation_carrier(bytes, relation_at, scope)?;
+            let carrier_record_index =
+                standard_relation_carrier(bytes, relation_at, scope, frame_length)?;
             let mut placements = Vec::new();
             if frame_length != 404 {
                 let carrier_at =
@@ -362,7 +571,8 @@ pub(super) fn exact_component_insert_construction(
                 [(role, role_offset, None)].into_iter().collect::<Vec<_>>(),
             )
         } else {
-            let carrier_record_index = standard_relation_carrier(bytes, relation_at, scope)?;
+            let carrier_record_index =
+                standard_relation_carrier(bytes, relation_at, scope, frame_length)?;
             let carrier_at =
                 unique_indexed_record_before(records, carrier_record_index, relation_at)?;
             if !matches!(frame_length, 271 | 275)
@@ -507,8 +717,7 @@ pub(super) fn exact_component_insert_construction(
                 (None, Some(_)) => return None,
             },
         }))
-    })();
-    parsed.transpose()
+    })()
 }
 
 /// The carrier grammar that a Component Insert scope form names through its
@@ -525,21 +734,48 @@ enum InsertCarrierForm {
 
 /// The typed-reference Component Insert scope: the occurrence identity, the
 /// typed relation reference, and the row-major scope transform.
-fn exact_typed_matrix_insert_scope(
+///
+/// With `prologue_variants`, the prologue can also store nine zero bytes and
+/// `01 00 00 00 00` before the identity, which moves every later field four
+/// bytes later, and identity bytes `01 01` instead of the matrix, which moves
+/// the null GUID to the transform offset.
+fn exact_typed_insert_scope(
     bytes: &[u8],
     start: usize,
     relation_record_index: u32,
+    prologue_variants: bool,
 ) -> Option<(
     crate::records::sketch_placement::SketchPlacementMatrix,
-    usize,
+    Option<usize>,
     u64,
 )> {
-    if bytes.get(start + typed_insert::ZERO_PREFIX..start + typed_insert::OCCURRENCE_IDENTITY)?
-        != [0; 10]
-        || bytes.get(
-            start + typed_insert::ZERO_AFTER_IDENTITY..start + typed_insert::RELATION_REFERENCE,
-        )? != [0; 4]
-        || typed_local_reference(bytes, start + typed_insert::RELATION_REFERENCE).is_none_or(
+    let head = bytes
+        .get(start + typed_insert::ZERO_PREFIX..start + typed_insert::OCCURRENCE_IDENTITY + 4)?;
+    let delta = if head[..10] == [0; 10] {
+        0
+    } else if prologue_variants && head[..9] == [0; 9] && head[9..] == [1, 0, 0, 0, 0] {
+        4
+    } else {
+        return None;
+    };
+    let at = start + delta;
+    let markers = bytes.get(at + typed_insert::MATRIX_MARKERS..at + typed_insert::TRANSFORM)?;
+    let (transform_at, null_guid_at, end) = match markers {
+        [1, 0] => (
+            Some(at + typed_insert::TRANSFORM),
+            at + typed_insert::NULL_GUID,
+            at + typed_insert::LEN,
+        ),
+        [1, 1] if prologue_variants => (
+            None,
+            at + typed_insert::TRANSFORM,
+            at + typed_insert::LEN - 128,
+        ),
+        _ => return None,
+    };
+    if bytes.get(at + typed_insert::ZERO_AFTER_IDENTITY..at + typed_insert::RELATION_REFERENCE)?
+        != [0; 4]
+        || typed_local_reference(bytes, at + typed_insert::RELATION_REFERENCE).is_none_or(
             |(target, type_guid)| {
                 target != relation_record_index
                     || !type_guid.eq_ignore_ascii_case(
@@ -547,21 +783,18 @@ fn exact_typed_matrix_insert_scope(
                     )
             },
         )
-        || bytes.get(start + typed_insert::MATRIX_MARKERS..start + typed_insert::TRANSFORM)?
-            != [1, 0]
-        || fixed_utf16_ascii_eq(
-            bytes,
-            start + typed_insert::NULL_GUID,
-            NULL_COMPONENT_INSERT_GUID,
-        )? != start + typed_insert::LEN
+        || fixed_utf16_ascii_eq(bytes, null_guid_at, NULL_COMPONENT_INSERT_GUID)? != end
     {
         return None;
     }
-    let transform_at = start + typed_insert::TRANSFORM;
+    let transform = match transform_at {
+        Some(transform_at) => rigid_transform_at(bytes, transform_at)?,
+        None => crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+    };
     Some((
-        rigid_transform_at(bytes, transform_at)?,
+        transform,
         transform_at,
-        View::u64_le_at(bytes, start + typed_insert::OCCURRENCE_IDENTITY)?,
+        View::u64_le_at(bytes, at + typed_insert::OCCURRENCE_IDENTITY)?,
     ))
 }
 
@@ -978,7 +1211,12 @@ pub(super) fn unresolved_component_insert_carrier(
 ) -> Option<u32> {
     let relation_record_index = *scope.reference_members().values().next()?;
     let relation_at = records.first_at_or_after(0, relation_record_index)?;
-    standard_relation_carrier(bytes, relation_at, scope)
+    standard_relation_carrier(
+        bytes,
+        relation_at,
+        scope,
+        scope.canonical_name_frame_length()?,
+    )
 }
 
 /// The carrier that a standard `Component Insert` relation names by its first
@@ -989,9 +1227,10 @@ fn standard_relation_carrier(
     bytes: &[u8],
     relation_at: usize,
     scope: &DesignParameterScope,
+    frame_length: u64,
 ) -> Option<u32> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let wide = matches!(scope.canonical_name_frame_length()?, 272 | 276 | 400 | 404);
+    let wide = matches!(frame_length, 272 | 276 | 400 | 404);
     let (length, middle, scope_marker) = if wide { (58, 35, 47) } else { (57, 34, 46) };
     let middle_prefix: &[u8] = if wide {
         &[0, 0, 0, 0, 0, 0, 1, 0, 0]
