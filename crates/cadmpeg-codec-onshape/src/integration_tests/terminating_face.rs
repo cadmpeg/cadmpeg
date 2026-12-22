@@ -188,7 +188,7 @@ fn a_surface_without_a_carrier_keeps_its_reference_and_a_loss() {
     assert!(losses(&result)
         .iter()
         .any(|(_, message)| message
-            .contains("terminating face: rollback carrier type is not supported")));
+            .contains("terminating face: rollback carrier type CONE is not supported")));
     assert_eq!(charged(&result, FIRST), 1);
 }
 
