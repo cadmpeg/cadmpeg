@@ -158,6 +158,30 @@ impl DesignFilletSet {
             && matches!(self.law, DesignFilletSetLaw::Constant { .. })
     }
 
+    /// Whether the frame length is that of the form and the law of the set.
+    /// Only the current form stores the curvature-continuity flag.
+    pub(crate) fn frame_length_matches_law(&self) -> bool {
+        const ONE_OWNER: usize = 97;
+        const TWO_OFFSETS: usize = 107;
+        const VARIABLE: usize = 109;
+        const MIDPOINT: usize = 22;
+        let expected = match &self.law {
+            DesignFilletSetLaw::Constant { .. } if self.is_short_constant() => {
+                crate::layout::fillet_set_short_constant::LEN
+            }
+            DesignFilletSetLaw::Constant { .. } if self.curvature_continuity.is_none() => {
+                crate::layout::fillet_set_compact_constant::LEN
+            }
+            DesignFilletSetLaw::Constant { .. } | DesignFilletSetLaw::Chordal { .. } => ONE_OWNER,
+            DesignFilletSetLaw::Asymmetric { .. } if self.has_implicit_ordinal() => {
+                crate::layout::fillet_set_asymmetric::LEN
+            }
+            DesignFilletSetLaw::Asymmetric { .. } => TWO_OFFSETS,
+            DesignFilletSetLaw::Variable { middle, .. } => VARIABLE + MIDPOINT * middle.len(),
+        };
+        usize::try_from(self.frame_length) == Ok(expected)
+    }
+
     pub(crate) fn options_match_law(&self) -> bool {
         if self.is_short_constant() {
             return self.tangency_weight_owner_record_index.is_none()

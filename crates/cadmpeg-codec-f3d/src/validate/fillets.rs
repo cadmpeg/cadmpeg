@@ -235,6 +235,7 @@ pub(super) fn validate_fillet_sets<'a>(
         let valid = flags_admitted
             && list.sets.iter().all(|set| {
                 let options_valid = set.options_match_law()
+                    && set.frame_length_matches_law()
                     && (!set.has_implicit_ordinal() || list.sets.len() == 1);
                 let mut owners = HashSet::new();
                 options_valid
