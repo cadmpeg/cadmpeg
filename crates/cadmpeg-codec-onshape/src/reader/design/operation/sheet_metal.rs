@@ -508,13 +508,16 @@ fn shared_bend(source: &Source<'_>) -> BendSpec {
             .ok()
             .map(|v| bound(owned(source, "Radius"), v)),
         radius_side: Some(RadiusSide::Inside),
-        relief: match source.tag("defaultBendReliefStyle") {
-            Some("OBROUND") => Some(Relief {
-                shape: Some(ReliefShape::Obround),
-                width: None,
-                width_ratio: None,
-                depth: None,
-            }),
+        relief: match source.peek_tag("defaultBendReliefStyle") {
+            Some("OBROUND") => {
+                source.usage.account(&["defaultBendReliefStyle"]);
+                Some(Relief {
+                    shape: Some(ReliefShape::Obround),
+                    width: None,
+                    width_ratio: None,
+                    depth: None,
+                })
+            }
             _ => None,
         },
     }

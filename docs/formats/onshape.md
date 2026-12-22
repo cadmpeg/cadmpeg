@@ -1354,7 +1354,8 @@ or `isAsymmetric` is read as a circular symmetric radius form and charges
 Sheet-metal geometry replay is unresolved independently of design operation
 projection. Its report states that distinction. Shared `OBROUND` bend relief
 states its shape; scale controls stay native because their length basis is
-unresolved.
+unresolved. Any other `defaultBendReliefStyle` stays a native option and
+charges `history.parameter-not-projected`.
 
 `sheetMetalUnfold` with `unfoldAll = true` flattens every bend about the face
 that `holdEntity` selects. The IR unfold has no part field, so `partToUnfold`

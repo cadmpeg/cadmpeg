@@ -554,3 +554,31 @@ fn legacy_round_corner_controls_project_with_an_assumption() {
         .iter()
         .any(|loss| { loss.code.to_string() == "onshape/sheet-metal.controls-assumed" }));
 }
+
+#[test]
+fn a_relief_style_without_a_neutral_shape_stays_a_native_option() {
+    for (style, projected) in [("OBROUND", true), ("RECTANGULAR", false)] {
+        let result = review::decode(&bundle(
+            "sheetMetalStart",
+            vec![
+                selection("parts"),
+                selection("faces"),
+                json!({"parameterId":"oppositeDirection","value":false}),
+                json!({"parameterId":"process","value":"CONVERT"}),
+                json!({"parameterId":"thickness","expression":"2 mm"}),
+                json!({"parameterId":"defaultBendReliefStyle","value":style}),
+            ],
+        ));
+        assert_eq!(
+            review::design_operation(result.ir(), "Corner round")["kind"],
+            "sheet_metal"
+        );
+        let reported = result.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "onshape/history.parameter-not-projected"
+                && loss.message.contains("defaultBendReliefStyle")
+        });
+        assert_eq!(reported, !projected, "{style}");
+        let design = json::to_value(&result.ir().design).unwrap().to_string();
+        assert_eq!(design.contains("RECTANGULAR"), !projected, "{style}");
+    }
+}
