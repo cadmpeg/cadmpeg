@@ -32,6 +32,7 @@ fn native_validation_rejects_broken_feature_graph() {
     });
     assert!(crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()
     )
     .unwrap()
@@ -82,6 +83,7 @@ fn native_validation_rejects_broken_history_root_graph() {
 
     let findings = crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir(),
     )
     .unwrap();
@@ -154,6 +156,7 @@ fn native_validation_reports_omitted_history_roots_in_record_order() {
 
     let omitted = crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir(),
     )
     .unwrap()
@@ -181,7 +184,7 @@ fn native_validation_rejects_orphan_history_records() {
     let orphan = decoded
         .ir_mut()
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("sldprt"))
         .arenas_mut()
         .get_mut("features")
         .unwrap()[0]
@@ -194,7 +197,7 @@ fn native_validation_rejects_orphan_history_records() {
     decoded
         .ir_mut()
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("sldprt"))
         .arenas_mut()
         .get_mut("features")
         .unwrap()[0] = cadmpeg_ir::NativeRecord::new(
@@ -204,6 +207,7 @@ fn native_validation_rejects_orphan_history_records() {
     .expect("valid native identity");
     assert!(crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()
     )
     .unwrap()
@@ -232,6 +236,7 @@ fn native_validation_rejects_edited_relation_binding() {
 
     assert!(crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()
     )
     .unwrap()
@@ -266,6 +271,7 @@ fn native_validation_rejects_edited_relation_instance() {
 
     assert!(crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()
     )
     .unwrap()
@@ -320,6 +326,7 @@ fn native_validation_admits_an_id_repeated_across_feature_trees() {
         .unwrap();
     let findings = crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir(),
     )
     .unwrap();
@@ -339,6 +346,7 @@ fn native_link_findings(keywords: &[u8]) -> (Vec<String>, Vec<String>) {
         .unwrap();
     let findings = crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir(),
     )
     .unwrap()
@@ -414,6 +422,7 @@ fn native_validation_rejects_a_bare_parent_identifier_that_names_two_tags() {
     });
     assert!(crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()
     )
     .unwrap()

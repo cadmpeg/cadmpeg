@@ -43,7 +43,9 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::assembly::operand_keys::OperandKeys;
-use crate::design::assembly::{conflicting_rotation_lane, conflicting_rotation_limits};
+use crate::design::assembly::{
+    conflicting_rotation_lane, conflicting_rotation_limits, RigidAsBuilt,
+};
 use crate::loss::F3dLossCode;
 use crate::records::feature::assembly::{
     DesignAssemblyLimitKind, DesignJointFrameSense, DesignQualifiedAssemblyOperand,
@@ -70,6 +72,8 @@ pub(super) struct Source<'a> {
     pub(super) as_built: bool,
     /// Whether the scope is an as-built rigid group.
     pub(super) group: bool,
+    /// What the scope is when it has the rigid-group layout.
+    pub(super) rigid: Option<RigidAsBuilt>,
     pub(super) additional_members: &'a [DesignQualifiedAssemblyOperand],
     /// The motion record that binds to the scope.
     pub(super) motion: Option<&'a DesignJointMotion>,
@@ -364,6 +368,8 @@ pub(super) fn project(
     let mut unprojected = Vec::new();
     let mut assumed = Vec::new();
     let mut unframed = Vec::new();
+    let mut rigid_pairs = Vec::new();
+    let mut rigid_groups = Vec::new();
     let mut native_ranges = Vec::new();
     let mut unread_ranges = Vec::new();
     let mut assumed_ranges = Vec::new();
@@ -406,13 +412,16 @@ pub(super) fn project(
         };
         let source = inputs.source(joint);
         let component = feature.component.clone();
+        // The naming space that holds a scope in the rigid-group layout can be
+        // that of a part, which does not list the joint or the group.
+        let unlisted = source.group || source.rigid.is_some();
         let (site, cleared) = match &component {
             Some(component)
                 if component != owner
                     && !site(component, None).roots(joint)
-                    && (source.group || site(owner, None).roots(joint)) =>
+                    && (unlisted || site(owner, None).roots(joint)) =>
             {
-                if source.group {
+                if unlisted {
                     (site(owner, None), true)
                 } else {
                     (site(owner, Some(component)), false)
@@ -470,6 +479,11 @@ pub(super) fn project(
         if rigid && source.ambiguous {
             assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
+        match source.rigid {
+            Some(RigidAsBuilt::PairAssumed) => rigid_pairs.push(feature.id.to_string()),
+            Some(RigidAsBuilt::GroupAgainstCode) => rigid_groups.push(feature.id.to_string()),
+            Some(RigidAsBuilt::Joint | RigidAsBuilt::Group) | None => {}
+        }
         feature.definition.operation = operation;
     }
     if !unprojected.is_empty() {
@@ -484,6 +498,20 @@ pub(super) fn project(
             "{} Fusion joint feature(s) have a connector without a frame value: {}",
             unframed.len(),
             unframed.join(", ")
+        )));
+    }
+    if !rigid_pairs.is_empty() {
+        losses.push(F3dLossCode::AssemblyRigidGroupAssumed.note(format!(
+            "{} Fusion feature(s) of two members are stated as rigid groups: their joint record holds no known kind code that tells a rigid group from a rigid as-built joint: {}",
+            rigid_pairs.len(),
+            rigid_pairs.join(", ")
+        )));
+    }
+    if !rigid_groups.is_empty() {
+        losses.push(F3dLossCode::AssemblyRigidGroupAssumed.note(format!(
+            "{} Fusion feature(s) of more than two members are stated as rigid groups: the kind code of their joint record is not the code of a rigid group and stays native: {}",
+            rigid_groups.len(),
+            rigid_groups.join(", ")
         )));
     }
     if !native_ranges.is_empty() {

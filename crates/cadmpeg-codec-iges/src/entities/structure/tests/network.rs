@@ -41,7 +41,7 @@ fn reference_designator_and_template_default_to_null_in_v4_and_v5() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
 
         assert_eq!(native.arenas()["network_definitions"].len(), 1);
         assert_eq!(native.arenas()["network_instances"].len(), 1);
@@ -164,7 +164,7 @@ fn the_give_up_of_a_definition_names_each_instance_that_needs_it() {
                 .contains(&format!("iges:entity:directory#3 (Type {})", instance.0)),
             "{losses:#?}"
         );
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
         assert!(native.arenas()["entities"]
             .iter()
             .any(|record| record.id() == "iges:entity:directory#3"));

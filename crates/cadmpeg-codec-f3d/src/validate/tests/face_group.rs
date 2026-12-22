@@ -118,7 +118,12 @@ fn entity_selection_valid_slot_has_no_finding() {
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let native = operand_native(true);
-        let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            service_ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::extrude_selections::validate_entity_selection_operands(&ctx, &mut findings);
         assert!(findings.is_empty());

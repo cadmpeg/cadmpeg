@@ -82,7 +82,7 @@ fn hole(
         });
     }
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -231,7 +231,7 @@ fn a_serialized_successor_with_axial_geometry_supplies_the_hole_profile() {
         &[("moHoleWzd_c", "Hole", 9), ("moProfileFeature_c", "Position", 7), ("moProfileFeature_c", "Profile", 8)],
     );
     let mut native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1032,7 +1032,7 @@ fn a_thread_uses_the_face_of_its_active_configuration() {
         &[("moExtrusion_c", "Producer", 10), ("moCosmeticThread_c", "Thread1", 20)],
     );
     let mut native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1146,7 +1146,7 @@ fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
             ],
         );
         let mut native = crate::test_support::native::load_under(
-            ir.native.namespace("sldprt").unwrap(),
+            ir.native.namespace_any("sldprt").unwrap(),
             cadmpeg_core::decode::ResourceLimits::default(),
             ir.tolerances.linear,
         )
@@ -1222,7 +1222,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
             &[("mo3DProfileFeature_c", "Position", 7), ("moHoleWzd_c", "Hole1", 9)],
         );
         let mut native = crate::test_support::native::load_under(
-            ir.native.namespace("sldprt").unwrap(),
+            ir.native.namespace_any("sldprt").unwrap(),
             cadmpeg_core::decode::ResourceLimits::default(),
             ir.tolerances.linear,
         )
@@ -1415,7 +1415,7 @@ fn a_planar_hole_position_ignores_an_unindexed_anchor() {
         ],
     );
     let mut native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1510,7 +1510,7 @@ fn a_planar_hole_keeps_its_sketch_when_an_indexed_marker_names_no_point() {
             ],
         );
         let mut native = crate::test_support::native::load_under(
-            ir.native.namespace("sldprt").unwrap(),
+            ir.native.namespace_any("sldprt").unwrap(),
             cadmpeg_core::decode::ResourceLimits::default(),
             ir.tolerances.linear,
         )
@@ -1636,7 +1636,7 @@ fn a_hole_uses_only_one_face_of_its_position_sketch() {
             ],
         );
         let mut native = crate::test_support::native::load_under(
-            ir.native.namespace("sldprt").unwrap(),
+            ir.native.namespace_any("sldprt").unwrap(),
             cadmpeg_core::decode::ResourceLimits::default(),
             ir.tolerances.linear,
         )

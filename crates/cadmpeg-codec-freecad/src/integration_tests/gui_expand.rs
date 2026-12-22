@@ -71,7 +71,7 @@ fn camera_provider_properties_and_both_expansion_carriers_are_retained() {
     let result = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("GUI document decodes");
-    let native = result.ir().native.namespace("fcstd").expect("native");
+    let native = result.ir().native.namespace_any("fcstd").expect("native");
     let documents = native
         .arena_as::<GuiDocumentRecord>("gui_documents")
         .unwrap();

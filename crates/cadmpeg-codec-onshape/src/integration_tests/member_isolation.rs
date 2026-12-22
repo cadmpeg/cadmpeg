@@ -315,8 +315,7 @@ fn two_directory_records_of_one_stored_span_are_one_part() {
     let stubs = result
         .ir()
         .native
-        .0
-        .get("onshape")
+        .namespace_any("onshape")
         .and_then(|namespace| namespace.arenas().get("unknowns"))
         .map_or(0, Vec::len);
     assert_eq!(stubs, 1);

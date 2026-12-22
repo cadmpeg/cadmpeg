@@ -16,6 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -43,6 +44,7 @@ pub(super) struct RefusedCarriers {
 /// caller falls back to metadata.
 pub(super) fn try_decode_geometry(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &Scan,
     dialects: &DialectLayers,
     dialect_losses: &[LossNote],
@@ -50,7 +52,7 @@ pub(super) fn try_decode_geometry(
     admitted_entities: &mut u64,
 ) -> Result<Result<GeometryDecode, RefusedCarriers>, CodecError> {
     let xt_streams = crate::parasolid::xt_streams(&scan.streams);
-    let mut host = NxXtHost::new(scan, dialects, admitted_entities);
+    let mut host = NxXtHost::new(token, scan, dialects, admitted_entities);
     let mut xt_host = XtHost {
         profiles: super::xt_host::NX_PROFILES,
         stream_base: 0,

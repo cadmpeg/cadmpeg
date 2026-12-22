@@ -62,7 +62,7 @@ fn body_with_tool_payload(kind: &str, controls: &str, joined: bool) -> CadIr {
     let ir = document_with(&objects, &[("Shape.brp", &brep), ("Tool.brp", &brep)]);
     let entries = ir
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::EntryRecord<'_>>("entries")
         .unwrap();
