@@ -48,6 +48,7 @@ use cadmpeg_container::compound::CompoundPrefixProbe;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::{report::check::Finding, CadIr};
 
@@ -68,10 +69,11 @@ impl CodecBackend for InventorCodec {
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         ir: &CadIr,
         _source: Option<&cadmpeg_ir::SourceFidelity>,
     ) -> Result<Vec<Finding>, CodecError> {
-        validate::validate_native(ctx, ir)
+        validate::validate_native(ctx, token, ir)
     }
 
     fn detect_impl(
@@ -99,8 +101,13 @@ impl CodecBackend for InventorCodec {
         container::InventorContainer::open(ctx, root)?.summary(ctx)
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, root)
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
+        decode::decode(ctx, token, root)
     }
 }
 

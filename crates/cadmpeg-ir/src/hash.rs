@@ -492,7 +492,7 @@ fn reduced_unknowns(
     source_image_id: &str,
 ) -> Result<Vec<NativeRecord>, CodecError> {
     let mut reduced = Vec::new();
-    if let Some(namespace) = ir.native.namespace(format) {
+    if let Some(namespace) = ir.native.namespace_any(format) {
         if let Some(records) = namespace.arenas().get("unknowns") {
             for record in records {
                 let normalized = record.digest_unknown(ctx)?;
@@ -1393,7 +1393,7 @@ mod tests {
 
     fn pinned_native() -> Native {
         let mut native = Native::default();
-        let namespace = native.namespace_mut(crate::codec_id!("pin"));
+        let namespace = native.namespace_any_mut(crate::codec_id!("pin"));
         namespace.arenas_mut().insert(
             cadmpeg_core::nonblank_literal!("records"),
             vec![pinned_record()],
@@ -1497,7 +1497,7 @@ mod tests {
     fn pinned_document() -> CadIr {
         let mut ir = CadIr::empty();
         ir.native = pinned_native();
-        let namespace = ir.native.namespace_mut(crate::codec_id!("pin"));
+        let namespace = ir.native.namespace_any_mut(crate::codec_id!("pin"));
         namespace.arenas_mut().insert(
             cadmpeg_core::nonblank_literal!("unknowns"),
             vec![
@@ -1516,7 +1516,7 @@ mod tests {
     fn pinned_document_with_unknown(fields: serde_json::Map<String, serde_json::Value>) -> CadIr {
         let mut ir = pinned_document();
         ir.native
-            .namespace_mut(crate::codec_id!("pin"))
+            .namespace_any_mut(crate::codec_id!("pin"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::nonblank_literal!("unknowns"),
@@ -1838,7 +1838,7 @@ mod tests {
                 &ctx,
             )
             .unwrap();
-        let namespace = ir.native.namespace_mut(crate::codec_id!("other"));
+        let namespace = ir.native.namespace_any_mut(crate::codec_id!("other"));
         namespace.arenas_mut().insert(
             cadmpeg_core::nonblank_literal!("records"),
             vec![NativeRecord::new(
@@ -2040,7 +2040,7 @@ mod tests {
         let mut ir = unit_cube().expect("the example builds");
         ir.native = pinned_native();
         ir.native
-            .namespace_mut(crate::codec_id!("pin"))
+            .namespace_any_mut(crate::codec_id!("pin"))
             .arenas_mut()
             .get_mut("records")
             .expect("pinned arena")
@@ -2273,7 +2273,7 @@ mod tests {
             records.push(NativeRecord::from_canonical_flat(&ctx, &id, json, 1).unwrap());
         }
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .set_arena_records("items", records)
             .unwrap();
         ir.set_native_unknowns(&ctx, "test", &[]).unwrap();
@@ -2309,7 +2309,7 @@ mod tests {
             .collect();
         let mut ir = CadIr::empty();
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .set_arena_records("items", records)
             .unwrap();
         ir.finalize();
@@ -2351,7 +2351,7 @@ mod tests {
         .unwrap();
         let mut ir = CadIr::empty();
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .set_arena_records("items", vec![record])
             .unwrap();
         ir.finalize();
@@ -2403,7 +2403,7 @@ mod tests {
             records.push(NativeRecord::from_canonical_flat(&ctx, &id, json, 1).unwrap());
         }
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .set_arena_records("items", records)
             .unwrap();
         ir.finalize();
@@ -2446,7 +2446,7 @@ mod tests {
         let mut deep_ir = ir.clone();
         deep_ir
             .native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .set_arena_records("items", vec![deep_rec])
             .unwrap();
         deep_ir.finalize();

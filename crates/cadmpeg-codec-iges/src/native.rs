@@ -2,7 +2,7 @@
 //! Versioned `native.iges` physical cards and entity records.
 
 use cadmpeg_ir::native::bytes::NativeBytes;
-use cadmpeg_ir::native::NativeConvertError;
+use cadmpeg_ir::native::{NativeConvertError, NativeToken};
 
 use crate::card::{CardScan, ScannedLine, Section};
 
@@ -2284,6 +2284,7 @@ pub(crate) fn store_physical_cards(
     ir: &mut CadIr,
     scan: &CardScan<'_>,
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
 ) -> Result<NativeStoreResult, CodecError> {
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(scan.lines.len()),
@@ -2291,7 +2292,7 @@ pub(crate) fn store_physical_cards(
     )?;
     if delivers_native_arenas(ctx) {
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("iges"))
+            .own_mut(token)
             .set_arena_from(ctx, "cards", native_cards(scan))?;
     }
     Ok(NativeStoreResult {
@@ -2316,6 +2317,7 @@ pub(crate) fn store(
     global: &ResolvedGlobal,
     limits: ProductOccurrenceLimits,
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
 ) -> Result<NativeStoreResult, CodecError> {
     let NativeStoreInputs {
         scan,
@@ -5885,7 +5887,7 @@ pub(crate) fn store(
     if !delivers_native_arenas(ctx) {
         return Ok(result);
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("iges"));
+    let namespace = ir.native.own_mut(token);
     namespace.set_arena_from(ctx, "cards", cards)?;
     set_arena_forked(namespace, ctx, "entities", &entities)?;
     drop(entities);

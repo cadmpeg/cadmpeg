@@ -14,6 +14,7 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
@@ -1772,17 +1773,21 @@ pub(crate) fn inspect(
 }
 
 /// Decode a Rhino stream according to the supported container depth.
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     let data = acquire(root);
     let header = parse_header(data).map_err(framing_error)?;
     if header.archive_version == ArchiveVersion::V1 {
-        return crate::legacy::decode_v1(ctx, data);
+        return crate::legacy::decode_v1(ctx, token, data);
     }
     let scan = scan(ctx, data)?;
     if ctx.container_only() && scan.archive.is_chunked() {
         return container_only_result(&scan);
     }
-    crate::decode::decode(&scan, crate::mesh::MeshExpand::new(ctx, root))
+    crate::decode::decode(token, &scan, crate::mesh::MeshExpand::new(ctx, root))
 }
 
 #[cfg(test)]

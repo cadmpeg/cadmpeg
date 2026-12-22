@@ -815,9 +815,9 @@ fn parse_attributed_component_occurrence_frame(
         return None;
     }
     let count =
-        cadmpeg_core::decode::bounded_len(u64::from(count), 11, frame.len().checked_sub(at)?)?;
+        cadmpeg_core::decode::bounded_count(u64::from(count), 11, frame.len().checked_sub(at)?)?;
     let mut attributes = ctx
-        .alloc_filled(
+        .alloc_filled_bounded(
             count,
             DesignOccurrenceAttribute {
                 name: String::new(),

@@ -1243,7 +1243,21 @@ pub(super) fn generated_design_remove_body_bulkstream() -> (Vec<u8>, Vec<(u64, u
     out.extend_from_slice(&scope);
     records.push((u64::from(scope_record), scope_offset));
 
-    let group_offset = u64::try_from(out.len()).expect("synthetic RemoveBody group offset");
+    append_body_group(&mut out, &mut records, scope_record, 0x0000_0004_0000_0000);
+
+    (out, records)
+}
+
+/// Append construction group 1500 of `scope_record`, whose one member is the
+/// whole-body operand 1600.
+pub(super) fn append_body_group(
+    out: &mut Vec<u8>,
+    records: &mut Vec<(u64, u64)>,
+    scope_record: u32,
+    role: u64,
+) {
+    let group_record = 1_500_u32;
+    let group_offset = u64::try_from(out.len()).expect("synthetic body group offset");
     let mut group = Vec::new();
     group.extend_from_slice(&3_u32.to_le_bytes());
     group.extend_from_slice(&generated_design_class_tag(
@@ -1259,7 +1273,7 @@ pub(super) fn generated_design_remove_body_bulkstream() -> (Vec<u8>, Vec<(u64, u
     group.extend_from_slice(&[0, 0]);
     group.extend_from_slice(&[0, 0]);
     group.extend_from_slice(&0_u32.to_le_bytes());
-    group.extend_from_slice(&0x0000_0004_0000_0000_u64.to_le_bytes());
+    group.extend_from_slice(&role.to_le_bytes());
     group.extend_from_slice(&[0; 10]);
     group.extend_from_slice(&1_u32.to_le_bytes());
     group.extend_from_slice(&1.0_f64.to_le_bytes());
@@ -1321,8 +1335,6 @@ pub(super) fn generated_design_remove_body_bulkstream() -> (Vec<u8>, Vec<(u64, u
             out.extend_from_slice(b"body_recipe_data");
         }
     }
-
-    (out, records)
 }
 
 /// Add a `SurfaceStitch` scope, one face-selection group, and its tolerance

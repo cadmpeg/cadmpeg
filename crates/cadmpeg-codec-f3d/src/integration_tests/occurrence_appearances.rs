@@ -169,7 +169,39 @@ fn an_appearance_of_the_root_component_reaches_every_instance() {
             ]
         );
         assert_eq!(native_losses(&result), 0);
+        assert_eq!(count_losses(&result, ASSUMED), 1);
     }
+}
+
+/// That a nearer appearance holds over the one of the root component is
+/// assumed, also when the nearer one is not read.
+#[test]
+fn a_nearer_appearance_than_the_one_of_the_root_component_charges_the_assumption() {
+    let root = Record {
+        component: 100,
+        ..Record::set(&[], RED)
+    };
+    let own = BodyRecord {
+        material: "PrismMaterial-018",
+        visual: BLUE,
+        library: APPEARANCE_LIBRARY_ID,
+    };
+    let result = design(Some(own), std::slice::from_ref(&root));
+    assert!(bound(&result).iter().all(|(_, visual)| visual != RED));
+    assert_eq!(native_losses(&result), 0);
+    assert_eq!(count_losses(&result, ASSUMED), 1);
+
+    let unread = Record {
+        library: USER_LIBRARY,
+        ..Record::set(&[401], BLUE)
+    };
+    let result = design(None, &[root, unread]);
+    assert_eq!(
+        bound(&result),
+        [at(&["404", "402"], RED), at(&["404", "403"], RED)]
+    );
+    assert_eq!(native_losses(&result), 1);
+    assert_eq!(count_losses(&result, ASSUMED), 1);
 }
 
 #[test]

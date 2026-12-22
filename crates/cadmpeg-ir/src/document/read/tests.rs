@@ -539,7 +539,7 @@ fn a_release_that_stops_on_an_error_keeps_the_records_it_dropped() {
     );
     document
         .native
-        .namespace_mut(cadmpeg_core::text::CodecId::new("cadir".to_owned()).unwrap())
+        .namespace_any_mut(cadmpeg_core::text::CodecId::new("cadir".to_owned()).unwrap())
         .arenas_mut()
         .insert(
             NonBlankString::new("unknowns").unwrap(),
@@ -674,7 +674,7 @@ fn a_native_record_that_states_a_given_up_id_is_kept() {
     )
     .unwrap();
     ir.native
-        .namespace_mut(crate::codec_id!("test"))
+        .namespace_any_mut(crate::codec_id!("test"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("annotations"),
