@@ -473,3 +473,23 @@ with only the profile-side selection changed. Repeat with reversed curve
 directions, reversed member order, reversed profile normal, and two separate
 open chains. Compare each profile-side reference, curve direction, member
 order, profile frame, and exported body geometry.
+
+For a cutout without draft, match each straight profile member to a planar
+face that contains its line and is parallel to the profile normal. Match an
+arc member to a cylindrical face with the same axis and radius. Use face
+sense to obtain the outward normal. Require the trimmed face to overlap
+both the member and the extrusion span within 1e-6 m. A matching surface
+carrier alone is not a wall match. Exclude members without a wall and
+members with walls on both sides. The outward normal points towards the
+removed material for a cutout and away from the added material for a
+protrusion.
+
+Compare the stored member direction with two connected walks: one seeded
+by the first stored member, and one by the last stored member. View each
+walk with the profile normal towards the viewer. Count members reversed by
+each walk. Tabulate agreement and disagreement for each side value and
+candidate direction. A disagreement requires evidence that a later feature
+removed or covered the wall. Apply the test separately to each connected
+chain. For two chains, establish whether the selected material lies between
+the chains or outside them. Do not assign a chain-side rule from endpoint
+connectivity alone.
