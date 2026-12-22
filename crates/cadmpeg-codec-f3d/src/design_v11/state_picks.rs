@@ -5725,6 +5725,18 @@ impl FeatureWalker<'_, '_> {
     }
 }
 
+/// The first vertex in pick order with more than two of the selected edges, and
+/// the number of its edges.
+fn first_branch<'a>(
+    ends: &'a [[VertexId; 2]],
+    adjacency: &HashMap<&VertexId, Vec<usize>>,
+) -> Option<(&'a VertexId, usize)> {
+    ends.iter()
+        .flatten()
+        .map(|vertex| (vertex, adjacency[vertex].len()))
+        .find(|(_, incident)| *incident > 2)
+}
+
 fn order_loft_edge_picks(
     picks: &mut Vec<Picked>,
     marks: &mut [(usize, Exactness)],
@@ -5778,10 +5790,9 @@ fn order_loft_edge_picks(
         adjacency.entry(start).or_default().push(idx);
         adjacency.entry(end).or_default().push(idx);
     }
-    if let Some((vertex, incident)) = adjacency.iter().find(|(_, list)| list.len() > 2) {
+    if let Some((vertex, incident)) = first_branch(&ends, &adjacency) {
         return Err(format!(
-            "selected edges branch at vertex {vertex} ({} incident edges) rather than forming a single loop",
-            incident.len()
+            "selected edges branch at vertex {vertex} ({incident} incident edges) rather than forming a single loop"
         ));
     }
     let mut visited = vec![false; picks.len()];
