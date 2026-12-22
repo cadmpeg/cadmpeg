@@ -38,15 +38,11 @@ fn reverse_normal_body_case(
     let reverse = feature(
         "f3d:model:feature#reverse",
         Some(&scope.id),
-        FeatureOperation::Native {
-            kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
-            marker: None,
-            native_options: BTreeMap::from([(
-                cadmpeg_ir::codec_name!("f3d:bodies"),
-                cadmpeg_ir::design::options::NativeOption::Selection(bodies),
-            )]),
+        FeatureOperation::ReverseBodies(Box::new(cadmpeg_ir::design::ops::body::ReverseBodies {
+            bodies,
+            native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
-        },
+        })),
     );
     let mut topology = Topology::default();
     if let Some(slot) = entering_slot {
@@ -83,17 +79,11 @@ fn reverse_normal_body_case(
         &mut losses,
     )
     .unwrap();
-    let FeatureOperation::Native { native_options, .. } =
-        &ir.design.features[1].definition.operation
+    let FeatureOperation::ReverseBodies(reverse) = &ir.design.features[1].definition.operation
     else {
-        panic!("expected native operation")
+        panic!("expected a reversal of bodies")
     };
-    let cadmpeg_ir::design::options::NativeOption::Selection(selection) =
-        &native_options[&cadmpeg_ir::codec_name!("f3d:bodies")]
-    else {
-        panic!("expected body selection")
-    };
-    let Picks::Named(picks) = &selection.picks else {
+    let Picks::Named(picks) = &reverse.bodies.picks else {
         panic!("expected named bodies")
     };
     (picks.as_slice()[0].clone(), marks, losses)
@@ -110,10 +100,7 @@ fn reverse_normal_binds_body_recipe_to_entering_body() {
     );
     assert!(pick.native.is_some());
     assert_eq!(marks.len(), 1);
-    assert_eq!(
-        marks[0].field,
-        "value.native_options.f3d:bodies.value.picks.value.0.resolved"
-    );
+    assert_eq!(marks[0].field, "value.bodies.picks.value.0.resolved");
     assert_eq!(marks[0].exactness, Exactness::Derived);
 }
 

@@ -791,36 +791,42 @@ fn a_silhouette_split_does_not_state_another_mode_or_another_body_group() {
 }
 
 #[test]
-fn a_reversed_body_keeps_its_native_kind() {
-    let stored = DesignReverseNormalOperation {
-        body_group: Located {
-            value: 100,
-            offset: 0,
-        },
-        link: None,
-    };
-    for stored in [Some(stored), None] {
+fn a_read_reverse_normal_reverses_its_bodies_and_an_unread_one_stays_native() {
+    let stated = |stored| {
         let stated = Document::new([scope(DesignScopePayload::ReverseNormal(stored))])
             .groups([group(0, 100, &[101], BODIES)])
             .stated();
         assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
         assert!(stated.complete());
-        let FeatureOperation::Native {
-            kind,
-            native_options,
-            ..
-        } = &stated.operation
-        else {
-            panic!("expected a native operation")
-        };
-        assert_eq!(kind.as_str(), "f3d:reverse_shape");
-        let Some(NativeOption::Selection(bodies)) =
-            native_options.get(&cadmpeg_ir::codec_name!("f3d:bodies"))
-        else {
-            panic!("expected the bodies")
-        };
-        assert_eq!(names(bodies), [101]);
-    }
+        stated
+    };
+    let read = stated(Some(DesignReverseNormalOperation {
+        body_group: Located {
+            value: 100,
+            offset: 0,
+        },
+        link: None,
+    }));
+    let FeatureOperation::ReverseBodies(reverse) = &read.operation else {
+        panic!("expected a reversal of bodies")
+    };
+    assert_eq!(names(&reverse.bodies), [101]);
+    let unread = stated(None);
+    let FeatureOperation::Native {
+        kind,
+        native_options,
+        ..
+    } = &unread.operation
+    else {
+        panic!("expected a native operation")
+    };
+    assert_eq!(kind.as_str(), "f3d:reverse_shape");
+    let Some(NativeOption::Selection(bodies)) =
+        native_options.get(&cadmpeg_ir::codec_name!("f3d:bodies"))
+    else {
+        panic!("expected the bodies")
+    };
+    assert_eq!(names(bodies), [101]);
 }
 
 #[test]

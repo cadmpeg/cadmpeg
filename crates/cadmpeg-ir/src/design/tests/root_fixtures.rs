@@ -347,6 +347,7 @@ pub(super) fn operation_families() -> Vec<OperationFamily> {
         Combine,
         Split,
         DeleteBodies,
+        ReverseBodies,
         Extract,
         TransformBodies,
         Flex,

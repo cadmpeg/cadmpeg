@@ -8,7 +8,9 @@ use cadmpeg_ir::design::construction::{kinds, Construction, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
-use cadmpeg_ir::design::ops::body::{Extract, Kept, PieceForm, Split, SplitMode, SplitTool};
+use cadmpeg_ir::design::ops::body::{
+    Extract, Kept, PieceForm, ReverseBodies, Split, SplitMode, SplitTool,
+};
 use cadmpeg_ir::design::ops::shared::Law;
 use cadmpeg_ir::design::ops::surface::{
     DirectionRelation, Extend, ExtendLimit, ExtendMethod, FaceReference, ImplicitSection,
@@ -567,15 +569,22 @@ pub(super) fn reverse_normal(
             ),
         );
     }
-    FeatureOperation::Native {
-        kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
-        marker: None,
-        native_options: NativeOptions::from([(
-            cadmpeg_ir::codec_name!("f3d:bodies"),
-            NativeOption::Selection(bodies),
-        )]),
-        source_settings: NativeOptions::new(),
+    if stored.is_none() {
+        return FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
+            marker: None,
+            native_options: NativeOptions::from([(
+                cadmpeg_ir::codec_name!("f3d:bodies"),
+                NativeOption::Selection(bodies),
+            )]),
+            source_settings: NativeOptions::new(),
+        };
     }
+    FeatureOperation::ReverseBodies(Box::new(ReverseBodies {
+        bodies,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
 }
 
 /// A copy of the bodies whose entity ids end in the stored source suffixes.

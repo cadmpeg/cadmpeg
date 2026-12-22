@@ -353,6 +353,16 @@ impl<'a> Probe<'_, 'a> {
                     matches!(kind, BodyKind::Solid | BodyKind::Wire)
                 });
             }
+            FeatureOperation::ReverseBodies(reverse) => {
+                for body in self.bodies_of_kind(&reverse.bodies, |kind| {
+                    matches!(kind, BodyKind::Solid | BodyKind::Wire)
+                }) {
+                    self.error(crate::rule!(
+                        "design.reversebodies-pick-not-sheet-body",
+                        "ReverseBodies.bodies picks body {body}, which is not a sheet body"
+                    ));
+                }
+            }
             FeatureOperation::Unsew(unsew) => self.unsew(&unsew.edges),
             FeatureOperation::Split(split) => self.split_pieces(&split.mode),
             FeatureOperation::TransformBodies(transform) => self.mates(transform),
@@ -669,29 +679,35 @@ impl<'a> Probe<'_, 'a> {
         wanted: &str,
         refused: impl Fn(&BodyKind) -> bool,
     ) {
-        let mut wrong = BTreeSet::new();
+        for body in self.bodies_of_kind(selection, refused) {
+            self.error(crate::rule!(
+                "design.graft-pick-body-wrong-kind",
+                "{field} picks body {body}, which is not {wanted}"
+            ));
+        }
+    }
+
+    /// The bodies of a kind `kind` accepts that the picks of `selection`
+    /// resolve to in a state they are read in.
+    fn bodies_of_kind<O: MemberOrder>(
+        &self,
+        selection: &'a Selection<O>,
+        kind: impl Fn(&BodyKind) -> bool,
+    ) -> BTreeSet<&'a str> {
+        let mut found = BTreeSet::new();
         for state in self.states(&selection.at) {
             let Some(topology) = state.matcher.topology() else {
                 continue;
             };
             for entity in resolved_entities(&state.matcher, topology, selection) {
                 if let Entity::Body(id) = entity {
-                    if topology
-                        .bodies
-                        .get(id)
-                        .is_some_and(|body| refused(&body.kind))
-                    {
-                        wrong.insert(id);
+                    if topology.bodies.get(id).is_some_and(|body| kind(&body.kind)) {
+                        found.insert(id);
                     }
                 }
             }
         }
-        for body in wrong {
-            self.error(crate::rule!(
-                "design.graft-pick-body-wrong-kind",
-                "{field} picks body {body}, which is not {wanted}"
-            ));
-        }
+        found
     }
 
     /// Each `Unsew.edges` pick is an edge that two faces of one sheet body

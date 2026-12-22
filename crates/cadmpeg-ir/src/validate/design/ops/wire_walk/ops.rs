@@ -9,8 +9,8 @@ use crate::design::ops::assembly::{
 use crate::design::ops::body::{
     BodyMate, Combine, DeleteBodies, DeleteFaces, Extract, Flex, Graft, InstanceChange,
     InstanceOverride, Kept, MoveFaces, Pattern, PatternInstances, PatternSeeds, ReplaceFaces,
-    ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TemplateInput, TemplateInstance,
-    TransformBodies, TransformStep, Transformation,
+    ReverseBodies, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TemplateInput,
+    TemplateInstance, TransformBodies, TransformStep, Transformation,
 };
 use crate::design::ops::dressup::{
     Along, BlendControls, BlendLimit, Chamfer, ChamferSet, ChamferSize, Corner, Decal,
@@ -640,6 +640,20 @@ impl WireWalk for DeleteBodies {
         let Self {
             source_settings,
             retain: _,
+            native_options,
+            bodies,
+        } = self;
+        out.record_native_options(owner, native_options, source_settings);
+        source_settings.walk_wire(owner, out);
+        native_options.walk_wire(owner, out);
+        bodies.walk_wire(owner, out);
+    }
+}
+
+impl WireWalk for ReverseBodies {
+    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
+        let Self {
+            source_settings,
             native_options,
             bodies,
         } = self;

@@ -660,6 +660,24 @@ pub enum Retention {
     KeepSelected,
 }
 
+/// A reversal of sheet bodies in place: every face normal of each picked body
+/// changes direction. The bodies keep their identity, and no copy is made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub struct ReverseBodies {
+    /// The picked sheet bodies.
+    pub bodies: SetSelection,
+    /// Source options whose meaning is not established, and the values of
+    /// typed facts whose carrier is unread.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    pub native_options: NativeOptions,
+    /// Source options with no design meaning.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    pub source_settings: NativeOptions,
+}
+
 /// New geometry that copies the picked entities: bodies as bodies, faces as
 /// one sheet body, edges and curves as a wire body.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

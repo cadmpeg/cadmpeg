@@ -90,6 +90,7 @@ pub(super) fn family(kind: &Kind) -> Family {
             OperationFamily::Split
         }
         Kind::RemoveBody => OperationFamily::DeleteBodies,
+        Kind::ReverseNormal => OperationFamily::ReverseBodies,
         Kind::Move | Kind::Scale => OperationFamily::TransformBodies,
         Kind::MoveFace => OperationFamily::MoveFaces,
         Kind::DeleteFace | Kind::SurfaceDeleteFace => OperationFamily::DeleteFaces,
@@ -136,7 +137,6 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::CopyPasteBodies
         | Kind::BaseFeature
         | Kind::BaseMeshFeature
-        | Kind::ReverseNormal
         | Kind::CustomFeature
         | Kind::Native(_) => return Family::Native(kind.as_str().to_owned(), None),
     };

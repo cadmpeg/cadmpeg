@@ -6,9 +6,9 @@ use cadmpeg_core::CodecError;
 use crate::design::ops::body::{
     BodyMate, Combine, DeleteBodies, DeleteFaces, Extract, Flex, FlexKind, Graft, Heal,
     InstanceChange, InstanceOverride, Kept, MoveFaces, NewComponent, Pattern, PatternInstances,
-    PatternMember, PatternSeeds, ReplaceFaces, ScaleFactors, Split, SplitMethod, SplitMode,
-    SplitTool, TemplateInput, TemplateInstance, TemplateParameter, TransformBodies, TransformMode,
-    TransformStep, Transformation,
+    PatternMember, PatternSeeds, ReplaceFaces, ReverseBodies, ScaleFactors, Split, SplitMethod,
+    SplitMode, SplitTool, TemplateInput, TemplateInstance, TemplateParameter, TransformBodies,
+    TransformMode, TransformStep, Transformation,
 };
 
 use super::{Collect, Walk};
@@ -51,6 +51,20 @@ impl Walk for DeleteBodies {
         let Self {
             bodies,
             retain: _,
+            native_options,
+            source_settings,
+        } = self;
+        bodies.walk(into)?;
+        native_options.walk(into)?;
+        source_settings.walk(into)?;
+        Ok(())
+    }
+}
+
+impl Walk for ReverseBodies {
+    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
+        let Self {
+            bodies,
             native_options,
             source_settings,
         } = self;
