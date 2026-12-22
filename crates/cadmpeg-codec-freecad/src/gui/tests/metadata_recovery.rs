@@ -45,7 +45,7 @@ fn malformed_gui_metadata_keeps_geometry_and_valid_native_state() {
         let documents = recovered
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .unwrap()
             .arena_as::<GuiDocumentRecord>("gui_documents")
             .unwrap();

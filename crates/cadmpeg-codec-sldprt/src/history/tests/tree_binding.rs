@@ -503,6 +503,7 @@ fn keywords_root_id_does_not_create_feature_parentage() {
     );
     assert!(crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()
     )
     .unwrap()

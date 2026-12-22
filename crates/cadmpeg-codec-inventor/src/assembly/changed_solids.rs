@@ -37,6 +37,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{InstanceBodies, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -457,6 +458,7 @@ fn transferable_bodies(
 /// the document's own handling, and `None` when nothing moved.
 pub(crate) fn emit(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     document: &RseInventory<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -623,12 +625,7 @@ pub(crate) fn emit(
         return Ok(None);
     };
     let brep = decoded.brep;
-    let (_, remainder) = cadmpeg_asm::brep::transfer::transfer_into_ir(
-        ctx,
-        ir,
-        cadmpeg_ir::codec_id!("inventor"),
-        brep,
-    )?;
+    let (_, remainder) = cadmpeg_asm::brep::transfer::transfer_into_ir(ctx, ir, token, brep)?;
     // Group the joined solids by occurrence path; each path shows its bodies
     // in place of its prototype's bodies.
     let mut entries: Vec<(u32, Vec<BodyId>)> = Vec::new();

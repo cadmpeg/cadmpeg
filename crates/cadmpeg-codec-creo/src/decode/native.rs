@@ -3,6 +3,7 @@
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use serde::Serialize;
@@ -228,6 +229,7 @@ pub(super) fn annotate(
 /// `key`.
 pub(super) fn store_arena<T: Serialize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     key: CreoArena,
     records: &[T],
@@ -235,7 +237,7 @@ pub(super) fn store_arena<T: Serialize>(
     if records.is_empty() {
         return Ok(());
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("creo"));
+    let namespace = ir.native.own_mut(token);
     namespace.set_arena(ctx, key.as_str(), records)?;
     Ok(())
 }
@@ -243,6 +245,7 @@ pub(super) fn store_arena<T: Serialize>(
 /// Annotate each record with `annotate_each`, then store them as arena `key`.
 pub(super) fn emit_arena<T, F>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     key: CreoArena,
@@ -256,7 +259,7 @@ where
     for record in records {
         annotate_each(annotations, record)?;
     }
-    store_arena(ctx, ir, key, records)
+    store_arena(ctx, token, ir, key, records)
 }
 
 /// Annotate each record with `annotate_each`, then store them as arena `key`
@@ -266,10 +269,10 @@ where
 /// [`store_arena`], so no record is charged twice.
 pub(super) fn emit_canonical_arena<T, F>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    key: CreoArena,
-    records: &[T],
+    (key, records): (CreoArena, &[T]),
     canonical: impl Fn(&T) -> Option<crate::legacy::canonical::CanonicalRecord>,
     mut annotate_each: F,
 ) -> Result<(), CodecError>
@@ -284,7 +287,7 @@ where
         return Ok(());
     }
     let Some(texts) = records.iter().map(canonical).collect::<Option<Vec<_>>>() else {
-        return store_arena(ctx, ir, key, records);
+        return store_arena(ctx, token, ir, key, records);
     };
     let mut stored = Vec::with_capacity(texts.len());
     for (ordinal, text) in texts.into_iter().enumerate() {
@@ -308,7 +311,7 @@ where
         stored.push(record);
     }
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("creo"))
+        .own_mut(token)
         .set_arena_records(key.as_str(), stored)?;
     Ok(())
 }
@@ -327,12 +330,14 @@ pub(super) struct UniformArena<'a, T> {
 /// Emit an arena whose provenance comes entirely from each record's own fields.
 pub(super) fn emit_uniform<T: Serialize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     arena: &UniformArena<'_, T>,
 ) -> Result<(), CodecError> {
     emit_arena(
         ctx,
+        token,
         ir,
         annotations,
         arena.key,

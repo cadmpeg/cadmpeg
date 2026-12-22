@@ -2800,6 +2800,44 @@ Unstated regions:
 
 - `0..60` (60 B): Offsets start after the zero byte of the function name.
 
+## `dimension_legacy_325`
+
+Spec §7.1 · layout: byte offsets · size: 150 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 92 | 4 | `marker` | `u32` | little | spec | The 325-byte · value `1` |
+| 96 | 4 | `target` | `u32` | little | spec | The 325-byte |
+| 138 | 4 | `target_repeat` | `u32` | little | spec | The 325-byte |
+| 142 | 8 | `value` | `f64` | little | spec | The 325-byte |
+
+Unstated regions:
+
+- `0..92` (92 B): Fields before the marker are not read.
+- `100..138` (38 B): Fields between the target references are not read.
+
+## `dimension_legacy_289`
+
+Spec §7.1 · layout: byte offsets · size: 138 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 88 | 4 | `marker` | `u32` | little | spec | The 289-byte · value `1` |
+| 92 | 4 | `target` | `u32` | little | spec | The 289-byte |
+| 126 | 4 | `target_repeat` | `u32` | little | spec | The 289-byte |
+| 130 | 8 | `value` | `f64` | little | spec | The 289-byte |
+
+Unstated regions:
+
+- `0..88` (88 B): Fields before the marker are not read.
+- `96..126` (30 B): Fields between the target references are not read.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

@@ -158,7 +158,7 @@ fn nonempty_user_string_presentation_is_omitted_and_named() {
         let mut ir = decoded.ir_mut();
         let records = ir
             .native
-            .namespace_mut(cadmpeg_ir::codec_id!("rhino"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
             .arenas_mut()
             .get_mut("object_presentation")
             .expect("decoded object presentation");
@@ -213,7 +213,7 @@ fn nonempty_mesh_modifier_presentation_is_omitted_and_named() {
         let mut ir = decoded.ir_mut();
         let records = ir
             .native
-            .namespace_mut(cadmpeg_ir::codec_id!("rhino"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
             .arenas_mut()
             .get_mut("object_presentation")
             .expect("decoded object presentation");
@@ -268,7 +268,7 @@ fn nonempty_layer_per_viewport_settings_are_omitted_and_named() {
         let mut ir = decoded.ir_mut();
         let records = ir
             .native
-            .namespace_mut(cadmpeg_ir::codec_id!("rhino"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
             .arenas_mut()
             .get_mut("layers")
             .expect("decoded layer presentation");

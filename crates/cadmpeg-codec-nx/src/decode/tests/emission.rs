@@ -1531,7 +1531,7 @@ fn decode_reports_untransferred_assembly_placement() {
         result.ir().model.product_definitions.as_slice(),
         [root] if root.is_root() && root.occurrences.is_empty()
     ));
-    let namespace = result.ir().native.namespace("nx").unwrap();
+    let namespace = result.ir().native.namespace_any("nx").unwrap();
     let placements: Vec<serde_json::Value> = namespace.arena_as("assembly_placements").unwrap();
     assert_eq!(placements.len(), 1);
     assert!(!placements[0]["raw_frame"].as_str().unwrap().is_empty());
@@ -1561,7 +1561,7 @@ fn decode_reports_untransferred_repeated_component_uses() {
         .unwrap();
 
     assert!(result.ir().model.occurrences.is_empty());
-    let namespace = result.ir().native.namespace("nx").unwrap();
+    let namespace = result.ir().native.namespace_any("nx").unwrap();
     let uses: Vec<serde_json::Value> = namespace
         .arena_as("fast_load_component_occurrences")
         .unwrap();

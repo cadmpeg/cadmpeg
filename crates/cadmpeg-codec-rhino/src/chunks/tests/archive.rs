@@ -177,8 +177,12 @@ fn retention_caps_store_only_complete_records_with_exact_hashes() {
     let bytes = archive(&[large.clone(), point.clone()]);
     let scan = crate::container::scan_owned(bytes).expect("complete archive scan");
     let result = EditableDecodeResult::from(crate::decode::with_expand(&scan, |expand| {
-        let mut context =
-            crate::decode::DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context = crate::decode::DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("test transaction");
         context
             .set_retention_limits(point.len(), point.len())
             .expect("test retention limits");
@@ -222,8 +226,12 @@ fn retention_caps_store_only_complete_records_with_exact_hashes() {
     let two_points = archive(&[point.clone(), point.clone()]);
     let scan = crate::container::scan_owned(two_points).expect("complete archive scan");
     let result = EditableDecodeResult::from(crate::decode::with_expand(&scan, |expand| {
-        let mut context =
-            crate::decode::DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context = crate::decode::DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("test transaction");
         context
             .set_retention_limits(point.len(), point.len())
             .expect("test retention limits");

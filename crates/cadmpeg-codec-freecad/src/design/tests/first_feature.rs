@@ -252,7 +252,7 @@ fn assert_base_dependency(result: &cadmpeg_ir::DecodeResult, name: &str, base: &
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
