@@ -187,9 +187,9 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     let mut path_numbers = Vec::new();
     if form == TableForm::PathOrdinals {
         let ordinal_count = View::u32_le_at(body, at + 1)?;
-        let admitted = match body.get(at)? {
-            &PATH_ORDINAL_FIELD => ordinal_count == path_count,
-            &EMPTY_PATH_ORDINAL_FIELD => path_count == 0,
+        let admitted = match *body.get(at)? {
+            PATH_ORDINAL_FIELD => ordinal_count == path_count,
+            EMPTY_PATH_ORDINAL_FIELD => path_count == 0,
             _ => false,
         };
         if !admitted {
