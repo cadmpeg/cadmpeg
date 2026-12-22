@@ -49,6 +49,7 @@ mod image;
 mod input_faces;
 pub(crate) mod joint;
 mod loft;
+mod mesh;
 mod move_faces;
 mod native_values;
 mod operation;

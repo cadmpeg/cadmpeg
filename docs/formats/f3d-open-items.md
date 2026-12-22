@@ -3057,7 +3057,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which tessellation does each output-geometry and input-geometry reference of a mesh operation scope select?
 
-**Known.** Each reference names the Design GUID record of one mesh geometry state. The source group names the mesh bodies of the operation. The decoder retains neither GUID record nor a historical mesh source in a typed neutral operation; the feature stays native with `feature.native-value-omitted`.
+**Known.** Each reference names the Design GUID record of one mesh geometry state. The source group names the mesh bodies of the operation. The native record of `MeshReduce`, `MeshSmooth` and `MeshReverseNormals` keeps both references; the neutral operation states neither.
 
 **Need.** The join from the GUID record of a superseded geometry state to its `.paramesh` container, checked against a controlled operation whose input and output meshes are known.
 
@@ -3069,7 +3069,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which methods do `MeshRepair` method selector `2` and rebuild selectors `1` and `3` name, and what do the fixed zero fields of the `MeshReduce` and `MeshRemesh` scopes and the u32 `1` after the `MeshRemesh` edge-length owner store?
 
-**Known.** Method `0` closes holes, `1` stitches and removes, and `3` rebuilds. Rebuild selector `0` is fast and `2` is accurate. The decoder does not project repair, reduce, or remesh selectors or fixed fields into typed neutral fields; it reports omitted fields with `feature.native-value-omitted` and keeps the feature native.
+**Known.** Method `0` closes holes, `1` stitches and removes, and `3` rebuilds. Rebuild selector `0` is fast and `2` is accurate. The decoder does not project repair or remesh selectors or fixed fields into typed neutral fields; it reports omitted fields with `feature.native-value-omitted` and keeps the feature native.
 
 **Need.** Controlled saves of each repair method and rebuild type, and of remesh and reduce operations with each dialog option changed alone.
 
@@ -3093,7 +3093,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which source member tail fields select face groups or subsets of a mesh body?
 
-**Known.** A source member contains a body reference followed by selection fields. The decoder retains source-group body references only for `MeshReduce` and `Convert Mesh` (`out.sources`); for other mesh operations it reports omitted membership with `feature.native-value-omitted` and keeps the feature native.
+**Known.** A source member contains a body reference followed by selection fields. The decoder states the source-group bodies of `MeshReduce`, `MeshSmooth`, `MeshReverseNormals` and `MeshRemove` as whole-body picks and retains those of `Convert Mesh`; for other mesh operations it reports omitted membership with `feature.native-value-omitted` and keeps the feature native.
 
 **Need.** Controlled saves with whole-body and face-group selections changed independently.
 

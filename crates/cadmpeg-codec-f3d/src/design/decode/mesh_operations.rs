@@ -7,6 +7,7 @@ use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::paramesh_operation_member_prefix as member;
+use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 use crate::records::feature::mesh_sources::DesignMeshSource;
 use crate::records::feature::mesh_tessellation::{
     DesignMeshTessellation, DesignMeshTessellationOperand,
@@ -30,6 +31,7 @@ pub(crate) fn scope_bytes<'a>(
 #[derive(Default)]
 pub(crate) struct Read {
     pub(crate) tessellations: Vec<(String, DesignMeshTessellation)>,
+    pub(crate) operations: Vec<(String, DesignMeshOperation)>,
     pub(crate) sources: Vec<(String, Vec<DesignMeshSource>)>,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
@@ -279,7 +281,23 @@ pub(crate) fn read(
             ));
             continue;
         }
-        let mut reduction_source = None;
+        let source = |wrapper, group: Option<u32>| -> Result<DesignMeshSource, CodecError> {
+            let Some(group) = group else {
+                return Ok(DesignMeshSource {
+                    wrapper,
+                    ..Default::default()
+                });
+            };
+            let held = records.group_body_references(ctx, group)?;
+            Ok(DesignMeshSource {
+                wrapper,
+                group: Some(group),
+                declared_count: held.declared_count,
+                members: held.member_references,
+                bodies: held.references,
+                complete: held.framing.is_none(),
+            })
+        };
         if let Some(operation) = MeshOperationKind::from_name(kind) {
             let Ok(frame) = records.validate_scope(operation, scope.record_index) else {
                 continue;
@@ -287,18 +305,33 @@ pub(crate) fn read(
             let Ok(parsed) = read_scope(operation, frame.window()) else {
                 continue;
             };
+            if let Some(settings) = stated_settings(parsed.fields) {
+                let group = (parsed.source_group != 0).then_some(parsed.source_group);
+                out.sources
+                    .push((scope.id.clone(), vec![source(None, group)?]));
+                out.operations.push((
+                    scope.id.clone(),
+                    DesignMeshOperation {
+                        prefix_word: parsed.prefix_word,
+                        input_geometry: (parsed.input_geometry != 0)
+                            .then_some(parsed.input_geometry),
+                        output_geometry: parsed.output_geometry,
+                        settings,
+                        deviations: parsed
+                            .deviations
+                            .into_iter()
+                            .map(|(field, value)| (field.to_owned(), value))
+                            .collect(),
+                    },
+                ));
+                continue;
+            }
             let mut omitted = Vec::new();
-            if operation != MeshOperationKind::Reduce && parsed.source_group != 0 {
+            if parsed.source_group != 0 {
                 omitted.push("the source mesh group");
                 let captured = records.group_body_references(ctx, parsed.source_group)?;
                 if captured.references.iter().any(|body| *body != 0) {
                     omitted.push("the source mesh body references");
-                }
-                if operation == MeshOperationKind::Remove
-                    && (captured.declared_count.is_some()
-                        || captured.member_references.iter().any(|member| *member != 0))
-                {
-                    omitted.push("the removal source group membership");
                 }
             }
             if parsed.input_geometry != 0 {
@@ -317,46 +350,22 @@ pub(crate) fn read(
                 MeshOperationFields::Section { .. } => {
                     omitted.push("the section group and sketch reference slots");
                 }
-                MeshOperationFields::Reduce { .. } => {
-                    omitted.push("the reduction distribution and target selectors");
-                }
                 MeshOperationFields::Repair { .. } => {
                     omitted.push("the repair method and rebuild selectors");
                 }
                 MeshOperationFields::Remesh { .. } => {
                     omitted.push("the remesh distribution selector");
                 }
-                MeshOperationFields::Smooth { .. }
+                MeshOperationFields::Reduce { .. }
+                | MeshOperationFields::Smooth { .. }
                 | MeshOperationFields::Shell { .. }
                 | MeshOperationFields::ReverseNormals
                 | MeshOperationFields::Remove => {}
             }
             out.omitted(scope, &omitted);
-            if operation != MeshOperationKind::Reduce {
-                continue;
-            }
-            reduction_source = (parsed.source_group != 0).then_some(parsed.source_group);
+            continue;
         }
-        let source = |wrapper, group: Option<u32>| -> Result<DesignMeshSource, CodecError> {
-            let Some(group) = group else {
-                return Ok(DesignMeshSource {
-                    wrapper,
-                    ..Default::default()
-                });
-            };
-            let held = records.group_body_references(ctx, group)?;
-            Ok(DesignMeshSource {
-                wrapper,
-                group: Some(group),
-                declared_count: held.declared_count,
-                members: held.member_references,
-                bodies: held.references,
-                complete: held.framing.is_none(),
-            })
-        };
-        let sources = if kind == "MeshReduce" {
-            vec![source(None, reduction_source)?]
-        } else {
+        let sources = {
             let Ok(parsed) = records.conversion_scope(ctx, scope.record_index)? else {
                 continue;
             };
@@ -482,6 +491,35 @@ pub(crate) enum MeshOperationFields {
     },
     ReverseNormals,
     Remove,
+}
+
+/// The settings of the operations whose scope the design layer states.
+fn stated_settings(fields: MeshOperationFields) -> Option<DesignMeshSettings> {
+    let owner = |record: u32| (record != 0).then_some(record);
+    Some(match fields {
+        MeshOperationFields::Reduce {
+            tolerance_owner,
+            distribution,
+            proportion_owner,
+            target,
+            face_count_owner,
+        } => DesignMeshSettings::Reduce {
+            tolerance_owner: owner(tolerance_owner),
+            distribution,
+            proportion_owner: owner(proportion_owner),
+            target,
+            face_count_owner: owner(face_count_owner),
+        },
+        MeshOperationFields::Smooth { smoothness_owner } => DesignMeshSettings::Smooth {
+            smoothness_owner: owner(smoothness_owner),
+        },
+        MeshOperationFields::ReverseNormals => DesignMeshSettings::ReverseNormals,
+        MeshOperationFields::Remove => DesignMeshSettings::Remove,
+        MeshOperationFields::Section { .. }
+        | MeshOperationFields::Repair { .. }
+        | MeshOperationFields::Remesh { .. }
+        | MeshOperationFields::Shell { .. } => return None,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
