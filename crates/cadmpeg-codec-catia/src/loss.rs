@@ -214,6 +214,8 @@ pub(crate) enum CatiaLossCode {
     HistoryDefinitionChainsRetained,
     /// No feature result is read, so the part's bodies are unproduced.
     HistoryFeaturesUnread,
+    /// Object lists are read as complete without the token that closes them.
+    HistoryObjectListEndAssumed,
     /// Design parameters and `Range` nominals read stored `E7` and `E8` literals
     /// as the values one and zero.
     HistoryParameterLiteralAssumed,
@@ -389,6 +391,7 @@ impl CatiaLossCode {
             Self::HistoryRelationDependenciesBounded => "history.relation-dependencies-bounded",
             Self::HistoryDefinitionChainsRetained => "history.definition-chains-retained",
             Self::HistoryFeaturesUnread => "history.features-unread",
+            Self::HistoryObjectListEndAssumed => "history.object-list-end-assumed",
             Self::HistoryParameterLiteralAssumed => "history.parameter-literal-assumed",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignTreeRecordsUnstated => "design.tree-records-unstated",
@@ -459,6 +462,7 @@ impl CatiaLossCode {
             | Self::SourceAllocationBackwardDeltaInferred
             | Self::SourceAllocationReferenceReadingInferred
             | Self::TopologySheetComponentsInferred
+            | Self::HistoryObjectListEndAssumed
             | Self::HistoryParameterLiteralAssumed
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingConstructionReadingInferred
@@ -675,6 +679,7 @@ mod tests {
                 "history.relation-dependencies-bounded",
                 "history.definition-chains-retained",
                 "history.features-unread",
+                "history.object-list-end-assumed",
                 "history.parameter-literal-assumed",
                 "design.parameter-reference-as-text",
                 "design.tree-records-unstated",

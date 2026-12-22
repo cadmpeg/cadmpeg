@@ -1,0 +1,1 @@
+SolidWorks template flat patterns and classless records identified by their shared type token now use typed flat-pattern operations in the flat timeline. The folded timeline keeps the other steps in order. The unread fixed face retains its loss.

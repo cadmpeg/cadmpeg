@@ -386,7 +386,9 @@ pub enum LayerInstance {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct DialectLayers {
+    /// The report's primary format layer.
     primary: DialectMatch,
+    /// The nested or carried format layers.
     extra: Vec<DialectMatch>,
 }
 

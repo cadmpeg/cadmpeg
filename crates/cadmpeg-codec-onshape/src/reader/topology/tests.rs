@@ -217,3 +217,37 @@ fn a_closed_ellipse_edge_stays_unsampled() {
         topology::sample(&ellipse_edge([0.0, 0.0, 1.0], 0.0, std::f64::consts::TAU)).unwrap_err();
     assert!(error.contains("traversal direction"), "{error}");
 }
+
+#[test]
+fn absent_edge_in_earlier_states_is_classified() {
+    assert_eq!(
+        topology::absent_edge_case(3, &[0, 2], false),
+        "earlier state only"
+    );
+}
+
+#[test]
+fn absent_edge_in_later_states_is_classified() {
+    assert_eq!(topology::absent_edge_case(3, &[0, 5], false), "later state");
+}
+
+#[test]
+fn absent_edge_in_own_result_is_classified() {
+    assert_eq!(
+        topology::absent_edge_case(3, &[4, 5], false),
+        "feature own result"
+    );
+}
+
+#[test]
+fn absent_sketch_edge_is_classified() {
+    assert_eq!(topology::absent_edge_case(3, &[], true), "sketch edge");
+}
+
+#[test]
+fn absent_edge_without_captured_state_is_classified() {
+    assert_eq!(
+        topology::absent_edge_case(3, &[], false),
+        "no captured state"
+    );
+}
