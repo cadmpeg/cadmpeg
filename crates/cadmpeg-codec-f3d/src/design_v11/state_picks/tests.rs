@@ -1025,24 +1025,11 @@ mod tail_bodies {
 
     #[test]
     fn a_solved_pair_that_disagrees_with_the_one_inserted_body_binds_nothing() {
-        let mut case = Case::new(history(&[4], &[4, 6]));
+        let mut case = Case::new(history(&[5], &[5, 6]));
         case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#5"), false)];
         let outcome = case.run();
         assert_eq!(outcome.resolved, [None]);
         assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
-    }
-
-    #[test]
-    fn a_solved_pair_naming_a_kept_body_of_a_split_binds_that_body() {
-        let mut case = Case::new(history(&[5], &[5, 6]));
-        case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#5"), false)];
-        let outcome = case.run();
-        assert_eq!(outcome.resolved, [Some(body(5))]);
-        assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
-        assert!(outcome
-            .marks
-            .iter()
-            .any(|mark| mark.field.ends_with(".resolved") && mark.exactness == Exactness::Derived));
     }
 
     #[test]

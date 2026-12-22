@@ -5766,18 +5766,16 @@ fn append_text_curve(
             let basis_id: CurveId = model_identity("curve", id.as_str(), "basis")?;
             let basis_index =
                 append_text_curve(ctx, basis.curve(), basis_id.clone(), association, transfer)?;
-            let parameter_range = crate::topology_transfer::normalize_occt_curve_range(
-                transfer.curves[basis_index]
-                    .geometry
-                    .solved()
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::NotImplemented(
-                            "carrier has no solved geometry".into(),
-                        )
-                    })?,
-                Some(*parameter_range),
-            )
-            .unwrap_or(*parameter_range);
+            let parameter_range = transfer.curves[basis_index]
+                .geometry
+                .solved()
+                .and_then(|basis| {
+                    crate::topology_transfer::normalize_occt_curve_range(
+                        basis,
+                        Some(*parameter_range),
+                    )
+                })
+                .unwrap_or(*parameter_range);
             let procedural_id: CurveId = id.clone();
             let admitted_payload =
                 cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction::from_finite_parts(

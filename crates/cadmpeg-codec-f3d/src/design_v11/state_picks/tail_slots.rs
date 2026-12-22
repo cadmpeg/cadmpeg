@@ -379,12 +379,6 @@ fn node_slot(
                 return None;
             }
         }
-        let has_pair_body = |pair: &DesignBodyBinding| {
-            pair.body.is_some()
-                || (pair.history_only
-                    && head_consumed
-                        .contains_key(&(pair.blob_name().to_owned(), pair.asm_body_key)))
-        };
         let mut histories = body_slots.histories.iter().filter(|history| {
             if let Some(bound) = bound {
                 return *bound == history.id;
@@ -392,7 +386,7 @@ fn node_slot(
             pair.is_some_and(|pair| {
                 historical_brep_source(&history.id)
                     .is_some_and(|source| pair.blob_name().strip_prefix("BREP.") == Some(source))
-                    && has_pair_body(pair)
+                    && pair.body.is_some()
             })
         });
         let (Some(held), None) = (histories.next(), histories.next()) else {
@@ -430,13 +424,10 @@ fn node_slot(
         ([slot], None) => (*slot, true),
         ([slot], Some(Some(named))) if named == *slot => (*slot, false),
         (_, Some(Some(named))) if inserted.len() > 1 => (named, false),
-        ([], _) | (_, Some(None)) => {
-            let candidates = match previous_idx {
-                Some(prev_idx) => history.states[prev_idx].bodies.as_deref()?,
-                None if named == Some(None) => history.states[state_idx].bodies.as_deref()?,
-                None => return None,
-            };
-            let named = match_body(candidates)??;
+        ([], _) if previous_idx.is_some() => {
+            let prev_idx = previous_idx?;
+            let prev_bodies = history.states[prev_idx].bodies.as_deref()?;
+            let named = match_body(prev_bodies)??;
             (named, false)
         }
         _ => return None,

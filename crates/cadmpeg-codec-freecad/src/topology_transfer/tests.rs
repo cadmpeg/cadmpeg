@@ -1965,3 +1965,63 @@ fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
             .code
     );
 }
+
+/// An edge on a trimmed parabola, in a shape with a location. The stored
+/// edge range is the file's parameter, `2 * focal` times the carrier's.
+#[test]
+fn reads_a_placed_edge_on_a_trimmed_parabola() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    // Focal distance 2: the point at u is (u * u / 8, u, 0).
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 1
+1
+1 0 0 10
+0 1 0 20
+0 0 1 30
+Curve2ds 0
+Curves 1
+8 2 6
+4 0 0 0 0 0 1 1 0 0 0 1 0 2
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 0
+Triangulations 0
+TShapes 5
+Ve 0.001 0.5 2 0 0 0 1001000 *
+Ve 0.001 4.5 6 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 2 6 0 1001000 +5 0 -4 0 *
+Wi 1001000 +3 0 *
+Co 1001000 +2 1 *
++1 0 *";
+    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
+    let result = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("placed trimmed parabola");
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.edges.len(), 1);
+    let edge = &geometry.edges[0];
+    let curve = geometry
+        .curves
+        .iter()
+        .find(|curve| Some(&curve.id) == edge.curve())
+        .expect("edge curve");
+    let range = edge.param_range().expect("edge range");
+    for (parameter, [x, y, z]) in [range[0], range[1]]
+        .into_iter()
+        .zip([[10.5, 22.0, 30.0], [14.5, 26.0, 30.0]])
+    {
+        let point = cadmpeg_ir::eval::decode::curve_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &curve.geometry,
+            parameter,
+        )
+        .expect("edge end")
+        .get();
+        let distance = point.distance(cadmpeg_ir::math::Point3::new(x, y, z));
+        assert!(distance < 1.0e-9, "{point:?} at {parameter}");
+    }
+    assert_valid_document(result.ir());
+}
