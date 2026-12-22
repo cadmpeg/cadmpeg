@@ -239,6 +239,7 @@ fn should_keep_scope(
                         | Kind::Canvas
                         | Kind::Decal
                         | Kind::JointOrigin
+                        | Kind::CoordinateSystem
                         | Kind::MotionLink
                         | Kind::GeometricRelationship
                         | Kind::WorkAxis
@@ -779,7 +780,10 @@ fn decode_header_chunk(
                 *slot = Some(evidence);
             }
         }
-        if scope.kind() == scope::DesignFeatureKind::JointOrigin {
+        if matches!(
+            scope.kind(),
+            scope::DesignFeatureKind::JointOrigin | scope::DesignFeatureKind::CoordinateSystem
+        ) {
             let framed = match direct_joint_origin_frame(bytes, records, &scope, stream_types) {
                 Some((frame, carrier)) => {
                     direct_joint_origin_offsets.insert(scope.byte_offset());
@@ -788,7 +792,9 @@ fn decode_header_chunk(
                 None => exact_joint_origin_frame(bytes, records, &scope).map(|frame| (frame, None)),
             };
             if let Some((frame, carrier)) = framed {
-                if let scope::DesignScopePayloadMut::JointOrigin(slot) = scope.payload_mut() {
+                if let scope::DesignScopePayloadMut::JointOrigin(slot)
+                | scope::DesignScopePayloadMut::CoordinateSystem(slot) = scope.payload_mut()
+                {
                     *slot = Some(scope::DesignJointOriginTransform {
                         joint_origin_transform: frame.transform,
                         joint_origin_transform_offset: frame.transform_offset,

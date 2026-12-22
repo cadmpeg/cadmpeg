@@ -365,6 +365,8 @@ mod tests {
         class_name: &str,
     ) -> CatiaObjectRecord {
         CatiaObjectRecord {
+            declared_name: None,
+            field_keys: Vec::new(),
             id: id.to_string(),
             parent: "graph".to_string(),
             design_object: design_object.map(str::to_string),

@@ -22,6 +22,8 @@ fn derivation(projected: bool, kind: u32, results: &[u32]) -> SketchDerivation {
         results: results.iter().copied().map(Some).collect(),
         resolved_source: None,
         resolved_sketch_source: None,
+        sibling_candidates: Vec::new(),
+        sibling_occurrence_records: Vec::new(),
     }
 }
 
@@ -174,6 +176,36 @@ fn a_resolved_source_names_its_member_record_instead_of_the_group_record() {
             slot: 6514,
         },
     );
+    let (out, _losses) = derived(&[record]);
+    let line = derivation_of(&out, "line").expect("the line is derived");
+    let Picks::Named(picks) = &line.source.picks else {
+        panic!("expected named source");
+    };
+    assert_eq!(
+        picks.as_slice()[0].native.as_ref().map(|name| &name.value),
+        Some(&NativeNameValue::Integers(vec![104]))
+    );
+}
+
+#[test]
+fn sibling_candidates_name_their_member_record_instead_of_the_group_record() {
+    let mut record = derivation(true, 1, &[10]);
+    record.sibling_candidates = vec![
+        crate::records::sketch_geometry::SketchDerivationResolvedSource {
+            member_record_index: 104,
+            state_id: 3,
+            brep_source: Some("f3d:brep/live.smbh".to_owned()),
+            entity_kind: crate::records::sketch_geometry::SketchDerivationEntityKind::Face,
+            slot: 448,
+        },
+        crate::records::sketch_geometry::SketchDerivationResolvedSource {
+            member_record_index: 104,
+            state_id: 110,
+            brep_source: Some("f3d:brep/dead.smbh".to_owned()),
+            entity_kind: crate::records::sketch_geometry::SketchDerivationEntityKind::Face,
+            slot: 1062,
+        },
+    ];
     let (out, _losses) = derived(&[record]);
     let line = derivation_of(&out, "line").expect("the line is derived");
     let Picks::Named(picks) = &line.source.picks else {
