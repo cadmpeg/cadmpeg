@@ -53437,6 +53437,126 @@ source = "spec"
 anchor = "two zero bytes, and the sketch container reference"
 
 [[record]]
+name = "sketch_item_dimension_frame_head_typed"
+kind = "byte"
+section = "Records of a Sketch item"
+anchor = "stores each reference of this layout as a 51-byte typed local reference"
+size = 79
+note = "Offsets are relative to the frame's indexed header in the container generation that writes typed references. Derived: each measured member, the typed reference and its u32 relation ordinal, is 55 bytes and the first starts at 79."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n`"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[8]"
+source = "spec"
+anchor = "a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n`"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "marker"
+offset = 19
+type = "u8"
+source = "spec"
+anchor = "a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n`"
+value = 1
+
+[[record.field]]
+name = "operand_count"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n`"
+
+[[record.field]]
+name = "null_locus"
+offset = 24
+type = "bytes[51]"
+source = "spec"
+anchor = "Its null locus is the typed reference to record index `0`"
+
+[[record.field]]
+name = "null_locus_ordinal"
+offset = 75
+type = "u32"
+source = "spec"
+anchor = "the u32 relation ordinal follows each operand"
+
+[[record]]
+name = "sketch_item_dimension_frame_paired_typed"
+kind = "byte"
+section = "Records of a Sketch item"
+anchor = "The paired part is 139 bytes"
+size = 139
+note = "Offsets are relative to the paired indexed header in the container generation that writes typed references."
+
+[[record.field]]
+name = "paired_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0`"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[8]"
+source = "spec"
+anchor = "the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0`"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "container"
+offset = 19
+type = "bytes[51]"
+source = "spec"
+anchor = "the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0`"
+
+[[record.field]]
+name = "zero_run_2"
+offset = 70
+type = "bytes[12]"
+source = "spec"
+anchor = "the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0`"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "scale"
+offset = 82
+type = "f32"
+source = "spec"
+anchor = "the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0`"
+value = 1.0
+
+[[record.field]]
+name = "flag"
+offset = 86
+type = "u8"
+source = "spec"
+anchor = "the paired flag byte `0` or `1`"
+
+[[record.field]]
+name = "zero"
+offset = 87
+type = "u8"
+source = "spec"
+anchor = "the paired flag byte `0` or `1`, a zero byte"
+value = 0
+
+[[record.field]]
+name = "container_closing"
+offset = 88
+type = "bytes[51]"
+source = "spec"
+anchor = "a zero byte, and the typed sketch container reference"
+
+[[record]]
 name = "sketch_item_dimension_owner"
 kind = "byte"
 section = "Records of a Sketch item"
