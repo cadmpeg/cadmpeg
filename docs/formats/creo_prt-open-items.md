@@ -1112,7 +1112,9 @@ Save separate models with one linear sweep, one rotational sweep,
 one trajectory sweep, and one blend. Keep the section profile and placement
 fixed. Change only the feature family, then only its end condition. Compare
 `feat_type_ptr.form`, section ownership, section-location frames, procedural
-choices, and parent arrays. Save the same feature active, suppressed, resumed,
+choices, and parent arrays. The current-body surface-owner proof in §6 establishes activity only for
+features with surviving faces. A stored suppression flag for other features
+remains unread. Save the same feature active, suppressed, resumed,
 and deleted. Compare its operation-state records with current `AllFeatur`
 rows and definition ownership to distinguish retained history from an active
 feature. These saves must establish the current family and operands without

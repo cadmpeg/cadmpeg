@@ -1025,10 +1025,10 @@ fn decode_header_chunk(
             let construction =
                 exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
             let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
-                .map(|(sets, padding_holds_bytes)| {
-                    if padding_holds_bytes {
+                .map(|(sets, third_flag_is_set)| {
+                    if third_flag_is_set {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletPaddingAssumed.note(format!(
-                            "Fillet {} stores nonzero bytes in the padding of its compact flag run or set frames; they are read as padding (DR-390).",
+                            "Fillet {} stores a nonzero third byte in its compact flag run; it is read as padding (DR-390).",
                             scope.id
                         )));
                     }

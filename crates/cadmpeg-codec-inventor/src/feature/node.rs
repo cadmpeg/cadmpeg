@@ -130,13 +130,14 @@ impl Node {
             return None;
         }
         match &self.kind {
+            NodeKind::Feature(family) if family == super::FLAT_PATTERN_DEFINITION_KIND => None,
             NodeKind::Feature(family) => Some(family),
             NodeKind::WorkPlane(None) => Some(super::work_plane::NATIVE_KIND),
             NodeKind::WorkAxis(None) => Some(super::work_geometry::AXIS_NATIVE_KIND),
             NodeKind::WorkPoint(None) => Some(super::work_geometry::POINT_NATIVE_KIND),
             NodeKind::WorkFrame(None) => Some(super::work_geometry::FRAME_NATIVE_KIND),
-            NodeKind::FlatPattern => Some(crate::design::scope::FLAT_PATTERN_KIND),
-            NodeKind::Sketch
+            NodeKind::FlatPattern
+            | NodeKind::Sketch
             | NodeKind::WorkPlane(Some(_))
             | NodeKind::WorkAxis(Some(_))
             | NodeKind::WorkPoint(Some(_))
