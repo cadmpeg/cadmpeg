@@ -218,16 +218,17 @@ impl PackedIdSet {
             count += 1;
         }
         let cap = count
-            .saturating_mul(2)
-            .max(16)
-            .checked_next_power_of_two()
-            .unwrap_or(16);
-        let mut slots = vec![0usize; cap];
+            .checked_mul(2)
+            .and_then(usize::checked_next_power_of_two)
+            .map_or(16, |n| n.max(16));
+        let mut slots: Vec<usize> = std::iter::repeat_n(0usize, cap).collect();
         let mask = cap - 1;
         let hasher = cadmpeg_ir::index::FastBuildHasher::default();
         for idx in 0..count {
             let entry = &bytes[starts[idx]..starts[idx + 1]];
-            let mut slot = Self::slot_index(hasher.hash_one(entry), mask);
+            let Some(mut slot) = Self::slot_index(hasher.hash_one(entry), mask) else {
+                continue;
+            };
             loop {
                 let stored = slots[slot];
                 if stored == 0 {
@@ -249,9 +250,9 @@ impl PackedIdSet {
         }
     }
 
-    fn slot_index(hash: u64, mask: usize) -> usize {
-        let masked = hash & u64::try_from(mask).unwrap_or(u64::MAX);
-        usize::try_from(masked).unwrap_or(0)
+    fn slot_index(hash: u64, mask: usize) -> Option<usize> {
+        let masked = hash & u64::try_from(mask).ok()?;
+        usize::try_from(masked).ok()
     }
 
     fn contains(&self, key: &str) -> bool {
@@ -259,7 +260,9 @@ impl PackedIdSet {
             return false;
         };
         let needle = key.as_bytes();
-        let mut slot = Self::slot_index(self.hasher.hash_one(needle), mask);
+        let Some(mut slot) = Self::slot_index(self.hasher.hash_one(needle), mask) else {
+            return false;
+        };
         loop {
             let stored = self.slots[slot];
             if stored == 0 {
@@ -309,12 +312,10 @@ pub(crate) fn prepare_projection_with_workers(
         walk,
         scope,
         tails,
-        workers,
-        &shared_ids,
+        (workers, &shared_ids),
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_projection_with_workers_and_ids(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -322,8 +323,7 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
     walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
-    workers: usize,
-    shared_ids: &SharedDocumentIds,
+    (workers, shared_ids): (usize, &SharedDocumentIds),
 ) -> Result<PreparedScope, CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);

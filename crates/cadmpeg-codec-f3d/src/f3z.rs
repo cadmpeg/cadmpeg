@@ -584,8 +584,7 @@ fn finalize_result(
                         &walk,
                         scope,
                         &tails,
-                        inner_workers,
-                        &shared_ids,
+                        (inner_workers, &shared_ids),
                     )
                 })
         };

@@ -358,7 +358,7 @@ fn precompute_touch_cache<'h>(
     for (pos, &state_index) in order.iter().enumerate() {
         rank_of.insert(state_slice[state_index].state_id, pos);
     }
-    let mut needed = vec![false; len];
+    let mut needed: Vec<bool> = order.iter().map(|_| false).collect();
     for &(_, body, change) in group_jobs {
         let Some(placement) = change.placement.filter(|p| p.history == history_index) else {
             continue;

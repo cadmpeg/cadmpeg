@@ -2409,7 +2409,7 @@ impl AsmHistory {
                 if rank == 0 {
                     break;
                 }
-                rank = rank.saturating_sub(1);
+                rank -= 1;
             }
             match found {
                 Some((arc, r)) => (Some(arc), r + 1),
@@ -2563,7 +2563,10 @@ impl AsmHistory {
                 .unwrap_or_else(PoisonError::into_inner);
             lookup_envelope(&cache)
         };
-        if before_rank.saturating_sub(start_rank) > spacing {
+        if before_rank
+            .checked_sub(start_rank)
+            .is_some_and(|gap| gap > spacing)
+        {
             let guard = self
                 .materialized
                 .envelope_replay_gate
@@ -2575,7 +2578,10 @@ impl AsmHistory {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             (start_rank, face_env, edge_env) = lookup_envelope(&cache);
-            if before_rank.saturating_sub(start_rank) > spacing {
+            if before_rank
+                .checked_sub(start_rank)
+                .is_some_and(|gap| gap > spacing)
+            {
                 env_gate = Some(guard);
             }
         }

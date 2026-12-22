@@ -371,7 +371,7 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
                             .collect::<Vec<_>>(),
                     ));
                     let cvar = std::sync::Condvar::new();
-                    let consumer_count = chunk_workers.saturating_sub(1).max(1);
+                    let consumer_count = chunk_workers.checked_sub(1).map_or(1, |n| n.max(1));
                     crate::scoped::scope(|scope| {
                         let producer = scope.spawn(|| {
                             if let Some(history) = all.get(warm_h) {

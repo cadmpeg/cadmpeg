@@ -319,7 +319,7 @@ pub(crate) fn bind_extrude_profile_selections(
                         .collect()
                 })
                 .collect();
-            let extrusion_keys: Vec<(usize, usize)> = extrusions
+            let extrusion_keys: Vec<(Option<usize>, Option<usize>)> = extrusions
                 .iter()
                 .map(|extrusion| {
                     let h = scope_histories
@@ -331,7 +331,7 @@ pub(crate) fn bind_extrude_profile_selections(
                         }
                         _ => None,
                     };
-                    (h.unwrap_or(usize::MAX), r.unwrap_or(usize::MAX))
+                    (h, r)
                 })
                 .collect();
             let mut done = 0;
@@ -368,7 +368,9 @@ pub(crate) fn bind_extrude_profile_selections(
                     order.sort_by_key(|&idx| {
                         let (h_idx, rank) = extrusion_keys[idx];
                         (
+                            h_idx.is_none(),
                             h_idx,
+                            rank.is_none(),
                             rank,
                             std::cmp::Reverse(fast.sketch_weight(&extrusions[idx])),
                             idx,
