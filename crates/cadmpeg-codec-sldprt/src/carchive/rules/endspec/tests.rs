@@ -1,8 +1,10 @@
 //! The end specification: the depth display object and the second direction's block after a
 //! through end, and the tails of an up-to-surface end.
 
-use super::endspec;
-use crate::carchive::reader::{Reader, Stop};
+use super::{end_target, endspec};
+use crate::carchive::reader::{
+    Reader, Stop, Trace, WalkedEndTarget, WalkedFaceHop, WalkedFaceReference, V,
+};
 use crate::carchive::rules::feature::is76;
 use crate::test_support::carchive::{declaration, face_support_9000};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -234,4 +236,61 @@ fn a_surface_target_ends_at_the_display_objects_or_the_from_end_specification() 
     let mut marked = direct;
     marked[30] = 0xff;
     assert_eq!(read(&marked), None);
+}
+
+/// The target of an up-to-surface end that holds one face reference, after the object of a
+/// direction, where `component` is the component of the target's entity.
+fn face_target(component: &str, faces: usize) -> Option<WalkedEndTarget> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 2, None);
+    for (at, class) in [
+        (4, "moContextChainComponent_c"),
+        (10, "moSingleFaceRef_w"),
+        (12, "moCompFace_c"),
+        (14, component),
+    ] {
+        reader.trace.push(Trace {
+            class: class.into(),
+            body: at + 2,
+            at,
+        });
+    }
+    for index in 0..faces {
+        let start = 20 + 100 * index;
+        reader.face_refs.push(WalkedFaceReference {
+            start,
+            end: start + 80,
+            marker: start + 22,
+            hops: vec![WalkedFaceHop {
+                class: "moEndFace3IntSurfIdRep_c".into(),
+                fid: 5,
+                ts: 7,
+                own: vec![0; 12],
+            }],
+        });
+    }
+    let value = V::List(vec![V::from("up-to-surface"), V::from(1_u16)]);
+    end_target(&reader, 0, 0, &value)
+}
+
+#[test]
+fn an_up_to_surface_end_targets_its_one_face_of_this_or_another_part() {
+    let list = Some(vec![81, 5, 7, 0, 0, 0, 0]);
+    for (component, foreign) in [
+        ("moUnitComponent_c", false),
+        ("moContextChainComponent_c", true),
+    ] {
+        assert_eq!(
+            face_target(component, 1),
+            Some(WalkedEndTarget::Face {
+                marker: 42,
+                list: list.clone(),
+                foreign,
+            })
+        );
+    }
+    assert_eq!(face_target("moUnitComponent_c", 0), None);
+    assert_eq!(face_target("moUnitComponent_c", 2), None);
 }

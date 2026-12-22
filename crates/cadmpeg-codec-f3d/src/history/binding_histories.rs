@@ -549,9 +549,9 @@ pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
     if independent && workers > 1 && jobs.len() > 1 {
         let PlannedTopologyChunks {
             chunks,
+            chunk_buckets,
             checkpoint_warm,
             max_history_len,
-            ..
         } = plan_topology_chunks(histories, jobs);
         if chunks.len() > 1 {
             let to_warm = histories_needing_warm(histories, &checkpoint_warm);
@@ -573,13 +573,49 @@ pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
                 None
             };
             let forks = if let Some((warm_h, max_rank)) = warm_single {
+                let ready = (
+                    std::sync::Mutex::new(None::<usize>),
+                    std::sync::Condvar::new(),
+                );
                 crate::scoped::scope(|scope| {
                     let producer = scope.spawn(|| {
                         if let Some(history) = histories.get(warm_h) {
-                            history.warm_checkpoints_streaming(max_rank, |_| {});
+                            history.warm_checkpoints_streaming(max_rank, |bucket| {
+                                let (lock, cvar) = &ready;
+                                let mut cur = lock
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                *cur = Some(cur.map_or(bucket, |prev| prev.max(bucket)));
+                                cvar.notify_all();
+                            });
+                        } else {
+                            let (lock, cvar) = &ready;
+                            let mut cur = lock
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            *cur = Some(usize::MAX);
+                            cvar.notify_all();
                         }
                     });
-                    let forks = ctx.fork_each(chunk_workers, &chunks, |local_ctx, chunk| {
+                    let indexed: Vec<(usize, &TopologyChunk<J>)> =
+                        chunks.iter().enumerate().collect();
+                    let forks = ctx.fork_each(chunk_workers, &indexed, |local_ctx, (ci, chunk)| {
+                        if let Some(&(h, _, _)) = chunk.first() {
+                            if h == warm_h {
+                                let needed = chunk_buckets[*ci];
+                                if needed > 0 && needed != usize::MAX {
+                                    let (lock, cvar) = &ready;
+                                    let mut cur = lock
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    while cur.is_none_or(|b| b < needed) {
+                                        cur = cvar
+                                            .wait(cur)
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    }
+                                }
+                            }
+                        }
                         let mut result = R::default();
                         run_chunk(local_ctx, chunk, &mut result);
                         if local_ctx.resource_refusal().is_some() {
