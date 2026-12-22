@@ -24,8 +24,8 @@ fn body_list_end(r: &Reader<'_>, at: usize) -> Option<usize> {
 }
 
 /// The length of the body selector at the reader's position after a body of a bounding box's
-/// body list: a u32 count *n*, *n* u32 identifiers, a u32 word and eight zero bytes, then the
-/// next body, or after the `last` body the list's identifiers. After the last body, the list's
+/// body list: a u32 count *n*, *n* u32 identifiers and three u32 words, then the next body, or
+/// after the `last` body, where the last two words are `0`, the list's identifiers. After the last body, the list's
 /// identifiers without a selector take precedence.
 pub(super) fn body_selector_len(r: &Reader<'_>, last: bool) -> Option<usize> {
     if last && body_list_end(r, r.p).is_some() {
@@ -38,9 +38,10 @@ pub(super) fn body_selector_len(r: &Reader<'_>, last: bool) -> Option<usize> {
     let ids = 4 * usize::try_from(n).ok()?;
     let len = 4 + ids + BODY_SELECTOR_TAIL;
     let next = r.p + len;
-    (r.zeros(r.p + 4 + ids + 4, BODY_SELECTOR_TAIL - 4)
-        && (isclass(r, next, &["moCompSolidBody_c"]).unwrap_or(false)
-            || (last && body_list_end(r, next).is_some())))
+    (isclass(r, next, &["moCompSolidBody_c"]).unwrap_or(false)
+        || (last
+            && r.zeros(r.p + 4 + ids + 4, BODY_SELECTOR_TAIL - 4)
+            && body_list_end(r, next).is_some()))
     .then_some(len)
 }
 
@@ -49,8 +50,12 @@ pub(super) fn body_selector(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u32()?;
     let ids = u32s(r, n)?;
     let word = r.u32()?;
-    r.expect_zeros(BODY_SELECTOR_TAIL - 4, "body selector zero bytes")?;
-    Ok(V::map([("ids", list(ids)), ("word", V::from(word))]))
+    let words = u32s(r, 2)?;
+    Ok(V::map([
+        ("ids", list(ids)),
+        ("word", V::from(word)),
+        ("words", list(words)),
+    ]))
 }
 
 /// The bytes of a bounding box's longest zero and flag tail before the next
@@ -66,6 +71,26 @@ const BBOX_MORE_WORDS: [u8; 6] = [0, 0, 1, 0, 0, 0];
 /// The most zero bytes between a short bounding box's name and the next
 /// body chooser.
 const BBOX_SHORT_ZEROS: usize = 6;
+
+/// The words after the back-reference of a bounding box's short form: u16 `0` and two u16 `1`.
+const BBOX_MORE_REFERENCE_FLAGS: [u8; 6] = [0, 0, 1, 0, 1, 0];
+
+/// Where a bounding box's short form with a back-reference ends: [`BBOX_MORE_WORDS`], the
+/// back-reference and [`BBOX_MORE_REFERENCE_FLAGS`] before the next object.
+fn more_reference_end(r: &Reader<'_>) -> Option<usize> {
+    let at = r.p + BBOX_MORE_WORDS.len();
+    let held = if r.eq(at, &LONG_REF_MARK) {
+        2 + LONG_REF_EXTRA
+    } else {
+        2
+    };
+    let end = at + held + BBOX_MORE_REFERENCE_FLAGS.len();
+    (r.eq(r.p, &BBOX_MORE_WORDS)
+        && !r.zeros(at, held)
+        && r.eq(at + held, &BBOX_MORE_REFERENCE_FLAGS)
+        && objat(r, end))
+    .then_some(end)
+}
 
 /// Whether the short form of a bounding box ends at `at`: the next object,
 /// or a `CString` and up to six zero bytes before it.
@@ -142,6 +167,16 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
         if let Some(end) = super::super::endspec::id_list_box_end(r, &v)? {
             return Ok(end);
         }
+    } else if let Some(end) = more_reference_end(r) {
+        // The short form's words, a back-reference and flags before the next body chooser.
+        r.skip(BBOX_MORE_WORDS.len());
+        let bid = short_or_long_ref(r)?;
+        r.p = end;
+        return Ok(V::map([
+            ("v", V::List(v)),
+            ("id", V::from(bid)),
+            ("more", V::Bool(true)),
+        ]));
     } else if r.eq(r.p, &BBOX_MORE_WORDS) && bbox_short_end(r, r.p + BBOX_MORE_WORDS.len())? {
         r.skip(BBOX_MORE_WORDS.len());
         let name = if r.eq(r.p, &FFFEFF) {

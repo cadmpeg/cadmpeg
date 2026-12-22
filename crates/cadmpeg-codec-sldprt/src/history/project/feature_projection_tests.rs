@@ -153,6 +153,63 @@ fn a_configured_class_goes_before_the_class_of_a_sibling() {
         Some("moExtrusion_c")
     );
 }
+/// A sketch element that shares its object and class with a feature takes the class of a sketch of
+/// its type token. A detail folder takes its class from its own type token.
+#[test]
+fn a_shared_object_classes_its_feature_and_a_detail_folder_its_token() {
+    let record = |ordinal: u32, tag: &str, source: &str, kind: &str| {
+        let mut record = feature("node", Some(source), ordinal);
+        record.xml_tag = tag.into();
+        record.kind = kind.into();
+        record
+    };
+    let mut cut = record(4, "Feature", "13", "Cut");
+    cut.input_class = Some("moCut_c".into());
+    let mut cut_profile = record(5, "Sketch", "13", "Profile");
+    cut_profile.input_class = Some("moCut_c".into());
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            record(0, "Feature", "10", "Boss"),
+            record(1, "Sketch", "10", "Profile"),
+            record(2, "Sketch", "11", "Profile"),
+            record(3, "Feature", "12", "Detail Folder"),
+            cut,
+            cut_profile,
+        ],
+    }];
+    let design = DesignClasses {
+        scene: HashMap::new(),
+        walked: HashMap::from([
+            (10, "moExtrusion_c".to_owned()),
+            (11, "moProfileFeature_c".to_owned()),
+        ]),
+        configured: HashMap::new(),
+    };
+
+    enrich_design_classes(&mut histories, &design);
+
+    let classes = histories[0]
+        .features
+        .iter()
+        .map(|feature| feature.input_class.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        classes,
+        [
+            Some("moExtrusion_c"),
+            Some("moProfileFeature_c"),
+            Some("moProfileFeature_c"),
+            Some("moDetailFolder_c"),
+            Some("moCut_c"),
+            Some("moProfileFeature_c"),
+        ]
+    );
+}
 #[test]
 fn structurally_stable_feature_manager_nodes_use_source_identity() {
     let roster = |node: &Feature| {

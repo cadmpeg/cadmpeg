@@ -111,9 +111,11 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::Unfold
         | Kind::Refold => OperationFamily::SheetMetal,
         Kind::GenerateFaceGroups | Kind::CombineFaceGroups => OperationFamily::Mesh,
-        Kind::WorkPlane | Kind::WorkAxis | Kind::WorkPoint | Kind::JointOrigin => {
-            OperationFamily::Datum
-        }
+        Kind::WorkPlane
+        | Kind::WorkAxis
+        | Kind::WorkPoint
+        | Kind::JointOrigin
+        | Kind::CoordinateSystem => OperationFamily::Datum,
         Kind::Canvas => {
             return Family::Native(
                 kind.as_str().to_owned(),
