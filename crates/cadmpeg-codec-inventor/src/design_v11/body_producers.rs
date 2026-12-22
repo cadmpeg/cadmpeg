@@ -24,39 +24,11 @@ fn boolean(operation: &FeatureOperation) -> Option<&Boolean> {
         FeatureOperation::Loft(v) => v.output.boolean.as_ref(),
         FeatureOperation::HelicalSweep(v) => v.output.boolean.as_ref(),
         FeatureOperation::Thicken(v) => v.boolean.as_ref(),
+        FeatureOperation::Offset(v) => match &v.result {
+            cadmpeg_ir::design::ops::dressup::OffsetResult::Copy(output) => output.boolean.as_ref(),
+            cadmpeg_ir::design::ops::dressup::OffsetResult::Move {} => None,
+        },
         _ => None,
-    }
-}
-
-fn creates_body(operation: &FeatureOperation) -> bool {
-    use cadmpeg_ir::design::ops::dressup::OffsetResult;
-    use cadmpeg_ir::design::options::{BodyForm, Solidify};
-    if matches!(boolean(operation), Some(Boolean::NewBody)) {
-        return true;
-    }
-    let output = match operation {
-        FeatureOperation::Extrude(v) => Some(&v.output),
-        FeatureOperation::Revolve(v) => Some(&v.output),
-        FeatureOperation::Sweep(v) => Some(&v.output),
-        FeatureOperation::Loft(v) => Some(&v.output),
-        FeatureOperation::HelicalSweep(v) => Some(&v.output),
-        _ => None,
-    };
-    if let Some(output) = output {
-        return output.body == Some(BodyForm::Sheet) && output.boolean.is_none();
-    }
-    match operation {
-        FeatureOperation::Offset(v) => matches!(
-            &v.result,
-            OffsetResult::Copy(output)
-                if output.solid == Some(Solidify::Sheet)
-                    && matches!(output.boolean, None | Some(Boolean::NewBody))
-        ),
-        FeatureOperation::Knit(v) => {
-            matches!(v.output.solid, None | Some(Solidify::Sheet))
-                && matches!(v.output.boolean, None | Some(Boolean::NewBody))
-        }
-        _ => false,
     }
 }
 
@@ -103,7 +75,11 @@ impl<'a> Timeline<'a> {
             .design
             .features
             .iter()
-            .filter(|feature| creates_body(&feature.definition.operation))
+            .filter(|feature| {
+                let operation = &feature.definition.operation;
+                matches!(operation, FeatureOperation::Knit(_))
+                    || matches!(boolean(operation), Some(Boolean::NewBody))
+            })
             .map(|feature| {
                 let active = matches!(feature.suppressed, None | Some(Dimension::Literal(false)))
                     && reached.contains(&feature.id);

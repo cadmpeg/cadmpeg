@@ -33,6 +33,9 @@ pub mod printable;
 pub mod read_session;
 #[doc(hidden)]
 pub mod scan;
+#[cfg(any(test, feature = "schema"))]
+#[doc(hidden)]
+pub mod schema_docs;
 #[doc(hidden)]
 pub mod serde_erase;
 #[doc(hidden)]

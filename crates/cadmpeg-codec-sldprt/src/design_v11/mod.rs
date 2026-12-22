@@ -151,6 +151,8 @@ pub(crate) struct Projection {
     pub(crate) added: usize,
     pub(crate) design: Design,
     pub(crate) root: Option<ProductDefinition>,
+    /// The assemblies that picks of other documents run through.
+    pub(crate) external: Vec<ProductDefinition>,
     /// The geometry records that the evaluations of the configurations that
     /// are not active hold and no current body reaches, by id, with the
     /// configuration whose state holds each. They are no part of the current
@@ -641,34 +643,11 @@ pub(crate) fn project(
     losses.extend(typed.dimension_circles);
     let sketch_notes = typed.sketch_notes;
     losses.extend(typed.operations);
-    for feature in &read.nodes {
-        if typed.sketches.block_instances.contains_key(&feature.id) {
-            continue;
-        }
-        if let crate::design_read::nodes::Role::Instance {
-            block, placement, ..
-        } = &feature.role
-        {
-            let reason = if block.is_none() {
-                "the definition is unresolved"
-            } else if placement.is_none() {
-                "the placement is unresolved"
-            } else if placement.is_some_and(|placement| {
-                let rows = placement.affine_rows();
-                rows[0][0] * rows[1][1] - rows[0][1] * rows[1][0] < 0.0
-            }) {
-                "the mirrored placement has no block-instance representation"
-            } else {
-                "the host sketch entity binding is unresolved"
-            };
-            losses.push(
-                SldprtLossCode::DesignSketchBlockInstanceNative.note(format!(
-                    "{}: the block instance remains native: {reason}.",
-                    feature.id
-                )),
-            );
-        }
-    }
+    losses.extend(
+        read.nodes
+            .iter()
+            .filter_map(|node| typed.sketches.instance_loss(node)),
+    );
     let mut sketches = typed.sketches;
     let names = typed.names;
     let inferred = typed.inferred;
@@ -1180,6 +1159,7 @@ pub(crate) fn project(
         added,
         design,
         root: Some(root),
+        external: typed.external,
         retired: states.retired,
         shared_point_relations: sketches.single_point,
         annotations: annotations.build(),

@@ -13,7 +13,7 @@ fn shape_occurrences(
 ) -> Vec<crate::topology_transfer::TopologyOccurrence> {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-    let namespace = decoded.ir().native.namespace("fcstd").unwrap();
+    let namespace = decoded.ir().native.namespace_any("fcstd").unwrap();
     let properties = namespace
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -64,7 +64,7 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
     let operation = |name: &str| json::to_value(&feature(name).definition.operation).unwrap();
     let properties = ir
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -89,7 +89,7 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
     };
     let entries = ir
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::EntryRecord>("entries")
         .unwrap();
@@ -448,7 +448,7 @@ fn auxiliary_sweep_path_resolves_selected_native_edges() {
     let properties = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

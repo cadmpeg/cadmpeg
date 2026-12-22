@@ -7,11 +7,12 @@ use cadmpeg_ir::codec::write::{
     ExportBody, NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
 };
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::ids;
 use crate::loss::F3dLossCode;
 use crate::writer::patch::design::{dropped_losses, Dropped};
-use crate::{ids, F3dCodec, PreservedWritePath};
 
 /// Plan the export the resolved request names.
 ///
@@ -34,12 +35,13 @@ use crate::{ids, F3dCodec, PreservedWritePath};
 /// [`Consumption`] onto the report; this body states only what was done.
 pub(crate) fn plan(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
     target: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
     let off_catalog = target.entry().is_none();
     if off_catalog || target.preserves_source() {
-        let consumption = match preserve(ctx, input) {
+        let consumption = match preserve(ctx, token, input) {
             Ok(Preservation::Written(preserved)) if preserved.dropped.is_empty() => {
                 return Ok(preserved_body(input, preserved));
             }
@@ -55,7 +57,7 @@ pub(crate) fn plan(
                         edits.join(", ")
                     ),
                 };
-                return match synthesized_body(ctx, input, consumption) {
+                return match synthesized_body(ctx, token, input, consumption) {
                     Err(error @ CodecError::ResourceLimit(_)) => Err(error),
                     Err(_) => Ok(preserved_body(input, preserved)),
                     Ok(body) => Ok(body),
@@ -67,7 +69,7 @@ pub(crate) fn plan(
                 reason: error.to_string(),
             },
         };
-        return synthesized_body(ctx, input, consumption);
+        return synthesized_body(ctx, token, input, consumption);
     }
     let consumption = if target.source_preservation_eligible()
         && input
@@ -79,13 +81,19 @@ pub(crate) fn plan(
     } else {
         Consumption::NotConsumed
     };
-    synthesized_body(ctx, input, consumption)
+    synthesized_body(ctx, token, input, consumption)
 }
 
 enum Preservation {
     Written(Preserved),
     /// No retained source image, or one without bytes.
     SourceImageUnavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreservedWritePath {
+    Patched,
+    VerbatimReplay,
 }
 
 struct Preserved {
@@ -98,8 +106,13 @@ struct Preserved {
     dropped: Vec<Dropped>,
 }
 
+/// Replays the retained source bytes when the document is the one the decode
+/// returned (§3.1, Rule B). Otherwise patches them, and states what the patch
+/// writes otherwise and the design edits that it leaves as the archive stores
+/// them.
 fn preserve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
 ) -> Result<Preservation, CodecError> {
     let Some(record) = input
@@ -112,15 +125,21 @@ fn preserve(
         return Ok(Preservation::SourceImageUnavailable);
     };
     let (mut bytes, mut notes, mut losses) = (Vec::new(), Vec::new(), Vec::new());
-    let (write_path, dropped) = F3dCodec::write_preserved_bytes(
-        ctx,
-        input.ir,
-        input.edited(ctx)?,
-        data,
-        &mut bytes,
-        &mut notes,
-        &mut losses,
-    )?;
+    let (write_path, dropped) = if input.edited(ctx)? {
+        let dropped = super::patch::write_semantic(
+            ctx,
+            token,
+            input.ir,
+            data,
+            &mut bytes,
+            &mut notes,
+            &mut losses,
+        )?;
+        (PreservedWritePath::Patched, dropped)
+    } else {
+        bytes.extend_from_slice(data);
+        (PreservedWritePath::VerbatimReplay, Vec::new())
+    };
     Ok(Preservation::Written(Preserved {
         bytes,
         write_path,
@@ -175,16 +194,18 @@ fn source_image_unavailable() -> Consumption {
 /// them or has no source image.
 pub(super) fn with_history_children(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
 ) -> Result<Option<CadIr>, CodecError> {
-    with_source_image_native(ctx, input)
+    with_source_image_native(ctx, token, input)
 }
 
 pub(crate) fn with_source_image_native(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
 ) -> Result<Option<CadIr>, CodecError> {
-    let Some(namespace) = input.ir.native.namespace("f3d") else {
+    let Some(namespace) = input.ir.native.own(token) else {
         return Ok(None);
     };
     let arena_len = |name: &str| namespace.arenas().get(name).map_or(0, Vec::len);
@@ -207,13 +228,13 @@ pub(crate) fn with_source_image_native(
     let arena = cadmpeg_core::decode::DecodeArena::new();
     ctx.with_arena(&arena, |ctx| {
         if maybe_compacted {
-            let source = match super::RetainedArchive::read(ctx, source_image) {
+            let source = match super::RetainedArchive::read(ctx, token, source_image) {
                 Ok(source) => source,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(_) => return Ok(None),
             };
             let Some(baseline_native) =
-                crate::writer::primitives::f3d_native(ctx, source.decoded.ir())?
+                crate::writer::primitives::f3d_native(ctx, token, source.decoded.ir())?
             else {
                 return Ok(None);
             };
@@ -243,7 +264,7 @@ pub(crate) fn with_source_image_native(
                 return Ok(None);
             }
             let mut ir = input.ir.clone();
-            native.store(ctx, ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")))?;
+            native.store(ctx, ir.native.own_mut(token))?;
             return Ok(Some(ir));
         }
         let scan = match ctx
@@ -264,24 +285,25 @@ pub(crate) fn with_source_image_native(
             return Ok(None);
         }
         let mut ir = input.ir.clone();
-        native
-            .store_history_children(ctx, ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")))?;
+        native.store_history_children(ctx, ir.native.own_mut(token))?;
         Ok(Some(ir))
     })
 }
 
 fn synthesized_body(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
     consumption: Consumption,
 ) -> Result<ExportBody, CodecError> {
-    let restored = with_history_children(ctx, input)?;
+    let restored = with_history_children(ctx, token, input)?;
     let mut input = input;
     if let Some(restored) = &restored {
         input.ir = restored;
     }
     let mut bytes = Vec::new();
-    let generated = super::generate::write_new(ctx, input.ir, input.missing_states, &mut bytes)?;
+    let generated =
+        super::generate::write_new(ctx, token, input.ir, input.missing_states, &mut bytes)?;
     let geometry_true = generated.geometry_true;
     let mut losses = generated.losses;
     let toleranced: Vec<_> = input

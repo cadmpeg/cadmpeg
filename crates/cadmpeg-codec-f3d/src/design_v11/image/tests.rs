@@ -88,7 +88,12 @@ fn a_canvas_states_its_image_and_its_frame_in_millimetres() {
             "{name}"
         );
     }
-    for (name, value) in [("visible", true), ("mirror_u", false), ("mirror_v", false)] {
+    for (name, value) in [
+        ("visible", true),
+        ("mirror_u", false),
+        ("mirror_v", false),
+        ("display_through", true),
+    ] {
         assert_eq!(
             option(&read, name),
             Some(NativeOption::Bool(Dimension::Literal(value))),

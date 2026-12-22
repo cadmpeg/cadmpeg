@@ -436,7 +436,8 @@ fn group_function_part<'a>(
     types: &TypeTable,
     group: &Object<'_>,
 ) -> Option<(Object<'a>, usize)> {
-    let id = View::u32_le_at(group.bytes, pattern_group::FAST_PATTERN_PART)?;
+    let id = crate::features::group_carrier(cluster, types, group)
+        .or_else(|| View::u32_le_at(group.bytes, pattern_group::FAST_PATTERN_PART))?;
     let part = cluster.object(id)?;
     if types.class_name(part.form, part.flags) != Some(PART_CLASS) {
         return None;

@@ -45,6 +45,27 @@ pub(super) fn face_changes_across_state_chain(
     Some(changed)
 }
 
+/// The faces that the transitions from the preceding state to `state` delete
+/// and that `state` does not hold again.
+pub(super) fn face_deletions_across_state_chain(
+    history: &AsmHistory,
+    state: &AsmDeltaState,
+    previous_state_id: i64,
+) -> Option<HashSet<i64>> {
+    let mut deleted = HashSet::new();
+    for &index in state_chain_transitions(history, state, previous_state_id)?
+        .iter()
+        .rev()
+    {
+        let faces = &history.states()[index].transition.as_ref()?.topology.faces;
+        deleted.extend(faces.deleted.iter().copied());
+        for face in &faces.inserted {
+            deleted.remove(face);
+        }
+    }
+    Some(deleted)
+}
+
 #[derive(Debug, PartialEq)]
 pub(super) struct EdgeChanges {
     pub(super) deleted: HashSet<i64>,
