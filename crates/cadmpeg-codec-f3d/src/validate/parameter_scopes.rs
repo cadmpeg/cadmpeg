@@ -1979,14 +1979,18 @@ pub(super) fn validate_parameter_scopes(
                         extent_slot_expansion_valid(typed_references, slot_expansion)
                     });
                 let opaque_distance_word_valid = opaque_distance_word.is_none_or(|word| {
-                    typed_references
-                        && scope.byte_offset().checked_add(u64_from_index(
-                            crate::layout::typed_reference_extrude_prologue::OPERATION,
-                        )) == Some(operation_offset)
-                        && direction_face_extend_values == [1, 2]
-                        && side_extent_discriminators == [1, 0]
-                        && solid_operation
-                        && start == records::feature::extrude::DesignExtrudeStart::ProfilePlane
+                    operation_offset
+                        .checked_sub(scope.byte_offset())
+                        .and_then(|operation| usize::try_from(operation).ok())
+                        .is_some_and(|operation| {
+                            design::decode::scopes::extrude::admits_opaque_distance_word(
+                                operation,
+                                direction_face_extend_values,
+                                side_extent_discriminators,
+                                solid_operation,
+                                start,
+                            )
+                        })
                         && side_extent_discriminator_offsets[0].checked_add(u64_from_index(
                             crate::layout::current_extrude_non_target_extent_pair::TARGET_OPTION,
                         )) == Some(word.byte_offset)

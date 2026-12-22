@@ -1918,6 +1918,32 @@ fn plane_local_system_withholds_symmetric_ambiguous_rotation() {
 }
 
 #[test]
+fn standard_plane_envelope_reads_41_as_negative_like_the_angular_stream() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 1, 0, 0]);
+    let body = [
+        0x41, 0xe0, 0, 0, 0, 0, 0, 0,    // u0 = -0.5
+        0x18, // v0 = 0
+        0x28, 0xe0, 0, 0, 0, 0, 0, 0,    // u1 = 0.5
+        0x0f, // v1 = 1
+        0x18, 0x18, 0x18, 0x0f, 0x0f, 0x0f,
+    ];
+    payload.extend_from_slice(&body);
+    payload.extend_from_slice(&[0xf7, 0x0c, 0xe3]);
+    let envelopes = plane_envelopes(&payload);
+    assert_eq!(envelopes.len(), 1);
+    let crate::surface::PlaneEnvelope::Standard { bounds_2d, .. } = &envelopes[0].envelope else {
+        panic!("standard envelope");
+    };
+    assert_eq!(bounds_2d[0][0], Some(-0.5));
+    assert_eq!(bounds_2d[1][0], Some(0.5));
+    let angular = crate::scalar::sheet_frames::envelope(&body, &scalar::ScalarCache::default())
+        .expect("angular envelope");
+    assert_eq!(angular[0], -0.5);
+    assert_eq!(angular[2], 0.5);
+}
+
+#[test]
 fn structural_plane_compact_scalar_suffix_accepts_literal_four() {
     let body = [
         0x32, 0xbe, 0x04, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,

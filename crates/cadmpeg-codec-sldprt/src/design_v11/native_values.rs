@@ -6,13 +6,17 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::options::{BlankText, NativeOption};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Angle;
 
+use super::ops::source::SourceForm;
 use super::parameters::Entries;
 use super::typed::{listed, named};
 use crate::classification::{classify, FeatureClass};
@@ -77,6 +81,20 @@ pub(super) fn project(
             feature.definition.operation,
             FeatureOperation::Stored { .. } | FeatureOperation::SheetMetal(_)
         );
+        let lofted = matches!(feature.definition.operation, FeatureOperation::Loft(_));
+        let swept = matches!(feature.definition.operation, FeatureOperation::Revolve(_));
+        let span_parameters = match &feature.definition.operation {
+            FeatureOperation::Revolve(revolve) => span_parameters(revolve.span.as_ref()),
+            _ => Vec::new(),
+        };
+        let open_form = matches!(
+            feature.definition.operation,
+            FeatureOperation::ImplicitSweep(_)
+                | FeatureOperation::BoundaryFill(_)
+                | FeatureOperation::MoveFaces(_)
+                | FeatureOperation::Curve(_)
+                | FeatureOperation::Mesh(_)
+        );
         let native_options = match &mut feature.definition.operation {
             FeatureOperation::Native { native_options, .. }
             | FeatureOperation::Stored { native_options, .. } => native_options,
@@ -90,6 +108,13 @@ pub(super) fn project(
             {
                 &mut sheet.native_options
             }
+            FeatureOperation::Loft(loft) => &mut loft.native_options,
+            FeatureOperation::Revolve(revolve) => &mut revolve.native_options,
+            FeatureOperation::ImplicitSweep(sweep) => &mut sweep.native_options,
+            FeatureOperation::BoundaryFill(fill) => &mut fill.native_options,
+            FeatureOperation::MoveFaces(moved) => &mut moved.native_options,
+            FeatureOperation::Curve(curve) => &mut curve.native_options,
+            FeatureOperation::Mesh(mesh) => &mut mesh.native_options,
             _ => continue,
         };
         let record = feature
@@ -99,6 +124,13 @@ pub(super) fn project(
         let Some(Some(record)) = record else {
             continue;
         };
+        let thin_revolve = crate::history::classify::is_thin_revolve(record);
+        if (swept && !thin_revolve) || (open_form && SourceForm::of(record).is_none()) {
+            continue;
+        }
+        if lofted && record.input_class.as_deref() != Some("moNetBlend_c") {
+            continue;
+        }
         if record.input_class.as_deref() == Some("moNetBlend_c") {
             let kept = record
                 .properties
@@ -110,7 +142,7 @@ pub(super) fn project(
                 "net blend reference cells and controls were not found and are dropped"
             };
             losses.push(SldprtLossCode::FeatureNetBlendInputsUnresolved.note(format!(
-                "feature {}: {cells}; contact, direction and synchronization inputs are unresolved.", feature.id
+                "feature {}: {cells}; contact, direction and synchronization inputs are unresolved; the decoder reads the boundary feature as a loft (sldprt-open-items.md EV-58).", feature.id
             )));
         } else if record.input_class.is_none()
             && record.xml_tag.eq_ignore_ascii_case("Feature")
@@ -131,11 +163,11 @@ pub(super) fn project(
                 feature.id
             )));
         }
-        if crate::history::classify::is_thin_revolve(record) {
+        if thin_revolve {
             losses.push(SldprtLossCode::FeatureThinRevolveRetained.note(format!(
                 "feature {}: unitless D3 and D4 displays use millimetres and their length \
-                 scalars use metres; the thin revolve keeps its native operation because wall \
-                 placement and end controls are unread \
+                 scalars use metres; the thin revolve keeps its wall lengths as native values \
+                 because wall placement and end controls are unread \
                  (sldprt-open-items.md EV-70).",
                 feature.id
             )));
@@ -145,8 +177,12 @@ pub(super) fn project(
             .and_then(|record| *record)
             .unwrap_or(record);
         for name in values.parameters.keys() {
-            let option = entries
-                .owned(&feature.id, name.as_str())
+            let parameter = entries.owned(&feature.id, name.as_str());
+            if parameter.is_some_and(|id| span_parameters.contains(id)) {
+                // The span of the revolve states this angle.
+                continue;
+            }
+            let option = parameter
                 .and_then(|id| parameters.get(id).copied())
                 .and_then(binding);
             let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str());
@@ -224,7 +260,11 @@ pub(super) fn project(
         let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS)
             || record.kind.eq_ignore_ascii_case("Imported");
         let holds_values = !native_options.is_empty() || !record.content.is_empty();
-        if !stated && (base_body || (classify(record).is_none() && holds_values)) {
+        if !stated
+            && !swept
+            && !open_form
+            && (base_body || (classify(record).is_none() && holds_values))
+        {
             retained.push(named(&feature.id, feature.name.as_deref()));
         }
     }
@@ -236,6 +276,20 @@ pub(super) fn project(
             listed(retained.into_iter())
         )));
     }
+}
+
+/// The parameters that the limits of `span` bind.
+fn span_parameters(span: Option<&Span<Angle>>) -> Vec<ParameterId> {
+    let Some(Span::Between { start, end }) = span else {
+        return Vec::new();
+    };
+    [start, end]
+        .into_iter()
+        .filter_map(|limit| match limit.as_ref() {
+            Limit::Amount(Dimension::Parameter(id) | Dimension::Negated(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn binding(parameter: &DesignParameter) -> Option<NativeOption> {

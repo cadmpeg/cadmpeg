@@ -146,6 +146,51 @@ fn named_solid_primitives_bind_ordered_parameter_owners() {
             }
         )) if height.get() == 0.7 && diameter.get() == 3.0
     ));
+    // Owners whose local ordinals do not follow the cylinder fields take
+    // their fields from the source kinds of their parameters.
+    let swapped = vec![owner(13, 30, 1, 0.7), owner(13, 31, 0, 3.0)];
+    let kinds = [parameter(30, "Height"), parameter(31, "Diameter")];
+    assert!(matches!(
+        exact_solid_primitive(&bytes, &records, &cylinder_scope, &swapped, &kinds),
+        Some(DesignSolidPrimitive::Cylinder(value))
+            if value.height.get() == 0.7 && value.diameter.get() == 3.0
+    ));
+    assert!(matches!(
+        exact_solid_primitive(&bytes, &records, &cylinder_scope, &swapped, &[]),
+        Some(DesignSolidPrimitive::Cylinder(value))
+            if value.height.get() == 3.0 && value.diameter.get() == 0.7
+    ));
+}
+
+/// A parameter of source kind `kind` held by the owner `owner_record_index`.
+fn parameter(owner_record_index: u32, kind: &str) -> crate::records::parameters::DesignParameter {
+    crate::records::parameters::DesignParameter::try_from(
+        crate::records::parameters::DesignParameterDraft {
+            id: format!(
+                "f3d:Design/BulkStream.dat:parameter#{}",
+                owner_record_index + 1
+            ),
+            byte_offset: 0,
+            class_tag: "000".to_owned().try_into().unwrap(),
+            record_index: owner_record_index + 1,
+            source_ordinal: 0,
+            source: crate::records::parameters::DesignParameterSource::new(
+                kind.into(),
+                Some(owner_record_index),
+                None,
+            )
+            .unwrap(),
+            expression: "1".to_owned(),
+            expression_offset: 40,
+            source_kind_offset: 60,
+            unit: None,
+            name: kind.into(),
+            name_offset: 80,
+            evaluated_value: 0.0,
+            evaluated_value_offset: 90,
+        },
+    )
+    .unwrap()
 }
 
 #[test]

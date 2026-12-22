@@ -21,6 +21,7 @@ fn derivation(projected: bool, kind: u32, results: &[u32]) -> SketchDerivation {
         source_reference: 101,
         results: results.iter().copied().map(Some).collect(),
         resolved_source: None,
+        resolved_sketch_source: None,
     }
 }
 

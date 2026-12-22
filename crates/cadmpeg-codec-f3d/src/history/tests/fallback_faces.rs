@@ -310,7 +310,8 @@ fn bind_start_encoding(
                     entity: 20,
                     carrier: 120,
                 },
-            ];
+            ]
+            .into();
         });
     }
     let mut bound = [operand];

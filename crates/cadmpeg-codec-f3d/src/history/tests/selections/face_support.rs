@@ -127,9 +127,10 @@ fn a_support_context_states_the_unique_preceding_plane_or_cylinder() {
             face_surfaces: vec![AsmHistoricalCarrierBinding {
                 entity: 4,
                 carrier: 20,
-            }],
-            surface_cylinders: cylinders,
-            surface_planes: planes,
+            }]
+            .into(),
+            surface_cylinders: cylinders.into(),
+            surface_planes: planes.into(),
             ..Default::default()
         };
         let contexts = historical_face_support_contexts(

@@ -75,3 +75,46 @@ fn a_scope_without_unclosed_groups_reports_no_unread_operand() {
         assert!(findings.is_empty());
     });
 }
+
+/// The unclosed groups of a decoded Pipe scope that references a Hole
+/// point-data record with its type row at `row`, and the unread-operand
+/// warnings that validation reports for them.
+fn point_data_reference(row: crate::test_support::pipe::PointDataRow) -> (Vec<u32>, usize) {
+    use crate::test_support::pipe::{Config, Fixture, Layout};
+    crate::test_support::with_decode_context(|decode| {
+        let native = Fixture::new(Config {
+            layout: Layout {
+                hole_point_data: Some(row),
+                ..Layout::default()
+            },
+            ..Config::default()
+        })
+        .decode(decode)
+        .expect("Pipe fixture decode");
+        let scope = native
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| scope.kind() == DesignFeatureKind::Pipe)
+            .expect("Pipe scope");
+        let unclosed = scope.unclosed_construction_operand_groups.clone();
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let mut findings = Vec::new();
+        super::super::construction_operands::validate_unclosed_operand_groups(&ctx, &mut findings);
+        (unclosed, findings.len())
+    })
+}
+
+#[test]
+fn a_reference_registered_as_point_data_in_its_stream_is_no_unread_operand() {
+    use crate::test_support::pipe::PointDataRow;
+    assert_eq!(
+        point_data_reference(PointDataRow::InStream),
+        (Vec::new(), 0)
+    );
+    assert_eq!(point_data_reference(PointDataRow::Absent), (vec![700], 1));
+    assert_eq!(
+        point_data_reference(PointDataRow::OtherStream),
+        (vec![700], 1)
+    );
+}

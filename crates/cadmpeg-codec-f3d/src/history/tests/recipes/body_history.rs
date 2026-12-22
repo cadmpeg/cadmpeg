@@ -114,17 +114,18 @@ fn body_recipe_history_fixture() -> (
         shells: vec![3, 6],
         faces: vec![10, 11, 12, 20],
         surfaces: vec![100, 101, 102, 200],
-        body_regions: vec![relation(1, vec![2]), relation(4, vec![5])],
-        region_shells: vec![relation(2, vec![3]), relation(5, vec![6])],
-        shell_faces: vec![relation(3, vec![10, 11, 12]), relation(6, vec![20])],
-        shell_wire_edges: vec![relation(3, Vec::new()), relation(6, Vec::new())],
-        shell_free_vertices: vec![relation(3, Vec::new()), relation(6, Vec::new())],
+        body_regions: vec![relation(1, vec![2]), relation(4, vec![5])].into(),
+        region_shells: vec![relation(2, vec![3]), relation(5, vec![6])].into(),
+        shell_faces: vec![relation(3, vec![10, 11, 12]), relation(6, vec![20])].into(),
+        shell_wire_edges: vec![relation(3, Vec::new()), relation(6, Vec::new())].into(),
+        shell_free_vertices: vec![relation(3, Vec::new()), relation(6, Vec::new())].into(),
         face_loops: vec![
             relation(10, Vec::new()),
             relation(11, Vec::new()),
             relation(12, Vec::new()),
             relation(20, Vec::new()),
-        ],
+        ]
+        .into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,
@@ -142,7 +143,8 @@ fn body_recipe_history_fixture() -> (
                 entity: 20,
                 carrier: 200,
             },
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let state = recipe_state;
@@ -192,9 +194,9 @@ fn complete_body_boundary_rejects_incomplete_or_ambiguous_incidence() {
         regions: vec![2],
         shells: vec![3],
         faces: vec![10, 11],
-        body_regions: vec![relation(1, vec![2])],
-        region_shells: vec![relation(2, vec![3])],
-        shell_faces: vec![relation(3, vec![10, 11])],
+        body_regions: vec![relation(1, vec![2])].into(),
+        region_shells: vec![relation(2, vec![3])].into(),
+        shell_faces: vec![relation(3, vec![10, 11])].into(),
         ..AsmHistoricalTopology::default()
     };
     assert_eq!(
@@ -353,12 +355,12 @@ fn design_linked_topology_case(
         shells: vec![72, 82],
         faces: vec![70, 80],
         surfaces: vec![170, 180],
-        body_regions: vec![relation(7, vec![71]), relation(8, vec![81])],
-        region_shells: vec![relation(71, vec![72]), relation(81, vec![82])],
-        shell_faces: vec![relation(72, vec![70]), relation(82, vec![80])],
-        shell_wire_edges: vec![relation(72, Vec::new()), relation(82, Vec::new())],
-        shell_free_vertices: vec![relation(72, Vec::new()), relation(82, Vec::new())],
-        face_loops: vec![relation(70, Vec::new()), relation(80, Vec::new())],
+        body_regions: vec![relation(7, vec![71]), relation(8, vec![81])].into(),
+        region_shells: vec![relation(71, vec![72]), relation(81, vec![82])].into(),
+        shell_faces: vec![relation(72, vec![70]), relation(82, vec![80])].into(),
+        shell_wire_edges: vec![relation(72, Vec::new()), relation(82, Vec::new())].into(),
+        shell_free_vertices: vec![relation(72, Vec::new()), relation(82, Vec::new())].into(),
+        face_loops: vec![relation(70, Vec::new()), relation(80, Vec::new())].into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 70,
@@ -368,7 +370,8 @@ fn design_linked_topology_case(
                 entity: 80,
                 carrier: 180,
             },
-        ],
+        ]
+        .into(),
         body_design_links: links
             .iter()
             .map(

@@ -27,6 +27,13 @@ const TYPED_ROLES: [&str; 5] = [
     TYPE_GUID_CYLINDER_RESULT,
 ];
 
+/// The face selection, support placement, two parameter owners and result.
+const CYLINDER_MEMBERS: usize = 5;
+const MARKED_REFERENCE_LEN: usize = 11;
+/// The GUID count, 36 code units and three zero bytes before the reference
+/// count.
+const GUID_TO_REFERENCE_COUNT: usize = expanded::REFERENCE_COUNT - expanded::GUID_CODE_UNIT_COUNT;
+
 #[cfg(test)]
 mod tests;
 
@@ -48,107 +55,94 @@ pub(super) fn read_extended_prologue(
     {
         return read_typed_prologue(frame, scope);
     }
-    let prefix_word_width = prefixed::LEN - expanded::OPERATION;
-    // `construction_shift` moves the counted construction reference, which
-    // otherwise follows the matrix directly; `tail_shift` moves the GUID and
-    // the reference run.
-    let (compact_form, prefix_shift, construction_shift, tail_shift) =
-        match (scope.frame_length(), scope.reference_members().len()) {
-            (356, 5) => (
-                true,
-                prefix_word_width,
-                prefix_word_width,
-                prefix_word_width,
-            ),
-            (479, 5) | (501 | 502, 7) => (false, 0, 0, 0),
-            (506, 7) => (
-                false,
-                prefix_word_width,
-                prefix_word_width,
-                prefix_word_width,
-            ),
-            (507, 7) => (false, 0, prefix_word_width, prefix_word_width),
-            // The prefixed five-reference form keeps the construction reference
-            // at its unprefixed offset, after four zero bytes, and stores eight
-            // zero bytes before its GUID.
-            (489, 5) => (false, prefix_word_width, 0, 2 * prefix_word_width),
-            _ => return None,
-        };
     let window = frame.window();
-    if prefix_shift == 0 {
-        shifted_header(window)?;
-    } else if window.get(prefixed::ZERO_PREFIX..prefixed::PREFIX_WORD)? != [0; 9]
-        || View::u32_le_at(window, prefixed::PREFIX_WORD)? != 1
-        || window.get(prefixed::ZERO_FLAG) != Some(&0)
-        || window.get(prefixed::FORM_MARKER) != Some(&1)
+    let prefix_shift = if shifted_header(window).is_some() {
+        0
+    } else if window.get(prefixed::ZERO_PREFIX..prefixed::PREFIX_WORD)? == [0; 9]
+        && View::u32_le_at(window, prefixed::PREFIX_WORD)? == 1
+        && window.get(prefixed::ZERO_FLAG) == Some(&0)
+        && window.get(prefixed::FORM_MARKER) == Some(&1)
     {
+        prefixed::LEN - expanded::OPERATION
+    } else {
         return None;
-    }
+    };
+    let reference_count = usize::try_from(
+        scope
+            .reference_count_offset()
+            .checked_sub(u64_from_index(start))?,
+    )
+    .ok()?;
 
     let operation = expanded::OPERATION + prefix_shift;
     let first = expanded::FIRST_REFERENCE + prefix_shift;
-    let mut members = scope.reference_members().values().rev().copied();
     if window.get(expanded::REFERENCE_GAP + prefix_shift) != Some(&0)
         || window.get(first..first + 2)? != [1, 1]
-        || View::u32_le_at(window, first + 2)? != members.next()?
         || window.get(first + 6..first + 11)? != [0; 5]
     {
         return None;
     }
-    let mut placement_record_index = 0;
-    for offset in [
+    let mut prefix_references = [View::u32_le_at(window, first + 2)?, 0, 0, 0];
+    for (slot, offset) in prefix_references[1..].iter_mut().zip([
         expanded::SECOND_REFERENCE,
         expanded::THIRD_REFERENCE,
         expanded::FOURTH_REFERENCE,
-    ] {
-        placement_record_index = marked_record_reference(window, offset + prefix_shift)?;
-        if placement_record_index != members.next()? || placement_record_index == 0 {
-            return None;
-        }
+    ]) {
+        *slot = marked_record_reference(window, offset + prefix_shift)?;
+    }
+    let placement_record_index = prefix_references[3];
+    let members: Vec<u32> = scope.reference_members().values().copied().collect();
+    let run = cylinder_run(&members, prefix_references)?;
+    if placement_record_index == 0 {
+        return None;
     }
 
-    let (count, guid, reference_count, local_frame) = if compact_form {
-        if window.get(compact::COMPACT_TAIL_MARKER + prefix_shift) != Some(&1) {
+    let compact_form = match window.get(expanded::ZERO_BEFORE_MATRIX + prefix_shift)? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let (count, guid, local_frame) = if compact_form {
+        if prefix_shift == 0
+            || members.len() != CYLINDER_MEMBERS
+            || reference_count != compact::REFERENCE_COUNT + prefix_shift
+        {
             return None;
         }
         (
             compact::COMPACT_TAIL_COUNT + prefix_shift,
             compact::GUID_CODE_UNIT_COUNT + prefix_shift,
-            compact::REFERENCE_COUNT + prefix_shift,
             None,
         )
     } else {
         let matrix = expanded::MATRIX + prefix_shift;
         let matrix_end = expanded::ZERO_RUN_8_AFTER_MATRIX + prefix_shift;
-        if window.get(expanded::ZERO_BEFORE_MATRIX + prefix_shift) != Some(&0) {
-            return None;
-        }
-        let count = if construction_shift == 0 && tail_shift == 0 {
-            matrix_end
-        } else {
-            let count = expanded::CONSTRUCTION_REFERENCE + construction_shift;
-            if !window.get(matrix_end..count)?.iter().all(|byte| *byte == 0) {
-                return None;
-            }
-            count
-        };
+        let guid = reference_count.checked_sub(GUID_TO_REFERENCE_COUNT)?;
+        // The counted reference starts at the first nonzero byte after the
+        // matrix.
+        let count = matrix_end
+            + window
+                .get(matrix_end..guid)?
+                .iter()
+                .position(|byte| *byte != 0)?;
         (
             count,
-            expanded::GUID_CODE_UNIT_COUNT + tail_shift,
-            expanded::REFERENCE_COUNT + tail_shift,
+            guid,
             Some(read_rigid_frame(frame, matrix, matrix_end)?),
         )
     };
     if View::u32_le_at(window, count + counted::COUNT)? != 1
-        || !window
-            .get(count + counted::LEN..guid)?
-            .iter()
-            .all(|byte| *byte == 0)
-        || u64_from_index(start + reference_count) != scope.reference_count_offset()
-        || View::u32_le_at(window, reference_count)?
-            != u32::try_from(scope.reference_members().len()).ok()?
-        || window.get(fixed_guid_end(window, guid)?..reference_count)? != [0; 3]
+        || View::u32_le_at(window, reference_count)? != u32::try_from(members.len()).ok()?
+        || fixed_guid_end(window, guid)? != reference_count.checked_sub(3)?
+        || window.get(reference_count - 3..reference_count)? != [0; 3]
     {
+        return None;
+    }
+    let mut tail = count + counted::LEN;
+    if !compact_form && tail < guid && window.get(tail) != Some(&0) {
+        tail = outside_references(window, tail, &members, run)?;
+    }
+    if !window.get(tail..guid)?.iter().all(|byte| *byte == 0) {
         return None;
     }
     let reference_offset = count + counted::REFERENCE;
@@ -168,6 +162,38 @@ pub(super) fn read_extended_prologue(
             local_frame,
         },
     })
+}
+
+/// The index of the first of the five cylinder members in the ordered table:
+/// the four prefix references name the last four of them in reverse order,
+/// and the run opens or closes the table.
+fn cylinder_run(members: &[u32], prefix_references: [u32; 4]) -> Option<usize> {
+    let last = members.len().checked_sub(CYLINDER_MEMBERS)?;
+    [0, last].into_iter().find(|run| {
+        members
+            .get(run + 1..run + CYLINDER_MEMBERS)
+            .is_some_and(|named| named.iter().rev().eq(prefix_references.iter()))
+    })
+}
+
+/// The end of the counted run at `at`, whose marked references name ordered
+/// table members outside the cylinder run.
+fn outside_references(window: &[u8], at: usize, members: &[u32], run: usize) -> Option<usize> {
+    let count = usize::try_from(View::u32_le_at(window, at)?).ok()?;
+    let outside = members.len().checked_sub(CYLINDER_MEMBERS)?;
+    if count == 0 || count > outside {
+        return None;
+    }
+    let mut offset = at + 4;
+    for _ in 0..count {
+        let target = marked_record_reference(window, offset)?;
+        let position = members.iter().position(|member| *member == target)?;
+        if (run..run + CYLINDER_MEMBERS).contains(&position) {
+            return None;
+        }
+        offset += MARKED_REFERENCE_LEN;
+    }
+    Some(offset)
 }
 
 fn shifted_header(window: &[u8]) -> Option<()> {
