@@ -839,7 +839,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Conflict.** None.
 
-**Note.** The decoder reads such a number as the Design object and reports `feature.selection-sketch-or-body-assumed`. The pick of a Sketch curve keeps the geometry of the history entity as its witness.
+**Note.** The decoder reads such a number as the Design object and reports `feature.selection-sketch-or-body-assumed`. The pick of a Sketch curve keeps the geometry of the history entity as its witness. The number of the parent of an offset plane can name an origin plane of the root component. The solved frames of the two planes confirm that reading, and it carries no report.
 
 ### DR-258. Second marked reference of the 87-byte scope tail
 
