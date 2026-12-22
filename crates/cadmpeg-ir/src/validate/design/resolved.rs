@@ -83,6 +83,19 @@ macro_rules! declare_arenas {
             records
         }
 
+        pub(super) fn record_count(topology: &Topology) -> usize {
+            0 $(+ topology.$field.len())*
+        }
+
+        pub(super) fn visit_records<'a>(
+            topology: &'a Topology,
+            mut visit: impl FnMut(Arena, &'a str, usize),
+        ) {
+            $(for (at, record) in topology.$field.iter().enumerate() {
+                visit(Arena::$arena, EntitySchema::identity(record), at);
+            })*
+        }
+
         impl Located<'_> {
             /// Appends a copy of the record to its arena of `into`.
             fn copy_into(self, into: &mut Topology) {
@@ -604,10 +617,12 @@ pub(super) fn check_resolved_states(
         let wave_size = workers.checked_mul(4).unwrap_or(workers);
         for wave_start in (0..bottoms.len()).step_by(wave_size) {
             let wave_end = (wave_start + wave_size).min(bottoms.len());
-            let wave: Vec<usize> = (wave_start..wave_end).collect();
+            let mut wave: Vec<usize> = (wave_start..wave_end).collect();
             if wave.len() < 2 {
                 break;
             }
+            // Dispatch heaviest bottoms first (LPT) while committing in original index order.
+            wave.sort_by(|&a, &b| weights[b].cmp(&weights[a]).then_with(|| a.cmp(&b)));
             let forks = ctx.fork_each(workers, &wave, |fork_ctx, &idx| {
                 let weight = weights[idx];
                 let run = || {
@@ -658,7 +673,17 @@ pub(super) fn check_resolved_states(
                 run()
             });
             let mut wave_refused = forks.len() < wave.len();
-            for fork in forks {
+            let mut ordered: Vec<Option<_>> = std::iter::repeat_with(|| None)
+                .take(wave_end - wave_start)
+                .collect();
+            for (&idx, fork) in wave.iter().zip(forks) {
+                ordered[idx - wave_start] = Some(fork);
+            }
+            for slot in ordered {
+                let Some(fork) = slot else {
+                    wave_refused = true;
+                    break;
+                };
                 if !ctx.commit_fork(&fork) {
                     wave_refused = true;
                     break;

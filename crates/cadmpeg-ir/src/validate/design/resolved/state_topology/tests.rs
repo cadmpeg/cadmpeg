@@ -538,13 +538,13 @@ const RULE_REFERENCES: &[(&str, &str)] = &[
          of a curve's construction",
     ),
     (
-        "check_pcurve_surface_consistency",
+        "check_pcurve_surface_consistency_tracked",
         "Coedge.pcurves, Coedge.owner_loop, Loop.face, Face.surface, Coedge.edge, Edge.ends, \
          Vertex.point, the references of a carrier's construction; the work allowance of the \
          pass",
     ),
     (
-        "check_procedural_support_consistency",
+        "check_procedural_support_consistency_with_workers",
         "the references of a curve's construction, Edge.carrier, Coedge.use_curve; the work \
          allowance of the pass",
     ),

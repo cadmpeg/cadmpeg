@@ -2,6 +2,8 @@
 //! Focused validation checks for topology.
 
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -20,6 +22,47 @@ pub(super) mod nested;
 pub(super) mod procedural_owners;
 
 use crate::index::ModelIndex;
+
+const REF_PARALLEL_THRESHOLD: usize = 8192;
+
+fn run_ref_chunks(
+    total: usize,
+    workers: usize,
+    f: impl Fn(usize, usize, &mut Vec<Finding>) + Sync,
+    findings: &mut Vec<Finding>,
+) {
+    if total < REF_PARALLEL_THRESHOLD || workers <= 1 {
+        f(0, total, findings);
+        return;
+    }
+    let chunk_size = (total / (workers * 2)).max(2048);
+    let chunk_count = total.div_ceil(chunk_size);
+    let next = AtomicUsize::new(0);
+    let slots: Mutex<Vec<Option<Vec<Finding>>>> =
+        Mutex::new((0..chunk_count).map(|_| None).collect());
+    let helper = || loop {
+        let idx = next.fetch_add(1, Ordering::Relaxed);
+        if idx >= chunk_count {
+            break;
+        }
+        let start = idx * chunk_size;
+        let end = (start + chunk_size).min(total);
+        let mut local = Vec::new();
+        f(start, end, &mut local);
+        slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[idx] = Some(local);
+    };
+    cadmpeg_core::parallelism::join_pool(workers.min(chunk_count) - 1, &helper, helper);
+    for mut chunk in slots
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .into_iter()
+        .flatten()
+    {
+        findings.append(&mut chunk);
+    }
+}
 
 fn ref_error(
     findings: &mut Vec<Finding>,
@@ -224,176 +267,214 @@ pub(super) fn check_references_with<'ir>(
             }
         }
     }
-    for f in &ir.geometry.faces {
-        if ids
-            .shells(f.shell.as_str(), crate::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, f.id.as_str(), "shell", f.shell.as_str());
-        }
-        if ids
-            .surfaces(f.surface.as_str(), crate::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, f.id.as_str(), "surface", f.surface.as_str());
-        }
-        for lp in f.loops.stated() {
-            if ids
-                .loops(lp.as_str(), crate::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(findings, f.id.as_str(), "loop", lp.as_str());
-            }
-        }
-    }
-    for lp in &ir.geometry.loops {
-        if ids
-            .faces(lp.face.as_str(), crate::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, lp.id.as_str(), "face", lp.face.as_str());
-        }
-        match &lp.boundary {
-            crate::topology::LoopBoundary::Vertex { vertex, pcurves } => {
+    let workers = cadmpeg_core::parallelism();
+    run_ref_chunks(
+        ir.geometry.faces.len(),
+        workers,
+        |start, end, out| {
+            for f in &ir.geometry.faces[start..end] {
                 if ids
-                    .vertices(vertex.as_str(), crate::index::StandardIndex)
+                    .shells(f.shell.as_str(), crate::index::StandardIndex)
                     .is_none()
                 {
-                    ref_error(findings, lp.id.as_str(), "vertex", vertex.as_str());
+                    ref_error(out, f.id.as_str(), "shell", f.shell.as_str());
                 }
-                for pcurve in pcurves {
+                if ids
+                    .surfaces(f.surface.as_str(), crate::index::StandardIndex)
+                    .is_none()
+                {
+                    ref_error(out, f.id.as_str(), "surface", f.surface.as_str());
+                }
+                for lp in f.loops.stated() {
                     if ids
-                        .pcurves(pcurve.pcurve.as_str(), crate::index::StandardIndex)
+                        .loops(lp.as_str(), crate::index::StandardIndex)
                         .is_none()
                     {
-                        ref_error(
-                            findings,
-                            lp.id.as_str(),
-                            "pcurve(vertex use)",
-                            pcurve.pcurve.as_str(),
-                        );
+                        ref_error(out, f.id.as_str(), "loop", lp.as_str());
                     }
                 }
             }
-            crate::topology::LoopBoundary::Ring(ring) => {
-                for ce in ring.coedges() {
-                    if ids
-                        .coedges(ce.as_str(), crate::index::StandardIndex)
-                        .is_none()
-                    {
-                        ref_error(findings, lp.id.as_str(), "coedge", ce.as_str());
-                    }
+        },
+        findings,
+    );
+    run_ref_chunks(
+        ir.geometry.loops.len(),
+        workers,
+        |start, end, out| {
+            for lp in &ir.geometry.loops[start..end] {
+                if ids
+                    .faces(lp.face.as_str(), crate::index::StandardIndex)
+                    .is_none()
+                {
+                    ref_error(out, lp.id.as_str(), "face", lp.face.as_str());
                 }
-                for use_ in ring.vertex_uses() {
-                    if ids
-                        .vertices(use_.vertex.as_str(), crate::index::StandardIndex)
-                        .is_none()
-                    {
-                        ref_error(findings, lp.id.as_str(), "vertex", use_.vertex.as_str());
-                    }
-                    let after = &use_.after;
-                    if ids
-                        .coedges(after.as_str(), crate::index::StandardIndex)
-                        .is_none()
-                    {
-                        ref_error(
-                            findings,
-                            lp.id.as_str(),
-                            "coedge(vertex-use after)",
-                            after.as_str(),
-                        );
-                    }
-                    for pcurve in &use_.pcurves {
+                match &lp.boundary {
+                    crate::topology::LoopBoundary::Vertex { vertex, pcurves } => {
                         if ids
-                            .pcurves(pcurve.pcurve.as_str(), crate::index::StandardIndex)
+                            .vertices(vertex.as_str(), crate::index::StandardIndex)
                             .is_none()
                         {
-                            ref_error(
-                                findings,
-                                lp.id.as_str(),
-                                "pcurve(vertex use)",
-                                pcurve.pcurve.as_str(),
-                            );
+                            ref_error(out, lp.id.as_str(), "vertex", vertex.as_str());
+                        }
+                        for pcurve in pcurves {
+                            if ids
+                                .pcurves(pcurve.pcurve.as_str(), crate::index::StandardIndex)
+                                .is_none()
+                            {
+                                ref_error(
+                                    out,
+                                    lp.id.as_str(),
+                                    "pcurve(vertex use)",
+                                    pcurve.pcurve.as_str(),
+                                );
+                            }
+                        }
+                    }
+                    crate::topology::LoopBoundary::Ring(ring) => {
+                        for ce in ring.coedges() {
+                            if ids
+                                .coedges(ce.as_str(), crate::index::StandardIndex)
+                                .is_none()
+                            {
+                                ref_error(out, lp.id.as_str(), "coedge", ce.as_str());
+                            }
+                        }
+                        for use_ in ring.vertex_uses() {
+                            if ids
+                                .vertices(use_.vertex.as_str(), crate::index::StandardIndex)
+                                .is_none()
+                            {
+                                ref_error(out, lp.id.as_str(), "vertex", use_.vertex.as_str());
+                            }
+                            let after = &use_.after;
+                            if ids
+                                .coedges(after.as_str(), crate::index::StandardIndex)
+                                .is_none()
+                            {
+                                ref_error(
+                                    out,
+                                    lp.id.as_str(),
+                                    "coedge(vertex-use after)",
+                                    after.as_str(),
+                                );
+                            }
+                            for pcurve in &use_.pcurves {
+                                if ids
+                                    .pcurves(pcurve.pcurve.as_str(), crate::index::StandardIndex)
+                                    .is_none()
+                                {
+                                    ref_error(
+                                        out,
+                                        lp.id.as_str(),
+                                        "pcurve(vertex use)",
+                                        pcurve.pcurve.as_str(),
+                                    );
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-    for ce in &ir.geometry.coedges {
-        if ids
-            .loops(ce.owner_loop.as_str(), crate::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, ce.id.as_str(), "loop", ce.owner_loop.as_str());
-        }
-        if ids
-            .edges(ce.edge.as_str(), crate::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, ce.id.as_str(), "edge", ce.edge.as_str());
-        }
-        if ids
-            .coedges(ce.radial_next.as_str(), crate::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(
-                findings,
-                ce.id.as_str(),
-                "coedge(radial_next)",
-                ce.radial_next.as_str(),
-            );
-        }
-        for use_ in &ce.pcurves {
-            if ids
-                .pcurves(use_.pcurve.as_str(), crate::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(findings, ce.id.as_str(), "pcurve", use_.pcurve.as_str());
-            }
-        }
-        if let Some(curve) = &ce.use_curve {
-            if ids
-                .curves(curve.curve.as_str(), crate::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(
-                    findings,
-                    ce.id.as_str(),
-                    "coedge use curve",
-                    curve.curve.as_str(),
-                );
-            }
-        }
-    }
-    for e in &ir.geometry.edges {
-        if let Some(c) = e.curve() {
-            if ids
-                .curves(c.as_str(), crate::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(findings, e.id.as_str(), "curve", c.as_str());
-            }
-        }
-        if let Some(ends) = &e.ends {
-            for (role, vertex) in [("vertex(start)", &ends.start), ("vertex(end)", &ends.end)] {
+        },
+        findings,
+    );
+    run_ref_chunks(
+        ir.geometry.coedges.len(),
+        workers,
+        |start, end, out| {
+            for ce in &ir.geometry.coedges[start..end] {
                 if ids
-                    .vertices(vertex.as_str(), crate::index::StandardIndex)
+                    .loops(ce.owner_loop.as_str(), crate::index::StandardIndex)
                     .is_none()
                 {
-                    ref_error(findings, e.id.as_str(), role, vertex.as_str());
+                    ref_error(out, ce.id.as_str(), "loop", ce.owner_loop.as_str());
+                }
+                if ids
+                    .edges(ce.edge.as_str(), crate::index::StandardIndex)
+                    .is_none()
+                {
+                    ref_error(out, ce.id.as_str(), "edge", ce.edge.as_str());
+                }
+                if ids
+                    .coedges(ce.radial_next.as_str(), crate::index::StandardIndex)
+                    .is_none()
+                {
+                    ref_error(
+                        out,
+                        ce.id.as_str(),
+                        "coedge(radial_next)",
+                        ce.radial_next.as_str(),
+                    );
+                }
+                for use_ in &ce.pcurves {
+                    if ids
+                        .pcurves(use_.pcurve.as_str(), crate::index::StandardIndex)
+                        .is_none()
+                    {
+                        ref_error(out, ce.id.as_str(), "pcurve", use_.pcurve.as_str());
+                    }
+                }
+                if let Some(curve) = &ce.use_curve {
+                    if ids
+                        .curves(curve.curve.as_str(), crate::index::StandardIndex)
+                        .is_none()
+                    {
+                        ref_error(
+                            out,
+                            ce.id.as_str(),
+                            "coedge use curve",
+                            curve.curve.as_str(),
+                        );
+                    }
                 }
             }
-        }
-    }
-    for v in &ir.geometry.vertices {
-        if ids
-            .points(v.point.as_str(), crate::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, v.id.as_str(), "point", v.point.as_str());
-        }
-    }
+        },
+        findings,
+    );
+    run_ref_chunks(
+        ir.geometry.edges.len(),
+        workers,
+        |start, end, out| {
+            for e in &ir.geometry.edges[start..end] {
+                if let Some(c) = e.curve() {
+                    if ids
+                        .curves(c.as_str(), crate::index::StandardIndex)
+                        .is_none()
+                    {
+                        ref_error(out, e.id.as_str(), "curve", c.as_str());
+                    }
+                }
+                if let Some(ends) = &e.ends {
+                    for (role, vertex) in
+                        [("vertex(start)", &ends.start), ("vertex(end)", &ends.end)]
+                    {
+                        if ids
+                            .vertices(vertex.as_str(), crate::index::StandardIndex)
+                            .is_none()
+                        {
+                            ref_error(out, e.id.as_str(), role, vertex.as_str());
+                        }
+                    }
+                }
+            }
+        },
+        findings,
+    );
+    run_ref_chunks(
+        ir.geometry.vertices.len(),
+        workers,
+        |start, end, out| {
+            for v in &ir.geometry.vertices[start..end] {
+                if ids
+                    .points(v.point.as_str(), crate::index::StandardIndex)
+                    .is_none()
+                {
+                    ref_error(out, v.id.as_str(), "point", v.point.as_str());
+                }
+            }
+        },
+        findings,
+    );
     for binding in &ir.model.appearance_bindings {
         use crate::appearance::AppearanceTarget;
 

@@ -19,22 +19,21 @@ use crate::index::FastBuildHasher;
 use crate::topology::EdgeCarrier;
 
 use super::records::PositionKey;
-use super::resolved::{records, Arena};
+use super::resolved::{record_count, visit_records, Arena};
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 /// The records of one `Topology`, by id.
 fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
-    let topology_records = records(topology);
     let mut map =
-        FastMap::with_capacity_and_hasher(topology_records.len(), FastBuildHasher::default());
-    for (arena, id, offset) in topology_records {
+        FastMap::with_capacity_and_hasher(record_count(topology), FastBuildHasher::default());
+    visit_records(topology, |arena, id, offset| {
         // Preserve first-match scans for ambiguous IDs during validation.
         map.entry(id)
             .and_modify(|entry| *entry = (arena, None))
             .or_insert((arena, Some(offset)));
-    }
+    });
     map
 }
 
@@ -91,24 +90,62 @@ impl<'a> States<'a> {
             ir.design.evaluations.len(),
             FastBuildHasher::default(),
         );
-        for evaluation in &ir.design.evaluations {
-            let Some(content) = &evaluation.content else {
-                continue;
+        let content_evals: Vec<(&'a Evaluation, &'a crate::design::evaluation::StateContent)> = ir
+            .design
+            .evaluations
+            .iter()
+            .filter_map(|evaluation| {
+                evaluation
+                    .content
+                    .as_ref()
+                    .map(|content| (evaluation, content))
+            })
+            .collect();
+        let build_layer = |&(evaluation, content): &(
+            &'a Evaluation,
+            &'a crate::design::evaluation::StateContent,
+        )|
+         -> Layer<'a> {
+            let mut removed = FastSet::with_capacity_and_hasher(
+                content.delta.removed.len(),
+                FastBuildHasher::default(),
+            );
+            for record in &content.delta.removed {
+                removed.insert(Arena::of_record(record).1);
+            }
+            Layer {
+                evaluation,
+                entities: entities(&content.delta.records),
+                removed,
+            }
+        };
+        let workers = cadmpeg_core::parallelism();
+        let built_layers: Vec<Layer<'a>> = if content_evals.len() >= 4 && workers > 1 {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let slots: std::sync::Mutex<Vec<Option<Layer<'a>>>> =
+                std::sync::Mutex::new((0..content_evals.len()).map(|_| None).collect());
+            let run = || loop {
+                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(pair) = content_evals.get(idx) else {
+                    break;
+                };
+                let layer = build_layer(pair);
+                slots
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)[idx] = Some(layer);
             };
-            layers.entry(evaluation.id.as_str()).or_insert_with(|| {
-                let mut removed = FastSet::with_capacity_and_hasher(
-                    content.delta.removed.len(),
-                    FastBuildHasher::default(),
-                );
-                for record in &content.delta.removed {
-                    removed.insert(Arena::of_record(record).1);
-                }
-                Layer {
-                    evaluation,
-                    entities: entities(&content.delta.records),
-                    removed,
-                }
-            });
+            cadmpeg_core::parallelism::join_pool(workers.min(content_evals.len()) - 1, &run, run);
+            slots
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .into_iter()
+                .flatten()
+                .collect()
+        } else {
+            content_evals.iter().map(build_layer).collect()
+        };
+        for layer in built_layers {
+            layers.entry(layer.evaluation.id.as_str()).or_insert(layer);
         }
         let has_extents = ir
             .design

@@ -2,7 +2,7 @@
 //! Radial-ring, child-list, wire ownership and shell connectivity checks.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use cadmpeg_core::decode::index_from_u32;
@@ -314,34 +314,121 @@ pub(in crate::validate) fn check_coedge_pairing(
 
 pub(in crate::validate) fn check_wire_topology(ir: &CadIr, findings: &mut Vec<Finding>) {
     let workers = cadmpeg_core::parallelism();
-    let mut coedge_edges: FastSet<&str> =
-        HashSet::with_capacity_and_hasher(ir.geometry.coedges.len(), FastBuildHasher::default());
-    for coedge in &ir.geometry.coedges {
-        coedge_edges.insert(coedge.edge.as_str());
-    }
-    let mut edge_vertices: FastSet<&str> =
-        HashSet::with_capacity_and_hasher(ir.geometry.edges.len() * 2, FastBuildHasher::default());
-    for edge in &ir.geometry.edges {
-        for vertex in edge.vertices() {
-            edge_vertices.insert(vertex.as_str());
-        }
-    }
-    let mut loop_vertices: FastSet<&str> = FastSet::default();
-    for loop_ in &ir.geometry.loops {
-        for vertex in loop_.vertices() {
-            loop_vertices.insert(vertex.as_str());
-        }
-    }
-    let mut wire_owners: FastMap<&str, u32> = FastMap::default();
-    let mut free_owners: FastMap<&str, u32> = FastMap::default();
-    for shell in &ir.geometry.shells {
-        for edge in shell.wire_edges() {
-            *wire_owners.entry(edge.as_str()).or_insert(0) += 1;
-        }
-        for vertex in shell.free_vertices() {
-            *free_owners.entry(vertex.as_str()).or_insert(0) += 1;
-        }
-    }
+    let (coedge_edges, edge_vertices, (loop_vertices, wire_owners, free_owners)) =
+        if ir.geometry.coedges.len() >= PARALLEL_THRESHOLD && workers >= 2 {
+            let build_coedge_edges = || {
+                let mut set: FastSet<&str> = HashSet::with_capacity_and_hasher(
+                    ir.geometry.coedges.len(),
+                    FastBuildHasher::default(),
+                );
+                for coedge in &ir.geometry.coedges {
+                    set.insert(coedge.edge.as_str());
+                }
+                set
+            };
+            let build_edge_vertices = || {
+                let mut set: FastSet<&str> = HashSet::with_capacity_and_hasher(
+                    ir.geometry.edges.len() * 2,
+                    FastBuildHasher::default(),
+                );
+                for edge in &ir.geometry.edges {
+                    for vertex in edge.vertices() {
+                        set.insert(vertex.as_str());
+                    }
+                }
+                set
+            };
+            let build_rest = || {
+                let mut loop_vertices: FastSet<&str> = FastSet::default();
+                for loop_ in &ir.geometry.loops {
+                    for vertex in loop_.vertices() {
+                        loop_vertices.insert(vertex.as_str());
+                    }
+                }
+                let mut wire_owners: FastMap<&str, u32> = FastMap::default();
+                let mut free_owners: FastMap<&str, u32> = FastMap::default();
+                for shell in &ir.geometry.shells {
+                    for edge in shell.wire_edges() {
+                        *wire_owners.entry(edge.as_str()).or_insert(0) += 1;
+                    }
+                    for vertex in shell.free_vertices() {
+                        *free_owners.entry(vertex.as_str()).or_insert(0) += 1;
+                    }
+                }
+                (loop_vertices, wire_owners, free_owners)
+            };
+            let next = AtomicUsize::new(0);
+            let s0 = Mutex::new(None);
+            let s1 = Mutex::new(None);
+            let s2 = Mutex::new(None);
+            let task = || loop {
+                match next.fetch_add(1, Ordering::Relaxed) {
+                    0 => {
+                        *s0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some(build_coedge_edges());
+                    }
+                    1 => {
+                        *s1.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some(build_edge_vertices());
+                    }
+                    2 => {
+                        *s2.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some(build_rest());
+                    }
+                    _ => break,
+                }
+            };
+            cadmpeg_core::parallelism::join_pool(workers.min(3) - 1, &task, task);
+            (
+                s0.into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_default(),
+                s1.into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_default(),
+                s2.into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_default(),
+            )
+        } else {
+            let mut coedge_edges: FastSet<&str> = HashSet::with_capacity_and_hasher(
+                ir.geometry.coedges.len(),
+                FastBuildHasher::default(),
+            );
+            for coedge in &ir.geometry.coedges {
+                coedge_edges.insert(coedge.edge.as_str());
+            }
+            let mut edge_vertices: FastSet<&str> = HashSet::with_capacity_and_hasher(
+                ir.geometry.edges.len() * 2,
+                FastBuildHasher::default(),
+            );
+            for edge in &ir.geometry.edges {
+                for vertex in edge.vertices() {
+                    edge_vertices.insert(vertex.as_str());
+                }
+            }
+            let mut loop_vertices: FastSet<&str> = FastSet::default();
+            for loop_ in &ir.geometry.loops {
+                for vertex in loop_.vertices() {
+                    loop_vertices.insert(vertex.as_str());
+                }
+            }
+            let mut wire_owners: FastMap<&str, u32> = FastMap::default();
+            let mut free_owners: FastMap<&str, u32> = FastMap::default();
+            for shell in &ir.geometry.shells {
+                for edge in shell.wire_edges() {
+                    *wire_owners.entry(edge.as_str()).or_insert(0) += 1;
+                }
+                for vertex in shell.free_vertices() {
+                    *free_owners.entry(vertex.as_str()).or_insert(0) += 1;
+                }
+            }
+            (
+                coedge_edges,
+                edge_vertices,
+                (loop_vertices, wire_owners, free_owners),
+            )
+        };
     let emit_shells = |start: usize, end: usize, out: &mut Vec<Finding>| {
         for shell in &ir.geometry.shells[start..end] {
             for edge in shell.wire_edges() {
@@ -789,10 +876,10 @@ pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &m
         (parent_out, child_out)
     };
 
+    let workers = cadmpeg_core::parallelism();
     let run_loops_coedges = || -> (Vec<Finding>, Vec<Finding>) {
-        let mut parent_out = Vec::new();
-        let mut child_out = Vec::new();
         let coedges = &ir.geometry.coedges;
+        let loops = &ir.geometry.loops;
         let mut coedge_idx: FastMap<&str, u32> =
             HashMap::with_capacity_and_hasher(coedges.len(), FastBuildHasher::default());
         let mut has_dup = false;
@@ -803,8 +890,74 @@ pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &m
                 }
             }
         }
+        if loops.len() >= PARALLEL_THRESHOLD
+            && workers >= 2
+            && u32::try_from(loops.len()).is_ok_and(|n| n < u32::MAX)
+        {
+            // `fetch_max(loop_idx + 1)` preserves exact last-writer-wins semantics
+            // of the serial ascending loop scan without locking.
+            let listed: Vec<AtomicU32> = (0..coedges.len()).map(|_| AtomicU32::new(0)).collect();
+            let chunk_size = (loops.len() / (workers * 2)).max(1024);
+            let mut parent_out = Vec::new();
+            for mut chunk in run_indexed_chunks(loops.len(), chunk_size, workers, |s, e| {
+                let mut local = Vec::new();
+                for (offset, loop_) in loops[s..e].iter().enumerate() {
+                    let Some(loop_tag) = u32::try_from(s + offset)
+                        .ok()
+                        .and_then(|idx| idx.checked_add(1))
+                    else {
+                        continue;
+                    };
+                    for coedge in loop_.coedges() {
+                        let c_id = coedge.as_str();
+                        if let Some(&idx) = coedge_idx.get(c_id) {
+                            let slot = index_from_u32(idx);
+                            listed[slot].fetch_max(loop_tag, Ordering::Relaxed);
+                            if coedges[slot].owner_loop.as_str() != loop_.id.as_str() {
+                                reciprocity_error(&mut local, loop_.id.as_str(), "coedge", c_id);
+                            }
+                        }
+                    }
+                }
+                local
+            }) {
+                parent_out.append(&mut chunk);
+            }
+            let ce_chunk = (coedges.len() / (workers * 2)).max(2048);
+            let mut child_out = Vec::new();
+            for mut chunk in run_indexed_chunks(coedges.len(), ce_chunk, workers, |s, e| {
+                let mut local = Vec::new();
+                for (offset, coedge) in coedges[s..e].iter().enumerate() {
+                    let i = s + offset;
+                    let slot = if has_dup {
+                        coedge_idx
+                            .get(coedge.id.as_str())
+                            .copied()
+                            .map_or(i, index_from_u32)
+                    } else {
+                        i
+                    };
+                    let tag = listed[slot].load(Ordering::Relaxed);
+                    let owner = (tag > 0).then(|| loops[index_from_u32(tag - 1)].id.as_str());
+                    if owner != Some(coedge.owner_loop.as_str()) {
+                        unlisted_error(
+                            &mut local,
+                            coedge.id.as_str(),
+                            "loop",
+                            coedge.owner_loop.as_str(),
+                        );
+                    }
+                }
+                local
+            }) {
+                child_out.append(&mut chunk);
+            }
+            return (parent_out, child_out);
+        }
+        let mut parent_out = Vec::new();
+        let mut child_out = Vec::new();
         let mut listed: Vec<Option<&str>> = vec![None; coedges.len()];
-        for loop_ in &ir.geometry.loops {
+        for loop_ in loops {
             for coedge in loop_.coedges() {
                 let c_id = coedge.as_str();
                 if let Some(&idx) = coedge_idx.get(c_id) {
@@ -838,7 +991,6 @@ pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &m
     };
 
     let total = ir.geometry.coedges.len() + ir.geometry.loops.len() + ir.geometry.faces.len();
-    let workers = cadmpeg_core::parallelism();
     let (mut d0, mut d1, mut d2) = if total >= 4096 && workers >= 2 {
         let next = AtomicUsize::new(0);
         let slot0 = Mutex::new(None);
@@ -997,40 +1149,128 @@ pub(in crate::validate) fn check_shell_connectivity(
     if face_count == 0 {
         return;
     }
-    let mut face_idx_by_id: FastMap<&str, u32> =
-        HashMap::with_capacity_and_hasher(face_count, FastBuildHasher::default());
-    for (i, face) in faces.iter().enumerate() {
-        if let Ok(i_u32) = u32::try_from(i) {
-            face_idx_by_id.insert(face.id.as_str(), i_u32);
-        }
-    }
-    let mut edge_ids: FastMap<&str, u32> =
-        HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
-    let mut next_edge_id = 0_u32;
-    let mut vertex_ids: FastMap<&str, u32> =
-        HashMap::with_capacity_and_hasher(ir.geometry.vertices.len(), FastBuildHasher::default());
-    let mut next_vertex_id = 0_u32;
-    let mut pairs: Vec<(u32, u64)> =
-        Vec::with_capacity(ir.geometry.coedges.len() * 3 + ir.geometry.loops.len());
-    for coedge in &ir.geometry.coedges {
-        let Some(face_str) = index
-            .loops(coedge.owner_loop.as_str(), StandardIndex)
-            .map(|loop_| loop_.face.as_str())
-        else {
-            continue;
+    let workers = cadmpeg_core::parallelism();
+    let (face_idx_by_id, pairs, next_edge_id, next_vertex_id) = if ir.geometry.coedges.len()
+        >= PARALLEL_THRESHOLD
+        && workers >= 2
+    {
+        let build_faces = || {
+            let mut map: FastMap<&str, u32> =
+                HashMap::with_capacity_and_hasher(face_count, FastBuildHasher::default());
+            for (i, face) in faces.iter().enumerate() {
+                if let Ok(i_u32) = u32::try_from(i) {
+                    map.insert(face.id.as_str(), i_u32);
+                }
+            }
+            map
         };
-        let Some(&f_idx) = face_idx_by_id.get(face_str) else {
-            continue;
+        let build_edges = || {
+            let mut map: FastMap<&str, u32> = HashMap::with_capacity_and_hasher(
+                ir.geometry.edges.len(),
+                FastBuildHasher::default(),
+            );
+            for (i, edge) in ir.geometry.edges.iter().enumerate() {
+                if let Ok(i_u32) = u32::try_from(i) {
+                    map.entry(edge.id.as_str()).or_insert(i_u32);
+                }
+            }
+            map
         };
-        let e_id = *edge_ids.entry(coedge.edge.as_str()).or_insert_with(|| {
-            let id = next_edge_id;
-            next_edge_id += 1;
-            id
+        let build_verts = || {
+            let mut map: FastMap<&str, u32> = HashMap::with_capacity_and_hasher(
+                ir.geometry.vertices.len(),
+                FastBuildHasher::default(),
+            );
+            for (i, vert) in ir.geometry.vertices.iter().enumerate() {
+                if let Ok(i_u32) = u32::try_from(i) {
+                    map.entry(vert.id.as_str()).or_insert(i_u32);
+                }
+            }
+            map
+        };
+        let next = AtomicUsize::new(0);
+        let s0 = Mutex::new(None);
+        let s1 = Mutex::new(None);
+        let s2 = Mutex::new(None);
+        let task = || loop {
+            match next.fetch_add(1, Ordering::Relaxed) {
+                0 => {
+                    *s0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(build_faces());
+                }
+                1 => {
+                    *s1.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(build_edges());
+                }
+                2 => {
+                    *s2.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(build_verts());
+                }
+                _ => break,
+            }
+        };
+        cadmpeg_core::parallelism::join_pool(workers.min(3) - 1, &task, task);
+        let face_idx_by_id = s0
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_default();
+        let mut edge_ids = s1
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_default();
+        let mut vertex_ids = s2
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_default();
+        let mut next_edge_id = u32::try_from(ir.geometry.edges.len()).unwrap_or(0);
+        let mut next_vertex_id = u32::try_from(ir.geometry.vertices.len()).unwrap_or(0);
+        let coedges = &ir.geometry.coedges;
+        let chunk_size = (coedges.len() / (workers * 2)).max(2048);
+        let chunks = run_indexed_chunks(coedges.len(), chunk_size, workers, |s, e| {
+            let mut local_pairs: Vec<(u32, u64)> = Vec::with_capacity((e - s) * 3);
+            let mut extra_edges: Vec<(u32, &str)> = Vec::new();
+            let mut extra_verts: Vec<(u32, &str)> = Vec::new();
+            for coedge in &coedges[s..e] {
+                let Some(face_str) = index
+                    .loops(coedge.owner_loop.as_str(), StandardIndex)
+                    .map(|loop_| loop_.face.as_str())
+                else {
+                    continue;
+                };
+                let Some(&f_idx) = face_idx_by_id.get(face_str) else {
+                    continue;
+                };
+                match edge_ids.get(coedge.edge.as_str()) {
+                    Some(&e_id) => local_pairs.push((f_idx, u64::from(e_id))),
+                    None => extra_edges.push((f_idx, coedge.edge.as_str())),
+                }
+                if let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) {
+                    for vertex in edge.vertices() {
+                        match vertex_ids.get(vertex.as_str()) {
+                            Some(&v_id) => {
+                                local_pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
+                            }
+                            None => extra_verts.push((f_idx, vertex.as_str())),
+                        }
+                    }
+                }
+            }
+            (local_pairs, extra_edges, extra_verts)
         });
-        pairs.push((f_idx, u64::from(e_id)));
-        if let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) {
-            for vertex in edge.vertices() {
-                let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
+        let total_pairs: usize = chunks.iter().map(|(p, _, _)| p.len()).sum();
+        let mut pairs: Vec<(u32, u64)> = Vec::with_capacity(total_pairs + ir.geometry.loops.len());
+        for (mut local_pairs, extra_edges, extra_verts) in chunks {
+            pairs.append(&mut local_pairs);
+            for (f_idx, edge_str) in extra_edges {
+                let e_id = *edge_ids.entry(edge_str).or_insert_with(|| {
+                    let id = next_edge_id;
+                    next_edge_id += 1;
+                    id
+                });
+                pairs.push((f_idx, u64::from(e_id)));
+            }
+            for (f_idx, vert_str) in extra_verts {
+                let v_id = *vertex_ids.entry(vert_str).or_insert_with(|| {
                     let id = next_vertex_id;
                     next_vertex_id += 1;
                     id
@@ -1038,29 +1278,75 @@ pub(in crate::validate) fn check_shell_connectivity(
                 pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
             }
         }
-    }
-    for loop_ in &ir.geometry.loops {
-        let Some(face_str) = index
-            .loops(loop_.id.as_str(), StandardIndex)
-            .map(|l| l.face.as_str())
-        else {
-            continue;
-        };
-        let Some(&f_idx) = face_idx_by_id.get(face_str) else {
-            continue;
-        };
-        match &loop_.boundary {
-            crate::topology::LoopBoundary::Vertex { vertex, .. } => {
-                let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
-                    let id = next_vertex_id;
-                    next_vertex_id += 1;
-                    id
-                });
-                pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
+        for loop_ in &ir.geometry.loops {
+            let Some(face_str) = index
+                .loops(loop_.id.as_str(), StandardIndex)
+                .map(|l| l.face.as_str())
+            else {
+                continue;
+            };
+            let Some(&f_idx) = face_idx_by_id.get(face_str) else {
+                continue;
+            };
+            match &loop_.boundary {
+                crate::topology::LoopBoundary::Vertex { vertex, .. } => {
+                    let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
+                        let id = next_vertex_id;
+                        next_vertex_id += 1;
+                        id
+                    });
+                    pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
+                }
+                crate::topology::LoopBoundary::Ring(ring) => {
+                    for use_ in ring.vertex_uses() {
+                        let v_id = *vertex_ids.entry(use_.vertex.as_str()).or_insert_with(|| {
+                            let id = next_vertex_id;
+                            next_vertex_id += 1;
+                            id
+                        });
+                        pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
+                    }
+                }
             }
-            crate::topology::LoopBoundary::Ring(ring) => {
-                for use_ in ring.vertex_uses() {
-                    let v_id = *vertex_ids.entry(use_.vertex.as_str()).or_insert_with(|| {
+        }
+        (face_idx_by_id, pairs, next_edge_id, next_vertex_id)
+    } else {
+        let mut face_idx_by_id: FastMap<&str, u32> =
+            HashMap::with_capacity_and_hasher(face_count, FastBuildHasher::default());
+        for (i, face) in faces.iter().enumerate() {
+            if let Ok(i_u32) = u32::try_from(i) {
+                face_idx_by_id.insert(face.id.as_str(), i_u32);
+            }
+        }
+        let mut edge_ids: FastMap<&str, u32> =
+            HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
+        let mut next_edge_id = 0_u32;
+        let mut vertex_ids: FastMap<&str, u32> = HashMap::with_capacity_and_hasher(
+            ir.geometry.vertices.len(),
+            FastBuildHasher::default(),
+        );
+        let mut next_vertex_id = 0_u32;
+        let mut pairs: Vec<(u32, u64)> =
+            Vec::with_capacity(ir.geometry.coedges.len() * 3 + ir.geometry.loops.len());
+        for coedge in &ir.geometry.coedges {
+            let Some(face_str) = index
+                .loops(coedge.owner_loop.as_str(), StandardIndex)
+                .map(|loop_| loop_.face.as_str())
+            else {
+                continue;
+            };
+            let Some(&f_idx) = face_idx_by_id.get(face_str) else {
+                continue;
+            };
+            let e_id = *edge_ids.entry(coedge.edge.as_str()).or_insert_with(|| {
+                let id = next_edge_id;
+                next_edge_id += 1;
+                id
+            });
+            pairs.push((f_idx, u64::from(e_id)));
+            if let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) {
+                for vertex in edge.vertices() {
+                    let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
                         let id = next_vertex_id;
                         next_vertex_id += 1;
                         id
@@ -1069,7 +1355,39 @@ pub(in crate::validate) fn check_shell_connectivity(
                 }
             }
         }
-    }
+        for loop_ in &ir.geometry.loops {
+            let Some(face_str) = index
+                .loops(loop_.id.as_str(), StandardIndex)
+                .map(|l| l.face.as_str())
+            else {
+                continue;
+            };
+            let Some(&f_idx) = face_idx_by_id.get(face_str) else {
+                continue;
+            };
+            match &loop_.boundary {
+                crate::topology::LoopBoundary::Vertex { vertex, .. } => {
+                    let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
+                        let id = next_vertex_id;
+                        next_vertex_id += 1;
+                        id
+                    });
+                    pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
+                }
+                crate::topology::LoopBoundary::Ring(ring) => {
+                    for use_ in ring.vertex_uses() {
+                        let v_id = *vertex_ids.entry(use_.vertex.as_str()).or_insert_with(|| {
+                            let id = next_vertex_id;
+                            next_vertex_id += 1;
+                            id
+                        });
+                        pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
+                    }
+                }
+            }
+        }
+        (face_idx_by_id, pairs, next_edge_id, next_vertex_id)
+    };
     // Build CSR of incidences per dense face index.
     let mut offsets: Vec<u32> = std::iter::repeat_n(0_u32, face_count + 1).collect();
     for &(f_idx, _) in &pairs {
@@ -1090,7 +1408,6 @@ pub(in crate::validate) fn check_shell_connectivity(
     }
     let child_lists = index.child_lists();
     let shells = &ir.geometry.shells;
-    let workers = cadmpeg_core::parallelism();
     let dense_edge_len = index_from_u32(next_edge_id);
     let dense_vert_len = index_from_u32(next_vertex_id);
     let run_range = |start: usize, end: usize, out: &mut Vec<Finding>| {
@@ -1304,17 +1621,45 @@ pub(in crate::validate) fn check_solid_edge_uses(
     if bodies.is_empty() {
         return;
     }
+    let workers = cadmpeg_core::parallelism();
     let mut uses: Vec<FastMap<&str, usize>> =
         (0..bodies.len()).map(|_| FastMap::default()).collect();
-    for coedge in &geometry.coedges {
-        let Some(owners) = index
-            .loops(coedge.owner_loop.as_str(), StandardIndex)
-            .and_then(|loop_| face_bodies.get(loop_.face.as_str()))
-        else {
-            continue;
-        };
-        for &owner in owners {
-            *uses[owner].entry(coedge.edge.as_str()).or_insert(0) += 1;
+    if geometry.coedges.len() >= PARALLEL_THRESHOLD && workers >= 2 {
+        let chunk_size = (geometry.coedges.len() / (workers * 2)).max(2048);
+        let partials = run_indexed_chunks(geometry.coedges.len(), chunk_size, workers, |s, e| {
+            let mut local: Vec<FastMap<&str, usize>> =
+                (0..bodies.len()).map(|_| FastMap::default()).collect();
+            for coedge in &geometry.coedges[s..e] {
+                let Some(owners) = index
+                    .loops(coedge.owner_loop.as_str(), StandardIndex)
+                    .and_then(|loop_| face_bodies.get(loop_.face.as_str()))
+                else {
+                    continue;
+                };
+                for &owner in owners {
+                    *local[owner].entry(coedge.edge.as_str()).or_insert(0) += 1;
+                }
+            }
+            local
+        });
+        for partial in partials {
+            for (dst, src) in uses.iter_mut().zip(partial) {
+                for (edge, count) in src {
+                    *dst.entry(edge).or_insert(0) += count;
+                }
+            }
+        }
+    } else {
+        for coedge in &geometry.coedges {
+            let Some(owners) = index
+                .loops(coedge.owner_loop.as_str(), StandardIndex)
+                .and_then(|loop_| face_bodies.get(loop_.face.as_str()))
+            else {
+                continue;
+            };
+            for &owner in owners {
+                *uses[owner].entry(coedge.edge.as_str()).or_insert(0) += 1;
+            }
         }
     }
     let emit_body = |body: &crate::topology::Body,
@@ -1347,7 +1692,6 @@ pub(in crate::validate) fn check_solid_edge_uses(
             }
         }
     };
-    let workers = cadmpeg_core::parallelism();
     if bodies.len() >= 16 && workers > 1 {
         for mut chunk in run_indexed_chunks(bodies.len(), 8, workers, |s, e| {
             let mut local = Vec::new();

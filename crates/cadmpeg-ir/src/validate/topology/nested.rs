@@ -24,6 +24,11 @@ pub(in crate::validate) enum NestRules {
         /// Whether procedural curves are compared with their solved carriers.
         caches: bool,
     },
+    /// Every rule of part 10 except the plain `"topology"` family passes.
+    NonTopology {
+        /// Whether procedural curves are compared with their solved carriers.
+        caches: bool,
+    },
 }
 
 /// The findings of `rules` on one `Topology` that `document` holds outside
@@ -78,6 +83,22 @@ pub(in crate::validate) fn check_with_schedule(
                 document,
                 caches,
                 super::super::Scope::All,
+                schedule,
+                &mut findings,
+            )?;
+        }
+        NestRules::NonTopology { caches } => {
+            super::super::check_topology_rules(
+                ctx,
+                &index,
+                document,
+                caches,
+                super::super::Scope::Families(&[
+                    "carriers_parameterization",
+                    "validate",
+                    "geometry_consistency",
+                    "eval",
+                ]),
                 schedule,
                 &mut findings,
             )?;

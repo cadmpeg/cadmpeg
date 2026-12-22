@@ -187,24 +187,17 @@ pub(super) fn refine(
     refine_with_patch(
         chart,
         eval,
-        point,
-        start,
+        (point, start, resolution, slack),
         normalize,
-        resolution,
-        slack,
         &mut patch_cache,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn refine_with_patch(
     chart: &Chart<'_>,
     eval: &Eval<'_, '_>,
-    point: Point3,
-    start: [f64; 2],
+    (point, start, resolution, slack): (Point3, [f64; 2], [f64; 2], Option<f64>),
     normalize: impl Fn([f64; 2]) -> [f64; 2],
-    resolution: [f64; 2],
-    slack: Option<f64>,
     patch_cache: &mut Option<crate::canonical::column::SurfacePatchPower>,
 ) -> Measure<Option<([f64; 2], Point3)>> {
     let mut uv = normalize(start);

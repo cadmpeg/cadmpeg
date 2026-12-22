@@ -46,8 +46,8 @@ use annotations_native::{check_annotations, check_native_links};
 use carriers_parameterization::{check_carrier_reachability, check_parameter_domains};
 use evaluation_cycles::check_evaluation_cycles;
 use geometry_consistency::{
-    check_edge_endpoint_consistency, check_pcurve_surface_consistency,
-    check_procedural_support_consistency, check_surface_curve_fit_home,
+    check_edge_endpoint_consistency, check_pcurve_surface_consistency_tracked,
+    check_procedural_support_consistency_with_workers, check_surface_curve_fit_home,
 };
 use identity_order::check_identity_and_order;
 use pmi::check_pmi;
@@ -128,6 +128,8 @@ pub(crate) fn state_chain_refusal(
 enum Scope<'r> {
     /// Every finding of every rule.
     All,
+    /// Every finding whose pass belongs to one of these rule families.
+    Families(&'r [&'r str]),
     /// Every finding `route` admits. A pass that reports none of the route's
     /// rules does not run.
     Route(&'r admit::Admission),
@@ -141,6 +143,7 @@ impl Scope<'_> {
     fn runs(self, families: &[&str]) -> bool {
         match self {
             Self::All => true,
+            Self::Families(allowed) => families.iter().any(|family| allowed.contains(family)),
             Self::Route(route) | Self::Verdict(route) => {
                 families.iter().any(|family| route.lists_family(family))
             }
@@ -149,7 +152,7 @@ impl Scope<'_> {
 
     fn decided(self, findings: &[Finding]) -> bool {
         match self {
-            Self::All | Self::Route(_) => false,
+            Self::All | Self::Families(_) | Self::Route(_) => false,
             Self::Verdict(route) => findings
                 .iter()
                 .any(|finding| finding.severity >= Severity::Error && route.admits(finding)),
@@ -779,9 +782,22 @@ fn check_topology_rules(
         // of model evaluations.
         Pass::new(&["geometry_consistency", "eval"], move |ctx, findings| {
             let evaluations = crate::eval::admission::ModelEvaluationPass::new();
-            check_pcurve_surface_consistency(ctx, index, &evaluations, findings, item_workers)?;
+            let prior_consumed = check_pcurve_surface_consistency_tracked(
+                ctx,
+                index,
+                &evaluations,
+                findings,
+                item_workers,
+            )?;
             if caches && !superseded() {
-                check_procedural_support_consistency(ctx, index, &evaluations, findings)?;
+                check_procedural_support_consistency_with_workers(
+                    ctx,
+                    index,
+                    &evaluations,
+                    prior_consumed,
+                    findings,
+                    item_workers,
+                )?;
             }
             evaluations.report(findings);
             Ok(())

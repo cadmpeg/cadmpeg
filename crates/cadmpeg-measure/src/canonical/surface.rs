@@ -25,6 +25,12 @@ use procedural::ProceduralChart;
 pub(crate) mod canal;
 pub(crate) mod procedural;
 
+/// Minimum ratio `det / (g00 * g11)` admitted for the binary64 2×2 Gram solve.
+const FAST_LS_GRAM_DET_RATIO: f64 = 1.0e-12;
+
+/// Minimum retained fraction of operand magnitudes to reject severe cancellation.
+const FAST_LS_CANCEL_RATIO: f64 = 1.0e-3;
+
 /// Guarded binary64 2×2 Gram least-squares solver for Gauss-Newton steps
 /// (zero FMA), falling back to exact Shewchuk `least_squares_step` on
 /// ill-conditioned, non-normal, or cancelling frames.
@@ -44,21 +50,23 @@ pub(crate) fn fast_least_squares_step(
     let det = g00 * g11 - g01 * g01;
     let b0 = du_v.x * rhs.x + du_v.y * rhs.y + du_v.z * rhs.z;
     let b1 = dv_v.x * rhs.x + dv_v.y * rhs.y + dv_v.z * rhs.z;
-    let gram_ok =
-        g00.is_normal() && g11.is_normal() && det.is_normal() && det > 1.0e-12 * g00 * g11;
+    let gram_ok = g00.is_normal()
+        && g11.is_normal()
+        && det.is_normal()
+        && det > FAST_LS_GRAM_DET_RATIO * g00 * g11;
     if gram_ok {
         let r_sq = rhs.x * rhs.x + rhs.y * rhs.y + rhs.z * rhs.z;
         let du_r = (g00 * r_sq).sqrt();
         let dv_r = (g11 * r_sq).sqrt();
-        let b0_ok = r_sq == 0.0 || b0.abs() >= 1.0e-3 * du_r;
-        let b1_ok = r_sq == 0.0 || b1.abs() >= 1.0e-3 * dv_r;
+        let b0_ok = r_sq == 0.0 || b0.abs() >= FAST_LS_CANCEL_RATIO * du_r;
+        let b1_ok = r_sq == 0.0 || b1.abs() >= FAST_LS_CANCEL_RATIO * dv_r;
         if b0_ok && b1_ok {
             let num_u = g11 * b0 - g01 * b1;
             let num_v = g00 * b1 - g01 * b0;
             let mag_u = g11 * b0.abs() + g01.abs() * b1.abs();
             let mag_v = g00 * b1.abs() + g01.abs() * b0.abs();
-            if (mag_u == 0.0 || num_u.abs() >= 1.0e-3 * mag_u)
-                && (mag_v == 0.0 || num_v.abs() >= 1.0e-3 * mag_v)
+            if (mag_u == 0.0 || num_u.abs() >= FAST_LS_CANCEL_RATIO * mag_u)
+                && (mag_v == 0.0 || num_v.abs() >= FAST_LS_CANCEL_RATIO * mag_v)
             {
                 if let (Some(su), Some(sv)) = (
                     cadmpeg_ir::scalar::FiniteReal::new(num_u / det),
@@ -458,8 +466,7 @@ impl<'ir> NurbsChart<'ir> {
             if let Some(fast) = super::column::nurbs_surface_partials_fast_with_patch(
                 eval,
                 self.surface,
-                u,
-                v,
+                [u, v],
                 self.domain,
                 self.placement,
                 span_hint,
@@ -2035,5 +2042,237 @@ mod crease_tests {
         assert_eq!(crease_knots(&quadratic, 2, [0.0, 1.0]), vec![0.5]);
         let linear = [0.0, 0.0, 0.3, 0.5, 1.0, 1.0];
         assert_eq!(crease_knots(&linear, 1, [0.0, 1.0]), vec![0.3, 0.5]);
+    }
+
+    #[test]
+    fn second_partials_fast_matches_ir_eval_within_1e12_and_exact_work_charge() {
+        use crate::budget::PassAllowance;
+        use crate::canonical::column::nurbs_surface_second_partials_fast_in_domain_with_hint;
+        use crate::canonical::placement::Placement;
+        use crate::canonical::surface::{Partials, SecondPartials};
+        use crate::context::Eval;
+        use crate::test_support::builders::{service_context, Builder};
+        use cadmpeg_core::convert::f64_from_index;
+        use cadmpeg_ir::eval::nurbs_surface_second_partials;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::topology::{BodyKind, Sense};
+
+        let rel_vec = |got: Vector3, want: Vector3, scale: f64| {
+            let diff = (got.x - want.x)
+                .abs()
+                .max((got.y - want.y).abs())
+                .max((got.z - want.z).abs());
+            diff / scale.max(1.0e-300)
+        };
+        let max_comp = |v: Vector3| v.x.abs().max(v.y.abs()).max(v.z.abs());
+
+        let make_ir = |pu: usize, pv: usize, rational: bool| {
+            let nu = pu + 2;
+            let nv = pv + 2;
+            let make_knots = |p: usize, n: usize| {
+                let mut k = vec![0.0; p + 1];
+                k.push(0.45);
+                k.extend(std::iter::repeat_n(1.0, p + 1));
+                assert_eq!(k.len(), n + p + 1);
+                k
+            };
+            let u_knots = make_knots(pu, nu);
+            let v_knots = make_knots(pv, nv);
+            let rows: Vec<Vec<([f64; 3], f64)>> = (0..nu)
+                .map(|i| {
+                    (0..nv)
+                        .map(|j| {
+                            let fi = f64_from_index(i).unwrap();
+                            let fj = f64_from_index(j).unwrap();
+                            let w = if rational {
+                                0.75 + 0.15 * f64_from_index((i + j) % 3).unwrap()
+                            } else {
+                                1.0
+                            };
+                            (
+                                [
+                                    10.0 + 1.3 * fi + 0.1 * fj * fj,
+                                    -5.0 + 0.9 * fj + 0.07 * fi * fj,
+                                    2.0 + 0.3 * (fi - fj).sin() + 0.05 * fi * fi,
+                                ],
+                                w,
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+            let mut builder = Builder::new();
+            let patch = builder.nurbs(
+                (u32::try_from(pu).unwrap(), u_knots),
+                (u32::try_from(pv).unwrap(), v_knots),
+                &rows,
+            );
+            builder.face(&patch, Sense::Forward, &[], false);
+            builder.finish(BodyKind::Sheet)
+        };
+
+        let ctx = service_context();
+        let placement = Placement::identity();
+        let params = [
+            (0.0, 0.0),
+            (0.2, 0.3),
+            (0.45, 0.7),
+            (0.85, 0.15),
+            (1.0, 1.0),
+        ];
+
+        for pu in 1..=5 {
+            for pv in 1..=5 {
+                if pu != pv && pu > 3 && pv > 3 {
+                    continue;
+                }
+                for rational in [false, true] {
+                    let ir = make_ir(pu, pv, rational);
+                    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+                        &ir.geometry.surfaces[0].geometry
+                    else {
+                        panic!("nurbs");
+                    };
+                    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+                    let mut span_hint = None;
+                    for &(u, v) in &params {
+                        let fast_pass = PassAllowance::new(100_000);
+                        let fast_slice = fast_pass.face_slice();
+                        let fast_eval = Eval {
+                            ctx: &ctx,
+                            index: &index,
+                            work: &fast_slice,
+                        };
+                        let exact_pass = PassAllowance::new(100_000);
+                        let exact_slice = exact_pass.face_slice();
+                        let exact_eval = Eval {
+                            ctx: &ctx,
+                            index: &index,
+                            work: &exact_slice,
+                        };
+                        let fast = nurbs_surface_second_partials_fast_in_domain_with_hint(
+                            &fast_eval,
+                            surface,
+                            u,
+                            v,
+                            placement,
+                            &mut span_hint,
+                        )
+                        .unwrap()
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "fast path returned None pu={pu} pv={pv} rat={rational} ({u},{v}) rem={}",
+                                fast_eval.work.remaining()
+                            )
+                        });
+                        let exact = exact_eval
+                            .work
+                            .evaluate(exact_eval.ctx, |admission| {
+                                nurbs_surface_second_partials(admission, surface, u, v)
+                            })
+                            .unwrap();
+                        assert_eq!(
+                            fast_pass.used(),
+                            exact_pass.used(),
+                            "work mismatch pu={pu} pv={pv} rat={rational} ({u},{v})"
+                        );
+                        let origin = Point3::new(0.0, 0.0, 0.0);
+                        let p_scale = max_comp(exact.point.get().vector_from(origin));
+                        assert!(
+                            rel_vec(
+                                fast.first.point.vector_from(exact.point.get()),
+                                Vector3::new(0.0, 0.0, 0.0),
+                                p_scale
+                            ) <= 1.0e-12
+                        );
+                        assert!(
+                            rel_vec(fast.first.du, exact.du.get(), max_comp(exact.du.get()))
+                                <= 1.0e-12
+                        );
+                        assert!(
+                            rel_vec(fast.first.dv, exact.dv.get(), max_comp(exact.dv.get()))
+                                <= 1.0e-12
+                        );
+                        let s_scale = max_comp(exact.duu.get())
+                            .max(max_comp(exact.duv.get()))
+                            .max(max_comp(exact.dvv.get()));
+                        for (g, w) in fast.second.into_iter().zip([
+                            exact.duu.get(),
+                            exact.duv.get(),
+                            exact.dvv.get(),
+                        ]) {
+                            assert!(
+                                rel_vec(g, w, s_scale) <= 1.0e-12,
+                                "second partial mismatch pu={pu} pv={pv} rat={rational} ({u},{v}): {g:?} vs {w:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Sweep tight allowances to verify exact exhaustion parity.
+        for rational in [false, true] {
+            let ir = make_ir(3, 3, rational);
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+                &ir.geometry.surfaces[0].geometry
+            else {
+                panic!("nurbs");
+            };
+            let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+            for allowance in 0..=400 {
+                let fast_pass = PassAllowance::new(allowance);
+                let fast_slice = fast_pass.face_slice();
+                let fast_eval = Eval {
+                    ctx: &ctx,
+                    index: &index,
+                    work: &fast_slice,
+                };
+                let exact_pass = PassAllowance::new(allowance);
+                let exact_slice = exact_pass.face_slice();
+                let exact_eval = Eval {
+                    ctx: &ctx,
+                    index: &index,
+                    work: &exact_slice,
+                };
+                let fast_res = nurbs_surface_second_partials_fast_in_domain_with_hint(
+                    &fast_eval, surface, 0.31, 0.67, placement, &mut None,
+                )
+                .and_then(|opt| match opt {
+                    Some(sp) => Ok(sp),
+                    None => fast_eval
+                        .work
+                        .evaluate(fast_eval.ctx, |admission| {
+                            nurbs_surface_second_partials(admission, surface, 0.31, 0.67)
+                        })
+                        .map(|local| SecondPartials {
+                            first: Partials {
+                                point: local.point.get(),
+                                du: local.du.get(),
+                                dv: local.dv.get(),
+                            },
+                            second: [local.duu.get(), local.duv.get(), local.dvv.get()],
+                        }),
+                });
+                let exact_res = exact_eval.work.evaluate(exact_eval.ctx, |admission| {
+                    nurbs_surface_second_partials(admission, surface, 0.31, 0.67)
+                });
+                assert_eq!(
+                    fast_res.is_ok(),
+                    exact_res.is_ok(),
+                    "rat={rational} allow={allowance}"
+                );
+                assert_eq!(
+                    fast_pass.used(),
+                    exact_pass.used(),
+                    "rat={rational} allow={allowance}"
+                );
+                assert_eq!(
+                    fast_slice.slice().exhausted(),
+                    exact_slice.slice().exhausted(),
+                    "rat={rational} allow={allowance}"
+                );
+            }
+        }
     }
 }

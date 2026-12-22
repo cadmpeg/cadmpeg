@@ -50,11 +50,26 @@ impl Compared {
         caches: bool,
         schedule: Option<cadmpeg_core::parallelism::Schedule>,
     ) -> Result<Self, CodecError> {
-        let rules = nested::NestRules::All { caches };
-        Ok(Self {
-            inherited: nested::check_with_schedule(ctx, document, base, None, rules, schedule)?,
-            found: nested::check_with_schedule(ctx, document, now, None, rules, schedule)?,
-        })
+        let found = nested::check_with_schedule(
+            ctx,
+            document,
+            now,
+            None,
+            nested::NestRules::All { caches },
+            schedule,
+        )?;
+        let need_plain = u32::try_from(base.coedges.len()).is_err()
+            || found
+                .iter()
+                .any(|finding| finding.rule.as_str().starts_with("topology."));
+        let base_rules = if need_plain {
+            nested::NestRules::All { caches }
+        } else {
+            nested::NestRules::NonTopology { caches }
+        };
+        let inherited =
+            nested::check_with_schedule(ctx, document, base, None, base_rules, schedule)?;
+        Ok(Self { inherited, found })
     }
 
     /// Whether a rule stopped at its work limit in either state.

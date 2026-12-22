@@ -204,17 +204,26 @@ pub(super) fn check_surface_curve_fit_home(ir: &CadIr, findings: &mut Vec<Findin
 
 /// Embedded support pcurves must map through their surfaces onto the curve
 /// they constrain at both ends of the used parameter hull.
+#[cfg(test)]
 pub(super) fn check_procedural_support_consistency(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
     evaluations: &ModelEvaluationPass,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
+    check_procedural_support_consistency_with_workers(ctx, index, evaluations, None, findings, None)
+}
+
+pub(super) fn check_procedural_support_consistency_with_workers(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'_>,
+    evaluations: &ModelEvaluationPass,
+    prior_consumed: Option<usize>,
+    findings: &mut Vec<Finding>,
+    workers: Option<usize>,
+) -> Result<(), CodecError> {
+    const CHUNK: usize = 32;
     let ir = index.ir();
-    let model = PassEvaluator {
-        index,
-        pass: evaluations,
-    };
     let curves = BorrowedIdentities::build(|add| {
         for curve in &ir.geometry.curves {
             add(curve.id.as_str(), &curve.geometry);
@@ -231,7 +240,140 @@ pub(super) fn check_procedural_support_consistency(
             }
         }
     });
-    for procedural in &ir.geometry.procedural_curves {
+    let procedural_curves = &ir.geometry.procedural_curves;
+    let workers = workers.unwrap_or_else(cadmpeg_core::parallelism);
+    #[cfg(test)]
+    let allow_parallel = crate::test_support::evaluation_work::EVALUATION_CAP
+        .with(std::cell::Cell::get)
+        .is_none();
+    #[cfg(not(test))]
+    let allow_parallel = true;
+    let mut done = 0;
+    if workers > 1
+        && !cfg!(target_arch = "wasm32")
+        && allow_parallel
+        && procedural_curves.len() > CHUNK
+        && prior_consumed.is_some()
+    {
+        // Warm lazy `ModelIndex` maps before workers share `&ModelIndex`.
+        if let Some(s) = ir.geometry.surfaces.first() {
+            // discarded-value: warms lazy OnceLock surface index before parallel fork
+            let _ = index.surfaces(s.id.as_str(), crate::index::StandardIndex);
+        }
+        if let Some(c) = ir.geometry.curves.first() {
+            // discarded-value: warms lazy OnceLock curve index before parallel fork
+            let _ = index.curves(c.id.as_str(), crate::index::StandardIndex);
+        }
+        if let Some(p) = ir.geometry.pcurves.first() {
+            // discarded-value: warms lazy OnceLock pcurve index before parallel fork
+            let _ = index.pcurves(p.id.as_str(), crate::index::StandardIndex);
+        }
+        if let Some(ps) = ir.geometry.procedural_surfaces.first() {
+            // discarded-value: warms lazy OnceLock procedural surface index before parallel fork
+            let _ = index.procedural_surfaces(ps.id.as_str(), crate::index::StandardIndex);
+        }
+        if let Some(pc) = procedural_curves.first() {
+            // discarded-value: warms lazy OnceLock procedural curve index before parallel fork
+            let _ = index.procedural_curves(pc.id.as_str(), crate::index::StandardIndex);
+            // discarded-value: warms lazy OnceLock curve use hull before parallel fork
+            let _ = index.curve_use_hull(pc.id.as_str());
+        }
+        let lookups = SupportLookups {
+            curves: &curves,
+            owners: &owners,
+            curve_fits: &curve_fits,
+        };
+        let shadow = ModelEvaluationPass::new();
+        let charge = |pass: &ModelEvaluationPass, consumed| {
+            pass.evaluate::<_, Point3>(EvaluationAdmission::Decode(ctx), |admission| {
+                crate::index::IndexQuery::work(
+                    &admission,
+                    consumed,
+                    "procedural support evaluations",
+                )?;
+                Ok(())
+            })
+        };
+        if let Some(prior) = prior_consumed {
+            if prior == 0 || charge(&shadow, prior).is_ok() {
+                let window_size = CHUNK
+                    .checked_mul(workers)
+                    .unwrap_or(procedural_curves.len());
+                'windows: for window in procedural_curves.chunks(window_size) {
+                    let chunks: Vec<_> = window.chunks(CHUNK).collect();
+                    let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
+                        let work = WorkBudget::new(1 << 20);
+                        let mut local_findings = Vec::new();
+                        check_procedural_support_slice(
+                            local,
+                            index,
+                            PassEvaluator { index, pass: &work },
+                            lookups,
+                            chunk,
+                            &mut local_findings,
+                        )
+                        .ok()?;
+                        (!work.exhausted()).then(|| (work.consumed(), local_findings))
+                    });
+                    let complete = forks.len() == chunks.len();
+                    for (chunk, fork) in chunks.iter().zip(forks) {
+                        let consumed = fork.value.0;
+                        if charge(&shadow, consumed).is_err() || !ctx.commit_fork(&fork) {
+                            break 'windows;
+                        }
+                        assert!(
+                            charge(evaluations, consumed).is_ok(),
+                            "the fresh pass must admit the same prefix"
+                        );
+                        findings.extend(fork.value.1);
+                        done += chunk.len();
+                    }
+                    if !complete {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    check_procedural_support_slice(
+        ctx,
+        index,
+        PassEvaluator {
+            index,
+            pass: evaluations,
+        },
+        SupportLookups {
+            curves: &curves,
+            owners: &owners,
+            curve_fits: &curve_fits,
+        },
+        &procedural_curves[done..],
+        findings,
+    )
+}
+
+#[derive(Clone, Copy)]
+struct SupportLookups<'a> {
+    curves: &'a BorrowedIdentities<'a, &'a crate::geometry::CurveGeometry>,
+    owners: &'a BorrowedIdentities<'a, &'a crate::ids::CurveId>,
+    curve_fits: &'a BorrowedIdentities<'a, Option<f64>>,
+}
+
+fn check_procedural_support_slice<P: EvaluationWork>(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'_>,
+    model: PassEvaluator<'_, '_, P>,
+    lookups: SupportLookups<'_>,
+    procedural_curves: &[crate::geometry::ProceduralCurve],
+    findings: &mut Vec<Finding>,
+) -> Result<(), CodecError> {
+    let SupportLookups {
+        curves,
+        owners,
+        curve_fits,
+    } = lookups;
+    let ir = index.ir();
+    for procedural in procedural_curves {
         let Some(owner) = owners.get_unique(procedural.id.as_str()).copied() else {
             continue;
         };
@@ -538,7 +680,7 @@ enum SupportEndpointContract {
     },
 }
 
-fn check_support_sides(
+fn check_support_sides<P: EvaluationWork>(
     ctx: &DecodeContext<'_>,
     supports: (
         &crate::geometry::intersection_curves::IntcurveSupportContext,
@@ -547,7 +689,7 @@ fn check_support_sides(
         Option<ConstructionWitness>,
     ),
     contract: SupportEndpointContract,
-    model: PassEvaluator<'_, '_>,
+    model: PassEvaluator<'_, '_, P>,
     allowance: SideAllowance,
     entity: &str,
     findings: &mut Vec<Finding>,
@@ -625,7 +767,7 @@ pub fn cache_support_endpoint_failures(
     Ok(sides)
 }
 
-fn visit_support_failures(
+fn visit_support_failures<P: EvaluationWork>(
     ctx: &DecodeContext<'_>,
     supports: (
         &crate::geometry::intersection_curves::IntcurveSupportContext,
@@ -634,7 +776,7 @@ fn visit_support_failures(
         Option<ConstructionWitness>,
     ),
     contract: SupportEndpointContract,
-    model: PassEvaluator<'_, '_>,
+    model: PassEvaluator<'_, '_, P>,
     allowance: SideAllowance,
     mut failure: impl FnMut(usize, f64),
 ) -> Result<(), CodecError> {
@@ -1315,6 +1457,7 @@ fn check_coedges<'ir>(
 /// the topology tolerances or the evaluated pcurve carriers' fit tolerances.
 /// Pcurve parameter sign and direction are independent of edge sense, so
 /// either sign and either endpoint assignment satisfy the check.
+#[cfg(test)]
 pub(super) fn check_pcurve_surface_consistency(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
@@ -1322,7 +1465,17 @@ pub(super) fn check_pcurve_surface_consistency(
     findings: &mut Vec<Finding>,
     workers: Option<usize>,
 ) -> Result<(), CodecError> {
-    pcurve_image_comparisons(
+    check_pcurve_surface_consistency_tracked(ctx, index, evaluations, findings, workers).map(|_| ())
+}
+
+pub(super) fn check_pcurve_surface_consistency_tracked(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'_>,
+    evaluations: &ModelEvaluationPass,
+    findings: &mut Vec<Finding>,
+    workers: Option<usize>,
+) -> Result<Option<usize>, CodecError> {
+    pcurve_image_comparisons_tracked(
         ctx,
         index,
         evaluations,
@@ -1358,8 +1511,19 @@ pub(crate) fn pcurve_image_comparisons<'ir>(
     evaluations: &ModelEvaluationPass,
     widened: &BTreeMap<String, f64>,
     workers: usize,
-    mut visit: impl FnMut(VertexComparison<'ir>),
+    visit: impl FnMut(VertexComparison<'ir>),
 ) -> Result<(), ResourceLimit> {
+    pcurve_image_comparisons_tracked(ctx, index, evaluations, widened, workers, visit).map(|_| ())
+}
+
+fn pcurve_image_comparisons_tracked<'ir>(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'ir>,
+    evaluations: &ModelEvaluationPass,
+    widened: &BTreeMap<String, f64>,
+    workers: usize,
+    mut visit: impl FnMut(VertexComparison<'ir>),
+) -> Result<Option<usize>, ResourceLimit> {
     const CHUNK: usize = 128;
     let ir = index.ir();
     let surface_owners = BorrowedIdentities::build(|add| {
@@ -1383,6 +1547,7 @@ pub(crate) fn pcurve_image_comparisons<'ir>(
     });
     let coedges = &ir.geometry.coedges;
     let mut done = 0;
+    let mut tracked_consumed = Some(0_usize);
     if workers > 1 && !cfg!(target_arch = "wasm32") && coedges.len() > CHUNK {
         // Both callers start a fresh shared pass here. Try each chunk's total
         // against a second pass first. If it fits one evaluation, each of
@@ -1415,19 +1580,25 @@ pub(crate) fn pcurve_image_comparisons<'ir>(
             for (chunk, fork) in chunks.iter().zip(forks) {
                 let consumed = fork.value.0;
                 if charge(&shadow, consumed).is_err() || !ctx.commit_fork(&fork) {
+                    tracked_consumed = None;
                     break 'windows;
                 }
                 assert!(
                     charge(evaluations, consumed).is_ok(),
                     "the fresh pass must admit the same prefix"
                 );
+                tracked_consumed = tracked_consumed.and_then(|acc| acc.checked_add(consumed));
                 fork.value.1.into_iter().for_each(&mut visit);
                 done += chunk.len();
             }
             if !complete {
+                tracked_consumed = None;
                 break;
             }
         }
+    }
+    if done < coedges.len() {
+        tracked_consumed = None;
     }
     compare_images(
         ctx,
@@ -1439,7 +1610,8 @@ pub(crate) fn pcurve_image_comparisons<'ir>(
         widened,
         &coedges[done..],
         &mut visit,
-    )
+    )?;
+    Ok(tracked_consumed)
 }
 
 fn compare_images<'ir>(

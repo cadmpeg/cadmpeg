@@ -162,16 +162,22 @@ fn after_ordered_container(index: &DesignRecords<'_>, position: PositionKey<'_>)
 }
 
 /// The positions of a scope's current states.
-fn current_positions<'a>(index: &DesignRecords<'a>, scope: &str) -> BTreeSet<PositionKey<'a>> {
+fn current_positions<'a>(
+    index: &DesignRecords<'a>,
+    scope: &str,
+) -> std::collections::HashSet<PositionKey<'a>, crate::index::FastBuildHasher> {
     index
         .scopes
         .get(scope)
         .map(|scope| {
-            scope
-                .current
-                .iter()
-                .map(|current| PositionKey::of(&current.at))
-                .collect()
+            let mut out = std::collections::HashSet::with_capacity_and_hasher(
+                scope.current.len(),
+                crate::index::FastBuildHasher::default(),
+            );
+            for current in &scope.current {
+                out.insert(PositionKey::of(&current.at));
+            }
+            out
         })
         .unwrap_or_default()
 }
@@ -203,6 +209,11 @@ pub(super) fn check_evaluations(
         return Err(CodecError::ResourceLimit(refusal));
     }
     let mut keys = BTreeMap::new();
+    let mut scope_current_positions: std::collections::HashMap<
+        &str,
+        std::collections::HashSet<PositionKey<'_>, crate::index::FastBuildHasher>,
+        crate::index::FastBuildHasher,
+    > = std::collections::HashMap::with_hasher(crate::index::FastBuildHasher::default());
     for evaluation in &index.ir.design.evaluations {
         let id = evaluation.id.as_str();
         let scope = evaluation.scope.as_str();
@@ -272,7 +283,13 @@ pub(super) fn check_evaluations(
                     matches!(&content.base, StateBase::Current(base) if PositionKey::of(base) == position)
                         && content.delta == crate::design::evaluation::StateDelta::default()
                 });
-                if active && current_positions(index, scope).contains(&position) && !current_alias {
+                if active
+                    && scope_current_positions
+                        .entry(scope)
+                        .or_insert_with(|| current_positions(index, scope))
+                        .contains(&position)
+                    && !current_alias
+                {
                     super::error(
                         findings,
                         id,

@@ -613,11 +613,8 @@ impl<'ir> CanalChart<'ir> {
                 let Some((uv, reached)) = super::procedural::refine_with_patch(
                     &chart,
                     eval,
-                    x,
-                    start,
+                    (x, start, resolution, None),
                     |uv| uv,
-                    resolution,
-                    None,
                     patch_cache,
                 )?
                 else {

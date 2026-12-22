@@ -150,7 +150,7 @@ impl<'ir> Unindexed<'ir> {
                 };
             let committed = if delta_list.len() >= 4 {
                 ctx.fork_prefix(
-                    cadmpeg_core::parallelism().min(4),
+                    cadmpeg_core::parallelism(),
                     &delta_list,
                     |fork_ctx, &(qualifier, records)| {
                         project_delta(fork_ctx, qualifier, records).ok()

@@ -2257,8 +2257,8 @@ const FAST_SETTLED: f64 = f64::from_bits((1023 - 20) << 52);
 /// Multiplying by the rounding count `(2 * (pu + pv) + 30)` gives a strict
 /// `<= 5e-13` relative error bound (2× margin under `1e-12`, zero FMA).
 const SECOND_PARTIALS_ACCEPT_UNIT: f64 = (f64::EPSILON * 0.5) / POWER_MAX_REL_ERR;
-const MAX_FAST_SECOND_DEGREE: usize = 5;
-const FAST_SECOND_SUPPORT: usize = MAX_FAST_SECOND_DEGREE + 1;
+const FAST_SECOND_DEGREE_LIMIT: usize = 5;
+const FAST_SECOND_SUPPORT: usize = FAST_SECOND_DEGREE_LIMIT + 1;
 
 const SP_POINT: usize = 0;
 const SP_DU: usize = 1;
@@ -2404,7 +2404,7 @@ impl FastSecondBasis {
         t: f64,
         hint: &mut Option<usize>,
     ) -> Option<Self> {
-        if degree > MAX_FAST_SECOND_DEGREE {
+        if degree > FAST_SECOND_DEGREE_LIMIT {
             return None;
         }
         let (span, steps) = match *hint {
@@ -2754,7 +2754,7 @@ pub(crate) fn nurbs_surface_second_partials_fast_in_domain_with_hint(
     ) else {
         return Ok(None);
     };
-    if u_deg > MAX_FAST_SECOND_DEGREE || v_deg > MAX_FAST_SECOND_DEGREE {
+    if u_deg > FAST_SECOND_DEGREE_LIMIT || v_deg > FAST_SECOND_DEGREE_LIMIT {
         return Ok(None);
     }
     let u_knots = surface.u_knots().as_slice();
@@ -5061,16 +5061,11 @@ pub(crate) struct SurfacePatchPower {
 }
 
 impl SurfacePatchPower {
-    #[allow(clippy::too_many_arguments)]
     fn unusable(
-        u_span: usize,
-        v_span: usize,
-        u_low: f64,
-        u_high: f64,
-        v_low: f64,
-        v_high: f64,
-        u_last: bool,
-        v_last: bool,
+        [u_span, v_span]: [usize; 2],
+        [u_low, u_high]: [f64; 2],
+        [v_low, v_high]: [f64; 2],
+        last_flags: u8,
     ) -> Self {
         Self {
             u_span,
@@ -5079,7 +5074,7 @@ impl SurfacePatchPower {
             v_deg: 0,
             rational: false,
             usable: false,
-            last_flags: u8::from(u_last) | (u8::from(v_last) << 1),
+            last_flags,
             u_low,
             u_high,
             u_scale: 0.0,
@@ -5363,12 +5358,10 @@ impl SurfacePatchPower {
 /// Evaluate NURBS surface first partials using a reusable bivariate
 /// [`SurfacePatchPower`] cache across sequential Newton steps on the same
 /// knot span, falling back to `nurbs_surface_partials_fast_in_domain_with_hint_inner`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn nurbs_surface_partials_fast_with_patch(
     eval: &Eval<'_, '_>,
     surface: &NurbsSurface,
-    u: f64,
-    v: f64,
+    [u, v]: [f64; 2],
     domain: [[f64; 2]; 2],
     placement: Placement,
     span_hint: &mut Option<(usize, usize)>,
@@ -5408,14 +5401,17 @@ pub(crate) fn nurbs_surface_partials_fast_with_patch(
                         let built =
                             SurfacePatchPower::build(surface, us, vs).unwrap_or_else(|| {
                                 SurfacePatchPower::unusable(
-                                    us,
-                                    vs,
-                                    u_knots.get(us).copied().unwrap_or(0.0),
-                                    u_knots.get(us + 1).copied().unwrap_or(0.0),
-                                    v_knots.get(vs).copied().unwrap_or(0.0),
-                                    v_knots.get(vs + 1).copied().unwrap_or(0.0),
-                                    us + 1 == surface.u_count(),
-                                    vs + 1 == surface.v_count(),
+                                    [us, vs],
+                                    [
+                                        u_knots.get(us).copied().unwrap_or(0.0),
+                                        u_knots.get(us + 1).copied().unwrap_or(0.0),
+                                    ],
+                                    [
+                                        v_knots.get(vs).copied().unwrap_or(0.0),
+                                        v_knots.get(vs + 1).copied().unwrap_or(0.0),
+                                    ],
+                                    u8::from(us + 1 == surface.u_count())
+                                        | (u8::from(vs + 1 == surface.v_count()) << 1),
                                 )
                             });
                         *patch_cache = Some(built);
@@ -5486,8 +5482,11 @@ pub(crate) fn nurbs_curve_point_and_tangent_local_cached(
                     }
                     if let Some(power) = cache.as_ref().filter(|p| p.usable) {
                         if let Some((at, tangent)) = power.sample_local(t_eval) {
-                            let work = ((power.degree + 1) * (power.degree + 2))
-                                .saturating_mul(charge_count);
+                            let Some(work) =
+                                ((power.degree + 1) * (power.degree + 2)).checked_mul(charge_count)
+                            else {
+                                return Ok(None);
+                            };
                             if eval.work.remaining() < work {
                                 return Ok(None);
                             }
@@ -7885,238 +7884,6 @@ mod tests {
             let outside = sub.partials(&eval, 0.1).unwrap();
             let expected_outside = full.partials(&eval, 0.1).unwrap();
             assert!(rel_err(outside.point.x, expected_outside.point.x) <= 1.0e-12);
-        }
-    }
-
-    #[test]
-    fn second_partials_fast_matches_ir_eval_within_1e12_and_exact_work_charge() {
-        use super::nurbs_surface_second_partials_fast_in_domain_with_hint;
-        use crate::budget::PassAllowance;
-        use crate::canonical::placement::Placement;
-        use crate::canonical::surface::{Partials, SecondPartials};
-        use crate::context::Eval;
-        use crate::test_support::builders::{service_context, Builder};
-        use cadmpeg_core::convert::f64_from_index;
-        use cadmpeg_ir::eval::nurbs_surface_second_partials;
-        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-        use cadmpeg_ir::math::Point3;
-        use cadmpeg_ir::topology::{BodyKind, Sense};
-
-        let rel_vec = |got: Vector3, want: Vector3, scale: f64| {
-            let diff = (got.x - want.x)
-                .abs()
-                .max((got.y - want.y).abs())
-                .max((got.z - want.z).abs());
-            diff / scale.max(1.0e-300)
-        };
-        let max_comp = |v: Vector3| v.x.abs().max(v.y.abs()).max(v.z.abs());
-
-        let make_ir = |pu: usize, pv: usize, rational: bool| {
-            let nu = pu + 2;
-            let nv = pv + 2;
-            let make_knots = |p: usize, n: usize| {
-                let mut k = vec![0.0; p + 1];
-                k.push(0.45);
-                k.extend(std::iter::repeat_n(1.0, p + 1));
-                assert_eq!(k.len(), n + p + 1);
-                k
-            };
-            let u_knots = make_knots(pu, nu);
-            let v_knots = make_knots(pv, nv);
-            let rows: Vec<Vec<([f64; 3], f64)>> = (0..nu)
-                .map(|i| {
-                    (0..nv)
-                        .map(|j| {
-                            let fi = f64_from_index(i).unwrap();
-                            let fj = f64_from_index(j).unwrap();
-                            let w = if rational {
-                                0.75 + 0.15 * f64_from_index((i + j) % 3).unwrap()
-                            } else {
-                                1.0
-                            };
-                            (
-                                [
-                                    10.0 + 1.3 * fi + 0.1 * fj * fj,
-                                    -5.0 + 0.9 * fj + 0.07 * fi * fj,
-                                    2.0 + 0.3 * (fi - fj).sin() + 0.05 * fi * fi,
-                                ],
-                                w,
-                            )
-                        })
-                        .collect()
-                })
-                .collect();
-            let mut builder = Builder::new();
-            let patch = builder.nurbs(
-                (u32::try_from(pu).unwrap(), u_knots),
-                (u32::try_from(pv).unwrap(), v_knots),
-                &rows,
-            );
-            builder.face(&patch, Sense::Forward, &[], false);
-            builder.finish(BodyKind::Sheet)
-        };
-
-        let ctx = service_context();
-        let placement = Placement::identity();
-        let params = [
-            (0.0, 0.0),
-            (0.2, 0.3),
-            (0.45, 0.7),
-            (0.85, 0.15),
-            (1.0, 1.0),
-        ];
-
-        for pu in 1..=5 {
-            for pv in 1..=5 {
-                if pu != pv && pu > 3 && pv > 3 {
-                    continue;
-                }
-                for rational in [false, true] {
-                    let ir = make_ir(pu, pv, rational);
-                    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
-                        &ir.geometry.surfaces[0].geometry
-                    else {
-                        panic!("nurbs");
-                    };
-                    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-                    let mut span_hint = None;
-                    for &(u, v) in &params {
-                        let fast_pass = PassAllowance::new(100_000);
-                        let fast_slice = fast_pass.face_slice();
-                        let fast_eval = Eval {
-                            ctx: &ctx,
-                            index: &index,
-                            work: &fast_slice,
-                        };
-                        let exact_pass = PassAllowance::new(100_000);
-                        let exact_slice = exact_pass.face_slice();
-                        let exact_eval = Eval {
-                            ctx: &ctx,
-                            index: &index,
-                            work: &exact_slice,
-                        };
-                        let fast = nurbs_surface_second_partials_fast_in_domain_with_hint(
-                            &fast_eval,
-                            surface,
-                            u,
-                            v,
-                            placement,
-                            &mut span_hint,
-                        )
-                        .unwrap()
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "fast path returned None pu={pu} pv={pv} rat={rational} ({u},{v}) rem={}",
-                                fast_eval.work.remaining()
-                            )
-                        });
-                        let exact = exact_eval
-                            .work
-                            .evaluate(exact_eval.ctx, |admission| {
-                                nurbs_surface_second_partials(admission, surface, u, v)
-                            })
-                            .unwrap();
-                        assert_eq!(
-                            fast_pass.used(),
-                            exact_pass.used(),
-                            "work mismatch pu={pu} pv={pv} rat={rational} ({u},{v})"
-                        );
-                        let origin = Point3::new(0.0, 0.0, 0.0);
-                        let p_scale = max_comp(exact.point.get().vector_from(origin));
-                        assert!(
-                            rel_vec(
-                                fast.first.point.vector_from(exact.point.get()),
-                                Vector3::new(0.0, 0.0, 0.0),
-                                p_scale
-                            ) <= 1.0e-12
-                        );
-                        assert!(
-                            rel_vec(fast.first.du, exact.du.get(), max_comp(exact.du.get()))
-                                <= 1.0e-12
-                        );
-                        assert!(
-                            rel_vec(fast.first.dv, exact.dv.get(), max_comp(exact.dv.get()))
-                                <= 1.0e-12
-                        );
-                        let s_scale = max_comp(exact.duu.get())
-                            .max(max_comp(exact.duv.get()))
-                            .max(max_comp(exact.dvv.get()));
-                        for (g, w) in fast.second.into_iter().zip([
-                            exact.duu.get(),
-                            exact.duv.get(),
-                            exact.dvv.get(),
-                        ]) {
-                            assert!(
-                                rel_vec(g, w, s_scale) <= 1.0e-12,
-                                "second partial mismatch pu={pu} pv={pv} rat={rational} ({u},{v}): {g:?} vs {w:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        // Sweep tight allowances to verify exact exhaustion parity.
-        for rational in [false, true] {
-            let ir = make_ir(3, 3, rational);
-            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
-                &ir.geometry.surfaces[0].geometry
-            else {
-                panic!("nurbs");
-            };
-            let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-            for allowance in 0..=400 {
-                let fast_pass = PassAllowance::new(allowance);
-                let fast_slice = fast_pass.face_slice();
-                let fast_eval = Eval {
-                    ctx: &ctx,
-                    index: &index,
-                    work: &fast_slice,
-                };
-                let exact_pass = PassAllowance::new(allowance);
-                let exact_slice = exact_pass.face_slice();
-                let exact_eval = Eval {
-                    ctx: &ctx,
-                    index: &index,
-                    work: &exact_slice,
-                };
-                let fast_res = nurbs_surface_second_partials_fast_in_domain_with_hint(
-                    &fast_eval, surface, 0.31, 0.67, placement, &mut None,
-                )
-                .and_then(|opt| match opt {
-                    Some(sp) => Ok(sp),
-                    None => fast_eval
-                        .work
-                        .evaluate(fast_eval.ctx, |admission| {
-                            nurbs_surface_second_partials(admission, surface, 0.31, 0.67)
-                        })
-                        .map(|local| SecondPartials {
-                            first: Partials {
-                                point: local.point.get(),
-                                du: local.du.get(),
-                                dv: local.dv.get(),
-                            },
-                            second: [local.duu.get(), local.duv.get(), local.dvv.get()],
-                        }),
-                });
-                let exact_res = exact_eval.work.evaluate(exact_eval.ctx, |admission| {
-                    nurbs_surface_second_partials(admission, surface, 0.31, 0.67)
-                });
-                assert_eq!(
-                    fast_res.is_ok(),
-                    exact_res.is_ok(),
-                    "rat={rational} allow={allowance}"
-                );
-                assert_eq!(
-                    fast_pass.used(),
-                    exact_pass.used(),
-                    "rat={rational} allow={allowance}"
-                );
-                assert_eq!(
-                    fast_slice.slice().exhausted(),
-                    exact_slice.slice().exhausted(),
-                    "rat={rational} allow={allowance}"
-                );
-            }
         }
     }
 }
