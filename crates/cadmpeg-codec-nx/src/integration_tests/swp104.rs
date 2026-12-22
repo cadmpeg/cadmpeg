@@ -21,19 +21,30 @@ fn swp104_native_validator_rejects_a_nonconsecutive_successor() {
     crate::test_support::with_decode_context(|ctx| {
         let mut ir = cadmpeg_ir::CadIr::empty();
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(ctx, "feature_swp104_leading_branches", &[&wire])
             .unwrap();
-        assert!(crate::NxCodec::validate_native(ctx, &ir, None)
-            .unwrap()
-            .is_empty());
+        assert!(crate::NxCodec::validate_native(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            &ir,
+            None
+        )
+        .unwrap()
+        .is_empty());
         wire["successor"]["object_index"] = cadmpeg_core::json!(257);
         wire["successor"]["raw_object_index"] = cadmpeg_core::json!("f10101");
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(ctx, "feature_swp104_leading_branches", &[&wire])
             .unwrap();
-        let findings = crate::NxCodec::validate_native(ctx, &ir, None).unwrap();
+        let findings = crate::NxCodec::validate_native(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            &ir,
+            None,
+        )
+        .unwrap();
         assert_eq!(findings.len(), 1);
         assert_eq!(
             findings[0].check,

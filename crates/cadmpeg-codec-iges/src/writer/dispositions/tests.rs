@@ -111,7 +111,7 @@ fn check(
         losses,
         appearances,
     } = &checked;
-    let namespace = source.native.namespace("iges").unwrap();
+    let namespace = source.native.namespace_any("iges").unwrap();
     let arenas = namespace.arenas();
     let of = |arena: &str, id: &str| native.disposition("iges", arena, id);
     for (arena, records) in arenas {
@@ -511,7 +511,7 @@ fn a_named_body_colour_and_a_body_name_read_back() {
         checked
             .output
             .native
-            .namespace("iges")
+            .namespace_any("iges")
             .unwrap()
             .arenas()
             .get("entities")
@@ -521,7 +521,11 @@ fn a_named_body_colour_and_a_body_name_read_back() {
             .count(),
         1
     );
-    let global = crate::writer::source_global::source_global_bytes(&checked.output).unwrap();
+    let global = crate::writer::source_global::source_global_bytes(
+        cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+        &checked.output,
+    )
+    .unwrap();
     assert!(
         matches!(
             crate::global::source_fields(&global).unwrap().get(19),
@@ -621,7 +625,7 @@ fn charges_naming(
 /// The fallback colour number of each colour definition record of `ir`.
 fn fallback_numbers(ir: &cadmpeg_ir::CadIr) -> Vec<Option<i64>> {
     ir.native
-        .namespace("iges")
+        .namespace_any("iges")
         .and_then(|namespace| namespace.arenas().get("colors"))
         .into_iter()
         .flatten()
@@ -701,7 +705,7 @@ fn an_edited_colour_definition_is_charged_for_its_colour_number() {
 /// `ir`.
 fn percents(ir: &cadmpeg_ir::CadIr) -> Vec<[Option<f64>; 3]> {
     ir.native
-        .namespace("iges")
+        .namespace_any("iges")
         .and_then(|namespace| namespace.arenas().get("colors"))
         .into_iter()
         .flatten()
@@ -1130,7 +1134,11 @@ fn a_curve_endpoint_does_not_resolve_to_the_curve() {
         .unwrap()
         .ir()
         .clone();
-    let sources = Sources::new(&ir, ir.native.namespace("iges").unwrap());
+    let sources = Sources::new(
+        cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+        &ir,
+        ir.native.namespace_any("iges").unwrap(),
+    );
     let curve = &ir.geometry.curves[0].id;
     assert_eq!(sources.resolve(curve.as_str()), Some(1));
     for id in [

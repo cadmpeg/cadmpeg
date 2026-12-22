@@ -27,7 +27,12 @@ fn invalid_parameter_scope_preserves_finding() {
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let native = native();
-        let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            service_ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
         assert_eq!(findings.len(), 1);
@@ -226,7 +231,12 @@ fn assembly_datum_envelope_accepts_a_registered_joint_origin_carrier() {
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let findings = |native: &F3dNative| {
-            let ctx = super::super::Ctx::new(&ir, native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
             findings
@@ -470,7 +480,12 @@ fn offset_faces_counted_member_runs_validate() {
             let findings = |native: &crate::native::F3dNative| {
                 crate::test_support::with_decode_context(|service_ctx| {
                     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-                    let ctx = super::super::Ctx::new(&ir, native, service_ctx);
+                    let ctx = super::super::Ctx::new(
+                        &ir,
+                        native,
+                        service_ctx,
+                        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                    );
                     let mut findings = Vec::new();
                     super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings)
                         .unwrap();
@@ -578,7 +593,12 @@ fn operand_list_combine_requires_its_own_offsets() {
         native.design_parameter_scopes.push(scope);
         crate::test_support::with_decode_context(|service_ctx| {
             let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-            let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                service_ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
             findings.len()
@@ -735,7 +755,12 @@ fn corner_flange_scope_round_trip_and_layout_validation() {
                 design_record_headers: headers,
                 ..Default::default()
             };
-            let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                service_ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
             findings
@@ -816,7 +841,12 @@ fn scope_admits_only_its_deleted_absent_members() {
         let findings = |native: &crate::native::F3dNative| {
             crate::test_support::with_decode_context(|service_ctx| {
                 let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-                let ctx = super::super::Ctx::new(&ir, native, service_ctx);
+                let ctx = super::super::Ctx::new(
+                    &ir,
+                    native,
+                    service_ctx,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                );
                 let mut findings = Vec::new();
                 super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings)
                     .unwrap();
@@ -991,7 +1021,12 @@ fn joint_origin_inline_frame_is_hosted_by_a_reference_member() {
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let findings = |native: crate::native::F3dNative| {
-            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
             findings
@@ -1120,7 +1155,12 @@ fn combine_compact_and_extended_reference_validate_localized_and_non_387_tags() 
 
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            service_ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
         assert!(findings.is_empty(), "{findings:?}");

@@ -45,7 +45,12 @@ fn decoded_history_reports_an_invalid_transition() {
         };
         let mut findings = Vec::new();
         super::super::links::validate_history_graphs(
-            &super::super::Ctx::new(&ir, &native, decode),
+            &super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            ),
             &mut findings,
         );
         assert!(findings.is_empty());
@@ -56,7 +61,12 @@ fn decoded_history_reports_an_invalid_transition() {
             .previous_state_id = Some(-9);
         native.asm_histories = vec![history];
         super::super::links::validate_history_graphs(
-            &super::super::Ctx::new(&ir, &native, decode),
+            &super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            ),
             &mut findings,
         );
         assert_eq!(findings.len(), 1);

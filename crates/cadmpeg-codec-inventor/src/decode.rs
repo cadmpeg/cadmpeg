@@ -5,7 +5,7 @@ mod presentation_native_projection;
 mod rse_native_projection;
 
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::native::{native_record_id, NativeToken};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
@@ -57,12 +57,17 @@ use crate::protein::ProteinState;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{DatabaseState, DocumentKind, ParsedState};
 
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-    decode_container(ctx, root, &InventorContainer::open(ctx, root)?)
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
+    decode_container(ctx, token, root, &InventorContainer::open(ctx, root)?)
 }
 
 fn decode_container<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     root: View<'a>,
     container: &InventorContainer<'a>,
 ) -> Result<Decoded, CodecError> {
@@ -571,7 +576,7 @@ fn decode_container<'a>(
         .product_definitions
         .extend(assembly_projection.definitions);
     ir.model.occurrences = assembly_projection.occurrences;
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("inventor"));
+    let namespace = ir.native.own_mut(token);
     namespace.set_arena(ctx, "storage_bands", &storage_bands)?;
     namespace.set_arena(ctx, "databases", &databases)?;
     namespace.set_arena(ctx, "database_issues", &database_issues)?;
@@ -878,7 +883,7 @@ fn decode_container<'a>(
             undecoded_procedural_curve_edges: _,
             approximated_procedural_curve_edges: _,
         },
-    ) = transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!("inventor"), kernel_brep)?;
+    ) = transfer_into_ir(ctx, &mut ir, token, kernel_brep)?;
     let history_framing = match &container.rse.active_carrier {
         ActiveCarrierState::Selected(carrier) if delivered >= DecodeDepth::Design => {
             crate::feature::history_states::frame_carrier(ctx, carrier)?
@@ -1096,7 +1101,7 @@ fn decode_container<'a>(
     let composite_losses = composite.losses;
     if !composite_links.is_empty() {
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+            .own_mut(token)
             .set_arena(ctx, "composite_member_links", &composite_links)?;
     }
     let mut joined = HashMap::new();
@@ -1130,7 +1135,7 @@ fn decode_container<'a>(
         );
         if !links.is_empty() {
             ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+                .own_mut(token)
                 .set_arena(ctx, "body_wrapper_links", &links)?;
         }
         if let Some(outside) = crate::feature::body_selection::bodies_outside_final_solid(
@@ -1160,9 +1165,11 @@ fn decode_container<'a>(
                     },
                 )?;
                 if !history.records.is_empty() {
-                    ir.native
-                        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
-                        .set_arena(ctx, "feature_history_states", &history.records)?;
+                    ir.native.own_mut(token).set_arena(
+                        ctx,
+                        "feature_history_states",
+                        &history.records,
+                    )?;
                 }
                 losses.extend(crate::feature::history_states::losses(&history));
                 if let Some(unread) = history.unread {
@@ -1317,7 +1324,7 @@ fn decode_container<'a>(
         && delivered >= DecodeDepth::Geometry
     {
         if let Some(remainder) =
-            crate::assembly::changed_solids::emit(ctx, &container.rse, &mut ir, &mut losses)?
+            crate::assembly::changed_solids::emit(ctx, token, &container.rse, &mut ir, &mut losses)?
         {
             geometry_transferred = true;
             kernel_unknowns.extend(remainder.unknowns);
@@ -2346,6 +2353,7 @@ fn decode_container<'a>(
             crate::design_v11::step_effects::project(ctx, ir, &step_effects)?;
             crate::design_v11::evaluations::project(
                 ctx,
+                token,
                 ir,
                 crate::design_v11::evaluations::Evidence {
                     active: if active_geometry {
@@ -2364,10 +2372,10 @@ fn decode_container<'a>(
             crate::design_v11::body_producers::project(ir, &results)?;
             crate::design_v11::outputs::project(ir, &results, &joined);
             crate::design_v11::omissions::charge(
+                token,
                 ir,
                 reads,
-                &results,
-                &joined,
+                (&results, &joined),
                 &held_bodies,
                 crate::design_v11::omissions::ResultKeys {
                     history: &feature_history_states,
@@ -2423,7 +2431,13 @@ fn decode_container<'a>(
                         },
                     };
                     if !crate::design_v11::assembly::stateless_history(
-                        ctx, ir, reads, records, &results, &joined, losses,
+                        ctx,
+                        token,
+                        ir,
+                        reads,
+                        records,
+                        (&results, &joined),
+                        losses,
                     )? {
                         crate::design_v11::assembly::parameters(
                             ctx,

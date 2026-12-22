@@ -310,7 +310,7 @@ fn a_refused_sketch_dimension_of_a_configuration_stream_lane_reaches_the_decode_
             decoded
                 .ir()
                 .native
-                .namespace("sldprt")
+                .namespace_any("sldprt")
                 .expect("native records"),
             cadmpeg_core::decode::ResourceLimits::default(),
             decoded.ir().tolerances.linear,
@@ -376,10 +376,10 @@ fn a_part_written_unchanged_keeps_its_native_records_and_linear_tolerance() {
         let namespace = read_back
             .ir()
             .native
-            .namespace("sldprt")
+            .namespace_any("sldprt")
             .expect("native records");
         if fidelity.is_some() {
-            assert_eq!(Some(namespace), ir.native.namespace("sldprt"));
+            assert_eq!(Some(namespace), ir.native.namespace_any("sldprt"));
         }
         assert!(crate::test_support::native::load_under(
             namespace,
@@ -407,7 +407,7 @@ fn a_part_written_under_another_linear_tolerance_omits_its_stale_native_records(
     ));
     let mut ir = decoded.ir().clone();
     ir.tolerances.linear = PositiveLength::new(WRITE_TOLERANCE_MM).unwrap();
-    let namespace = ir.native.namespace("sldprt").expect("native records");
+    let namespace = ir.native.namespace_any("sldprt").expect("native records");
     let limits = cadmpeg_core::decode::ResourceLimits::default();
     assert!(crate::test_support::native::load_under(
         namespace,
