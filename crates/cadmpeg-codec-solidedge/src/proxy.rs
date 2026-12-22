@@ -9,9 +9,8 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
 };
-use cadmpeg_ir::geometry::{
-    CircleCurve, CylinderSurface, InlineCurve, InlineSurface, PlaneSurface,
-};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
