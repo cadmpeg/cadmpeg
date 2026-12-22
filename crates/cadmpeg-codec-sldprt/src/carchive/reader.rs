@@ -1102,19 +1102,19 @@ impl<'b> Reader<'b> {
 
     pub(crate) fn u32_list_storage(&self, count: u32) -> Res<Vec<V>> {
         let remaining = self.len().checked_sub(self.p).ok_or(Stop::End(self.p))?;
-        let count = cadmpeg_core::decode::bounded_len(u64::from(count), 4, remaining)
+        let count = cadmpeg_core::decode::bounded_count(u64::from(count), 4, remaining)
             .ok_or(Stop::End(self.p))?;
         self.ctx
-            .alloc_filled(count, V::None, "read SLDPRT archive u32 list")
+            .alloc_filled_bounded(count, V::None, "read SLDPRT archive u32 list")
             .map_err(stopped)
     }
 
     pub(crate) fn object_list_storage(&self, count: u32) -> Res<Vec<V>> {
         let remaining = self.len().checked_sub(self.p).ok_or(Stop::End(self.p))?;
-        let count = cadmpeg_core::decode::bounded_len(u64::from(count), 2, remaining)
+        let count = cadmpeg_core::decode::bounded_count(u64::from(count), 2, remaining)
             .ok_or(Stop::End(self.p))?;
         self.ctx
-            .alloc_filled(count, V::None, "read SLDPRT archive object list")
+            .alloc_filled_bounded(count, V::None, "read SLDPRT archive object list")
             .map_err(stopped)
     }
 

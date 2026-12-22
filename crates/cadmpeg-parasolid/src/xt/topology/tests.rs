@@ -131,7 +131,7 @@ fn put_ref(rec: &mut [u8], at: usize, value: u16) {
 }
 
 fn record(tag: u8, len: usize) -> Vec<u8> {
-    let mut r = vec![0u8; len];
+    let mut r = [0u8].repeat(len);
     r[0] = 0x00;
     r[1] = tag;
     r
@@ -573,7 +573,7 @@ fn topology_invalid_candidate_cannot_shadow_later_valid_record() {
 
 #[test]
 fn topology_selects_one_candidate_at_an_ambiguous_record_offset() {
-    let mut stream = vec![0; 26];
+    let mut stream = [0; 26].to_vec();
     stream[..7].copy_from_slice(&[0, 12, 0xff, 0xfe, 0x00, 0x02, 0x01]);
     let mut successor = record(12, 24);
     put_ref(&mut successor, 2, 3);
@@ -586,7 +586,7 @@ fn topology_selects_one_candidate_at_an_ambiguous_record_offset() {
 
 #[test]
 fn topology_disambiguates_direct_large_index_from_escaped_compact_record() {
-    let mut stream = vec![0; 25];
+    let mut stream = [0; 25].to_vec();
     stream[..6].copy_from_slice(&[0, 17, 0xff, 0x7f, 0x00, 0x01]);
     for index in 0..8 {
         put_ref(&mut stream, 6 + index * 2, 2);
@@ -678,7 +678,7 @@ fn topology_admits_disjoint_bounded_records_in_one_overlap_cluster() {
     for at in [12, 14, 16, 18] {
         put_ref(&mut member, at, 1);
     }
-    let mut stream = vec![0xaa; 39];
+    let mut stream = [0xaa; 39].to_vec();
     stream.extend(member);
     stream.extend([0xaa; 39]);
     let face = |xmt, pos| NodeCandidate {
@@ -709,7 +709,7 @@ fn topology_admits_disjoint_bounded_records_in_one_overlap_cluster() {
 
 #[test]
 fn topology_bounds_a_record_at_the_type_38_schema_header() {
-    let mut stream = vec![0xaa; 91];
+    let mut stream = [0xaa; 91].to_vec();
     stream.extend_from_slice(TYPE_38_SCHEMA_HEADER);
     stream.extend([0xaa; 8]);
     let plane = NodeCandidate {
@@ -782,7 +782,7 @@ fn topology_retains_non_overlapping_ownership_records() {
 
 #[test]
 fn topology_resolves_overlap_before_duplicate_identity() {
-    let stream = vec![0; 40];
+    let stream = [0; 40].to_vec();
     let outer = NodeCandidate {
         kind: NodeKind::Point,
         xmt: crate::xmt::NonNullXmt::try_from(11).unwrap(),
@@ -842,7 +842,7 @@ fn topology_reference_views_reserve_only_one_as_null() {
             ),
             (NodeKind::Vertex, 28, &[8, 10, 12, 14, 16][..], None),
         ] {
-            let mut bytes = vec![0; len];
+            let mut bytes = [0].repeat(len);
             for &offset in offsets {
                 put_ref(&mut bytes, offset, raw);
             }
@@ -1475,7 +1475,7 @@ fn schema_text_read_as_an_attribute_record_does_not_hide_the_topology_after_it()
     stream.extend_from_slice(b"sc");
     stream.extend_from_slice(&topology);
     let padding = 8 + span - stream.len();
-    stream.extend_from_slice(&vec![0; padding]);
+    stream.extend_from_slice(&[0].repeat(padding));
 
     assert_eq!(
         Graph::parse(&stream, &FixtureLayout)
@@ -1601,7 +1601,7 @@ fn ownership_faces_preserve_each_stored_sense() {
         (0, Sense::Forward),
         (b'?', Sense::Forward),
     ] {
-        let mut bytes = vec![0; 39];
+        let mut bytes = [0; 39].to_vec();
         for offset in [8, 18, 20, 22, 24, 26] {
             put_ref(&mut bytes, offset, 2);
         }

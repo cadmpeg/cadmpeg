@@ -582,7 +582,7 @@ mod catia {
         f.extend_from_slice(&be32(0));
         f.extend_from_slice(&be32(0));
         f.extend_from_slice(&[0xa9, 0x03, 0x28, 0x8a]);
-        let mut payload = vec![0u8; 146];
+        let mut payload = [0u8; 146].to_vec();
         let write = |payload: &mut [u8], at: usize, value: f64| {
             payload[at..at + 8].copy_from_slice(&le_f64(value));
         };
@@ -601,7 +601,7 @@ mod catia {
     }
 
     pub(super) fn zero_entity_nurbs_catpart() -> std::io::Result<Vec<u8>> {
-        let mut f = vec![0u8; 16];
+        let mut f = [0u8; 16].to_vec();
         f[..8].copy_from_slice(OUTER_MAGIC);
         let record = f.len();
         f.extend_from_slice(&[0xa9, 0x03, 0x34, 0xc8]);
@@ -635,7 +635,7 @@ mod catia {
     }
 
     fn e5_circle_stream() -> Vec<u8> {
-        let mut record = vec![0u8; 113];
+        let mut record = [0u8; 113].to_vec();
         record[..3].copy_from_slice(&[0xe5, 0x0d, 0x03]);
         record[3] = 0xc9;
         record[5..7].copy_from_slice(&100u16.to_le_bytes());
