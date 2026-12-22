@@ -4868,7 +4868,11 @@ impl<'a, 'w> Binder<'a, 'w> {
         let global_dep = !saved_ownership_changed
             && !saved_free_overflow
             && !tangled
-            && self.global_dependency_check();
+            && self.global_dependency_check(if had_free_union {
+                Some(&free_union_slots)
+            } else {
+                None
+            });
         let empty_shell = || match container_outcome {
             ContainerOutcome::None => false,
             ContainerOutcome::Borrowed(body) => self.containers[&body].shells.iter().any(|id| {
@@ -5405,22 +5409,48 @@ impl<'a, 'w> Binder<'a, 'w> {
 
     /// Whether a record of `input` is a container, or depends on a record
     /// outside `input` that a partial decode of `input` would not see.
-    fn global_dependency_check(&mut self) -> bool {
+    fn global_dependency_check(&mut self, free_union: Option<&[SlotId]>) -> bool {
         let input = &self.input_scratch;
         let second = &self.second_scratch;
         let seen_faces = &mut self.seen_faces_scratch;
         let p1 = compact_set_meets_mark(&self.live.containers_and_wires, input);
         let p2 = !self.free_edge_targets.is_empty()
             && meets_map_mark_filtered(&self.free_edge_targets, input, |id| {
-                self.live
-                    .table_get(id)
-                    .is_some_and(|r| !r.name.ends_with("-attrib"))
+                let Some(r) = self.live.table_get(id) else {
+                    return false;
+                };
+                if r.name.ends_with("-attrib") {
+                    return false;
+                }
+                let slot = self.interner.slot(id);
+                self.live.incoming.get(id.idx()).is_some_and(|owners| {
+                    owners.iter().any(|owner| {
+                        !input.contains(owner)
+                            && self.units.edge_users_empty(owner)
+                            && self.live.table_get(owner).is_some_and(|c| {
+                                matches!(c.head(), "edge" | "tedge") && edge_refers_to(c, slot)
+                            })
+                    })
+                })
             });
         let p3 = !self.free_vertex_targets.is_empty()
             && meets_map_mark_filtered(&self.free_vertex_targets, input, |id| {
-                self.live
-                    .table_get(id)
-                    .is_some_and(|r| !r.name.ends_with("-attrib"))
+                let Some(r) = self.live.table_get(id) else {
+                    return false;
+                };
+                if r.name.ends_with("-attrib") {
+                    return false;
+                }
+                self.live.incoming.get(id.idx()).is_some_and(|owners| {
+                    owners.iter().any(|owner| {
+                        !input.contains(owner)
+                            && self.units.reverse_empty(owner)
+                            && self
+                                .live
+                                .table_get(owner)
+                                .is_some_and(|c| matches!(c.head(), "vertex" | "tvertex"))
+                    })
+                })
             });
         let p4_ref0 = !self.live.non_attrib_ref0_targets.is_empty()
             && compact_set_meets_mark_filtered(&self.live.non_attrib_ref0_targets, input, |id| {
@@ -5429,7 +5459,19 @@ impl<'a, 'w> Binder<'a, 'w> {
                     .get(&id)
                     .is_some_and(|owners| owners.iter().any(|owner| !input.contains(owner)))
             });
-        let p4_attr = if p1 || p2 || p3 || p4_ref0 {
+        let p4_free_attr = free_union.is_some_and(|slots| {
+            slots.iter().any(|&id| {
+                self.live
+                    .table_get(id)
+                    .is_some_and(|r| r.name.ends_with("-attrib"))
+                    && self
+                        .live
+                        .incoming
+                        .get(id.idx())
+                        .is_some_and(|owners| owners.iter().any(|owner| !input.contains(owner)))
+            })
+        });
+        let p4_attr = if p1 || p2 || p3 || p4_ref0 || p4_free_attr {
             false
         } else {
             let mut hit = false;
@@ -5462,7 +5504,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             }
             hit
         };
-        let global = p1 || p2 || p3 || p4_ref0 || p4_attr;
+        let global = p1 || p2 || p3 || p4_ref0 || p4_free_attr || p4_attr;
         #[cfg(test)]
         assert_eq!(global, self.scanned_global_dependency_mark(input));
         global
@@ -5490,6 +5532,9 @@ impl<'a, 'w> Binder<'a, 'w> {
             }
             let slot = self.interner.slot(id);
             owners.iter().any(|owner| {
+                if input.contains(owner) {
+                    return false;
+                }
                 let Some(candidate) = self.live.table_get(owner) else {
                     return false;
                 };
@@ -5506,7 +5551,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                     }
                     _ => {}
                 }
-                !input.contains(owner) && candidate.ref_at(0) == Some(slot)
+                candidate.ref_at(0) == Some(slot)
             })
         })
     }
@@ -5533,7 +5578,6 @@ impl<'a, 'w> Binder<'a, 'w> {
 }
 
 /// Whether field 3, 5 or 8 of an edge record refers to `slot`.
-#[cfg(test)]
 fn edge_refers_to(edge: &Record, slot: i64) -> bool {
     edge.chunks().take(9).enumerate().any(|(field, token)| {
         matches!(field, 3 | 5 | 8)
