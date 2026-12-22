@@ -2300,6 +2300,8 @@ A `moRelMgr_c` writes a u16 relation count and that many `moRelation_c` objects,
 
 #### Sketch objects
 
+A listed line record whose selector has bit 0 set retains the unresolved-index conflict (EV-27), as an arc record does; the line sense alone does not resolve its endpoint indices.
+
 A sketch is an `sgSketch` object. Its geometry is a sequence of inline *records*, not separate objects; separate *handle* objects (`sgPointHandle`, `sgLineHandle`, `sgArcHandle`, `sgEntHandle`) point at records by slot. Every record opens with a 64-byte head:
 
 | Offset | Field |
