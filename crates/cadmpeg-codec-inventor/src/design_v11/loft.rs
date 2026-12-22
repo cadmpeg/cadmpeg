@@ -341,7 +341,6 @@ pub(super) fn project(
 fn partial_body(source: &PmDcFeature, inventory: &FeatureInventory) -> Option<BodyForm> {
     let mut labels = inventory.labels.iter().filter(|label| {
         label.identity.segment_token == source.identity.segment_token
-            && label.header.owner.qualified()
             && label.header.owner.record_ordinal() == Some(source.identity.record_ordinal)
     });
     let label = labels.next()?;

@@ -968,6 +968,11 @@ fn partial_body_requires_one_owned_solid_loft_label() {
     assert_eq!(partial_body(&source, &inventory), None);
     inventory.labels.push(test_label(20, 2, LOFT_CLASS, &[]));
     assert_eq!(partial_body(&source, &inventory), Some(BodyForm::Solid));
+    // The qualifier does not change the record that the owner selects.
+    inventory.labels[1]
+        .edit(|label| label.header.owner = crate::pmdc::PmDcReference::from_packed(21));
+    assert!(!inventory.labels[1].header.owner.qualified());
+    assert_eq!(partial_body(&source, &inventory), Some(BodyForm::Solid));
     inventory
         .labels
         .push(test_label(20, 3, SURFACE_LOFT_CLASS, &[]));
