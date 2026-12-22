@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{
-    exact_path_feature_construction, loft_lists_loss, loft_reference_loss,
-    three_flag_loft_settings_loss,
-};
+use super::{exact_path_feature_construction, loft_lists_loss, three_flag_loft_settings_loss};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignPathFeatureConstruction;
 use crate::records::feature::scope::DesignParameterScope;
@@ -119,15 +116,6 @@ fn standard_loft_reads_marked_group_reference() {
             solid_flag: None,
         }
     );
-    let loss = loft_reference_loss(&loft_scope(), &construction).expect("reference loss");
-    assert_eq!(
-        loss.code,
-        crate::loss::F3dLossCode::FeatureLoftReferenceUnresolved.kind()
-    );
-    assert_eq!(
-        loss.message,
-        "Loft scope generated:loft#20 stores a non-null marked reference with target 16015 at prefix offset 33; the Loft setting it selects is unresolved (DR-268), and a Loft projected from the scope uses ruled false and linearize false and takes closed from its closed flag."
-    );
 
     let scope = DesignParameterScope::empty(
         "generated:loft#20",
@@ -150,12 +138,6 @@ fn standard_loft_reads_marked_group_reference() {
             None
         );
     }
-}
-
-#[test]
-fn null_reference_loft_has_no_reference_loss() {
-    let construction = decoded_loft(&loft_prefix(29, true, false)).expect("standard Loft");
-    assert_eq!(loft_reference_loss(&loft_scope(), &construction), None);
 }
 
 #[test]

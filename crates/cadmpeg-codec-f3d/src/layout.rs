@@ -8727,8 +8727,8 @@ pub(crate) mod rectangular_pattern_direction_record {
     pub(crate) const DISPLACEMENT: usize = 49;
     /// Offset of `zero_run_16` (`bytes[16]`). Spec §Assembly operands.
     pub(crate) const ZERO_RUN_16: usize = 73;
-    /// Offset of `fixed_eight` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const FIXED_EIGHT: usize = 89;
+    /// Offset of `entity_kind` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const ENTITY_KIND: usize = 89;
     /// Offset of `negative_ones` (`f64[3]`, little-endian). Spec §Assembly operands.
     pub(crate) const NEGATIVE_ONES: usize = 93;
     /// Offset of `selection_count` (`u32`, little-endian). Spec §Assembly operands.
@@ -9109,6 +9109,32 @@ pub(crate) mod rectangular_pattern_payload_distribution {
     pub(crate) const DISTANCE_TYPE: usize = 24;
     /// Offset of `entry_count` (`u32`, little-endian). Spec §Assembly operands.
     pub(crate) const ENTRY_COUNT: usize = 25;
+}
+
+/// Byte offsets for the `rectangular_pattern_older_payload_prefix` record.
+///
+/// Spec §Assembly operands. Record length 125 B.
+///
+/// ```text
+/// Offsets are those of the plain reference spelling. The typed spelling moves every field after a reference 40 bytes later.
+/// ```
+pub(crate) mod rectangular_pattern_older_payload_prefix {
+    /// Offset of `v_direction` (`f64[3]`, little-endian). Spec §Assembly operands.
+    pub(crate) const V_DIRECTION: usize = 55;
+}
+
+/// Byte offsets for the `rectangular_pattern_older_payload_distribution` record.
+///
+/// Spec §Assembly operands. Record length 17 B.
+///
+/// ```text
+/// Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` by its length.
+/// ```
+pub(crate) mod rectangular_pattern_older_payload_distribution {
+    /// Offset of `compute_option` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const COMPUTE_OPTION: usize = 4;
+    /// Offset of `distance_type` (`u8`). Spec §Assembly operands.
+    pub(crate) const DISTANCE_TYPE: usize = 12;
 }
 
 /// Byte offsets for the `rectangular_pattern_payload_suffix` record.
@@ -12994,6 +13020,62 @@ pub(crate) mod sketch_item_dimension_frame_text {
     pub(crate) const MARKER: usize = 17;
     /// Offset of `zero_byte` (`u8`). Spec §Records of a Sketch item.
     pub(crate) const ZERO_BYTE: usize = 18;
+}
+
+/// Byte offsets for the `sketch_item_dimension_frame_head_typed` record.
+///
+/// Spec §Records of a Sketch item. Record length 79 B.
+///
+/// ```text
+/// Offsets are relative to the frame's indexed header in the container generation that writes typed references. Derived: each measured member, the typed reference and its u32 relation ordinal, is 55 bytes and the first starts at 79.
+/// ```
+pub(crate) mod sketch_item_dimension_frame_head_typed {
+    /// Offset of `zero_run` (`bytes[8]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Stated value of `zero_run` (`bytes[8]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER: usize = 19;
+    /// Stated value of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `operand_count` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const OPERAND_COUNT: usize = 20;
+    /// Offset of `null_locus` (`bytes[51]`). Spec §Records of a Sketch item.
+    pub(crate) const NULL_LOCUS: usize = 24;
+}
+
+/// Byte offsets for the `sketch_item_dimension_frame_paired_typed` record.
+///
+/// Spec §Records of a Sketch item. Record length 139 B.
+///
+/// ```text
+/// Offsets are relative to the paired indexed header in the container generation that writes typed references.
+/// ```
+pub(crate) mod sketch_item_dimension_frame_paired_typed {
+    /// Offset of `zero_run` (`bytes[8]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Stated value of `zero_run` (`bytes[8]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `container` (`bytes[51]`). Spec §Records of a Sketch item.
+    pub(crate) const CONTAINER: usize = 19;
+    /// Offset of `zero_run_2` (`bytes[12]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN_2: usize = 70;
+    /// Stated value of `zero_run_2` (`bytes[12]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN_2_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `scale` (`f32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const SCALE: usize = 82;
+    /// Stated value of `scale` (`f32`). Spec §Records of a Sketch item.
+    pub(crate) const SCALE_VALUE: f32 = 1.0;
+    /// Offset of `flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const FLAG: usize = 86;
+    /// Offset of `zero` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO: usize = 87;
+    /// Stated value of `zero` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_VALUE: u8 = 0;
+    /// Offset of `container_closing` (`bytes[51]`). Spec §Records of a Sketch item.
+    pub(crate) const CONTAINER_CLOSING: usize = 88;
 }
 
 /// Byte offsets for the `base_feature_zero_record` record.

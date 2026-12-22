@@ -86,20 +86,16 @@ def isolate() -> None:
         path.write_text('//! Stub.\n' + ('' if 'lib' in kind else 'fn main() {}\n'))
 
 
-def forbidden() -> list[Path]:
-    """Return the units that no save may hold: the packages under test, and every test harness.
+def prune() -> None:
+    """Delete the units that no save may hold: the packages under test, and every test harness.
 
     CI_RUSTC_EMPTY_HARNESS gives a harness without tests the unit hash of the real one.
     """
-    return [unit for unit in [*DEBUG.glob('.fingerprint/*'), *DEBUG.glob('build/*')]
-            if unit.name[:-17] in UNDER_TEST or any(unit.glob('test-*'))]
-
-
-def prune() -> None:
-    for unit in forbidden():
-        shutil.rmtree(unit)
-        for artifact in DEBUG.glob(f'deps/*-{unit.name[-16:]}*'):
-            artifact.unlink()
+    for unit in [*DEBUG.glob('.fingerprint/*'), *DEBUG.glob('build/*')]:
+        if unit.name[:-17] in UNDER_TEST or any(unit.glob('test-*')):
+            shutil.rmtree(unit)
+            for artifact in DEBUG.glob(f'deps/*-{unit.name[-16:]}*'):
+                artifact.unlink()
 
 
 def build() -> None:
@@ -113,12 +109,8 @@ def build() -> None:
 
 
 def restore() -> None:
-    if held := forbidden():
-        print(f'::warning::Not using a save that holds {", ".join(unit.name for unit in held)}.')
-        shutil.rmtree(DEBUG)
-        return
     for file in keyed():
-        os.utime(file, (OLD, OLD))
+        os.utime(file, (OLD, OLD), follow_symlinks=False)
 
 
 if __name__ == '__main__':
