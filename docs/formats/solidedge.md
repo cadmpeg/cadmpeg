@@ -852,6 +852,14 @@ Older layouts hold the same fields at an earlier offset: `p` is 128 in the
 434-byte layout, 124 in the 423-byte layout, and 116 in the 395-byte and
 402-byte layouts.
 
+The 325-byte dimension form stores marker `1` at offset 92, target `T`
+at 96, repeated target `T` at 138, and the `f64` value at 142.
+The 289-byte form stores marker `1` at 88, target `T` at 92, repeated
+target `T` at 126, and the `f64` value at 130. The target must be nonzero.
+These forms require the stated object length. Their values supply round
+radii in metres. The older operand class mapping reports
+`feature.legacy-operands-assumed`.
+
 ### 7.2 Holes
 
 A `CLSID_JMPart` feature with function `JMHoleFunction` stores these object
