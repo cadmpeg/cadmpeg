@@ -3,12 +3,11 @@
 //! parameter owners and construction groups.
 
 use super::streams_fixture::{
-    append_companion, append_owner, append_timeline, design_metastream_with_records,
-    generated_design_bulkstream, generated_design_types, GeneratedDesignMetastreamVariant,
-    TIMELINE_TYPE,
+    append_companion, append_owner, design_metastream_with_records, generated_design_bulkstream,
+    generated_design_types, GeneratedDesignMetastreamVariant,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use super::{indexed_header, lp_utf16, push_reference_u64};
+use super::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
 
 /// The record of the scope.
 pub(crate) const SCOPE: u32 = 1400;
@@ -18,6 +17,13 @@ const OWNER_TYPE: &str = "00000000-0000-0000-0000-000000001200";
 const PARAMETER_TYPE: &str = "00000000-0000-0000-0000-000000001201";
 const COMPANION_TYPE: &str = "00000000-0000-0000-0000-000000001202";
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
+/// The type and the base type of a feature timeline, and the record of the
+/// one that the design holds.
+const TIMELINE_TYPE: [&str; 2] = [
+    "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B",
+    "98542EB9-A4F2-4137-A808-DBB5B3CD6159",
+];
+const TIMELINE: u64 = 35;
 
 /// The records of the design around its scope.
 pub(crate) struct ScopeStream {
@@ -171,13 +177,19 @@ impl ScopeStream {
         for (guid, entities) in &self.types {
             types.push((guid, BASE_TYPE, 1, "Fusion", entities));
         }
-        append_timeline(
-            &mut self.bytes,
-            &mut self.records,
-            types.len(),
-            u64::from(SCOPE),
-        );
-        types.push(TIMELINE_TYPE);
+        let timeline_class = (256 + types.len()).to_string();
+        let offset = u64::try_from(self.bytes.len()).expect("timeline offset");
+        self.records.push((TIMELINE, offset));
+        let out = &mut self.bytes;
+        lp_ascii(out, &timeline_class);
+        out.extend_from_slice(&TIMELINE.to_le_bytes());
+        lp_ascii(out, "Timeline");
+        out.extend_from_slice(&[0, 0]);
+        push_reference_u64(out, u64::from(SCOPE));
+        out.extend_from_slice(&1_u32.to_le_bytes());
+        push_reference_u64(out, u64::from(SCOPE));
+        let [timeline, base] = TIMELINE_TYPE;
+        types.push((timeline, base, 2, "Fusion", &[TIMELINE]));
         let metastream = design_metastream_with_records(&types, &self.records);
         f3d_with_smbh_and_instance_properties_and_design_with_metastream(
             smbh,
