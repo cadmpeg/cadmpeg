@@ -59,7 +59,10 @@ pub fn single_body_before(steps: &[BodyEffect], final_count: Option<usize>) -> V
 
 #[cfg(test)]
 mod tests {
-    use super::{single_body_before, BodyEffect::*};
+    use super::{
+        single_body_before,
+        BodyEffect::{self, Add, First, InPlace, MayMergeOrRemove, MaySplit, Unknown},
+    };
 
     #[test]
     fn join_and_cut_preserve_one_body() {
@@ -100,7 +103,7 @@ mod tests {
             [false, false, true]
         );
         assert_eq!(
-            single_body_before(&[First, None, InPlace], None),
+            single_body_before(&[First, BodyEffect::None, InPlace], None),
             [false, true, true]
         );
     }
