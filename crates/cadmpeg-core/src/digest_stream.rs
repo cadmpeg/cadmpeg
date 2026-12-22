@@ -27,8 +27,22 @@ pub struct Sha256Stream {
     worker: Option<Worker>,
 }
 
+enum Batch {
+    Owned(Vec<u8>),
+    Shared(Arc<Vec<u8>>),
+}
+
+impl Batch {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(buf) => buf.as_slice(),
+            Self::Shared(buf) => buf.as_slice(),
+        }
+    }
+}
+
 struct Worker {
-    batches: SyncSender<Vec<u8>>,
+    batches: SyncSender<Batch>,
     spare: Arc<Mutex<Vec<Vec<u8>>>>,
     thread: JoinHandle<Sha256>,
 }
@@ -83,6 +97,26 @@ impl Sha256Stream {
         }
     }
 
+    /// Appends a shared immutable buffer to the stream without copying it
+    /// into the worker queue.
+    pub fn update_shared(&mut self, chunk: Arc<Vec<u8>>) {
+        if chunk.is_empty() {
+            return;
+        }
+        if !self.batch.is_empty() {
+            self.pass_batch();
+        }
+        if self.worker.is_none() && self.compressed < INLINE_BYTES {
+            if let Some(sha) = &mut self.inline {
+                sha.update(&*chunk);
+            }
+            self.compressed += chunk.len();
+            return;
+        }
+        let worker = self.ensure_worker();
+        drop(worker.batches.send(Batch::Shared(chunk)));
+    }
+
     fn send_direct(&mut self, bytes: &[u8]) {
         let worker = self.ensure_worker();
         let mut buf = worker
@@ -97,7 +131,7 @@ impl Sha256Stream {
         buf.extend_from_slice(bytes);
         // A send fails only where the thread panicked, and `finalize`
         // resumes the panic.
-        drop(worker.batches.send(buf));
+        drop(worker.batches.send(Batch::Owned(buf)));
     }
 
     fn ensure_worker(&mut self) -> &mut Worker {
@@ -105,15 +139,17 @@ impl Sha256Stream {
             let mut sha = self.inline.take().unwrap_or_default();
             let spare = Arc::new(Mutex::new(Vec::new()));
             let returned = Arc::clone(&spare);
-            let (batches, received) = sync_channel::<Vec<u8>>(WAITING_BATCHES);
+            let (batches, received) = sync_channel::<Batch>(WAITING_BATCHES);
             let thread = std::thread::spawn(move || {
-                for mut batch in received {
-                    sha.update(&batch);
-                    batch.clear();
-                    returned
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(batch);
+                for batch in received {
+                    sha.update(batch.as_slice());
+                    if let Batch::Owned(mut buf) = batch {
+                        buf.clear();
+                        returned
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push(buf);
+                    }
                 }
                 sha
             });
@@ -144,7 +180,7 @@ impl Sha256Stream {
         if let Some(worker) = &self.worker {
             // A send fails only where the thread panicked, and `finalize`
             // resumes the panic.
-            drop(worker.batches.send(full));
+            drop(worker.batches.send(Batch::Owned(full)));
         }
     }
 
@@ -160,7 +196,11 @@ impl Sha256Stream {
             Some(worker) => {
                 // A send fails only where the thread panicked, and the join
                 // resumes the panic.
-                drop(worker.batches.send(std::mem::take(&mut self.batch)));
+                drop(
+                    worker
+                        .batches
+                        .send(Batch::Owned(std::mem::take(&mut self.batch))),
+                );
                 drop(worker.batches);
                 match worker.thread.join() {
                     Ok(sha) => sha,
@@ -196,5 +236,26 @@ mod tests {
                 "{len} bytes"
             );
         }
+    }
+
+    #[test]
+    fn shared_and_owned_updates_match_single_digest() {
+        use std::sync::Arc;
+        let bytes = pattern(15 << 20);
+        let mut stream = Sha256Stream::new();
+        let mut at = 0usize;
+        let mut step = 0usize;
+        while at < bytes.len() {
+            let take = bytes.len().saturating_sub(at).min(512 * 1024 + 17);
+            let slice = &bytes[at..at + take];
+            if step.is_multiple_of(2) {
+                stream.update_shared(Arc::new(slice.to_vec()));
+            } else {
+                stream.update(slice);
+            }
+            at += take;
+            step += 1;
+        }
+        assert_eq!(stream.finalize().finalize(), Sha256::digest(&bytes));
     }
 }

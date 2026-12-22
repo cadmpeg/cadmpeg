@@ -50,10 +50,11 @@ keeps a point limit with a native proxy pick (§6.2). Need the persistent
 reference from that proxy to the upstream vertex under parameter edits
 and feature suppression, and the role of the plane reference.
 The limiting-object slot can name `CLSID_JExtRefObject` instead of a
-topology proxy. Its target and reference scope are unresolved. The decoder
-keeps `feature.extent-unread`. Save a key-point extent to a local vertex and
-a separate copy to an external vertex. Change the referenced vertex, then
-suppress its owner. Compare the external-reference objects and the rebuilt
+topology proxy. That object can carry the same vertex record, which gives the
+point limit. Its target and reference scope are unresolved. Without the record,
+the decoder keeps `feature.extent-unread`. Save a key-point extent to a local
+vertex and a separate copy to an external vertex. Change the referenced vertex,
+then suppress its owner. Compare the external-reference objects and the rebuilt
 limits.
 Extent kind `15` uses a start reference plane at +268 and an end reference
 plane at +296, or zero at +296 and an end-face topology proxy at +240.
