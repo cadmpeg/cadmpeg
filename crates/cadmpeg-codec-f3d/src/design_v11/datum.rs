@@ -1284,7 +1284,7 @@ fn path_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str
     Some(Ok((
         PATH_REF_TYPE,
         inputs,
-        Some("the plane states the roles of its input from placement refType 13 for every path: it takes the PathDistance value as a fraction of the arc length of the path from its start and the plane as normal to the path at that point, along the path direction, which DR-1259 keeps open for a path other than one line edge and which the stored frame on a closed circle edge contradicts; it does not resolve the path to check those roles against its solved frame".to_owned()),
+        Some("the plane states the roles of its input from placement refType 13 for every path: it takes the PathDistance value as a fraction of the arc length of the path from its start and the plane as normal to the path at that point, along the path direction, which DR-1259 keeps open for a path other than one line edge or one sketch arc and which the stored frame on a closed circle edge contradicts; it does not resolve the path to check those roles against its solved frame".to_owned()),
     )))
 }
 

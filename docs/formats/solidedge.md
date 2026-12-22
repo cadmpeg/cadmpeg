@@ -320,7 +320,10 @@ Another navigator that does not parse charges `feature.storage-unread` and
 states no order. Each part must
 occur once in one chain, with one root and no missing target, branch or
 cycle. An invalid chain charges `feature.storage-unread` and states no
-order. The owner list does not state tree order. The rollback position comes
+order. For older feature storage, the loss identifies an absent predecessor
+target, a missing or repeated root, a branch, a disconnected cycle, or an
+ambiguous carrier. The owner
+list does not state tree order. The rollback position comes
 from the `CLSID_JMPartOwner` object (§4.3). When that object does not state it,
 the decoder charges `feature.rollback-unread`. The decoder reads the
 suppressed state of an older object at the offsets of §4.3 under
@@ -419,6 +422,21 @@ A `CLSID_JProfile` object stores the sketch frame:
 | 74 | three `f64`: vector `B`, the local x axis |
 | 127 | `u32` identifier of the `CLSID_JProfile2d` object |
 | 292 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |
+
+An extended profile has the same frame fields and these references:
+
+| Offset | Field |
+| ---: | --- |
+| 148 | `u32` identifier of the `CLSID_JProfile2d` object |
+| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |
+
+The decoder uses the reference at 127 when it names a profile-2d object.
+Otherwise it uses the extended reference when both plane markers match
+and the reference at 148 names a profile-2d object. It charges
+`feature.legacy-operands-assumed`. The extended plane identifier is retained
+as the integer native option `solidedge:profile-plane-object`. Sketch placement
+uses the stored frame without a dependency on that plane. The loss names
+the feature, profile and plane reference.
 
 The local y axis is `A` × `B`. A point (x, y) of the profile is the model
 point origin + x·`B` + y·(`A` × `B`).

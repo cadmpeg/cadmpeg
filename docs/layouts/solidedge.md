@@ -220,6 +220,31 @@ Unstated regions:
 - `98..127` (29 B): §5.1 states no field between the local x axis and the profile-2d identifier.
 - `131..292` (161 B): §5.1 states no field between the profile-2d identifier and the plane reference.
 
+## `profile_extended`
+
+Spec §5.1 · layout: byte offsets · size: 312 B
+
+The frame fields are shared with the profile record. The member and plane references have the extended offsets.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 26 | 24 | `origin` | `f64[3]` | little | spec | \| 26 \| three `f64`: origin in model space \| |
+| 50 | 24 | `normal` | `f64[3]` | little | spec | \| 50 \| three `f64`: vector `A`, the plane normal \| |
+| 74 | 24 | `x_axis` | `f64[3]` | little | spec | \| 74 \| three `f64`: vector `B`, the local x axis \| |
+| 148 | 4 | `profile_2d` | `u32` | little | spec | \| 148 \| `u32` identifier of the `CLSID_JProfile2d` object \| |
+| 300 | 4 | `plane_marker_a` | `u32` | little | spec | \| 300 \| `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane \| · value `16` |
+| 304 | 4 | `plane_marker_b` | `u32` | little | spec | \| 300 \| `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane \| · value `2147483648` |
+| 308 | 4 | `plane` | `u32` | little | spec | \| 300 \| `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane \| |
+
+Unstated regions:
+
+- `0..26` (26 B): §5.1 states no field before the origin.
+- `98..148` (50 B): §5.1 states no field between the local x axis and the profile-2d identifier.
+- `152..300` (148 B): §5.1 states no field between the profile-2d identifier and the plane reference.
+
 ## `profile_2d`
 
 Spec §5.1 · layout: byte offsets · size: 16 B
