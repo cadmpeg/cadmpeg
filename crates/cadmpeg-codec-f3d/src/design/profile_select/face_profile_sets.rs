@@ -56,6 +56,10 @@ const FACE_SAMPLE_GRID: u32 = 24;
 /// How many linear tolerances a face's sample point keeps from its boundary.
 const FACE_CLEARANCE: f64 = 10.0;
 
+/// The scope offsets of the operation field in the prologues that state the
+/// side of a profile face.
+const STATED_SIDE_OPERATION_OFFSETS: std::ops::RangeInclusive<u64> = 26..=28;
+
 /// Why a selection that can be the profile states none.
 const FAILED_SELECTION: &str = "a selection that can be the profile fails the member count, resolved face, area or outline check";
 
@@ -418,9 +422,9 @@ fn bind_one(
     *profile = ProfileRef::Planar(selected);
     *inferred = true;
     let mut losses = vec![inference];
-    if !turned.is_empty() && !side_is_stated(scope.extrude_prologue()) {
+    if !turned.is_empty() && !side_is_stated(scope.extrude_prologue(), scope.byte_offset()) {
         losses.push(F3dLossCode::FeatureExtrudeProfileFaceSideAssumed.note(format!(
-            "Extrude profile group {group} passes over faces {turned:?} at the place of its profile: it assumes that the outward normal of a profile face is the profile normal also when the direction-reversal flag is not 0 (DR-262)."
+            "Extrude profile group {group} passes over faces {turned:?} at the place of its profile: it assumes that the outward normal of the profile face is the profile normal, which this form of the Extrude leaves open (DR-262)."
         )));
     }
     if unresolved > 1 {
@@ -433,11 +437,18 @@ fn bind_one(
     Ok(losses)
 }
 
-/// Whether the prologue states that the profile normal of a face profile is
-/// the outward normal of the face, which holds for direction-reversal flag
-/// `0`.
-fn side_is_stated(prologue: Option<DesignExtrudePrologue>) -> bool {
-    prologue.is_some_and(|prologue| !prologue.direction_reversed())
+/// Whether the prologue of the scope at `scope` states that the profile normal
+/// of a face profile is the outward normal of the face.
+fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64) -> bool {
+    prologue.is_some_and(|prologue| {
+        !prologue.direction_reversed()
+            && prologue.solid_operation()
+            && prologue.operation() != DesignExtrudeOperation::Intersect
+            && prologue
+                .operation_offset()
+                .checked_sub(scope)
+                .is_some_and(|offset| STATED_SIDE_OPERATION_OFFSETS.contains(&offset))
+    })
 }
 
 /// Resolved members' faces at their positions, then the other `faces` in

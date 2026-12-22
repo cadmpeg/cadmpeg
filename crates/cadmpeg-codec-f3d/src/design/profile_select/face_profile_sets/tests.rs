@@ -16,7 +16,9 @@ use crate::history_records::{
     AsmHistory,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::{DesignExtrudeOperation, DesignExtrudePrologue};
+use crate::records::feature::extrude::{
+    DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
@@ -1424,20 +1426,39 @@ fn a_resolved_member_keeps_its_face_and_one_unresolved_member_states_only_the_in
 }
 
 #[test]
-fn only_a_prologue_with_reversal_flag_zero_states_the_side_of_a_profile_face() {
-    let prologue = |direction_reversed| DesignExtrudePrologue::LegacyDistance {
-        prefix_zero_offset: None,
-        operation: DesignExtrudeOperation::NewBody,
-        operation_offset: 0,
-        extent_kind_offset: 0,
-        direction_reversed,
-        direction_reversed_offset: 0,
-        solid_operation: true,
-        solid_operation_offset: 0,
+fn a_solid_join_cut_or_new_body_with_reversal_flag_zero_states_the_side_of_its_profile_face() {
+    use DesignExtrudeOperation::{Cut, Intersect, Join, NewBody};
+    let states = |operation, offset, direction_reversed, solid_operation| {
+        let prologue = DesignExtrudePrologue::LegacyShifted {
+            operation_prefix_marker_offset: None,
+            operation,
+            operation_offset: 1000 + offset,
+            direction_face_extend_values: [1, 2],
+            side_extent_discriminators: [1, 0],
+            side_extent_discriminator_offsets: [0, 0],
+            extent: None,
+            direction_face_extend_offsets: [0, 0],
+            direction_reversed,
+            direction_reversed_offset: 0,
+            solid_operation,
+            solid_operation_offset: 0,
+            start: DesignExtrudeStart::ProfilePlane,
+            start_offset: 0,
+        };
+        side_is_stated(Some(prologue), 1000)
     };
-    assert!(side_is_stated(Some(prologue(false))));
-    assert!(!side_is_stated(Some(prologue(true))));
-    assert!(!side_is_stated(None));
+    for operation in [Join, Cut, NewBody] {
+        for offset in 26..=28 {
+            assert!(states(operation, offset, false, true));
+            assert!(!states(operation, offset, true, true));
+            assert!(!states(operation, offset, false, false));
+        }
+        for offset in [21, 22, 23, 24, 25, 36, 37, 38, 76] {
+            assert!(!states(operation, offset, false, true));
+        }
+    }
+    assert!(!states(Intersect, 28, false, true));
+    assert!(!side_is_stated(None, 1000));
 }
 
 #[test]
