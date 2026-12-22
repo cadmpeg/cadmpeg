@@ -4933,7 +4933,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
-### DR-1288. Owner of the placement parameters of a joint operand
+### DR-4346. Owner of the placement parameters of a joint operand
 
 **Question.** Does Fusion give the `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ` parameters of a `JointOrigin` scope with no timeline position to the joint that uses it, and to which operand of the joint does each group belong?
 
