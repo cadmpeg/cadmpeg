@@ -346,23 +346,24 @@ impl Parser<'_, '_, '_> {
             self.propagate_omissions(records, unresolved, pending, &mut listing, omitted)?;
         }
         for id in listing {
-            let Some(mut record) = records.get(id).cloned() else {
+            let mut removed = BTreeMap::new();
+            for target in records
+                .get(id)
+                .into_iter()
+                .flat_map(unordered_entry_references)
+            {
+                if records.contains_key(target) || external.contains(&target) {
+                    continue;
+                }
+                if let Some(&part) = self.given_up_names.get(&target) {
+                    removed.insert(target, part);
+                }
+            }
+            let Some(record) = records.get_mut(id) else {
                 continue;
             };
             let mut lost = Vec::new();
-            drop_unordered_entries(
-                &mut record,
-                |target| {
-                    if records.contains_key(target) || external.contains(&target) {
-                        return None;
-                    }
-                    self.given_up_names.get(&target).copied()
-                },
-                &mut lost,
-            );
-            if let Some(entry) = records.get_mut(id) {
-                *entry = record;
-            }
+            drop_unordered_entries(record, &removed, &mut lost);
             for (part, entry) in lost {
                 if let Some(statement) = self.given_up.get_mut(part) {
                     statement.lost.push((id, entry));
@@ -485,12 +486,37 @@ fn visit_record_references(
     Ok(())
 }
 
+/// The instances that entries of unordered aggregate attributes of `record`
+/// name.
+fn unordered_entry_references(record: &RawRecord) -> impl Iterator<Item = u64> + '_ {
+    let simple = record.partials.len() == 1;
+    record
+        .partials
+        .iter()
+        .flat_map(move |partial| {
+            partial
+                .parameters
+                .iter()
+                .enumerate()
+                .filter(move |(index, _)| unordered_attribute(&partial.name, *index, simple))
+        })
+        .filter_map(|(_, value)| match value {
+            Value::List(entries) => Some(entries),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|entry| match untyped(entry) {
+            Value::Reference(id) => Some(*id),
+            _ => None,
+        })
+}
+
 /// Removes each entry of an unordered aggregate attribute of `record` that
 /// refers to a record `removed` maps to a given-up statement, and pushes the
 /// statement and the entry's instance name to `lost`.
 fn drop_unordered_entries(
     record: &mut RawRecord,
-    removed: impl Fn(u64) -> Option<usize>,
+    removed: &BTreeMap<u64, usize>,
     lost: &mut Vec<(usize, u64)>,
 ) {
     let simple = record.partials.len() == 1;
@@ -505,8 +531,8 @@ fn drop_unordered_entries(
             }
             let mut kept = std::mem::take(entries).into_vec();
             kept.retain(|entry| match untyped(entry) {
-                Value::Reference(id) => match removed(*id) {
-                    Some(part) => {
+                Value::Reference(id) => match removed.get(id) {
+                    Some(&part) => {
                         lost.push((part, *id));
                         false
                     }

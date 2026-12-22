@@ -214,43 +214,76 @@ pub(crate) fn for_each_resolved_evaluation(
     for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
         id_at.entry(evaluation.id.as_str()).or_insert(index);
     }
-    let mut remaining: Vec<usize> = (0..count).collect();
-    let mut done = vec![false; ir.design.evaluations.len()];
-    loop {
-        let mut later = Vec::new();
-        let mut progressed = false;
-        for index in remaining.drain(..) {
-            let ready = match ir.design.evaluations[index]
-                .content
-                .as_ref()
-                .map(|content| &content.base)
-            {
-                Some(StateBase::Evaluation(base)) => {
-                    id_at.get(base.as_str()).is_some_and(|base| done[*base])
-                }
-                _ => true,
-            };
-            if !ready {
-                later.push(index);
-                continue;
-            }
-            let result = resolver.resolve(&ir.design.evaluations[index].id, limits);
-            done[index] = true;
-            progressed = true;
-            visit(index, result);
-        }
-        if later.is_empty() {
-            break;
-        }
-        if !progressed {
-            for index in later {
-                let result = resolver.resolve(&ir.design.evaluations[index].id, limits);
-                visit(index, result);
-            }
-            break;
-        }
-        remaining = later;
+    let bases = ir
+        .design
+        .evaluations
+        .iter()
+        .map(
+            |evaluation| match evaluation.content.as_ref().map(|content| &content.base) {
+                Some(StateBase::Evaluation(base)) => id_at
+                    .get(base.as_str())
+                    .map_or(Base::Unresolved, |&index| Base::Evaluation(index)),
+                _ => Base::Root,
+            },
+        )
+        .collect::<Vec<_>>();
+    let passes = resolution_passes(&bases);
+    let mut order: Vec<usize> = (0..count).collect();
+    order.sort_by_key(|&index| (passes[index], index));
+    for index in order {
+        visit(
+            index,
+            resolver.resolve(&ir.design.evaluations[index].id, limits),
+        );
     }
+}
+
+/// What the state of an evaluation builds on.
+#[derive(Clone, Copy)]
+enum Base {
+    /// No other evaluation.
+    Root,
+    /// The evaluation at this index.
+    Evaluation(usize),
+    /// An evaluation the document does not hold.
+    Unresolved,
+}
+
+/// The pass over the evaluations, in index order, that finds the base of each
+/// one resolved. A base later in the arena resolves one pass earlier than its
+/// dependents. An evaluation whose chain has no root takes [`usize::MAX`].
+fn resolution_passes(bases: &[Base]) -> Vec<usize> {
+    const ROOTLESS: usize = usize::MAX;
+    let mut passes = vec![None; bases.len()];
+    let mut chain = Vec::new();
+    for start in 0..bases.len() {
+        let mut index = start;
+        let mut pass = loop {
+            if let Some(pass) = passes[index] {
+                break pass;
+            }
+            // An open chain that meets itself is a cycle.
+            passes[index] = Some(ROOTLESS);
+            chain.push(index);
+            match bases[index] {
+                Base::Root => break 0,
+                Base::Evaluation(base) => index = base,
+                Base::Unresolved => break ROOTLESS,
+            }
+        };
+        while let Some(index) = chain.pop() {
+            if let Base::Evaluation(base) = bases[index] {
+                if pass != ROOTLESS && base > index {
+                    pass += 1;
+                }
+            }
+            passes[index] = Some(pass);
+        }
+    }
+    passes
+        .into_iter()
+        .map(|pass| pass.unwrap_or(ROOTLESS))
+        .collect()
 }
 
 /// Checks each part scope's states through the IR's checked state resolver:

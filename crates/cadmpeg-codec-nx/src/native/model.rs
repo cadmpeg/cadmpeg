@@ -974,7 +974,11 @@ impl NativeModel {
         let feature_simple_hole_repeated_scalar_lanes =
             feature_simple_hole_repeated_scalar_lanes(container)?;
         let feature_simple_hole_repeated_scalar_lane_block_references =
-            feature_simple_hole_repeated_scalar_lane_block_references(container)?;
+            feature_simple_hole_repeated_scalar_lane_block_references(
+                container,
+                &feature_input_blocks,
+                &data_blocks,
+            )?;
         let feature_simple_hole_construction_groups = feature_simple_hole_construction_groups(
             &feature_operation_labels,
             &feature_simple_hole_repeated_scalar_lanes,
@@ -1022,6 +1026,7 @@ impl NativeModel {
             &jt_work_bound,
             container,
             &display_jt_shape_lod_elements,
+            &display_jt_initial_face_degree_symbols,
         )?;
         let display_jt_vertex_coordinates = display_jt_vertex_coordinates(
             ctx,
@@ -1152,7 +1157,8 @@ impl NativeModel {
             &display_jt_documents,
         )?;
         drop(jt_inflations);
-        let feature_datum_csys_constructions = feature_datum_csys_constructions(container)?;
+        let feature_datum_csys_constructions =
+            feature_datum_csys_constructions(container, &feature_input_blocks)?;
         let feature_datum_csys_payloads =
             feature_datum_csys_payloads(container, &feature_datum_csys_constructions)?;
         let feature_datum_csys_payload_scalar_pairs =
@@ -1163,7 +1169,8 @@ impl NativeModel {
             feature_datum_csys_payload_scalars(container, &feature_datum_csys_payloads)?;
         let feature_datum_csys_descriptors =
             feature_datum_csys_descriptors(container, &feature_datum_csys_constructions)?;
-        let feature_datum_plane_headers = feature_datum_plane_headers(ctx, container)?;
+        let feature_datum_plane_headers =
+            feature_datum_plane_headers(ctx, container, &feature_input_blocks)?;
         let feature_datum_plane_block_uses =
             feature_datum_plane_block_uses(&feature_datum_plane_headers, &feature_input_blocks)?;
         let feature_datum_plane_payloads =

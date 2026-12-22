@@ -5,6 +5,7 @@
 //! these functions so serial and parallel emission share one code path.
 
 use std::collections::{BTreeSet, HashSet};
+use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
@@ -154,6 +155,9 @@ pub(crate) struct ModelTables<'a> {
     pub(super) zero_area_faces: BTreeSet<&'a str>,
     pub(super) omitted_prototype_bodies: FastSet<BodyId>,
     pub(super) precomputed_directed_ranges: FastMap<(&'a str, usize), Option<[f64; 2]>>,
+    /// The faces on each surface in arena order, built at the first
+    /// elliptical cone.
+    pub(super) surface_faces: OnceLock<FastMap<&'a str, Vec<&'a Face>>>,
 }
 
 impl<'a> ModelTables<'a> {
@@ -186,10 +190,17 @@ impl<'a> ModelTables<'a> {
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
         let mut section = Vec::new();
-        for face in &self.ir.geometry.faces {
-            if face.surface.as_str() != surface_id {
-                continue;
+        let surface_faces = self.surface_faces.get_or_init(|| {
+            let mut surface_faces = FastMap::<&'a str, Vec<&'a Face>>::default();
+            for face in &self.ir.geometry.faces {
+                surface_faces
+                    .entry(face.surface.as_str())
+                    .or_default()
+                    .push(face);
             }
+            surface_faces
+        });
+        for face in surface_faces.get(surface_id).into_iter().flatten() {
             let Some(loops) = face.loops.boundary() else {
                 continue;
             };

@@ -2911,12 +2911,27 @@ impl From<CodecError> for ResolveError {
 
 /// What an item's expansion is known to do before it copies anything.
 enum KnownOutcome {
+    /// The item names nothing to expand, so its values stay as they are.
+    Unchanged,
     /// Every expansion in the item fits the remaining nodes.
     Fits,
     /// The item stops at this bound.
     Bounded(String),
     /// Only a full expansion decides the item.
     Unknown,
+}
+
+impl KnownOutcome {
+    /// The outcome of an item that fits the remaining nodes. An item whose
+    /// copy would pass the session's nesting depth still expands, so that the
+    /// session refuses it.
+    fn fits(changes: bool, deepest: u64, budget: &DecodeContext<'_>) -> Self {
+        if changes || deepest >= budget.nesting_headroom() {
+            Self::Fits
+        } else {
+            Self::Unchanged
+        }
+    }
 }
 
 /// The bounds that one top-level expansion met before. An expansion that
@@ -3002,6 +3017,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
     ) -> Result<Option<String>, ResolveError> {
         let values = values.collect::<Vec<_>>();
         match self.known_outcome(&values) {
+            KnownOutcome::Unchanged => return Ok(None),
             KnownOutcome::Bounded(bound) => return Ok(Some(bound)),
             KnownOutcome::Unknown if self.discard_allowance.is_none() => {
                 return Ok(Some(Self::discard_limit_bound()));
@@ -3032,12 +3048,15 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         let node_limit = Self::node_limit_bound();
         let mut budget = self.remaining_nodes;
         let mut payload = self.payload.remaining;
+        let mut changes = false;
+        let mut deepest = 0;
         let mut pending = values
             .iter()
             .rev()
-            .map(|value| &**value)
+            .map(|value| (&**value, 1_u64))
             .collect::<Vec<_>>();
-        while let Some(value) = pending.pop() {
+        while let Some((value, depth)) = pending.pop() {
+            deepest = deepest.max(depth);
             match value {
                 Value::Resource(name) => {
                     let Some(name) = name
@@ -3046,6 +3065,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                     else {
                         continue;
                     };
+                    changes = true;
                     if let Some((_, nodes, octets)) = self.memo.get(name) {
                         let Some(rest) = budget.checked_sub(*nodes) else {
                             return KnownOutcome::Bounded(node_limit);
@@ -3065,12 +3085,14 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                         return KnownOutcome::Unknown;
                     }
                 }
-                Value::List(values) => pending.extend(values.iter().rev()),
-                Value::Typed(_, value) => pending.push(value),
+                Value::List(values) => {
+                    pending.extend(values.iter().rev().map(|value| (value, depth + 1)));
+                }
+                Value::Typed(_, value) => pending.push((value, depth + 1)),
                 _ => {}
             }
         }
-        KnownOutcome::Fits
+        KnownOutcome::fits(changes, deepest, self.budget)
     }
 
     fn resolve_root(&mut self, value: &Value) -> Result<Value, ResolveError> {
@@ -3329,6 +3351,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
     ) -> Result<Option<String>, ResolveError> {
         let values = values.collect::<Vec<_>>();
         match self.known_outcome(&values) {
+            KnownOutcome::Unchanged => return Ok(None),
             KnownOutcome::Bounded(bound) => return Ok(Some(bound)),
             KnownOutcome::Unknown if self.discard_allowance.is_none() => {
                 return Ok(Some(Self::discard_limit_bound()));
@@ -3359,25 +3382,29 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
         let node_limit = Self::node_limit_bound();
         let mut budget = self.remaining_nodes;
         let mut payload = self.payload.remaining;
+        let mut changes = false;
+        let mut deepest = 0;
         let mut pending = values
             .iter()
             .rev()
-            .map(|value| &**value)
+            .map(|value| (&**value, 1_u64))
             .collect::<Vec<_>>();
-        while let Some(value) = pending.pop() {
+        while let Some((value, depth)) = pending.pop() {
+            deepest = deepest.max(depth);
             let key = match value {
                 Value::Reference(id) => ReferenceName::Entity(*id),
                 Value::ExternalReference(id) => ReferenceName::Value(*id),
                 Value::List(values) => {
-                    pending.extend(values.iter().rev());
+                    pending.extend(values.iter().rev().map(|value| (value, depth + 1)));
                     continue;
                 }
                 Value::Typed(_, value) => {
-                    pending.push(value);
+                    pending.push((value, depth + 1));
                     continue;
                 }
                 _ => continue,
             };
+            changes |= self.bindings.contains_key(&key);
             let Some(fragment) = self
                 .bindings
                 .get(&key)
@@ -3411,7 +3438,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
                 return KnownOutcome::Unknown;
             }
         }
-        KnownOutcome::Fits
+        KnownOutcome::fits(changes, deepest, self.budget)
     }
 
     fn clone_leaf(&mut self, value: &Value) -> Result<Value, ResolveError> {

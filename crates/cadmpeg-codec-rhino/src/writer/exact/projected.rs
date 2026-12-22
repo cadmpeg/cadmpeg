@@ -286,7 +286,7 @@ impl Projection {
         };
         let mut start = None;
         for pair in breaks.windows(2) {
-            let segment = local.clamped(pair[0], pair[1])?;
+            let segment = local.window(pair[0], pair[1]).clamped(pair[0], pair[1])?;
             let first = segment.poles[0];
             let start_angle = match start {
                 Some(angle) => angle,

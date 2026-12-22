@@ -17,8 +17,8 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, EdgeId, LayerId, OccurrenceId, ProductDefinitionId, ShellId,
-    VertexId,
+    AppearanceBindingId, AppearanceId, BodyId, EdgeId, LayerId, OccurrenceId, ProductDefinitionId,
+    ShellId, VertexId,
 };
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
@@ -27,7 +27,7 @@ use cadmpeg_ir::products::{ProductDefinition, Storage};
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::Meshed;
+use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -857,6 +857,61 @@ fn next_counter_id(counter: &mut usize, used: &mut HashSet<String>) -> String {
     }
 }
 
+/// The meshes of the document by what they display, as indices into the
+/// tessellation arena.
+#[derive(Default)]
+struct MeshOwners<'a> {
+    geometry: HashMap<&'a ProductDefinitionId, Vec<usize>>,
+    display: HashMap<&'a ProductDefinitionId, Vec<usize>>,
+    bodies: HashMap<&'a BodyId, Vec<usize>>,
+    unresolved: Vec<usize>,
+}
+
+impl<'a> MeshOwners<'a> {
+    fn new(meshes: &'a [Tessellation]) -> Self {
+        let mut owners = Self::default();
+        for (index, mesh) in meshes.iter().enumerate() {
+            match &mesh.of {
+                Meshed::Definition { definition, .. } => {
+                    owners.geometry.entry(definition).or_default().push(index);
+                }
+                Meshed::Display { definition } => {
+                    owners.display.entry(definition).or_default().push(index);
+                }
+                Meshed::Body { body, .. } => owners.bodies.entry(body).or_default().push(index),
+                Meshed::Unresolved => owners.unresolved.push(index),
+                Meshed::Presentation { .. } => {}
+            }
+        }
+        owners
+    }
+
+    /// The meshes `product` shows, in arena order. `shared` is the
+    /// definition whose product it defines, `is_root` admits the unresolved
+    /// meshes, and `shows_bodies` the display meshes.
+    fn of_product(
+        &self,
+        product: &ProductDefinition,
+        shared: Option<&ProductDefinitionId>,
+        is_root: bool,
+        shows_bodies: bool,
+    ) -> BTreeSet<usize> {
+        let definitions = || std::iter::once(&product.id).chain(shared);
+        let geometry = definitions().filter_map(|id| self.geometry.get(id));
+        let display = definitions()
+            .filter(|_| shows_bodies)
+            .filter_map(|id| self.display.get(id));
+        let bodies = product.bodies.iter().filter_map(|id| self.bodies.get(id));
+        geometry
+            .chain(display)
+            .chain(bodies)
+            .chain(is_root.then_some(&self.unresolved))
+            .flatten()
+            .copied()
+            .collect()
+    }
+}
+
 fn neutral_product_ids(
     products: &[&ProductDefinition],
     root_product: Option<&ProductDefinitionId>,
@@ -1331,6 +1386,7 @@ impl<'a> Builder<'a> {
             zero_area_faces: BTreeSet::new(),
             omitted_prototype_bodies: FastSet::default(),
             precomputed_directed_ranges: FastMap::default(),
+            surface_faces: std::sync::OnceLock::new(),
         };
         let builder = Builder {
             tables,
@@ -2438,6 +2494,19 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|occurrence| &**occurrence)
             .collect::<Vec<_>>();
+        // Whether each external definition names no document; the first
+        // definition of an id decides it.
+        let mut external_unnamed = HashMap::<&ProductDefinitionId, Option<bool>>::new();
+        for product in &graph.definitions {
+            external_unnamed
+                .entry(&product.id)
+                .or_insert_with(|| match &product.storage {
+                    Storage::External(document) => {
+                        Some(*document == cadmpeg_ir::products::ExternalDocument::default())
+                    }
+                    _ => None,
+                });
+        }
         for (code, empty) in [
             (StepLossCode::OccurrenceExternalProduct, false),
             (StepLossCode::OccurrenceNoWritableProduct, true),
@@ -2445,17 +2514,7 @@ impl<'a> Builder<'a> {
             let count = occurrences
                 .iter()
                 .filter(|occurrence| {
-                    graph
-                        .definitions
-                        .iter()
-                        .find(|product| product.id == occurrence.prototype)
-                        .is_some_and(|product| match &product.storage {
-                            Storage::External(document) => {
-                                (*document == cadmpeg_ir::products::ExternalDocument::default())
-                                    == empty
-                            }
-                            _ => false,
-                        })
+                    external_unnamed.get(&occurrence.prototype) == Some(&Some(empty))
                 })
                 .count();
             if count > 0 {
@@ -2581,6 +2640,7 @@ impl<'a> Builder<'a> {
         let mut definitions = HashMap::<ProductDefinitionId, Ref>::new();
         let mut representations = HashMap::<ProductDefinitionId, Ref>::new();
         let mut formations = HashMap::<ProductDefinitionId, Ref>::new();
+        let mesh_owners = MeshOwners::new(&self.ir.model.tessellations);
         for (index, (&product, &name)) in products.iter().zip(&product_names).enumerate() {
             let product_id = if let Some(ids) = neutral_ids.as_ref() {
                 ids[index].as_str()
@@ -2667,29 +2727,20 @@ impl<'a> Builder<'a> {
                 "SHAPE_DEFINITION_REPRESENTATION",
                 &format!("{shape},{representation}"),
             );
-            let meshes = self
-                .ir
-                .model
-                .tessellations
-                .iter()
-                .filter(|mesh| match &mesh.of {
-                    Meshed::Definition { definition, .. } => {
-                        definition == &product.id
-                            || graph.shared_products.get(&product.id) == Some(definition)
-                    }
-                    Meshed::Body { body, .. } => product.bodies.contains(body),
-                    Meshed::Unresolved => root_product == Some(&product.id),
-                    Meshed::Display { definition } => {
-                        (definition == &product.id
-                            || graph.shared_products.get(&product.id) == Some(definition))
-                            && product.bodies.iter().any(|body| {
-                                self.body_item_refs
-                                    .get(body.as_str())
-                                    .is_some_and(|items| !items.is_empty())
-                            })
-                    }
-                    Meshed::Presentation { .. } => false,
-                })
+            let shows_bodies = product.bodies.iter().any(|body| {
+                self.body_item_refs
+                    .get(body.as_str())
+                    .is_some_and(|items| !items.is_empty())
+            });
+            let meshes = mesh_owners
+                .of_product(
+                    product,
+                    graph.shared_products.get(&product.id),
+                    root_product == Some(&product.id),
+                    shows_bodies,
+                )
+                .into_iter()
+                .map(|index| &self.ir.model.tessellations[index])
                 .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
                 .collect::<Vec<_>>();
             self.attach_tessellations(representation, &meshes, context);

@@ -18,10 +18,11 @@ fn assert_datum_block_use_admits(route: DatumBlockUseRoute) {
     }
     .expect("composed feature-history container");
     let (constructions, headers, inputs) = crate::test_support::with_decode_context(|ctx| {
+        let inputs = feature_input_blocks(&container)?;
         Ok::<_, cadmpeg_core::CodecError>((
-            feature_datum_csys_constructions(&container)?,
-            feature_datum_plane_headers(ctx, &container)?,
-            feature_input_blocks(&container)?,
+            feature_datum_csys_constructions(&container, &inputs)?,
+            feature_datum_plane_headers(ctx, &container, &inputs)?,
+            inputs,
         ))
     })
     .expect("datum block use inputs");

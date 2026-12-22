@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::fmt::Write;
+
 use super::{compose, resolve_relative, Resolved, Stage};
 use crate::layers::Layers;
 use crate::test_support::with_context;
@@ -104,6 +106,48 @@ fn local_opinions_are_stronger_than_arcs() {
         };
         assert_eq!(value("a"), 2.0);
         assert_eq!(value("b"), 1.0);
+    });
+}
+
+/// Each class of a ladder of diamonds inherits both classes of the next rung,
+/// so the paths to the last rung double at every rung.
+#[test]
+fn arcs_that_meet_again_add_their_sites_once() {
+    const RUNGS: usize = 40;
+    let mut text = String::from("#usda 1.0\n");
+    for rung in 0..RUNGS {
+        for side in ["L", "R"] {
+            let next = rung + 1;
+            write!(
+                text,
+                "class \"{side}{rung}\" (\n    inherits = [</L{next}>, </R{next}>]\n)\n{{\n    int v{rung} = 1\n}}\n"
+            )
+            .unwrap();
+        }
+    }
+    for side in ["L", "R"] {
+        write!(
+            text,
+            "class \"{side}{RUNGS}\"\n{{\n    append rel r = </{side}>\n}}\n"
+        )
+        .unwrap();
+    }
+    text.push_str("def \"A\" (\n    inherits = [</L0>, </R0>]\n)\n{\n}\n");
+    with_stage(&text, |stage| {
+        let prim = stage.find("/A").expect("A");
+        assert_eq!(prim.sites.len(), 1 + 2 * (RUNGS + 1));
+        assert_eq!(prim.relationship_targets("r"), ["/L", "/R"]);
+        assert!(prim.has_attribute(&format!("v{}", RUNGS - 1)));
+        assert!(stage.tally.cycles.is_empty());
+    });
+}
+
+#[test]
+fn a_variant_reached_by_two_arcs_counts_for_each() {
+    let text = "#usda 1.0\nclass \"Base\"\n{\n    variantSet \"v\" = {\n        \"a\" {\n        }\n    }\n}\nclass \"L\" (\n    inherits = </Base>\n)\n{\n}\nclass \"R\" (\n    inherits = </Base>\n)\n{\n}\ndef \"A\" (\n    inherits = [</L>, </R>]\n)\n{\n}\n";
+    with_stage(text, |stage| {
+        // One for each class of the root layer, and two for `A`.
+        assert_eq!(stage.tally.unselected_variants, 5);
     });
 }
 

@@ -166,6 +166,49 @@ fn at(spline: &Spline, parameter: f64) -> [f64; 4] {
     value(&piece.poles, (parameter - from) / (to - from))
 }
 
+#[test]
+fn a_knot_span_window_clamps_to_the_values_of_the_whole_spline() {
+    for (degree, knots) in [
+        (1, vec![0.0, 0.0, 0.3, 0.7, 1.0, 1.0]),
+        (
+            2,
+            vec![0.0, 0.0, 0.0, 0.1, 0.4, 0.4, 0.45, 0.9, 1.0, 1.0, 1.0],
+        ),
+        (
+            3,
+            vec![
+                0.0, 0.0, 0.0, 0.0, 0.2, 0.3, 0.3, 0.3, 0.55, 0.6, 0.6, 0.8, 1.0, 1.0, 1.0, 1.0,
+            ],
+        ),
+        (3, (0..14).map(|knot| 0.1 * f64::from(knot)).collect()),
+    ] {
+        let poles = (0..knots.len() - degree - 1)
+            .map(|index| {
+                let at = f64::from(u32::try_from(index).expect("a small index"));
+                [at.sin(), (1.3 * at).cos(), 0.7 * at, 1.0 + 0.1 * at.sin()]
+            })
+            .collect();
+        let spline = Spline {
+            degree,
+            knots,
+            poles,
+            rational: true,
+        };
+        let [start, end] = spline.domain();
+        let mut breaks = spline.knots.clone();
+        breaks.retain(|knot| start <= *knot && *knot <= end);
+        breaks.dedup();
+        assert!(breaks.len() > 2);
+        for pair in breaks.windows(2) {
+            let [lo, hi] = [pair[0], pair[1]];
+            let whole = spline.clamped(lo, hi).expect("a knot span");
+            let local = spline.window(lo, hi).clamped(lo, hi).expect("a knot span");
+            assert_eq!(local.knots, whole.knots, "degree {degree}, [{lo}, {hi}]");
+            assert_eq!(local.poles, whole.poles, "degree {degree}, [{lo}, {hi}]");
+        }
+    }
+}
+
 fn polynomial(roots: &[f64]) -> Vec<f64> {
     roots.iter().fold(vec![1.0], |coefficients, root| {
         product(&coefficients, &[-root, 1.0 - root])

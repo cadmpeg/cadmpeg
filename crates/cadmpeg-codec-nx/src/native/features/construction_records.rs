@@ -1049,27 +1049,33 @@ pub(in crate::native) fn feature_operation_body_operands(
     blocks: &[crate::native::om::DataBlock],
     bindings: &[SegmentBodyBinding],
 ) -> Vec<FeatureOperationBodyOperand> {
+    let stores = OperationStores::new(inputs);
+    let block_ids = blocks
+        .iter()
+        .map(|block| block.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let reference_stores = references
+        .iter()
+        .map(|reference| stores.unique(&reference.operation_label))
+        .collect::<BTreeSet<_>>();
     let mut operands = Vec::new();
     for member in members {
         if member.member.atom.value() == member.body_object_index {
             continue;
         }
-        let (has_inputs, member_store) = unique_operation_store(inputs, &member.operation_label);
+        let (has_inputs, member_store) = stores.unique(&member.operation_label);
         if member_store.is_none() && has_inputs {
             continue;
         }
         let operand_data_block = member_store
             .map(|store| format!("{store}:block#{}", member.member.atom.value()))
-            .filter(|id| blocks.iter().any(|block| block.id == *id));
+            .filter(|id| block_ids.contains(id.as_str()));
         if member_store.is_some() && operand_data_block.is_none() {
             continue;
         }
-        let same_namespace_reference = references.iter().any(|reference| match member_store {
-            Some(store) => {
-                unique_operation_store(inputs, &reference.operation_label).1 == Some(store)
-            }
-            None => !unique_operation_store(inputs, &reference.operation_label).0,
-        });
+        // Without a store, the member's operation has no inputs either.
+        let same_namespace_reference =
+            reference_stores.contains(&(member_store.is_some(), member_store));
         let mut segment_body_bindings = Vec::new();
         if member_store.is_none() {
             for binding in bindings.iter().filter(|binding| {
@@ -1099,26 +1105,46 @@ pub(in crate::native) fn feature_operation_body_operands(
     operands
 }
 
-fn unique_operation_store<'a>(
-    inputs: &'a [FeatureInputBlock],
-    operation: &str,
-) -> (bool, Option<&'a str>) {
-    let mut has_inputs = false;
-    let mut store = None;
-    for input in inputs
-        .iter()
-        .filter(|input| input.operation_label == operation)
-    {
-        has_inputs = true;
-        if let Some((candidate, _)) = input.data_block.rsplit_once(":block#") {
-            match store {
-                None => store = Some(candidate),
-                Some(existing) if existing != candidate => return (true, None),
-                Some(_) => {}
-            }
+/// The offset store that the input blocks of each operation name.
+struct OperationStores<'a>(BTreeMap<&'a str, OperationStore<'a>>);
+
+#[derive(Clone, Copy)]
+enum OperationStore<'a> {
+    /// No input block names a store.
+    Unnamed,
+    /// Every named store is this one.
+    Unique(&'a str),
+    /// The input blocks name several stores.
+    Ambiguous,
+}
+
+impl<'a> OperationStores<'a> {
+    fn new(inputs: &'a [FeatureInputBlock]) -> Self {
+        let mut stores = BTreeMap::new();
+        for input in inputs {
+            let store = stores
+                .entry(input.operation_label.as_str())
+                .or_insert(OperationStore::Unnamed);
+            let Some((candidate, _)) = input.data_block.rsplit_once(":block#") else {
+                continue;
+            };
+            *store = match *store {
+                OperationStore::Unnamed => OperationStore::Unique(candidate),
+                OperationStore::Unique(existing) if existing == candidate => *store,
+                OperationStore::Unique(_) | OperationStore::Ambiguous => OperationStore::Ambiguous,
+            };
+        }
+        Self(stores)
+    }
+
+    /// Whether `operation` has input blocks, and the one store they name.
+    fn unique(&self, operation: &str) -> (bool, Option<&'a str>) {
+        match self.0.get(operation) {
+            None => (false, None),
+            Some(OperationStore::Unique(store)) => (true, Some(store)),
+            Some(OperationStore::Unnamed | OperationStore::Ambiguous) => (true, None),
         }
     }
-    (has_inputs, store)
 }
 
 /// Decode exact continuations following `TRIM BODY` branch-`11` member lanes.

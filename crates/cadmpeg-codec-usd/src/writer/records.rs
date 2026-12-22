@@ -8,6 +8,7 @@
 
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -723,6 +724,29 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
     }
 }
 
+/// Whether exactly one coedge of the document uses each edge, counted at the
+/// first query and shared by every body.
+#[derive(Default)]
+pub(super) struct EdgeUses<'ir>(OnceLock<BTreeMap<&'ir EdgeId, bool>>);
+
+impl<'ir> EdgeUses<'ir> {
+    fn single(&self, ir: &'ir CadIr, edge: &EdgeId) -> bool {
+        let uses = self.0.get_or_init(|| {
+            let mut uses = BTreeMap::new();
+            for coedge in &ir.geometry.coedges {
+                uses.entry(&coedge.edge)
+                    .and_modify(|single| *single = false)
+                    .or_insert(true);
+            }
+            uses
+        });
+        uses.get(edge) == Some(&true)
+    }
+}
+
+/// The lookups of the document whose bodies are exported.
+type Source<'t, 'ir> = (&'t ModelIndex<'ir>, &'t EdgeUses<'ir>);
+
 /// Writer state for one body.
 struct Exporter<'t, 'ir> {
     ir: &'ir CadIr,
@@ -734,7 +758,7 @@ struct Exporter<'t, 'ir> {
     brep: Brep,
     vertices: BTreeMap<VertexId, usize>,
     edges: BTreeMap<EdgeId, usize>,
-    coedge_counts: std::cell::OnceCell<BTreeMap<EdgeId, u8>>,
+    edge_uses: &'t EdgeUses<'ir>,
     /// The IR parameter range of each written edge with a curve record,
     /// from the IR edge or derived from its vertices, and of each point edge
     /// whose IR edge states one.
@@ -778,7 +802,8 @@ pub(super) struct Exported {
 }
 
 impl<'t, 'ir> Exporter<'t, 'ir> {
-    fn new(ir: &'ir CadIr, index: &'t ModelIndex<'ir>) -> Self {
+    fn new((index, edge_uses): Source<'t, 'ir>) -> Self {
+        let ir = index.ir();
         Self {
             ir,
             index,
@@ -792,7 +817,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             },
             vertices: BTreeMap::new(),
             edges: BTreeMap::new(),
-            coedge_counts: std::cell::OnceCell::new(),
+            edge_uses,
             edge_ranges: BTreeMap::new(),
             curves: BTreeMap::new(),
             surfaces: BTreeMap::new(),
@@ -1059,22 +1084,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 let gap = [0, 1, 2].map(|axis| point[axis] - vertex[axis]);
                 dot(gap, gap).sqrt() <= reach
             });
-        let alone = || {
-            self.coedge_counts
-                .get_or_init(|| {
-                    let mut counts = BTreeMap::new();
-                    for c in &self.ir.geometry.coedges {
-                        counts
-                            .entry(c.edge.clone())
-                            .and_modify(|n| *n = 2)
-                            .or_insert(1);
-                    }
-                    counts
-                })
-                .get(&coedge.edge)
-                == Some(&1)
-        };
-        (at_singular_point && alone()).then_some(vertices[0])
+        (at_singular_point && self.edge_uses.single(self.ir, &coedge.edge)).then_some(vertices[0])
     }
 
     /// The larger of the linear tolerance of the document and the start
@@ -1720,13 +1730,12 @@ enum DerivedUse {
 /// The faces of `complete` whose surfaces export as a mesh, in order, with
 /// what their derived pcurves become.
 fn meshed_faces<'ir>(
-    ir: &'ir CadIr,
-    index: &ModelIndex<'ir>,
+    source: Source<'_, 'ir>,
     complete: &[Vec<&[&'ir cadmpeg_ir::topology::Face]>],
 ) -> Vec<(&'ir FaceId, DerivedUse)> {
     // A surface record can add curve records, so the faces that need a mesh
     // are found by an exporter whose records are discarded.
-    let mut scratch = Exporter::new(ir, index);
+    let mut scratch = Exporter::new(source);
     complete
         .iter()
         .flatten()
@@ -1740,13 +1749,12 @@ fn meshed_faces<'ir>(
 /// face gets a mesh for its derived pcurves. A placed pcurve on a face that
 /// is not planar is not read.
 pub(super) fn export<'ir>(
-    ir: &'ir CadIr,
-    index: &ModelIndex<'ir>,
+    source: Source<'_, 'ir>,
     body: &Body,
     tessellator: &mut FaceBatch<'_, 'ir>,
 ) -> Option<Exported> {
-    let complete = complete_faces(index, body)?;
-    let meshed = meshed_faces(ir, index, &complete);
+    let complete = complete_faces(source.0, body)?;
+    let meshed = meshed_faces(source, &complete);
     let faces: Vec<&FaceId> = meshed.iter().map(|(face, _)| *face).collect();
     let trims: BTreeSet<&FaceId> = meshed
         .iter()
@@ -1758,30 +1766,29 @@ pub(super) fn export<'ir>(
         .map(|face| (*face).clone())
         .zip(tessellator.faces_deriving(&faces, |face| trims.contains(face)))
         .collect();
-    export_from(ir, index, body, complete, pending, false)
+    export_from(source, body, complete, pending, false)
 }
 
 /// The B-rep of `body` as [`export`] gives it, with each placed pcurve read,
 /// and `meshes` as the mesh of each non-planar face.
-pub(super) fn export_placed<'ir>(
-    ir: &'ir CadIr,
-    index: &ModelIndex<'ir>,
+pub(super) fn export_placed(
+    source: Source<'_, '_>,
     body: &Body,
     meshes: FaceMeshes,
 ) -> Option<Exported> {
-    let complete = complete_faces(index, body)?;
-    export_from(ir, index, body, complete, meshes, true)
+    let complete = complete_faces(source.0, body)?;
+    export_from(source, body, complete, meshes, true)
 }
 
 fn export_from<'ir>(
-    ir: &'ir CadIr,
-    index: &ModelIndex<'ir>,
+    source: Source<'_, 'ir>,
     body: &Body,
     complete: Vec<Vec<&[&'ir cadmpeg_ir::topology::Face]>>,
     pending: FaceMeshes,
     placed: bool,
 ) -> Option<Exported> {
-    let mut exporter = Exporter::new(ir, index);
+    let (index, _) = source;
+    let mut exporter = Exporter::new(source);
     exporter.placed = placed;
     exporter.pending = pending;
     for shells in complete {

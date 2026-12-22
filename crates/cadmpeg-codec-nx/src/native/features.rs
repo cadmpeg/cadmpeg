@@ -5445,9 +5445,9 @@ pub(super) fn feature_input_column_targets(
 /// through the offset store selected by each operation header.
 pub(super) fn feature_datum_csys_constructions(
     container: &Container,
+    inputs: &[FeatureInputBlock],
 ) -> Result<Vec<FeatureDatumCsysConstruction>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let inputs = feature_input_blocks(container)?;
     let mut constructions = Vec::new();
     let mut failure = None;
     visit_feature_history_operation_records(
@@ -5469,7 +5469,7 @@ pub(super) fn feature_datum_csys_constructions(
                 );
 
                 let mut input_prefix = None;
-                for input in &inputs {
+                for input in inputs {
                     if input.operation_label != operation_label {
                         continue;
                     }

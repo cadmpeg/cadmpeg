@@ -3,7 +3,6 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::feature_input_blocks;
 use super::format_feature_history_id;
 
 use super::operation_record::FeatureOperationRecord;
@@ -11,11 +10,12 @@ use super::operation_record::FeatureOperationRecord;
 use super::reference::ConstructionReference;
 use super::unique_offset_data_block_id;
 use super::visit_feature_history_operation_records;
+use super::FeatureInputBlock;
 use super::FeatureOperationLabel;
 use super::FeaturePayloadString;
 use crate::container::Container;
 
-use crate::native::om::data_blocks;
+use crate::native::om::DataBlock;
 use cadmpeg_core::nonempty::NonEmpty;
 
 use crate::om::scalar::RepeatedScalar;
@@ -985,9 +985,9 @@ fn simple_hole_reference_pair(
 
 pub(in crate::native) fn feature_simple_hole_repeated_scalar_lane_block_references(
     container: &Container,
+    inputs: &[FeatureInputBlock],
+    blocks: &[DataBlock],
 ) -> Result<Vec<FeatureSimpleHoleRepeatedScalarLaneBlockReferences>, cadmpeg_core::CodecError> {
-    let inputs = feature_input_blocks(container)?;
-    let blocks = data_blocks(container)?;
     let mut references = Vec::new();
     visit_feature_history_operation_records(
         container,
@@ -995,7 +995,7 @@ pub(in crate::native) fn feature_simple_hole_repeated_scalar_lane_block_referenc
             let operation_label =
                 format_feature_history_id("operation-label", section_key, operation_ordinal, None);
             let mut prefix = None;
-            for input in &inputs {
+            for input in inputs {
                 if input.operation_label != operation_label {
                     continue;
                 }
@@ -1017,12 +1017,11 @@ pub(in crate::native) fn feature_simple_hole_repeated_scalar_lane_block_referenc
             let Some(decoded) = crate::om::simple_hole_references::simple_hole_repeated_scalar_lane_block_references(record.payload_view()) else {
                 return;
             };
-            let Some(first) = simple_hole_reference_pair(&blocks, prefix, entry_offset, decoded[0])
+            let Some(first) = simple_hole_reference_pair(blocks, prefix, entry_offset, decoded[0])
             else {
                 return;
             };
-            let Some(second) =
-                simple_hole_reference_pair(&blocks, prefix, entry_offset, decoded[1])
+            let Some(second) = simple_hole_reference_pair(blocks, prefix, entry_offset, decoded[1])
             else {
                 return;
             };

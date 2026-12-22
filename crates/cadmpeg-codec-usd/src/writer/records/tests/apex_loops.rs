@@ -24,7 +24,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
-use super::super::{export, Exported};
+use super::super::{export, EdgeUses, Exported};
 use crate::brep::convert::nurbs_only;
 
 /// Half angle of the cones of `sheet`.
@@ -337,8 +337,7 @@ fn exported(carrier: Carrier, apex: Apex) -> Exported {
     let mut tessellator =
         cadmpeg_tessellate::Tessellator::new(&ir, cadmpeg_tessellate::Options::default());
     export(
-        &ir,
-        &index,
+        (&index, &EdgeUses::default()),
         &ir.geometry.bodies[0],
         &mut tessellator.batch(),
     )

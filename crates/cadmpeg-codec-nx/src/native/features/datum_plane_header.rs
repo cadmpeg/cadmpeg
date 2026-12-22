@@ -4,8 +4,8 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{
-    feature_input_blocks, format_feature_history_id, unique_offset_data_block_id,
-    visit_feature_history_operation_records, DatumPlaneBlockLane,
+    format_feature_history_id, unique_offset_data_block_id,
+    visit_feature_history_operation_records, DatumPlaneBlockLane, FeatureInputBlock,
 };
 use crate::container::Container;
 use crate::om::compact::CompactIndexAtom;
@@ -66,9 +66,9 @@ impl FeatureDatumPlaneHeader {
 pub(in crate::native) fn feature_datum_plane_headers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
+    inputs: &[FeatureInputBlock],
 ) -> Result<Vec<FeatureDatumPlaneHeader>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let inputs = feature_input_blocks(container)?;
     let mut headers = Vec::new();
     let mut failure = None;
     visit_feature_history_operation_records(
@@ -541,7 +541,8 @@ mod tests {
         }
         .expect("composed datum plane container");
         let headers = crate::test_support::with_decode_context(|ctx| {
-            super::feature_datum_plane_headers(ctx, &container)
+            let inputs = crate::native::features::feature_input_blocks(&container)?;
+            super::feature_datum_plane_headers(ctx, &container, &inputs)
         })
         .expect("admitted datum plane headers");
         assert!(headers
@@ -570,7 +571,8 @@ mod tests {
     fn datum_plane_header_route_preserves_header_only_record() {
         let container = datum_plane_container();
         let headers = crate::test_support::with_decode_context(|ctx| {
-            super::feature_datum_plane_headers(ctx, &container)
+            let inputs = crate::native::features::feature_input_blocks(&container)?;
+            super::feature_datum_plane_headers(ctx, &container, &inputs)
         })
         .unwrap();
         assert_eq!(headers.len(), 1);

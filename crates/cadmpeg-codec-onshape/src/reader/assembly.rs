@@ -889,8 +889,8 @@ pub(super) fn merge_design(
         ($($field:ident),* $(,)?) => {{
             let cadmpeg_ir::document::Design { $(mut $field,)* names } = source;
             $(target.$field.append(&mut $field);)*
-            let mut combined = target.names.entries().clone();
-            combined.extend(names.entries().iter().map(|(entity, name)| (entity.clone(), name.clone())));
+            let mut combined = std::mem::take(&mut target.names).into_entries();
+            combined.extend(names.into_entries());
             target.names = combined.into();
         }};
     }

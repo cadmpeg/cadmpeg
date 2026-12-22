@@ -467,9 +467,11 @@ fn hole_package_lane_route_admits_one_lane() {
 #[test]
 fn repeated_scalar_block_reference_route_admits_one_reference() {
     let container = repeated_scalar_block_reference_container();
+    let inputs = crate::native::features::feature_input_blocks(&container).expect("input blocks");
+    let blocks = crate::native::om::data_blocks(&container).expect("data blocks");
     let admitted = {
         crate::native::features::holes::feature_simple_hole_repeated_scalar_lane_block_references(
-            &container,
+            &container, &inputs, &blocks,
         )
     }
     .expect("admitted repeated scalar block references");

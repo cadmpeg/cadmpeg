@@ -492,43 +492,63 @@ impl UnitScales {
     }
 }
 
+/// The entities that state a curve parameter scale or name the curve that
+/// does.
+const PARAMETER_SCALE_CURVES: &[&str] = &[
+    "LINE",
+    "CIRCLE",
+    "ELLIPSE",
+    "PARABOLA",
+    "HYPERBOLA",
+    "POLYLINE",
+    "B_SPLINE_CURVE_WITH_KNOTS",
+    "UNIFORM_CURVE",
+    "QUASI_UNIFORM_CURVE",
+    "BEZIER_CURVE",
+    "CURVE_REPLICA",
+    "TRIMMED_CURVE",
+    "OFFSET_CURVE_3D",
+    "SURFACE_CURVE",
+    "SEAM_CURVE",
+    "INTERSECTION_CURVE",
+];
+
 fn resolve_source_curve_parameter_scales(
     exchange: &Exchange,
     unit_scales: &UnitScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<BTreeMap<u64, FiniteReal>, CodecError> {
-    let mut scales = BTreeMap::new();
-    for &id in exchange.records().keys() {
-        if let Some(scale) =
-            source_curve_parameter_scale(id, exchange, unit_scales, &mut BTreeSet::new(), ctx)?
-        {
+    if exchange.records().keys().next().is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let _depth = ctx.enter_nested("step_source_curve_parameter_walk")?;
+    // Each curve has at most one parent, so every curve of a walk shares the
+    // scale at its end. A curve holds no scale while its walk is open, which
+    // gives a cycle none.
+    let mut scales = BTreeMap::<u64, Option<FiniteReal>>::new();
+    let mut walk = Vec::new();
+    for (start, _) in exchange.entities_any(PARAMETER_SCALE_CURVES) {
+        let mut id = start;
+        let scale = loop {
+            if let Some(&scale) = scales.get(&id) {
+                break scale;
+            }
+            scales.insert(id, None);
+            walk.push(id);
+            match source_curve_parameter_scale_value(id, exchange, unit_scales) {
+                CurveParameterStep::Scale(scale) => break Some(scale),
+                CurveParameterStep::Parent(parent) => id = parent,
+                CurveParameterStep::Absent => break None,
+            }
+        };
+        for id in walk.drain(..) {
             scales.insert(id, scale);
         }
     }
-    Ok(scales)
-}
-
-fn source_curve_parameter_scale(
-    mut id: u64,
-    exchange: &Exchange,
-    unit_scales: &UnitScales,
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<FiniteReal>, CodecError> {
-    let _depth = ctx.enter_nested("step_source_curve_parameter_walk")?;
-    loop {
-        if active.contains(&id) {
-            return Ok(None);
-        }
-        match source_curve_parameter_scale_value(id, exchange, unit_scales) {
-            CurveParameterStep::Scale(scale) => return Ok(Some(scale)),
-            CurveParameterStep::Parent(parent) => {
-                active.insert(id);
-                id = parent;
-            }
-            CurveParameterStep::Absent => return Ok(None),
-        }
-    }
+    Ok(scales
+        .into_iter()
+        .filter_map(|(id, scale)| Some((id, scale?)))
+        .collect())
 }
 
 enum CurveParameterStep {
