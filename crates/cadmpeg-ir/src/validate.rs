@@ -1188,8 +1188,11 @@ mod pass_tests {
     /// reads them, and are left to the first reader in a serial run.
     #[test]
     fn shared_states_are_built_before_parallel_passes() {
-        const PHYSICS: &[crate::report::check::RuleName] = &[crate::rule_name!("physics.test")];
-        const PRODUCTS: &[crate::report::check::RuleName] = &[crate::rule_name!("products.test")];
+        const PHYSICS: &[crate::report::check::RuleName] =
+            &[crate::rule_name!("physics.collider-primitive-invalid")];
+        const PRODUCTS: &[crate::report::check::RuleName] = &[crate::rule_name!(
+            "products.product-definition-places-itself"
+        )];
         let ir = crate::CadIr::empty();
         let index = crate::index::ModelIndex::build(&ir);
         for (workers, what, scope, expected) in [
