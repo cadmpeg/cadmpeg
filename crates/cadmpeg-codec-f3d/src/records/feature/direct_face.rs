@@ -64,7 +64,7 @@ pub(crate) struct DesignShellOperation {
         deserialize_with = "deserialize_wall_slots"
     )]
     pub(crate) wall_slots: Option<DesignShellWallSlots>,
-    /// Offset-21 Boolean of the compact, marked, and counted prefixes.
+    /// Boolean of a prefix without a corner Boolean.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -75,7 +75,7 @@ pub(crate) struct DesignShellOperation {
     pub(crate) auxiliary_references: Vec<u32>,
 }
 
-/// Offset-21 Boolean of a compact, marked, or counted `Shell` prefix.
+/// Boolean before the wall slots of a `Shell` prefix without a corner Boolean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignShellPrefixFlag {
     /// Stored Boolean.
