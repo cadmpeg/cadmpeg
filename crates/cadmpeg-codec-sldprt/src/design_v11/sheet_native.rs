@@ -12,6 +12,7 @@ use super::break_corner;
 use super::sheet_metal::restate_native;
 use crate::loss::SldprtLossCode;
 use crate::records::{self, FeatureHistory};
+use crate::resolved_features::hems::Hem;
 
 /// The class of a body's sheet-metal record.
 const BODY_CLASS: &str = "moSheetMetal_c";
@@ -23,6 +24,9 @@ const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
 const BREAK_CORNER_KIND: &str = "break_corner";
 /// The type token of a base flange that the source adds to an existing sheet.
 const TAB_TOKEN: &str = "Tab";
+
+/// The source kind name of a bend.
+const BEND_KIND: &str = "bend";
 
 /// The classes of a flat pattern: a body's and the template's.
 const FLAT_PATTERN_CLASSES: [&str; 2] = ["moFlatPattern_c", "moTemplateFlatPattern_c"];
@@ -36,7 +40,7 @@ fn class_kind(class: &str) -> Option<&'static str> {
         "moEdgeFlange_c" => "edge_flange",
         "moSMMiteredFlange_c" => "miter_flange",
         "moTemplateFlatPattern_c" => "flat_pattern",
-        "moOneBend_c" => "bend",
+        "moOneBend_c" => BEND_KIND,
         "moSketchBend_c" => "sketched_bend",
         "moSM3dBend_c" => "sketched_bend_3d",
         "moUnFold_c" => "unfold",
@@ -102,18 +106,22 @@ pub(super) fn is_flat_record(record: &records::Feature, history: &[records::Feat
 }
 
 /// States each sheet-metal feature that keeps its native operation as a sheet-metal operation of
-/// its source kind (`SheetMetalKind::Native`), with its native values. `corners_unproven` states
-/// what each break corner lacks.
+/// its source kind (`SheetMetalKind::Native`), with its native values. The bend that a hem of
+/// `hems` names is a bend. `corners_unproven` states what each break corner lacks.
 pub(super) fn project(
     features: &mut [Feature],
     histories: &[FeatureHistory],
     corners_unproven: &BTreeMap<FeatureId, &'static str>,
+    hems: &[Hem],
     losses: &mut Vec<LossNote>,
 ) {
     let mut stated = Vec::new();
     for history in histories {
         for record in &history.features {
-            let Some(kind) = kind_of(record, &history.features) else {
+            let folds = |hem: &Hem| hem.fold.as_ref().is_some_and(|fold| fold.bend == record.id);
+            let kind = kind_of(record, &history.features)
+                .or_else(|| hems.iter().any(folds).then_some(BEND_KIND));
+            let Some(kind) = kind else {
                 continue;
             };
             let Some(feature) = super::sole_feature_of_record(features, record.id.as_str()) else {

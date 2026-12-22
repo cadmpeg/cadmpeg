@@ -45,6 +45,47 @@ fn the_note_names_each_flange_and_its_reason() {
     assert!(text.contains("#900:7 (no wall)"));
 }
 
+fn rectangle(corners: [[f64; 2]; 4]) -> [[Point2; 2]; 4] {
+    std::array::from_fn(|index| {
+        [corners[index], corners[(index + 1) % 4]].map(|[u, v]| Point2::new(u, v))
+    })
+}
+
+#[test]
+fn the_outline_of_a_flange_is_a_rectangle_along_the_sketch_axes() {
+    let outline = rectangle([[-20.0, 0.0], [-20.0, 18.0], [-70.0, 18.0], [-70.0, 0.0]]);
+    let width = rectangle_width(&outline).expect("a rectangle");
+    assert!((width - 50.0).abs() < TOLERANCE);
+    assert_eq!(rectangle_width(&outline[..3]), None);
+    let trapezium = rectangle([[-20.0, 0.0], [-25.0, 18.0], [-70.0, 18.0], [-70.0, 0.0]]);
+    assert_eq!(rectangle_width(&trapezium), None);
+    let flat = rectangle([[-20.0, 0.0], [-20.0, 0.0], [-70.0, 0.0], [-70.0, 0.0]]);
+    assert_eq!(rectangle_width(&flat), None);
+}
+
+#[test]
+fn a_bend_over_a_part_of_the_edge_states_its_setbacks_where_the_outline_is_as_wide() {
+    let span = |low, high| sheet::BendSpan {
+        length: 100.0,
+        low,
+        high,
+    };
+    let part = span(20.0, 70.0);
+    assert_eq!(width(&span(0.0, 100.0), None), Ok(FlangeWidth::Full));
+    let setback = |value| NonNegativeLength::new(value).map(Dimension::Literal);
+    assert_eq!(
+        width(&part, Some(50.0)),
+        Ok(FlangeWidth::FromEnds {
+            first: setback(20.0),
+            second: setback(30.0),
+        })
+    );
+    for outline in [None, Some(100.0)] {
+        assert!(width(&part, outline).is_err());
+    }
+    assert!(width(&span(-5.0, 45.0), Some(50.0)).is_err());
+}
+
 const STATED_LENGTH: f64 = 12.5;
 const STATED_ANGLE: f64 = 1.25;
 
@@ -273,6 +314,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
         bend: Some(bend_record.to_string()),
         bends: vec![bend_record.to_string()],
         children_disagree: false,
+        outline: None,
         form: Some(Form {
             position: Some(Position::MaterialInside),
             datum: Some(Datum::OuterSharp),

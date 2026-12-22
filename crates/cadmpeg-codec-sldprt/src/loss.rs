@@ -818,6 +818,11 @@ pub(crate) enum SldprtLossCode {
     /// A Convert to Sheet Metal stays native, or holds operands the decoder
     /// does not read.
     DesignSheetConvertUnread,
+    /// A Corner Relief stays native, or holds operands the decoder does not
+    /// read.
+    DesignSheetCornerReliefUnread,
+    /// A Hem stays native, or holds operands the decoder does not read.
+    DesignSheetHemUnread,
     /// A sheet-metal feature states its source kind, as no stored file settles its operands.
     DesignSheetKindNative,
     /// A break corner retains native operands because its corners, size or shape are unproven.
@@ -1497,6 +1502,8 @@ impl SldprtLossCode {
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
+            Self::DesignSheetCornerReliefUnread => "design.sheet-corner-relief-unread",
+            Self::DesignSheetHemUnread => "design.sheet-hem-unread",
             Self::DesignSheetKindNative => "design.sheet-kind-native",
             Self::DesignSheetBreakCornerUnproven => "design.sheet-break-corner-unproven",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
@@ -1977,6 +1984,8 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
+            | Self::DesignSheetCornerReliefUnread
+            | Self::DesignSheetHemUnread
             | Self::DesignSheetKindNative
             | Self::DesignSheetBreakCornerUnproven
             | Self::SketchSecondReading
@@ -2107,6 +2116,8 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
+            | Self::DesignSheetCornerReliefUnread
+            | Self::DesignSheetHemUnread
             | Self::DesignSheetKindNative
             | Self::DesignSheetBreakCornerUnproven
             | Self::DesignNativeValueOmitted
@@ -2834,6 +2845,8 @@ mod tests {
                 "design.sheet-flange-relief-unread",
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
+                "design.sheet-corner-relief-unread",
+                "design.sheet-hem-unread",
                 "design.sheet-kind-native",
                 "design.sheet-break-corner-unproven",
                 "design.flat-pattern-folder-split",

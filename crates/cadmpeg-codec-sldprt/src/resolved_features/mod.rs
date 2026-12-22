@@ -86,6 +86,8 @@ pub(crate) mod component_paths;
 
 pub(crate) mod conversions;
 
+pub(crate) mod corner_reliefs;
+
 pub(crate) mod curves;
 
 pub(crate) mod datums;
@@ -105,12 +107,16 @@ mod endpoints;
 
 pub(crate) mod helix;
 
+pub(crate) mod hems;
+
 pub(crate) mod hole_profile;
 pub(crate) mod holes;
 
 pub(crate) mod hops;
 
 pub(crate) mod lane_cache;
+
+mod lane_objects;
 
 pub(crate) mod lofts;
 

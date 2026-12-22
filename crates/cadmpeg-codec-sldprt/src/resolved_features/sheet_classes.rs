@@ -13,3 +13,7 @@ pub(crate) const GAUGE_TABLE_CLASS: &str = "moSMEnvTableFeat_c";
 pub(crate) const EDGE_FLANGE_CLASS: &str = "moEdgeFlange_c";
 /// A bend: the child of an edge flange or a hem, or a bend of a conversion.
 pub(crate) const BEND_CLASS: &str = "moOneBend_c";
+/// A hem.
+pub(crate) const HEM_CLASS: &str = "moHem_c";
+/// A corner relief.
+pub(crate) const CORNER_RELIEF_CLASS: &str = "moCornerRelief_c";

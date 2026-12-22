@@ -414,6 +414,7 @@ mod tests {
             children_disagree: false,
             form: None,
             picks: None,
+            outline: None,
         };
         let records = vec![
             record(1, "Feature", "Flange", &SHOWN),

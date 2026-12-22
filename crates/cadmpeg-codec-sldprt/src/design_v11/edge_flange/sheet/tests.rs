@@ -153,7 +153,9 @@ fn two_coaxial_cylinders_over_the_whole_edge_are_its_bend() {
             (3.5, Point3::new(0.0, 0.0, 0.0)),
         ],
     );
-    assert!(bend_spans_edge(&brep(&ir), EDGE_START, EDGE_END, 2.0, 1.5));
+    assert!(
+        bend_span(&brep(&ir), EDGE_START, EDGE_END, 2.0, 1.5).is_some_and(|span| span.is_full())
+    );
 }
 
 #[test]
@@ -165,11 +167,11 @@ fn a_cylinder_of_another_radius_is_no_bend() {
             (3.0, Point3::new(0.0, 0.0, 0.0)),
         ],
     );
-    assert!(!bend_spans_edge(&brep(&ir), EDGE_START, EDGE_END, 2.0, 1.5));
+    assert_eq!(bend_span(&brep(&ir), EDGE_START, EDGE_END, 2.0, 1.5), None);
 }
 
 #[test]
-fn a_bend_shorter_than_the_edge_is_no_bend_over_it() {
+fn a_bend_shorter_than_the_edge_states_the_part_it_covers() {
     let ir = cube_with_cylinders(
         Vector3::new(1.0, 0.0, 0.0),
         [
@@ -177,13 +179,11 @@ fn a_bend_shorter_than_the_edge_is_no_bend_over_it() {
             (3.5, Point3::new(0.0, 0.0, 0.0)),
         ],
     );
-    assert!(!bend_spans_edge(
-        &brep(&ir),
-        EDGE_START,
-        [12.0, 0.0, 0.0],
-        2.0,
-        1.5
-    ));
+    let span = bend_span(&brep(&ir), [-1.0, 0.0, 0.0], [12.0, 0.0, 0.0], 2.0, 1.5).expect("a bend");
+    assert!(!span.is_full());
+    assert!((span.length - 13.0).abs() < BEND_TOLERANCE);
+    assert!((span.low - 1.0).abs() < BEND_TOLERANCE);
+    assert!((span.high - 11.0).abs() < BEND_TOLERANCE);
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn a_cylinder_across_the_edge_is_no_bend() {
             (3.5, Point3::new(0.0, 0.0, 0.0)),
         ],
     );
-    assert!(!bend_spans_edge(&brep(&ir), EDGE_START, EDGE_END, 2.0, 1.5));
+    assert_eq!(bend_span(&brep(&ir), EDGE_START, EDGE_END, 2.0, 1.5), None);
 }
 
 #[test]
@@ -207,5 +207,5 @@ fn a_cylinder_far_from_the_edge_is_no_bend() {
             (3.5, Point3::new(0.0, 40.0, 0.0)),
         ],
     );
-    assert!(!bend_spans_edge(&brep(&ir), EDGE_START, EDGE_END, 2.0, 1.5));
+    assert_eq!(bend_span(&brep(&ir), EDGE_START, EDGE_END, 2.0, 1.5), None);
 }

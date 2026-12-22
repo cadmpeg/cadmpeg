@@ -5,10 +5,10 @@ use cadmpeg_core::CodecError;
 
 use crate::design::ops::sheet_metal::{
     AngleRange, BendAllowance, BendEquations, BendQuantity, BendSet, BendSpec, BendTable,
-    BendTableLookup, ConnectBetween, Convert, ConvertBend, ConvertFrom, ConvertRip, CornerCut, CornerRelief,
-    CornerSeamForm, Flange, FlangeHeight, FlangeWidth, Hem, HemForm, KFactorRow, KFactorTable,
-    OutsideGrid, Relief, Rip, RipPath, RipWidth, SheetMetal, SheetMetalKind, SheetMetalRule,
-    StampForm, StampOutline, VertexBend,
+    BendTableLookup, ConnectBetween, Convert, ConvertBend, ConvertFrom, ConvertRip, CornerCut,
+    CornerRelief, CornerSeamForm, Flange, FlangeHeight, FlangeWidth, Hem, HemForm, KFactorRow,
+    KFactorTable, OutsideGrid, Relief, Rip, RipPath, RipWidth, SheetMetal, SheetMetalKind,
+    SheetMetalRule, StampForm, StampOutline, VertexBend,
 };
 
 use super::{Collect, Walk};

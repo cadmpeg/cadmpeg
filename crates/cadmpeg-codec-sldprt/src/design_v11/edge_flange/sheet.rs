@@ -4,9 +4,10 @@
 //! millimetres.
 
 use cadmpeg_ir::math::array::cross;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, Point, Vertex};
 
 pub(super) type Vec3 = [f64; 3];
@@ -250,33 +251,86 @@ impl<'a> Index<'a> {
     }
 }
 
-/// Whether `brep` holds the bend of a flange on the edge from `start` to
-/// `end`: a cylindrical face of radius `inner` and one of radius `inner` plus
-/// `thickness`, each with its axis parallel to the edge and no further from
-/// the edge than twice the outer radius, and each running the whole edge from
-/// one end to the other.
-pub(super) fn bend_spans_edge(
+impl Brep<'_> {
+    /// The radius of the cylinder that carries `face`.
+    pub(in crate::design_v11) fn cylinder_radius(&self, face: &FaceId) -> Option<f64> {
+        let face = self.faces.iter().find(|item| &item.id == face)?;
+        let surface = self.surfaces.iter().find(|item| item.id == face.surface)?;
+        match &surface.geometry {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
+                Some(cylinder.radius().get())
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `face` shares an edge with one of `others`.
+    pub(in crate::design_v11) fn adjacent(&self, face: &FaceId, others: &[&FaceId]) -> bool {
+        let index = Index::new(self);
+        let edges = |id: &FaceId| {
+            self.faces
+                .iter()
+                .filter(|item| &item.id == id)
+                .filter_map(|item| item.loops.boundary())
+                .flat_map(cadmpeg_ir::topology::FaceBoundary::iter)
+                .filter_map(|item| index.loops.get(item.as_str()))
+                .flat_map(|item| item.coedges())
+                .filter_map(|item| index.coedges.get(item.as_str()))
+                .map(|item| item.edge.as_str())
+                .collect::<HashSet<_>>()
+        };
+        let own = edges(face);
+        others.iter().any(|other| !own.is_disjoint(&edges(other)))
+    }
+}
+
+/// The length of an edge, and the part of it that a bend covers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct BendSpan {
+    /// The length of the edge.
+    pub(super) length: f64,
+    /// The start of the bend, from the start of the edge.
+    pub(super) low: f64,
+    /// The end of the bend, from the start of the edge.
+    pub(super) high: f64,
+}
+
+impl BendSpan {
+    /// Whether the bend runs the whole edge from one end to the other.
+    pub(super) fn is_full(&self) -> bool {
+        self.low.abs() <= BEND_TOLERANCE && (self.high - self.length).abs() <= BEND_TOLERANCE
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        (self.low - other.low).abs() <= BEND_TOLERANCE
+            && (self.high - other.high).abs() <= BEND_TOLERANCE
+    }
+}
+
+/// The part of the edge from `start` to `end` that the bend of a flange on it
+/// covers in `brep`: a cylindrical face of radius `inner` and one of radius
+/// `inner` plus `thickness`, each with its axis parallel to the edge and no
+/// further from the edge than twice the outer radius, cover it alike. A bend
+/// over the whole edge comes before a shorter one, and two different shorter
+/// ones state none.
+pub(super) fn bend_span(
     brep: &Brep<'_>,
     start: Vec3,
     end: Vec3,
     inner: f64,
     thickness: f64,
-) -> bool {
-    let Some(direction) = unit(sub(end, start)) else {
-        return false;
-    };
+) -> Option<BendSpan> {
+    let direction = unit(sub(end, start))?;
     let length = dot(sub(end, start), direction);
     let reach = 2.0 * (inner + thickness);
-    let index = Index::new(brep);
+    let index = &Index::new(brep);
     let spans = |radius: f64| {
-        brep.faces.iter().any(|face| {
-            let Some(surface) = index.surfaces.get(face.surface.as_str()) else {
-                return false;
-            };
+        brep.faces.iter().filter_map(move |face| {
+            let surface = index.surfaces.get(face.surface.as_str())?;
             let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) =
                 &surface.geometry
             else {
-                return false;
+                return None;
             };
             let axis = cylinder.frame().axis().as_raw();
             let axis = [axis.x, axis.y, axis.z];
@@ -284,17 +338,22 @@ pub(super) fn bend_spans_edge(
             let origin = [origin.x, origin.y, origin.z];
             let across = sub(origin, start);
             let off = sub(across, scale(direction, dot(across, direction)));
-            (cylinder.radius().get() - radius).abs() <= BEND_TOLERANCE
+            let bends = (cylinder.radius().get() - radius).abs() <= BEND_TOLERANCE
                 && dot(axis, direction).abs() >= 1.0 - PARALLEL_SLACK
-                && dot(off, off).sqrt() <= reach
-                && index
-                    .span(face, start, direction)
-                    .is_some_and(|(low, high)| {
-                        low.abs() <= BEND_TOLERANCE && (high - length).abs() <= BEND_TOLERANCE
-                    })
+                && dot(off, off).sqrt() <= reach;
+            let (low, high) = bends.then(|| index.span(face, start, direction))??;
+            Some(BendSpan { length, low, high })
         })
     };
-    spans(inner) && spans(inner + thickness)
+    let outer = spans(inner + thickness).collect::<Vec<_>>();
+    let covered = spans(inner)
+        .filter(|span| outer.iter().any(|other| other.same(span)))
+        .collect::<Vec<_>>();
+    if let Some(full) = covered.iter().find(|span| span.is_full()) {
+        return Some(*full);
+    }
+    let (first, rest) = covered.split_first()?;
+    rest.iter().all(|other| other.same(first)).then_some(*first)
 }
 
 #[cfg(test)]
