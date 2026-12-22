@@ -56,32 +56,7 @@ fn proofs(listed: &[Listed]) -> Vec<bool> {
     };
     let mut effects = listed.iter().map(effect).collect::<Vec<_>>();
     effects[first] = BodyEffect::First;
-    // A join, pattern or cut of the sole design body keeps that body: a
-    // separate design body has an entry of its own. An unknown later feature
-    // can remove such a body and its entry.
-    let known_from = effects
-        .iter()
-        .rposition(|effect| *effect == BodyEffect::Unknown)
-        .map_or(0, |index| index + 1);
-    loop {
-        let proved = single_body_before(&effects, Some(1));
-        let mut changed = false;
-        for (index, single) in proved.iter().enumerate() {
-            if *single
-                && index >= known_from
-                && matches!(
-                    effects[index],
-                    BodyEffect::MayMergeOrRemove | BodyEffect::MaySplit
-                )
-            {
-                effects[index] = BodyEffect::InPlace;
-                changed = true;
-            }
-        }
-        if !changed {
-            return proved;
-        }
-    }
+    single_body_before(&effects, Some(1))
 }
 
 /// Whether the active feature can create the first body of a part.
@@ -120,10 +95,12 @@ fn effect(entry: &Listed) -> BodyEffect {
             | "JMMultiSweepProtrusionFunction"
             | "JMHelixProtrusionFunction"
             | "JMLoftedProtrusionFunction" => BodyEffect::MayMergeOrRemove,
-            "JMCutoutFunction" | "JMHoleFunction" | "JMThinwallAssocFunctionNew" => {
-                BodyEffect::MaySplit
-            }
-            "JMRoundFunction" | "JMChamferFunction" => BodyEffect::InPlace,
+            // A design body can have separate regions, so a cut adds no design body.
+            "JMCutoutFunction"
+            | "JMHoleFunction"
+            | "JMThinwallAssocFunctionNew"
+            | "JMRoundFunction"
+            | "JMChamferFunction" => BodyEffect::InPlace,
             _ => BodyEffect::Unknown,
         },
         _ => BodyEffect::Unknown,
@@ -161,6 +138,14 @@ mod tests {
         cuts[1].kind = cuts[2].kind.clone();
         cuts[3].kind = crate::features::Kind::Group;
         assert_eq!(super::proofs(&cuts), [false, true, true, true]);
+        let mut joins = listed.clone();
+        joins[2].kind = joins[1].kind.clone();
+        assert_eq!(super::proofs(&joins), [false, true, false, true]);
+        let mut cut_between = listed.clone();
+        cut_between.swap(1, 2);
+        assert_eq!(super::proofs(&cut_between), [false, true, true, true]);
+        cut_between[3].kind = cut_between[2].kind.clone();
+        assert_eq!(super::proofs(&cut_between), [false, true, true, false]);
         let mut cut_first = listed;
         cut_first.swap(0, 2);
         assert_eq!(super::proofs(&cut_first), [false; 4]);
