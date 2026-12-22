@@ -5,7 +5,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use super::{
     parse_model_root, parse_parameter_table, project_model_nodes, resolve_scopes, BrepSegmentName,
     BrepSegmentRole, ParameterScope, PmDcModelRoot, PmDcModelRootPayload, PmDcParameterTable,
-    PmDcParameterTablePayload, FLAT_PATTERN_KIND, MODEL_ROOT_TYPE, PARAMETER_TABLE_TYPE,
+    PmDcParameterTablePayload, MODEL_ROOT_TYPE, PARAMETER_TABLE_TYPE,
 };
 use crate::pmdc::PmDcReference;
 use crate::record_identity::{Located, RecordTypeId};
@@ -251,7 +251,7 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
         ));
         assert_eq!(
             features[0].native(&crate::feature::operation::Operations::new()),
-            Some(FLAT_PATTERN_KIND)
+            None
         );
     });
 

@@ -18,7 +18,12 @@ fn decode_against(
     occupy: impl FnOnce(&mut DecodeContext<'_>, cadmpeg_ir::ids::IdentityKey),
 ) -> cadmpeg_ir::codec::DecodeResult {
     with_expand(scan, |expand| {
-        let mut context = DecodeContext::new(scan, expand).expect("transaction");
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            scan,
+            expand,
+        )
+        .expect("transaction");
         let identity = scan.objects[0].identity().expect("framed object");
         let key = context.checked_object_key(identity, 0).expect("object key");
         occupy(&mut context, key);
@@ -115,7 +120,12 @@ fn a_given_up_record_past_the_codec_retention_cap_keeps_its_bytes_in_its_part() 
     let scan = scan_with_objects(&[object]);
     let range = scan.objects[0].range();
     let result = with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction");
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
         context
             .set_retention_limits(0, 0)
             .expect("test retention limits");
@@ -162,7 +172,12 @@ fn a_design_that_is_not_built_leaves_the_arenas_empty_and_charges_one_loss() {
         &crate::test_support::cage_payload(),
     )]);
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction");
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
         context.decode_geometry().expect("the cage decodes");
         // The document has no root product before `commit` installs it.
         let charged = context.report.typed_losses.len();

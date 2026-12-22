@@ -11,7 +11,7 @@ use cadmpeg_core::CodecError;
 
 use super::{EmittedProjectionHost, ProjectedBrep, ProjectedSink};
 use crate::xt::emitted::replay_solves::{
-    CompactInputKey, KeySink, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
+    CompactInputKey, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
 };
 use crate::xt::identity::XtScopeRole;
 use cadmpeg_ir::annotations::AnnotationBuilder;
@@ -340,104 +340,19 @@ pub fn refine_intersection_charts(
         }
         Some(())
     };
-    let state = solves.and_then(ReplaySolves::version);
     let _digest_scope = SurfaceDigestScope::for_surfaces(&brep.surfaces);
-    let refined = if let Some(state) = state {
+    let refined = {
         let keyed: Vec<_> = charts
             .iter()
             .map(|chart| {
-                let mut key = CompactInputKey::default();
-                let key = chart_key(&mut key, chart.1, chart.2, chart.3).map(|()| key);
+                let key = solves.and_then(|_| {
+                    let mut key = CompactInputKey::default();
+                    chart_key(&mut key, chart.1, chart.2, chart.3).map(|()| key)
+                });
                 (chart, key)
             })
             .collect();
         ordered_fits(ctx, solves, &keyed, |ctx, &(chart, key)| {
-            let _worker_digest_scope = SurfaceDigestScope::for_surfaces(&brep.surfaces);
-            let eval = || {
-                let rolling = RollingSides {
-                    ctx,
-                    index: &rolling_index,
-                    solved_spines,
-                };
-                let vertices = ends(chart.1).map_or_else(Vec::new, Vec::from);
-                let memo: RollingMemo<'_, '_> = std::cell::RefCell::default();
-                let mut balls = [None, None];
-                for (slot, side) in chart.2.iter().enumerate() {
-                    if let Side::Ball(construction) = side {
-                        let Some(ball) = rolling.blend(construction, &vertices, 0, &memo)? else {
-                            return Ok(None);
-                        };
-                        balls[slot] = Some(ball);
-                    }
-                }
-                for blend in memo.borrow().values().flatten() {
-                    blend.reset_seed();
-                }
-                let support = |slot: usize| -> Option<Support<'_, '_, '_>> {
-                    Some(match chart.2[slot] {
-                        Side::Surface(surface) => Support::Analytic(surface),
-                        Side::Ball(construction) => {
-                            let ball = balls[slot].as_deref()?;
-                            let Side::Surface(other) = chart.2[1 - slot] else {
-                                return Some(Support::Pipe(ball));
-                            };
-                            let touched = rolling_index
-                                .blends
-                                .get(construction)?
-                                .supports()
-                                .iter()
-                                .position(|support| {
-                                    support.as_ref().and_then(|support| {
-                                        rolling_index.surfaces.get(&support.surface)
-                                    }) == Some(&other)
-                                });
-                            match touched {
-                                Some(touched) => Support::Track(ball, touched),
-                                None => Support::Pipe(ball),
-                            }
-                        }
-                    })
-                };
-                let (Some(first), Some(second)) = (support(0), support(1)) else {
-                    return Ok(None);
-                };
-                let (on_sup, first_feet) =
-                    super::super::chart_refine::stored_on_supports_with_feet(
-                        ctx,
-                        chart.1,
-                        [first, second],
-                    )?;
-                if on_sup {
-                    return Ok(None);
-                }
-                for blend in memo.borrow().values().flatten() {
-                    blend.reset_seed();
-                }
-                let ch = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart.1.clone()));
-                let Some(solved) = ReplaySolves::refine_chart_with_feet(
-                    solves,
-                    ctx,
-                    &ch,
-                    [first, second],
-                    first_feet,
-                )?
-                else {
-                    return Ok(None);
-                };
-                let reaches = match (ends(chart.1), ends(&solved.curve)) {
-                    (Some(stored), Some(solved)) => {
-                        stored[0].distance(solved[0]) <= chart.3
-                            && stored[1].distance(solved[1]) <= chart.3
-                    }
-                    _ => false,
-                };
-                Ok((reaches && solved.chord_error_mm <= chart.3).then_some(solved))
-            };
-            let solved = state.chart_arc(ctx, key, eval)?;
-            Ok::<_, CodecError>(solved.map(|solved| (chart.0, solved)))
-        })?
-    } else {
-        ordered_fits(ctx, solves, &charts, |ctx, chart| {
             let _worker_digest_scope = SurfaceDigestScope::for_surfaces(&brep.surfaces);
             let eval = || {
                 let rolling = RollingSides {
@@ -518,12 +433,9 @@ pub fn refine_intersection_charts(
                 };
                 Ok((reaches && solved.chord_error_mm <= chart.3).then_some(solved))
             };
-            let solved = if let Some(solves) = solves {
-                let mut key = CompactInputKey::default();
-                let key = chart_key(&mut key, chart.1, chart.2, chart.3).map(|()| key);
-                solves.chart_arc_shared(ctx, key, eval)?
-            } else {
-                eval()?
+            let solved = match solves {
+                Some(solves) => solves.chart_arc_shared(ctx, key, eval)?,
+                None => eval()?,
             };
             Ok::<_, CodecError>(solved.map(|solved| (chart.0, solved)))
         })?
@@ -2370,7 +2282,6 @@ where
                           face: &cadmpeg_ir::topology::Face|
      -> Option<()> {
         key.clear();
-        key.text(face.id.as_str())?;
         index.face_blend_inputs(
             key,
             construction,
@@ -2428,7 +2339,6 @@ where
     };
     let solve = |ctx: &DecodeContext<'_>,
                  position: usize,
-                 state: Option<&crate::xt::emitted::replay_solves::StateVersion>,
                  pre_key: Option<Option<CompactInputKey>>| {
         let Some((surface, construction, face, blend, signed_radius)) = target_face(position)
         else {
@@ -2756,7 +2666,7 @@ where
             Ok((Some(cache), issue))
         };
         let _worker_digest_scope = SurfaceDigestScope::for_surfaces(surfaces);
-        let fit = if let Some(state) = state {
+        let fit = if let Some(solves) = solves {
             let key = match pre_key {
                 Some(key) => key,
                 None => {
@@ -2764,11 +2674,20 @@ where
                     build_face_key(&mut key, construction, face).map(|()| key)
                 }
             };
-            state.face(ctx, key, run)?
+            solves.face_shared(ctx, key, run)?
         } else {
             std::sync::Arc::new(run()?)
         };
         let (cache, issue) = &*fit;
+        let issue = issue.clone().map(|mut issue| {
+            match &mut issue {
+                BlendCacheIssue::Approximate { face: id, .. }
+                | BlendCacheIssue::Unsolved { face: id, .. } => {
+                    *id = face.id.clone();
+                }
+            }
+            issue
+        });
         Ok((
             cache.as_ref().map(|cache| {
                 (
@@ -2779,13 +2698,12 @@ where
                     cache.fit_tolerance,
                 )
             }),
-            issue.clone(),
+            issue,
         ))
     };
-    let state = solves.and_then(ReplaySolves::version);
     let _digest_scope = SurfaceDigestScope::for_surfaces(surfaces);
     let mut caches = Vec::new();
-    let outcomes = if let Some(state) = state {
+    let outcomes = if solves.is_some() {
         let keyed: Vec<_> = positions
             .iter()
             .map(|&pos| {
@@ -2798,13 +2716,9 @@ where
                 }
             })
             .collect();
-        ordered_fits(ctx, solves, &keyed, |ctx, &(pos, key)| {
-            solve(ctx, pos, Some(state), key)
-        })?
+        ordered_fits(ctx, solves, &keyed, |ctx, &(pos, key)| solve(ctx, pos, key))?
     } else {
-        ordered_fits(ctx, solves, positions, |ctx, &pos| {
-            solve(ctx, pos, None, None)
-        })?
+        ordered_fits(ctx, solves, positions, |ctx, &pos| solve(ctx, pos, None))?
     };
     for (position, (cache, issue)) in positions.iter().zip(outcomes) {
         caches.extend(cache);

@@ -16,6 +16,7 @@ use super::selections::{
     is_component_vector_selector, is_component_vector_selector_for_role, sweep_section_source_at,
     COMPACT_EDGE_VECTOR_MARKER,
 };
+use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget};
 use crate::carchive::rules::endspec::{up_to_vertex_handle_tail, POINT_BYTES};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::extrusion_end_spec_header as end_spec;
@@ -57,8 +58,17 @@ pub(crate) enum Termination {
         reference: FaceReference,
         /// The surface selection that holds the face.
         selection: Option<String>,
+        /// The face where only the archive walk read it.
+        walked: Option<WalkedFace>,
         identity: String,
     },
+}
+
+/// A face by the `FACE_ID_2001` list of its reference: a face of this part, or of `foreign`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedFace {
+    pub(crate) list: Vec<u32>,
+    pub(crate) foreign: Option<ForeignEntity>,
 }
 
 /// A lane reference with its fallback or a resolved consensus reference.
@@ -249,26 +259,26 @@ pub(crate) struct StartOffset {
     pub(crate) span: Option<[f64; 3]>,
 }
 
-/// The end specs whose reversal word is `1`, by extrusion record id.
+/// The end specs whose reversal word is `1`, by extrusion record id. `walked` holds the end specs
+/// of the lane walks.
 pub(crate) fn reversed_end_specs(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    walked: &WalkedStartTags,
 ) -> Result<HashMap<String, Vec<EndSpecAnchor>>, cadmpeg_core::CodecError> {
-    Ok(
-        end_specs(ctx, histories, lanes, &WalkedStartTags::default())?
-            .anchors
-            .into_iter()
-            .map(|(record, anchors)| {
-                let reversed = anchors
-                    .into_iter()
-                    .flatten()
-                    .filter(|anchor| anchor.reversed)
-                    .collect();
-                (record, reversed)
-            })
-            .collect(),
-    )
+    Ok(end_specs(ctx, histories, lanes, walked)?
+        .anchors
+        .into_iter()
+        .map(|(record, anchors)| {
+            let reversed = anchors
+                .into_iter()
+                .flatten()
+                .filter(|anchor| anchor.reversed)
+                .collect();
+            (record, reversed)
+        })
+        .collect())
 }
 
 /// What the end specs of an extrusion state in every lane that holds it.
@@ -749,6 +759,15 @@ fn end_specs(
                     }
                 }
             }
+            if candidates.is_empty() {
+                let mut ends = walked
+                    .ends(&lane.id)
+                    .iter()
+                    .filter(|walked| (start..end).contains(&walked.kind_at));
+                if let (Some(walked), None) = (ends.next(), ends.next()) {
+                    candidates.extend(walked_end(lane, feature_id, lane_key, lane_index, walked));
+                }
+            }
             let grouped = (grouped_blind.get(feature_id.as_str()) == Some(&1)).then_some((
                 Termination::Blind { depth_m: None },
                 None,
@@ -1093,6 +1112,7 @@ fn compact_termination_face_vote(
             canonical: canonical_reference,
         },
         selection: selection.map(|selection| selection.id.clone()),
+        walked: None,
         identity,
     }
 }
@@ -1970,6 +1990,72 @@ fn compact_extrusion_two_direction_blind_at(payload: &[u8], offset: usize) -> Op
         return None;
     }
     compact_extrusion_second_direction_code(payload, offset)
+}
+
+/// The termination of an end spec that the archive walk read in a form that the compact scan does
+/// not know: a one-direction traversal, or an end at one face or vertex.
+fn walked_end(
+    lane: &FeatureInputLane,
+    feature_id: &str,
+    lane_key: &str,
+    lane_index: usize,
+    walked: &WalkedEndSpec,
+) -> Option<(Termination, Option<EndSpecAnchor>, Option<[f64; 3]>)> {
+    let payload = &lane.native_payload;
+    let offset = walked.header.checked_sub(end_spec::ZERO_AFTER_CLASS)?;
+    let word = |at: usize| View::u32_le_at(payload, offset + at);
+    let kind = View::u32_le_at(payload, walked.kind_at)?;
+    let one_direction = word(end_spec::DIRECTION_COUNT)? == 1;
+    let termination = match (kind, &walked.target) {
+        (1, _) if one_direction => Termination::ThroughAll,
+        (2, _) if one_direction => Termination::ThroughNext,
+        (3, Some(WalkedEndTarget::Vertex { at })) => Termination::ToVertex {
+            reference: format!("sldprt:feature-input:point-ref:{lane_key}:{at}"),
+            point: stored_vertex_point(payload, *at, walked.end),
+        },
+        (
+            4,
+            Some(WalkedEndTarget::Face {
+                marker,
+                list,
+                foreign,
+            }),
+        ) => {
+            let mut vote = compact_termination_face_vote(
+                FaceCondition::ToFace,
+                lane,
+                feature_id,
+                lane_key,
+                *marker,
+            );
+            if let (
+                Termination::Face {
+                    selection: None,
+                    walked,
+                    identity,
+                    ..
+                },
+                Some(list),
+            ) = (&mut vote, list)
+            {
+                // Each lane writes the reference at an offset of its own; the list is the face's.
+                *identity = format!("{foreign:?}:{list:?}");
+                *walked = Some(WalkedFace {
+                    list: list.clone(),
+                    foreign: foreign.clone(),
+                });
+            }
+            vote
+        }
+        _ => return None,
+    };
+    let anchor = EndSpecAnchor {
+        lane: lane_index,
+        offset,
+        reversed: word(end_spec::REVERSAL)? == 1,
+        outside: word(end_spec::BOOLEAN_WORD)? == 1,
+    };
+    Some((termination, Some(anchor), None))
 }
 
 /// Mid-plane is one symmetric extent in either direction count; the stored

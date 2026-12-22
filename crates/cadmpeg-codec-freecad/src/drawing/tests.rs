@@ -93,7 +93,7 @@ pub(crate) fn recovers_techdraw_page_template_and_view_graph() {
     let drawings = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<crate::native::DrawingRecord>("drawings")
         .expect("drawings");
@@ -254,7 +254,7 @@ fn a_template_link_of_a_view_is_an_option() {
     let native_drawings = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<crate::native::DrawingRecord>("drawings")
         .expect("drawings");
@@ -988,7 +988,7 @@ fn retains_unknown_techdraw_runtime_types_only_in_native_records() {
     let drawings = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<crate::native::DrawingRecord>("drawings")
         .expect("drawings");
@@ -1082,7 +1082,7 @@ fn decodes_python_page_kind_with_views_and_template() {
     let drawings = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native namespace")
         .arena_as::<crate::native::DrawingRecord>("drawings")
         .expect("drawing records");

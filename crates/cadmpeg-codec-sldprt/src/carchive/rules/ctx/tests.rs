@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::super::super::reader::{Reader, V};
+use super::super::super::reader::{ComponentPath, Reader, V};
 use crate::test_support::carchive::{
     inline_declaration, old_context_component, put_empty_cstring, put_u32, reader_over,
 };
@@ -496,4 +496,99 @@ fn a_loop_whose_context_component_holds_its_entity_keeps_its_byte_and_null_point
         &next_context(&[0, 0, 0, 0]),
     );
     assert_eq!(read_object_at(&bytes, "moCompLoop_c", 10000), Ok(end + 3));
+}
+
+/// A `moReferenceChain_c` object of one level: the document pointer `document`, the instance name
+/// `instance` and the configuration name `configuration`.
+fn reference_chain(document: &[u8], instance: &str, configuration: &str) -> Vec<u8> {
+    let mut bytes = declare("moReferenceChain_c");
+    bytes.extend([0, 0]);
+    bytes.extend(declare("moExtFeatureList_c"));
+    put_u32(&mut bytes, 1);
+    bytes.extend(declare("moExtFeature_c"));
+    bytes.extend(document);
+    bytes.extend([0, 0, 3, 0, 0, 1, 2, 3, 4]);
+    for _ in 0..3 {
+        put_empty_cstring(&mut bytes);
+    }
+    bytes.push(0);
+    put_empty_cstring(&mut bytes);
+    put_u32(&mut bytes, u32::MAX);
+    bytes.push(0);
+    put_u32(&mut bytes, 24);
+    bytes.extend(declare("moCStringHandle_c"));
+    put_cstring(&mut bytes, instance);
+    bytes.extend([0, 0]);
+    put_u32(&mut bytes, u32::MAX);
+    put_u32(&mut bytes, 0x3f4);
+    put_cstring(&mut bytes, configuration);
+    put_u32(&mut bytes, u32::MAX);
+    bytes
+}
+
+/// A `moContextChainComponent_c` object with `chain`: of form A, or of form B where `own`.
+fn context_component(chain: &[u8], own: bool) -> Vec<u8> {
+    let mut bytes = declare("moContextChainComponent_c");
+    bytes.extend([2, 0]);
+    bytes.extend(chain);
+    // The component is a back-reference; u16 0 and the kind 4 follow it.
+    bytes.extend([1, 0, 0, 0, 4, 0]);
+    for word in [1, 0, 157] {
+        put_u32(&mut bytes, word);
+    }
+    if own {
+        for _ in 0..2 {
+            bytes.extend([1, 0, 0]);
+            bytes.extend([0; 24]);
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.push(0);
+        }
+        bytes.extend([0; 24]);
+    } else {
+        put_u32(&mut bytes, 157);
+        bytes.extend([0; 28]);
+        bytes.extend([0xff; 16]);
+        bytes.extend([0; 20]);
+    }
+    bytes
+}
+
+#[test]
+fn a_context_component_gives_the_place_of_its_entity_or_of_the_part() {
+    let mut document = declare("moCStringHandle_c");
+    put_cstring(&mut document, "C:\\work\\Rig.SLDASM");
+    let mut bytes = context_component(&reference_chain(&document, "Plate-2", "Default"), false);
+    // The five declarations before the document's object take two indices each.
+    let shared = 9_u16;
+    bytes.extend(context_component(
+        &reference_chain(&shared.to_le_bytes(), "Belt-1", ""),
+        true,
+    ));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(17000));
+    for _ in 0..2 {
+        reader
+            .ptr(Some(&["moContextChainComponent_c"]))
+            .expect("a component");
+    }
+    assert_eq!(reader.p, bytes.len());
+    let places = reader
+        .contexts
+        .iter()
+        .map(|context| (context.own, (*context.path).clone()))
+        .collect::<Vec<_>>();
+    let place = |instance: &str, configuration: Option<&str>| ComponentPath {
+        assembly: "C:\\work\\Rig.SLDASM".into(),
+        instances: vec![instance.into()],
+        configuration: configuration.map(str::to_owned),
+    };
+    assert_eq!(
+        places,
+        [
+            (false, place("Plate-2", Some("Default"))),
+            (true, place("Belt-1", None)),
+        ]
+    );
 }

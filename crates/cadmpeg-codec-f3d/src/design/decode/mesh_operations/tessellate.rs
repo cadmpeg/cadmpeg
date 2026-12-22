@@ -1,7 +1,7 @@
 use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
 use crate::layout::mesh_tessellate_operand as operand;
 use crate::layout::mesh_tessellate_scope_prefix as prefix;
-use cadmpeg_core::decode::{bounded_len, DecodeContext};
+use cadmpeg_core::decode::{bounded_count, DecodeContext};
 use cadmpeg_core::CodecError;
 
 const TAIL: [u8; 6] = [1, 1, 0, 0, 0, 0];
@@ -124,10 +124,10 @@ pub(crate) fn read_scope(
             Err(error) => return Ok(Err(error)),
         };
         parsed.operand_count = Some(declared);
-        let Some(count) = bounded_len(u64::from(declared), 1, bytes.len() - cursor.at) else {
+        let Some(count) = bounded_count(u64::from(declared), 1, bytes.len() - cursor.at) else {
             return Ok(Err(MeshOperationFraming("tessellate operand count")));
         };
-        parsed.operands = ctx.alloc_filled(count, None, "F3D mesh tessellate operands")?;
+        parsed.operands = ctx.alloc_filled_bounded(count, None, "F3D mesh tessellate operands")?;
         for operand in &mut parsed.operands {
             match cursor.reference("tessellate operand reference") {
                 Ok(reference) => *operand = Some(reference),

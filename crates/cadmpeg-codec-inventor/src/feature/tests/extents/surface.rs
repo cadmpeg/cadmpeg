@@ -1153,3 +1153,29 @@ fn surface_extrusion_over_a_solid_body_refuses_other_slot_14_forms() {
     )
     .is_none());
 }
+
+#[test]
+fn symmetric_distance_surface_extrusion_preserves_extent_and_sheet_output() {
+    let operation = build_extent_extrusion(
+        ExtentCase {
+            output: Output::Surface,
+            operation: 5,
+            extent: 2,
+            symmetric: true,
+            solid_input: SolidInput::None,
+            plane_side_assumed: false,
+            slot_count: 31,
+        },
+        &[],
+        Vec::new(),
+        IDENTITY_MATRIX,
+        |_| {},
+        |_, _, _, _| {},
+    )
+    .expect("symmetric sheet extrusion");
+    let Operation::Extrude { solid, extent, .. } = operation else {
+        panic!("extrusion");
+    };
+    assert!(!solid);
+    assert!(matches!(extent.as_ref(), Extent::Symmetric(_)));
+}

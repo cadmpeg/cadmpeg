@@ -98,6 +98,7 @@ impl EncoderBackend for PerFileEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -377,6 +378,7 @@ impl EncoderBackend for HeldRecordsEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -530,6 +532,7 @@ impl EncoderBackend for PlannedDocuments {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -590,13 +593,14 @@ impl EncoderBackend for LoweringPerFile {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
         let mut body = HeldRecordsEncoder {
             refused: self.refused,
         }
-        .plan_resolved(ctx, input, ())?;
+        .plan_resolved(ctx, token, input, ())?;
         let feature = &input.ir.design.features[0].id;
         if self.reporting.contains(&key(feature.as_str())) {
             let mut rows = reported_lowering();
@@ -752,7 +756,7 @@ const LINKED: &str = "test:loose@1:records#linked";
 fn each_output_charges_a_record_with_its_own_needs() {
     let mut ir = two_file_document_with_records();
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records(
             "records",
             vec![crate::native::NativeRecord::new(
@@ -903,7 +907,7 @@ fn an_output_holds_no_carrier_that_only_a_dropped_record_reached() {
     let surface = free.id.as_str().to_owned();
     ir.geometry.surfaces.push(free);
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records(
             "unknowns",
             vec![crate::native::NativeRecord::new(
@@ -952,6 +956,7 @@ impl EncoderBackend for PerFileCatalogEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
@@ -1385,6 +1390,7 @@ impl EncoderBackend for EditedEncoder {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
