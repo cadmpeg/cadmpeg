@@ -170,3 +170,33 @@ fn a_circular_mode_record_reads_its_value_and_the_values_after_it() {
         } if values == &[0xffff_ffff]
     ));
 }
+
+#[test]
+fn a_native_pattern_reports_the_missing_axis_boundary() {
+    let source = circular(Vec::new());
+    assert_eq!(
+        super::native_reason(&source, |_| None),
+        "its tail states no resolved work axis; a selected edge or face axis needs a resolved pick and witness line"
+    );
+}
+
+#[test]
+fn a_native_pattern_reports_the_control_guard_first() {
+    let mut source = circular(Vec::new());
+    source.control = 1;
+    assert_eq!(
+        super::native_reason(&source, |_| None),
+        "its control byte states no field layout"
+    );
+}
+
+#[test]
+fn unqualified_tail_count_copies_are_checked_as_values() {
+    let mut slots = vec![reference(0); 6];
+    slots.push(crate::pmdc::PmDcReference::new(8, false).expect("count word"));
+    slots.push(reference(19));
+    let source = circular(slots);
+    assert_eq!(tail_slots(&source).collect::<Vec<_>>(), vec![7]);
+    assert!(super::count_copies_match(&source, 8));
+    assert!(!super::count_copies_match(&source, 7));
+}
