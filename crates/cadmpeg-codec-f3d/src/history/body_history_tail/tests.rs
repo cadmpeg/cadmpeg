@@ -818,123 +818,65 @@ fn revision_history() -> (AsmHistory, [Vec<(i64, i64)>; 3]) {
 
 fn revision_rows(found: StateRevisions<'_>) -> Vec<(i64, i64)> {
     (0..=11)
-        .filter_map(|slot| Some((slot, *found.get(slot)?)))
+        .filter_map(|slot| Some((slot, found.get(slot)?)))
         .collect()
 }
 
-/// Every sequence of two comparisons over three states.
+/// Every sequence of two comparisons of a state with the next one.
 #[test]
 fn state_revisions_do_not_depend_on_the_earlier_comparisons() {
     let (history, revisions) = revision_history();
     let state = |rank: usize| &history.states()[2 - rank];
-    let pairs = (0..3)
-        .flat_map(|before| (0..3).map(move |after| (before, after)))
-        .collect::<Vec<_>>();
-    for first in &pairs {
-        for second in &pairs {
+    for first in 0..2 {
+        for second in 0..2 {
             let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
             let mut replay = Revisions::new(&history);
-            for &(before, after) in [first, second] {
-                let older = revision_rows(replay.at(state(before), &work).unwrap());
-                let newer =
-                    revision_rows(replay.after(state(before), state(after), &work).unwrap());
-                assert_eq!(older, revisions[before], "{first:?} then {second:?}");
-                assert_eq!(newer, revisions[after], "{first:?} then {second:?}");
+            for before in [first, second] {
+                let [older, newer] = replay
+                    .pair(state(before), state(before + 1), &work)
+                    .unwrap()
+                    .map(revision_rows);
+                assert_eq!(older, revisions[before], "{first} then {second}");
+                assert_eq!(newer, revisions[before + 1], "{first} then {second}");
             }
         }
     }
 }
 
 #[test]
-fn a_comparison_pays_for_the_replay_from_the_oldest_state_again() {
+fn a_state_compares_only_with_the_state_after_it() {
     let (history, _) = revision_history();
-    let [newest, middle, _] = history.states() else {
+    let [newest, _, oldest] = history.states() else {
         panic!("three states");
     };
-    // The oldest state costs 3 units, the middle 1 and the newest 3.
-    let work = WorkBudget::new(100);
+    let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
     let mut replay = Revisions::new(&history);
-    replay.at(middle, &work).unwrap();
-    assert_eq!(work.remaining(), 96);
-    replay.after(middle, newest, &work).unwrap();
-    assert_eq!(work.remaining(), 93);
-    replay.at(middle, &work).unwrap();
-    assert_eq!(work.remaining(), 89, "an older state restarts the replay");
-    replay.after(middle, newest, &work).unwrap();
-    assert_eq!(work.remaining(), 86);
-    replay.at(newest, &work).unwrap();
-    assert_eq!(work.remaining(), 86, "the last state asked for is paid");
-
-    let work = WorkBudget::new(10);
-    let mut replay = Revisions::new(&history);
-    replay.at(middle, &work).unwrap();
-    replay.after(middle, newest, &work).unwrap();
-    assert!(replay.at(middle, &work).is_none());
-    assert!(work.exhausted());
+    assert!(replay.pair(oldest, newest, &work).is_none());
+    assert!(replay.pair(newest, oldest, &work).is_none());
 }
 
-/// Each request charges and refuses as a replay that holds one state at a
-/// time, for every budget and with a state outside the chain.
 #[test]
-fn state_revisions_charge_as_a_replay_of_one_state_at_a_time() {
-    /// The replay that a request for the state of rank `rank` pays for.
-    fn replayed(
-        history: &AsmHistory,
-        applied: &mut usize,
-        rank: Option<usize>,
-        work: &WorkBudget,
-    ) -> Option<usize> {
-        let rank = rank?;
-        if *applied > rank + 1 {
-            *applied = 0;
-        }
-        while *applied <= rank {
-            let delta = history.states()[2 - *applied].transition.as_ref()?;
-            if !work.charge_by(work_units(
-                delta.records.deleted.len() + delta.record_revisions.len(),
-            )) {
-                return None;
-            }
-            *applied += 1;
-        }
-        Some(rank)
-    }
+fn a_comparison_pays_only_for_the_states_it_replays() {
+    let (history, _) = revision_history();
+    let [newest, middle, oldest] = history.states() else {
+        panic!("three states");
+    };
+    // The oldest state has 3 changed slots and the middle state 1.
+    let work = WorkBudget::new(100);
+    let mut replay = Revisions::new(&history);
+    replay.pair(oldest, middle, &work).unwrap();
+    assert_eq!(work.remaining(), 97);
+    replay.pair(middle, newest, &work).unwrap();
+    assert_eq!(work.remaining(), 96);
+    replay.pair(middle, newest, &work).unwrap();
+    assert_eq!(work.remaining(), 96, "the state is already replayed");
+    replay.pair(oldest, middle, &work).unwrap();
+    assert_eq!(work.remaining(), 93, "an older state restarts the replay");
 
-    let (history, revisions) = revision_history();
-    let outside = history.states()[1].clone();
-    let ranks = [Some(0), Some(1), Some(2), None];
-    let pairs = ranks
-        .into_iter()
-        .flat_map(|before| ranks.into_iter().map(move |after| (before, after)))
-        .collect::<Vec<_>>();
-    assert_eq!(history.states_oldest_first(), Some(vec![2, 1, 0]));
-    let state = |rank: Option<usize>| rank.map_or(&outside, |rank| &history.states()[2 - rank]);
-    // Four requests cost at most 7 units each.
-    for limit in 0..=28 {
-        for first in &pairs {
-            for second in &pairs {
-                let context = format!("{limit} units, {first:?} then {second:?}");
-                let expected_work = WorkBudget::new(limit);
-                let work = WorkBudget::new(limit);
-                let mut applied = 0;
-                let mut replay = Revisions::new(&history);
-                for &(before, after) in [first, second] {
-                    for (rank, newer) in [(before, false), (after, true)] {
-                        let expected = replayed(&history, &mut applied, rank, &expected_work)
-                            .map(|rank| revisions[rank].clone());
-                        let found = if newer {
-                            replay.after(state(before), state(after), &work)
-                        } else {
-                            replay.at(state(before), &work)
-                        };
-                        assert_eq!(found.map(revision_rows), expected, "{context}");
-                        assert_eq!(work.remaining(), expected_work.remaining(), "{context}");
-                        assert_eq!(work.exhausted(), expected_work.exhausted(), "{context}");
-                    }
-                }
-            }
-        }
-    }
+    let work = WorkBudget::new(3);
+    let mut replay = Revisions::new(&history);
+    assert!(replay.pair(middle, newest, &work).is_none());
+    assert!(work.exhausted());
 }
 
 #[test]
@@ -1321,7 +1263,7 @@ fn body_record_equality_ignores_attribute_links_and_native_keys_and_keeps_change
             let found = versions.at(&history.states()[index], &budget).unwrap();
             for slot in topology(false).slots() {
                 assert_eq!(
-                    found.get(slot),
+                    found.get(&slot),
                     Some(&(slot + offset)),
                     "state {index}, slot {slot}"
                 );

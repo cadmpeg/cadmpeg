@@ -1373,61 +1373,6 @@ impl AsmHistoricalTransition {
         );
         Ok(())
     }
-
-    fn apply_versions(
-        &self,
-        versions: &mut Vec<AsmEntityVersion>,
-    ) -> Result<(), AsmTransitionError> {
-        self.check_revision_coverage()?;
-        let mut old = versions.iter().peekable();
-        let mut inserted = self.records.inserted.iter().peekable();
-        for revision in &self.record_revisions {
-            while old
-                .peek()
-                .is_some_and(|row| row.entity_ref < revision.entity_ref)
-            {
-                old.next();
-            }
-            let previous = old
-                .peek()
-                .filter(|row| row.entity_ref == revision.entity_ref);
-            if inserted
-                .peek()
-                .is_some_and(|&&key| key == revision.entity_ref)
-            {
-                if previous.is_some() {
-                    return Err(AsmTransitionError::InsertedPresent);
-                }
-                inserted.next();
-            } else if previous.is_none_or(|row| row.record_ref == revision.record_ref) {
-                return Err(AsmTransitionError::InvalidUpdate);
-            }
-        }
-        if self.record_revisions.is_empty() && self.records.deleted.is_empty() {
-            return Ok(());
-        }
-        if !ordered_keys(versions) {
-            return Err(AsmTransitionError::UnsortedFamily);
-        }
-        replace_key_runs(
-            versions,
-            |row| row.entity_ref,
-            self.record_revisions
-                .iter()
-                .map(|row| (row.entity_ref, std::slice::from_ref(row))),
-            &self.records.deleted,
-        )
-        .map_err(|error| match error {
-            AsmTransitionError::RemovedRowAbsent => AsmTransitionError::DeletedAbsent,
-            error => error,
-        })
-    }
-}
-
-impl AsmHistoricalRow for AsmEntityVersion {
-    fn key(&self) -> i64 {
-        self.entity_ref
-    }
 }
 
 fn intersects(left: &[i64], right: &[i64]) -> bool {
@@ -1637,23 +1582,6 @@ impl AsmHistoricalTopology {
         .copied()
         .collect()
     }
-}
-
-/// The most record versions that a replay of the states holds after a state.
-fn peak_versions(states: &[AsmDeltaState], ordinals_newest_first: &[usize]) -> usize {
-    ordinals_newest_first
-        .iter()
-        .rev()
-        .filter_map(|&ordinal| states.get(ordinal)?.transition.as_ref())
-        .scan(0usize, |held, transition| {
-            *held = held
-                .checked_add(transition.records.inserted.len())
-                .and_then(|held| held.checked_sub(transition.records.deleted.len()))
-                .unwrap_or(0);
-            Some(*held)
-        })
-        .max()
-        .unwrap_or(0)
 }
 
 fn reserve_topology_prefix(
@@ -2087,14 +2015,13 @@ impl AsmHistory {
         };
         let mut topology = AsmHistoricalTopology::default();
         reserve_topology_prefix(&self.states, &order, &mut topology);
-        let mut versions = Vec::new();
-        drop(versions.try_reserve(peak_versions(&self.states, &order)));
+        let mut versions = HashMap::new();
         for index in order.into_iter().rev() {
             let transition = self.states[index]
                 .transition
                 .as_ref()
                 .ok_or(AsmTransitionError::MissingTransition)?;
-            transition.apply_versions(&mut versions)?;
+            transition.apply_version_map(&mut versions)?;
             transition.apply_topology_sorted(&mut topology)?;
         }
         Ok(())
@@ -3030,18 +2957,26 @@ impl AsmHistory {
         let Ok(Some(order)) = self.bound_chain() else {
             return Vec::new();
         };
-        let mut versions = Vec::new();
+        let mut versions = HashMap::new();
         for index in order.into_iter().rev() {
             let Some(transition) = self.states[index].transition.as_ref() else {
                 return Vec::new();
             };
-            if transition.apply_versions(&mut versions).is_err() {
+            if transition.apply_version_map(&mut versions).is_err() {
                 return Vec::new();
             }
             if std::ptr::eq(std::ptr::from_ref(&self.states[index]), state) {
-                let slots = topology.slots();
-                versions.retain(|version| slots.contains(&version.entity_ref));
-                return versions;
+                return topology
+                    .slots()
+                    .into_iter()
+                    .filter_map(|entity_ref| {
+                        let record_ref = *versions.get(&entity_ref)?;
+                        Some(AsmEntityVersion {
+                            entity_ref,
+                            record_ref,
+                        })
+                    })
+                    .collect();
             }
         }
         Vec::new()
