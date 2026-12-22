@@ -4510,10 +4510,14 @@ pub(crate) mod extrusion_compact_operation_trailer {
 /// Offsets from the end-spec anchor: the class token, or the final `_c` bytes of a direct `moEndSpec_c` declaration. The compact blind form omits the second-direction word and begins its display-distance dimension child at +22; the other forms begin their continuation at +26.
 /// ```
 pub(crate) mod extrusion_end_spec_header {
+    /// Offset of `direction_count` (`u32`, little-endian). Spec §2.
+    pub(crate) const DIRECTION_COUNT: usize = 4;
     /// Offset of `boolean_word` (`u32`, little-endian). Spec §2.
     pub(crate) const BOOLEAN_WORD: usize = 8;
     /// Offset of `reversal` (`u32`, little-endian). Spec §2.
     pub(crate) const REVERSAL: usize = 12;
+    /// Offset of `first_code` (`u32`, little-endian). Spec §2.
+    pub(crate) const FIRST_CODE: usize = 18;
 }
 
 /// Byte offsets for the `extrusion_depth_dimension_travel` record.

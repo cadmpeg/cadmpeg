@@ -1,7 +1,7 @@
 //! The end specification blocks: an extrusion end up to a body (its handle block) and up to a
 //! face (its face reference block).
 
-use super::super::reader::{bad, Reader, Res, V};
+use super::super::reader::{bad, Reader, Res, WalkedEndSpec, WalkedEndTarget, V};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
@@ -312,6 +312,64 @@ fn extrusion_block_lead(r: &Reader<'_>, at: usize) -> bool {
 
 /// `moEndSpec_c`.
 pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
+    let (objects, faces) = (r.trace.len(), r.face_refs.len());
+    let mut kind_at = r.p;
+    let value = endspec_body(r, &mut kind_at)?;
+    let target = end_target(r, objects, faces, &value);
+    let end = r.p;
+    r.end_specs.push(WalkedEndSpec {
+        kind_at,
+        end,
+        target,
+    });
+    Ok(value)
+}
+
+/// What the end that `value` summarises ends at: the objects read from `objects` on and the face
+/// references from `faces` on are its own. A direction's reference stands before the target's.
+fn end_target(r: &Reader<'_>, objects: usize, faces: usize, value: &V) -> Option<WalkedEndTarget> {
+    let V::List(fields) = value else {
+        return None;
+    };
+    let class = match fields.first()? {
+        V::Str(form) if form == "up-to-surface" => "moSingleFaceRef_w",
+        V::Str(form) if form == "up-to-vertex" => {
+            let V::Str(class) = fields.get(1)? else {
+                return None;
+            };
+            class
+        }
+        _ => return None,
+    };
+    let objects = r.trace.get(objects..)?;
+    let first = objects.iter().rposition(|object| &*object.class == class)?;
+    let at = objects[first].at;
+    let foreign = objects[first..]
+        .iter()
+        .any(|object| &*object.class == "moContextChainComponent_c");
+    if class != "moSingleFaceRef_w" {
+        return Some(WalkedEndTarget::Vertex { at, foreign });
+    }
+    let mut faces = r
+        .face_refs
+        .get(faces..)?
+        .iter()
+        .filter(|face| face.start > at);
+    let face = faces.next()?;
+    if faces.next().is_some() {
+        return None;
+    }
+    let list = face.hops.first().and_then(|hop| {
+        crate::resolved_features::hops::face_id_list(&hop.class, hop.fid, hop.ts, &hop.own)
+    });
+    Some(WalkedEndTarget::Face {
+        marker: face.marker,
+        list,
+        foreign,
+    })
+}
+
+fn endspec_body(r: &mut Reader<'_>, kind_at: &mut usize) -> Res<V> {
     let directed = isclass(r, r.p, &["moDirectionSpec_c"])?;
     if directed {
         r.st.sk.set_end_direction(true);
@@ -332,6 +390,7 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     r.skip(16);
+    *kind_at = r.p;
     let mut typ = r.u32()?;
     let _v = r.u32()?;
     if directed
@@ -342,6 +401,7 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
     {
         // A second end, up to a surface, follows the direction's end.
         r.skip(DIRECTED_SURFACE_GAP);
+        *kind_at = r.p;
         typ = r.u32()?;
         r.u32()?;
     }
