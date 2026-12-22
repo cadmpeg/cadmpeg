@@ -113,7 +113,7 @@ impl Stored {
 
 /// Compare the regions `shown` by the transition of `scope` with its stored
 /// profile. `operand` is the operand whose region selection no other reading
-/// resolves.
+/// resolves. The stored rings are read with a work budget of their own.
 pub(super) fn of_extrude(
     shown: &PlanarProfileRef,
     operand: Option<&DesignSketchProfileOperand>,
@@ -122,14 +122,16 @@ pub(super) fn of_extrude(
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Checked, CodecError> {
-    let work = resolution.profile_work;
-    let (inferred, assumed) = (work.inferred_counts(), work.assumed_flags());
-    let stored = match operand {
-        Some(operand) => of_operand(scope, operand, sketch, selection, resolution)?,
-        None => of_group(scope, sketch, selection, resolution)?,
+    let work = resolution.profile_work.with_isolated_flags();
+    let rings = ScopedExtrudeProfileResolution {
+        profile_work: &work,
+        ..resolution
     };
-    work.set_inferred_counts(inferred);
-    work.set_assumed_flags(assumed);
+    let stored = match operand {
+        Some(operand) => of_operand(scope, operand, sketch, selection, rings)?,
+        None => of_group(scope, sketch, selection, rings)?,
+    };
+    resolution.profile_work.note_skips_of(&work);
     match stored {
         Some(stored) => compare(shown, stored, sketch, resolution),
         None if operand.is_none() && !names_curves(scope, selection) => Ok(Checked::Agrees),
