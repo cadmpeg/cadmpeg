@@ -7114,7 +7114,7 @@ Offsets are relative to the section base `85 + S`, where `S` is the header shift
 | 34 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | and the marked angle-owner and height-owner references |
 | 45 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | Height-datum value `1` measures the height from the inner faces |
 | 56 | 4 | `unsettled_side_reference` | `u32` | little | spec | A u32 whose role is not settled follows the height-owner reference |
-| 71 | 8 | `thickness_copy` | `f64` | little | spec | the positive f64 sheet-thickness copy in centimetres starts 15 bytes after that u32 |
+| 71 | 8 | `thickness_copy` | `f64` | little | spec | the positive f64 of DR-161 starts 15 bytes after that u32 |
 
 Unstated regions:
 
@@ -7136,7 +7136,7 @@ Offsets are relative to the primary scope header. The class-325/class-258 and cl
 | 110 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | the marked angle owner at |
 | 121 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | the marked height owner at |
 | 132 | 4 | `reference_side` | `u32` | little | spec | reference-side discriminator at |
-| 138 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 sheet-thickness copy in centimetres at |
+| 138 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 of DR-161 at |
 | 146 | 4 | `result_count` | `u32` | little | spec | The result count at |
 | 150 | 11 | `result_one_reference` | `bytes[11]` | little | spec | the two 15-byte result records start at |
 | 161 | 4 | `result_one_trailer` | `u32` | little | spec | have u32 trailers `1` at |
@@ -7169,7 +7169,7 @@ Offsets are relative to the primary scope header. The fixed operation fields clo
 | 137 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | the marked angle owner at |
 | 148 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | the marked height owner at |
 | 159 | 4 | `reference_side` | `u32` | little | spec | reference-side discriminator at |
-| 165 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 sheet-thickness copy in centimetres at |
+| 165 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 of DR-161 at |
 | 173 | 4 | `result_count` | `u32` | little | spec | The result count at |
 | 177 | 11 | `result_one_reference` | `bytes[11]` | little | spec | the three 15-byte result records start at |
 | 188 | 4 | `result_one_trailer` | `u32` | little | spec | have u32 trailers `1` at |
@@ -7205,7 +7205,7 @@ Offsets are relative to the primary scope header. The fixed operation fields clo
 | 141 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | angle owner at `141` |
 | 152 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | height owner at `152` |
 | 163 | 4 | `reference_side` | `u32` | little | spec | reference side at `163` |
-| 169 | 8 | `thickness_copy` | `f64` | little | spec | sheet-thickness copy in centimetres at `169` |
+| 169 | 8 | `thickness_copy` | `f64` | little | spec | f64 of DR-161 at `169` |
 | 177 | 4 | `result_count` | `u32` | little | spec | Result count `5` is at `177` |
 | 181 | 11 | `result_one_reference` | `bytes[11]` | little | spec | result records start at `181` |
 | 192 | 4 | `result_one_trailer` | `u32` | little | spec | trailers `1` at `192` |
@@ -7245,7 +7245,7 @@ Offsets are relative to the primary scope header. The fixed operation fields clo
 | 141 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | angle owner at `141` |
 | 152 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | height owner at `152` |
 | 163 | 4 | `reference_side` | `u32` | little | spec | reference side at `163` |
-| 169 | 8 | `thickness_copy` | `f64` | little | spec | positive finite f64 sheet-thickness copy in centimetres at `169` |
+| 169 | 8 | `thickness_copy` | `f64` | little | spec | positive finite f64 of DR-161 at `169` |
 | 177 | 4 | `result_count` | `u32` | little | spec | Result count `5` is at `177` |
 | 181 | 11 | `result_one_reference` | `bytes[11]` | little | spec | five 15-byte result records start at `181` |
 | 192 | 4 | `result_one_trailer` | `u32` | little | spec | trailers `1` at `192`, `207`, `222`, `237`, and `0` at `252` |
@@ -7285,7 +7285,7 @@ Offsets are relative to the primary scope header. The fixed operation fields clo
 | 137 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | the marked angle owner at `137` |
 | 148 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | the marked height owner at `148` |
 | 159 | 4 | `reference_side` | `u32` | little | spec | reference-side discriminator at `159` |
-| 165 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 sheet-thickness copy in centimetres at `165` |
+| 165 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 of DR-161 at `165` |
 | 173 | 4 | `result_count` | `u32` | little | spec | The result count at `173` is `5` |
 | 177 | 11 | `result_one_reference` | `bytes[11]` | little | spec | the five 15-byte result records start at `177` |
 | 188 | 4 | `result_one_trailer` | `u32` | little | spec | have u32 trailers `1` at `188` |
@@ -7324,7 +7324,7 @@ Offsets are relative to the primary scope header. The fixed operation fields clo
 | 114 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | the marked angle owner at `114` |
 | 125 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | the marked height owner at `125` |
 | 136 | 4 | `reference_side` | `u32` | little | spec | reference-side discriminator at `136` |
-| 142 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 sheet-thickness copy in centimetres at `142` |
+| 142 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 of DR-161 at `142` |
 | 150 | 4 | `result_count` | `u32` | little | spec | The result count at `150` |
 | 154 | 11 | `result_reference` | `bytes[11]` | little | spec | its 15-byte result record starts at `154` |
 | 165 | 4 | `result_trailer` | `u32` | little | spec | a u32 trailer `0` at `165` |
@@ -7375,7 +7375,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `form` | `u32` | little | spec | The u32 form word follows them |
 | 4 | 1 | `zero` | `u8` | little | spec | starts at the form word: a zero byte |
-| 5 | 8 | `thickness_copy` | `f64` | little | spec | the positive f64 sheet-thickness copy in centimetres, six zero bytes |
+| 5 | 8 | `thickness_copy` | `f64` | little | spec | a positive f64, six zero bytes |
 | 13 | 6 | `extent_zero` | `bytes[6]` | little | spec | six zero bytes and the u32 result-record count |
 | 19 | 4 | `result_count` | `u32` | little | spec | six zero bytes and the u32 result-record count |
 

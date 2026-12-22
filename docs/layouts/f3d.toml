@@ -23658,7 +23658,7 @@ name = "thickness_copy"
 offset = 71
 type = "f64"
 source = "spec"
-anchor = "the positive f64 sheet-thickness copy in centimetres starts 15 bytes after that u32"
+anchor = "the positive f64 of DR-161 starts 15 bytes after that u32"
 
 [[record]]
 name = "edge_flange_legacy_single_edge_fixed_operation"
@@ -23739,7 +23739,7 @@ name = "thickness_copy"
 offset = 138
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 sheet-thickness copy in centimetres at"
+anchor = "the positive finite f64 of DR-161 at"
 
 [[record.field]]
 name = "result_count"
@@ -23888,7 +23888,7 @@ name = "thickness_copy"
 offset = 165
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 sheet-thickness copy in centimetres at"
+anchor = "the positive finite f64 of DR-161 at"
 
 [[record.field]]
 name = "result_count"
@@ -24058,7 +24058,7 @@ name = "thickness_copy"
 offset = 169
 type = "f64"
 source = "spec"
-anchor = "sheet-thickness copy in centimetres at `169`"
+anchor = "f64 of DR-161 at `169`"
 
 [[record.field]]
 name = "result_count"
@@ -24256,7 +24256,7 @@ name = "thickness_copy"
 offset = 169
 type = "f64"
 source = "spec"
-anchor = "positive finite f64 sheet-thickness copy in centimetres at `169`"
+anchor = "positive finite f64 of DR-161 at `169`"
 
 [[record.field]]
 name = "result_count"
@@ -24454,7 +24454,7 @@ name = "thickness_copy"
 offset = 165
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 sheet-thickness copy in centimetres at `165`"
+anchor = "the positive finite f64 of DR-161 at `165`"
 
 [[record.field]]
 name = "result_count"
@@ -24645,7 +24645,7 @@ name = "thickness_copy"
 offset = 142
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 sheet-thickness copy in centimetres at `142`"
+anchor = "the positive finite f64 of DR-161 at `142`"
 
 [[record.field]]
 name = "result_count"
@@ -24808,7 +24808,7 @@ name = "thickness_copy"
 offset = 5
 type = "f64"
 source = "spec"
-anchor = "the positive f64 sheet-thickness copy in centimetres, six zero bytes"
+anchor = "a positive f64, six zero bytes"
 
 [[record.field]]
 name = "extent_zero"
