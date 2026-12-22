@@ -2446,6 +2446,18 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** A group with more than one assignment retains its resolved edges and the unresolved member identities as a partial selection, and the feature reports `feature.design-operand-native`.
 
+### DR-4220. First prefix operand of a SurfaceDeleteFace recipe
+
+**Question.** Does the first prefix operand of a `SurfaceDeleteFace` member's recipe always name the selected face?
+
+**Known.** `f3d.md` §3.1 "For a `SurfaceDeleteFace` bounded-face member" gives the rules that select a face. On an open sheet whose deleted face has boundary edges with one incident face, the first prefix operand names the deleted face.
+
+**Need.** Saves that delete one face of an open sheet, for faces with one, two, and three shared edges, and a save that deletes two faces of one sheet: the first prefix operand of each member compared with the face that Fusion deletes.
+
+**Conflict.** None.
+
+**Note.** A selection by this operand reports `feature.surface-delete-face-first-operand-assumed`.
+
 ### DR-170. Unresolved DeleteFace operand bindings
 
 **Question.** When the transition deletes more faces than the group has members, which deleted faces does the group select? Which native rules bind DeleteFace operands with an empty live prefix-face lane, repeated edge-incidence matches, or a prefix-fragment face fan that fails the live topology match?
