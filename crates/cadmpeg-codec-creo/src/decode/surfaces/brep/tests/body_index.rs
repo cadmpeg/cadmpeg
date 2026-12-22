@@ -143,7 +143,8 @@ fn surface_owners_group_components_and_leave_unowned_ones_native() {
         }]
     );
     assert_eq!(grouped.unowned_faces, vec![5]);
-    let losses: Vec<_> = grouped.unowned_face_losses().collect();
+    assert!(grouped.non_body_faces.is_empty());
+    let losses: Vec<_> = grouped.native_face_losses().collect();
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -282,7 +283,100 @@ fn owner_grouping_leaves_a_separate_quilt_component_native() {
             wire_curves: BTreeSet::new(),
         }]
     );
-    assert_eq!(grouped.unowned_faces, vec![2]);
+    assert!(grouped.unowned_faces.is_empty());
+    assert_eq!(grouped.non_body_faces, vec![2]);
+    let losses: Vec<_> = grouped.native_face_losses().collect();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::CreoLossCode::TopologyNonBodyComponent.kind()
+    );
+    assert!(losses[0].message.contains("source face 2 "));
+}
+
+#[test]
+fn owner_grouping_reports_non_visible_and_active_datum_components_as_non_body() {
+    use crate::surface::owners::{SurfaceOwner, SurfaceRowOwner};
+    use crate::topology::FaceComponent;
+
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.framing.layout = crate::container::Layout::Nd;
+    scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        id: 1,
+        kind: crate::surface::SurfaceKind::Plane,
+        feature_id: 4,
+        reversed: false,
+        boundary_type: crate::surface::BoundaryType::Code00,
+        next_surface: 0,
+        offset: 0,
+    });
+    scan.surfaces.row_owners.push(SurfaceRowOwner {
+        surface_id: 1,
+        owner: SurfaceOwner::Body(368),
+        offset: 0,
+    });
+    scan.surfaces
+        .nonvisible_rows
+        .push(crate::surface::SurfaceRow {
+            id: 5,
+            kind: crate::surface::SurfaceKind::Plane,
+            feature_id: 4,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::CodeF6,
+            next_surface: 0,
+            offset: 1,
+        });
+    scan.planes
+        .datum_cylinders
+        .push(crate::datum::DatumCylinder {
+            id: 6,
+            feature_id: 4,
+            reversed: false,
+            frame: crate::surface::PositionalCylinderFrame::new(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                1.0,
+                Some(1.0),
+            )
+            .expect("datum cylinder frame"),
+            offset_in_payload: 0,
+        });
+    let components = [
+        FaceComponent::new_for_test(vec![1], vec![10]).expect("body component"),
+        FaceComponent::new_for_test(vec![5, 6], vec![20, 21]).expect("non-body component"),
+    ];
+    let grouped = super::super::surface_owned_body_components(
+        &scan,
+        &[&components[0], &components[1]],
+        &[
+            NeutralShellSpec {
+                faces: vec![1.into()],
+                wire_curves: BTreeSet::new(),
+            },
+            NeutralShellSpec {
+                faces: vec![5.into(), 6.into()],
+                wire_curves: BTreeSet::new(),
+            },
+        ],
+        Some(1),
+        &BTreeSet::new(),
+    )
+    .expect("body component grouped independently of non-body rows");
+    assert_eq!(
+        grouped.bodies,
+        [NeutralShellSpec {
+            faces: vec![1.into()],
+            wire_curves: BTreeSet::new(),
+        }]
+    );
+    assert!(grouped.unowned_faces.is_empty());
+    assert_eq!(grouped.non_body_faces, vec![5, 6]);
+    let losses: Vec<_> = grouped.native_face_losses().collect();
+    assert_eq!(losses.len(), 2);
+    assert!(losses
+        .iter()
+        .all(|loss| { loss.code == crate::loss::CreoLossCode::TopologyNonBodyComponent.kind() }));
 }
 
 #[test]

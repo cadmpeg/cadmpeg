@@ -800,6 +800,7 @@ fn merge_body_components(components: Vec<NeutralShellSpec>) -> Vec<NeutralShellS
 struct OwnedBodyComponents {
     bodies: Vec<NeutralShellSpec>,
     unowned_faces: Vec<u32>,
+    non_body_faces: Vec<u32>,
     owned_curves: BTreeSet<u32>,
 }
 
@@ -972,12 +973,31 @@ fn surface_owned_body_components(
             .or_insert(Some(row.owner));
     }
     let namespaces = NativeSurfaceNamespaces::new(scan);
+    let nonvisible_faces: BTreeSet<u32> = scan
+        .surfaces
+        .nonvisible_rows
+        .iter()
+        .map(|row| row.id)
+        .collect();
     let unique_datum_cylinders =
         crate::decode::uniqueness::UniqueById::new(&scan.planes.datum_cylinders, |cylinder| {
             cylinder.id
         });
+    let face_is_non_body_row = |face: u32| match visible_row_counts.get(&face).copied() {
+        Some(1) => matches!(
+            owners.get(&face).copied(),
+            Some(Some(SurfaceOwner::Quilt(_)))
+        ),
+        Some(_) => false,
+        None => {
+            nonvisible_faces.contains(&face)
+                || unique_datum_cylinders.get(face).is_some()
+                || namespaces.active_plane(face).is_some()
+        }
+    };
     let mut groups = BTreeMap::<u32, NeutralShellSpec>::new();
     let mut unowned_faces = Vec::new();
+    let mut non_body_faces = Vec::new();
     let mut owned_curves = BTreeSet::new();
     let twin_partners = periodic_twin_partners(scan);
     for (component, spec) in admitted_components.iter().zip(body_components) {
@@ -989,7 +1009,12 @@ fn surface_owned_body_components(
             .iter()
             .all(|face| !visible_row_counts.contains_key(face))
         {
-            unowned_faces.extend(spec.faces.iter().map(|face| face.source));
+            let retained = if faces.iter().all(|face| face_is_non_body_row(*face)) {
+                &mut non_body_faces
+            } else {
+                &mut unowned_faces
+            };
+            retained.extend(spec.faces.iter().map(|face| face.source));
             continue;
         }
         let mut body = None;
@@ -1036,7 +1061,12 @@ fn surface_owned_body_components(
             return None;
         }
         if !body_face {
-            unowned_faces.extend(spec.faces.iter().map(|face| face.source));
+            let retained = if faces.iter().all(|face| face_is_non_body_row(*face)) {
+                &mut non_body_faces
+            } else {
+                &mut unowned_faces
+            };
+            retained.extend(spec.faces.iter().map(|face| face.source));
             continue;
         }
         let group = groups.entry(body?).or_insert_with(|| NeutralShellSpec {
@@ -1055,21 +1085,30 @@ fn surface_owned_body_components(
     .then_some(())?;
     unowned_faces.sort_unstable();
     unowned_faces.dedup();
+    non_body_faces.sort_unstable();
+    non_body_faces.dedup();
     Some(OwnedBodyComponents {
         bodies: groups.into_values().collect(),
         unowned_faces,
+        non_body_faces,
         owned_curves,
     })
 }
 
 impl OwnedBodyComponents {
-    /// One note for each admitted face of an unowned component.
-    fn unowned_face_losses(&self) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
-        self.unowned_faces.iter().map(|face_id| {
+    /// One note for each admitted face of an unowned or non-body component.
+    fn native_face_losses(&self) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
+        let unowned = self.unowned_faces.iter().map(|face_id| {
             crate::loss::CreoLossCode::TopologyUnownedComponent.note(format!(
                 "source face {face_id} retained as native: no face of its component has a visible surface row that names an owning body"
             ))
-        })
+        });
+        let non_body = self.non_body_faces.iter().map(|face_id| {
+            crate::loss::CreoLossCode::TopologyNonBodyComponent.note(format!(
+                "source face {face_id} retained as native: its component names a quilt owner or only non-visible/active-datum rows"
+            ))
+        });
+        unowned.chain(non_body)
     }
 }
 
@@ -4011,7 +4050,7 @@ pub(in super::super) fn transfer_native_brep(
     .flatten();
     let owner_grouped = owned_grouping.is_some();
     let (body_components, empty_component_count) = if let Some(grouping) = owned_grouping {
-        losses.extend(grouping.unowned_face_losses());
+        losses.extend(grouping.native_face_losses());
         neutral_edge_curves.retain(|curve_id| grouping.owned_curves.contains(curve_id));
         (grouping.bodies, 0)
     } else if explicit_single_body && empty_component_count == 0 && !body_components.is_empty() {
