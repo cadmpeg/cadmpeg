@@ -331,7 +331,7 @@ fn rigid_group_propagates_non_identity_locator_poses_for_unplaced_and_nested_mem
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut ir,
         &joints,
-        &BTreeSet::new(),
+        (&BTreeSet::new(), &BTreeSet::new()),
         &BTreeMap::new(),
         &mut losses,
     )
@@ -501,7 +501,7 @@ fn rigid_group_respects_explicit_poses_suppression_and_non_rigid_groups() {
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut ir,
         &joints,
-        &protected,
+        (&protected, &BTreeSet::new()),
         &BTreeMap::new(),
         &mut Vec::new(),
     )
@@ -509,6 +509,72 @@ fn rigid_group_respects_explicit_poses_suppression_and_non_rigid_groups() {
     assert_eq!(changed, 0);
     for occ in &ir.model.occurrences {
         assert_eq!(occ.transform, Some(Transform::identity()));
+    }
+}
+
+#[test]
+fn a_superseded_component_path_leaves_the_member_to_its_group() {
+    let ctx = service_decode_context();
+    let carrier = local_carrier(10, true);
+    let group_frame = rotate_z_90_at(10.0, 20.0, 30.0);
+    let locator = translate(1.0, 2.0, 3.0);
+    let solved = group_frame
+        .compose(locator.try_inverse_affine().unwrap())
+        .unwrap();
+    for (superseded, expected) in [
+        (BTreeSet::new(), Transform::identity()),
+        (BTreeSet::from([carrier.id.clone()]), solved),
+    ] {
+        let mut ir = CadIr::empty();
+        let mut root = ProductDefinition::new(def_id("root"), Storage::Embedded);
+        root.occurrences = vec![occ_id("a")];
+        ir.model.product_definitions = vec![
+            root,
+            ProductDefinition::new(def_id("part"), Storage::Embedded),
+        ];
+        let mut member = Occurrence::new(occ_id("a"), def_id("part"), Some(Transform::identity()));
+        member.native_ref = cadmpeg_ir::native::native_record_id(&carrier.id);
+        ir.model.occurrences = vec![member];
+        let scope_id = format!("{STREAM}:design-parameter-scope#100");
+        let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
+        namespace
+            .set_arena(
+                &ctx,
+                "design_parameter_scopes",
+                &[rigid_scope(&scope_id, None)],
+            )
+            .unwrap();
+        namespace
+            .set_arena(
+                &ctx,
+                "design_component_occurrences",
+                std::slice::from_ref(&carrier),
+            )
+            .unwrap();
+        let joints = [joint_pair(
+            "g-0",
+            &scope_id,
+            connector(
+                Operand::root(super::ZERO_GUID.into(), Vec::new()),
+                group_frame,
+            ),
+            connector(
+                Operand::occurrence(occ_id("a"), "a".into(), Vec::new()),
+                locator,
+            ),
+        )];
+        let changed = state_member_poses(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            &joints,
+            (&BTreeSet::new(), &superseded),
+            &BTreeMap::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(changed, superseded.len());
+        assert_transform_close(ir.model.occurrences[0].transform.unwrap(), expected);
     }
 }
 
@@ -576,7 +642,7 @@ fn state_kept(
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         ir,
         joints,
-        protected,
+        (protected, &BTreeSet::new()),
         &BTreeMap::new(),
         losses,
     )

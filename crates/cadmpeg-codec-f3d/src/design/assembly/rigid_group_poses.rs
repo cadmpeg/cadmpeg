@@ -29,7 +29,9 @@ const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 ///
 /// Explicit carriers (`current_pose`, `contained_poses`, `owned_poses`,
 /// `operation_pose`, `XrefReference.transform`, `protected`, or an already
-/// non-identity `Occurrence.transform`) take precedence and act as anchors.
+/// non-identity `Occurrence.transform`) take precedence and act as anchors. A
+/// carrier in `superseded` has no `current_pose`: the record is older than the
+/// present container of the occurrence.
 ///
 /// Where the anchors disagree, the members that share a frame carry along each
 /// member outside it ([`majority_targets`]).
@@ -38,7 +40,7 @@ pub(crate) fn state_member_poses(
     token: NativeToken,
     ir: &mut CadIr,
     joints: &[ScopeJoint],
-    protected: &BTreeSet<OccurrenceId>,
+    (protected, superseded): (&BTreeSet<OccurrenceId>, &BTreeSet<String>),
     instance_scopes: &BTreeMap<OccurrenceId, String>,
     losses: &mut Vec<LossNote>,
 ) -> Result<usize, CodecError> {
@@ -73,7 +75,7 @@ pub(crate) fn state_member_poses(
         return Ok(0);
     }
 
-    let explicit_pose_refs = explicit_pose_native_refs(&carriers, &references);
+    let explicit_pose_refs = explicit_pose_native_refs(&carriers, &references, superseded);
     let keys = OperandKeys::new(&carriers, &references, &scopes);
     let parents = crate::tree::parent_ids_in_members(
         &ir.model.product_definitions,
@@ -459,10 +461,12 @@ struct ResolvedMember {
 fn explicit_pose_native_refs<'a>(
     carriers: &'a [DesignComponentOccurrence],
     references: &'a [XrefReference],
+    superseded: &BTreeSet<String>,
 ) -> BTreeSet<&'a str> {
     let mut set = BTreeSet::new();
     for carrier in carriers {
-        if carrier.current_pose.is_some() || carrier.operation_pose.is_some() {
+        let current = carrier.current_pose.is_some() && !superseded.contains(&carrier.id);
+        if current || carrier.operation_pose.is_some() {
             set.insert(carrier.id.as_str());
         }
     }

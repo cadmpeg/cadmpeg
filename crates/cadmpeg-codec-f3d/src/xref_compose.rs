@@ -414,34 +414,32 @@ pub(crate) mod operation_pose {
             self.instances.insert(key, (id.to_owned(), world));
         }
 
-        /// The number of instances that stand at a record, have no table by
-        /// `has_table`, and lie below an occurrence to which `tables` gives
-        /// another pose.
+        /// The number of instances that stand at a record, whose occurrence is not
+        /// `settled`, and whose nearest containing occurrence with a pose in `tables`
+        /// takes another pose from its table.
         fn moved_away(
             &self,
             tables: &BTreeMap<String, OperationPose>,
-            has_table: impl Fn(&(String, u64)) -> bool,
+            settled: impl Fn(&str) -> bool,
         ) -> Result<usize, CodecError> {
             let mut moved = 0;
-            for (stream, chain) in &self.followed_chains {
-                let Some((target, containers)) = chain.split_last() else {
-                    continue;
-                };
-                if has_table(&(stream.clone(), *target)) {
+            for key in &self.followed_chains {
+                let (stream, chain) = key;
+                if self.instances.get(key).is_none_or(|(id, _)| settled(id)) {
                     continue;
                 }
-                for depth in 1..=containers.len() {
-                    let container = (stream.clone(), containers[..depth].to_vec());
+                for depth in (1..chain.len()).rev() {
+                    let container = (stream.clone(), chain[..depth].to_vec());
                     let Some((id, world)) = self.instances.get(&container) else {
                         continue;
                     };
-                    let Some(table) = tables.get(id).filter(|table| table.record.is_none()) else {
+                    let Some(table) = tables.get(id) else {
                         continue;
                     };
-                    if !agree(neutral_transform(table.matrix)?, *world) {
+                    if table.record.is_none() && !agree(neutral_transform(table.matrix)?, *world) {
                         moved += 1;
-                        break;
                     }
+                    break;
                 }
             }
             Ok(moved)
@@ -521,6 +519,7 @@ pub(crate) mod operation_pose {
     ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
         let mut result = BTreeMap::new();
         let mut matched = BTreeSet::new();
+        let mut overruled = BTreeSet::new();
         let Some(ns) = ir.native.own(token) else {
             return Ok(result);
         };
@@ -642,6 +641,7 @@ pub(crate) mod operation_pose {
                         .contains_key(&(s.stream.clone(), s.carrier_record_index))
                 }) {
                     losses.push(F3dLossCode::OperationPoseNative.note(format!("occurrence {}: component-path selectors take precedence over its operation table", r.id)));
+                    overruled.insert(r.id);
                 }
                 continue;
             }
@@ -674,14 +674,17 @@ pub(crate) mod operation_pose {
                     .map_or(0, BTreeSet::len);
                 if let Some(pose) = path_records.decide(&r.id, pose, instances, losses)? {
                     result.insert(r.id, pose);
+                } else {
+                    overruled.insert(r.id);
                 }
             }
         }
-        let moved =
-            path_records.moved_away(&result, |target| selection.by_target.contains_key(target))?;
+        let moved = path_records.moved_away(&result, |id| {
+            result.contains_key(id) || overruled.contains(id)
+        })?;
         if moved != 0 {
             losses.push(F3dLossCode::OperationPoseNative.note(format!(
-                "{moved} occurrence instance(s) stand at a component-path record and have no operation table; the table of a containing occurrence states another pose for it, and each instance moves with that occurrence away from its record (DR-1244)"
+                "{moved} occurrence instance(s) stand at a component-path record and take no pose from an operation table; the table of the nearest containing occurrence that has one states another pose for that occurrence, and where the table applies, each instance moves with that occurrence away from its record (DR-1244)"
             )));
         }
         let mut reported_unmatched = BTreeSet::new();
