@@ -1583,7 +1583,7 @@ fn a_geometry_decode_states_no_design_record() {
 /// Zero-based ordinals of the classes a profile part appends to [`CATALOG`].
 const SKETCH_CLASS: u32 = 15;
 const PROFILE_CLASS: u32 = 16;
-const PROFILE_LIST_CLASS: u32 = 17;
+const PROFILE_LIST_NAME: u32 = 17;
 const PAD_CLASS: u32 = 12;
 const POCKET_TAG: u8 = 0x34 + 18;
 
@@ -1602,6 +1602,48 @@ fn owned(entity: u32, owner: u32, class: u32, payload: &[u8]) -> ProfileRecord {
         definition: field.entity_record(entity, &[]),
         object: field.object_record(payload),
     }
+}
+
+/// A feature record of compact class tag `class`.
+fn feature(entity: u32, class: u8, payload: &[u8]) -> ProfileRecord {
+    ProfileRecord {
+        entity,
+        definition: entity_table_record_with_definition_and_value(
+            entity,
+            &compact(0x08, class),
+            &[],
+        ),
+        object: object_graph_record(&[0x12, 0x82, 0x84], payload),
+    }
+}
+
+/// The field key that selects catalog entry `name`.
+fn field_key(name: u32) -> Vec<u8> {
+    let mut key = vec![0x32];
+    key.extend((name + 1).to_le_bytes());
+    key
+}
+
+/// A payload of one `Profile` key for each of `profiles`.
+fn profile_keys(profiles: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    for profile in profiles {
+        payload.extend(field_key(PROFILE_CLASS));
+        payload.push(0x81 + profile);
+    }
+    payload.push(0xfe);
+    payload
+}
+
+/// A `ProfileList` key and the reference list of `members`.
+fn profile_list(members: &[u8]) -> Vec<u8> {
+    let mut payload = field_key(PROFILE_LIST_NAME);
+    payload.extend([0x81 + u8::try_from(members.len()).unwrap(), 0x81]);
+    for member in members {
+        payload.extend([0x81 + member, 0x82]);
+    }
+    payload.push(0xfe);
+    payload
 }
 
 /// An object list of `members`.
@@ -1667,31 +1709,31 @@ fn profile_part(
     result
 }
 
-/// Entity 11 is the `Profile` of entity 5 and entity 12 its `ProfileList`.
-fn profile_of_five(members: &[u8]) -> Vec<ProfileRecord> {
+/// Entity 5 selects entity 11, its `Profile`, which states `members`.
+fn profile_of_five(solid: u8, members: &[u8]) -> Vec<ProfileRecord> {
     vec![
-        owned(11, 5, PROFILE_CLASS, &[0xfe]),
-        owned(12, 11, PROFILE_LIST_CLASS, &object_list(members)),
+        feature(5, solid, &profile_keys(&[11])),
+        owned(11, 5, PROFILE_CLASS, &profile_list(members)),
     ]
 }
 
-fn extrude_of(result: &EditableDecodeResult) -> &Extrude {
+fn extrudes(result: &EditableDecodeResult) -> Vec<&Extrude> {
     result
         .ir()
         .design
         .features
         .iter()
-        .find_map(|feature| match &feature.definition.operation {
+        .filter_map(|feature| match &feature.definition.operation {
             FeatureOperation::Extrude(extrude) => Some(&**extrude),
             _ => None,
         })
-        .unwrap()
+        .collect()
 }
 
 fn assert_takes_whole_sketch(result: &EditableDecodeResult) {
     let sketch = result.ir().design.sketches[0].id.clone();
     assert_eq!(
-        extrude_of(result).profile,
+        extrudes(result)[0].profile,
         selections::named(
             Anchor::Input,
             vec![selections::picked(PickTarget::Sketch(sketch))]
@@ -1706,12 +1748,22 @@ fn assert_takes_whole_sketch(result: &EditableDecodeResult) {
     assert_design_survives_cadir(result.ir());
 }
 
-/// A Pad and a Pocket take the sketch that the `ProfileList` of their
-/// `Profile` holds.
+fn assert_profiles_unread(result: &EditableDecodeResult, case: &str) {
+    for extrude in extrudes(result) {
+        assert_eq!(extrude.profile, selections::unread(Anchor::Input), "{case}");
+    }
+    assert!(
+        !has_loss(result, CatiaLossCode::DesignProfileContoursAssumed, ""),
+        "{case}"
+    );
+}
+
+/// A Pad and a Pocket whose own record holds a `Profile` key to a leaf
+/// record take the sketch that the record states.
 #[test]
-fn a_pad_and_a_pocket_take_the_sketch_of_their_profile_list() {
+fn a_pad_and_a_pocket_take_the_sketch_of_their_profile() {
     for (solid, boolean) in [(PAD, "Extrude NewBody"), (POCKET_TAG, "Extrude Cut")] {
-        let result = profile_part(&[9, 5], solid, &[0xfe], profile_of_five(&[9]));
+        let result = profile_part(&[9, 5], solid, &[0xfe], profile_of_five(solid, &[9]));
         assert_takes_whole_sketch(&result);
         let feature = result
             .ir()
@@ -1729,20 +1781,24 @@ fn a_pad_and_a_pocket_take_the_sketch_of_their_profile_list() {
 /// taken whole, and the loss names that reading.
 #[test]
 fn a_sketch_of_several_members_is_taken_whole() {
-    let result = profile_part(&[9, 5], PAD, &object_list(&[20, 21]), profile_of_five(&[9]));
+    let result = profile_part(
+        &[9, 5],
+        PAD,
+        &object_list(&[20, 21]),
+        profile_of_five(PAD, &[9]),
+    );
     assert_takes_whole_sketch(&result);
 }
 
-/// A sketch the body does not list before the feature is named by its design
-/// object.
+/// A sketch the body lists after the feature is named by its design object.
 #[test]
-fn a_profile_sketch_outside_the_body_is_a_native_pick() {
-    let result = profile_part(&[5], PAD, &[0xfe], profile_of_five(&[9]));
+fn a_profile_sketch_listed_after_the_feature_is_a_native_pick() {
+    let result = profile_part(&[5, 9], PAD, &[0xfe], profile_of_five(PAD, &[9]));
     let sketch = &result.ir().design.sketches[0];
     let object = sketch.native_ref.as_ref().unwrap().as_str();
     let pick = selections::picked_record(PickTarget::Native { within: None }, object).unwrap();
     assert_eq!(
-        extrude_of(&result).profile,
+        extrudes(&result)[0].profile,
         selections::named(Anchor::Input, vec![pick]).unwrap()
     );
     assert!(has_loss(
@@ -1753,53 +1809,89 @@ fn a_profile_sketch_outside_the_body_is_a_native_pick() {
 }
 
 #[test]
-fn a_profile_that_is_not_one_owned_sketch_is_unread() {
-    let profile = |owner| owned(11, owner, PROFILE_CLASS, &[0xfe]);
-    let list = |entity, owner, members: &[u8]| {
-        owned(entity, owner, PROFILE_LIST_CLASS, &object_list(members))
-    };
+fn a_sketch_that_two_features_select_gives_neither_a_profile() {
+    let mut records = profile_of_five(PAD, &[9]);
+    records.push(feature(13, PAD, &profile_keys(&[14])));
+    records.push(owned(14, 13, PROFILE_CLASS, &profile_list(&[9])));
+    let result = profile_part(&[9, 5, 13], PAD, &[0xfe], records);
+    assert_eq!(extrudes(&result).len(), 2);
+    assert_profiles_unread(&result, "reuse");
+}
+
+#[test]
+fn a_profile_that_selects_a_part_of_its_sources_is_unread() {
+    let mut followed = profile_list(&[9]);
+    followed.truncate(followed.len() - 1);
+    followed.extend([0x85, 0x85, 0xfe]);
+    let mut bare = field_key(PROFILE_LIST_NAME);
+    bare.extend([0x8a, 0xfe]);
+    for (case, payload) in [
+        ("two members", profile_list(&[9, 4])),
+        ("a selector after the list", followed),
+        ("a reference that is no list", bare),
+    ] {
+        let records = vec![
+            feature(5, PAD, &profile_keys(&[11])),
+            owned(11, 5, PROFILE_CLASS, &payload),
+        ];
+        let result = profile_part(&[9, 5], PAD, &[0xfe], records);
+        assert_profiles_unread(&result, case);
+    }
+}
+
+#[test]
+fn a_sketch_that_the_body_of_the_feature_does_not_list_is_no_profile() {
+    let result = profile_part(&[5], PAD, &[0xfe], profile_of_five(PAD, &[9]));
+    assert_profiles_unread(&result, "no body membership");
+}
+
+#[test]
+fn an_earlier_sketch_that_no_profile_selects_leaves_the_profile_unread() {
+    let orphan = || owned(13, 3, SKETCH_CLASS, &[0xfe]);
+    let mut records = profile_of_five(PAD, &[9]);
+    records.push(orphan());
+    let result = profile_part(&[13, 9, 5], PAD, &[0xfe], records);
+    assert_profiles_unread(&result, "orphaned predecessor");
+
+    let mut records = profile_of_five(PAD, &[9]);
+    records.push(orphan());
+    let result = profile_part(&[9, 5, 13], PAD, &[0xfe], records);
+    assert_takes_whole_sketch(&result);
+}
+
+#[test]
+fn a_profile_that_is_not_one_owned_record_with_one_sketch_is_unread() {
+    let pad = |profiles: &[u8]| feature(5, PAD, &profile_keys(profiles));
+    let profile = |entity, owner| owned(entity, owner, PROFILE_CLASS, &profile_list(&[9]));
     let cases = [
-        ("no Profile", vec![]),
+        ("no Profile key", vec![profile(11, 5)]),
         (
-            "two Profiles",
-            vec![
-                profile(5),
-                list(12, 11, &[9]),
-                owned(13, 5, PROFILE_CLASS, &[0xfe]),
-                list(14, 13, &[9]),
-            ],
+            "two Profile keys",
+            vec![pad(&[11, 13]), profile(11, 5), profile(13, 5)],
         ),
-        ("no ProfileList", vec![profile(5)]),
         (
-            "two ProfileLists",
-            vec![profile(5), list(12, 11, &[9]), list(13, 11, &[9])],
+            "a record of another class",
+            vec![pad(&[11]), owned(11, 5, SKETCH_CLASS, &profile_list(&[9]))],
         ),
-        ("no member", profile_of_five(&[])),
-        ("two members", profile_of_five(&[9, 4])),
-        ("a member that is no sketch", profile_of_five(&[4])),
         (
             "a Profile another entity owns",
-            vec![profile(3), list(12, 11, &[9])],
+            vec![pad(&[11]), profile(11, 3)],
         ),
+        (
+            "no ProfileList key",
+            vec![pad(&[11]), owned(11, 5, PROFILE_CLASS, &[0xfe])],
+        ),
+        ("a member that is no sketch", profile_of_five(PAD, &[4])),
         (
             "an ownership cycle",
             vec![
-                owned(5, 11, PAD_CLASS, &[0xfe]),
-                profile(5),
-                list(12, 11, &[9]),
+                owned(5, 11, PAD_CLASS, &profile_keys(&[11])),
+                profile(11, 5),
             ],
         ),
     ];
     for (case, records) in cases {
         let result = profile_part(&[9, 5], PAD, &[0xfe], records);
-        assert_eq!(
-            extrude_of(&result).profile,
-            selections::unread(Anchor::Input),
-            "{case}"
-        );
-        assert!(
-            !has_loss(&result, CatiaLossCode::DesignProfileContoursAssumed, ""),
-            "{case}"
-        );
+        assert_profiles_unread(&result, case);
     }
 }

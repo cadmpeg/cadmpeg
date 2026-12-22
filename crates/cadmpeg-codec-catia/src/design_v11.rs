@@ -66,12 +66,12 @@ pub(crate) fn project(
     let profiles = tree
         .as_ref()
         .and_then(|tree| {
-            native
+            let graph = native
                 .object_graphs
                 .iter()
-                .find(|graph| graph.id == tree.root.object_graph)
+                .find(|graph| graph.id == tree.root.object_graph)?;
+            Some(profiles::read(graph, tree, records.operations))
         })
-        .map(|graph| profiles::read(graph, records.operations))
         .unwrap_or_default();
     let roots = history::project(
         ctx,

@@ -4,23 +4,34 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use super::classes;
+use super::tree::{Item, Set, SetKind, Tree};
 use crate::native::{design_object_id, CatiaObjectGraph, CatiaObjectRecord};
-use crate::object_graph::{complete_list_members, PayloadField};
+use crate::object_graph::PayloadField;
 use crate::operation::{Operation, Record as OperationRecord};
 use crate::sketch::record::SketchRecord;
 
-/// The class of the record an operation owns for its profile.
+/// The field key of an operation and the class of the record it selects.
 const PROFILE: &str = "Profile";
 
-/// The class of the field a `Profile` owns for its profile sources.
+/// The field key of a `Profile` record for its profile sources.
 const PROFILE_LIST: &str = "ProfileList";
 
-/// The decoded sketch of each operation entity that stores exactly one.
+/// The profile sketch of each operation entity that has a proven one.
 pub(super) type Profiles<'a> = HashMap<u32, &'a SketchRecord>;
 
-/// Read the profile sketches of the operations of `graph`.
+/// What the profiles of a graph select.
+struct Selected {
+    /// The sketch entity each operation entity selects.
+    sketches: HashMap<u32, u32>,
+    /// The number of operations that select each sketch entity.
+    uses: HashMap<u32, usize>,
+}
+
+/// Read the profile sketches of the features that the bodies of `tree` list.
 pub(super) fn read<'a>(
     graph: &CatiaObjectGraph,
+    tree: &Tree<'_>,
     operations: &'a [OperationRecord],
 ) -> Profiles<'a> {
     let sketches = operations
@@ -30,44 +41,83 @@ pub(super) fn read<'a>(
             _ => None,
         })
         .collect::<HashMap<_, _>>();
-    let mut entities = HashMap::new();
-    let mut owned = HashMap::<u32, Vec<&CatiaObjectRecord>>::new();
-    for record in &graph.records {
-        if let Some(entity) = record.entity_id() {
-            entities.insert(entity, record);
+    let selected = selected(graph);
+    let mut profiles = Profiles::new();
+    let mut pending = tree.sets.iter().collect::<Vec<&Set<'_>>>();
+    while let Some(set) = pending.pop() {
+        pending.extend(set.members.iter().filter_map(|item| match item {
+            Item::Set(set) => Some(set),
+            _ => None,
+        }));
+        if set.kind != SetKind::Body {
+            continue;
         }
-        if let Some(owner) = record.owner_entity_id() {
-            owned.entry(owner).or_default().push(record);
+        let listed = set
+            .members
+            .iter()
+            .map(Item::entity_id)
+            .collect::<BTreeSet<_>>();
+        // An earlier sketch that no profile selects can be the one a later
+        // feature used before its definition changed.
+        let mut unselected_sketch = false;
+        for item in &set.members {
+            let operation = item.entity_id();
+            if let Some(&entity) = selected.sketches.get(&operation) {
+                let proven = !unselected_sketch
+                    && listed.contains(&entity)
+                    && selected.uses.get(&entity) == Some(&1);
+                let id = design_object_id(graph.byte_offset, entity);
+                if let (true, Some(&sketch)) = (proven, sketches.get(id.as_str())) {
+                    profiles.insert(operation, sketch);
+                }
+            }
+            unselected_sketch |= match item {
+                Item::Feature { class, .. } => {
+                    matches!(classes::operation(class), Operation::UnreadSketch)
+                        && !selected.uses.contains_key(&operation)
+                }
+                Item::Unread { .. } => !selected.uses.contains_key(&operation),
+                Item::Set(_) => false,
+            };
         }
     }
-    owned
-        .keys()
-        .filter_map(|&operation| {
-            let profile = only(&owned, operation, PROFILE)?.entity_id()?;
-            if owns(&entities, profile, operation) {
-                return None;
-            }
-            let member = only_member(only(&owned, profile, PROFILE_LIST)?)?;
-            let sketch = sketches.get(design_object_id(graph.byte_offset, member).as_str())?;
-            Some((operation, *sketch))
-        })
-        .collect()
+    profiles
 }
 
-/// The one record of `class` that `owner` owns.
-fn only<'a>(
-    owned: &HashMap<u32, Vec<&'a CatiaObjectRecord>>,
-    owner: u32,
-    class: &str,
-) -> Option<&'a CatiaObjectRecord> {
-    let mut records = owned
-        .get(&owner)?
+/// Read the profile selection of every operation record of `graph`.
+fn selected(graph: &CatiaObjectGraph) -> Selected {
+    let entities = graph
+        .records
         .iter()
-        .filter(|record| record.class_name() == Some(class));
-    match (records.next(), records.next()) {
-        (Some(record), None) => Some(record),
-        _ => None,
+        .filter_map(|record| Some((record.entity_id()?, record)))
+        .collect::<HashMap<_, _>>();
+    let mut selected = Selected {
+        sketches: HashMap::new(),
+        uses: HashMap::new(),
+    };
+    for (&operation, record) in &entities {
+        let mut keys = record
+            .field_keys
+            .iter()
+            .filter(|key| key.selection.name.as_deref() == Some(PROFILE));
+        let (Some(key), None) = (keys.next(), keys.next()) else {
+            continue;
+        };
+        let Some(profile) = entities.get(&key.target_entity_id) else {
+            continue;
+        };
+        if profile.class_name() != Some(PROFILE)
+            || profile.owner_entity_id() != Some(operation)
+            || owns(&entities, key.target_entity_id, operation)
+        {
+            continue;
+        }
+        if let Some(sketch) = only_source(profile) {
+            selected.sketches.insert(operation, sketch);
+            *selected.uses.entry(sketch).or_default() += 1;
+        }
     }
+    selected
 }
 
 /// Whether the owner chain of `entity` reaches `owner`, `entity` itself
@@ -90,21 +140,27 @@ fn owns(entities: &HashMap<u32, &CatiaObjectRecord>, owner: u32, entity: u32) ->
     false
 }
 
-/// The member of the object list at the start of `record`'s payload, where
-/// the list has one member.
-fn only_member(record: &CatiaObjectRecord) -> Option<u32> {
-    let Some(PayloadField::List {
-        declared_count,
-        items,
+/// The source a `Profile` record states, where its whole payload is the
+/// `ProfileList` key and a reference list of one member.
+fn only_source(profile: &CatiaObjectRecord) -> Option<u32> {
+    let [key] = profile.field_keys.as_slice() else {
+        return None;
+    };
+    if key.selection.name.as_deref() != Some(PROFILE_LIST) {
+        return None;
+    }
+    let [PayloadField::Scalar {
+        tag: 0x32,
         offset: 0,
         ..
-    }) = record.payload.fields.first()
+    }, PayloadField::Atom { value: 2, .. }, PayloadField::Reference { value, .. }, rest @ ..] =
+        profile.payload.fields.as_slice()
     else {
         return None;
     };
-    let mut members = complete_list_members(*declared_count, items)?;
-    match (members.next(), members.next()) {
-        (Some((member, _)), None) => Some(member),
-        _ => None,
-    }
+    // The member can store its persistent identity.
+    let identity = rest
+        .iter()
+        .take_while(|field| !matches!(field, PayloadField::Terminator));
+    (identity.count() <= 1).then_some(*value)
 }

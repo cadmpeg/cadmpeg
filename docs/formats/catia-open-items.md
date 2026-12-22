@@ -122,11 +122,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DI-20. Sketch construction state and profile membership
 
-**Question.** Which fields mark construction geometry? Which relation assigns sketch geometry to a profile? Which contours of its profile sketch does a feature use?
+**Question.** Which fields mark construction geometry? Which relation assigns sketch geometry to a profile? Which contours of its profile sketch does a feature use? Which records state that two features share a sketch, or that a feature's sketch was replaced?
 
-**Known.** `catia.md` §7.3 defines sketch member identity, ordered local point coordinates, and placement independently. None assigns standard or construction state. `catia.md` §7.3.2 "A `Pad` or a `Pocket` stores its profile sketch" assigns a whole sketch to a feature and no contour. Empty `OutputGeometries` fields and solver lists do not assign profile membership. The native object and entity records retain the geometry and its exact incidences.
+**Known.** `catia.md` §7.3 defines sketch member identity, ordered local point coordinates, and placement independently. None assigns standard or construction state. `catia.md` §7.3.2 "A `Pad` or a `Pocket` stores its profile sketch" assigns a whole sketch to a feature and no contour. The `ProfileList` member stores a persistent identity, and no rule relates it to the identity of the sketch. Empty `OutputGeometries` fields and solver lists do not assign profile membership. The native object and entity records retain the geometry and its exact incidences.
 
-**Need.** We must identify the complete geometry-owned construction-state production, including both standard and construction states, the exact native profile-membership incidence, and the contour selection of a feature whose sketch holds several contours. Closed profiles require standard curves and exact endpoint identities; point coordinates and geometric proximity do not establish that relation.
+**Need.** We must identify the complete geometry-owned construction-state production, including both standard and construction states, the exact native profile-membership incidence, and the contour selection of a feature whose sketch holds several contours. Save a part with one sketch of two contours and a `Pad` of one contour, a part where a `Pad` and a `Pocket` share a sketch, and a part where a `Pad` changed to a second sketch and the first stayed. Compare the feature, `Profile`, and sketch records with those of a `Pad` of one whole sketch. Closed profiles require standard curves and exact endpoint identities; point coordinates and geometric proximity do not establish that relation.
 
 ### DI-22. Sketch constraints
 
