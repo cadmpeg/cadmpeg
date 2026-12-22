@@ -3,11 +3,13 @@
 
 use std::collections::BTreeMap;
 
+use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive, XREF_ROLE};
 use crate::test_support::body_map_fixture::f3d_with_breps_and_design;
 use crate::test_support::empty_attribute_occurrences::{
     grounded_local_component_design, Grounding,
 };
+use crate::test_support::native_fixture::f3d_native;
 
 const NEW_COMPONENT: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
 const PIN_LOSS: &str = "f3d/assembly.occurrence-pin-native";
@@ -177,4 +179,72 @@ fn a_pin_leaves_the_occurrences_of_another_archive_member_stated() {
         "{}",
         loss.message
     );
+}
+
+/// The saves differ in the grounding of one occurrence. `isGroundToParent` is
+/// the first prefix byte of a leading-flag frame, and a pin leaves it.
+#[test]
+fn a_leading_flag_occurrence_of_a_save_states_its_grounding() {
+    for (bytes, expected, pin_losses) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/occurrence_ground_default.f3d")[..],
+            [Some(true), Some(false)],
+            0,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/occurrence_ground_first_off.f3d")[..],
+            [Some(false), Some(false)],
+            0,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/occurrence_ground_second_on.f3d")[..],
+            [Some(true), Some(true)],
+            0,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/occurrence_ground_pinned.f3d")[..],
+            [Some(true), None],
+            1,
+        ),
+    ] {
+        let result = super::decode(bytes.to_vec());
+        super::assert_valid(&result);
+        let ir = result.ir();
+        let carriers = f3d_native(ir).design_component_occurrences;
+        assert_eq!(carriers.len(), 2);
+        assert!(carriers
+            .iter()
+            .all(DesignComponentOccurrence::is_leading_flag));
+        let [scope] = ir.design.scopes.as_slice() else {
+            panic!("one design scope: {:#?}", ir.design.scopes)
+        };
+        let stated = ["A", "B"].map(|component| {
+            let definition = ir
+                .model
+                .product_definitions
+                .iter()
+                .find(|definition| definition.source_name.as_deref() == Some(component))
+                .expect("the component of the save");
+            let mut occurrences = ir
+                .model
+                .occurrences
+                .iter()
+                .filter(|occurrence| occurrence.prototype == definition.id);
+            let occurrence = occurrences.next().expect("the occurrence of the component");
+            assert!(
+                occurrences.next().is_none(),
+                "one occurrence of {component}"
+            );
+            let design = scope.occurrences.get(&occurrence.id);
+            design.and_then(|design| design.grounded)
+        });
+        assert_eq!(stated, expected);
+        let losses = result.report().losses.iter();
+        assert_eq!(
+            losses
+                .filter(|loss| loss.code.to_string() == PIN_LOSS)
+                .count(),
+            pin_losses
+        );
+    }
 }
