@@ -112,25 +112,26 @@ const MESH_BODY_OWNER_BASE_TYPE_GUID: &str = "A7AEA631-985B-4DD1-8CE2-DE2C-14B54
 const MESH_BODY_OWNER_TYPE_VERSION: u32 = 4;
 const MESH_CUT_SCOPE_TYPE_GUID: &str = "E3EB3760-4362-48D6-ABF3-698B0C12C5A9";
 const MESH_CUT_SCOPE_BASE_TYPE_GUID: &str = "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF";
-/// The scope types of the mesh operations that store the GUID record of the
-/// geometry state that they make before that of the state that they take.
-const MESH_STATE_SCOPE_TYPE_GUIDS: [&str; 8] = [
+/// The scope types and type versions of the mesh operations that store the GUID
+/// record of the geometry state that they make before that of the state that
+/// they take.
+const MESH_STATE_SCOPE_TYPES: [(&str, &[u32]); 8] = [
     // MeshPlaneCut
-    MESH_CUT_SCOPE_TYPE_GUID,
+    (MESH_CUT_SCOPE_TYPE_GUID, &[1]),
     // MeshCombine
-    "EE0E56E8-5894-4D65-BAF4-9DAAF811307F",
+    ("EE0E56E8-5894-4D65-BAF4-9DAAF811307F", &[1, 2]),
     // MeshReduce
-    "BE693D4C-741E-4794-A93E-5BFED71E9E13",
+    ("BE693D4C-741E-4794-A93E-5BFED71E9E13", &[2]),
     // MeshRepair
-    "68691143-5EE3-428E-9CD3-F728E4718559",
+    ("68691143-5EE3-428E-9CD3-F728E4718559", &[4]),
     // MeshRemesh
-    "828DDA62-2750-447D-8728-06C9B7C2B117",
+    ("828DDA62-2750-447D-8728-06C9B7C2B117", &[2]),
     // MeshSmooth
-    "F84CD988-9696-458D-8AF3-795D12E6B9EF",
+    ("F84CD988-9696-458D-8AF3-795D12E6B9EF", &[2]),
     // MeshShell
-    "1514CDB8-BB81-4895-A953-7B12F4504F99",
+    ("1514CDB8-BB81-4895-A953-7B12F4504F99", &[2]),
     // MeshReverseNormals
-    "4AB7A6BD-C40C-4C44-B7CA-0D415B6E4412",
+    ("4AB7A6BD-C40C-4C44-B7CA-0D415B6E4412", &[0]),
 ];
 const MESH_OPERATION_GROUP_TYPE_GUID: &str = "22975A91-16AD-4CC9-A5E4-B4F8B4C27881";
 const MESH_OPERATION_GROUP_BASE_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
@@ -1869,9 +1870,10 @@ struct MeshStateScopes {
     unsettled: HashMap<u32, u32>,
 }
 
-/// A scope of [`MESH_STATE_SCOPE_TYPE_GUIDS`] names the state that it makes,
-/// then the state that it takes. The effect of a face-group scope, and of any
-/// other record that names two states, is not settled.
+/// A scope of [`MESH_STATE_SCOPE_TYPES`] names the state that it makes, then
+/// the state that it takes. The effect of such a scope in another version, of a
+/// face-group scope, and of any other record that names two states, is not
+/// settled.
 fn mesh_state_scopes(
     bytes: &[u8],
     primary_frames: &[DesignPrimaryFrame<'_>],
@@ -1897,14 +1899,15 @@ fn mesh_state_scopes(
         };
         let several = states.iter().any(|state| *state != first);
         let type_guid = frame.design_type.type_guid.as_str();
-        if MESH_STATE_SCOPE_TYPE_GUIDS
+        let operation = MESH_STATE_SCOPE_TYPES
             .iter()
-            .any(|listed| type_guid.eq_ignore_ascii_case(listed))
-        {
+            .find(|(listed, _)| type_guid.eq_ignore_ascii_case(listed));
+        if operation.is_some_and(|(_, versions)| versions.contains(&frame.design_type.version)) {
             if several {
                 scopes.made.insert(first, scope);
             }
         } else if several
+            || operation.is_some()
             || crate::records::feature::mesh_face_groups::SCOPE_TYPES
                 .iter()
                 .any(|(listed, _, _)| type_guid.eq_ignore_ascii_case(listed))
