@@ -6,7 +6,8 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 
 use super::decode;
 use crate::test_support::appearance_fixture::{
-    f3d_with_appearance_record, f3d_with_painted_face, BODY_VISUAL, FEATURE_APPEARANCE,
+    f3d_with_appearance_record, f3d_with_material_appearance, f3d_with_painted_face,
+    MaterialAppearance, BODY_VISUAL, FEATURE_APPEARANCE,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
@@ -49,4 +50,42 @@ fn a_feature_appearance_leaves_the_appearance_of_the_body() {
     let bytes =
         f3d_with_appearance_record(&synthetic_geometry_smbh(), FEATURE_APPEARANCE, OTHER_VISUAL);
     assert_eq!(body_visuals(bytes), [BODY_VISUAL]);
+}
+
+/// The number of body bindings, and that of the losses for a body whose record
+/// stores a visual token that the body does not state.
+fn material_appearance(stated: MaterialAppearance) -> (usize, usize) {
+    let result = decode(f3d_with_material_appearance(
+        &synthetic_geometry_smbh(),
+        stated,
+    ));
+    let losses = &result.report().losses;
+    let unread = losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "material.body-appearance-unread")
+        .count();
+    let model = &result.ir().model;
+    let bound = model
+        .appearance_bindings
+        .iter()
+        .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Body(_)))
+        .count();
+    (bound, unread)
+}
+
+#[test]
+fn an_earlier_body_record_states_the_appearance_of_the_material() {
+    let stated = MaterialAppearance {
+        names_body: true,
+        asset: true,
+    };
+    assert_eq!(material_appearance(stated), (1, 0));
+}
+
+#[test]
+fn an_unread_appearance_of_a_body_charges_a_loss() {
+    for (names_body, asset) in [(false, true), (true, false)] {
+        let stated = MaterialAppearance { names_body, asset };
+        assert_eq!(material_appearance(stated), (0, 1));
+    }
 }

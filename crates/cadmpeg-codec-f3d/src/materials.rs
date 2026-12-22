@@ -760,7 +760,7 @@ pub(crate) struct DecodedMaterials {
 struct ScannedDesignBulkStream {
     stream: String,
     body_map: Vec<BodyBinding>,
-    raw_browser_appearances: Vec<(u64, DesignVisualToken)>,
+    body_appearances: BodyAppearances,
     presentations: Vec<BodyPresentation>,
 }
 
@@ -1128,16 +1128,36 @@ pub(crate) fn bind_with_body_bindings<'a>(
             &mut body_presentation_names,
         );
     }
-    let mut overrides = Vec::with_capacity(body_overrides.len());
-    for over in &body_overrides {
+    let mut material_appearances = Vec::new();
+    let mut stored_appearances = BTreeSet::new();
+    for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
+        for (entity_suffix, visual_guid) in &stream.body_appearances.material {
+            if let Some(body) = appearance_body(stream, body_map, &body_index, *entity_suffix)? {
+                material_appearances.push(BodyAppearance {
+                    body,
+                    entity_suffix: *entity_suffix,
+                    visual_guid: visual_guid.clone(),
+                });
+            }
+        }
+        for entity_suffix in &stream.body_appearances.stored {
+            stored_appearances.extend(appearance_body(
+                stream,
+                body_map,
+                &body_index,
+                *entity_suffix,
+            )?);
+        }
+    }
+    let record_binding = |over: &BodyAppearance| {
         let Some(appearance) = index.visual_token(&appearances, &over.visual_guid, None)? else {
-            continue;
+            return Ok::<_, CodecError>(None);
         };
         // The override is assumed to take precedence over the body's material
         // assignment, so it replaces that binding. The override record stores
         // only the body's entity suffix, not the component-qualified entity ID
         // that names an ACT entity, so the binding has no source entity.
-        overrides.push(AppearanceBinding {
+        Ok(Some(AppearanceBinding {
             id: crate::ids::body_appearance_binding_id(
                 over.entity_suffix,
                 over.visual_guid.identity_key(),
@@ -1155,11 +1175,39 @@ pub(crate) fn bind_with_body_bindings<'a>(
                 act_channels.get(&over.entity_suffix),
             )?,
             native_ref: None,
-        });
+        }))
+    };
+    // A body without a material assignment takes the appearance of its
+    // material from its record.
+    let assigned = bindings
+        .iter()
+        .map(|binding| binding.target.entity.clone())
+        .collect::<BTreeSet<_>>();
+    for material in &material_appearances {
+        if !assigned.contains(&AppearanceTarget::Body(material.body.clone())) {
+            bindings.extend(record_binding(material)?);
+        }
+    }
+    let mut overrides = Vec::with_capacity(body_overrides.len());
+    for over in &body_overrides {
+        overrides.extend(record_binding(over)?);
     }
     bind_body_overrides(&mut bindings, &mut BTreeSet::new(), &mut losses, overrides);
-    let has_topology_assignments =
-        !assignments.is_empty() || !body_overrides.is_empty() || !face_assignments.is_empty();
+    for binding in &bindings {
+        if let AppearanceTarget::Body(body) = &binding.target.entity {
+            stored_appearances.remove(body);
+        }
+    }
+    if !stored_appearances.is_empty() {
+        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
+            "{} body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, or the record does not name its body.",
+            stored_appearances.len()
+        )));
+    }
+    let has_topology_assignments = !assignments.is_empty()
+        || !body_overrides.is_empty()
+        || !material_appearances.is_empty()
+        || !face_assignments.is_empty();
     Ok(DecodedMaterials {
         appearances,
         bindings,
@@ -1208,7 +1256,7 @@ fn scan_one_design_bulkstream(
         return Ok(None);
     };
     let body_map = crate::design::decode::body::body_bindings(bytes, &metadata)?;
-    let raw_browser_appearances = collect_body_appearances(bytes, &metadata)?;
+    let body_appearances = collect_body_appearances(bytes, &metadata)?;
     let presentations = crate::design::decode::presentation::scan_body_presentations(
         scan,
         stream_name,
@@ -1218,7 +1266,7 @@ fn scan_one_design_bulkstream(
     Ok(Some(ScannedDesignBulkStream {
         stream: stream_name.to_owned(),
         body_map,
-        raw_browser_appearances,
+        body_appearances,
         presentations,
     }))
 }
@@ -1482,8 +1530,8 @@ fn assignments_from_streams(
     Ok(out)
 }
 
-/// One per-body appearance override joined through its exact Design body-map pair.
-struct BodyAppearanceOverride {
+/// One per-body appearance joined through its exact Design body-map pair.
+struct BodyAppearance {
     /// Solved body selected by the exact blob-qualified body-map pair.
     body: BodyId,
     /// The body's design-entity suffix.
@@ -1500,11 +1548,11 @@ fn decode_body_appearance_overrides(
     bulkstreams: &[ScannedDesignBulkStream],
     body_maps: &[FastMap<u64, BodyMapEntry<'_>>],
     body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'_>>,
-) -> Result<Vec<BodyAppearanceOverride>, CodecError> {
+) -> Result<Vec<BodyAppearance>, CodecError> {
     let mut out = Vec::new();
     for (stream, body_map) in bulkstreams.iter().zip(body_maps) {
         let mut appearances =
-            dedup_browser_body_appearances(ctx, stream.raw_browser_appearances.clone())?;
+            dedup_browser_body_appearances(ctx, stream.body_appearances.set.clone())?;
         for presentation in &stream.presentations {
             if presentation.owner != BodyPresentationOwner::Bare {
                 continue;
@@ -1518,23 +1566,10 @@ fn decode_body_appearance_overrides(
             appearances.push((presentation.entity_suffix, material.visual_guid.clone()));
         }
         for (entity_suffix, visual_guid) in appearances {
-            let Some(map_pair) =
-                unique_body_map_pair_indexed(body_map, entity_suffix, "browser body appearance")?
-            else {
+            let Some(body) = appearance_body(stream, body_map, body_index, entity_suffix)? else {
                 continue;
             };
-            let Some(body) = resolved_body_for_map_pair_indexed(
-                body_index,
-                &crate::ids::native_design_body_binding_id(&stream.stream, map_pair.asm_key_offset),
-                map_pair.asm_key,
-                u64_from_index(map_pair.asm_key_offset),
-                map_pair.entity_suffix,
-                u64_from_index(map_pair.entity_suffix_offset()),
-            )?
-            else {
-                continue;
-            };
-            out.push(BodyAppearanceOverride {
+            out.push(BodyAppearance {
                 body,
                 entity_suffix,
                 visual_guid,
@@ -1553,6 +1588,28 @@ fn decode_body_appearance_overrides(
             && left.visual_guid.matches(&right.visual_guid)
     });
     Ok(out)
+}
+
+/// The body that `entity_suffix` names in the body map of `stream`.
+fn appearance_body(
+    stream: &ScannedDesignBulkStream,
+    body_map: &FastMap<u64, BodyMapEntry<'_>>,
+    body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'_>>,
+    entity_suffix: u64,
+) -> Result<Option<BodyId>, CodecError> {
+    let Some(map_pair) =
+        unique_body_map_pair_indexed(body_map, entity_suffix, "browser body appearance")?
+    else {
+        return Ok(None);
+    };
+    resolved_body_for_map_pair_indexed(
+        body_index,
+        &crate::ids::native_design_body_binding_id(&stream.stream, map_pair.asm_key_offset),
+        map_pair.asm_key,
+        u64_from_index(map_pair.asm_key_offset),
+        map_pair.entity_suffix,
+        u64_from_index(map_pair.entity_suffix_offset()),
+    )
 }
 
 /// One per-face appearance assignment from a Design `BulkStream`.
@@ -1879,8 +1936,20 @@ fn is_lowercase_guid(value: &str) -> bool {
             .all(|byte| !byte.is_ascii_uppercase())
 }
 
-/// The appearances of the body-presentation and occurrence-appearance records
-/// of one Design `BulkStream`, each with the entity suffix of its body.
+/// The appearances that one Design `BulkStream` states for its bodies, by
+/// entity suffix.
+#[derive(Default)]
+struct BodyAppearances {
+    /// The appearances set on a body or on an occurrence.
+    set: Vec<(u64, DesignVisualToken)>,
+    /// The appearances of the materials of the bodies.
+    material: Vec<(u64, DesignVisualToken)>,
+    /// The bodies whose record stores a visual token.
+    stored: Vec<u64>,
+}
+
+/// Read the body-presentation and occurrence-appearance records of one Design
+/// `BulkStream`.
 ///
 /// The appearance records of faces and features store the same library marker
 /// after a visual token and name no body, so only the two record types here
@@ -1888,7 +1957,7 @@ fn is_lowercase_guid(value: &str) -> bool {
 fn collect_body_appearances(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
-) -> Result<Vec<(u64, DesignVisualToken)>, CodecError> {
+) -> Result<BodyAppearances, CodecError> {
     let entities = |guid: &str| {
         metadata
             .types
@@ -1899,45 +1968,74 @@ fn collect_body_appearances(
     };
     let bodies = entities(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID);
     let occurrences = entities(OCCURRENCE_APPEARANCE_TYPE_GUID);
+    let mut out = BodyAppearances::default();
     if bodies.is_empty() && occurrences.is_empty() {
-        return Ok(Vec::new());
+        return Ok(out);
     }
     let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
     let mut stream_strings = None;
-    let mut out = Vec::new();
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
         if bodies.contains(&frame.entity_id) {
-            out.extend(body_record_appearances(
-                &bytes[frame.start..frame.end],
-                &nodes,
-            ));
+            let record = lp_utf16_strings(&bytes[frame.start..frame.end]);
+            out.set.extend(body_record_appearances(&record, &nodes));
+            let Some((visual, library)) = stored_appearance(&record) else {
+                continue;
+            };
+            out.stored.push(frame.entity_id);
+            if library != crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
+                || body_node_candidate(&record, visual, &nodes) != Some(frame.entity_id)
+            {
+                continue;
+            }
+            if let Ok(token) = DesignVisualToken::try_from(record[visual].1.clone()) {
+                out.material.push((frame.entity_id, token));
+            }
         } else if occurrences.contains(&frame.entity_id) {
             let strings = stream_strings.get_or_insert_with(|| lp_utf16_strings(bytes));
-            out.extend(marked_visual_tokens(strings).filter_map(|(index, visual)| {
-                (frame.start..frame.end)
-                    .contains(&strings[index].0)
-                    .then(|| body_node_candidate(strings, index, &nodes))
-                    .flatten()
-                    .map(|entity| (entity, visual))
-            }));
+            out.set
+                .extend(marked_visual_tokens(strings).filter_map(|(index, visual)| {
+                    (frame.start..frame.end)
+                        .contains(&strings[index].0)
+                        .then(|| body_node_candidate(strings, index, &nodes))
+                        .flatten()
+                        .map(|entity| (entity, visual))
+                }));
         }
     }
     Ok(out)
 }
 
-/// The appearances that one body-presentation record states for its body
+/// The appearances that the strings of one body-presentation record state for its body
 /// through a browser-node GUID. The face entries of a record precede its
 /// physical-material library identifier, so no candidate window reaches them.
 fn body_record_appearances(
-    record: &[u8],
+    strings: &[(usize, String)],
     nodes: &std::collections::HashMap<String, u64>,
 ) -> Vec<(u64, DesignVisualToken)> {
-    let strings = lp_utf16_strings(record);
-    marked_visual_tokens(&strings)
+    marked_visual_tokens(strings)
         .filter_map(|(index, visual)| {
-            body_node_candidate(&strings, index, nodes).map(|entity| (entity, visual))
+            body_node_candidate(strings, index, nodes).map(|entity| (entity, visual))
         })
         .collect()
+}
+
+/// The index of the visual token of the body of one body-presentation record,
+/// and the library identifier after it, the last one of the record. The first
+/// physical-material library identifier follows the physical-material asset.
+fn stored_appearance(strings: &[(usize, String)]) -> Option<(usize, &str)> {
+    use crate::records::presentation::{
+        MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
+    };
+    let is_material = |value: &str| value == PHYSICAL_MATERIAL_LIBRARY_ID;
+    let library = strings.iter().rposition(|(_, value)| {
+        is_material(value)
+            || value == APPEARANCE_LIBRARY_ID
+            || value == MODERN_APPEARANCE_LIBRARY_IDS[0]
+    })?;
+    strings[..library]
+        .iter()
+        .any(|(_, value)| is_material(value))
+        .then(|| (library - 1, strings[library].1.as_str()))
 }
 
 /// Each visual token that an appearance-library marker follows, with the index
@@ -1987,7 +2085,10 @@ pub(crate) fn browser_body_appearances(
     bytes: &[u8],
 ) -> Result<Vec<(u64, DesignVisualToken)>, CodecError> {
     let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
-    dedup_browser_body_appearances(ctx, body_record_appearances(bytes, &nodes))
+    dedup_browser_body_appearances(
+        ctx,
+        body_record_appearances(&lp_utf16_strings(bytes), &nodes),
+    )
 }
 
 /// The browser-node entity the strings before one visual token name.
