@@ -332,7 +332,9 @@ pub(crate) fn project_with_states(
     };
     let configuration_rows = configurations::rows(records, stated, &stored, losses)?;
     if no_history {
-        if !configuration_rows.is_empty() {
+        if configuration_rows.is_empty() {
+            project_parameter_only_scopes(ctx, ir, records, stated, losses)?;
+        } else {
             let rows = configuration_rows
                 .iter()
                 .map(|row| row.id.as_str())
@@ -344,8 +346,6 @@ pub(crate) fn project_with_states(
                     configuration_rows.len()
                 )),
             );
-        } else {
-            project_parameter_only_scopes(ctx, ir, records, stated, losses)?;
         }
         if history {
             gaps::report(records, &stored, &ir.design, &incomplete, losses);
