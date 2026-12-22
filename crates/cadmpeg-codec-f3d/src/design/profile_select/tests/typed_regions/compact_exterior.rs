@@ -47,6 +47,7 @@ fn compact_exteriors_resolve_subdivisions_and_refuse_descendant_groups() {
                 primary_id_offset: 548 + 40 * (primary - 1),
                 secondary_id: 0,
                 entry_fields: [0, 1, 1],
+                assumed_kind: None,
             })
             .collect();
         value.identity_end_offset = value.lists_end().unwrap();
@@ -172,6 +173,7 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
                 primary_id_offset: 548 + 40 * (primary - 1),
                 secondary_id: 0,
                 entry_fields: [0, 1, 1],
+                assumed_kind: None,
             })
             .collect();
         value.identity_end_offset = value.lists_end().unwrap();
