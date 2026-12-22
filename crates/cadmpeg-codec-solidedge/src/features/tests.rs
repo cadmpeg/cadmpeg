@@ -778,3 +778,18 @@ fn navigator_with_extended_tail_keeps_entry_order() {
     bytes.push(0);
     assert!(super::entries(&bytes).is_none());
 }
+
+#[test]
+fn older_navigator_class_is_unread_instead_of_absent() {
+    let objects = [Object {
+        id: 42,
+        form: 0,
+        flags: 0,
+        body: vec![0; 216],
+    }];
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(&["Feature Navigator View"], &[])).unwrap();
+    assert_eq!(navigator(&cluster, &types), Navigator::Unread);
+}

@@ -122,6 +122,7 @@ pub(crate) enum Kind {
 pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
     let mut candidates = false;
     for object in cluster.objects() {
+        candidates |= types.class_name(object.form, object.flags) == Some("Feature Navigator View");
         if object
             .bytes
             .get(navigator_prefix::GUID..navigator_prefix::GUID + NAVIGATOR_GUID.len())
@@ -847,6 +848,9 @@ pub(crate) fn project<'a>(
         snapshot.stream(SPACE_MAP_STREAM),
         snapshot.stream(TYPE_TABLE_STREAM),
     ) else {
+        losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
+            "the PSM space map or type table is absent; the feature order is not transferred",
+        ));
         return Ok(());
     };
     let streams = match (snapshot.open(ctx, map), snapshot.open(ctx, types)) {
