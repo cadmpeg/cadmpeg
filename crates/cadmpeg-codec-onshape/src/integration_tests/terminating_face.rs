@@ -185,10 +185,8 @@ fn a_surface_without_a_carrier_keeps_its_reference_and_a_loss() {
     }));
     let end = end(&result);
     assert!(end["target"]["picks"]["value"][0].get("witness").is_none());
-    assert!(losses(&result)
-        .iter()
-        .any(|(_, message)| message
-            .contains("terminating face: rollback carrier type CONE is not supported")));
+    assert!(losses(&result).iter().any(|(_, message)| message
+        .contains("terminating face: rollback carrier type CONE is not supported")));
     assert_eq!(charged(&result, FIRST), 1);
 }
 
