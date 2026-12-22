@@ -44,7 +44,7 @@ pub(super) fn operation(
     history: &[Feature],
     by_source: &HashMap<FeatureSource, &Feature>,
 ) -> FeatureOperation {
-    if feature.input_class.as_deref() == Some("moFlatPattern_c") {
+    if super::sheet_native::is_flat_record(feature, history) {
         return FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: SheetMetalKind::FlatPattern { fixed: None },
             native_options: NativeOptions::new(),

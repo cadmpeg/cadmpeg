@@ -676,3 +676,41 @@ fn a_thread_pitch_and_u32_one_can_close_the_record() {
     other.extend_from_slice(&2_u32.to_le_bytes());
     assert_eq!(pitch_end(&other), 0);
 }
+
+#[test]
+fn a_thread_pitch_can_end_the_record_at_the_next_object() {
+    for lead in [0, 8] {
+        let mut bytes = vec![0; lead];
+        bytes.extend_from_slice(&0.001_f64.to_le_bytes());
+        bytes.extend_from_slice(&[1, 128, 0, 0]);
+        let end = with_reader(&bytes, |r| skip_pitch(r).map(|()| r.p));
+        assert_eq!(end, Ok(lead + 8), "{lead}");
+    }
+}
+
+#[test]
+fn bytes_of_zero_and_one_after_a_pitch_need_no_word_alignment() {
+    let mut lead = vec![0; 20];
+    lead.extend_from_slice(&0.001_27_f64.to_le_bytes());
+    lead.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0, 0]);
+    let bytes = record_lead(&lead, &[1, 128]);
+    assert_eq!(record_end_from(&bytes), Ok(lead.len()));
+}
+
+#[test]
+fn a_zero_suffix_ends_before_the_tag_that_a_nested_object_follows() {
+    // `00 8c` reads as a tag of class 0xc00; `8c 81` is the sketch feature and `04 80` its name.
+    let mut bytes = vec![0; 8];
+    bytes.extend_from_slice(&[0x8c, 0x81, 0x04, 0x80, 0xff, 0xfe, 0xff, 0]);
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let known = HashMap::from([
+        (0xc00, "sgSkOffsetDim".into()),
+        (0x18c, "moProfileFeature_c".into()),
+        (4, "moNodeName_c".into()),
+    ]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, known, 0x2000, Some(14000));
+    super::read_zero_suffix(&mut reader, "hole suffix").expect("the suffix reads");
+    assert_eq!(reader.p, 8);
+}

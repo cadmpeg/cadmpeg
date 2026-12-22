@@ -251,6 +251,60 @@ pub fn transfer_state_geometry(
     transfer_geometry(ctx, geometry, brep, attributes)
 }
 
+/// Localizes subset curves, charges entity counts, and attaches procedural
+/// arenas directly onto `geometry` without an intermediate [`AsmBrep`].
+pub fn finalize_state_topology(
+    ctx: &DecodeContext<'_>,
+    geometry: &mut Topology,
+    procedural_surfaces: Vec<(
+        cadmpeg_ir::ids::SurfaceId,
+        cadmpeg_ir::geometry::ProceduralSurface,
+    )>,
+    procedural_curves: Vec<(
+        cadmpeg_ir::ids::CurveId,
+        cadmpeg_ir::geometry::ProceduralCurve,
+    )>,
+    attributes: usize,
+) -> Result<(), CodecError> {
+    super::subsets::localize_subsets(
+        &mut geometry.curves,
+        &mut geometry.edges,
+        &mut geometry.coedges,
+        &procedural_curves,
+    )?;
+    let entity_count = [
+        geometry.bodies.len(),
+        geometry.regions.len(),
+        geometry.shells.len(),
+        geometry.faces.len(),
+        geometry.loops.len(),
+        geometry.coedges.len(),
+        geometry.edges.len(),
+        geometry.vertices.len(),
+        geometry.points.len(),
+        geometry.surfaces.len(),
+        geometry.curves.len(),
+        geometry.pcurves.len(),
+        procedural_surfaces.len(),
+        procedural_curves.len(),
+        attributes,
+    ]
+    .into_iter()
+    .try_fold(0_u64, |total, count| {
+        total
+            .checked_add(u64_from_index(count))
+            .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
+    })?;
+    ctx.charge_entities(entity_count, "admit ASM entities")?;
+    geometry
+        .add_procedural_surfaces(procedural_surfaces)?
+        .map_err(CodecError::malformed)?;
+    geometry
+        .add_procedural_curves(procedural_curves)?
+        .map_err(CodecError::malformed)?;
+    Ok(())
+}
+
 fn transfer_geometry(
     ctx: &DecodeContext<'_>,
     geometry: &mut Topology,

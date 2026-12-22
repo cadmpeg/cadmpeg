@@ -950,25 +950,37 @@ fn project_operation_poses_around(
         &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<usize, CodecError>,
 ) -> Result<usize, CodecError> {
-    let (_, first) = crate::xref_compose::operation_pose::project_in_members_protected(
+    let first = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         ir,
         poses,
         protected,
         losses,
         instance_scopes,
+        &std::collections::BTreeMap::new(),
     )?;
+    let earlier = ir
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| first.occurrences.contains(&occurrence.id))
+        .filter_map(|occurrence| Some((occurrence.id.clone(), occurrence.transform?)))
+        .collect();
     let placed = place_parents(ir, protected, losses)?;
-    let (_, second) = crate::xref_compose::operation_pose::project_in_members_protected(
+    let second = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         ir,
         poses,
         protected,
         losses,
         instance_scopes,
+        &earlier,
     )?;
-    protected.extend(first);
-    protected.extend(second);
+    let mut assumed_frames = second.assumed_frames;
+    assumed_frames.extend(first.assumed_frames.intersection(&second.kept).cloned());
+    crate::xref_compose::operation_pose::charge_assumed_frames(&assumed_frames, losses);
+    protected.extend(first.occurrences);
+    protected.extend(second.occurrences);
     Ok(placed)
 }
 
@@ -2535,6 +2547,7 @@ fn scalar_arena_spec(arena: &str) -> Option<ScalarArenaSpec> {
         | "wire_topologies"
         | "design_entity_selection_operands"
         | "design_mesh_features"
+        | "design_inline_meshes"
         | "xref_references" => None,
         _ => Some(spec(false, &[])),
     }
@@ -3653,7 +3666,7 @@ fn rescope_native_reference_fields(
         "design_edge_treatment_vertex_operands" => {
             scope_named_fields(ctx, fields, &["recipe_id"], scope)?;
         }
-        "design_mesh_features" => {
+        "design_mesh_features" | "design_inline_meshes" => {
             scope_named_fields(ctx, fields, &["tessellation_id"], scope)?;
         }
         "xref_references" | "design_hidden_occurrences" => {

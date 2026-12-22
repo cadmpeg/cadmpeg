@@ -201,7 +201,11 @@ impl schemars::JsonSchema for Identity {
         let pattern = format!(
             r"^[a-z0-9]+:[^:#{SCHEMA_WHITESPACE}]+:[^:#{SCHEMA_WHITESPACE}]+#[^#{SCHEMA_WHITESPACE}]+(?![\s\S])"
         );
-        schemars::json_schema!({"type": "string", "pattern": pattern})
+        schemars::json_schema!({
+            "description": "An entity identity with validated namespace and key grammar.",
+            "type": "string",
+            "pattern": pattern
+        })
     }
 }
 
