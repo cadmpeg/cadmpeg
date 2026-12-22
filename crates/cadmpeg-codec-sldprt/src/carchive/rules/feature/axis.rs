@@ -27,6 +27,12 @@ const AXIS_TWO_HANDLE_ZEROS: usize = 12;
 /// block.
 const AXIS_TWO_HANDLE_NARROW_ZEROS: usize = 8;
 
+/// The zero bytes of an axis's two-value handle block that its reference can leave unread.
+const AXIS_TWO_HANDLE_REST: usize = 4;
+/// The bytes from the start of that block's run to those zero bytes: the run, u32 `0`, the version
+/// and twelve zero bytes.
+const AXIS_TWO_HANDLE_BACK: usize = 28;
+
 /// `axistail`.
 pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
     if (r.p >= tail_prefix::LEN
@@ -66,6 +72,16 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
             r.skip(1);
             return Ok(list(ax));
         }
+    }
+    if r.zeros(r.p, AXIS_TWO_HANDLE_REST)
+        && r.p
+            .checked_sub(AXIS_TWO_HANDLE_BACK)
+            .is_some_and(|run| two_handle_at(r, run))
+        && tail_at(r, r.p + AXIS_TWO_HANDLE_REST)
+    {
+        // The reference held its handle block with two i32 -12345 up to its last four zero bytes.
+        r.skip(AXIS_TWO_HANDLE_REST);
+        return axis_values(r);
     }
     r.skip(z);
     r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "axis 1 0")?;
@@ -132,7 +148,7 @@ pub(super) fn framed_axis_tail(r: &Reader<'_>) -> bool {
 
 /// Whether the seven f64 at `at` are a positive length, a finite point and a
 /// unit direction, followed by a zero byte.
-fn tail_at(r: &Reader<'_>, at: usize) -> bool {
+pub(super) fn tail_at(r: &Reader<'_>, at: usize) -> bool {
     r.pf64(at + record_tail::LENGTH)
         .is_ok_and(|value| value.is_finite() && value > 0.0)
         && (0..3).all(|index| {

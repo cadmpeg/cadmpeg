@@ -1668,6 +1668,7 @@ mod axis_tail_after_reference;
 
 mod before_8000;
 
+mod handle_ends;
 mod plane_value_tail;
 
 /// A handle tail whose context component is followed by twelve zero bytes,
