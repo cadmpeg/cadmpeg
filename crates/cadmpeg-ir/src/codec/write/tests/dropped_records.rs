@@ -624,3 +624,31 @@ fn a_cadir_rewrite_names_a_given_up_record_without_an_id_by_its_path() {
         .unwrap();
     assert!(loss.message.contains("geometry.points"), "{}", loss.message);
 }
+
+#[test]
+fn borrowed_annotations_skips_clone_only_when_ir_is_unchanged() {
+    let mut ir = unit_cube().unwrap();
+    ir.finalize();
+    let face = ir.geometry.faces[0].id.clone();
+    let mut builder = crate::AnnotationBuilder::new();
+    let stream = crate::annotations::StreamHandle::new(crate::stream_name!("test:source"));
+    builder.note(face.as_str(), &stream, 0, None);
+    let mut fidelity = SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(b"source"));
+    fidelity.annotations = builder.build();
+
+    let unchanged_plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_borrowed_annotations())
+        .expect("unchanged plan succeeds");
+    assert!(unchanged_plan.annotations_unchanged());
+    assert!(unchanged_plan.annotations().is_none());
+
+    // Put points out of id order so canonical_form clones and rewrites the document.
+    ir.geometry.points.swap(0, 1);
+    let changed_plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_borrowed_annotations())
+        .expect("rewritten plan succeeds");
+    assert!(!changed_plan.annotations_unchanged());
+    assert!(changed_plan
+        .annotations()
+        .is_some_and(|notes| notes.provenance.contains_key(face.as_str())));
+}

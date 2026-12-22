@@ -209,7 +209,23 @@ fn unresolved_dimension_companion_count(
             pair.governing_companion_record_index,
         ));
     }
-    for frame in sources.annotation_frames {
+    let related = sketches
+        .constraints
+        .iter()
+        .map(|constraint| constraint.native_ref.as_deref())
+        .chain(
+            sketches
+                .spatial_constraints
+                .iter()
+                .map(|constraint| constraint.native_ref.as_deref()),
+        )
+        .flatten()
+        .collect::<HashSet<_>>();
+    for frame in sources
+        .annotation_frames
+        .iter()
+        .filter(|frame| frame.typed_paired_flag().is_none() || related.contains(frame.id.as_str()))
+    {
         insert_typed((
             crate::ids::native_stream(&frame.id).unwrap_or(crate::ids::DEFAULT_STREAM),
             frame.governing_companion_record_index,
@@ -2469,6 +2485,19 @@ impl<'a> F3dDecodeSession<'a> {
                 placements: local.placements,
             },
             external,
+        );
+        let history_back_owners =
+            crate::design::decode::component_bodies::history_back_reference_owners(
+                self.ctx,
+                self.scan,
+                &prereqs.design_body_bindings,
+            )?;
+        crate::design::components::attach_history_container_owners(
+            &mut self.history_owners,
+            &prereqs.design_body_bindings,
+            &history_back_owners,
+            &local_components,
+            &self.ir.model.product_definitions,
         );
         self.report.losses.extend(external_losses);
         let has_assembly = self.ir.model.product_definitions.len() > 1
