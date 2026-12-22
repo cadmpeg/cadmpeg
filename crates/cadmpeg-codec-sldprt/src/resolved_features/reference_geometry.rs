@@ -42,6 +42,7 @@ use crate::layout::coordinate_system_xy_tail as xy_tail;
 use crate::layout::reference_plane_data_head as data_head;
 use crate::layout::reference_point_long_solved_cache as pt_long;
 use crate::layout::reference_point_short_solved_cache as pt_short;
+use crate::layout::sketch_block_instance_name_tail as instance_tail;
 use crate::records::ObjectId;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index};
 
@@ -1865,13 +1866,11 @@ pub(crate) fn enrich_history_sketch_block_references(
 /// The definition index that a repeated block instance writes for its definition: the map index of
 /// the definition object that an earlier instance holds in place.
 fn sketch_block_definition_index(payload: &[u8], name: &FeatureInputName) -> Option<u16> {
-    /// The bytes between an instance's name and its definition pointer.
-    const DEFINITION_LEAD: usize = 28;
     let name_end = usize::try_from(name.offset)
         .ok()?
         .checked_add(NAME_MARKER.len() + 1)?
         .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
-    View::u16_le_at(payload, name_end.checked_add(DEFINITION_LEAD)?)
+    View::u16_le_at(payload, name_end.checked_add(instance_tail::DEFINITION)?)
         .filter(|index| (1..0x7fff).contains(index))
 }
 
@@ -2064,7 +2063,7 @@ fn sketch_block_compact_local_id(
     let name_end = name_start
         .checked_add(NAME_MARKER.len() + 1)?
         .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
-    let header_start = name_end.checked_add(28)?;
+    let header_start = name_end.checked_add(instance_tail::DEFINITION)?;
     let header = View::u16_le_at(payload, header_start)?;
     (sketch_block_record_local_id(payload, name_start, record_end)? == header).then_some(header)
 }
