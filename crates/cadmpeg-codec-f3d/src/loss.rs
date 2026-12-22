@@ -746,7 +746,8 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeSelectionFirstSidePairAssumed,
     HistoricalEdgeSelectionSideNeighborAssumed,
     /// The face-recipe node of an edge recipe selects another edge than the
-    /// recipe's first side, and the operation deletes both edges.
+    /// recipe's first side, and the operation deletes both edges, or the node
+    /// alone selects the edge while a name of the recipe names no face.
     HistoricalEdgeSelectionRecipeNodeAssumed,
     /// A Chamfer face member keeps a loop edge of its face whose continuity
     /// with the adjacent face is undetermined, with the assumption that the

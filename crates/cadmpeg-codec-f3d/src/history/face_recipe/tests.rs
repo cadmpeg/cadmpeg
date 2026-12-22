@@ -198,6 +198,23 @@ fn an_edge_recipe_binds_the_edge_of_operands_zero_and_one_by_its_end_fans() {
         .is_empty());
 }
 
+/// An edge operand with `program` and the prefix references of [`operand`].
+fn edge_operand(program: &[i32]) -> DesignEdgeOperand {
+    let mut edge: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
+        "id": "f3d:Design/BulkStream.dat:design-edge-operand#20", "scope_record_index": 10,
+        "scope_reference_ordinal": 0, "record_index": 20, "byte_offset": 0,
+        "class_tag": "361", "paired_byte_offset": 16, "paired_class_tag": "262",
+        "recipe_record_index": 23, "recipe_record_byte_offset": 32,
+        "recipe_id": "f3d:Design/BulkStream.dat:construction-recipe#23", "recipe_prefix_offset": 43,
+        "recipe_prefix_bytes": "", "recipe_references": [], "recipe_program_offset": 0,
+        "recipe_program": program, "next_record_index": 24, "next_byte_offset": 160
+    }))
+    .unwrap();
+    edge.recipe_references = operand().recipe_references;
+    edge.recipe_structure = Some(edge_structure(program));
+    edge
+}
+
 #[test]
 fn a_recipe_node_replaces_the_first_side_edge_when_the_transition_deletes_its_edge() {
     let topology = topology();
@@ -217,23 +234,42 @@ fn a_recipe_node_replaces_the_first_side_edge_when_the_transition_deletes_its_ed
         (&program, &[12][..], Some(12), first_side),
         (&counted, &[10, 12][..], Some(12), first_side),
     ] {
-        let mut edge: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
-            "id": "f3d:Design/BulkStream.dat:design-edge-operand#20", "scope_record_index": 10,
-            "scope_reference_ordinal": 0, "record_index": 20, "byte_offset": 0,
-            "class_tag": "361", "paired_byte_offset": 16, "paired_class_tag": "262",
-            "recipe_record_index": 23, "recipe_record_byte_offset": 32,
-            "recipe_id": "f3d:Design/BulkStream.dat:construction-recipe#23", "recipe_prefix_offset": 43,
-            "recipe_prefix_bytes": "", "recipe_references": [], "recipe_program_offset": 0,
-            "recipe_program": program, "next_record_index": 24, "next_byte_offset": 160
-        }))
-        .unwrap();
-        edge.recipe_references = operand().recipe_references;
-        edge.recipe_structure = Some(edge_structure(program));
+        let mut edge = edge_operand(program);
         edge.transition_deleted_edge_slots = deleted.to_vec();
         edge.resolved_edge_slot = first;
         let mut queries = TopologyQueryCache::default();
         let reading = read_recipe_node(&mut edge, EdgeReading::Inferred, &topology, &mut queries);
         assert_eq!((edge.resolved_edge_slot, reading), expected);
+    }
+}
+
+#[test]
+fn a_recipe_node_with_a_name_without_a_face_is_an_assumption_unless_the_first_side_agrees() {
+    let topology = topology();
+    let program = edge_program(&[&[1, 0, 2], &[1, 3, 0]]);
+    let mut references = operand().recipe_references;
+    // A second name of the last operand, which names no face.
+    let mut unheld = references[3].clone();
+    unheld.token = "gone".into();
+    unheld.candidate_faces.clear();
+    references.push(unheld);
+    for (first, deleted, expected) in [
+        (None, &[10, 12][..], EdgeReading::NodeWithUnheldName),
+        (Some(12), &[10][..], EdgeReading::NodeWithUnheldName),
+        (Some(10), &[10, 12][..], EdgeReading::Plain),
+        (
+            Some(12),
+            &[10, 12][..],
+            EdgeReading::NodeOverFirstSide { first_side: 12 },
+        ),
+    ] {
+        let mut edge = edge_operand(&program);
+        edge.recipe_references.clone_from(&references);
+        edge.transition_deleted_edge_slots = deleted.to_vec();
+        edge.resolved_edge_slot = first;
+        let mut queries = TopologyQueryCache::default();
+        let reading = read_recipe_node(&mut edge, EdgeReading::Plain, &topology, &mut queries);
+        assert_eq!((edge.resolved_edge_slot, reading), (Some(10), expected));
     }
 }
 

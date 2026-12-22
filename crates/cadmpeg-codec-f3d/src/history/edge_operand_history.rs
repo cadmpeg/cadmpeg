@@ -380,6 +380,7 @@ impl EdgeOperandPlan<'_> {
                 EdgeReading::NodeOverFirstSide { first_side } => {
                     node_over_first_side_note(&operand, state, edge, first_side)
                 }
+                EdgeReading::NodeWithUnheldName => unheld_name_note(&operand, state, edge),
                 EdgeReading::WireReference => crate::loss::F3dLossCode::HistoricalSweepWireReferenceAssumed.note(format!("edge operand {operand} reads wire edge slot {edge} of history state {state} as the sweep path because its persistent references name only that wire edge; the remaining recipe program is not interpreted")),
                 _ => inferred_edge_selection_note(&operand, state, edge),
             })
@@ -923,7 +924,8 @@ fn bind_first_side_edge<'a>(
 /// The one edge of `topology` that the node binds and that the owning
 /// transition deletes takes precedence over the edge that `reading` gives.
 /// The transition also deletes a treated edge, so a replaced edge that it
-/// deletes leaves the choice between the two as an assumption.
+/// deletes leaves the choice between the two as an assumption. So does a
+/// persistent name without a face where `reading` does not give the same edge.
 pub(super) fn read_recipe_node<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
     reading: EdgeReading,
@@ -940,6 +942,10 @@ pub(super) fn read_recipe_node<'a>(
         .face_recipes
         .get(topology, super::face_recipe::FaceRecipeIndex::new)
         .recipe_edges(structure, &operand.recipe_references);
+    let unheld_name = operand
+        .recipe_references
+        .iter()
+        .any(|reference| reference.candidate_faces.is_empty());
     match edges.as_slice() {
         [edge] if operand.transition_deleted_edge_slots.contains(edge) => {
             match operand.resolved_edge_slot.replace(*edge) {
@@ -948,6 +954,9 @@ pub(super) fn read_recipe_node<'a>(
                         && operand.transition_deleted_edge_slots.contains(&first_side) =>
                 {
                     EdgeReading::NodeOverFirstSide { first_side }
+                }
+                first_side if unheld_name && first_side != Some(*edge) => {
+                    EdgeReading::NodeWithUnheldName
                 }
                 _ => EdgeReading::Plain,
             }
@@ -993,6 +1002,18 @@ pub(crate) fn node_over_first_side_note(
     ))
 }
 
+/// The note for an edge operand whose face-recipe node alone selects its edge
+/// while a persistent name of the recipe names no face.
+pub(crate) fn unheld_name_note(
+    operand: &str,
+    state: i64,
+    edge: i64,
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.note(format!(
+        "edge operand {operand} reads edge slot {edge} of history state {state} from its recipe as one face-recipe node. A persistent name of the recipe names no face of that state, so the reading assumes that the node names the selected edge and not the edge of a like-named copy (DR-4191)."
+    ))
+}
+
 /// How a bound edge operand was read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum EdgeReading {
@@ -1007,6 +1028,9 @@ pub(super) enum EdgeReading {
     /// The recipe's face-recipe node selects the edge in place of the edge
     /// `first_side`, which the operation also deletes.
     NodeOverFirstSide { first_side: i64 },
+    /// The recipe's face-recipe node alone selects the edge, and a persistent
+    /// name of the recipe names no face of the preceding state.
+    NodeWithUnheldName,
 }
 
 /// An edge read from the faces a recipe's first side names.

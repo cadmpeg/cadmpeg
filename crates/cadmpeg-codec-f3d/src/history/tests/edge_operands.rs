@@ -737,6 +737,13 @@ fn a_node_edge_that_replaces_a_deleted_first_side_edge_names_both_slots() {
         .message
         .starts_with("edge operand f3d:test:operand#20 reads edge slot 31 of history state 7"));
     assert!(note.message.contains("in place of edge slot 33"));
+
+    let note = crate::history::edge_operand_history::unheld_name_note("f3d:test:operand#20", 7, 31);
+    assert_eq!(
+        note.code,
+        crate::loss::F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.kind()
+    );
+    assert!(note.message.contains("names no face of that state"));
 }
 
 #[test]
