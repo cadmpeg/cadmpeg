@@ -10,13 +10,13 @@ use super::body::{self, RunKind};
 use super::{error, Site};
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation};
-use crate::design::ops::sketch::TextAlign;
 use crate::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
     SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
     SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextLayout, TextVerticalBox,
 };
+use crate::design::ops::sketch::{SketchPolygon, SketchSlot, TextAlign};
 use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity};
 use crate::geometry::InlineCurve;
 use crate::math::Vector3;
@@ -1172,10 +1172,19 @@ fn may_bind<S: Space>(relation: &SketchRelation<S>) -> bool {
         SketchRelation::Equal { members } => members.iter().any(model),
         SketchRelation::EqualDistance { first, second } => first.iter().chain(second).any(model),
         SketchRelation::Pierce { point: _, curve } => model(curve),
-        SketchRelation::Polygon(_)
-        | SketchRelation::Slot(_)
-        | SketchRelation::FixedLength { .. }
-        | SketchRelation::FixedAngle { .. } => false,
+        SketchRelation::Polygon(SketchPolygon {
+            center: _,
+            edges: _,
+            circle: _,
+            inscribed: _,
+        })
+        | SketchRelation::Slot(SketchSlot {
+            kind: _,
+            centers: _,
+            edges: _,
+        })
+        | SketchRelation::FixedLength { of: _ }
+        | SketchRelation::FixedAngle { of: _ } => false,
         SketchRelation::Distance { .. }
         | SketchRelation::Angle { .. }
         | SketchRelation::Radial { .. }

@@ -45,7 +45,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
 
-use crate::annotations::{AnnotationBuilder, AnnotationKey, Annotations, FieldName};
+use crate::annotations::{AnnotationBuilder, AnnotationKey, Annotations, FieldName, Qualifier};
 use crate::codec::loss::DecodeLossCode;
 use crate::document::Topology;
 use crate::eval::admission::ModelEvaluationPass;
@@ -178,19 +178,8 @@ fn widen_on(
         }
     };
     let mut written = Vec::new();
-    let mut deltas = deltas.into_iter().peekable();
-    let mut added = 0;
-    while let Some(delta) = deltas.next() {
-        let last = deltas.peek().is_none_or(|next| next.holder != delta.holder);
-        let Some((key, inserted)) =
-            write_into_delta(ir, &delta.holder, delta.vertex, &mut added, last)
-        else {
-            continue;
-        };
-        if inserted {
-            annotations.copy_annotations(&delta.source, key.clone());
-        }
-        written.push((key, delta.increase));
+    for delta in deltas {
+        write_into_delta(ir, annotations, delta, &mut written);
     }
     let linear = ir.tolerances.linear;
     let mut largest = 0.0_f64;
@@ -291,11 +280,16 @@ fn unresolved(ir: &CadIr, measured: impl Fn(&str) -> bool) -> Vec<String> {
     unresolved
 }
 
-/// A vertex tolerance widened in the resolved state of an evaluation or a
+/// The vertex tolerances widened in the resolved state of an evaluation or a
 /// process state, which that state's delta states.
 struct DeltaWidening {
     /// The id of the evaluation or process state.
     holder: String,
+    vertices: Vec<WidenedVertex>,
+}
+
+/// A vertex tolerance widened in a resolved state.
+struct WidenedVertex {
     /// The vertex as the resolved state holds it, with its widened tolerance.
     vertex: Vertex,
     /// The annotation key of the resolved state's record of the vertex.
@@ -595,6 +589,7 @@ impl<'w> StateWidening<'w> {
         } else {
             self.unsettled.insert(holder.to_owned());
         }
+        let mut vertices = Vec::new();
         for vertex in geometry.vertices {
             let Some(tolerance) = settled
                 .widened
@@ -610,14 +605,19 @@ impl<'w> StateWidening<'w> {
                 .or_default()
                 .entry(holder.to_owned())
                 .or_insert(tolerance);
-            self.widened.push(DeltaWidening {
-                holder: holder.to_owned(),
+            vertices.push(WidenedVertex {
                 source: key(vertex.id.as_str()),
                 vertex: Vertex {
                     tolerance: Some(tolerance),
                     ..vertex
                 },
                 increase: tolerance.get() - before,
+            });
+        }
+        if !vertices.is_empty() {
+            self.widened.push(DeltaWidening {
+                holder: holder.to_owned(),
+                vertices,
             });
         }
     }
@@ -778,54 +778,68 @@ fn settle_whole(
     settle(ir.geometry.vertices.len(), run(&BTreeMap::new())?, run)
 }
 
-/// States `vertex` in the delta of the evaluation or process state `holder`:
-/// replaces the delta's record of its id, or adds it in id order. Returns the
-/// vertex's annotation key in that delta and whether the delta gained the
-/// record; `None` where no evaluation or process state of that id has
+/// States the widened vertices of `widening` in the delta of its evaluation or
+/// process state: each replaces the delta's record of its id, or joins the
+/// delta in id order with the annotations of the resolved state's record. Adds
+/// each vertex's annotation key in that delta, with its increase, to
+/// `written`. Does nothing where no evaluation or process state of that id has
 /// content.
 fn write_into_delta(
     ir: &mut CadIr,
-    holder: &str,
-    vertex: Vertex,
-    added: &mut usize,
-    last: bool,
-) -> Option<(AnnotationKey, bool)> {
-    let (key, delta) = if let Ok(at) = ir
-        .design
-        .evaluations
-        .binary_search_by(|evaluation| evaluation.id.as_str().cmp(holder))
+    annotations: &mut Annotations,
+    widening: DeltaWidening,
+    written: &mut Vec<(AnnotationKey, f64)>,
+) {
+    let DeltaWidening { holder, vertices } = widening;
+    let evaluations = &mut ir.design.evaluations;
+    let states = &mut ir.process.states;
+    if let Ok(at) =
+        evaluations.binary_search_by(|evaluation| evaluation.id.as_str().cmp(holder.as_str()))
     {
-        let evaluation = &mut ir.design.evaluations[at];
-        let key = AnnotationKey::in_delta(&evaluation.id, &vertex.id);
-        (key, &mut evaluation.content.as_mut()?.delta)
-    } else {
-        let states = &mut ir.process.states;
-        let at = states
-            .binary_search_by(|state| state.id.as_str().cmp(holder))
-            .ok()?;
+        let evaluation = &mut evaluations[at];
+        if let Some(content) = &mut evaluation.content {
+            let stated = &mut content.delta.records.vertices;
+            state_vertices(&evaluation.id, stated, annotations, vertices, written);
+        }
+    } else if let Ok(at) = states.binary_search_by(|state| state.id.as_str().cmp(holder.as_str())) {
         let state = &mut states[at];
-        let key = AnnotationKey::in_delta(&state.id, &vertex.id);
-        (key, &mut state.content.as_mut()?.delta)
-    };
-    let vertices = &mut delta.records.vertices;
-    let inserted = match vertices[..vertices.len() - *added]
-        .binary_search_by(|stated| stated.id.as_str().cmp(vertex.id.as_str()))
-    {
-        Ok(at) => {
-            vertices[at] = vertex;
-            false
+        if let Some(content) = &mut state.content {
+            let stated = &mut content.delta.records.vertices;
+            state_vertices(&state.id, stated, annotations, vertices, written);
         }
-        Err(_) => {
-            vertices.push(vertex);
-            *added += 1;
-            true
-        }
-    };
-    if last && *added != 0 {
-        vertices.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-        *added = 0;
     }
-    Some((key, inserted))
+}
+
+/// States `vertices` among the vertex records `stated`, in id order, of the
+/// delta of `holder`.
+fn state_vertices(
+    holder: &impl Qualifier,
+    stated: &mut Vec<Vertex>,
+    annotations: &mut Annotations,
+    vertices: Vec<WidenedVertex>,
+    written: &mut Vec<(AnnotationKey, f64)>,
+) {
+    let mut added = Vec::new();
+    for WidenedVertex {
+        vertex,
+        source,
+        increase,
+    } in vertices
+    {
+        let key = AnnotationKey::in_delta(holder, &vertex.id);
+        match stated.binary_search_by(|stated| stated.id.as_str().cmp(vertex.id.as_str())) {
+            Ok(at) => stated[at] = vertex,
+            Err(_) => {
+                annotations.copy_annotations(&source, key.clone());
+                added.push(vertex);
+            }
+        }
+        written.push((key, increase));
+    }
+    if !added.is_empty() {
+        stated.append(&mut added);
+        stated.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    }
 }
 
 /// The annotated field of a vertex's tolerance.
