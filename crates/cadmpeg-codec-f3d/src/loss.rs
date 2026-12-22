@@ -621,6 +621,8 @@ pub(crate) enum F3dLossCode {
     FaceAppearanceUnresolved,
     /// Bodies whose records store a visual token state no appearance.
     BodyAppearanceUnread,
+    /// Body-presentation records of a type version other than 19 are read with the meaning of version 19.
+    BodyPresentationVersionAssumed,
     /// Parameter expression symbols name same-stream parameters without an edge.
     ParameterExpressionUnbound,
     /// The design omits parameters of a document without a design scope of its own.
@@ -1862,6 +1864,7 @@ impl F3dLossCode {
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
             Self::BodyAppearanceUnread => "material.body-appearance-unread",
+            Self::BodyPresentationVersionAssumed => "material.body-presentation-version-assumed",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
             Self::ParameterReferencedDesignUnscoped => "parameter.referenced-design-unscoped",
             Self::ParameterOwnerOutsideTimeline => "parameter.owner-outside-timeline",
@@ -2786,6 +2789,7 @@ impl F3dLossCode {
             | Self::FaceAppearanceAmbiguous
             | Self::FaceAppearanceUnresolved
             | Self::BodyAppearanceUnread
+            | Self::BodyPresentationVersionAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
@@ -3725,6 +3729,7 @@ impl F3dLossCode {
             Self::FaceAppearanceAmbiguous
             | Self::FaceAppearanceUnresolved
             | Self::BodyAppearanceUnread
+            | Self::BodyPresentationVersionAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::BodyOverrideSuperseded => LossTaxonomy::AppearanceReduced,
             Self::XrefOwnerUnresolved
@@ -4226,6 +4231,7 @@ mod tests {
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.body-appearance-unread",
+                "material.body-presentation-version-assumed",
                 "parameter.expression-unbound",
                 "parameter.referenced-design-unscoped",
                 "parameter.owner-outside-timeline",
