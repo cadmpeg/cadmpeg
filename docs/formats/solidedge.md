@@ -1853,7 +1853,7 @@ are little-endian.
 | 28 | `u32` feature name count `n` |
 | 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
 
-The feature name is the name of the feature that created the body. The
+The feature name is an internal name of the feature that created the body. The
 entry continues after the feature name. Offsets below count from the end of
 the feature name, `32 + 2n`.
 
@@ -1876,6 +1876,27 @@ while it is hidden. Bit `0x00100000` is clear in the entry of a body whose
 features are all suppressed; that entry has no ordinal field, its name count
 is at offset 24, and it is not read as a body entry. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
+
+A Boolean feature and a hole store no target body that the decoder reads. The
+target is all bodies in the input state when that state has one design body.
+The decoder states this target when no feature is rolled back and one of these
+conditions holds:
+
+- The stream has one body entry and its kind is 1.
+- The stream has no body entry, and the document stores one body, in one
+  region, without the construction role.
+
+The creator is the first active listed feature that can change a body. It is a
+protrusion, base tab or base contour flange. The feature name of a body entry
+is not the item name of a listed feature (§4.3) and does not find the creator.
+A design body can have disconnected regions and has one body entry, so a cut
+that divides a body does not add a design body. A cut, hole, thin wall, round
+or chamfer thus keeps the number of design bodies. The effect of a later
+protrusion or pattern on that number is not proved: the step after it has one
+input body only when each following feature keeps the number, up to the final
+state. A feature with an unread effect on bodies has the same result. A suppressed feature does not
+change the count, and its target is the design body at its position. In all other cases the
+target stays unread.
 
 ### 12.3 Body records of CLSID_JMPartOwner
 
