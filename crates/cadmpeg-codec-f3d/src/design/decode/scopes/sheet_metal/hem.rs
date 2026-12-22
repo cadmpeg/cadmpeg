@@ -239,6 +239,7 @@ fn operation(
         settings_record_index,
         thickness_copy,
         thickness_copy_offset,
+        frame_assumed: !control_word,
         form,
         gap_form: None,
     })

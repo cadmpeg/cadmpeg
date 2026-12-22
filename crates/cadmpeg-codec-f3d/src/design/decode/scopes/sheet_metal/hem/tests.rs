@@ -127,6 +127,7 @@ fn a_hem_reads_its_slots_under_each_version_shift_and_result_count() {
                 );
                 assert_eq!(operation.edge_group_record_index.get(), EDGE_GROUP);
                 assert_eq!(operation.form, DesignHemForm::Open);
+                assert_eq!(operation.frame_assumed, version != 7);
                 assert_eq!(operation.thickness_copy.get(), 0.25);
                 let bytes = hem.bytes();
                 let at = usize::try_from(operation.thickness_copy_offset).unwrap();

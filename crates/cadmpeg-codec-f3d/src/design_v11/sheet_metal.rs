@@ -779,6 +779,20 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
         (DesignHemForm::Unstated, Some(DesignHemGapForm::Open)) => Some(DesignHemForm::Open),
         _ => None,
     };
+    if stored.frame_assumed {
+        source.assume(
+            F3dLossCode::HemEarlierFrameAssumed,
+            "the scope is no version-7 record, and the operation after its form word is read in the layout of an edge flange before version 7 (DR-09A)",
+        );
+    }
+    if stored.form == DesignHemForm::Unstated
+        && (derived.is_some() || owners.angle.is_some() || owners.radius.is_some())
+    {
+        source.assume(
+            F3dLossCode::HemFormAssumed,
+            "the form word is 0, and the form is taken from the parameters and the bends of the hem (DR-09A)",
+        );
+    }
     if derived.is_some() {
         source.mark("value.kind.value.form", Exactness::Derived);
     }

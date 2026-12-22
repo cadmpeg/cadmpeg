@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The form, the dimensions, the position and the side that a design states
-//! for a version-7 hem.
+//! for a hem.
 
 use std::io::Cursor;
 
@@ -21,7 +21,9 @@ const TEARDROP: u32 = 4;
 const UNNAMED: u32 = 5;
 const FLAT: u32 = 6;
 
+const EARLIER_FRAME: &str = "feature.hem-earlier-frame-assumed";
 const PLAIN: Hem = Hem {
+    version: 7,
     position: AT_EDGE,
     flipped: false,
     form: OPEN,
@@ -32,8 +34,9 @@ const PLAIN: Hem = Hem {
     setback: None,
 };
 
-/// The design and the one sheet-metal operation that holds `hem`.
-fn decode(hem: Hem) -> (Value, Value) {
+/// The design, the one sheet-metal operation that holds `hem`, and whether
+/// its frame is charged as an earlier one.
+fn decode(hem: Hem) -> (Value, Value, bool) {
     let bytes = f3d_with_hem(&synthetic_geometry_smbh(), hem);
     let result = F3dCodec
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
@@ -55,12 +58,15 @@ fn decode(hem: Hem) -> (Value, Value) {
         .clone();
     assert!(operations.next().is_none(), "one hem");
     assert_eq!(operation["value"]["kind"]["kind"], "hem", "{operation}");
-    (ir, operation["value"].clone())
+    let mut codes = result.report().losses.iter().map(|loss| &loss.code);
+    let assumed = codes.any(|code| code.to_string().ends_with(EARLIER_FRAME));
+    (ir, operation["value"].clone(), assumed)
 }
 
 /// `hem` has the form `kind` whose dimensions are `values`.
 fn assert_form(hem: Hem, kind: &str, values: &[(&str, f64)]) -> Value {
-    let (ir, operation) = decode(hem);
+    let (ir, operation, assumed) = decode(hem);
+    assert_eq!(assumed, hem.version != 7);
     let form = &operation["kind"]["value"]["form"];
     assert_eq!(form["kind"], kind, "{form}");
     for (name, expected) in values {
@@ -77,6 +83,14 @@ fn an_open_hem_states_its_own_gap() {
     assert_eq!(hem["form"]["value"]["length_basis"], "outer_apex");
     assert_eq!(hem["position"], "at_edge");
     assert_eq!(hem["side"], "selected_edge_face");
+}
+
+#[test]
+fn a_hem_before_version_seven_states_its_form_under_a_loss() {
+    for version in [4, 6] {
+        let hem = Hem { version, ..PLAIN };
+        assert_form(hem, "open", &[("length", 8.0), ("gap", 2.0)]);
+    }
 }
 
 #[test]
@@ -125,7 +139,7 @@ fn a_form_without_a_type_keeps_its_dimensions_as_options() {
             setback: Some(1.5),
             ..PLAIN
         };
-        let (ir, operation) = decode(hem);
+        let (ir, operation, _) = decode(hem);
         let stated = &operation["kind"]["value"]["form"];
         assert_eq!(stated["kind"], "native", "{operation}");
         let options = &operation["native_options"];

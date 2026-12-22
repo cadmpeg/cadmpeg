@@ -862,6 +862,9 @@ pub(crate) struct DesignHemOperation {
     pub(crate) thickness_copy: PositiveReal,
     /// Byte offset of `thickness_copy`.
     pub(crate) thickness_copy_offset: u64,
+    /// Whether the frame is of no version-7 record, so its tail is read by
+    /// analogy with an `EdgeFlange`.
+    pub(crate) frame_assumed: bool,
     /// The stored form.
     pub(crate) form: DesignHemForm,
     /// The form that the bends of its state show, for a gap-and-length hem
@@ -902,6 +905,8 @@ struct DesignHemOperationWire {
     thickness_copy: f64,
     /// Byte offset of `thickness_copy`.
     thickness_copy_offset: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    frame_assumed: bool,
     form: DesignHemForm,
     /// The form that the bends of its state show, for a gap-and-length hem
     /// that stores none.
@@ -953,6 +958,7 @@ impl TryFrom<DesignHemOperationWire> for DesignHemOperation {
             thickness_copy: PositiveReal::new(wire.thickness_copy)
                 .ok_or("thickness_copy must be positive and finite")?,
             thickness_copy_offset: wire.thickness_copy_offset,
+            frame_assumed: wire.frame_assumed,
             form: wire.form,
             gap_form: wire.gap_form,
         })
@@ -973,6 +979,7 @@ impl From<DesignHemOperation> for DesignHemOperationWire {
             settings_record_index: record.settings_record_index,
             thickness_copy: record.thickness_copy.get(),
             thickness_copy_offset: record.thickness_copy_offset,
+            frame_assumed: record.frame_assumed,
             form: record.form,
             gap_form: record.gap_form,
         }

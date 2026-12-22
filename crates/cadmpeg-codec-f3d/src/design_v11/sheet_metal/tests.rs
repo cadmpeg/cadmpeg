@@ -853,6 +853,7 @@ fn hem_document(
         settings_record_index: SETTINGS,
         thickness_copy: PositiveReal::new(0.25).unwrap(),
         thickness_copy_offset: 0,
+        frame_assumed: false,
         form,
         gap_form,
     })));
@@ -915,10 +916,12 @@ fn a_flat_or_open_hem_takes_its_stored_form_or_the_one_its_bends_show() {
     ] {
         let stated = hem_of(stored, GAP_LENGTH, None);
         assert!(stated.complete() && stated.marks.is_empty());
+        assert!(!stated.noted(F3dLossCode::HemFormAssumed));
         assert_eq!(*hem_form(&stated), expected);
 
         let stated = hem_of(DesignHemForm::Unstated, GAP_LENGTH, Some(shown));
         assert!(stated.complete());
+        assert!(stated.noted(F3dLossCode::HemFormAssumed));
         assert_eq!(*hem_form(&stated), expected);
         let form = json::to_value(expected).unwrap();
         assert_eq!(stated.inexact(), [(form, Exactness::Derived)]);
@@ -975,6 +978,10 @@ fn a_rolled_or_teardrop_hem_states_its_radius() {
         let stated = hem_of(form, rolled, None);
         assert!(stated.complete());
         assert_eq!(
+            stated.noted(F3dLossCode::HemFormAssumed),
+            form == DesignHemForm::Unstated
+        );
+        assert_eq!(
             *hem_form(&stated),
             HemForm::Rolled {
                 radius: length_mm(1.0),
@@ -985,6 +992,10 @@ fn a_rolled_or_teardrop_hem_states_its_radius() {
     for form in [DesignHemForm::Teardrop, DesignHemForm::Unstated] {
         let stated = hem_of(form, teardrop, None);
         assert!(stated.lost("the radius") && stated.marked);
+        assert_eq!(
+            stated.noted(F3dLossCode::HemFormAssumed),
+            form == DesignHemForm::Unstated
+        );
         assert_eq!(
             *hem_form(&stated),
             HemForm::Teardrop {

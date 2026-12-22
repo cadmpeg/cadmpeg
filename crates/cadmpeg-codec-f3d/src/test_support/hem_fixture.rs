@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A generated design whose one timeline item is a version-7 `Hem`.
+//! A generated design whose one timeline item is a `Hem`.
 
 use super::operand_records::{append_group, append_parameter, Parameter};
 use super::push_reference_u64;
@@ -20,6 +20,7 @@ const FIRST_OWNER: u32 = 1600;
 /// The controls of the hem. Lengths are in millimetres.
 #[derive(Clone, Copy)]
 pub(crate) struct Hem {
+    pub(crate) version: u32,
     pub(crate) position: u32,
     pub(crate) flipped: bool,
     pub(crate) form: u32,
@@ -89,7 +90,9 @@ pub(crate) fn f3d_with_hem(smbh: &[u8], hem: Hem) -> Vec<u8> {
     body.extend_from_slice(&hem.form.to_le_bytes());
     body.push(0);
     body.extend_from_slice(&rule.thickness.to_le_bytes());
-    body.extend_from_slice(&2_u32.to_le_bytes());
+    if hem.version == 7 {
+        body.extend_from_slice(&2_u32.to_le_bytes());
+    }
     body.extend_from_slice(&[0; 6]);
     // One null result, the separator, and the two groups.
     body.extend_from_slice(&1_u32.to_le_bytes());
@@ -102,7 +105,8 @@ pub(crate) fn f3d_with_hem(smbh: &[u8], hem: Hem) -> Vec<u8> {
     push_reference_u64(&mut body, u64::from(EDGE_GROUP));
 
     let mut records = RecordArchive::new();
-    records.append_scope((OPERATION_GUID, 7), SCOPE, &body, &references, "Hem");
+    let class = (OPERATION_GUID, hem.version);
+    records.append_scope(class, SCOPE, &body, &references, "Hem");
     append_settings(&mut records, rule);
     for (group, role) in [(EDGE_GROUP, EDGE_ROLE), (AGGREGATE_GROUP, AGGREGATE_ROLE)] {
         append_group(&mut records, SCOPE, group, role, group + 3);
