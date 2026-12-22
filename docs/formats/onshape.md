@@ -284,6 +284,24 @@ digits. The record also has `partQuery` (a query list), `partIdentity`,
 null, of `namespace` and `standardContentParametersId` the empty string, and of
 `configuration` and of the queries of `partQuery` the empty array.
 
+A nonempty reference namespace of the form `e<element>::m<microversion>`
+pins two 24-digit hexadecimal identifiers. It does not state a document ID
+or a document version. The decoder does not use it as a document/version
+identity. A unique captured manifest can supply the document and version
+identity when its element and microversion match the namespace. Its pinned
+version folder and manifest must agree. Ambiguous matches are refused.
+When explicit document/version/element fields select a captured
+studio, its element and microversion must also match the namespace.
+
+When the linked studio is absent, a valid pinned namespace permits
+an imported rollback boundary. The decoder keeps only solid bodies added
+by this step and requires all prior bodies to remain unchanged. The stored
+operation carries their bodydetails under `onshape:bodydetails`. The
+`onshape/history.derived-link-severed` loss names the namespace and the
+reason. Configuration and placement are frozen in host coordinates; they
+are not editable source links. Later features retain the inserted body
+producer identities. This path does not reconstruct missing source history.
+
 The other parameters of the feature are `newUI` (Boolean, default true),
 `preserveActiveSheetMetal` (Boolean, default false), `location` (query list),
 `placement` (enumeration `AT_ORIGIN` or `AT_MATE_CONNECTOR`, default
