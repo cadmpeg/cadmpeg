@@ -31,6 +31,9 @@ pub(super) struct History {
     pub(super) parameters: Vec<Parameter>,
     /// The variables whose latest binding is not read.
     pub(super) unresolved: BTreeSet<String>,
+    /// The values that the captured variable table states for the variables
+    /// that one feature assigns.
+    pub(super) tabled: BTreeMap<String, (super::expression::Dimension, f64)>,
     pub(super) results: Vec<ResultBodies>,
     /// The stated features, with the plane each one makes.
     pub(super) features: BTreeMap<String, Option<OffsetPlane>>,
@@ -45,6 +48,18 @@ impl History {
             .rev()
             .filter(|parameter| parameter.is_active_variable())
             .filter(move |parameter| names.insert(parameter.name.as_str()))
+    }
+
+    /// The value of the captured variable table for the variable `name`.
+    pub(super) fn tabled(
+        &self,
+        name: &str,
+        dimension: super::expression::Dimension,
+    ) -> Option<f64> {
+        self.tabled
+            .get(name)
+            .filter(|(actual, _)| *actual == dimension)
+            .map(|(_, value)| *value)
     }
 
     /// Leaves every variable in force without a read binding.

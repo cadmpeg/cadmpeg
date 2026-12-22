@@ -932,6 +932,7 @@ fn studio_in(
             identities: design::DependencyIdentities::default(),
         };
         let mut ref_loss: Option<OnshapeLossCode> = None;
+        let mut frozen_derived = None;
         let mapped = if let Err(reason) = &suppressed {
             Err(reason.clone().into())
         } else if variables::is_reference(feature) {
@@ -982,6 +983,24 @@ fn studio_in(
                 }
                 Err(derived::Failure::Fatal(error)) => return Err(error),
                 Err(derived::Failure::Local(reason)) => Err(reason.into()),
+                Err(derived::Failure::MissingStudio(reason)) => {
+                    match derived::frozen_insert(feature, ordinal, &inputs) {
+                        Ok((snapshot, bodies, namespace)) => {
+                            report.push_coded(
+                                name,
+                                OnshapeLossCode::DerivedLinkSevered,
+                                format!("derived source link {namespace} is severed: {reason}; inserted bodies retain the evaluated configuration and placement from the rollback state"),
+                            );
+                            frozen_derived = Some(snapshot);
+                            result = Some(bodies);
+                            Ok(Operation::StoredGeometry)
+                        }
+                        Err(refusal) => Err(format!(
+                            "{reason}; its inserted bodies are not retained: {refusal}"
+                        )
+                        .into()),
+                    }
+                }
             }
         } else if has_derived
             && feature.get("featureType").and_then(Value::as_str) == Some(derived::BOOLEAN_TYPE)
@@ -1019,23 +1038,26 @@ fn studio_in(
                 Ok(operation)
             })
         };
-        if dependencies.producers.is_empty()
-            && dependencies.identities.is_empty()
-            && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
-            && sweep::validate_record(feature).is_ok()
-        {
-            let mut charged = Report::default();
-            if let Ok(resolved) = features::validate_dependencies(
-                feature,
-                &Operation::Sweep,
-                ordinal,
-                &inputs,
-                &history,
-                &mut charged,
-                name,
-            ) {
-                dependencies = resolved;
-                report.notes.append(&mut charged.notes);
+        if dependencies.producers.is_empty() && dependencies.identities.is_empty() {
+            let operation = match feature.get("featureType").and_then(Value::as_str) {
+                Some("sweep") if sweep::validate_record(feature).is_ok() => Some(Operation::Sweep),
+                Some("shell") if features::shell_record_valid(feature) => Some(Operation::Shell),
+                _ => None,
+            };
+            if let Some(operation) = operation {
+                let mut charged = Report::default();
+                if let Ok(resolved) = features::validate_dependencies(
+                    feature,
+                    &operation,
+                    ordinal,
+                    &inputs,
+                    &history,
+                    &mut charged,
+                    name,
+                ) {
+                    dependencies = resolved;
+                    report.notes.append(&mut charged.notes);
+                }
             }
         }
         let assigned_value_read = staged
@@ -1085,6 +1107,9 @@ fn studio_in(
                     }
                 }
             }
+        }
+        if let Some(snapshot) = frozen_derived {
+            read = design::Read::Frozen(snapshot);
         }
         if features::is_custom(feature) && suppressed == Ok(false) {
             if let Ok(snapshot) = inputs.frozen(ordinal + 1) {

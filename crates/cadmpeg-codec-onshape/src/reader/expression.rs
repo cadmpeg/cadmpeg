@@ -94,6 +94,8 @@ pub(super) fn unit(unit: &str) -> Option<(f64, Dimension, &'static str)> {
     })
 }
 
+/// The stored value of a quantity row. A row with an expression stores `0.0`
+/// as a placeholder, which is not a value.
 pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
     let factor = if matches!(dimension, Dimension::Scalar | Dimension::Count) {
         1.0
@@ -104,7 +106,15 @@ pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
         }
         factor
     };
-    let value = number(parameter, "value").ok()? * factor;
+    let value = number(parameter, "value").ok()?;
+    let expressed = parameter
+        .get("expression")
+        .and_then(Value::as_str)
+        .is_some_and(|expression| !expression.trim().is_empty());
+    if expressed && value == 0.0 {
+        return None;
+    }
+    let value = value * factor;
     value.is_finite().then_some(value)
 }
 

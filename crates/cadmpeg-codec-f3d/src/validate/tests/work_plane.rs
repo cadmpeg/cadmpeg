@@ -792,3 +792,141 @@ fn work_plane_validator_admits_a_typed_three_point_construction_only_under_its_p
         }
     });
 }
+
+#[test]
+fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
+    use crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID;
+    use crate::design::decode::placement_construction::work_planes::{
+        bind, OFFSET_REF_TYPE, PATH_REF_TYPE,
+    };
+    use crate::records::decal::DesignRecordHeader;
+    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use crate::records::feature::path_features::pipe::{PERSISTENT_GUID, SELECTION_BASE};
+    use crate::records::feature::scope::{
+        DesignWorkPlaneInput, DesignWorkPlaneSketchCurveInput, DesignWorkPlaneSketchProfileInput,
+    };
+    use crate::test_support::work_plane::{placements, scope_referencing};
+
+    const STREAM: &str = "f3d:Design/BulkStream.dat";
+    const CURVE_IDENTITY_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
+    const REC: u32 = 410;
+
+    let header = |record_index: u32, byte_offset: u64| DesignRecordHeader {
+        id: format!("{STREAM}:design-record-header#{record_index}"),
+        record_index,
+        class_tag: "397".to_owned().try_into().unwrap(),
+        byte_offset,
+    };
+    let design_type = |offset: u64, guid: &str, version: u32, entities: Vec<u64>| {
+        SegmentType::try_new(
+            format!("f3d:Design/MetaStream.dat:design-type#{offset}"),
+            SegmentTypeData {
+                byte_offset: offset,
+                type_guid: guid.to_owned().try_into().unwrap(),
+                type_guid_offset: 0,
+                base_type_guid: BaseTypeGuid::Guid {
+                    value: SELECTION_BASE.to_owned().try_into().unwrap(),
+                    offset: 0,
+                },
+                version,
+                version_offset: 0,
+                module: "Fusion".into(),
+                entities: crate::records::identity::ReferenceRun::unlocated(entities),
+            },
+        )
+        .unwrap()
+    };
+
+    crate::test_support::with_decode_context(|service_ctx| {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+
+        let mut offset_pl = placements().remove(0);
+        offset_pl.fields.ref_type.value = OFFSET_REF_TYPE;
+        let mut scope = scope_referencing(&[408, u64::from(REC), offset_pl.record_index]);
+        assert!(bind(
+            std::slice::from_mut(&mut scope),
+            std::slice::from_ref(&offset_pl)
+        )
+        .is_empty());
+        let profile = |sketch_record_index: u32, sketch_record_offset: u64| {
+            vec![DesignWorkPlaneInput::SketchProfile(
+                DesignWorkPlaneSketchProfileInput {
+                    record_index: REC,
+                    sketch_record_index,
+                    sketch_record_offset,
+                },
+            )]
+        };
+        let valid_offset = |guid: &str, version: u32, inputs: Vec<DesignWorkPlaneInput>| {
+            let mut s = scope.clone();
+            s.work_plane_frame_mut().unwrap().input_selections = Some(inputs);
+            let native = crate::native::F3dNative {
+                design_placement_constructions: vec![offset_pl.clone()],
+                design_record_headers: vec![header(REC, 100), header(REC + 1, 120)],
+                design_types: vec![design_type(0, guid, version, vec![u64::from(REC)])],
+                ..Default::default()
+            };
+            let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+            super::super::work_geometry::valid_work_plane_construction(&ctx, &s, STREAM)
+        };
+        assert!(valid_offset(SKETCH_PROFILE_TYPE_GUID, 0, profile(200, 152)));
+        assert!(!valid_offset(
+            SKETCH_PROFILE_TYPE_GUID,
+            1,
+            profile(200, 152)
+        ));
+        assert!(!valid_offset(PERSISTENT_GUID, 0, profile(200, 152)));
+        assert!(!valid_offset(SKETCH_PROFILE_TYPE_GUID, 0, profile(0, 152)));
+        assert!(!valid_offset(
+            SKETCH_PROFILE_TYPE_GUID,
+            0,
+            profile(200, 110)
+        ));
+
+        let mut path_pl = placements().remove(0);
+        path_pl.fields.ref_type.value = PATH_REF_TYPE;
+        let mut pscope = scope_referencing(&[408, path_pl.record_index, u64::from(REC)]);
+        assert!(bind(
+            std::slice::from_mut(&mut pscope),
+            std::slice::from_ref(&path_pl)
+        )
+        .is_empty());
+        let curve = |sketch_placement_record: u64, curve_identity: u64, offset: u64| {
+            vec![DesignWorkPlaneInput::SketchCurve(
+                DesignWorkPlaneSketchCurveInput {
+                    record_index: REC,
+                    sketch_placement_record,
+                    curve_identity,
+                    sketch_placement_offset: offset,
+                },
+            )]
+        };
+        let valid_path = |id_guid: &str, inputs: Vec<DesignWorkPlaneInput>| {
+            let mut s = pscope.clone();
+            s.work_plane_frame_mut().unwrap().input_selections = Some(inputs);
+            let native = crate::native::F3dNative {
+                design_placement_constructions: vec![path_pl.clone()],
+                design_record_headers: vec![
+                    header(REC, 100),
+                    header(REC + 3, 200),
+                    header(REC + 4, 245),
+                ],
+                design_types: vec![
+                    design_type(0, PERSISTENT_GUID, 1, vec![u64::from(REC)]),
+                    design_type(10, id_guid, 0, vec![u64::from(REC + 3)]),
+                ],
+                ..Default::default()
+            };
+            let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+            super::super::work_geometry::valid_work_plane_construction(&ctx, &s, STREAM)
+        };
+        assert!(valid_path(CURVE_IDENTITY_GUID, curve(300, 11, 229)));
+        assert!(!valid_path(
+            "90055C05-546C-4EE7-B3C9-3DD922AD0C9C",
+            curve(300, 11, 229)
+        ));
+        assert!(!valid_path(CURVE_IDENTITY_GUID, curve(0, 11, 229)));
+        assert!(!valid_path(CURVE_IDENTITY_GUID, curve(300, 0, 229)));
+        assert!(!valid_path(CURVE_IDENTITY_GUID, curve(300, 11, 220)));
+    });
+}

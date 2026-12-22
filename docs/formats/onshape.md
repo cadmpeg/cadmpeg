@@ -284,6 +284,24 @@ digits. The record also has `partQuery` (a query list), `partIdentity`,
 null, of `namespace` and `standardContentParametersId` the empty string, and of
 `configuration` and of the queries of `partQuery` the empty array.
 
+A nonempty reference namespace of the form `e<element>::m<microversion>`
+pins two 24-digit hexadecimal identifiers. It does not state a document ID
+or a document version. The decoder does not use it as a document/version
+identity. A unique captured manifest can supply the document and version
+identity when its element and microversion match the namespace. Its pinned
+version folder and manifest must agree. Ambiguous matches are refused.
+When explicit document/version/element fields select a captured
+studio, its element and microversion must also match the namespace.
+
+When the linked studio is absent, a valid pinned namespace permits
+an imported rollback boundary. The decoder keeps only solid bodies added
+by this step and requires all prior bodies to remain unchanged. The stored
+operation carries their bodydetails under `onshape:bodydetails`. The
+`onshape/history.derived-link-severed` loss names the namespace and the
+reason. Configuration and placement are frozen in host coordinates; they
+are not editable source links. Later features retain the inserted body
+producer identities. This path does not reconstruct missing source history.
+
 The other parameters of the feature are `newUI` (Boolean, default true),
 `preserveActiveSheetMetal` (Boolean, default false), `location` (query list),
 `placement` (enumeration `AT_ORIGIN` or `AT_MATE_CONNECTOR`, default
@@ -1522,6 +1540,14 @@ with no owner is its row in that table. An assigned variable that the table
 does not list, or that two features assign, has no `position`. Without a
 captured table, `position` of an assigned variable is the position of its
 feature in the history.
+
+A quantity row with an `expression` stores `value` `0.0` as a placeholder. The
+decoder does not read that zero as the evaluated value. A variable that one
+unsuppressed feature assigns takes its evaluated value from its row in the Part
+Studio table. The table states the last value only, so a name that two
+unsuppressed features assign takes no value from it. An assignment whose `mode`
+is not `ASSIGNED` counts, because the table then can hold its result. A
+suppressed assignment does not count and takes no value from the table.
 
 ### Malformed history records
 
