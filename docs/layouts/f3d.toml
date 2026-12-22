@@ -50788,13 +50788,13 @@ name = "marker"
 offset = 0
 type = "u8"
 source = "spec"
-anchor = "byte `1`, eight lock bytes"
+anchor = "Each slot is a u32 count, `0` or `1`"
 value = 1
 
 [[record.gap]]
 offset = 1
 size = 3
-note = "Lock bytes before the lock byte at offset 4; zero."
+note = "High bytes of the u32 slot count; zero."
 
 [[record.field]]
 name = "locked"
@@ -50806,7 +50806,7 @@ anchor = "stores the lock byte at entry offset 4"
 [[record.gap]]
 offset = 5
 size = 16
-note = "Zero lock bytes after offset 4, the f64 π, and the u32 word. A word-`1` entry stores an f64 after the code."
+note = "The empty expression, the first f64, and the u32 word. An f64 value follows the code."
 
 [[record.field]]
 name = "code"
