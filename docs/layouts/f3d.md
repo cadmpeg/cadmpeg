@@ -4144,7 +4144,7 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
 | 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | In the plain form of a group, bytes 11 through 20 of the primary record are zero |
 | 21 | 4 | `ordinal` | `u32` | little | spec | offset 21 stores the u32 group ordinal |
-| 25 | 1 | `flag` | `u8` | little | spec | A one-byte flag, `0` or `1`, follows the ordinal |
+| 25 | 1 | `flag` | `u8` | little | spec | A one-byte flag follows the ordinal |
 | 26 | 4 | `member_count` | `u32` | little | spec | A u32 member count `N`, `N` not zero, follows the flag |
 
 ## `timeline_group_marked_prefix`
@@ -4161,7 +4161,7 @@ Parsed by:
 | 20 | 1 | `marker` | `u8` | little | spec | byte 20 is `0x01` |
 | 21 | 4 | `zero_u32` | `bytes[4]` | little | spec | bytes 21 through 24 are zero |
 | 25 | 4 | `ordinal` | `u32` | little | spec | offset 25 stores the u32 group ordinal |
-| 29 | 1 | `flag` | `u8` | little | spec | A one-byte flag, `0` or `1`, follows the ordinal |
+| 29 | 1 | `flag` | `u8` | little | spec | A one-byte flag follows the ordinal |
 | 30 | 4 | `member_count` | `u32` | little | spec | A u32 member count `N`, `N` not zero, follows the flag |
 
 ## `timeline_owned_base_feature_typed_body_entry`

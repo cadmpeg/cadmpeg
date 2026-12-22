@@ -43,13 +43,18 @@ pub struct NativeUnknownRecord {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum RawRetainedBytes {
+    /// The source bytes themselves.
     Inline {
+        /// Retained source bytes.
         #[serde(with = "crate::source_fidelity::arc_bytes")]
         #[cfg_attr(feature = "schema", schemars(with = "String"))]
         data: Arc<[u8]>,
     },
+    /// Unavailable source bytes, described by their length and digest.
     Digest {
+        /// Number of source bytes.
         byte_len: u64,
+        /// Lowercase hexadecimal SHA-256 of the source bytes.
         sha256: String,
     },
 }

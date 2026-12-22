@@ -13180,7 +13180,7 @@ name = "flag"
 offset = 25
 type = "u8"
 source = "spec"
-anchor = "A one-byte flag, `0` or `1`, follows the ordinal"
+anchor = "A one-byte flag follows the ordinal"
 
 [[record.field]]
 name = "member_count"
@@ -13237,7 +13237,7 @@ name = "flag"
 offset = 29
 type = "u8"
 source = "spec"
-anchor = "A one-byte flag, `0` or `1`, follows the ordinal"
+anchor = "A one-byte flag follows the ordinal"
 
 [[record.field]]
 name = "member_count"
