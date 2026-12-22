@@ -1678,10 +1678,11 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         let expanded = class_expanded || unclassed_count == Some(UnclassedResultBodyCount::Passive);
         let compact =
             class_compact || unclassed_count == Some(UnclassedResultBodyCount::BodySuffix);
+        // Length for no bodies, and whether the 76-byte scope tail can end it.
         let base_length = if legacy_290_261 {
-            Some(261)
+            Some((261, false))
         } else if expanded || compact || legacy_444_263 {
-            Some(262)
+            Some((262, true))
         } else {
             None
         };
@@ -1689,10 +1690,11 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         // scope tail of either length follows; the kind position selects the
         // width of its metadata field.
         let ordinary_metadata_width = match base_length {
-            Some(base_length) => {
+            Some((base_length, short_tail)) => {
                 let length = length_without_kind(bytes, scope)?;
                 let expected = base_length - ENGLISH_KIND_LENGTH + body_run_length;
-                if length != expected && !(length + 1 == expected && has_short_tail(bytes, scope)) {
+                let short = short_tail && length + 1 == expected && has_short_tail(bytes, scope);
+                if length != expected && !short {
                     return None;
                 }
                 None

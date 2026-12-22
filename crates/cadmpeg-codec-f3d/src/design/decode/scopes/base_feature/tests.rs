@@ -987,6 +987,20 @@ fn a_zero_body_frame_length_follows_the_length_of_its_kind_name() {
         .try_edit(|draft| draft.feature_ordinal_offset = 171)
         .unwrap();
     assert_eq!(zero_body_metadata(&bytes, &scope), Some((0, 77)));
+
+    let (mut bytes, mut scope) = zero_body_frame_with_kind(247, 157, 32, ("336", "260"));
+    bytes[153..157].copy_from_slice(&7u32.to_le_bytes());
+    for (previous, expected) in [(201, Some((0, 77))), (202, None)] {
+        scope
+            .try_edit(|draft| {
+                draft.feature_ordinal_offset = 171;
+                draft.history_state_id = Some(5);
+                draft.previous_history_state_id = Some(5);
+                draft.previous_history_state_id_offset = Some(previous);
+            })
+            .unwrap();
+        assert_eq!(zero_body_metadata(&bytes, &scope), expected);
+    }
 }
 
 #[test]
@@ -1102,6 +1116,20 @@ fn an_ordinary_frame_with_a_zero_body_count_states_an_empty_result_set() {
         changed[offset] = value;
         assert_eq!(zero_body_metadata(&changed, &scope), None, "byte {offset}");
     }
+    // The two-byte metadata field moves the kind payload to offset 165.
+    let (mut narrow, mut narrow_scope) = ordinary_frame(&[], &[], &[], 0);
+    narrow.drain(49..53);
+    narrow_scope
+        .try_edit(|draft| {
+            draft.frame_length -= 4;
+            draft.paired_byte_offset -= 4;
+            draft.kind_offset -= 4;
+            draft.reference_count_offset -= 4;
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    assert_eq!(zero_body_metadata(&narrow, &narrow_scope), Some((0, 206)));
     // The suffix form with a zero count is the same frame.
     let (suffix, suffix_scope) = suffix_frame(&[], &[], 0);
     assert_eq!(zero_body_metadata(&suffix, &suffix_scope), Some((0, 215)));
