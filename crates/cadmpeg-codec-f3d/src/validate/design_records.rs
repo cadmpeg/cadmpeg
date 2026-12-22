@@ -590,6 +590,41 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
     }
 }
 
+/// Validate that each mesh of a Design stream has one `Mesh` scope of its
+/// stream and one tessellation.
+pub(super) fn validate_inline_meshes(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
+    let tessellations = ctx
+        .ir
+        .model
+        .tessellations
+        .iter()
+        .map(|tessellation| tessellation.id.as_str())
+        .collect::<HashSet<_>>();
+    let mut scopes = HashSet::new();
+    let mut records = HashSet::new();
+    let mut projected = HashSet::new();
+    for mesh in &ctx.native.design_inline_meshes {
+        let stream = design_stream(&mesh.id);
+        let scope = (stream, mesh.scope_record_index);
+        let valid = ctx
+            .scopes_by_index
+            .get(&scope)
+            .is_some_and(|scope| scope.stores_inline_mesh())
+            && scopes.insert(scope)
+            && records.insert((stream, mesh.record_index))
+            && tessellations.contains(mesh.tessellation_id.as_str())
+            && projected.insert(mesh.tessellation_id.as_str());
+        if !valid {
+            push_constant_finding(
+                findings,
+                Check::NativeLinks,
+                "Fusion Design mesh record has an invalid scope or tessellation",
+                Some(mesh.id.clone()),
+            );
+        }
+    }
+}
+
 /// Validate the ordered Design body-map binding entries and their pair runs.
 pub(super) fn validate_body_bindings(
     ctx: &Ctx<'_, '_>,

@@ -55,6 +55,7 @@ mod fusion_two_sided_extrude;
 mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
+mod inline_mesh;
 mod measured_geometry;
 mod mesh_current_bodies;
 mod modeling_history_slice;

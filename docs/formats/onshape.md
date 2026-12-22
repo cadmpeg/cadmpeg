@@ -1365,6 +1365,9 @@ select a minimal-gap control.
 `flangeAlignment` takes `INNER`, `OUTER`, `MIDDLE`, or `BEND`.
 `MIDDLE` places the bend tangent to the side face.
 `useDefaultRadius` selects the shared radius; otherwise `bendRadius` is active.
+An absent `isPartialFlange` is read as a full-edge flange and charges
+`sheet-metal.controls-assumed`. Partial flanges with bounding entities stay
+native because the flange width fields cannot state those bounds.
 
 `sheetMetalHem` selects `edges`. `hemType = STRAIGHT` uses `length` and
 `useMinimalGapForStraight`; an explicit inner radius gives half the gap.
@@ -1387,7 +1390,15 @@ false breaks each corner with a round of `radius`. `blendType = CHAMFER` with
 corner with equal legs of `width`. The parameters of the other blend form are
 inactive. The decoder refuses conic or curvature sections, width control,
 asymmetric rounds, edge overflow, `TWO_OFFSETS`, `OFFSET_ANGLE`, and
-`APEX_RANGE` as native forms.
+`APEX_RANGE` as native forms. An absent `crossSection`, `blendControlType`,
+or `isAsymmetric` is read as a circular symmetric radius form and charges
+`sheet-metal.controls-assumed`.
+
+Sheet-metal geometry replay is unresolved independently of design operation
+projection. Its report states that distinction. Shared `OBROUND` bend relief
+states its shape; scale controls stay native because their length basis is
+unresolved. Any other `defaultBendReliefStyle` stays a native option and
+charges `history.parameter-not-projected`.
 
 `sheetMetalUnfold` with `unfoldAll = true` flattens every bend about the face
 that `holdEntity` selects. The IR unfold has no part field, so `partToUnfold`

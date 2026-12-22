@@ -2,8 +2,9 @@
 //! A generated design with one mesh collection. `docs/formats/f3d.md` §3.1
 //! gives the records and §1.1.2 the `.paramesh` container.
 
+use super::inline_mesh_fixture::{mesh_record, mesh_scope, EDGES, POSITIONS, TRIANGLES};
 use super::streams_fixture::design_metastream_with_records;
-use super::timeline_fixture::{append_timeline, TIMELINE_TYPE};
+use super::timeline_fixture::{append_timeline_of, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries as f3d_with_entries;
 use super::{indexed_header, lp_ascii, lp_utf16, push_marked_reference, write_marked_reference};
 use crate::layout::{
@@ -18,6 +19,9 @@ const BODY_OWNER: u32 = 103;
 const IMPORT_SCOPE: u32 = 104;
 /// A scope that the design does not store as a `Base Mesh Feature`.
 const OPERATION_SCOPE: u32 = 105;
+/// A `Mesh` scope and the mesh record that it stores.
+const INLINE_SCOPE_RECORD: u32 = 106;
+const INLINE_MESH_RECORD: u32 = 107;
 /// The body at list position `n` holds the records from `BODIES + 20 * n`.
 const BODIES: u32 = 200;
 const RECORDS_PER_BODY: u32 = 20;
@@ -39,10 +43,12 @@ const OWNER_OF_BODY: usize = 13;
 const DIRECT_STATE: usize = 14;
 const FACE_GROUPS: usize = 15;
 const REDUCE: usize = 16;
+const INLINE_SCOPE: usize = 17;
+const INLINE_MESH: usize = 18;
 
 /// Type GUID, base-type GUID, version and add-in of each record type, in the
 /// order of the indices above.
-const TYPES: [(&str, &str, u32, &str); 17] = [
+const TYPES: [(&str, &str, u32, &str); 19] = [
     (
         "A1BAA3F6-4B67-4A0D-BACC-75F38A2230F3",
         "130A0711-4E92-4FCD-AADE-B9C82238BB27",
@@ -145,6 +151,18 @@ const TYPES: [(&str, &str, u32, &str); 17] = [
         2,
         "Fusion",
     ),
+    (
+        "6050B41C-C7D0-49DF-B5B9-DEC19A6682D2",
+        "2FCB0587-233E-449B-9724-9AAE5AA23647",
+        1,
+        "Fusion",
+    ),
+    (
+        "A8D4060F-FDFA-4149-B877-5D651339221E",
+        "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+        9,
+        "Fusion",
+    ),
 ];
 
 /// The scope that a mesh body names.
@@ -204,11 +222,18 @@ struct Stream {
 impl Stream {
     /// Append one record of type `kind`: its header, then `payload`.
     fn push(&mut self, kind: usize, index: u32, payload: &[u8]) {
+        let mut record = Vec::new();
+        indexed_header(&mut record, tag(kind), index);
+        record.extend_from_slice(payload);
+        self.push_record(kind, index, &record);
+    }
+
+    /// Append the complete record `record` of type `kind`.
+    fn push_record(&mut self, kind: usize, index: u32, record: &[u8]) {
         let offset = u64::try_from(self.bulk.len()).expect("record offset");
         self.records.push((u64::from(index), offset));
         self.entities[kind].push(u64::from(index));
-        indexed_header(&mut self.bulk, tag(kind), index);
-        self.bulk.extend_from_slice(payload);
+        self.bulk.extend_from_slice(record);
     }
 }
 
@@ -460,6 +485,16 @@ fn push_operation_scope(stream: &mut Stream, kind: usize, name: &str, index: u32
 
 /// An archive whose Design stores `cases` and the container of each state.
 pub(crate) fn f3d_with_mesh_bodies(cases: &[MeshBodyCase]) -> Vec<u8> {
+    archive(cases, false)
+}
+
+/// [`f3d_with_mesh_bodies`] with a `Mesh` scope after the import scope. It
+/// stores the tetrahedron of the inline-mesh fixture in the Design stream.
+pub(crate) fn f3d_with_mesh_bodies_and_inline_mesh(cases: &[MeshBodyCase]) -> Vec<u8> {
+    archive(cases, true)
+}
+
+fn archive(cases: &[MeshBodyCase], inline: bool) -> Vec<u8> {
     let mut stream = Stream {
         bulk: Vec::new(),
         records: Vec::new(),
@@ -519,15 +554,38 @@ pub(crate) fn f3d_with_mesh_bodies(cases: &[MeshBodyCase]) -> Vec<u8> {
             push_face_groups(&mut stream, first + 9, *first, first + 2);
         }
     }
-    // The import scope is the one item of the timeline.
-    let timed = !imported.is_empty();
-    if timed {
-        append_timeline(
-            &mut stream.bulk,
-            &mut stream.records,
-            TYPES.len(),
-            u64::from(IMPORT_SCOPE),
+    let mut items = Vec::new();
+    if !imported.is_empty() {
+        items.push(u64::from(IMPORT_SCOPE));
+    }
+    if inline {
+        items.push(u64::from(INLINE_SCOPE_RECORD));
+        stream.push_record(
+            INLINE_SCOPE,
+            INLINE_SCOPE_RECORD,
+            &mesh_scope(
+                &tag(INLINE_SCOPE),
+                INLINE_SCOPE_RECORD,
+                1,
+                INLINE_MESH_RECORD,
+            ),
         );
+        stream.push_record(
+            INLINE_MESH,
+            INLINE_MESH_RECORD,
+            &mesh_record(
+                &tag(INLINE_MESH),
+                INLINE_MESH_RECORD,
+                INLINE_SCOPE_RECORD,
+                &POSITIONS,
+                &TRIANGLES,
+                &EDGES,
+            ),
+        );
+    }
+    let timed = !items.is_empty();
+    if timed {
+        append_timeline_of(&mut stream.bulk, &mut stream.records, TYPES.len(), &items);
     }
 
     let types = TYPES

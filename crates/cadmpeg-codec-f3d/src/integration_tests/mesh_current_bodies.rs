@@ -2,7 +2,9 @@
 //! Current mesh bodies of a design whose segment also stores the records of
 //! earlier mesh states, of consumed bodies or of bodies that do not join.
 
-use crate::test_support::mesh_design_fixture::{f3d_with_mesh_bodies, BodyScope, MeshBodyCase};
+use crate::test_support::mesh_design_fixture::{
+    f3d_with_mesh_bodies, f3d_with_mesh_bodies_and_inline_mesh, BodyScope, MeshBodyCase,
+};
 use cadmpeg_ir::design::feature::FeatureOperation;
 
 /// The least and greatest corner of each current mesh, in millimetres.
@@ -273,5 +275,94 @@ fn a_mesh_import_with_a_consumed_body_is_partial() {
             })
             .count();
         assert_eq!(omitted, partial);
+    }
+}
+
+/// The mesh that a `Mesh` scope stores in the Design stream is no mesh body.
+/// It transfers beside the current bodies, and neither a leftover nor a body
+/// that does not join counts it.
+#[test]
+fn an_inline_mesh_transfers_beside_the_current_mesh_bodies() {
+    let changed = MeshBodyCase {
+        earlier: Some(3.0),
+        ..MeshBodyCase::imported(2.0)
+    };
+    let consumed = MeshBodyCase {
+        listed: false,
+        ..MeshBodyCase::imported(3.0)
+    };
+    let unwrapped = MeshBodyCase {
+        wrapped: false,
+        ..MeshBodyCase::imported(3.0)
+    };
+    for (cases, mesh_codes) in [
+        (vec![MeshBodyCase::imported(2.0)], vec![]),
+        (vec![changed], vec!["mesh.container-unjoined"]),
+        (
+            vec![MeshBodyCase::imported(2.0), consumed],
+            vec!["mesh.record-unjoined", "mesh.container-unjoined"],
+        ),
+        (
+            vec![MeshBodyCase::imported(2.0), unwrapped],
+            vec!["mesh.body-unjoined", "mesh.container-unjoined"],
+        ),
+    ] {
+        let result = super::decode(f3d_with_mesh_bodies_and_inline_mesh(&cases));
+        let ir = result.ir();
+        let mut legs = ir
+            .model
+            .tessellations
+            .iter()
+            .map(|mesh| {
+                mesh.vertices()
+                    .into_iter()
+                    .map(|point| point.get().x)
+                    .fold(0.0, f64::max)
+            })
+            .collect::<Vec<_>>();
+        legs.sort_by(f64::total_cmp);
+        assert_eq!(legs, [15.0, 20.0]);
+        let mut stated = ir
+            .design
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Stored { tessellations, .. } => Some(tessellations),
+                _ => None,
+            })
+            .flatten()
+            .map(|id| id.as_str().to_owned())
+            .collect::<Vec<_>>();
+        stated.sort_unstable();
+        let mut meshes = ir
+            .model
+            .tessellations
+            .iter()
+            .map(|mesh| mesh.id.as_str())
+            .collect::<Vec<_>>();
+        meshes.sort_unstable();
+        assert_eq!(stated, meshes);
+
+        let losses = &result.report().losses;
+        let codes = losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .filter(|code| code.starts_with("mesh.") && code.contains("unjoined"))
+            .collect::<Vec<_>>();
+        assert_eq!(codes, mesh_codes);
+        for (code, message) in [
+            ("mesh.inline-frame-assumed", ""),
+            ("mesh.inline-current-assumed", ""),
+            ("mesh.vertex-precision-reduced", "2 mesh body"),
+        ] {
+            let named = losses
+                .iter()
+                .filter(|loss| loss.code.local_code() == code)
+                .collect::<Vec<_>>();
+            let [loss] = named.as_slice() else {
+                panic!("one {code}: {losses:#?}")
+            };
+            assert!(loss.message.starts_with(message), "{}", loss.message);
+        }
     }
 }
