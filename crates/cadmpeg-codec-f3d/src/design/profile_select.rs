@@ -296,6 +296,44 @@ pub(crate) fn bind_extrude_profile_selections(
                 profile_work,
                 ctx,
             } = resolution;
+            let max_history_len = histories
+                .iter()
+                .map(|history| history.states().len())
+                .max()
+                .unwrap_or(0);
+            let history_indices: HashMap<&str, usize> = histories
+                .iter()
+                .enumerate()
+                .map(|(i, history)| (history.id.as_str(), i))
+                .collect();
+            let history_ranks: Vec<HashMap<i64, usize>> = histories
+                .iter()
+                .map(|history| {
+                    let Some(order) = history.states_oldest_first() else {
+                        return HashMap::new();
+                    };
+                    order
+                        .into_iter()
+                        .enumerate()
+                        .map(|(rank, state_idx)| (history.states()[state_idx].state_id, rank))
+                        .collect()
+                })
+                .collect();
+            let extrusion_keys: Vec<(usize, usize)> = extrusions
+                .iter()
+                .map(|extrusion| {
+                    let h = scope_histories
+                        .get(&extrusion.scope.id)
+                        .and_then(|id| history_indices.get(id.as_str()).copied());
+                    let r = match (h, extrusion.scope.history_state_id()) {
+                        (Some(h_idx), Some(state_id)) => {
+                            history_ranks[h_idx].get(&state_id).copied()
+                        }
+                        _ => None,
+                    };
+                    (h.unwrap_or(usize::MAX), r.unwrap_or(usize::MAX))
+                })
+                .collect();
             let mut done = 0;
             // A round forks a window of extrusions and ends at the first fork
             // that the serial order does not admit. That extrusion binds
@@ -307,7 +345,12 @@ pub(crate) fn bind_extrude_profile_selections(
             let mut limit: Option<usize> = None;
             while done < extrusions.len() {
                 let start = done;
-                let workers = cadmpeg_core::parallelism().min(extrusions.len() - done);
+                let base_workers = if max_history_len > 128 {
+                    cadmpeg_core::parallelism().min(8)
+                } else {
+                    cadmpeg_core::parallelism()
+                };
+                let workers = base_workers.min(extrusions.len() - done);
                 if workers < 2 {
                     break;
                 }
@@ -323,7 +366,13 @@ pub(crate) fn bind_extrude_profile_selections(
                         .map_or(extrusions.len(), |end| end.min(extrusions.len()));
                     let mut order: Vec<usize> = (done..end).collect();
                     order.sort_by_key(|&idx| {
-                        (std::cmp::Reverse(fast.sketch_weight(&extrusions[idx])), idx)
+                        let (h_idx, rank) = extrusion_keys[idx];
+                        (
+                            h_idx,
+                            rank,
+                            std::cmp::Reverse(fast.sketch_weight(&extrusions[idx])),
+                            idx,
+                        )
                     });
                     let results = ctx.fork_each(workers, &order, |ctx, &idx| {
                         let local = forks.local();

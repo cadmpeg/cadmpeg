@@ -76,6 +76,7 @@ type TailRecords = FastMap<i64, TailRecord>;
 pub(crate) struct MaterializedTopologies {
     states: Mutex<StateCache>,
     replay_gate: Mutex<()>,
+    envelope_replay_gate: Mutex<()>,
     order: OnceLock<Result<Option<Vec<usize>>, AsmTransitionError>>,
     unique_state_ids: OnceLock<bool>,
     validity_and_retained: OnceLock<(Vec<bool>, Vec<bool>)>,
@@ -101,14 +102,14 @@ impl std::fmt::Debug for MaterializedTopologies {
 
 /// Materializations of a long history kept after every caller has dropped
 /// them, so that the next request can build on a recent state.
-const RECENT_TOPOLOGIES: usize = 4;
+const RECENT_TOPOLOGIES: usize = 8;
 
 /// A long history keeps every state it materializes whose position in the
 /// chain, counted from the oldest state, is a multiple of its adaptive spacing,
 /// up to [`MAX_CHECKPOINTS`] checkpoints.
 const CHECKPOINT_SPACING: usize = 32;
 const RETAINED_CHECKPOINTS: usize = 8;
-const RETAINED_ENVELOPE_CHECKPOINTS: usize = 4;
+const RETAINED_ENVELOPE_CHECKPOINTS: usize = 8;
 
 pub(crate) fn checkpoint_spacing(states_len: usize) -> usize {
     states_len
@@ -151,6 +152,34 @@ impl StateCache {
         self
     }
 
+    fn evict_interior_min_gap(
+        entries: &mut Vec<(usize, usize)>,
+        new_rank: usize,
+        new_index: usize,
+    ) -> Option<usize> {
+        entries.push((new_rank, new_index));
+        entries.sort_unstable_by_key(|&(pos, idx)| (pos, idx));
+        let mut best: Option<(usize, usize, usize)> = None;
+        for j in 1..entries.len() - 1 {
+            let (_, idx) = entries[j];
+            if idx == new_index {
+                continue;
+            }
+            let gap = entries[j + 1].0 - entries[j - 1].0;
+            let candidate = (gap, entries[j].0, idx);
+            if best.is_none_or(|cur| candidate < cur) {
+                best = Some(candidate);
+            }
+        }
+        best.map(|(_, _, idx)| idx).or_else(|| {
+            entries
+                .iter()
+                .rev()
+                .find(|&&(_, idx)| idx != new_index)
+                .map(|&(_, idx)| idx)
+        })
+    }
+
     fn checkpoint_envelopes(
         &mut self,
         index: usize,
@@ -160,11 +189,12 @@ impl StateCache {
     ) {
         if !self.envelope_checkpoints.contains_key(&index) {
             while self.envelope_checkpoints.len() >= RETAINED_ENVELOPE_CHECKPOINTS {
-                let Some((&evict, _)) = self
+                let mut entries: Vec<(usize, usize)> = self
                     .envelope_checkpoints
                     .iter()
-                    .min_by_key(|&(&k, &(r, _, _))| (r, k))
-                else {
+                    .map(|(&idx, &(pos, _, _))| (pos, idx))
+                    .collect();
+                let Some(evict) = Self::evict_interior_min_gap(&mut entries, rank, index) else {
                     break;
                 };
                 self.envelope_checkpoints.remove(&evict);
@@ -188,28 +218,7 @@ impl StateCache {
                     .iter()
                     .map(|(&idx, &pos)| (pos, idx))
                     .collect();
-                entries.push((rank, index));
-                entries.sort_unstable_by_key(|&(pos, idx)| (pos, idx));
-                let mut best: Option<(usize, usize, usize)> = None;
-                for j in 1..entries.len() - 1 {
-                    let (_, idx) = entries[j];
-                    if idx == index {
-                        continue;
-                    }
-                    let gap = entries[j + 1].0 - entries[j - 1].0;
-                    let candidate = (gap, entries[j].0, idx);
-                    if best.is_none_or(|cur| candidate < cur) {
-                        best = Some(candidate);
-                    }
-                }
-                let evict = best.map(|(_, _, idx)| idx).or_else(|| {
-                    entries
-                        .iter()
-                        .rev()
-                        .find(|&&(_, idx)| idx != index)
-                        .map(|&(_, idx)| idx)
-                });
-                let Some(evict) = evict else {
+                let Some(evict) = Self::evict_interior_min_gap(&mut entries, rank, index) else {
                     break;
                 };
                 self.checkpoints.remove(&evict);
@@ -2529,12 +2538,8 @@ impl AsmHistory {
         let base_before = self.topology(before)?;
         let base_after = self.topology(after)?;
         let before_rank = order.len() - 1 - before_pos;
-        let (start_rank, mut face_env, mut edge_env) = {
-            let cache = self
-                .materialized
-                .states
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+        let spacing = checkpoint_spacing(self.states.len());
+        let lookup_envelope = |cache: &StateCache| {
             cache
                 .envelope_checkpoints
                 .values()
@@ -2549,6 +2554,31 @@ impl AsmHistory {
                     |(rank, face, edge)| (*rank + 1, face.clone(), edge.clone()),
                 )
         };
+        let mut env_gate = None;
+        let (mut start_rank, mut face_env, mut edge_env) = {
+            let cache = self
+                .materialized
+                .states
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            lookup_envelope(&cache)
+        };
+        if before_rank.saturating_sub(start_rank) > spacing {
+            let guard = self
+                .materialized
+                .envelope_replay_gate
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let cache = self
+                .materialized
+                .states
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            (start_rank, face_env, edge_env) = lookup_envelope(&cache);
+            if before_rank.saturating_sub(start_rank) > spacing {
+                env_gate = Some(guard);
+            }
+        }
         let start_pos = order.len() - 1 - start_rank;
         let replayed = if before_rank >= start_rank {
             before_rank - start_rank + 1
@@ -2576,6 +2606,7 @@ impl AsmHistory {
                 &edge_env,
             );
         }
+        drop(env_gate);
         let mut after_face_env = face_env.clone();
         let mut after_edge_env = edge_env.clone();
         let after_transition = self.states.get(after_index)?.transition.as_ref()?;
