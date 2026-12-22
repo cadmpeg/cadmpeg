@@ -402,6 +402,7 @@ fn the_only_bound_component_is_the_root_component_where_no_root_instance_names_o
 
 #[test]
 fn attach_history_container_owners_resolves_single_and_multi_component_streams() {
+    use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::products::{ProductDefinition, Storage};
     use std::collections::BTreeMap;
 
@@ -491,6 +492,33 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
         unheld[&format!("{}:design-body-binding#1500", super::STREAM)].container_owner,
         None
     );
+
+    // The only component of a stream whose root instances name none is proven
+    // to be the root component only where the model states one definition.
+    let mut unnamed = two_component_stream(None);
+    for stream in unnamed.values_mut() {
+        stream.roots.retain(|record, _| *record == 159);
+    }
+    let root = ProductDefinitionId::mint("f3d:model:product-definition#root").unwrap();
+    let other = ProductDefinitionId::mint("f3d:model:product-definition#other").unwrap();
+    for (ids, expected) in [
+        (vec![root.clone()], Some(root.clone())),
+        (vec![root, other], None),
+    ] {
+        let definitions = ids
+            .into_iter()
+            .map(|id| ProductDefinition::new(id, Storage::Embedded))
+            .collect::<Vec<_>>();
+        let mut owners = super::super::history_pair_owners(&bindings[..1], &unnamed, None);
+        super::super::attach_history_container_owners(
+            &mut owners,
+            &bindings[..1],
+            &back,
+            &unnamed,
+            &definitions,
+        );
+        assert_eq!(owners[bindings[0].id()].container_owner, expected);
+    }
 
     // Single-component archive with no naming-space entry resolves to document root.
     let single_components = BTreeMap::from([(

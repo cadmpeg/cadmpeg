@@ -2324,7 +2324,9 @@ pub(crate) fn attach_history_container_owners(
                 match root_match {
                     Some(root) => {
                         let id = crate::record_ids::neutral_component_id(&root.context_uuid);
-                        if defined.contains(&id) || root_component.as_ref() == Some(&id) {
+                        let named_root = stream_components.root_component.is_some()
+                            && root_component.as_ref() == Some(&id);
+                        if defined.contains(&id) || named_root {
                             Some(id)
                         } else if single_document_root
                             && stream_components.root_definition() == Some(root)
