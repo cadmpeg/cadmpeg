@@ -1851,6 +1851,7 @@ mod bend;
 mod bend_data;
 mod bend_table;
 mod block_ends;
+mod block_scan;
 mod break_corner;
 mod component_dimension_handle;
 mod corner_relief;
