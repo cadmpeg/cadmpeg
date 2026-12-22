@@ -28,7 +28,7 @@ fn arenas(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .into_iter()
         .flat_map(|namespace| namespace.arenas().keys())
         .map(ToString::to_string)

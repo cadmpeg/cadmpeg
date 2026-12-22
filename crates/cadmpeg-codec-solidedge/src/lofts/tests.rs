@@ -324,3 +324,20 @@ fn unread_named_extent_marks_members() {
     );
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
 }
+
+#[test]
+fn legacy_profile_classes_keep_loft_section_order() {
+    let result = decode(crate::test_support::legacy::loft_document(&[
+        (frame(0.0), circle(0.0, 0.006)),
+        (frame(0.015), circle(0.0, 0.004)),
+    ]));
+    assert_eq!(
+        section_sketches(loft(&result)),
+        vec![
+            PickTarget::Sketch(sketch_id(LOFT_SET + 1)),
+            PickTarget::Sketch(sketch_id(LOFT_SET + 11)),
+        ]
+    );
+    assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
+    assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+}

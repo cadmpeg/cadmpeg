@@ -76,7 +76,7 @@ mod tests {
     fn naming(target: &str) -> CadIr {
         let mut ir = crate::examples::unit_cube().unwrap();
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::nonblank_literal!("records"),

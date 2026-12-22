@@ -2152,25 +2152,6 @@ Unstated regions:
 
 - `0..21` (21 B): Mesh operation scope prefix.
 
-## `mesh_remesh_scope_fields`
-
-Spec §3.1 · layout: byte offsets · size: 54 B
-
-Offsets are those of the form with a non-null shape-preservation reference.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 21 | 2 | `zero_run_2` | `bytes[2]` | little | spec | A `MeshRemesh` scope stores two zero bytes at offset 21 |
-| 23 | 4 | `distribution` | `u32` | little | spec | a u32 distribution selector at offset 23 |
-| 27 | 11 | `shape_preservation_owner` | `bytes[11]` | little | spec | the shape-preservation owner reference at offset 27 |
-| 38 | 1 | `zero_byte` | `u8` | little | spec | a zero byte at offset 38 · value `0` |
-| 39 | 11 | `edge_length_owner` | `bytes[11]` | little | spec | the edge-length owner reference at offset 39 |
-| 50 | 4 | `one_word` | `u32` | little | spec | a u32 `1` at offset 50 · value `1` |
-
-Unstated regions:
-
-- `0..21` (21 B): Mesh operation scope prefix.
-
 ## `mesh_section_scope_fields`
 
 Spec §3.1 · layout: byte offsets · size: 43 B
@@ -5669,7 +5650,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `first_side_extent` | `u32` | little | spec | A first-side value other than `2` |
-| 4 | 5 | `zero_run_5` | `bytes[5]` | little | spec | is followed by five zero bytes |
+| 4 | 1 | `separator` | `u8` | little | spec | is followed by one zero byte, a u32 control word at first-side offset `+5` |
+| 5 | 4 | `control` | `u32` | little | spec | is followed by one zero byte, a u32 control word at first-side offset `+5` |
 | 9 | 4 | `target_option` | `u32` | little | spec | the u32 target option at first-side offset `+9` |
 | 13 | 4 | `second_side_extent` | `u32` | little | spec | the second-side value at first-side offset `+13` |
 

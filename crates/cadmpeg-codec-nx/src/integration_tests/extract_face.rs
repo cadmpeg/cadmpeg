@@ -27,7 +27,7 @@ fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
 #[test]
 fn extract_face_pipeline_retains_relations_without_inventing_authored_face_roles() {
     let result = decode(3);
-    let records = &result.ir().native.namespace("nx").unwrap().arenas()
+    let records = &result.ir().native.namespace_any("nx").unwrap().arenas()
         ["feature_extract_face_construction_envelopes"];
     assert_eq!(records.len(), 1);
     let wire = json::to_value(&records[0]).unwrap();
@@ -52,22 +52,31 @@ fn extract_face_pipeline_retains_relations_without_inventing_authored_face_roles
     let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
-        assert!(
-            <crate::NxCodec as CodecBackend>::validate_native(ctx, &ir, None)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(<crate::NxCodec as CodecBackend>::validate_native(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            &ir,
+            None
+        )
+        .unwrap()
+        .is_empty());
         let mut invalid = wire;
         invalid["lanes"][0][0]["right"]["object_index"] = cadmpeg_core::json!(2);
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(
                 ctx,
                 "feature_extract_face_construction_envelopes",
                 &[invalid],
             )
             .unwrap();
-        let findings = <crate::NxCodec as CodecBackend>::validate_native(ctx, &ir, None).unwrap();
+        let findings = <crate::NxCodec as CodecBackend>::validate_native(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            &ir,
+            None,
+        )
+        .unwrap();
         assert_eq!(findings.len(), 1);
         assert!(findings[0].message.contains("value or width mismatch"));
     });
@@ -75,7 +84,7 @@ fn extract_face_pipeline_retains_relations_without_inventing_authored_face_roles
         assert!(!decode(selector)
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .unwrap()
             .arenas()
             .contains_key("feature_extract_face_construction_envelopes"));

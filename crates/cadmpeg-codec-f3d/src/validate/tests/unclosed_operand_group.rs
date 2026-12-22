@@ -30,7 +30,12 @@ fn every_scope_reports_each_distinct_unclosed_group_as_an_unread_operand() {
                 ..Default::default()
             };
             let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::construction_operands::validate_unclosed_operand_groups(
                 &ctx,
@@ -69,7 +74,12 @@ fn a_scope_without_unclosed_groups_reports_no_unread_operand() {
             ..Default::default()
         };
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::construction_operands::validate_unclosed_operand_groups(&ctx, &mut findings);
         assert!(findings.is_empty());
@@ -98,7 +108,12 @@ fn point_data_reference(row: crate::test_support::pipe::PointDataRow) -> (Vec<u3
             .expect("Pipe scope");
         let unclosed = scope.unclosed_construction_operand_groups.clone();
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::construction_operands::validate_unclosed_operand_groups(&ctx, &mut findings);
         (unclosed, findings.len())

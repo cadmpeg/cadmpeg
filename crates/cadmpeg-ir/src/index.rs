@@ -1027,7 +1027,7 @@ mod tests {
         };
         agree(&ir, true);
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .arenas_mut()
             .get_mut("records")
             .unwrap()
@@ -1077,7 +1077,7 @@ mod tests {
         assert!(!model_only.native_record_owns(native_id));
 
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .arenas_mut()
             .get_mut("records")
             .unwrap()
