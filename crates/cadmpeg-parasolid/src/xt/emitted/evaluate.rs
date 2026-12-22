@@ -245,6 +245,39 @@ fn local_nurbs_surface_foot(
             project_axis(nurbs.v_periodic(), v_start, v_end, v),
         )
     };
+    let fetch_jet = |uv: (f64, f64), span_hint: &mut Option<[usize; 2]>| {
+        let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
+            cadmpeg_ir::eval::nurbs_surface_foot_jet_with_hint(ctx, nurbs, uv.0, uv.1, span_hint),
+        )?
+        else {
+            return Ok::<_, CodecError>(None);
+        };
+        if let Some(second) = jet.second {
+            return Ok(Some((
+                jet.point.get(),
+                jet.du.get(),
+                jet.dv.get(),
+                Some(second.map(cadmpeg_ir::units::FiniteVector3::get)),
+            )));
+        }
+        // Recover exact second partials when the fast Hessian rejects on an
+        // off-surface or stalled step so strongly curved blends do not drop to
+        // Gauss-Newton and trigger global nearest-point search.
+        let Some(exact) = cadmpeg_ir::eval::finite_or_refusal(
+            cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(
+                ctx, nurbs, uv.0, uv.1, span_hint,
+            ),
+        )?
+        else {
+            return Ok(Some((jet.point.get(), jet.du.get(), jet.dv.get(), None)));
+        };
+        Ok(Some((
+            exact.point.get(),
+            exact.du.get(),
+            exact.dv.get(),
+            Some([exact.duu.get(), exact.duv.get(), exact.dvv.get()]),
+        )))
+    };
     let mut uv = project_uv(seed.u, seed.v);
     let mut prev_dist_sq = f64::INFINITY;
     let mut prev_grad_sq = f64::INFINITY;
@@ -256,21 +289,10 @@ fn local_nurbs_surface_foot(
         let want_second = use_second && (!near_settled || force_second);
         force_second = false;
         let (mut p, mut du, mut dv, mut second) = if want_second {
-            let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::nurbs_surface_foot_jet_with_hint(
-                    ctx, nurbs, uv.0, uv.1, span_hint,
-                ),
-            )?
-            else {
+            let Some(jet) = fetch_jet(uv, span_hint)? else {
                 return Ok(None);
             };
-            (
-                jet.point.get(),
-                jet.du.get(),
-                jet.dv.get(),
-                jet.second
-                    .map(|s| s.map(cadmpeg_ir::units::FiniteVector3::get)),
-            )
+            jet
         } else {
             let Some(partials) = cadmpeg_ir::eval::finite_or_refusal(
                 cadmpeg_ir::eval::nurbs_surface_partials_with_hint(
@@ -308,20 +330,13 @@ fn local_nurbs_surface_foot(
         if !want_second && (off_surface || gn_stalled) {
             use_second = true;
             if iter == 0 || gn_stalled {
-                let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
-                    cadmpeg_ir::eval::nurbs_surface_foot_jet_with_hint(
-                        ctx, nurbs, uv.0, uv.1, span_hint,
-                    ),
-                )?
-                else {
+                let Some((jp, jdu, jdv, jsecond)) = fetch_jet(uv, span_hint)? else {
                     return Ok(None);
                 };
-                p = jet.point.get();
-                du = jet.du.get();
-                dv = jet.dv.get();
-                second = jet
-                    .second
-                    .map(|s| s.map(cadmpeg_ir::units::FiniteVector3::get));
+                p = jp;
+                du = jdu;
+                dv = jdv;
+                second = jsecond;
                 normal = du.cross(dv);
                 length = normal.norm();
                 if !(length > 0.0 && length.is_finite()) {
