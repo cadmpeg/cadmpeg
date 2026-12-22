@@ -1481,6 +1481,13 @@ impl Serialize for SortedNative<'_> {
 /// use cadmpeg_ir::native::NativeToken;
 /// let _ = NativeToken { format: cadmpeg_ir::format_id!("step") };
 /// ```
+///
+/// The map of all namespaces is private to this crate.
+///
+/// ```compile_fail,E0616
+/// let ir = cadmpeg_ir::CadIr::empty();
+/// let _ = &ir.native.0;
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeToken {
     format: FormatId,
@@ -1499,13 +1506,6 @@ impl NativeToken {
 }
 
 /// Native records grouped by the codec id of their namespace.
-///
-/// A codec reaches its own namespace with its [`NativeToken`].
-///
-/// ```compile_fail,E0616
-/// let ir = cadmpeg_ir::CadIr::empty();
-/// let _ = &ir.native.0;
-/// ```
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
