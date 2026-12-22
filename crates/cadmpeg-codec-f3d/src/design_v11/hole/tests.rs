@@ -202,11 +202,12 @@ fn type_row(
 }
 
 /// The target records of a hole with `groups`, `None` where they are unread,
-/// and whether the hole notes an unverified participant body.
+/// and whether the hole notes an unverified participant body and an assumed
+/// body group.
 fn target_records(
     groups: Vec<DesignConstructionOperandGroup>,
     row: Option<crate::records::entity_header::SegmentType>,
-) -> (Option<Vec<i64>>, bool) {
+) -> (Option<Vec<i64>>, [bool; 2]) {
     let mut document = Document::new([hole_scope(extent())])
         .groups(groups)
         .parameter("HoleDiameter", LENGTH, number(4.0))
@@ -228,23 +229,30 @@ fn target_records(
     };
     (
         records,
-        stated.noted(F3dLossCode::HoleParticipantBodyUnverified),
+        [
+            F3dLossCode::HoleParticipantBodyUnverified,
+            F3dLossCode::HoleParticipantBodiesAssumed,
+        ]
+        .map(|code| stated.noted(code)),
     )
 }
 
 #[test]
 fn a_hole_names_every_member_of_its_body_group_as_a_target() {
     use crate::records::feature::path_features::pipe::BODY_GUID;
-    for role in [DesignOperandRole::BODIES_A, DesignOperandRole::BODIES_B] {
+    for (role, assumed) in [
+        (DesignOperandRole::BODIES_A, false),
+        (DesignOperandRole::BODIES_B, true),
+    ] {
         let groups = || vec![group(1, 80, &[81, 91], role)];
         assert_eq!(
             target_records(groups(), Some(type_row(BODY_GUID, 1, &[81, 91]))),
-            (Some(vec![81, 91]), false)
+            (Some(vec![81, 91]), [false, assumed])
         );
         // The type table does not register body 91.
         assert_eq!(
             target_records(groups(), Some(type_row(BODY_GUID, 1, &[81]))),
-            (Some(vec![81, 91]), true)
+            (Some(vec![81, 91]), [true, assumed])
         );
     }
 }
@@ -267,8 +275,12 @@ fn a_hole_without_one_group_of_whole_bodies_keeps_its_targets_unread() {
         ),
         (one(), Some(type_row(other, 1, &[81]))),
         (one(), Some(type_row(BODY_GUID, 2, &[81]))),
+        (
+            vec![bodies(1, 80, DesignOperandRole::BODIES_B)],
+            Some(type_row(other, 1, &[81])),
+        ),
     ] {
-        assert_eq!(target_records(groups, row), (None, false));
+        assert_eq!(target_records(groups, row), (None, [false, false]));
     }
 }
 
