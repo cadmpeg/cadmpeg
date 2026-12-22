@@ -1195,7 +1195,8 @@ fn historical_profile_members_resolve_through_topology_ownership() {
                 owner_ref: 20,
                 member_refs: vec![21],
             },
-        ],
+        ]
+        .into(),
         coedge_topology: vec![
             AsmHistoricalCoedge {
                 coedge: 12,
@@ -1213,15 +1214,18 @@ fn historical_profile_members_resolve_through_topology_ownership() {
                 next: 22,
                 radial_next: 12,
             },
-        ],
+        ]
+        .into(),
         face_surfaces: vec![AsmHistoricalCarrierBinding {
             entity: 10,
             carrier: 40,
-        }],
+        }]
+        .into(),
         coedge_pcurves: vec![AsmHistoricalOptionalCarrierBinding {
             entity: 12,
             carrier: Some(50),
-        }],
+        }]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
 
@@ -1254,11 +1258,13 @@ fn historical_face_points_require_complete_boundary_topology() {
         face_loops: vec![crate::history_records::AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![11],
-        }],
+        }]
+        .into(),
         loop_coedges: vec![crate::history_records::AsmHistoricalRelation {
             owner_ref: 11,
             member_refs: vec![12, 13, 14],
-        }],
+        }]
+        .into(),
         coedge_topology: vec![
             crate::history_records::AsmHistoricalCoedge {
                 coedge: 12,
@@ -1284,7 +1290,8 @@ fn historical_face_points_require_complete_boundary_topology() {
                 previous: 13,
                 radial_next: 14,
             },
-        ],
+        ]
+        .into(),
         edge_vertices: vec![
             crate::history_records::AsmHistoricalEdge {
                 edge: 20,
@@ -1301,7 +1308,8 @@ fn historical_face_points_require_complete_boundary_topology() {
                 start_vertex: 32,
                 end_vertex: 30,
             },
-        ],
+        ]
+        .into(),
         vertex_points: vec![
             crate::history_records::AsmHistoricalCarrierBinding {
                 entity: 30,
@@ -1315,7 +1323,8 @@ fn historical_face_points_require_complete_boundary_topology() {
                 entity: 32,
                 carrier: 42,
             },
-        ],
+        ]
+        .into(),
         point_positions: vec![
             crate::history_records::AsmHistoricalPoint {
                 point: 40,
@@ -1329,7 +1338,8 @@ fn historical_face_points_require_complete_boundary_topology() {
                 point: 42,
                 position: Point3::new(0.0, 1.0, 0.0),
             },
-        ],
+        ]
+        .into(),
         ..crate::history_records::AsmHistoricalTopology::default()
     };
     assert_eq!(
@@ -1390,11 +1400,13 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![11],
-        }],
+        }]
+        .into(),
         loop_coedges: vec![AsmHistoricalRelation {
             owner_ref: 11,
             member_refs: vec![12, 13, 14],
-        }],
+        }]
+        .into(),
         coedge_topology: vec![
             AsmHistoricalCoedge {
                 coedge: 12,
@@ -1420,7 +1432,8 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
                 previous: 13,
                 radial_next: 14,
             },
-        ],
+        ]
+        .into(),
         edge_vertices: vec![
             AsmHistoricalEdge {
                 edge: 20,
@@ -1437,11 +1450,13 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
                 start_vertex: 32,
                 end_vertex: 30,
             },
-        ],
+        ]
+        .into(),
         face_surfaces: vec![AsmHistoricalCarrierBinding {
             entity: 10,
             carrier: 50,
-        }],
+        }]
+        .into(),
         vertex_points: vec![
             AsmHistoricalCarrierBinding {
                 entity: 30,
@@ -1455,7 +1470,8 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
                 entity: 32,
                 carrier: 42,
             },
-        ],
+        ]
+        .into(),
         point_positions: vec![
             AsmHistoricalPoint {
                 point: 40,
@@ -1469,13 +1485,15 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
                 point: 42,
                 position: Point3::new(-2.0, 0.0, 0.0),
             },
-        ],
+        ]
+        .into(),
         surface_cylinders: vec![AsmHistoricalCylinder {
             surface: 50,
             origin: Point3::new(0.0, 0.0, 3.0),
             axis: Vector3::new(0.0, 0.0, 1.0),
             radius: 2.0,
-        }],
+        }]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
 
@@ -1523,7 +1541,8 @@ fn deleted_profile_family_requires_one_complete_multi_face_carrier() {
                 entity: 20,
                 carrier: 200,
             },
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     assert_eq!(
@@ -1601,7 +1620,8 @@ fn historical_face_points_admit_a_boundary_of_closed_edges() {
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![11, 12],
-        }],
+        }]
+        .into(),
         loop_coedges: vec![
             AsmHistoricalRelation {
                 owner_ref: 11,
@@ -1611,8 +1631,9 @@ fn historical_face_points_admit_a_boundary_of_closed_edges() {
                 owner_ref: 12,
                 member_refs: vec![14],
             },
-        ],
-        coedge_topology: vec![coedge(13, 11, 20), coedge(14, 12, 21)],
+        ]
+        .into(),
+        coedge_topology: vec![coedge(13, 11, 20), coedge(14, 12, 21)].into(),
         edge_vertices: vec![
             AsmHistoricalEdge {
                 edge: 20,
@@ -1624,7 +1645,8 @@ fn historical_face_points_admit_a_boundary_of_closed_edges() {
                 start_vertex: 31,
                 end_vertex: 31,
             },
-        ],
+        ]
+        .into(),
         vertex_points: vec![
             AsmHistoricalCarrierBinding {
                 entity: 30,
@@ -1634,7 +1656,8 @@ fn historical_face_points_admit_a_boundary_of_closed_edges() {
                 entity: 31,
                 carrier: 41,
             },
-        ],
+        ]
+        .into(),
         point_positions: vec![
             AsmHistoricalPoint {
                 point: 40,
@@ -1644,7 +1667,8 @@ fn historical_face_points_admit_a_boundary_of_closed_edges() {
                 point: 41,
                 position: Point3::new(1.5, 0.0, 0.0),
             },
-        ],
+        ]
+        .into(),
         ..crate::history_records::AsmHistoricalTopology::default()
     };
     assert_eq!(

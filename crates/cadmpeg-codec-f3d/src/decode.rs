@@ -2466,6 +2466,19 @@ impl<'a> F3dDecodeSession<'a> {
             },
             external,
         );
+        let history_back_owners =
+            crate::design::decode::component_bodies::history_back_reference_owners(
+                self.ctx,
+                self.scan,
+                &prereqs.design_body_bindings,
+            )?;
+        crate::design::components::attach_history_container_owners(
+            &mut self.history_owners,
+            &prereqs.design_body_bindings,
+            &history_back_owners,
+            &local_components,
+            &self.ir.model.product_definitions,
+        );
         self.report.losses.extend(external_losses);
         let has_assembly = self.ir.model.product_definitions.len() > 1
             || self.ir.model.occurrences.len() > 1
@@ -3057,6 +3070,7 @@ fn project_document(
                     walk: Some(&walk),
                     retain_member_scopes: false,
                     member_scope_histories: None,
+                    ..Default::default()
                 },
                 losses,
             )?;
@@ -4326,7 +4340,7 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     pub(crate) sketches: crate::design::sketches::Sketches,
-    tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
+    pub(crate) tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
     pub(crate) records: crate::design_v11::records::Records,
     /// The joints of the assembly scopes, in order of their ids.

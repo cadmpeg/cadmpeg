@@ -99,6 +99,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use self::records::Records;
 use crate::design::features;
 use crate::loss::F3dLossCode;
+use crate::records::feature::derived_base::derived_base_result_scopes;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::ScopeJoint;
@@ -137,6 +138,12 @@ pub(crate) struct Reads<'a> {
     pub(crate) walk: Option<&'a Walk<'a>>,
     /// Scope histories of archive members, with archive-qualified identities.
     pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
+    /// Indexed body slots of the root document when projecting a merged archive
+    /// whose native `asm_histories` arena omits per-state transitions.
+    pub(crate) root_body_slots: Option<&'a records::BodySlotIndex>,
+    /// Decoded whole-body reference tails of the root document when projecting
+    /// a merged archive.
+    pub(crate) root_body_tails: &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
     /// Whether the projection keeps the stored state of each scope of a
     /// placed member for the caller to walk.
     pub(crate) retain_member_scopes: bool,
@@ -221,6 +228,8 @@ pub(crate) fn project_with_states(
         walk,
         retain_member_scopes,
         member_scope_histories,
+        root_body_slots,
+        root_body_tails,
     } = reads;
     let (src_records, src_sketches, src_parameters, src_body_tails) = match document {
         Some(sources) => (
@@ -243,6 +252,9 @@ pub(crate) fn project_with_states(
         (Some(records), _) => records,
         (None, Some(namespace)) => {
             merged = Records::load(ctx, namespace)?;
+            if let Some(slots) = root_body_slots {
+                merged.body_slots.merge_mapped(slots, str::to_owned);
+            }
             &mut merged
         }
         (None, None) => return Ok(Projected::default()),
@@ -588,6 +600,8 @@ pub(crate) fn project_with_states(
     // A merged native namespace has no single archive that supplies `records`.
     if let Some(body_tails) = src_body_tails {
         index.body_tails = body_tails?;
+    } else if !root_body_tails.is_empty() {
+        index.body_tails = root_body_tails.to_vec();
     }
     let body_tails = index.body_tails.clone();
     let inserted = merged_document.then(|| combine_tools::Inserted {
@@ -890,7 +904,7 @@ pub(crate) fn project_with_states(
             let projection = states::project(ctx, ir, records, walk, &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
-            let cleared = state_picks::resolve(
+            let cleared = state_picks::resolve_with_head_consumed(
                 ir,
                 records,
                 &root.definition,
@@ -899,6 +913,7 @@ pub(crate) fn project_with_states(
                     body_tails: &body_tails,
                     bound_move_faces: &bound_move_faces,
                 },
+                &projection.head_consumed,
                 &mut marks,
                 losses,
             )?;
@@ -947,7 +962,6 @@ pub(crate) fn project_with_states(
 /// `state_picks::resolve`, `restate_incomplete`, nor
 /// `extrude::resolve_symmetric_measures` read.
 fn drop_pre_state_records(records: &mut Records) {
-    records.design_feature_timelines = Vec::new();
     records.design_new_components = Vec::new();
     records.design_timeline_groups = Vec::new();
     records.design_types = Vec::new();
@@ -1030,10 +1044,16 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
 
 /// The stored history tail of each design scope record, keyed by its stream
 /// and record index, with the ASM history bound to the scope in `histories`.
+/// The first scope of a derive operation of several scopes takes the state
+/// after the last of them (§3.1).
 pub(crate) fn state_tails<'a>(
     records: &'a Records,
     histories: Option<&'a HashMap<String, String>>,
 ) -> states::Tails<'a> {
+    let derived = derived_base_result_scopes(
+        &records.design_parameter_scopes,
+        &records.design_feature_timelines,
+    );
     records
         .design_parameter_scopes
         .iter()
@@ -1048,6 +1068,19 @@ pub(crate) fn state_tails<'a>(
                         histories.contains_key(&scope.id)
                             && histories.get(&scope.id) == histories.get(&result.id)
                     })
+                })
+                .or_else(|| {
+                    derived
+                        .get(&(key.0, scope.record_index))
+                        .copied()
+                        .filter(|result| {
+                            histories.is_none_or(|histories| {
+                                match (histories.get(&scope.id), histories.get(&result.id)) {
+                                    (Some(first), Some(last)) => first == last,
+                                    _ => true,
+                                }
+                            })
+                        })
                 })
                 .unwrap_or(scope);
             Some((

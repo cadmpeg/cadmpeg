@@ -410,6 +410,12 @@ fn sheet_metal_flags(r: &mut Reader<'_>) -> Res<()> {
         return Err(bad("sheet metal flag words"));
     }
     r.skip(sheet_flags::LEN);
+    if ver_or(r, 0) >= 20000
+        && r.zeros(r.p, std::mem::size_of::<u32>())
+        && r.eq(r.p + std::mem::size_of::<u32>(), &FFFEFF)
+    {
+        r.skip(std::mem::size_of::<u32>());
+    }
     Ok(())
 }
 

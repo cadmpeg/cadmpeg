@@ -449,6 +449,16 @@ impl ProfileGeometryWork {
         Self::with_arrangement_work(MAX_ARRANGEMENT_WALK_WORK)
     }
 
+    /// Creates a fresh work tracker with isolated flags and budgets while
+    /// reusing the caller's shared sketch arrangement cache.
+    pub(crate) fn with_isolated_flags(&self) -> Self {
+        let work = Self::new();
+        work.shared_arrangements
+            .borrow_mut()
+            .clone_from(&self.shared_arrangements.borrow());
+        work
+    }
+
     pub(crate) fn with_arrangement_work(limit: usize) -> Self {
         Self {
             join_envelope_limit: Cell::new(None),

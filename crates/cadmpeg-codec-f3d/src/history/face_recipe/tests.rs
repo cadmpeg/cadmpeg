@@ -602,21 +602,20 @@ fn boundary_lookup_accepts_unordered_rows_but_rejects_repeated_keys() {
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
 
     topology.loop_coedges.reverse();
-    topology
-        .loop_coedges
-        .insert(0, topology.loop_coedges[0].clone());
+    let first_loop = topology.loop_coedges[0].clone();
+    topology.loop_coedges.insert(0, first_loop);
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
 }
 
 #[test]
 fn bounded_face_nodes_require_unique_topology_rows_and_candidate_faces() {
     let mut topology = topology();
-    topology
-        .edge_vertices
-        .push(topology.edge_vertices[0].clone());
+    let first_edge = topology.edge_vertices[0].clone();
+    topology.edge_vertices.push(first_edge);
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand()), None);
     let mut topology = self::topology();
-    topology.face_loops.push(topology.face_loops[0].clone());
+    let first_face_loop = topology.face_loops[0].clone();
+    topology.face_loops.push(first_face_loop);
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand()), None);
     let topology = self::topology();
     let mut operand = operand();
@@ -1312,4 +1311,15 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
             .unwrap(),
         None
     );
+}
+
+#[test]
+fn mixed_nodes_side_candidates_is_linear_in_prefix_not_remaining_len() {
+    let mut words = vec![2, 0, -1, 1, -1, 0, 0, -1];
+    words.extend(std::iter::repeat_n(0, 5000));
+    let budget = cadmpeg_core::decode::WorkBudget::new(32);
+    let candidates = super::mixed_nodes::side_candidates(&budget, &words, 2);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].0 .1, Vec::<i32>::new());
+    assert!(!budget.exhausted());
 }

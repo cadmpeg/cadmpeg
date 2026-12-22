@@ -40,6 +40,12 @@ let volume = report.bodies()[0]
 assert!((volume.expect("volume").value().value.get() - 1000.0).abs() < 1.0e-9);
 ```
 
+## Measure a design state
+
+- **`body_boxes`:** gives the box of each body of the current model.
+- **`state_body_boxes`:** gives the box of each body of a resolved design state, from the records of `CadIr::evaluation_resolver` or `CadIr::resolved_evaluation_state`. Occurrence placements and the state's `poses()` are not applied.
+- **`state_document`:** gives the document that `Measurer` reads for the other quantities of such a state, such as volumes.
+
 ## Compare models and check invariants
 
 - **`cadmpeg_measure::compare::compare`:** compares two measured models in model space without relying on entity IDs (exposed in the CLI as `cadmpeg diff A B --geometry`).
