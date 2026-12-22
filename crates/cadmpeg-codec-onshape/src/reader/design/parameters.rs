@@ -322,7 +322,7 @@ fn variables<'a>(
     let mut barriers = Vec::new();
     let mut by_feature: BTreeMap<usize, &'a Parameter> = BTreeMap::new();
     for parameter in parameters.iter().filter(|p| p.is_active_variable()) {
-        if parameter.row.timeline.is_some() && parameter.owner.is_none() {
+        if parameter.row.timeline.is_some() {
             by_feature.insert(parameter.row.feature, parameter);
         }
         bindings.entry(parameter.name.as_str()).or_default().push((

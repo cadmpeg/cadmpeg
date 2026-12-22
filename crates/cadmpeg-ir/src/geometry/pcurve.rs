@@ -1734,9 +1734,13 @@ impl PolarPcurveNurbs {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct PolarPcurveNurbsWire {
+    /// Polynomial degree.
     degree: u32,
+    /// Knots in parameter order, repeated by multiplicity.
     knots: Vec<f64>,
+    /// Poles in parameter order.
     poles: PolarNurbsPoles,
+    /// Whether the NURBS parameterization is periodic.
     periodic: bool,
 }
 
@@ -1770,11 +1774,15 @@ impl<'de> Deserialize<'de> for PolarPcurveNurbs {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct PcurveNurbs {
+    /// Polynomial degree.
     degree: u32,
+    /// Knots in parameter order, repeated by multiplicity.
     #[cfg_attr(feature = "schema", schemars(with = "Vec<f64>"))]
     knots: KnotVector,
+    /// Poles in parameter order.
     #[cfg_attr(feature = "schema", schemars(with = "PcurveNurbsPoles"))]
     poles: PcurveNurbsPoles<FinitePoint2>,
+    /// Whether the NURBS parameterization is periodic.
     periodic: bool,
 }
 

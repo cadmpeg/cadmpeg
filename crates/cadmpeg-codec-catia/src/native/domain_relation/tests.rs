@@ -87,7 +87,7 @@ fn unresolved_class24_relation_creates_no_neutral_geometry() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("native namespace")
             .arenas()["consolidated_domain_relations"]
             .len(),
@@ -265,7 +265,7 @@ fn unresolved_class25_maps_create_no_neutral_geometry() {
             decoded
                 .ir()
                 .native
-                .namespace("catia")
+                .namespace_any("catia")
                 .expect("native namespace")
                 .arenas()["consolidated_domain_relations"]
                 .len(),

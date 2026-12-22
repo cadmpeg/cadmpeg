@@ -17,6 +17,7 @@ use crate::error::Error;
 /// failure is a caller resource refusal and stops the decode.
 pub(super) enum Failure {
     Local(String),
+    MissingStudio(String),
     Fatal(Error),
 }
 impl From<String> for Failure {
@@ -115,6 +116,75 @@ pub(super) fn reference(feature: &Value) -> Mapping<(&str, &str, &str)> {
     })
 }
 
+/// A namespace pins an element and its evaluated microversion, not a document version.
+pub(super) fn namespace(parameter: &Value) -> Mapping<(&str, &str)> {
+    let raw = text(parameter, "namespace")?;
+    let (element, microversion) = raw
+        .split_once("::")
+        .ok_or("the derived namespace has no pinned element/microversion identity")?;
+    let identifier =
+        |value: &str| value.len() == 24 && value.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let element = element.strip_prefix('e').filter(|value| identifier(value));
+    let microversion = microversion
+        .strip_prefix('m')
+        .filter(|value| identifier(value));
+    match (element, microversion) {
+        (Some(element), Some(microversion)) => Ok((element, microversion)),
+        _ => Err("the derived namespace has no pinned element/microversion identity".into()),
+    }
+}
+
+pub(super) fn frozen_insert(
+    feature: &Value,
+    ordinal: usize,
+    inputs: &topology::Inputs<'_>,
+) -> Mapping<(Value, Vec<String>, String)> {
+    if features::is_custom(feature) {
+        return Err("custom derived features cannot use an imported rollback".into());
+    }
+    let parameter = features::parameter(feature, "partStudio").map_err(|refusal| refusal.reason)?;
+    let (element, _) = namespace(parameter)?;
+    if !parameter
+        .get("btType")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| kind.starts_with("BTMParameterReferencePartStudio"))
+    {
+        return Err("the derived partStudio parameter is not a Part Studio reference".into());
+    }
+    let fields = ["documentId", "versionId", "elementId"];
+    if fields.iter().any(|field| parameter.get(field).is_some()) {
+        let (_, _, explicit_element) = reference(feature)?;
+        if explicit_element != element {
+            return Err(
+                "the derived namespace conflicts with the explicit element identity".into(),
+            );
+        }
+    }
+    let (before, after) = inputs.solid_parts_across(ordinal)?;
+    if before.iter().any(|(id, name)| after.get(id) != Some(name)) {
+        return Err("the derived feature changes an existing body".into());
+    }
+    let made: BTreeSet<_> = after
+        .keys()
+        .filter(|key| !before.contains_key(*key))
+        .collect();
+    if made.is_empty() {
+        return Err("the derived rollback contains no inserted solid bodies".into());
+    }
+    let mut snapshot = inputs.frozen(ordinal + 1)?;
+    let bodies = snapshot
+        .get_mut("bodies")
+        .and_then(Value::as_array_mut)
+        .ok_or("the derived rollback has no body array")?;
+    bodies.retain(|body| {
+        body.get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|key| made.iter().any(|id| id.as_str() == key))
+    });
+    let results = made.into_iter().map(|native| id("body", native)).collect();
+    Ok((snapshot, results, text(parameter, "namespace")?.to_owned()))
+}
+
 /// A boolean parameter at the value its feature specification gives as default.
 fn at_default_flag(parameter: &Value, key: &str, default: bool) -> Mapping<()> {
     if parameter.get("value").and_then(Value::as_bool) == Some(default) {
@@ -158,7 +228,11 @@ fn part_studio<'a>(parameter: &'a Value, selected: &mut BTreeSet<&'a str>) -> Ma
         match key.as_str() {
             "btType" | "parameterId" | "parameterName" | "nodeId" | "libraryRelationType"
             | "documentId" | "versionId" | "elementId" => {}
-            "namespace" | "standardContentParametersId" if value.as_str() == Some("") => {}
+            "namespace" if value.as_str() == Some("") => {}
+            "namespace" => {
+                namespace(parameter)?;
+            }
+            "standardContentParametersId" if value.as_str() == Some("") => {}
             "elementLibraryData" | "partIdentity" if value.is_null() => {}
             "configuration" if value.as_array().is_some_and(Vec::is_empty) => {}
             "partQuery" => part_query(value, selected)?,
@@ -287,13 +361,69 @@ pub(super) fn map(
     if depth >= super::MAX_REFERENCE_DEPTH {
         return Err("derived Part Studios exceed the reference depth limit".into());
     }
-    let selected = selected_parts(feature)?;
-    let (d, v, e) = reference(feature)?;
     let bundle = session.bundle;
-    let prefix = format!("{folder}references/{d}/{v}/{e}/");
+    let (d, v, e, prefix) = match reference(feature) {
+        Ok((d, v, e)) => (d, v, e, format!("{folder}references/{d}/{v}/{e}/")),
+        Err(reason) => {
+            let parameter =
+                features::parameter(feature, "partStudio").map_err(|refusal| refusal.reason)?;
+            if ["documentId", "versionId", "elementId"]
+                .iter()
+                .any(|field| parameter.get(field).is_some())
+            {
+                return Err(reason.into());
+            }
+            let (element, microversion) = namespace(parameter)?;
+            let mut matches = Vec::new();
+            for entry in bundle.snapshot.entries() {
+                let Some(prefix) = entry.name.strip_suffix("manifest.json") else {
+                    continue;
+                };
+                if !prefix.starts_with(&format!("{folder}references/")) {
+                    continue;
+                }
+                let Ok(manifest) = bundle.json(&entry.name) else {
+                    continue;
+                };
+                let document = manifest.get("document").unwrap_or(&Value::Null);
+                if manifest.get("root_element").and_then(Value::as_str) != Some(element)
+                    || document.get("microversion").and_then(Value::as_str) != Some(microversion)
+                {
+                    continue;
+                }
+                let d = text(document, "id")?;
+                let v = text(document, "wvid")?;
+                if [d, v].iter().any(|value| {
+                    value.len() != 24 || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
+                }) || document.get("workspace_or_version").and_then(Value::as_str) != Some("v")
+                    || prefix != format!("{folder}references/{d}/{v}/{element}/")
+                {
+                    return Err(
+                        "the namespace capture has no pinned document/version identity".into(),
+                    );
+                }
+                matches.push((d, v, element, prefix.to_owned()));
+            }
+            match matches.as_slice() {
+                [only] => only.clone(),
+                [] => {
+                    return Err(Failure::MissingStudio(
+                        "the referenced Part Studio is missing; fetch a new bundle".into(),
+                    ))
+                }
+                _ => {
+                    return Err("the namespace matches several captured document identities".into())
+                }
+            }
+        }
+    };
     let manifest = bundle
         .json(&format!("{prefix}manifest.json"))
-        .map_err(|_| "the referenced Part Studio is missing; fetch a new bundle")?;
+        .map_err(|_| {
+            Failure::MissingStudio(
+                "the referenced Part Studio is missing; fetch a new bundle".into(),
+            )
+        })?;
     let document = manifest.get("document").unwrap_or(&Value::Null);
     if text(document, "id")? != d
         || text(document, "wvid")? != v
@@ -302,12 +432,24 @@ pub(super) fn map(
     {
         return Err("the captured Part Studio does not match the pinned derived reference; fetch a new bundle".into());
     }
+    let parameter = features::parameter(feature, "partStudio").map_err(|refusal| refusal.reason)?;
+    if parameter
+        .get("namespace")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.is_empty())
+    {
+        let (element, microversion) = namespace(parameter)?;
+        if element != e || text(document, "microversion")? != microversion {
+            return Err("the captured Part Studio does not match the pinned namespace".into());
+        }
+    }
     if manifest.get("consistent").and_then(Value::as_bool) == Some(false) {
         return Err("the referenced Part Studio is marked inconsistent: its files do not reflect one microversion; fetch a new bundle".into());
     }
     for key in ["sourceMicroversion", "microversionId"] {
         super::microversion(manifest, key, text(document, "microversion")?)?;
     }
+    let selected = selected_parts(feature)?;
     // The checks that need only the host rollback states and the final parts of the
     // referenced studio run before the referenced studio is read.
     let (before, after) = inputs.solid_parts_across(ordinal)?;
@@ -366,7 +508,7 @@ pub(super) fn map(
             }
             Err(error) => match Failure::from(error) {
                 Failure::Fatal(error) => return Err(Failure::Fatal(error)),
-                Failure::Local(reason) => {
+                Failure::Local(reason) | Failure::MissingStudio(reason) => {
                     session.studios.insert(prefix.clone(), Err(reason.clone()));
                     return Err(Failure::Local(reason));
                 }

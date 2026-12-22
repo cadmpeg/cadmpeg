@@ -52,7 +52,12 @@ fn face_operand_rejects_overflowed_node_offset() {
         ..Default::default()
     };
     let error = crate::test_support::with_decode_context(|service_ctx| {
-        let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            service_ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         super::super::face_operands::validate_face_operands(&ctx, &mut Vec::new(), &[]).unwrap_err()
     });
     assert!(
@@ -370,11 +375,16 @@ fn rectangular_pattern_bodies_b_admits_face_recipes_only() {
         native
             .store(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
-                ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
+                ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
             )
             .unwrap();
         crate::test_support::with_decode_context(|service_ctx| {
-            let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                service_ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::face_operands::validate_face_operands(&ctx, &mut findings, &[]).unwrap();
             findings.into_iter().any(|finding| {

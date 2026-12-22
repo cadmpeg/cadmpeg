@@ -104,7 +104,12 @@ impl CodecBackend for RejectFloorCodec {
         panic!("the strict gate tests do not inspect")
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, _root: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
+        _root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         let mut decoded = if ctx.container_only() {
             let mut decoded = decoded(CadIr::empty());
             decoded.body.transfer = crate::report::decode::DecodeTransfer::ContainerOnly {};
@@ -145,6 +150,7 @@ impl CodecBackend for GeometryOnlyCodec {
     fn decode_impl(
         &self,
         _ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         _root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         let mut decoded = decoded(unit_cube().expect("valid unit cube fixture"));
@@ -221,6 +227,7 @@ impl CodecBackend for CyclicModelCodec {
     fn decode_impl(
         &self,
         _ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         _root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         Ok(decoded(
@@ -258,6 +265,7 @@ impl CodecBackend for ForeignIdentityCodec {
     fn decode_impl(
         &self,
         _ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         _root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         let mut ir = unit_cube().expect("valid unit cube fixture");
@@ -363,7 +371,12 @@ impl CodecBackend for DesignProjectionFailureCodec {
         panic!("the design projection test does not inspect")
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, _root: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
+        _root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         let mut decoded = decoded(with_parameter(
             unit_cube().expect("valid unit cube fixture"),
         ));
@@ -896,6 +909,7 @@ impl CodecBackend for RepeatedIdentityCodec {
     fn decode_impl(
         &self,
         _ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         _root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         let mut ir = unit_cube().expect("valid unit cube fixture");
@@ -1057,6 +1071,7 @@ impl CodecBackend for PastTheBoundCodec {
     fn decode_impl(
         &self,
         _ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         _root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         let mut ir = unit_cube().expect("valid unit cube fixture");
@@ -1072,7 +1087,7 @@ impl CodecBackend for PastTheBoundCodec {
         };
         let within = crate::bounds::MAX_DOCUMENT_DEPTH - 5;
         ir.native
-            .namespace_mut(crate::design::names::CodecId::new("test").expect("a codec id"))
+            .namespace_any_mut(crate::design::names::CodecId::new("test").expect("a codec id"))
             .set_arena_records(
                 "deep",
                 vec![record(Self::WITHIN, within), record(Self::PAST, within + 1)],
@@ -1097,7 +1112,7 @@ fn the_sealed_wrapper_gives_up_a_record_past_the_document_bound() {
         let arena = result
             .ir()
             .native
-            .namespace("test")
+            .namespace_any("test")
             .expect("the test namespace")
             .arenas()
             .get("deep")
@@ -1218,7 +1233,12 @@ impl CodecBackend for LargePastTheBoundCodec {
         panic!("the retained allowance test does not inspect")
     }
 
-    fn decode_impl(&self, _ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        _ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         let mut ir = unit_cube().expect("valid unit cube fixture");
         let text = std::str::from_utf8(root.window()).expect("ASCII input");
         let past = crate::bounds::MAX_DOCUMENT_DEPTH - 5 + 1;
@@ -1235,7 +1255,7 @@ impl CodecBackend for LargePastTheBoundCodec {
             })
             .collect();
         ir.native
-            .namespace_mut(crate::design::names::CodecId::new("test").expect("a codec id"))
+            .namespace_any_mut(crate::design::names::CodecId::new("test").expect("a codec id"))
             .set_arena_records("large", records)
             .expect("a valid arena");
         Ok(decoded(ir))
@@ -1254,7 +1274,7 @@ fn the_sealed_wrapper_gives_up_records_whose_text_passes_the_base_retained_allow
     assert!(result
         .ir()
         .native
-        .namespace("test")
+        .namespace_any("test")
         .expect("the test namespace")
         .arenas()
         .get("large")
@@ -1716,6 +1736,7 @@ impl CodecBackend for GivenUpPointCodec {
     fn decode_impl(
         &self,
         _ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         _root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         use crate::unknown::part::{dropped_with, GivenUpRecord};
@@ -1807,6 +1828,7 @@ impl CodecBackend for ChargesLabelCodec {
     fn decode_impl(
         &self,
         _ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         _root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         let mut ir = unit_cube().expect("valid unit cube fixture");
@@ -1844,7 +1866,7 @@ fn a_native_record_whose_label_equals_a_charged_id_is_kept() {
         )
         .unwrap();
         ir.native
-            .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+            .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
             .set_arena_records("issues", vec![record])
             .unwrap();
     }
@@ -1852,7 +1874,7 @@ fn a_native_record_whose_label_equals_a_charged_id_is_kept() {
     let issues = result
         .ir()
         .native
-        .namespace("test")
+        .namespace_any("test")
         .and_then(|namespace| namespace.arena_as::<serde_json::Value>("issues").ok())
         .unwrap_or_default();
     assert_eq!(

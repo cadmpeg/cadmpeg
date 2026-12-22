@@ -423,6 +423,16 @@ fn a_branching_fan_refuses_an_edge_without_a_corner_at_its_vertex() {
 }
 
 #[test]
+fn a_counted_recipe_numbers_its_prefix_operands_once_for_all_nodes() {
+    let operand = operand();
+    assert_eq!(operand.recipe_nodes.len(), 3);
+    let numberings = crate::records::topology::face::count_prefix_numberings(|| {
+        assert!(FaceRecipeIndex::counted(&operand).is_some());
+    });
+    assert_eq!(numberings, 1);
+}
+
+#[test]
 fn a_candidate_face_without_a_complete_boundary_vetoes_the_group() {
     let mut topology = topology();
     topology.faces.push(104);

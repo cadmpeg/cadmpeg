@@ -601,13 +601,14 @@ fn transfer_attached_dimension(views: &[u32]) -> (CadIr, Vec<LossNote>) {
 }
 
 fn transfer_attached_dimension_kind(views: &[u32], selector: u16) -> (CadIr, Vec<LossNote>) {
-    transfer_attached_dimension_table(views, selector, None)
+    transfer_attached_dimension_table(views, selector, None, "CLSID_JDim")
 }
 
 fn transfer_attached_dimension_table(
     views: &[u32],
     selector: u16,
     table: Option<Vec<u8>>,
+    dimension_class: &str,
 ) -> (CadIr, Vec<LossNote>) {
     let mut sheet = drawing_sheet(1, 1, 0, "Sheet");
     let mut references = Vec::new();
@@ -684,7 +685,7 @@ fn transfer_attached_dimension_table(
             "CLSID_ViewTable",
             "CLSID_JMembassy",
             "CLSID_EdgeBroker",
-            "CLSID_JDim",
+            dimension_class,
         ],
         &[],
     );
@@ -1724,7 +1725,8 @@ fn dimension_targets_use_unique_primary_curve_indices() {
             line[cl::EDGE..cl::EDGE + 4].copy_from_slice(&edge.to_le_bytes());
             table.extend(line);
         }
-        let (ir, losses) = transfer_attached_dimension_table(&[4], 259, Some(table.clone()));
+        let (ir, losses) =
+            transfer_attached_dimension_table(&[4], 259, Some(table.clone()), "CLSID_JDim");
         let annotation = attached_dimension(&ir);
         let first = if edges.len() == 2 {
             InstanceTarget::new(PmiTarget::ViewElement {
@@ -1974,4 +1976,17 @@ fn a_text_box_with_a_position_that_is_not_finite_keeps_its_text() {
         presentation(&ir.model.pmi[0]).placement,
         Some(Placement::Drawing { at: None, .. })
     ));
+}
+
+#[test]
+fn a_dimension_of_the_older_class_reports_its_assumed_layout() {
+    for (class, expected) in [("CLSID_JDim", 0), ("JDim Object", 1)] {
+        let (ir, losses) = transfer_attached_dimension_table(&[4], 259, None, class);
+        attached_dimension(&ir);
+        let found = losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "feature.legacy-operands-assumed")
+            .count();
+        assert_eq!(found, expected, "{class}");
+    }
 }

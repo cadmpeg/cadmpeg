@@ -29,7 +29,7 @@ use crate::test_support::test_feature_tree::{
 };
 use crate::test_support::test_formula::standard_catpart_with_formula_relation;
 use crate::test_support::test_object_graph::{
-    catalog_stream, entity_backed_object_graph, object_graph_record,
+    catalog_stream, entity_backed_object_graph, SeparatorField,
 };
 use crate::test_support::test_sketch_bindings::placed_sketch_catpart;
 use crate::CatiaCodec;
@@ -38,18 +38,19 @@ fn decode(bytes: Vec<u8>, options: &DecodeOptions) -> EditableDecodeResult {
     EditableDecodeResult::from(CatiaCodec.decode(&mut Cursor::new(bytes), options).unwrap())
 }
 
-fn principal_plane_part(class: &str) -> Vec<u8> {
-    let records = [
-        object_graph_record(&[0x12, 0x82, 0x84], &[0xfe]),
-        object_graph_record(&[0x12, 0x82, 0x84], &[0xfe]),
-    ];
+fn principal_plane_part(name: &str) -> Vec<u8> {
+    let plane = SeparatorField::new(0x14, 0xa4, 2, 4, None)
+        .named(5)
+        .with_payload(&[0xfe]);
+    let records = [plane.clone(), plane];
     let mut stream = entity_backed_object_graph(&records, &[2, 3]);
     stream.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
         "catalogLinks",
         "",
-        class,
+        "GSMPlane",
+        name,
     ]));
     outer_container_catpart(&stream).0
 }

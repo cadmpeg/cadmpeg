@@ -38,7 +38,21 @@ fn tail(source: &PmDcPatternFeature) -> &[PmDcReference] {
     source.property_slots.get(HEAD_SLOTS..).unwrap_or_default()
 }
 
-/// Slot indices of the tail references of a pattern record.
+/// The property slot words of a pattern record that name records. An
+/// unqualified word in the tail of a circular pattern is a value.
+pub(crate) fn record_words(
+    source: &PmDcPatternFeature,
+) -> impl Iterator<Item = PmDcReference> + '_ {
+    let circular = source.family == PmDcPatternFamily::Circular;
+    source
+        .property_slots
+        .iter()
+        .enumerate()
+        .filter(move |(slot, word)| !circular || *slot < HEAD_SLOTS || word.qualified())
+        .map(|(_, word)| *word)
+}
+
+/// Slot indices of the tail references of a circular-pattern record.
 pub(crate) fn tail_slots(source: &PmDcPatternFeature) -> impl Iterator<Item = usize> + '_ {
     (HEAD_SLOTS..source.property_slots.len())
         .filter(|slot| source.property_slots[*slot].qualified())
@@ -79,13 +93,14 @@ pub(super) fn read_suppression(
             "Inventor pattern suppression metadata is invalid",
         ));
     }
-    let count = cadmpeg_core::decode::bounded_len(
+    let count = cadmpeg_core::decode::bounded_count(
         u64::from(count),
         suppression_pair::LEN,
         cursor.remaining(),
     )
     .ok_or_else(|| CodecError::malformed("Inventor pattern suppression count exceeds payload"))?;
-    let mut pairs = ctx.alloc_filled(count, [0; 2], "read Inventor pattern suppressions")?;
+    let mut pairs =
+        ctx.alloc_filled_bounded(count, [0; 2], "read Inventor pattern suppressions")?;
     for pair in &mut pairs {
         *pair = cursor.u32_array("suppressed instance coordinates")?;
     }
@@ -348,7 +363,7 @@ fn native_reason<'a>(
                 })
         })
     {
-        return "its tail states no resolved work axis; a selected edge or face axis needs a resolved pick and witness line";
+        return "its tail states no resolved work axis";
     }
     "construction operands are unresolved"
 }

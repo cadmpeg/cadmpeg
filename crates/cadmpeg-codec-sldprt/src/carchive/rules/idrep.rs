@@ -9,7 +9,9 @@ mod tests;
 
 /// `moCStringHandle_c`.
 pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
-    Ok(V::Str(r.cstring()?))
+    let text = r.cstring()?;
+    r.note_string(&text);
+    Ok(V::Str(text))
 }
 
 /// The most document strings a `moExtObject_c` object writes before its gap.
@@ -83,6 +85,7 @@ const MACRO_FEATURE_REP_FIXED: usize = 2;
 pub(crate) fn own(c: &str) -> Option<usize> {
     Some(match c {
         "moSimpleSurfIdRep_c"
+        | "moDraftSurfIdRep_c"
         | "moFromSktEntSurfIdRep_c"
         | "moFromSktTopSurfIdRep_c"
         | "moFilletSurfIdRep_c"
@@ -144,7 +147,8 @@ fn wrap(c: &str) -> Option<usize> {
         | "moMoldPartingLineSurfIdRep_c"
         | "moPLineProjIdRep_c"
         | "moPLineSurfIdRep_c"
-        | "moPunchSurfIdRep_c" => 1,
+        | "moPunchSurfIdRep_c"
+        | "moCopySurfIdRep_c" => 1,
         "moLPatternSurfIdRep_c"
         | "moCirPatternSurfIdRep_c"
         | "moCirPatternSurfIdRep2_c"
@@ -153,7 +157,7 @@ fn wrap(c: &str) -> Option<usize> {
         | "moPttnBodyEdgeIdRep_c"
         | "moLeftSculptEdgeIdRep_c"
         | "moRightSculptEdgeIdRep_c" => 2,
-        "moMacroFeatRefSurfIdRep_c" | "moCopySurfIdRep_c" => 3,
+        "moMacroFeatRefSurfIdRep_c" => 3,
         "moPLineInterSurfIdRep_c" => 2,
         "moIndirectSurfIdRep2_c" => 1,
         "moMirPatternSurfIdRep_c" | "moIndirectSurfIdRep_c" | "moShellSurfIdRep_c" => 0,
@@ -164,29 +168,11 @@ fn wrap(c: &str) -> Option<usize> {
 /// The own bytes of a `moExtensionSurfIdRep_c` that a further hop follows.
 const EXTENSION_SHORT_OWN: usize = 8;
 
-/// The largest last tail word a copy hop writes.
-const WRAP_TAIL_WORD_MAX: u32 = 0xffff;
-/// The index of a copy hop's last tail word.
-const COPY_TAIL_LAST: usize = 2;
-/// The tail words of a copy hop that wraps a `moDerivedSurfIdRep_c`.
-const DERIVED_COPY_TAIL: usize = 1;
-/// The tail words of a copy hop that a line hop (`moPLineSurfIdRep_c`, `moPLineProjIdRep_c`) wraps.
-const LINE_COPY_TAIL: usize = 2;
-
-/// The id-rep rule's state.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct IdRepState {
-    /// Whether the id rep the walk reads is the hop that a line hop (`moPLineSurfIdRep_c`,
-    /// `moPLineProjIdRep_c`) wraps.
-    pub(crate) line_kid: bool,
-}
-
 /// The rule `make(c)` builds for each id-rep class.
 pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
     let c = r
         .last_class()
         .ok_or_else(|| bad("id rep without a class"))?;
-    let line_kid = std::mem::take(&mut r.st.idrep.line_kid);
     if r.eq(r.p, &[0xff, 0xff, 1, 0])
         || (super::feature::objat(r, r.p)
             && r.pu16(r.p)? & 0x8000 != 0
@@ -205,26 +191,7 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
     }
     let f = r.obj(Some(&["moFR_c"]))?;
     if let Some(k) = wrap(&c) {
-        let line = matches!(&*c, "moPLineSurfIdRep_c" | "moPLineProjIdRep_c");
-        let copy_kid = r
-            .tagged_class_at(r.p)
-            .is_some_and(|kid| &**kid == "moCopySurfIdRep_c");
-        let derived_kid = r
-            .tagged_class_at(r.p)
-            .is_some_and(|kid| &**kid == "moDerivedSurfIdRep_c");
-        r.st.idrep.line_kid = line;
         let kid = r.ptr(None)?;
-        r.st.idrep.line_kid = false;
-        let k = if line && copy_kid {
-            // A line hop that wraps a copy hop writes no tail words.
-            0
-        } else if line_kid && &*c == "moCopySurfIdRep_c" {
-            LINE_COPY_TAIL
-        } else if derived_kid && &*c == "moCopySurfIdRep_c" {
-            DERIVED_COPY_TAIL
-        } else {
-            k
-        };
         let mut tail = Vec::new();
         for i in 0..k {
             let compact = i == 1
@@ -236,11 +203,8 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
                 tail.push(V::from(u32::from(r.u16()?)));
                 continue;
             }
-            let word = r.pu32(r.p).unwrap_or(0);
-            if (!super::feature::objat(r, r.p) && super::feature::objat(r, r.p + 2))
-                || (i == COPY_TAIL_LAST && &*c == "moCopySurfIdRep_c" && word > WRAP_TAIL_WORD_MAX)
-            {
-                // A u16 and an object, or a copy hop's large last word, start what follows the hop.
+            if !super::feature::objat(r, r.p) && super::feature::objat(r, r.p + 2) {
+                // A u16 and an object start what follows the hop.
                 break;
             }
             if i == 0
@@ -286,12 +250,13 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad("macro feature id rep count"));
         }
         let counted = usize::try_from(n).map_err(|_| bad("macro feature id rep count"))?;
-        let words =
-            if counted == MACRO_FEATURE_REP_FIXED || !super::refs::hop_at(r, r.p + 4 * counted) {
-                MACRO_FEATURE_REP_FIXED
-            } else {
-                counted
-            };
+        let words = if super::refs::hop_at(r, r.p + 4 * MACRO_FEATURE_REP_FIXED)
+            || !super::refs::hop_at(r, r.p + 4 * counted)
+        {
+            MACRO_FEATURE_REP_FIXED
+        } else {
+            counted
+        };
         let mut values = vec![V::from(n)];
         for _ in 0..words {
             values.push(V::from(r.u32()?));

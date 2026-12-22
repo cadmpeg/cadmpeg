@@ -26,7 +26,7 @@ use crate::extents::{double_slot, is, named, slot};
 use crate::features::{feature_id, Listed};
 use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::edge_selection;
+use crate::proxy::{sheet_edges, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The function of a hem.
@@ -48,18 +48,13 @@ fn edges(
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-) -> Result<OrderedSelection, String> {
+) -> Result<(OrderedSelection, bool), String> {
     let id = slot(object, end, hem_slots::EDGE)?;
     let (proxy, class) = named(cluster, types, id, "edge")?;
     if class != PROXY_CLASS {
         return Err(format!("the edge object is of class {class}"));
     }
-    let (selection, stated) = edge_selection(&proxy);
-    if stated {
-        Ok(selection)
-    } else {
-        Err("the edge object does not store a straight edge".to_owned())
-    }
+    sheet_edges(&proxy)
 }
 
 fn length_option(
@@ -95,7 +90,12 @@ pub(crate) fn project(
     for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
         let loss_start = losses.len();
         let edges = match edges(cluster, types, &object, end) {
-            Ok(edges) => edges,
+            Ok((edges, stated)) => {
+                if !stated {
+                    unread(losses, entry, UNREAD_EDGE_RECORD);
+                }
+                edges
+            }
             Err(reason) => {
                 unread(losses, entry, &reason);
                 Selection {

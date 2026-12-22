@@ -24,7 +24,7 @@ fn assert_native_arena(bytes: &[u8], arena: &str) {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     assert_eq!(
-        result.ir().native.namespace("iges").unwrap().arenas()[arena].len(),
+        result.ir().native.namespace_any("iges").unwrap().arenas()[arena].len(),
         1,
     );
 }
@@ -37,7 +37,7 @@ fn native_attribute_definition_and_instance_keep_nested_values() {
         .decode(&mut Cursor::new(&definition), &DecodeOptions::default())
         .unwrap();
     let definitions =
-        &decoded.ir().native.namespace("iges").unwrap().arenas()["attribute_table_definitions"];
+        &decoded.ir().native.namespace_any("iges").unwrap().arenas()["attribute_table_definitions"];
     assert_eq!(
         definitions[0].fields().unwrap()["attributes"]
             .as_array()
@@ -58,7 +58,7 @@ fn native_attribute_definition_and_instance_keep_nested_values() {
         .decode(&mut Cursor::new(&instance), &DecodeOptions::default())
         .unwrap();
     let instances =
-        &decoded.ir().native.namespace("iges").unwrap().arenas()["attribute_table_instances"];
+        &decoded.ir().native.namespace_any("iges").unwrap().arenas()["attribute_table_instances"];
     assert_eq!(
         instances[0].fields().unwrap()["rows"]
             .as_array()
@@ -84,7 +84,7 @@ fn native_property_forms_keep_one_record() {
         let decoded = IgesCodec
             .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
             .unwrap();
-        let properties = &decoded.ir().native.namespace("iges").unwrap().arenas()["properties"];
+        let properties = &decoded.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
         assert_eq!(properties.len(), 1, "form {form}");
     }
 }

@@ -83,7 +83,7 @@ impl StringPool {
                     payload.remaining()
                 ))
             })?;
-        let mut entries = ctx.alloc_filled(count.get(), Rc::from(""), "PVZ string pool")?;
+        let mut entries = ctx.alloc_filled_bounded(count, Rc::from(""), "PVZ string pool")?;
         for entry in &mut entries {
             let len = uleb_index(&mut payload)?;
             *entry = utf8(&mut payload, len)?;

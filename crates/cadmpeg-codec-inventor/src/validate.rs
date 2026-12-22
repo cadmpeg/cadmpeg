@@ -8,6 +8,7 @@ mod sheet_metal;
 use cadmpeg_asm::brep::records::{BodyNativeKey, FaceNativeKey};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::{
     report::{
         check::{Check, Finding},
@@ -150,9 +151,10 @@ const OPTIONAL_ARENAS: &[&str] = &[
 
 pub(crate) fn validate_native(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
-    let Some(namespace) = ir.native.namespace("inventor") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(Vec::new());
     };
     let actual_arenas = namespace
@@ -1086,10 +1088,7 @@ fn validate_features_with_raw(
                     .map(|reference| reference.index()),
             )
             .chain(
-                feature
-                    .property_slots
-                    .iter()
-                    .map(|reference| reference.index()),
+                crate::feature::circpat::record_words(feature).map(|reference| reference.index()),
             );
         if raw.get(&(
             feature.identity.segment_token.as_str(),
