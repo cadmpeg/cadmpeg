@@ -422,18 +422,17 @@ fn precompute_touch_cache<'h>(
         return Some(FastMap::default());
     }
     let max_needed_rank = transitions.last().map_or(0, |&(pos, _, _)| pos);
-    if !history.has_checkpoints_through(max_needed_rank) {
-        history.warm_checkpoints_streaming(max_needed_rank, |_| {});
-    }
+    let need_warm = !history.has_checkpoints_through(max_needed_rank);
     let chunk_count = workers.min(8).min(transitions.len() / 2).max(1);
     let chunk_len = transitions.len().div_ceil(chunk_count);
     let chunks: Vec<&[(usize, usize, usize)]> = transitions.chunks(chunk_len).collect();
-    let chunk_results = crate::scoped::ordered(chunks.len(), |chunk_idx| {
+    let spacing = crate::history_records::chain::checkpoint_spacing(history.states().len());
+    let run_chunk = |chunk: &[(usize, usize, usize)]| {
         let local = WorkBudget::drawing_from(pool, limit);
         let mut revisions: Option<Revisions<'h>> = None;
         let mut prev_topo: Option<(usize, AsmHistoricalTopology)> = None;
         let mut entries: Vec<(usize, bool, CachedStateTouch)> = Vec::new();
-        for &(pos, state_index, before_index) in chunks[chunk_idx] {
+        for &(pos, state_index, before_index) in chunk {
             let before = &state_slice[before_index];
             let state = &state_slice[state_index];
             let Some(transition) = state.transition.as_ref() else {
@@ -519,7 +518,75 @@ fn precompute_touch_cache<'h>(
             prev_topo = Some((pos, right_topo));
         }
         (!local.exhausted()).then_some(entries)
-    });
+    };
+    let chunk_results = if need_warm && chunks.len() >= 2 {
+        let state = std::sync::Mutex::new((
+            0_usize,
+            chunks
+                .iter()
+                .enumerate()
+                .map(|(i, chunk)| {
+                    let bucket = chunk[0].0 / spacing;
+                    (i, bucket, Some(*chunk))
+                })
+                .collect::<Vec<_>>(),
+        ));
+        let cvar = std::sync::Condvar::new();
+        let consumer_count = chunks.len().saturating_sub(1).max(1);
+        let mut ordered = crate::scoped::scope(|scope| {
+            let producer = scope.spawn(|| {
+                history.warm_checkpoints_streaming(max_needed_rank, |bucket| {
+                    let mut guard = state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if bucket > guard.0 {
+                        guard.0 = bucket;
+                        cvar.notify_all();
+                    }
+                });
+            });
+            let results = crate::scoped::ordered(consumer_count, |_| {
+                let mut out = Vec::new();
+                loop {
+                    let next = {
+                        let mut guard = state
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        loop {
+                            let ready = guard.0;
+                            if let Some(slot) = guard.1.iter_mut().find(|(_, bucket, chunk)| {
+                                chunk.is_some() && (ready == usize::MAX || *bucket <= ready)
+                            }) {
+                                let i = slot.0;
+                                let chunk = slot.2.take();
+                                break chunk.map(|c| (i, c));
+                            }
+                            if ready == usize::MAX || guard.1.iter().all(|(_, _, c)| c.is_none()) {
+                                break None;
+                            }
+                            guard = cvar
+                                .wait(guard)
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        }
+                    };
+                    let Some((i, chunk)) = next else {
+                        break;
+                    };
+                    out.push((i, run_chunk(chunk)));
+                }
+                out
+            });
+            drop(producer.join());
+            results.into_iter().flatten().collect::<Vec<_>>()
+        });
+        ordered.sort_by_key(|(i, _)| *i);
+        ordered.into_iter().map(|(_, res)| res).collect::<Vec<_>>()
+    } else {
+        if need_warm {
+            history.warm_checkpoints_streaming(max_needed_rank, |_| {});
+        }
+        crate::scoped::ordered(chunks.len(), |chunk_idx| run_chunk(chunks[chunk_idx]))
+    };
     if !chunk_results.iter().all(Option::is_some) {
         return None;
     }

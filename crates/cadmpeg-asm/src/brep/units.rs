@@ -147,6 +147,19 @@ pub struct RowOrder {
     runs: [Vec<Run>; ARENAS],
     /// Whether an arena lost rows that an earlier mark counted.
     broken: bool,
+    /// True when recording order for a full `HistoryUnit` batch rather than a
+    /// slim `Unit` decode.
+    pub(crate) full_history: bool,
+}
+
+impl RowOrder {
+    /// Creates a row-order tracker for a full [`Purpose::HistoryUnit`] batch.
+    pub(crate) fn for_history() -> Self {
+        Self {
+            full_history: true,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for RowOrder {
@@ -157,6 +170,7 @@ impl Default for RowOrder {
             lens: [0; ARENAS],
             runs: std::array::from_fn(|_| Vec::new()),
             broken: false,
+            full_history: false,
         }
     }
 }
@@ -215,6 +229,153 @@ const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
         i += 1;
     }
     true
+}
+
+/// Partitions `records` into disjoint connected-component batches packed
+/// greedily into up to `workers * 2` balanced groups of indices into `records`.
+pub fn partition_record_batches(
+    records: &[impl AsRef<Record>],
+    workers: usize,
+) -> Result<Vec<Vec<usize>>, CodecError> {
+    if records.is_empty() {
+        return Ok(Vec::new());
+    }
+    let slot_to_pos = PersistentSlotIndex::build(records)?;
+    let mut parent: Vec<usize> = (0..records.len()).collect();
+    for (pos, rec) in records.iter().enumerate() {
+        for target_slot in references(rec.as_ref()) {
+            if let Some(target_pos) = slot_to_pos.position(target_slot) {
+                let (a, b) = (find(&mut parent, pos), find(&mut parent, target_pos));
+                if a != b {
+                    parent[a.max(b)] = a.min(b);
+                }
+            }
+        }
+    }
+    let mut components = FastMap::<usize, Vec<usize>>::default();
+    for pos in 0..records.len() {
+        components
+            .entry(find(&mut parent, pos))
+            .or_default()
+            .push(pos);
+    }
+    let mut units: Vec<Vec<usize>> = components.into_values().collect();
+    units.sort_by_key(|u| (std::cmp::Reverse(u.len()), u[0]));
+    let batch_count = workers.saturating_mul(2).max(1).min(units.len());
+    let mut batches: Vec<(usize, Vec<usize>)> = (0..batch_count).map(|_| (0, Vec::new())).collect();
+    for unit in units {
+        if let Some((load, members)) = batches.iter_mut().min_by_key(|(load, _)| *load) {
+            *load += unit.len();
+            members.extend(unit);
+        }
+    }
+    let mut out = Vec::with_capacity(batches.len());
+    for (_, mut members) in batches {
+        if !members.is_empty() {
+            members.sort_unstable();
+            out.push(members);
+        }
+    }
+    Ok(out)
+}
+
+/// Decodes one connected-component batch with full `DecodePurpose::History`
+/// semantics while recording row order for deterministic merging.
+///
+/// # Errors
+///
+/// Returns any error from the underlying graph decode.
+pub fn decode_history_batch(
+    ctx: &DecodeContext<'_>,
+    records: &[&Record],
+    bytes: &[u8],
+    header: Option<&crate::kernel_header::KernelHeader>,
+    format: IdFormat,
+    subtypes: &crate::nurbs::toks::SubtypeTable,
+) -> Result<AsmBrep, CodecError> {
+    super::decode_graph(
+        ctx,
+        records,
+        (header, subtypes),
+        "history",
+        format,
+        Purpose::HistoryUnit(bytes),
+        None,
+    )
+}
+
+/// Merges batch graphs produced by [`decode_history_batch`] in exact
+/// `Run::key` order across every arena and updates body ordinals.
+///
+/// # Errors
+///
+/// Returns an error if any batch lacks row-order metadata or emits rows
+/// outside its recorded runs.
+pub fn merge_history_batches(mut batches: Vec<AsmBrep>) -> Result<AsmBrep, CodecError> {
+    if batches.is_empty() {
+        return Ok(AsmBrep::default());
+    }
+    let mut orders = Vec::with_capacity(batches.len());
+    for batch in &mut batches {
+        let order = batch
+            .order
+            .take()
+            .ok_or_else(|| malformed("a history batch decode records no order"))?;
+        if order.broken {
+            return Err(malformed("a history batch decode drops rows it emitted"));
+        }
+        orders.push(order);
+    }
+    let mut out = AsmBrep::default();
+    let mut arena = 0_usize;
+    macro_rules! merge_batch_arenas {
+        ($($name:ident),*) => {$(
+            let mut pending = Vec::new();
+            let mut sources = Vec::with_capacity(batches.len());
+            let mut total_rows = 0_usize;
+            for (src, (batch, order)) in batches.iter_mut().zip(&mut orders).enumerate() {
+                let rows = std::mem::take(&mut batch.$name);
+                let runs = std::mem::take(&mut order.runs[arena]);
+                if !rows.is_empty() && runs.is_empty() {
+                    return Err(order_error());
+                }
+                let run_sum: usize = runs.iter().map(|r| index_from_u32(r.len)).sum();
+                if run_sum != rows.len() {
+                    return Err(order_error());
+                }
+                total_rows += rows.len();
+                for run in runs {
+                    pending.push((run.key, src, run.len));
+                }
+                sources.push(rows.into_iter());
+            }
+            if !pending.is_empty() {
+                pending.sort_unstable_by_key(|&(key, src, _)| (key, src));
+                out.$name.reserve(total_rows);
+                for (_, src, len_u32) in pending {
+                    let len = index_from_u32(len_u32);
+                    out.$name.extend(sources[src].by_ref().take(len));
+                }
+            }
+            arena += 1;
+        )*};
+    }
+    asm_arenas!(merge_batch_arenas);
+    debug_assert_eq!(arena, ARENAS);
+    for (ordinal, key) in out.body_native_keys.iter_mut().enumerate() {
+        key.body_ordinal = u32::try_from(ordinal)
+            .map_err(|_| malformed("ASM native record index exceeds the u32 range"))?;
+    }
+    for batch in &mut batches {
+        stats_add(&mut out.stats, &batch.stats);
+        out.chain_order
+            .body_regions
+            .extend(std::mem::take(&mut batch.chain_order.body_regions));
+        out.chain_order
+            .shell_faces
+            .extend(std::mem::take(&mut batch.chain_order.shell_faces));
+    }
+    Ok(out)
 }
 
 /// Returns the arena index corresponding to an `AsmBrep` field name.

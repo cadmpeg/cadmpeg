@@ -1084,39 +1084,74 @@ fn resolve_revisions(
             return None;
         }
     }
-    for (slot, record) in slots.iter().zip(&mut records) {
-        record.index = usize::try_from((*slot)?).ok()?;
-        if !record.tokens.has_ref() {
-            continue;
-        }
-        let mut any_changed = false;
-        for token in &*record.tokens {
-            if let Token::Ref(reference) = token {
-                if *reference >= 0 {
-                    let mapped = (*slots.get(usize::try_from(*reference).ok()?)?)?;
-                    if mapped != *reference {
-                        any_changed = true;
-                    }
-                }
+    let resolve_slice = |slots_chunk: &[Option<i64>], records_chunk: &mut [Record]| -> bool {
+        for (slot, record) in slots_chunk.iter().zip(records_chunk) {
+            let Some(slot_i64) = *slot else {
+                return false;
+            };
+            let Ok(index) = usize::try_from(slot_i64) else {
+                return false;
+            };
+            record.index = index;
+            if !record.tokens.has_ref() {
+                continue;
             }
-        }
-        if any_changed {
-            record.tokens.with_mut(|tokens| {
-                for token in tokens {
-                    if let Token::Ref(reference) = token {
-                        if *reference >= 0 {
-                            if let Some(Some(mapped)) =
-                                usize::try_from(*reference).ok().and_then(|i| slots.get(i))
-                            {
-                                *reference = *mapped;
-                            }
+            let mut any_changed = false;
+            for token in &*record.tokens {
+                if let Token::Ref(reference) = token {
+                    if *reference >= 0 {
+                        let Some(mapped) = usize::try_from(*reference)
+                            .ok()
+                            .and_then(|i| slots.get(i))
+                            .and_then(|v| *v)
+                        else {
+                            return false;
+                        };
+                        if mapped != *reference {
+                            any_changed = true;
                         }
                     }
                 }
-            });
+            }
+            if any_changed {
+                record.tokens.with_mut(|tokens| {
+                    for token in tokens {
+                        if let Token::Ref(reference) = token {
+                            if *reference >= 0 {
+                                if let Some(Some(mapped)) =
+                                    usize::try_from(*reference).ok().and_then(|i| slots.get(i))
+                                {
+                                    *reference = *mapped;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
         }
-    }
-    Some(records)
+        true
+    };
+    let workers = cadmpeg_core::parallelism();
+    let ok = if records.len() >= 32_768 && workers > 1 {
+        let chunk_len = records.len().div_ceil(workers);
+        let slots_ref = &slots;
+        let oks = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for (slot_chunk, rec_chunk) in slots_ref
+                .chunks(chunk_len)
+                .zip(records.chunks_mut(chunk_len))
+            {
+                handles.push(scope.spawn(move || resolve_slice(slot_chunk, rec_chunk)));
+            }
+            handles
+                .into_iter()
+                .all(|handle| handle.join().unwrap_or(false))
+        });
+        oks
+    } else {
+        resolve_slice(&slots, &mut records)
+    };
+    ok.then_some(records)
 }
 
 /// Re-key the framed records of a history stream by revision identifier, with

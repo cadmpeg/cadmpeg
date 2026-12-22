@@ -177,6 +177,17 @@ pub struct AsmBrep {
     pub order: Option<Box<units::RowOrder>>,
 }
 
+impl AsmBrep {
+    /// Whether this decode skips unit-unused native arenas and restricts
+    /// attributes to face and edge targets (`Purpose::Unit`).
+    #[inline]
+    pub(crate) fn slim_unit(&self) -> bool {
+        self.order
+            .as_deref()
+            .is_some_and(|order| !order.full_history)
+    }
+}
+
 /// Calls `$callback!` with the name of each row arena of [`AsmBrep`].
 macro_rules! asm_arenas {
     ($callback:ident) => {
@@ -519,6 +530,9 @@ enum Purpose<'a> {
     /// A [`Purpose::State`] decode of one unit of a record table, which
     /// records the pass and record that emit each row ([`units`]).
     Unit(&'a [u8]),
+    /// A [`Purpose::History`] decode of one connected-component batch, keeping
+    /// full history arenas/attributes while recording row order for merging.
+    HistoryUnit(&'a [u8]),
     Inspect(Option<&'a [u8]>),
     History(&'a [u8]),
 }
@@ -823,8 +837,15 @@ fn decode_graph(
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
     let is_unit = matches!(purpose, Purpose::Unit(_));
+    let is_history_unit = matches!(purpose, Purpose::HistoryUnit(_));
     let mut out = AsmBrep {
-        order: is_unit.then(Box::default),
+        order: if is_unit {
+            Some(Box::default())
+        } else if is_history_unit {
+            Some(Box::new(units::RowOrder::for_history()))
+        } else {
+            None
+        },
         ..AsmBrep::default()
     };
 
@@ -869,7 +890,9 @@ fn decode_graph(
         | Purpose::State(bytes)
         | Purpose::Unit(bytes) => (DecodePurpose::Model, Some(bytes), Some(bytes), Some(bytes)),
         Purpose::Inspect(bytes) => (DecodePurpose::Model, bytes, bytes, None),
-        Purpose::History(bytes) => (DecodePurpose::History, Some(bytes), None, None),
+        Purpose::History(bytes) | Purpose::HistoryUnit(bytes) => {
+            (DecodePurpose::History, Some(bytes), None, None)
+        }
     };
     let topology_context = TopologyContext {
         ctx,

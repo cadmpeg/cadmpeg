@@ -549,6 +549,7 @@ pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
     if independent && workers > 1 && jobs.len() > 1 {
         let PlannedTopologyChunks {
             chunks,
+            chunk_buckets,
             checkpoint_warm,
             max_history_len,
             ..
@@ -573,20 +574,48 @@ pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
                 None
             };
             let forks = if let Some((warm_h, max_rank)) = warm_single {
+                let ready = std::sync::Mutex::new(0_usize);
+                let cvar = std::sync::Condvar::new();
+                let indexed: Vec<(usize, _)> = chunk_buckets.into_iter().zip(&chunks).collect();
                 crate::scoped::scope(|scope| {
                     let producer = scope.spawn(|| {
                         if let Some(history) = histories.get(warm_h) {
-                            history.warm_checkpoints_streaming(max_rank, |_| {});
+                            history.warm_checkpoints_streaming(max_rank, |bucket| {
+                                let mut guard = ready
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                if bucket > *guard {
+                                    *guard = bucket;
+                                    cvar.notify_all();
+                                }
+                            });
+                        } else {
+                            let mut guard = ready
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            *guard = usize::MAX;
+                            cvar.notify_all();
                         }
                     });
-                    let forks = ctx.fork_each(chunk_workers, &chunks, |local_ctx, chunk| {
-                        let mut result = R::default();
-                        run_chunk(local_ctx, chunk, &mut result);
-                        if local_ctx.resource_refusal().is_some() {
-                            return None;
-                        }
-                        Some(result)
-                    });
+                    let forks =
+                        ctx.fork_each(chunk_workers, &indexed, |local_ctx, &(bucket, chunk)| {
+                            if bucket > 0 {
+                                let mut guard = ready
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                while *guard < bucket {
+                                    guard = cvar
+                                        .wait(guard)
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                }
+                            }
+                            let mut result = R::default();
+                            run_chunk(local_ctx, chunk, &mut result);
+                            if local_ctx.resource_refusal().is_some() {
+                                return None;
+                            }
+                            Some(result)
+                        });
                     drop(producer.join());
                     forks
                 })

@@ -4698,7 +4698,7 @@ pub(super) fn emit_vertices_dense(
                                 "vertex leading tolerance must be finite",
                             ));
                         };
-                        if reach.neutral || out.order.is_some() {
+                        if reach.neutral || out.slim_unit() {
                             continue;
                         }
                         out.tolerant_vertex_tails.push(TolerantVertexTail {
@@ -4729,7 +4729,7 @@ pub(super) fn emit_vertices_dense(
                         });
                     }
                 }
-                if reach.neutral || out.order.is_some() {
+                if reach.neutral || out.slim_unit() {
                     continue;
                 }
                 if let (Some(owning_edge), Some(endpoint_index)) = (
@@ -4909,7 +4909,7 @@ pub(super) fn emit_edges_dense(
             tolerance,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if reach.neutral || out.order.is_some() {
+        if reach.neutral || out.slim_unit() {
             continue;
         }
         if let Some((entity_revision, trailing_field)) = tolerant_tail {
@@ -5142,7 +5142,7 @@ pub(super) fn emit_coedges_dense(
             use_curve,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if reach.neutral || out.order.is_some() {
+        if reach.neutral || out.slim_unit() {
             continue;
         }
         if let Some((parameter_range, extension)) = tolerant {
@@ -5285,7 +5285,7 @@ pub(super) fn emit_faces_dense(
             tolerance: None,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if out.order.is_some() {
+        if out.slim_unit() {
             continue;
         }
         let containment = match (view.chunk(pos, r, 9), view.chunk(pos, r, 10)) {
@@ -5509,7 +5509,7 @@ pub(super) fn emit_containers_dense(
                 }
                 let transform_record = transform_pos.map(|tp| records[tp].as_ref());
                 if let Some(transform) =
-                    transform_record.filter(|_| !reach.neutral && out.order.is_none())
+                    transform_record.filter(|_| !reach.neutral && !out.slim_unit())
                 {
                     let mut flags = transform.tokens.iter().filter_map(|token| match token {
                         Token::True => Some(true),
@@ -5650,7 +5650,7 @@ pub(super) fn emit_attributes_dense(
         Vec::new()
     };
 
-    let face_edge_only = out.order.is_some();
+    let face_edge_only = out.slim_unit();
     for pos in 0..records.len() {
         let canon = view.canon_pos(pos);
         let host = match view.kinds[pos] {

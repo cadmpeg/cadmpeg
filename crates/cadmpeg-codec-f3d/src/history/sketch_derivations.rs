@@ -355,7 +355,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
         if member_guid.eq_ignore_ascii_case(DIRECT_SELECTION_GUID) {
             let offsets = offsets_cache
                 .entry(stream)
-                .or_insert_with(|| Some(Arc::new(IndexedRecordOffsets::build(bytes))));
+                .or_insert_with(|| scan.design_record_offsets(&entry.name).ok());
             let Some(offsets) = offsets.as_deref() else {
                 continue;
             };
@@ -503,7 +503,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
         };
         let offsets = offsets_cache
             .entry(stream)
-            .or_insert_with(|| Some(Arc::new(IndexedRecordOffsets::build(bytes))));
+            .or_insert_with(|| scan.design_record_offsets(&entry.name).ok());
         let Some(offsets) = offsets.as_ref().map(Arc::clone) else {
             continue;
         };
