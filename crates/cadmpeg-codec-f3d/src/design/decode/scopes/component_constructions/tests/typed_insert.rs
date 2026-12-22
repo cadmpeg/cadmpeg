@@ -3,7 +3,7 @@ use crate::records::feature::assembly_features::{
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
 
-const COMPONENT_INSERT_TYPE_GUID: &str = "428B5C6E-8F2C-42D7-83B7-2C09BD91F83E";
+pub(super) const COMPONENT_INSERT_TYPE_GUID: &str = "428B5C6E-8F2C-42D7-83B7-2C09BD91F83E";
 const COMPANION_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
@@ -13,7 +13,7 @@ fn header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
     bytes.extend_from_slice(&record_index.to_le_bytes());
 }
 
-fn typed_reference(bytes: &mut Vec<u8>, target: u32, type_guid: &str) {
+pub(super) fn typed_reference(bytes: &mut Vec<u8>, target: u32, type_guid: &str) {
     bytes.push(1);
     bytes.extend_from_slice(&u64::from(target).to_le_bytes());
     bytes.extend_from_slice(&36_u32.to_le_bytes());
@@ -38,7 +38,7 @@ fn typed_scope_prefix(relation: u32, identity: u64, matrix: [[f64; 4]; 4]) -> Ve
 }
 
 /// A typed 177-byte relation, its paired header, and the scope header.
-fn typed_relation(carrier_type: &str, scope_type: &str, scope: u32) -> Vec<u8> {
+pub(super) fn typed_relation(carrier_type: &str, scope_type: &str, scope: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     header(&mut bytes, *b"351", 20);
     bytes.extend_from_slice(&[0; 10]);

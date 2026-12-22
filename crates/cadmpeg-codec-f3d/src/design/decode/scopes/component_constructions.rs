@@ -34,6 +34,9 @@ use crate::records::feature::scope;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
+
+use crate::loss::F3dLossCode;
 
 pub(super) fn exact_component_insert_construction(
     bytes: &[u8],
@@ -48,6 +51,31 @@ pub(super) fn exact_component_insert_construction(
         .transpose()
 }
 
+/// The construction of a `Component Insert` scope: its exact reading, or else
+/// its tail-form reading, which charges
+/// `feature.component-insert-frame-form-assumed`.
+pub(super) fn component_insert_construction(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<DesignComponentInsertConstruction>, CodecError> {
+    if let Some(construction) = exact_component_insert_construction(bytes, records, scope)? {
+        return Ok(Some(construction));
+    }
+    let Some((construction, form)) =
+        tail_form_component_insert_construction(bytes, records, scope)?
+    else {
+        return Ok(None);
+    };
+    losses.push(F3dLossCode::FeatureComponentInsertFrameFormAssumed.note(format!(
+        "{}: the {}-byte Component Insert frame is read as the {form}-byte frame with the same prologue; its scope tail is assumed not to change the insert (DR-4360).",
+        scope.id,
+        scope.canonical_name_frame_length().unwrap_or_default(),
+    )));
+    Ok(Some(construction))
+}
+
 /// The construction of a `Component Insert` scope whose prologue and scope
 /// tail form no frame of the generation map, read as the mapped frame with
 /// the same prologue and a tail of the same relation generation, and that
@@ -57,7 +85,7 @@ pub(super) fn exact_component_insert_construction(
 /// 88-byte tails the 58-byte relation. A typed prologue with the 196-byte
 /// typed tail is read as the typed frame. The scope has a construction only
 /// when exactly one such frame decodes it.
-pub(super) fn tail_form_component_insert_construction(
+fn tail_form_component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,

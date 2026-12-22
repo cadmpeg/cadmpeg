@@ -95,51 +95,70 @@ fn fixture(
     bytes.extend_from_slice(&[0; 6]);
     assert_eq!(bytes.len(), relation_at + relation_length);
     header(&mut bytes, *b"260", 20);
-    let scope_at = bytes.len();
-    header(&mut bytes, form.class_tag, 30);
-    match form.head {
-        Head::TenZero => bytes.extend_from_slice(&[0; 10]),
-        Head::FourteenZero => bytes.extend_from_slice(&[0; 14]),
-        Head::Marked => bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]),
-        Head::MarkedShifted => {
-            bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0])
-        }
-    }
-    bytes.extend_from_slice(&IDENTITY.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.push(1);
-    bytes.extend_from_slice(&20_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
+    let mut prologue = Vec::new();
+    let head: &[u8] = match form.head {
+        Head::TenZero => &[0; 10],
+        Head::FourteenZero => &[0; 14],
+        Head::Marked => &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+        Head::MarkedShifted => &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+    };
+    prologue.extend_from_slice(head);
+    prologue.extend_from_slice(&IDENTITY.to_le_bytes());
+    prologue.extend_from_slice(&[0; 4]);
+    prologue.push(1);
+    prologue.extend_from_slice(&20_u32.to_le_bytes());
+    prologue.extend_from_slice(&[0; 6]);
     if form.matrix {
-        bytes.extend_from_slice(&[1, 0]);
+        prologue.extend_from_slice(&[1, 0]);
         for value in TRANSFORM.into_iter().flatten() {
-            bytes.extend_from_slice(&value.to_le_bytes());
+            prologue.extend_from_slice(&value.to_le_bytes());
         }
     } else {
-        bytes.extend_from_slice(&[1, 1]);
+        prologue.extend_from_slice(&[1, 1]);
     }
-    bytes.extend(crate::bytes::lp_utf16_bytes(NULL_GUID).unwrap());
+    prologue.extend(crate::bytes::lp_utf16_bytes(NULL_GUID).unwrap());
+    let mut reference = Vec::new();
+    reference.push(1);
+    reference.extend_from_slice(&20_u32.to_le_bytes());
+    reference.extend_from_slice(&[0; 6]);
+    let (scope, scope_at) =
+        push_scope(&mut bytes, form.class_tag, &prologue, &reference, form.tail);
+    (bytes, scope, scope_at)
+}
+
+/// Appends one scope frame: the primary header, `prologue`, three zero bytes,
+/// a one-member reference table holding `reference`, the history-state
+/// identity, the family name, a scope tail of `tail` bytes, and the paired
+/// header.
+fn push_scope(
+    bytes: &mut Vec<u8>,
+    class_tag: [u8; 3],
+    prologue: &[u8],
+    reference: &[u8],
+    tail: usize,
+) -> (DesignParameterScope, usize) {
+    let scope_at = bytes.len();
+    header(bytes, class_tag, 30);
+    bytes.extend_from_slice(prologue);
     bytes.extend_from_slice(&[0; 3]);
     let reference_count_at = bytes.len();
     bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&20_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
+    bytes.extend_from_slice(reference);
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
     bytes.extend_from_slice(&16_u32.to_le_bytes());
     let kind_at = bytes.len();
     bytes.extend("Component Insert".encode_utf16().flat_map(u16::to_le_bytes));
     let ordinal_at = bytes.len();
     bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.resize(ordinal_at + form.tail, 0);
+    bytes.resize(ordinal_at + tail, 0);
     let frame_length = bytes.len() - scope_at;
-    header(&mut bytes, *b"260", 30);
+    header(bytes, *b"260", 30);
     let scope =
         DesignParameterScope::try_new(crate::records::feature::scope::DesignParameterScopeDraft {
             id: "f3d:Design/BulkStream.dat:design-parameter-scope#30".into(),
             byte_offset: u64_from_index(scope_at),
             class_tag: crate::records::references::DesignClassTag::try_from(
-                String::from_utf8(form.class_tag.to_vec()).unwrap(),
+                String::from_utf8(class_tag.to_vec()).unwrap(),
             )
             .unwrap(),
             record_index: 30,
@@ -170,7 +189,7 @@ fn fixture(
             paired_byte_offset: u64_from_index(scope_at + frame_length),
         })
         .unwrap();
-    (bytes, scope, scope_at)
+    (scope, scope_at)
 }
 
 fn tail_form(
@@ -428,4 +447,137 @@ fn marked_and_ten_zero_prologues_select_their_own_mapped_frames() {
         Some(u64_from_index(scope_at + 46))
     );
     assert_eq!(construction.carrier_transform_offset(), Some(89));
+}
+
+/// A repeated-target carrier that stores `carrier_matrix`, the typed 177-byte
+/// relation whose last reference names `relation_scope`, and one typed scope
+/// frame with the marked or ten-zero head, the matrix or identity placement,
+/// a typed reference table and the 196-byte typed tail.
+fn typed_fixture(
+    marked: bool,
+    matrix: bool,
+    carrier_matrix: Option<[[f64; 4]; 4]>,
+    relation_scope: u32,
+) -> (Vec<u8>, DesignParameterScope) {
+    use super::typed_insert::{typed_reference, typed_relation, COMPONENT_INSERT_TYPE_GUID};
+    use crate::records::feature::assembly_features::{
+        DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
+    };
+    let mut bytes =
+        crate::xref::tests::repeated_target_occurrence_record(ROLE, 10, 6, carrier_matrix);
+    bytes.extend(typed_relation(
+        OCCURRENCE_PLACEMENT_TYPE_GUID,
+        COMPONENT_INSERT_TYPE_GUID,
+        relation_scope,
+    ));
+    let mut prologue = if marked {
+        vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]
+    } else {
+        vec![0; 10]
+    };
+    prologue.extend_from_slice(&IDENTITY.to_le_bytes());
+    prologue.extend_from_slice(&[0; 4]);
+    typed_reference(&mut prologue, 20, DERIVED_INSTANCE_RELATION_TYPE_GUID);
+    if matrix {
+        prologue.extend_from_slice(&[1, 0]);
+        for value in TRANSFORM.into_iter().flatten() {
+            prologue.extend_from_slice(&value.to_le_bytes());
+        }
+    } else {
+        prologue.extend_from_slice(&[1, 1]);
+    }
+    prologue.extend(crate::bytes::lp_utf16_bytes(NULL_GUID).unwrap());
+    let mut reference = Vec::new();
+    typed_reference(&mut reference, 20, DERIVED_INSTANCE_RELATION_TYPE_GUID);
+    let (scope, _) = push_scope(&mut bytes, *b"289", &prologue, &reference, 196);
+    (bytes, scope)
+}
+
+#[test]
+fn typed_prologue_variants_read_as_the_typed_frame() {
+    // The marked head with the matrix placement is the 588-byte frame.
+    let (bytes, scope) = typed_fixture(true, true, Some(TRANSFORM), 30);
+    assert_eq!(scope.canonical_name_frame_length(), Some(588));
+    assert!(exact(&bytes, &scope).is_none());
+    let (construction, form) = tail_form(&bytes, &scope).expect("typed marked insert");
+    assert_eq!(form, 584);
+    assert_eq!(construction.relation_record_index, 20);
+    assert_eq!(construction.carrier_record_index, 10);
+    assert_eq!(construction.occurrence_identity, Some(IDENTITY));
+    assert_eq!(construction.neutron_role, ROLE);
+    assert_eq!(*construction.transform(), TRANSFORM.try_into().unwrap());
+    assert!(construction.carrier_transform_offset().is_some());
+    // The ten-zero head with the identity placement is the 456-byte frame.
+    let (bytes, scope) = typed_fixture(false, false, None, 30);
+    assert_eq!(scope.canonical_name_frame_length(), Some(456));
+    let (construction, form) = tail_form(&bytes, &scope).expect("typed identity insert");
+    assert_eq!(form, 584);
+    assert_eq!(construction.neutron_role, ROLE);
+    assert_eq!(construction.transform_offset(), None);
+    assert_eq!(construction.carrier_transform_offset(), None);
+    // The documented 584-byte frame keeps its exact reading.
+    let (bytes, scope) = typed_fixture(false, true, Some(TRANSFORM), 30);
+    assert_eq!(scope.canonical_name_frame_length(), Some(584));
+    assert!(exact(&bytes, &scope).is_some());
+    assert!(tail_form(&bytes, &scope).is_none());
+}
+
+#[test]
+fn typed_prologue_variants_need_the_typed_relation_of_the_scope() {
+    // The relation names another scope.
+    let (bytes, scope) = typed_fixture(true, true, Some(TRANSFORM), 31);
+    assert!(tail_form(&bytes, &scope).is_none());
+    // The relation reference of the prologue names another type.
+    let (mut bytes, scope) = typed_fixture(true, true, Some(TRANSFORM), 30);
+    let scope_at = usize::try_from(scope.byte_offset()).unwrap();
+    bytes[scope_at + 50] ^= 2;
+    assert!(tail_form(&bytes, &scope).is_none());
+}
+
+fn charged(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+) -> (bool, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let mut losses = Vec::new();
+    let construction = super::super::component_insert_construction(
+        bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
+        scope,
+        &mut losses,
+    )
+    .unwrap();
+    (construction.is_some(), losses)
+}
+
+#[test]
+fn a_tail_form_construction_charges_the_frame_form_loss() {
+    let carrier = compact_carrier(2, TRANSFORM);
+    let (bytes, scope, _) = fixture(&carrier, 57, SHIFTED_MATRIX);
+    let (decoded, losses) = charged(&bytes, &scope);
+    assert!(decoded);
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>(),
+        [crate::loss::F3dLossCode::FeatureComponentInsertFrameFormAssumed.kind()]
+    );
+    assert!(losses[0].message.contains(&scope.id));
+    assert!(losses[0].message.contains("403-byte"));
+    assert!(losses[0].message.contains("393-byte"));
+    // The mapped frame decodes without the loss.
+    let (bytes, scope, _) = fixture(
+        &carrier,
+        57,
+        Form {
+            tail: 77,
+            ..SHIFTED_MATRIX
+        },
+    );
+    let (decoded, losses) = charged(&bytes, &scope);
+    assert!(decoded && losses.is_empty());
+    // A frame that neither reading decodes charges nothing here.
+    let (bytes, scope, _) = fixture(&shifted_matrix_carrier(), 58, SHIFTED_MATRIX);
+    let (decoded, losses) = charged(&bytes, &scope);
+    assert!(!decoded && losses.is_empty());
 }

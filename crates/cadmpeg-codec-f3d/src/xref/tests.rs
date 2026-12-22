@@ -454,7 +454,7 @@ fn document_with_streams(role: &str, meta: &[u8], bulk: &[u8]) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-fn repeated_target_occurrence_record(
+pub(crate) fn repeated_target_occurrence_record(
     role: &str,
     entity_id: u64,
     envelope_discriminator: u32,
