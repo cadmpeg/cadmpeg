@@ -7102,7 +7102,7 @@ Ordered reference roles for Bend angular inputs.
 
 Spec §3.1 · layout: byte offsets · size: 79 B
 
-Offsets are relative to the section base `85 + S`, where `S` is the header shift. The section runs from the bend-position discriminator through the inside bend radius; the result-record run and the two closing group references follow it at variable offsets.
+Offsets are relative to the section base `85 + S`, where `S` is the header shift. The section runs from the bend-position discriminator through the sheet-thickness copy; the result-record run and the two closing group references follow it at variable offsets.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -7114,7 +7114,7 @@ Offsets are relative to the section base `85 + S`, where `S` is the header shift
 | 34 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | and the marked angle-owner and height-owner references |
 | 45 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | Height-datum value `1` measures the height from the inner faces |
 | 56 | 4 | `unsettled_side_reference` | `u32` | little | spec | A u32 whose role is not settled follows the height-owner reference |
-| 71 | 8 | `inside_bend_radius` | `f64` | little | spec | the positive f64 inside bend radius in centimetres starts 15 bytes after that u32 |
+| 71 | 8 | `thickness_copy` | `f64` | little | spec | the positive f64 sheet-thickness copy in centimetres starts 15 bytes after that u32 |
 
 Unstated regions:
 
@@ -7136,7 +7136,7 @@ Offsets are relative to the primary scope header. The class-325/class-258 and cl
 | 110 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | the marked angle owner at |
 | 121 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | the marked height owner at |
 | 132 | 4 | `reference_side` | `u32` | little | spec | reference-side discriminator at |
-| 138 | 8 | `inside_bend_radius` | `f64` | little | spec | the positive finite f64 inside bend radius in centimetres at |
+| 138 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 sheet-thickness copy in centimetres at |
 | 146 | 4 | `result_count` | `u32` | little | spec | The result count at |
 | 150 | 11 | `result_one_reference` | `bytes[11]` | little | spec | the two 15-byte result records start at |
 | 161 | 4 | `result_one_trailer` | `u32` | little | spec | have u32 trailers `1` at |
@@ -7169,7 +7169,7 @@ Offsets are relative to the primary scope header. The fixed operation fields clo
 | 137 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | the marked angle owner at |
 | 148 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | the marked height owner at |
 | 159 | 4 | `reference_side` | `u32` | little | spec | reference-side discriminator at |
-| 165 | 8 | `inside_bend_radius` | `f64` | little | spec | the positive finite f64 inside bend radius in centimetres at |
+| 165 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 sheet-thickness copy in centimetres at |
 | 173 | 4 | `result_count` | `u32` | little | spec | The result count at |
 | 177 | 11 | `result_one_reference` | `bytes[11]` | little | spec | the three 15-byte result records start at |
 | 188 | 4 | `result_one_trailer` | `u32` | little | spec | have u32 trailers `1` at |
@@ -7205,7 +7205,7 @@ Offsets are relative to the primary scope header. The fixed operation fields clo
 | 141 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | angle owner at `141` |
 | 152 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | height owner at `152` |
 | 163 | 4 | `reference_side` | `u32` | little | spec | reference side at `163` |
-| 169 | 8 | `inside_bend_radius` | `f64` | little | spec | inside bend radius in centimetres at `169` |
+| 169 | 8 | `thickness_copy` | `f64` | little | spec | sheet-thickness copy in centimetres at `169` |
 | 177 | 4 | `result_count` | `u32` | little | spec | Result count `5` is at `177` |
 | 181 | 11 | `result_one_reference` | `bytes[11]` | little | spec | result records start at `181` |
 | 192 | 4 | `result_one_trailer` | `u32` | little | spec | trailers `1` at `192` |
@@ -7245,7 +7245,7 @@ Offsets are relative to the primary scope header. The fixed operation fields clo
 | 141 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | angle owner at `141` |
 | 152 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | height owner at `152` |
 | 163 | 4 | `reference_side` | `u32` | little | spec | reference side at `163` |
-| 169 | 8 | `inside_bend_radius` | `f64` | little | spec | positive finite f64 inside bend radius in centimetres at `169` |
+| 169 | 8 | `thickness_copy` | `f64` | little | spec | positive finite f64 sheet-thickness copy in centimetres at `169` |
 | 177 | 4 | `result_count` | `u32` | little | spec | Result count `5` is at `177` |
 | 181 | 11 | `result_one_reference` | `bytes[11]` | little | spec | five 15-byte result records start at `181` |
 | 192 | 4 | `result_one_trailer` | `u32` | little | spec | trailers `1` at `192`, `207`, `222`, `237`, and `0` at `252` |
@@ -7285,7 +7285,7 @@ Offsets are relative to the primary scope header. The fixed operation fields clo
 | 137 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | the marked angle owner at `137` |
 | 148 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | the marked height owner at `148` |
 | 159 | 4 | `reference_side` | `u32` | little | spec | reference-side discriminator at `159` |
-| 165 | 8 | `inside_bend_radius` | `f64` | little | spec | the positive finite f64 inside bend radius in centimetres at `165` |
+| 165 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 sheet-thickness copy in centimetres at `165` |
 | 173 | 4 | `result_count` | `u32` | little | spec | The result count at `173` is `5` |
 | 177 | 11 | `result_one_reference` | `bytes[11]` | little | spec | the five 15-byte result records start at `177` |
 | 188 | 4 | `result_one_trailer` | `u32` | little | spec | have u32 trailers `1` at `188` |
@@ -7324,7 +7324,7 @@ Offsets are relative to the primary scope header. The fixed operation fields clo
 | 114 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | the marked angle owner at `114` |
 | 125 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | the marked height owner at `125` |
 | 136 | 4 | `reference_side` | `u32` | little | spec | reference-side discriminator at `136` |
-| 142 | 8 | `inside_bend_radius` | `f64` | little | spec | the positive finite f64 inside bend radius in centimetres at `142` |
+| 142 | 8 | `thickness_copy` | `f64` | little | spec | the positive finite f64 sheet-thickness copy in centimetres at `142` |
 | 150 | 4 | `result_count` | `u32` | little | spec | The result count at `150` |
 | 154 | 11 | `result_reference` | `bytes[11]` | little | spec | its 15-byte result record starts at `154` |
 | 165 | 4 | `result_trailer` | `u32` | little | spec | a u32 trailer `0` at `165` |
@@ -7375,13 +7375,13 @@ Offsets are relative to the section base `85 + S`, where `S` is the header shift
 | 19 | 11 | `settings_reference` | `bytes[11]` | little | spec | the marked settings reference at |
 | 42 | 11 | `gap_owner_reference` | `bytes[11]` | little | spec | the marked gap-owner |
 | 53 | 11 | `length_owner_reference` | `bytes[11]` | little | spec | length-owner references at |
-| 71 | 8 | `inside_bend_radius` | `f64` | little | spec | a positive f64 rule-derived inside bend radius in centimetres at |
+| 71 | 8 | `thickness_copy` | `f64` | little | spec | a positive f64 sheet-thickness copy in centimetres at |
 
 Unstated regions:
 
-- `0..4` (4 B): The fixed section begins with a retained u32 outside the typed owner and radius fields.
+- `0..4` (4 B): The fixed section begins with a retained u32 outside the typed owner and thickness fields.
 - `30..42` (12 B): The fixed section retains the direction, reversal, and reference-side fields between the settings and owner references.
-- `64..71` (7 B): The fixed section has seven bytes between the length-owner reference and the rule-derived radius.
+- `64..71` (7 B): The fixed section has seven bytes between the length-owner reference and the thickness copy.
 
 ## `hem_rolled_fixed_operation_section`
 
@@ -7393,13 +7393,13 @@ Offsets are relative to the section base `85 + S`. The angle owner precedes the 
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 41 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | the first owner is the angle input |
 | 54 | 11 | `radius_owner_reference` | `bytes[11]` | little | spec | the second is the radius input |
-| 71 | 8 | `inside_bend_radius` | `f64` | little | spec | its rule-derived inside bend radius remains at |
+| 71 | 8 | `thickness_copy` | `f64` | little | spec | its sheet-thickness copy remains at |
 
 Unstated regions:
 
 - `0..41` (41 B): The fixed section begins with the retained fields and common envelope before the angle-owner reference.
 - `52..54` (2 B): The rolled owner references are separated by two bytes in the fixed section.
-- `65..71` (6 B): The fixed section has six bytes between the radius-owner reference and the rule-derived radius.
+- `65..71` (6 B): The fixed section has six bytes between the radius-owner reference and the thickness copy.
 
 ## `hem_teardrop_fixed_operation_section`
 
@@ -7412,12 +7412,12 @@ Offsets are relative to the section base `85 + S`; the aggregate and role-`0x08`
 | 42 | 11 | `gap_owner_reference` | `bytes[11]` | little | spec | marked gap-owner |
 | 53 | 11 | `length_owner_reference` | `bytes[11]` | little | spec | length-owner |
 | 64 | 11 | `radius_owner_reference` | `bytes[11]` | little | spec | radius-owner references |
-| 81 | 8 | `inside_bend_radius` | `f64` | little | spec | its rule-derived inside bend radius starts |
+| 81 | 8 | `thickness_copy` | `f64` | little | spec | its sheet-thickness copy starts |
 
 Unstated regions:
 
 - `0..42` (42 B): The fixed section begins with the retained fields and common envelope before the gap-owner reference.
-- `75..81` (6 B): The fixed section has six bytes between the radius-owner reference and the rule-derived radius.
+- `75..81` (6 B): The fixed section has six bytes between the radius-owner reference and the thickness copy.
 
 ## `move_face_marker_zero_prologue`
 
@@ -9864,6 +9864,21 @@ Parsed by:
 | 25 | 22 | `first_entry_name` | `bytes[22]` | little | spec | its 22-byte name starts at rule-record offset 25 |
 | 47 | 8 | `thickness` | `f64` | little | spec | its value at offset 47 |
 
+## `sheet_metal_bend_allowance`
+
+Spec §3.1 · layout: byte offsets · size: not stated
+
+This size-less byte record describes the head of the bend-allowance record of a version-1 sheet-metal rule. Offsets are relative to the primary indexed header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sheet_metal_rule_record.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | stores ten zero bytes after its indexed header |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | stores ten zero bytes after its indexed header |
+| 21 | 8 | `k_factor` | `f64` | little | spec | its f64 K factor |
+
 ## `assembly_compact_wide_limit_owner_run`
 
 Spec §Assembly operands · layout: byte offsets · size: not stated
@@ -11401,7 +11416,7 @@ Offsets are relative to the primary scope header.
 | 157 | 11 | `height_owner_reference` | `bytes[11]` | little | spec | The fixed fields are defined by `edge_flange_corner_operation` |
 | 168 | 4 | `reference_side` | `u32` | little | spec | The fixed fields are defined by `edge_flange_corner_operation` · value `4` |
 | 172 | 11 | `side_padding` | `bytes[11]` | little | spec | The side padding, radius padding, and group padding are zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 183 | 8 | `inside_bend_radius` | `f64` | little | spec | The fixed fields are defined by `edge_flange_corner_operation` |
+| 183 | 8 | `thickness_copy` | `f64` | little | spec | The fixed fields are defined by `edge_flange_corner_operation` |
 | 191 | 6 | `radius_padding` | `bytes[6]` | little | spec | The side padding, radius padding, and group padding are zero bytes · value `[0, 0, 0, 0, 0, 0]` |
 | 197 | 4 | `result_count` | `u32` | little | spec | The fixed fields are defined by `edge_flange_corner_operation` · value `3` |
 | 201 | 11 | `result_one_reference` | `bytes[11]` | little | spec | The fixed fields are defined by `edge_flange_corner_operation` |

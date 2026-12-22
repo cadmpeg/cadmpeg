@@ -62,10 +62,30 @@ pub(crate) struct DesignContourTravel {
 pub(crate) struct DesignContourRule {
     pub(crate) record_index: u32,
     pub(crate) reference_assumed: bool,
-    pub(crate) first_value: Located<FiniteReal>,
+    /// Whether the bend radius and the K factor come from a version-0 rule.
+    #[serde(default)]
+    pub(crate) values_assumed: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_bend_radius"
+    )]
+    pub(crate) bend_radius: Option<Located<PositiveReal>>,
     pub(crate) thickness: Located<PositiveReal>,
-    pub(crate) material_scalar: Located<FiniteReal>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_k_factor"
+    )]
+    pub(crate) k_factor: Option<Located<FiniteReal>>,
 }
+
+cadmpeg_core::named_optional_field!(
+    deserialize_bend_radius,
+    Located<PositiveReal>,
+    "bend_radius"
+);
+cadmpeg_core::named_optional_field!(deserialize_k_factor, Located<FiniteReal>, "k_factor");
 
 cadmpeg_core::named_optional_field!(deserialize_travel, DesignContourTravel, "travel");
 cadmpeg_core::named_optional_field!(deserialize_rule, DesignContourRule, "rule");

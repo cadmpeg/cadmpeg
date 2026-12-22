@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode MetaStream-bounded common sheet-metal settings frames.
 
+use super::sheet_metal_rule_record;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
+use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::{
     DesignSheetMetalSettings, DesignSheetMetalSettingsInputs, DesignSheetMetalSettingsWire,
     V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID,
@@ -13,6 +15,7 @@ use crate::records::sheet_metal_settings::{
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use std::collections::{HashMap, HashSet};
 
 /// Settings also occur in the flat-pattern asset's Design segment. This does
@@ -104,7 +107,7 @@ pub(crate) fn decode_settings(
             by_entity: &by_entity,
             frames_by_entity: &frames_by_entity,
         };
-        let mut thickness_by_rule = HashMap::new();
+        let mut rules = HashMap::new();
         for frame in &frames {
             let Some((guid, version)) = by_entity.get(&frame.entity_id) else {
                 continue;
@@ -113,7 +116,7 @@ pub(crate) fn decode_settings(
                 continue;
             }
             let Some(record) = super::record::recover_frame(
-                stream.record(frame, *version, &mut thickness_by_rule),
+                stream.record(frame, *version, &mut rules),
                 given_up,
                 cadmpeg_ir::unknown::part::Cause::Undecoded,
                 super::record::RecordFrame::new(&entry.name, frame.start, frame.end),
@@ -132,7 +135,7 @@ fn rule_thickness(
     mut view: View<'_>,
     version: u32,
     types: &HashMap<u64, (&str, u32)>,
-) -> Option<(cadmpeg_ir::scalar::PositiveReal, u64)> {
+) -> Option<(PositiveReal, u64)> {
     use crate::layout::sheet_metal_rule_prefix as rule;
     view.skip(rule::ZERO_RUN_11)?;
     if view.take(rule::ENTRY_WORD - rule::ZERO_RUN_11)? != [0; 10] {
@@ -156,10 +159,7 @@ fn rule_thickness(
     }
     view.skip(width)?;
     let offset = u64_from_index(view.position());
-    Some((
-        cadmpeg_ir::scalar::PositiveReal::new(view.f64_le()?)?,
-        offset,
-    ))
+    Some((PositiveReal::new(view.f64_le()?)?, offset))
 }
 
 struct SettingsFields {
@@ -188,7 +188,14 @@ fn local(view: &mut View<'_>) -> Result<Option<u64>, ()> {
         _ => Err(()),
     }
 }
-type RuleThickness = Option<(cadmpeg_ir::scalar::PositiveReal, u64)>;
+/// What the settings of a rule repeat from its record.
+#[derive(Clone, Copy, Default)]
+struct Rule {
+    thickness: Option<(PositiveReal, u64)>,
+    bend_radius: Option<Located<PositiveReal>>,
+    k_factor: Option<Located<FiniteReal>>,
+    assumed: bool,
+}
 
 /// The primary frames of one settings stream and the registrations that type
 /// them.
@@ -202,12 +209,38 @@ struct SettingsStream<'a> {
 }
 
 impl SettingsStream<'_> {
-    /// The settings record at `frame`, with the thickness of the rule it names.
+    fn primary_view(&self, entity: u64) -> Option<View<'_>> {
+        let frame = self.frames_by_entity.get(&entity)?;
+        View::over_retained(self.bytes).child(frame.start, frame.member_end)
+    }
+
+    fn rule(&self, entity: u64) -> Option<Rule> {
+        let (_, version) = self.by_entity.get(&entity)?;
+        let view = self.primary_view(entity)?;
+        let values = sheet_metal_rule_record::read(view, *version, self.by_entity, |index| {
+            self.primary_view(u64::from(index))
+        });
+        let thickness = rule_thickness(view, *version, self.by_entity).or_else(|| {
+            let thickness = values.as_ref()?.thickness?;
+            Some((thickness.value, thickness.offset))
+        });
+        let bend_radius = values.as_ref().and_then(|values| values.bend_radius);
+        let k_factor = values.as_ref().and_then(|values| values.k_factor);
+        Some(Rule {
+            thickness,
+            bend_radius,
+            k_factor,
+            assumed: (bend_radius.is_some() || k_factor.is_some())
+                && values.is_some_and(|values| values.assumed),
+        })
+    }
+
+    /// The settings record at `frame`, with the values of the rule it names.
     fn record(
         &self,
         frame: &PrimaryRecordFrame,
         version: u32,
-        thickness_by_rule: &mut HashMap<u64, RuleThickness>,
+        rules: &mut HashMap<u64, Rule>,
     ) -> Result<DesignSheetMetalSettings, CodecError> {
         let fields = parse_settings(
             self.bytes,
@@ -220,12 +253,9 @@ impl SettingsStream<'_> {
         .ok_or_else(|| {
             CodecError::malformed("F3D sheet-metal settings frame or typed link is invalid")
         })?;
-        let rule = *thickness_by_rule.entry(fields.rule).or_insert_with(|| {
-            let frame = self.frames_by_entity.get(&fields.rule)?;
-            let (_, version) = self.by_entity.get(&fields.rule)?;
-            let view = View::over_retained(self.bytes).child(frame.start, frame.member_end)?;
-            rule_thickness(view, *version, self.by_entity)
-        });
+        let rule = *rules
+            .entry(fields.rule)
+            .or_insert_with(|| self.rule(fields.rule).unwrap_or_default());
         let id = super::text::design_record_id(
             self.entry_name,
             ":design-sheet-metal-settings#",
@@ -242,8 +272,11 @@ impl SettingsStream<'_> {
             presentation_record_index: fields.presentation,
             owner_record_index: fields.owner,
             context_record_index: fields.context,
-            rule_thickness: rule.map(|(thickness, _)| thickness),
-            rule_thickness_offset: rule.map(|(_, offset)| offset),
+            rule_thickness: rule.thickness.map(|(thickness, _)| thickness),
+            rule_thickness_offset: rule.thickness.map(|(_, offset)| offset),
+            rule_bend_radius: rule.bend_radius,
+            rule_k_factor: rule.k_factor,
+            rule_values_assumed: rule.assumed,
         })
         .map_err(CodecError::Malformed)
     }

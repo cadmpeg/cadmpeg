@@ -297,8 +297,8 @@ pub(super) fn validate_parameter_scopes(
                             .values()
                             .any(|value| value == index)
                     })
-                    && operation.bend_radius_offset > scope.byte_offset()
-                    && operation.bend_radius_offset < scope.paired_byte_offset()
+                    && operation.thickness_copy_offset > scope.byte_offset()
+                    && operation.thickness_copy_offset < scope.paired_byte_offset()
             }
         };
         let hem_link = match scope.hem_operation() {
@@ -339,8 +339,8 @@ pub(super) fn validate_parameter_scopes(
                             .values()
                             .any(|value| value == index)
                     })
-                    && operation.bend_radius_offset > scope.byte_offset()
-                    && operation.bend_radius_offset < scope.paired_byte_offset()
+                    && operation.thickness_copy_offset > scope.byte_offset()
+                    && operation.thickness_copy_offset < scope.paired_byte_offset()
             }
         };
         let copy_paste_link = match scope.copy_paste_bodies_operation() {

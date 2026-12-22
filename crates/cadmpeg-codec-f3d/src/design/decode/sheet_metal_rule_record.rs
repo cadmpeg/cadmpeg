@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Read the values of a sheet-metal rule record.
+
+use crate::bytes::{lp_utf16_bounded, take_reference};
+use crate::layout::sheet_metal_bend_allowance as allowance_layout;
+use crate::layout::sheet_metal_rule_prefix as rule_layout;
+use crate::records::identity::Located;
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use std::collections::HashMap;
+
+/// The linear bend-allowance record that a version-1 rule names.
+const ALLOWANCE_GUID: &str = "B4439D38-AFFE-464E-A4CB-CD6620BEBB78";
+/// The number of UUIDs after the fifth entry of a version-1 rule.
+const UUIDS: usize = 5;
+const UUID_LEN: usize = 36;
+
+/// The values of one rule record, lengths in centimetres.
+#[derive(Clone)]
+pub(super) struct RuleValues {
+    pub(super) bend_radius: Option<Located<PositiveReal>>,
+    pub(super) thickness: Option<Located<PositiveReal>>,
+    pub(super) k_factor: Option<Located<FiniteReal>>,
+    /// Whether the places of the bend radius and the K factor are taken from
+    /// the version-1 form.
+    pub(super) assumed: bool,
+}
+
+/// Read a rule record of `version` whose primary frame is `view`.
+/// `frame` gives the primary frame of a record of the same stream.
+pub(super) fn read<'a>(
+    mut view: View<'a>,
+    version: u32,
+    types: &HashMap<u64, (&str, u32)>,
+    frame: impl Fn(u32) -> Option<View<'a>>,
+) -> Option<RuleValues> {
+    if !matches!(version, 0 | 1) {
+        return None;
+    }
+    view.skip(rule_layout::ZERO_RUN_11)?;
+    zeros(
+        &mut view,
+        rule_layout::ENTRY_WORD - rule_layout::ZERO_RUN_11,
+    )?;
+    if version == 0 {
+        let count = view.u32_le()?;
+        let count = view.counted(u64::from(count), 11)?;
+        for _ in 0..count.get() {
+            reference(&mut view)?;
+        }
+    }
+    // The three-bend corner shape opens the entries.
+    view.u32_le()?;
+    entry(&mut view)?;
+    if version == 0 {
+        zeros(&mut view, 1)?;
+    }
+    let bend_radius = positive(entry(&mut view)?);
+    entry(&mut view)?;
+    entry(&mut view)?;
+    view.u32_le()?;
+    entry(&mut view)?;
+    if version == 1 {
+        for _ in 0..UUIDS {
+            uuid(&mut view)?;
+        }
+    }
+    view.u32_le()?;
+    view.u32_le()?;
+    entry(&mut view)?;
+    let (thickness, k_factor) = if version == 0 {
+        if text(&mut view)?.len() != UUID_LEN {
+            return None;
+        }
+        let k_factor = Located {
+            offset: u64_from_index(view.position()),
+            value: view.f64_le()?,
+        };
+        text(&mut view)?;
+        entry(&mut view)?;
+        text(&mut view)?;
+        let thickness = entry(&mut view)?;
+        reference(&mut view)?;
+        (thickness, finite(k_factor))
+    } else {
+        text(&mut view)?;
+        text(&mut view)?;
+        entry(&mut view)?;
+        let thickness = entry(&mut view)?;
+        reference(&mut view)?;
+        let target = reference(&mut view)?;
+        (thickness, allowance(target, types, frame))
+    };
+    Some(RuleValues {
+        bend_radius,
+        thickness: positive(thickness),
+        k_factor,
+        assumed: version == 0,
+    })
+}
+
+fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
+    view.take(count)?
+        .iter()
+        .all(|byte| *byte == 0)
+        .then_some(())
+}
+
+fn positive(value: Located<f64>) -> Option<Located<PositiveReal>> {
+    Some(Located {
+        value: PositiveReal::new(value.value)?,
+        offset: value.offset,
+    })
+}
+
+fn finite(value: Located<f64>) -> Option<Located<FiniteReal>> {
+    Some(Located {
+        value: FiniteReal::new(value.value)?,
+        offset: value.offset,
+    })
+}
+
+/// The f64 value after an LP-UTF16 expression.
+fn entry(view: &mut View<'_>) -> Option<Located<f64>> {
+    text(view)?;
+    Some(Located {
+        offset: u64_from_index(view.position()),
+        value: view.f64_le()?,
+    })
+}
+
+fn reference(view: &mut View<'_>) -> Option<u32> {
+    let mut width = 0;
+    let (target, _) = take_reference(view.unread(), &mut width)?.local()?;
+    let target = u32::try_from(target).ok()?;
+    view.skip(width)?;
+    Some(target)
+}
+
+/// An LP-UTF16 string, which can be empty.
+fn text(view: &mut View<'_>) -> Option<String> {
+    let (text, width) = lp_utf16_bounded(view.unread(), 0, 0..=128)?;
+    view.skip(width)?;
+    Some(text)
+}
+
+/// An LP-ASCII UUID.
+fn uuid(view: &mut View<'_>) -> Option<()> {
+    if usize::try_from(view.u32_le()?).ok()? != UUID_LEN {
+        return None;
+    }
+    let is_uuid = |byte: &u8| byte.is_ascii_hexdigit() || *byte == b'-';
+    view.take(UUID_LEN)?.iter().all(is_uuid).then_some(())
+}
+
+/// The K factor of the allowance record `target` that a version-1 rule names.
+fn allowance<'a>(
+    target: u32,
+    types: &HashMap<u64, (&str, u32)>,
+    frame: impl Fn(u32) -> Option<View<'a>>,
+) -> Option<Located<FiniteReal>> {
+    let (guid, version) = types.get(&u64::from(target))?;
+    if !guid.eq_ignore_ascii_case(ALLOWANCE_GUID) || *version != 0 {
+        return None;
+    }
+    let mut view = frame(target)?;
+    view.skip(allowance_layout::ZERO_RUN)?;
+    zeros(
+        &mut view,
+        allowance_layout::K_FACTOR - allowance_layout::ZERO_RUN,
+    )?;
+    Some(Located {
+        offset: u64_from_index(view.position()),
+        value: FiniteReal::new(view.f64_le()?)?,
+    })
+}
+
+#[cfg(test)]
+mod tests;
