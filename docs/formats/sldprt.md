@@ -2790,7 +2790,7 @@ and its parameters and properties are native options. The source kind names
 are `sldprt:sheet_metal` (`moSheetMetal_c`, `moTemplateSheetMetal_c`),
 `sldprt:base_flange` (`moSMBaseFlange_c`), `sldprt:edge_flange`
 (`moEdgeFlange_c`), `sldprt:miter_flange` (`moSMMiteredFlange_c`),
-`sldprt:flat_pattern` (`moTemplateFlatPattern_c`), `sldprt:flatten_bend`
+`sldprt:flatten_bend`
 (`moUiBend_c`), `sldprt:bend` (`moOneBend_c`), `sldprt:sketched_bend`
 (`moSketchBend_c`), `sldprt:sketched_bend_3d` (`moSM3dBend_c`),
 `sldprt:unfold` (`moUnFold_c`), `sldprt:fold` (`moFold_c`), `sldprt:hem`
@@ -2805,8 +2805,8 @@ bend. A record of the type token `Tab` in a history that holds a
 `moSMBaseFlange_c` record is a base flange added to an existing sheet
 (`sldprt:base_flange`). A record of no bound class whose type token only
 `moFlatPattern_c` and `moTemplateFlatPattern_c` records of its history bear is
-a flat pattern (`sldprt:flat_pattern`); the shared token does not tell which of
-the two classes it has. The decoder charges `design.sheet-kind-native` for these features.
+a typed flat pattern; the shared token does not tell which of the two classes
+it has. The decoder charges `design.sheet-kind-native` for the native kinds.
 
 A base flange consumes the `moProfileFeature_c` object that is the nearest
 object before it in the object stream. Objects are ordered by the offset of the
@@ -2985,7 +2985,7 @@ A `moSheetMetal_c` has the layout of `moTemplateSheetMetal_c`, except that in fi
 
 The block of a `moFlatPattern_c` of a part with sheet-metal bends holds one `moUiBend_c` child for each bend, after the bend-lines sketch features and before the `moFoldUpDownSketchFolder_c`, and the block's child count includes them. A `moUiBend_c` writes the feature, whose block has no children, and a 130-byte bend trailer: 34 zero bytes, u32 `1`, 16 zero bytes, u32 `1`, six zero bytes, a u32 word that is zero in most files (open item DR-1175), 54 zero bytes, the u32 identifier of an earlier feature, and u32 `0`. A `moBendSketchLineData_c` object follows the trailer, or four zero bytes when the bend has no line data; the next child of the block follows either. A `moBendSketchLineData_c` writes a u32 value, i32 `-1`, in files of `swVersion` 18000 and above u32 `1`, a u16 count, and that many `moBendSketchLineData_c` objects of the nested form. A nested object writes a u32 value, i32 `-1` and, in files of `swVersion` 18000 and above, u32 `1`, and no count.
 
-A `moFlatPattern_c` derives a flat state. Its CADIR operation is `SheetMetal::FlatPattern` in a second root Timeline of the product definition. The folded Timeline holds the current body state. The template class `moTemplateFlatPattern_c` remains a separate operation of the folded Timeline, of source kind `sldprt:flat_pattern`. An unresolved fixed-face selection has an absent `fixed` field and a `design.flat-pattern-fixed-unread` loss. A display folder that spans both timelines has a `design.flat-pattern-folder-split` loss; its grouping is absent.
+A `moFlatPattern_c`, a `moTemplateFlatPattern_c`, or a classless record identified by the shared-token rule derives a flat state. Its CADIR operation is `SheetMetal::FlatPattern` in a second root Timeline of the product definition. The folded Timeline holds the current body state. Both classes have `FlatPattern { fixed: None }` operations and are absent from the folded Timeline; all other steps keep their order. An unresolved fixed-face selection has an absent `fixed` field and a `design.flat-pattern-fixed-unread` loss. A display folder that spans both timelines has a `design.flat-pattern-folder-split` loss; its grouping is absent.
 
 A flat pattern is created with a bend-lines sketch and a bounding-box sketch, two profile features that SolidWorks regenerates with the flat state and the user can rename. Their `Keywords` records carry the two source identifiers just before the flat pattern's own, and the flat pattern's block holds them. A decoder binds the profile features (by native class, or by `Keywords` kind `Sketch` where the stream names no class) at those two identifiers to the flat pattern (by native class `moFlatPattern_c` or `moTemplateFlatPattern_c`, or by `Keywords` kind `Flat-Pattern`) whose identifier follows, stopping at the first record that is no profile feature; an identifier that two records share binds nothing. The name of the sketch plays no part. The decoder states the flat pattern's feature on the sketch, the spatial sketch, or the `Unresolved` sketch operation that the CADIR holds for it, in the source setting `sldprt:flat_pattern`. The setting has no design meaning (Rule N case (b)): the flat state regenerates these sketches, so a consumer that replays design intent leaves out a sketch that states it. The stream writes the feature objects of a flat pattern again with each later state of the pattern, so the name of such a sketch can stand more than once with one source identifier and one text. A decoder takes the last of these names as the sketch's object, which is the latest state, and ends the preceding object at it; the name of any other feature that repeats stays unresolved.
 

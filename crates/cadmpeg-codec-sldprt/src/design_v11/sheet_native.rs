@@ -56,13 +56,12 @@ fn flatten_prefix(kind: &str) -> Option<&str> {
 /// `moFlatPattern_c` and `moTemplateFlatPattern_c` records of the history bear, a flattened bend the token prefix of a `moUiBend_c`
 /// record, and a record of the type token `Tab` in a history with a `moSMBaseFlange_c` record is
 /// a base flange added to an existing sheet.
-fn kind_of(record: &records::Feature, history: &FeatureHistory) -> Option<&'static str> {
+fn kind_of(record: &records::Feature, history: &[records::Feature]) -> Option<&'static str> {
     if let Some(class) = record.input_class.as_deref() {
         return class_kind(class);
     }
     let classed = |class: &'static str| {
         history
-            .features
             .iter()
             .filter(move |other| other.input_class.as_deref() == Some(class))
     };
@@ -70,7 +69,6 @@ fn kind_of(record: &records::Feature, history: &FeatureHistory) -> Option<&'stat
         return Some("sheet_metal");
     }
     let mut same_token = history
-        .features
         .iter()
         .filter(|other| other.kind == record.kind)
         .filter_map(|other| other.input_class.as_deref())
@@ -88,6 +86,14 @@ fn kind_of(record: &records::Feature, history: &FeatureHistory) -> Option<&'stat
         .then_some("flatten_bend")
 }
 
+pub(super) fn is_flat_record(record: &records::Feature, history: &[records::Feature]) -> bool {
+    record
+        .input_class
+        .as_deref()
+        .is_some_and(|class| FLAT_PATTERN_CLASSES.contains(&class))
+        || (record.input_class.is_none() && kind_of(record, history) == Some("flat_pattern"))
+}
+
 /// States each sheet-metal feature that keeps its native operation as a sheet-metal operation of
 /// its source kind (`SheetMetalKind::Native`), with its native values.
 pub(super) fn project(
@@ -98,7 +104,7 @@ pub(super) fn project(
     let mut stated = Vec::new();
     for history in histories {
         for record in &history.features {
-            let Some(kind) = kind_of(record, history) else {
+            let Some(kind) = kind_of(record, &history.features) else {
                 continue;
             };
             let mut matching = features.iter_mut().filter(|feature| {
@@ -201,7 +207,7 @@ mod tests {
         let kinds = history
             .features
             .iter()
-            .map(|record| kind_of(record, &history))
+            .map(|record| kind_of(record, &history.features))
             .collect::<Vec<_>>();
         assert_eq!(
             kinds,
@@ -220,7 +226,7 @@ mod tests {
             features: vec![record(1, "Tab", None)],
             ..history
         };
-        assert_eq!(kind_of(&alone.features[0], &alone), None);
+        assert_eq!(kind_of(&alone.features[0], &alone.features), None);
     }
 
     #[test]
@@ -233,7 +239,7 @@ mod tests {
                     .map(|(id, class)| record(id, "Localized", Some(class))),
             );
             let history = history(features);
-            kind_of(&history.features[0], &history)
+            kind_of(&history.features[0], &history.features)
         };
         let flat = Some("flat_pattern");
         assert_eq!(kinds(&["moFlatPattern_c", "moTemplateFlatPattern_c"]), flat);
