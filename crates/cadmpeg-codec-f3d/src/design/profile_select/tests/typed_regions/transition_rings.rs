@@ -300,6 +300,7 @@ fn profile_group(
                                 primary_id_offset: offset,
                                 secondary_id: secondary(*id),
                                 entry_fields: [0, *piece, *pieces],
+                                assumed_kind: None,
                             };
                             offset += 40;
                             entry
