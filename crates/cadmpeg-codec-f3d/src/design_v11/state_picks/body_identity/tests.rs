@@ -140,7 +140,9 @@ fn a_superseded_design_link_does_not_select_a_current_body() {
     assert!(current.linked(design, "11", 3).is_empty());
     assert_eq!(current.linked(design, "12", 3), BTreeSet::from([&body]));
     assert!(current.linked(design, "12", 4).is_empty());
-    assert!(current.linked("f3d:Other/BulkStream.dat", "12", 3).is_empty());
+    assert!(current
+        .linked("f3d:Other/BulkStream.dat", "12", 3)
+        .is_empty());
 }
 
 #[test]
