@@ -5,7 +5,8 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
 use super::{
-    boundary_use_samples, clearance, point_in_polygon, ScanRing, CURVE_SAMPLES, MAX_SCANLINES,
+    boundary_use_samples, clearance, point_in_polygon, point_segment_distance, ScanRing,
+    CURVE_SAMPLES, MAX_SCANLINES,
 };
 use crate::design::geometry::sketch_geometry_point;
 use crate::design::profiles::SketchProfileRegion;
@@ -62,6 +63,64 @@ pub(in crate::design::profile_select) fn regions_are_disjoint(
         .map(|region| region.iter().map(Vec::as_slice).collect())
         .collect();
     Ok(interiors_are_disjoint(&rings, &[], tolerance))
+}
+
+/// Whether one of the closed `outlines` lies inside one of the trimmed
+/// `regions`. Every point of the outline is inside the sampled exterior ring
+/// and outside each sampled hole ring, or within that ring's sampling slack of
+/// it, and one point is farther than the tolerance from every ring.
+/// `None` when a region is not trimmed or a boundary cannot be evaluated.
+pub(in crate::design::profile_select) fn an_outline_lies_inside(
+    outlines: &[Vec<Point2>],
+    regions: &[SketchProfileRegion],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<bool>, CodecError> {
+    let Some(sampled) = sampled_rings(regions, entities, ctx)? else {
+        return Ok(None);
+    };
+    Ok(Some(sampled.iter().any(|rings| {
+        let Some((outer, holes)) = rings.split_first() else {
+            return false;
+        };
+        let near = |point: Point2, ring: &[Point2]| {
+            clearance(point, ring) <= sampling_slack(ring).max(tolerance)
+        };
+        outlines.iter().any(|outline| {
+            let points = (0..outline.len()).flat_map(|index| {
+                let (from, to) = (outline[index], outline[(index + 1) % outline.len()]);
+                [
+                    from,
+                    Point2::new((from.u + to.u) / 2.0, (from.v + to.v) / 2.0),
+                ]
+            });
+            let mut deep = false;
+            for point in points {
+                let inside = (point_in_polygon(point, outer) || near(point, outer))
+                    && holes
+                        .iter()
+                        .all(|hole| !point_in_polygon(point, hole) || near(point, hole));
+                if !inside {
+                    return false;
+                }
+                deep |= point_in_polygon(point, outer)
+                    && holes.iter().all(|hole| !point_in_polygon(point, hole))
+                    && rings.iter().all(|ring| clearance(point, ring) > tolerance);
+            }
+            deep
+        })
+    })))
+}
+
+/// The largest distance of a sample of `ring` from the chord of its two
+/// neighbours, which a boundary curve keeps from its sampled chords.
+fn sampling_slack(ring: &[Point2]) -> f64 {
+    let bend = |index: usize| {
+        let [a, b, c] = [0, 1, 2].map(|step| ring[(index + step) % ring.len()]);
+        point_segment_distance(b, (a, c))
+    };
+    (0..ring.len()).map(bend).fold(0.0, f64::max)
 }
 
 /// Whether a point of the line, circle, or circular arc `curve` lies in the

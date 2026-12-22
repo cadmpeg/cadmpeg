@@ -154,6 +154,7 @@ mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
+mod own_rings;
 mod region_members;
 mod spatial_regions;
 mod stored_loop_cap;
@@ -1513,6 +1514,41 @@ fn bind_one_extrude_profile_selection_indexed(
                     "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name."
                 )),
             );
+        }
+        if matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        ) {
+            let scoped = resolution.scoped(histories_for_scope(
+                &scope.id,
+                resolution.scope_histories,
+                resolution.histories,
+            ));
+            let assumed_before = scoped.profile_work.assumed_flags();
+            let own = own_rings::of_extrude(scope, curve_resolution, scoped)?;
+            scoped.profile_work.set_assumed_flags(assumed_before);
+            match own {
+                Some(own_rings::OwnRings::Area {
+                    profile: selected,
+                    assumed,
+                }) => {
+                    *profile = ProfileRef::Planar(selected);
+                    if assumed {
+                        *inferred = true;
+                        losses.push(crate::loss::F3dLossCode::FeatureProfileOwnRingAreaAssumed.note(
+                            format!("Feature {feature_id} takes the area that its stored profile rings enclose; a Sketch curve that they do not list reaches into it and is read as no boundary (DR-4294).")
+                        ));
+                    }
+                }
+                Some(own_rings::OwnRings::OlderShape) => {
+                    losses.push(crate::loss::F3dLossCode::FeatureProfileOlderShapeUnlisted.note(
+                        format!("Feature {feature_id} keeps its native profile: a closed shape that its stored profile rings do not list lies inside them and is older than the selection (DR-4294).")
+                    ));
+                }
+                None => {}
+            }
         }
         if let Some(reason) = native_profile_reason(
             profile,

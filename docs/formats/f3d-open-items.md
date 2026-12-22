@@ -128,6 +128,16 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A stored replacement or feature-time revision join for the absent hole circle, and a material-selection rule for the initial region and its descendants. The rule must bind the compact incidence operands to directed curve intervals and identify the selected holes.
 
+### DR-4294. Area of stored profile rings with unlisted curves inside
+
+**Question.** Which area does an Extrude take when its stored rings have holes or use typed references and an unlisted Sketch curve reaches into the area, or when an unlisted closed shape inside the rings is older than the selection?
+
+**Known.** `f3d.md` §3.1 "The stored rings of a planar Extrude profile state the picked area by themselves" gives the rule. An Extrude of one rectangle keeps the whole rectangle when its Sketch gains a line across it, a line that leaves it, a dangling line, a circle inside it, or a circle over its corner, and when a construction line across it becomes a normal line. An Extrude of one part of a divided rectangle takes the whole rectangle after its dividing line is deleted, while its stored ring still names that line.
+
+**Need.** An Extrude of a rectangle with a hole whose Sketch gains a line across the hole, a circle around it, or a line that joins the hole and the exterior; the same rectangle with a second circle that is construction geometry at the pick and a normal curve afterwards; and the area that Fusion states for a typed-reference selection with a later curve inside.
+
+**Note.** The decoder applies the rule when no other reading resolves the profile. It charges `feature.profile-own-ring-area-assumed` when an unlisted curve enters the area of a typed-reference selection or of rings with holes. With an older unlisted closed shape inside, the profile stays native and `feature.profile-older-shape-unlisted` names the reason.
+
 ### DR-1076. Unnamed boundary curves of a counted region
 
 **Question.** Does a boundary curve of a selected face that no member of its counted list names show that the Sketch gained the curve after the feature stored the list?

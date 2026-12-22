@@ -902,6 +902,10 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCoincidentDirectionAssumed,
     FeatureProfileCoincidentBoundaryAssumed,
     FeatureProfileUnnamedSplitIgnored,
+    /// A typed or holed Extrude profile took the area of its own stored rings, although a curve that the selection does not list reaches into it.
+    FeatureProfileOwnRingAreaAssumed,
+    /// An Extrude profile stays native: a closed shape that the selection does not list, older than the selection, lies inside its stored rings.
+    FeatureProfileOlderShapeUnlisted,
     FeatureProfileCrossingRunsAssumed,
     FeatureProfilePartialEntryAssumed,
     FeatureProfileArcBridgeAssumed,
@@ -2028,6 +2032,8 @@ impl F3dLossCode {
                 "feature.profile-coincident-boundary-assumed"
             }
             Self::FeatureProfileUnnamedSplitIgnored => "feature.profile-unnamed-split-ignored",
+            Self::FeatureProfileOwnRingAreaAssumed => "feature.profile-own-ring-area-assumed",
+            Self::FeatureProfileOlderShapeUnlisted => "feature.profile-older-shape-unlisted",
             Self::FeatureProfileCrossingRunsAssumed => "feature.profile-crossing-runs-assumed",
             Self::FeatureProfileArcBridgeAssumed => "feature.profile-arc-bridge-assumed",
             Self::FeatureProfilePartialEntryAssumed => "feature.profile-partial-entry-assumed",
@@ -2886,6 +2892,8 @@ impl F3dLossCode {
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
             | Self::FeatureProfileUnnamedSplitIgnored
+            | Self::FeatureProfileOwnRingAreaAssumed
+            | Self::FeatureProfileOlderShapeUnlisted
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
             | Self::FeatureProfileArcBridgeAssumed
@@ -3526,6 +3534,8 @@ impl F3dLossCode {
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
             | Self::FeatureProfileUnnamedSplitIgnored
+            | Self::FeatureProfileOwnRingAreaAssumed
+            | Self::FeatureProfileOlderShapeUnlisted
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
             | Self::FeatureProfileArcBridgeAssumed
@@ -4332,6 +4342,8 @@ mod tests {
                 "feature.profile-coincident-direction-assumed",
                 "feature.profile-coincident-boundary-assumed",
                 "feature.profile-unnamed-split-ignored",
+                "feature.profile-own-ring-area-assumed",
+                "feature.profile-older-shape-unlisted",
                 "feature.profile-crossing-runs-assumed",
                 "feature.profile-partial-entry-assumed",
                 "feature.profile-arc-bridge-assumed",
