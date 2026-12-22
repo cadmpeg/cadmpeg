@@ -25,6 +25,7 @@ use super::{read, selections};
 use crate::design::datum::{axis, position, Frame};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
+use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
 use crate::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
 };
@@ -84,11 +85,28 @@ pub(super) fn joint_origin(
     losses.push(F3dLossCode::CoordinateSystemConstructionNative.note(format!(
         "feature {feature} transfers its solved coordinate frame; construction references and parameter expressions retain their source meanings"
     )));
+    if let Some(inputs) = assumed_coordinate_system_inputs(stored, scope) {
+        losses.push(F3dLossCode::CoordinateSystemInputCountAssumed.note(format!(
+            "feature {feature} reads the frame of a carrier with {inputs} inputs by the layout of the carriers with one and two inputs"
+        )));
+    }
     let input = body::input(reference.unwrap_or_else(selections::unread), None);
     Some(datum(
         DatumElement::Frame(built(vec![input], Some(resolved))),
         native_options,
     ))
+}
+
+/// The input count of the carrier of a `CoordinateSystem` scope, where its
+/// layout is taken from the forms with one and two inputs.
+fn assumed_coordinate_system_inputs(
+    stored: &DesignJointOriginTransform,
+    scope: &DesignParameterScope,
+) -> Option<u32> {
+    let length = usize::try_from(stored.carrier.as_ref()?.frame_length).ok()?;
+    DirectJointOriginCarrier::for_scope(scope, length)
+        .into_iter()
+        .find_map(|carrier| carrier.assumed_inputs())
 }
 
 /// Placement `refType` of a plane offset from its parent plane.

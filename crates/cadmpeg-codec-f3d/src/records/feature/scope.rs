@@ -1102,6 +1102,7 @@ design_feature_kinds! {
         ComponentInsert => "Component Insert": DesignComponentInsertScope,
         CopyPaste => "CopyPaste": Option<DesignCopyPasteComponentOperation>,
         JointOrigin => "JointOrigin": Option<DesignJointOriginTransform>,
+        CoordinateSystem => "CoordinateSystem": Option<DesignJointOriginTransform>,
         WorkPlane => "WorkPlane": Option<DesignWorkPlaneTransform>,
         WorkAxis => "WorkAxis": Option<DesignWorkAxisConstruction>,
         WorkPoint => "WorkPoint": Option<DesignWorkPointConstruction>,
@@ -1880,7 +1881,7 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_work_axis_construction"
     )]
     work_axis_construction: Option<DesignWorkAxisConstruction>,
-    /// Exact row-major local-to-model frame owned by a `JointOrigin` scope.
+    /// Exact row-major local-to-model frame owned by a `JointOrigin` or `CoordinateSystem` scope.
     #[serde(flatten)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_joint_origin_frame")]
@@ -2463,7 +2464,8 @@ pub(crate) struct DesignWorkPlaneReference {
     pub(crate) work_plane_reference_offset: u64,
 }
 
-/// Explicit 16-f64 frame carried by a `JointOrigin` scope.
+/// Explicit 16-f64 frame carried by a `JointOrigin` or
+/// `CoordinateSystem` scope.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct DesignJointOriginTransform {
     /// Exact row-major local-to-model frame.
@@ -2940,6 +2942,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             }
             DesignFeatureKind::JointOrigin => {
                 DesignScopePayload::JointOrigin(wire.joint_origin_frame.take())
+            }
+            DesignFeatureKind::CoordinateSystem => {
+                DesignScopePayload::CoordinateSystem(wire.joint_origin_frame.take())
             }
             DesignFeatureKind::Canvas => DesignScopePayload::Canvas,
             DesignFeatureKind::Decal => DesignScopePayload::Decal,
@@ -3501,7 +3506,10 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::WorkPlane(value) => {
                 wire.work_plane_frame = value;
             }
-            DesignScopePayload::JointOrigin(value) => wire.joint_origin_frame = value,
+            DesignScopePayload::JointOrigin(value)
+            | DesignScopePayload::CoordinateSystem(value) => {
+                wire.joint_origin_frame = value;
+            }
             DesignScopePayload::Sketch(value) => wire.sketch_entity = value,
             DesignScopePayload::SpherePrimitive(value) => {
                 wire.solid_primitive = value.map(DesignSolidPrimitive::Sphere);
@@ -4330,7 +4338,8 @@ impl DesignParameterScope {
 
     pub(crate) fn joint_origin_frame(&self) -> Option<&DesignJointOriginTransform> {
         match &self.payload {
-            DesignScopePayload::JointOrigin(value) => value.as_ref(),
+            DesignScopePayload::JointOrigin(value)
+            | DesignScopePayload::CoordinateSystem(value) => value.as_ref(),
             _ => None,
         }
     }
@@ -4338,7 +4347,8 @@ impl DesignParameterScope {
     #[cfg(test)]
     pub(crate) fn joint_origin_frame_mut(&mut self) -> Option<&mut DesignJointOriginTransform> {
         match &mut self.payload {
-            DesignScopePayload::JointOrigin(value) => value.as_mut(),
+            DesignScopePayload::JointOrigin(value)
+            | DesignScopePayload::CoordinateSystem(value) => value.as_mut(),
             _ => None,
         }
     }
