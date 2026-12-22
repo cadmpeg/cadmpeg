@@ -259,6 +259,16 @@ fn assembly_datum_envelope_accepts_a_registered_joint_origin_carrier() {
                     && finding.entity.as_deref() == Some(assembly_id.as_str())
             }));
         };
+        // The kind code belongs to a rigid `As-built` scope.
+        let mut invalid = native.clone();
+        invalid.design_parameter_scopes[0]
+            .assembly_alignment_mut()
+            .unwrap()
+            .joint_code = Some(Located {
+            value: 0,
+            offset: 90,
+        });
+        assert_invalid(&invalid);
         for prefix_index in [0, 34, 35, 47] {
             let mut invalid = native.clone();
             carrier_evidence(&mut invalid.design_parameter_scopes[1]).prefix[prefix_index] ^= 1;

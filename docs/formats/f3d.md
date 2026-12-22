@@ -3020,6 +3020,17 @@ two zero tail bytes at 95. The wide locator matrix frame is 225 bytes. Its
 matrix is at offset 68, zero separator at 196, scope backlink at 197, wrapper
 reference at 208, discriminator at 219, and two zero tail bytes at 223.
 
+An `As-built` joint of two members without freedoms has the scope layout of a
+two-member rigid group. The kind code of a version-5 or version-6 joint record
+tells them apart. A joint record of type version 5 or 6 stores, after its
+indexed header, eight zero bytes, a parent-run presence byte, the u32 parent
+count and that many parents, each a reference and a u32, when the presence byte
+is `1`, a property-block presence byte, u32 zero when that byte is `1`, and six
+u32 freedom slots. When the six slots are zero, the u32 kind code follows them.
+The code `0` is a joint and the code `11` is a rigid group. A joint record of
+type version 4 stores no kind code after its freedom slots. A scope with more
+than two members is a rigid group.
+
 A rigid-group scope has no parameter owners and stores the kind `As-built`.
 Its member count `N` is at least two. The ordinary two-member rigid-group
 scope has five tail widths: 257/76, 258/77, 259/78, 268/87, and 269/88
