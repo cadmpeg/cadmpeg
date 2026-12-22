@@ -4567,8 +4567,23 @@ impl<'a> Builder<'a> {
             .collect::<Vec<_>>();
         for curve_id in curve_ids {
             self.emitter.write_for(Some(&curve_id));
+            if self
+                .tables
+                .curves
+                .get(curve_id.as_str())
+                .copied()
+                .is_some_and(is_unbounded_line)
+            {
+                // A sentinel interval on an infinite line (CATIA writes ±1e7)
+                // is not an extent: trimming to it writes a 10 000 km edge
+                // that readers take literally, and an untrimmed line is read
+                // as infinite. Neither belongs in the set.
+                self.unwritten_geometry_carriers.insert(curve_id);
+                continue;
+            }
             if let Some(reference) = self.emit_curve(&curve_id) {
                 let reference = if let Some(range) = self
+                    .tables
                     .curves
                     .get(curve_id.as_str())
                     .and_then(|curve| curve.parameter_range)
@@ -6841,6 +6856,22 @@ fn helix_fit_failure(error: &cadmpeg_ir::eval::helix_nurbs::HelixNurbsError) -> 
         }
         cadmpeg_ir::eval::helix_nurbs::HelixNurbsError::Refused(_) => "with a refused evaluation",
     }
+}
+
+/// Stored span beyond which a line's parameter interval is a source sentinel
+/// for an infinite carrier rather than an extent to write.
+const UNBOUNDED_LINE_SPAN: f64 = 1.0e6;
+
+/// Whether a curve is a line whose stored interval marks it as unbounded.
+fn is_unbounded_line(curve: &cadmpeg_ir::geometry::Curve) -> bool {
+    let Some(range) = curve.parameter_range else {
+        return false;
+    };
+    let [start, end] = range.endpoints();
+    matches!(
+        curve.geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+    ) && end - start >= UNBOUNDED_LINE_SPAN
 }
 
 /// The one vertex an edge starts and ends at.
