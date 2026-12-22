@@ -72,15 +72,19 @@ fn bend_line_run<'a>(
     Some((view, count))
 }
 
-/// The bend-line record that `record` names.
+/// The bend-line record that `record` names. It has no paired header, so its
+/// frame ends at the next header of any record.
 fn bend_line(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &Types<'_>,
     record: Located<u32>,
 ) -> Option<DesignBendLine> {
-    let mut lines = records.frames(record.value).filter_map(|(start, end)| {
-        let mut view = View::over_retained(bytes).child(start, end)?;
+    let mut lines = records.offsets(record.value).iter().filter_map(|start| {
+        let end = records
+            .next_offset(start.checked_add(1)?)
+            .unwrap_or(bytes.len());
+        let mut view = View::over_retained(bytes).child(*start, end)?;
         view.skip(line_layout::ZERO_RUN)?;
         if view.take(line_layout::CONTROL_BYTES - line_layout::ZERO_RUN)? != [0; 10] {
             return None;

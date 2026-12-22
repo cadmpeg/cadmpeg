@@ -64,7 +64,7 @@ pub(crate) fn f3d_with_fold(smbh: &[u8], lines: &[Line], links: Links) -> Vec<u8
             link.extend_from_slice(&line.position.to_le_bytes());
             push_reference_u64(&mut link, u64::from(owner));
             push_reference_u64(&mut link, u64::from(group));
-            records.append((BEND_LINE_GUID, 0), group + 8, &link, &[]);
+            records.append_unpaired((BEND_LINE_GUID, 0), group + 8, &link);
         }
     }
     for ((group, ordinal), line) in (1600..).step_by(10).zip(0..).zip(lines) {

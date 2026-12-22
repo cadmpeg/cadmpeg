@@ -168,7 +168,7 @@ fn a_bend_line_keeps_its_control_bytes_and_its_position() {
             bytes.extend(position.to_le_bytes());
             reference(&mut bytes, 70, None);
             reference(&mut bytes, 80, typed_references.then_some(SELECTION_GUID));
-            indexed_header(&mut bytes, *b"001", 30);
+            indexed_header(&mut bytes, *b"002", 31);
             let read = |bytes: &[u8]| {
                 let records = IndexedRecordOffsets::build(bytes);
                 bend_line(bytes, &records, &HashMap::new(), record)
