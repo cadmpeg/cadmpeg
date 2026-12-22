@@ -162,6 +162,7 @@ pub(crate) struct Projection {
     pub(crate) carried: Vec<UnknownRecord>,
     pub(crate) projected_ends: usize,
     pub(crate) marks: Vec<super::exactness::Mark>,
+    pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
 }
 
 pub(crate) struct PreparedScopeProjection {
@@ -169,6 +170,7 @@ pub(crate) struct PreparedScopeProjection {
     carried: Vec<UnknownRecord>,
     projected_ends: usize,
     losses: Vec<LossNote>,
+    head_consumed: BTreeMap<(String, u64), BodyId>,
 }
 
 pub(crate) enum PreparedScope {
@@ -209,6 +211,7 @@ pub(crate) fn prepare_projection_with_workers(
     let mut evaluations = Vec::new();
     let mut carried = Vec::new();
     let mut found = Vec::new();
+    let mut head_consumed = BTreeMap::new();
     let mut reader = Reader {
         workers: workers.max(1),
         projected_ends: 0,
@@ -221,6 +224,7 @@ pub(crate) fn prepare_projection_with_workers(
         bindings: &records.design_body_bindings,
         body_states: &records.body_states,
         losses: &mut found,
+        head_consumed: &mut head_consumed,
     };
     let read = reader.read(walk.histories, &mut evaluations, &mut carried);
     let projected_ends = reader.projected_ends;
@@ -243,6 +247,7 @@ pub(crate) fn prepare_projection_with_workers(
             carried,
             projected_ends,
             losses: found,
+            head_consumed,
         }),
         Err(reason) => PreparedScope::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
             "scope {}: the states after its timeline items are not stated: {reason}.",
@@ -264,6 +269,7 @@ pub(crate) fn commit_projection(
             carried,
             projected_ends,
             losses: found,
+            head_consumed,
         }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
@@ -273,6 +279,7 @@ pub(crate) fn commit_projection(
                 carried,
                 projected_ends,
                 marks,
+                head_consumed,
             })
         }
         PreparedScope::Unread(loss) => {
@@ -1764,6 +1771,9 @@ struct Reader<'r, 'c> {
     /// The native ids of the states that hold a body.
     body_states: &'r BTreeSet<String>,
     losses: &'r mut Vec<LossNote>,
+    /// Unique `(blob_name, asm_body_key)` to qualified `BodyId` resolved from
+    /// history heads.
+    head_consumed: &'r mut BTreeMap<(String, u64), BodyId>,
 }
 
 impl<'r> Reader<'r, '_> {
@@ -1878,6 +1888,18 @@ impl<'r> Reader<'r, '_> {
         let consumed = self.consumed(&histories, &owners, &current);
         let wants = wants(&entries, &planned, &consumed);
         let mut reads = self.reads(&histories, &held, &heads, &consumed, &wants, &current)?;
+        let mut seen_head_keys = BTreeSet::new();
+        for (history, read) in histories.iter().zip(&reads) {
+            let Ok(walk) = read else { continue };
+            for (&key, body) in &walk.read.head_consumed {
+                let entry_key = (history.name.to_owned(), key);
+                if seen_head_keys.insert(entry_key.clone()) {
+                    self.head_consumed.insert(entry_key, body.clone());
+                } else {
+                    self.head_consumed.remove(&entry_key);
+                }
+            }
+        }
         self.losses.extend(tails_assumed(
             &scope.definition,
             &entries,
