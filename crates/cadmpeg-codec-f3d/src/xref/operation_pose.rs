@@ -32,6 +32,23 @@ pub(crate) struct OperationPose {
     pub(crate) table_version: Option<u32>,
 }
 
+impl OperationPose {
+    /// Whether the table has a form whose final entry is settled as the pose in the root
+    /// component frame (spec §1.4).
+    pub(crate) fn has_settled_form(&self) -> bool {
+        let settled_path = match self.table_version {
+            Some(1) => 1..=2,
+            Some(2) => 1..=3,
+            _ => return false,
+        };
+        parse(&self.frame).is_some_and(|table| {
+            settled_path.contains(&table.path_record_indices.len())
+                && table.entry_count >= 2
+                && table.final_flags == [1, 0]
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct DirectPose {
     pub(super) target_record_index: u64,
@@ -40,6 +57,8 @@ pub(super) struct DirectPose {
     source_root_record_index: u64,
     outer_record_index: Option<u64>,
     pub(super) path_ordinal: Option<u32>,
+    entry_count: u32,
+    final_flags: [u8; 2],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -238,13 +257,12 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     }
     bounded_len(u64::from(count), 14, body.len().checked_sub(at)?)?;
     let mut matrix = IDENTITY_ROWS;
-    let mut removed = false;
+    let mut final_flags = [0; 2];
     for _ in 0..count {
-        let flags = body.get(at..at + 2)?;
-        if !matches!(flags, [0 | 1, 0] | [1, 1]) {
+        final_flags = [*body.get(at)?, *body.get(at + 1)?];
+        if !matches!(final_flags, [0 | 1, 0] | [1, 1]) {
             return None;
         }
-        removed = flags == [1, 1];
         at += 2;
         take_owned_reference(body, &mut at)?.into_local()?;
         match body.get(at)? {
@@ -262,7 +280,7 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     if at != body.len() {
         return None;
     }
-    Some(if removed {
+    Some(if final_flags == [1, 1] {
         ParsedTable::Removed
     } else {
         ParsedTable::Pose(DirectPose {
@@ -272,6 +290,8 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
             outer_record_index: (path_record_indices.len() >= 2).then(|| path_record_indices[0]),
             path_record_indices,
             path_ordinal,
+            entry_count: count,
+            final_flags,
         })
     })
 }

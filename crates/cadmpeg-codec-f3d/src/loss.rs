@@ -99,9 +99,9 @@ pub(crate) enum F3dLossCode {
     OperationPoseApplied,
     /// A version-four operation table is applied with its path-ordinal value read as leaving the pose unchanged.
     OperationPosePathOrdinalAssumed,
-    /// A version-three operation table is applied with the pose semantics of version one.
+    /// A version-two or version-three operation table of an unsettled form is applied with the pose semantics of version one.
     OperationPoseVersionAssumed,
-    /// The pose of a table of version zero, three, or four that names containing occurrences is read in the root component frame, and the stored placement does not confirm it.
+    /// The pose of a table of an unsettled form that names containing occurrences is read in the root component frame, and the stored placement does not confirm it.
     OperationPoseFrameAssumed,
     /// A scope namespace has no unique neutral product definition.
     ScopeOwnerUnresolved,

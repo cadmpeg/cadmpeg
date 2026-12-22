@@ -950,14 +950,19 @@ fn project_operation_poses_around(
         &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<usize, CodecError>,
 ) -> Result<usize, CodecError> {
+    let mut provisional = Vec::new();
     let (_, first) = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         ir,
         poses,
         protected,
-        losses,
+        &mut provisional,
         instance_scopes,
     )?;
+    // The second projection charges the frame under the parents' final poses.
+    provisional
+        .retain(|loss| loss.code != crate::loss::F3dLossCode::OperationPoseFrameAssumed.kind());
+    losses.append(&mut provisional);
     let placed = place_parents(ir, protected, losses)?;
     let (_, second) = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
