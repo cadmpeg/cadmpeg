@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+
+/// An extrusion of the sketch on the xy plane to `offset` mm past the work
+/// plane at (5, 0, 0) whose z axis is `normal` and whose y axis is +Y.
+fn past_work_plane(normal: [f64; 3], offset: f64) -> Stated {
+    let [x, _, z] = normal;
+    let mut plane = work_plane(40);
+    plane.with_work_plane_transform(
+        [
+            [z, 0.0, x, 0.5],
+            [0.0, 1.0, 0.0, 0.0],
+            [-x, 0.0, z, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        .try_into()
+        .unwrap(),
+    );
+    let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false)
+        .groups([end(1, 130, 131)])
+        .entities([entity(131, 39, None)]);
+    document.records.design_parameter_scopes.push(plane);
+    length(document, "Side1Offset", offset).stated()
+}
+
+/// The stored offset runs along the normal of the work plane. Where the plane
+/// does not face along the profile normal, the reading is an assumption.
+#[test]
+fn the_offset_of_a_work_plane_target_runs_along_its_normal() {
+    for (normal, assumed) in [
+        ([0.0, 0.0, 1.0], false),
+        ([0.0, 0.0, -1.0], true),
+        ([0.8, 0.0, 0.6], true),
+    ] {
+        for offset in [2.0, -3.0] {
+            let stated = past_work_plane(normal, offset);
+            assert!(!stated.lost("the side of a target offset"), "{normal:?}");
+            assert_eq!(
+                stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed),
+                assumed,
+                "{normal:?}"
+            );
+            let Limit::ToPlane(plane) = limits(&stated).1 else {
+                panic!("expected a target plane")
+            };
+            assert_eq!(
+                plane.inputs[0].role.as_ref().unwrap().relation,
+                Relation::Offset
+            );
+            assert_eq!(
+                plane.inputs[0].value,
+                Some(ScalarDimension::Length(parameter(0)))
+            );
+            let origin = plane.resolved.as_ref().unwrap().origin.get();
+            let expected = Point3::new(5.0 + offset * normal[0], 0.0, offset * normal[2]);
+            assert!(origin.distance(expected) < 1e-9, "{origin:?}");
+        }
+    }
+}
+
+#[test]
+fn a_work_plane_target_without_an_offset_coincides_with_the_plane() {
+    let stated = past_work_plane([0.8, 0.0, 0.6], 0.0);
+    assert!(!stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
+    let Limit::ToPlane(plane) = limits(&stated).1 else {
+        panic!("expected a target plane")
+    };
+    assert_eq!(
+        plane.inputs[0].role.as_ref().unwrap().relation,
+        Relation::Coincident
+    );
+    assert_eq!(
+        plane.resolved.as_ref().unwrap().origin.get(),
+        Point3::new(5.0, 0.0, 0.0)
+    );
+}
