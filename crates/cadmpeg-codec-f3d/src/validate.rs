@@ -23,7 +23,8 @@ use construction_operands::{
 };
 use design_records::{
     validate_act, validate_body_bindings, validate_body_bounds, validate_configurations,
-    validate_design_intent_failures, validate_feature_timelines, validate_mesh_features,
+    validate_design_intent_failures, validate_feature_timelines, validate_inline_meshes,
+    validate_mesh_features,
 };
 use dimensions::{
     validate_dimension_annotation_frames, validate_dimension_companion_recipes,
@@ -606,6 +607,7 @@ fn validate_loaded(
             images::validate_canvas_images(ctx, findings);
             images::validate_decal_images(ctx, findings);
             validate_mesh_features(ctx, findings);
+            validate_inline_meshes(ctx, findings);
             Ok(())
         },
         &|ctx, findings| {

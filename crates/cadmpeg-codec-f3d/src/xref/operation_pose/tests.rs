@@ -146,7 +146,7 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
 }
 
 #[test]
-fn version_4_paths_project_the_final_matrix_in_the_named_frame() {
+fn version_4_paths_project_the_final_matrix_in_the_root_component_frame() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     for path in [vec![10], vec![12, 10]] {
         let (mut ir, _) = model();
@@ -194,9 +194,7 @@ fn version_4_paths_project_the_final_matrix_in_the_named_frame() {
         let mut expected = crate::design::components::neutral_transform(parsed.matrix)
             .unwrap()
             .rows();
-        if path.len() == 1 {
-            expected[0][3] -= 40.0;
-        }
+        expected[0][3] -= 40.0;
         assert_eq!(ir.model.occurrences[0].transform.unwrap().rows(), expected);
         assert_eq!(
             ir.model.occurrences[1].transform.unwrap().rows()[0][3],
@@ -949,5 +947,354 @@ fn version_0_to_3_multi_reference_paths_pose_occurrences_and_drop_removed_tails(
         .clone();
     let poses = BTreeMap::from([(inner_reference.id, pose)]);
     project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut Vec::new()).unwrap();
-    assert!((ir.model.occurrences[0].transform.unwrap().rows()[0][3] - 25.0).abs() < 1e-9);
+    assert!((ir.model.occurrences[0].transform.unwrap().rows()[0][3] + 15.0).abs() < 1e-9);
+}
+
+/// A containing chain, outermost first: the record index of each occurrence and its
+/// stored placement in millimetres. The operation table of the last one has the version
+/// `version` and `world` (centimetres) as its final matrix.
+fn project_chain(
+    chain: &[(u64, [[f64; 4]; 3])],
+    version: u32,
+    world: [[f64; 4]; 4],
+) -> (Vec<Transform>, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    project_table(chain, version, 2, [1, 0], world)
+}
+
+/// A table with `entries` equal entries, the last with `final_flags`.
+fn entry_frame(
+    version: u32,
+    path: &[u64],
+    entries: u32,
+    final_flags: [u8; 2],
+    world: [[f64; 4]; 4],
+) -> Vec<u8> {
+    let mut body = 3_u32.to_le_bytes().to_vec();
+    body.extend(b"318");
+    body.extend(20_u64.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    body.extend(std::iter::repeat_n(0, if version == 0 { 2 } else { 6 }));
+    body.extend(0_u32.to_le_bytes());
+    let count = u32::try_from(path.len()).unwrap();
+    body.extend(count.to_le_bytes());
+    for placement in path {
+        body.extend(local_reference(*placement));
+    }
+    if version == 4 {
+        body.push(2);
+        body.extend(count.to_le_bytes());
+        for ordinal in 1..=count {
+            body.extend(ordinal.to_le_bytes());
+        }
+    }
+    body.extend(local_reference(3));
+    body.extend((entries - 1).to_le_bytes());
+    body.extend(entries.to_le_bytes());
+    for entry in 1..=entries {
+        body.extend(if entry == entries {
+            final_flags
+        } else {
+            [1, 0]
+        });
+        body.extend(local_reference(30));
+        body.push(0);
+        for value in world.iter().flatten() {
+            body.extend(value.to_le_bytes());
+        }
+    }
+    body
+}
+
+fn project_table(
+    chain: &[(u64, [[f64; 4]; 3])],
+    version: u32,
+    entries: u32,
+    final_flags: [u8; 2],
+    world: [[f64; 4]; 4],
+) -> (Vec<Transform>, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let (mut ir, poses) = model();
+    let template = ir.model.occurrences[0].clone();
+    let mut references = Vec::new();
+    ir.model.occurrences.clear();
+    for (at, (record, placement)) in chain.iter().enumerate() {
+        let mut reference = reference();
+        reference.id = format!("f3d:xref:reference#{at}-occurrence-0");
+        reference
+            .placement_source
+            .as_mut()
+            .unwrap()
+            .carrier_record_index = *record;
+        let mut centimetres = IDENTITY_ROWS;
+        for (row, stored) in centimetres.iter_mut().zip(placement) {
+            *row = *stored;
+            row[3] /= 10.0;
+        }
+        // The record stores a proper transform; a mirrored placement has none.
+        reference.transform = centimetres.try_into().ok();
+        let mut occurrence = template.clone();
+        occurrence.id = format!("f3d:model:occurrence#{at}").try_into().unwrap();
+        occurrence.transform = Transform::affine(*placement);
+        occurrence.native_ref = cadmpeg_ir::native::native_record_id(&reference.id);
+        ir.model.occurrences.push(occurrence);
+        references.push(reference);
+    }
+    ir.native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(&ctx, "xref_references", &references)
+        .unwrap();
+    let parents = (0..chain.len())
+        .map(|at| at.checked_sub(1))
+        .collect::<Vec<_>>();
+    ir.model.product_definitions = crate::tree::owned_by(&mut ir.model.occurrences, &parents);
+    let mut pose = poses.into_values().next().unwrap();
+    pose.matrix = world;
+    pose.path_record_indices = chain.iter().map(|(record, _)| *record).collect();
+    pose.outer_record_index = (chain.len() > 1).then(|| chain[0].0);
+    pose.table_version = Some(version);
+    pose.frame = entry_frame(
+        version,
+        &pose.path_record_indices,
+        entries,
+        final_flags,
+        world,
+    );
+    assert_eq!(parse(&pose.frame).unwrap().matrix, world);
+    let poses = BTreeMap::from([(references.last().unwrap().id.clone(), pose)]);
+    let mut losses = Vec::new();
+    project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
+    let transforms = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| occurrence.transform.unwrap())
+        .collect();
+    (transforms, losses)
+}
+
+fn assert_rows(actual: Transform, expected: [[f64; 4]; 3]) {
+    for (actual, expected) in actual
+        .rows()
+        .iter()
+        .flatten()
+        .zip(expected.iter().flatten())
+    {
+        assert!((actual - expected).abs() < 1e-9, "{actual} {expected}");
+    }
+}
+
+fn frame_assumed(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
+    losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::OperationPoseFrameAssumed.kind())
+        .count()
+}
+
+/// A quarter turn about Z, then a translation of (100, 0, 0) mm.
+const TURNED: [[f64; 4]; 3] = [
+    [0.0, -1.0, 0.0, 100.0],
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+];
+
+const fn shifted(x: f64, y: f64, z: f64) -> [[f64; 4]; 3] {
+    [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]]
+}
+
+/// `TURNED` takes the point (0, 30, 0) to (70, 0, 0).
+const TURNED_30: [[f64; 4]; 4] = [
+    [0.0, -1.0, 0.0, 7.0],
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+#[test]
+fn a_nested_occurrence_keeps_its_placement_when_the_outer_occurrence_moves() {
+    for version in 0..=4 {
+        let (placed, losses) = project_chain(
+            &[(12, TURNED), (10, shifted(0.0, 30.0, 0.0))],
+            version,
+            TURNED_30,
+        );
+        assert_rows(placed[0], TURNED);
+        assert_rows(placed[1], shifted(0.0, 30.0, 0.0));
+        assert_eq!(frame_assumed(&losses), 0, "version {version}");
+    }
+}
+
+#[test]
+fn a_three_reference_path_gives_a_pose_in_the_root_component_frame() {
+    // (0, 30, 0) + (0, 0, 7) under the quarter turn is (70, 0, 7).
+    let mut world = TURNED_30;
+    world[2][3] = 0.7;
+    let (placed, losses) = project_chain(
+        &[
+            (12, TURNED),
+            (11, shifted(0.0, 30.0, 0.0)),
+            (10, shifted(0.0, 0.0, 7.0)),
+        ],
+        1,
+        world,
+    );
+    assert_rows(placed[0], TURNED);
+    assert_rows(placed[1], shifted(0.0, 30.0, 0.0));
+    assert_rows(placed[2], shifted(0.0, 0.0, 7.0));
+    assert_eq!(frame_assumed(&losses), 0);
+}
+
+#[test]
+fn a_nested_pose_that_the_stored_placement_does_not_confirm_charges_an_unsettled_frame() {
+    // World (70, 0, 0) under the quarter turn stands at (0, 30, 0) in the outer
+    // occurrence, whose component stores (0, 5, 0).
+    let moved = [(12, TURNED), (10, shifted(0.0, 5.0, 0.0))];
+    // The table repeats the stored placement of an occurrence whose outer one moved.
+    let repeated = [
+        (12, shifted(100.0, 0.0, 0.0)),
+        (10, shifted(0.0, 30.0, 0.0)),
+    ];
+    let mut stored = IDENTITY_ROWS;
+    stored[1][3] = 3.0;
+    for (version, charged) in [(0, 1), (1, 0), (2, 0), (3, 1), (4, 1)] {
+        let (placed, losses) = project_chain(&moved, version, TURNED_30);
+        assert_rows(placed[1], shifted(0.0, 30.0, 0.0));
+        assert_eq!(frame_assumed(&losses), charged, "version {version}");
+        let (placed, losses) = project_chain(&repeated, version, stored);
+        assert_rows(placed[1], shifted(-100.0, 30.0, 0.0));
+        assert_eq!(frame_assumed(&losses), charged, "version {version}");
+    }
+    // Both frames are the same while the outer occurrence stands at identity, and a
+    // one-reference path names no containing occurrence.
+    for chain in [
+        &[(12, shifted(0.0, 0.0, 0.0)), (10, shifted(0.0, 5.0, 0.0))][..],
+        &[(10, shifted(0.0, 5.0, 0.0))],
+    ] {
+        let (_, losses) = project_chain(chain, 3, TURNED_30);
+        assert_eq!(frame_assumed(&losses), 0);
+    }
+}
+
+#[test]
+fn an_unsettled_table_form_keeps_its_losses() {
+    let charged = |losses: &[cadmpeg_ir::report::loss::LossNote], code: F3dLossCode| {
+        losses.iter().any(|loss| loss.code == code.kind())
+    };
+    for (version, references, entries, flags, version_assumed, frame_assumed) in [
+        (0, 2, 2, [1, 0], false, true),
+        (1, 2, 2, [1, 0], false, false),
+        (1, 3, 2, [1, 0], false, true),
+        (1, 2, 1, [1, 0], false, true),
+        (1, 2, 2, [0, 0], false, true),
+        (2, 1, 2, [1, 0], false, false),
+        (2, 1, 1, [1, 0], true, false),
+        (2, 2, 2, [1, 0], false, false),
+        (2, 3, 2, [1, 0], false, false),
+        (2, 4, 2, [1, 0], true, true),
+        (2, 2, 1, [1, 0], true, true),
+        (2, 2, 2, [0, 0], true, true),
+        (3, 2, 2, [1, 0], true, true),
+        (4, 2, 2, [1, 0], false, true),
+    ] {
+        // The stored placement (0, 5, 0) of the last occurrence differs from the one
+        // that the pose gives.
+        let mut chain = vec![(12, TURNED)];
+        chain.extend(
+            (13..)
+                .take(references)
+                .map(|record| (record, shifted(0.0, 0.0, 0.0))),
+        );
+        chain.truncate(references);
+        let last = chain.last_mut().unwrap();
+        *last = (10, shifted(0.0, 5.0, 0.0));
+        let (_, losses) = project_table(&chain, version, entries, flags, TURNED_30);
+        let form = (version, references, entries, flags);
+        assert_eq!(
+            charged(&losses, F3dLossCode::OperationPoseVersionAssumed),
+            version_assumed,
+            "{form:?}"
+        );
+        assert_eq!(
+            charged(&losses, F3dLossCode::OperationPoseFrameAssumed),
+            frame_assumed,
+            "{form:?}"
+        );
+    }
+}
+
+#[test]
+fn a_mirrored_outer_occurrence_gives_its_mirrored_inner_placement() {
+    // The outer placement takes x to 100 - x and the inner one takes x to -x, so the
+    // inner occurrence stands unmirrored at (100, 30, 0).
+    let mirror = |x: f64, y: f64| {
+        [
+            [-1.0, 0.0, 0.0, x],
+            [0.0, 1.0, 0.0, y],
+            [0.0, 0.0, 1.0, 0.0],
+        ]
+    };
+    let mut world = IDENTITY_ROWS;
+    world[0][3] = 10.0;
+    world[1][3] = 3.0;
+    let (placed, _) = project_chain(
+        &[(12, mirror(100.0, 0.0)), (10, mirror(0.0, 30.0))],
+        1,
+        world,
+    );
+    assert_rows(placed[0], mirror(100.0, 0.0));
+    assert_rows(placed[1], mirror(0.0, 30.0));
+}
+
+#[test]
+fn a_partial_path_under_a_component_placed_twice_keeps_the_stored_pose() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let (mut ir, poses) = model();
+    let template = ir.model.occurrences[0].clone();
+    let mut references = Vec::new();
+    for (at, record) in [10, 11, 12, 13].into_iter().enumerate() {
+        let mut reference = reference();
+        reference.id = format!("f3d:xref:reference#{at}-occurrence-0");
+        reference
+            .placement_source
+            .as_mut()
+            .unwrap()
+            .carrier_record_index = record;
+        references.push(reference);
+    }
+    // Two instances of 11 > 10, one below 12 and one below 13.
+    ir.model.occurrences = [
+        (0, 0.0),
+        (0, 0.0),
+        (1, 0.0),
+        (1, 0.0),
+        (2, 100.0),
+        (3, 200.0),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(at, (reference, x)): (usize, (usize, f64))| {
+        let mut occurrence = template.clone();
+        occurrence.id = format!("f3d:model:occurrence#{at}").try_into().unwrap();
+        occurrence.transform = Transform::affine(shifted(x, 0.0, 0.0));
+        occurrence.native_ref = cadmpeg_ir::native::native_record_id(&references[reference].id);
+        occurrence
+    })
+    .collect();
+    ir.model.product_definitions = crate::tree::owned_by(
+        &mut ir.model.occurrences,
+        &[Some(2), Some(3), Some(4), Some(5), None, None],
+    );
+    ir.native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(&ctx, "xref_references", &references)
+        .unwrap();
+    let before = ir.model.occurrences.clone();
+    let mut pose = poses.into_values().next().unwrap();
+    pose.path_record_indices = vec![11, 10];
+    pose.outer_record_index = Some(11);
+    let poses = BTreeMap::from([(references[0].id.clone(), pose)]);
+    let mut losses = Vec::new();
+    project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
+    assert_eq!(ir.model.occurrences, before);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, F3dLossCode::OperationPoseDisagrees.kind());
 }
