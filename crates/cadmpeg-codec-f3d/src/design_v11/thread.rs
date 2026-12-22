@@ -162,13 +162,13 @@ fn detail(
     source.assume(F3dLossCode::ThreadDetailNative, text);
 }
 
-/// Report each thread that names a hole whose feature does not state it.
-pub(super) fn unowned(
+/// The scopes of the threads that name a hole: first those whose hole feature
+/// states its thread, then the others.
+fn named_by_hole<'a>(
     features: &[Feature],
-    scopes: &[DesignParameterScope],
-    losses: &mut Vec<LossNote>,
-) {
-    let mut named = scopes
+    scopes: &'a [DesignParameterScope],
+) -> (Vec<&'a DesignParameterScope>, Vec<&'a DesignParameterScope>) {
+    let named = scopes
         .iter()
         .filter_map(|scope| {
             let hole = scope.thread_construction()?.form.hole_reference()?;
@@ -176,7 +176,7 @@ pub(super) fn unowned(
         })
         .collect::<Vec<_>>();
     if named.is_empty() {
-        return;
+        return (Vec::new(), Vec::new());
     }
     let tapped = features
         .iter()
@@ -190,8 +190,33 @@ pub(super) fn unowned(
         .filter(|scope| tapped.contains(scope.id.as_str()))
         .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
         .collect::<BTreeSet<_>>();
-    named.retain(|(hole, _)| !tapped.contains(hole));
-    losses.extend(named.into_iter().map(|(_, thread)| {
+    let (stated, unstated) = named
+        .into_iter()
+        .partition::<Vec<_>, _>(|(hole, _)| tapped.contains(hole));
+    let scopes = |named: Vec<(_, &'a DesignParameterScope)>| {
+        named.into_iter().map(|(_, scope)| scope).collect()
+    };
+    (scopes(stated), scopes(unstated))
+}
+
+/// The ids of the thread scopes whose hole feature states their thread. Such a
+/// scope has no feature of its own.
+pub(super) fn stated_by_hole<'a>(
+    features: &[Feature],
+    scopes: &'a [DesignParameterScope],
+) -> BTreeSet<&'a str> {
+    let (stated, _) = named_by_hole(features, scopes);
+    stated.into_iter().map(|scope| scope.id.as_str()).collect()
+}
+
+/// Report each thread that names a hole whose feature does not state it.
+pub(super) fn unowned(
+    features: &[Feature],
+    scopes: &[DesignParameterScope],
+    losses: &mut Vec<LossNote>,
+) {
+    let (_, unstated) = named_by_hole(features, scopes);
+    losses.extend(unstated.into_iter().map(|thread| {
         F3dLossCode::ThreadHoleNative.note(format!(
             "Thread {} retains its specification natively because its owning Hole has no admitted v11 construction.",
             thread.id

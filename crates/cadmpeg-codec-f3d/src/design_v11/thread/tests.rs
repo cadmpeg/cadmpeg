@@ -171,6 +171,66 @@ fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
 }
 
 #[test]
+fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
+    let mut stored = construction();
+    stored.form = DesignThreadForm::CompactExtended(crate::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
+    let hole = scope(DesignFeatureKind::Hole);
+    let thread = scope_at(DesignScopePayload::Thread(Some(stored)), 40);
+    let stated = Document::new([hole.clone(), thread.clone()]).stated();
+    let FeatureOperation::Hole(with_thread) = &stated.operation else {
+        panic!("expected a hole")
+    };
+    let mut without_thread = with_thread.clone();
+    without_thread.thread = None;
+    let entries = [&hole, &thread].map(|scope| crate::design::features::Feature {
+        scope,
+        id: crate::record_ids::neutral_feature_id(scope),
+        ordinal: u64::from(scope.record_index),
+        name: "Hole".into(),
+        suppressed: false,
+        sketch: None,
+    });
+    let records = crate::design_v11::records::Records {
+        design_parameter_scopes: vec![hole.clone(), thread.clone()],
+        ..Default::default()
+    };
+    let unprojected = |operation: FeatureOperation| {
+        let mut design = cadmpeg_ir::document::Design::default();
+        design.features.push(Feature {
+            id: entries[0].id.clone(),
+            name: None,
+            suppressed: None,
+            definition: cadmpeg_ir::design::feature::FeatureDefinition {
+                operation,
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: None,
+            native_ref: cadmpeg_ir::native::native_record_id(hole.id.clone()),
+        });
+        let mut losses = Vec::new();
+        crate::design_v11::gaps::report(&records, &entries, &design, &BTreeSet::new(), &mut losses);
+        losses
+            .into_iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureScopeUnprojected.kind())
+            .map(|loss| loss.message)
+            .collect::<Vec<_>>()
+    };
+    assert!(unprojected(FeatureOperation::Hole(with_thread.clone())).is_empty());
+    let [message] = &unprojected(FeatureOperation::Hole(without_thread))[..] else {
+        panic!("one note of the thread scope")
+    };
+    assert!(message.starts_with("1 "), "{message}");
+}
+
+#[test]
 fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
     const EPS_MM: f64 = 1e-9;
     let construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({

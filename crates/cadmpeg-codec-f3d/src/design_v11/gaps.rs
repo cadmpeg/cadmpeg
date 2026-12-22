@@ -35,9 +35,12 @@ pub(super) fn report(
                 .map(cadmpeg_ir::ids::Identity::as_str)
         })
         .collect::<HashSet<_>>();
+    let hole_threads =
+        super::thread::stated_by_hole(&design.features, &records.design_parameter_scopes);
     let missing_scopes = stored
         .iter()
-        .filter(|feature| !stated_scopes.contains(feature.scope.id.as_str()))
+        .map(|feature| feature.scope.id.as_str())
+        .filter(|scope| !stated_scopes.contains(scope) && !hole_threads.contains(scope))
         .count();
     if missing_scopes != 0 {
         losses.push(F3dLossCode::FeatureScopeUnprojected.note(format!(
