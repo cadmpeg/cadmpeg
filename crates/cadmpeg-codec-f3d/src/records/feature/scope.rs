@@ -2403,6 +2403,10 @@ pub(crate) enum DesignWorkPlaneInput {
     Entity(DesignWorkPlaneInputSelection),
     /// A recipe selection whose envelope holds one face or vertex recipe.
     Recipe(DesignWorkPlaneRecipeInput),
+    /// A sketch-profile selection (`4BD53E5A` v0) naming its owning sketch record.
+    SketchProfile(DesignWorkPlaneSketchProfileInput),
+    /// A persistent sketch-curve selection (`5A1BF548` v1, 45-byte identity record).
+    SketchCurve(DesignWorkPlaneSketchCurveInput),
 }
 
 impl DesignWorkPlaneInput {
@@ -2411,8 +2415,39 @@ impl DesignWorkPlaneInput {
         match self {
             Self::Entity(selection) => selection.record_index,
             Self::Recipe(recipe) => recipe.record_index,
+            Self::SketchProfile(profile) => profile.record_index,
+            Self::SketchCurve(curve) => curve.record_index,
         }
     }
+}
+
+/// A persistent sketch-curve selection (`5A1BF548` v1, 45-byte identity record)
+/// that a `WorkPlane` scope's reference table names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignWorkPlaneSketchCurveInput {
+    /// Record index of the selection in the scope's reference table.
+    pub(crate) record_index: u32,
+    /// Record index of the sketch placement that owns the curve.
+    pub(crate) sketch_placement_record: u64,
+    /// Persistent identity of the curve inside that sketch.
+    pub(crate) curve_identity: u64,
+    /// Byte offset of `sketch_placement_record` inside the identity record.
+    pub(crate) sketch_placement_offset: u64,
+}
+
+/// A sketch-profile selection (`4BD53E5A` v0) that a `WorkPlane` scope's
+/// reference table names: its record and the sketch record named by its paired
+/// nested record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignWorkPlaneSketchProfileInput {
+    /// Record index of the profile selection in the scope's reference table.
+    pub(crate) record_index: u32,
+    /// Record index of the sketch that owns the profile.
+    pub(crate) sketch_record_index: u32,
+    /// Byte offset of `sketch_record_index` inside the nested record.
+    pub(crate) sketch_record_offset: u64,
 }
 
 /// A recipe selection that a `WorkPlane` scope's reference table names: its
