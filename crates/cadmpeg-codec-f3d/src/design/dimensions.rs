@@ -344,10 +344,11 @@ fn repeated_measure_members(
 /// in `read` whose parameters have no constraint in `constraints` other than
 /// native ones and repeated measures, which it replaces. An offset of a frame of
 /// `searched`, which names one curve and not the other, replaces no repeated
-/// measure. Typed constraints that share an identity and differ are not added. A kept constraint with no driving state takes the driving state that
-/// `read` gives its parameter. Also returns the typed frames whose constraint
-/// differs from every kept constraint of its parameter, and those whose
-/// constraint replaces a repeated measure.
+/// measure. Typed constraints that share an identity and differ are not added.
+/// A kept constraint with no driving state takes the driving state that `read`
+/// gives its parameter. Also returns the typed frames whose constraint differs
+/// from every kept constraint of its parameter, and those whose constraint
+/// replaces a repeated measure.
 fn merge_typed_frame_constraints(
     mut constraints: Vec<crate::design::sketches::SketchConstraint>,
     read: Vec<crate::design::sketches::SketchConstraint>,
