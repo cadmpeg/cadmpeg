@@ -2778,7 +2778,10 @@ type token of a `moSheetMetal_c` record is a body record, and a record whose
 type token, up to its `<`, is that of a `moUiBend_c` record is a flattened
 bend. A record of the type token `Tab` in a history that holds a
 `moSMBaseFlange_c` record is a base flange added to an existing sheet
-(`sldprt:base_flange`). The decoder charges `design.sheet-kind-native` for these features.
+(`sldprt:base_flange`). A record of no bound class whose type token only
+`moFlatPattern_c` and `moTemplateFlatPattern_c` records of its history bear is
+a flat pattern (`sldprt:flat_pattern`); the shared token does not tell which of
+the two classes it has. The decoder charges `design.sheet-kind-native` for these features.
 
 A base flange consumes the `moProfileFeature_c` object that is the nearest
 object before it in the object stream. Objects are ordered by the offset of the
