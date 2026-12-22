@@ -33,6 +33,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::METRES_TO_MILLIMETRES;
 use crate::layout::component_mirror_plane as stored_plane;
+use crate::sole::sole;
 
 /// The `KeyWords` feature type of a component mirror.
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
@@ -290,11 +291,6 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
     named.then_some((feature, component))
 }
 
-fn only<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
-    let first = items.next()?;
-    items.next().is_none().then_some(first)
-}
-
 fn reversal_of(code: u16) -> Option<MirrorReversal> {
     match code {
         0 => Some(MirrorReversal::Z),
@@ -373,13 +369,13 @@ fn operands(
             "it does not have exactly one seed component",
         ));
     };
-    let seed = only(instances.iter().filter(|item| item.stamp == Some(stamp))).ok_or(
+    let seed = sole(instances.iter().filter(|item| item.stamp == Some(stamp))).ok_or(
         Untyped::Unjoined("its seed stamp does not name one placed component"),
     )?;
     let result = made
         .filter(|(feature, _)| *feature == listed.id)
         .and_then(|(_, component)| {
-            only(
+            sole(
                 instances
                     .iter()
                     .filter(|item| item.component == Some(component)),

@@ -605,7 +605,14 @@ pub(super) fn curve_list_header(payload: &[u8], offset: usize) -> Option<(u32, u
 /// Such a marker is a curve or a point of its sketch, whatever its u32 kind,
 /// and states no relation.
 pub(crate) fn record_markers(lane: &FeatureInputLane) -> HashSet<&str> {
-    let lists = SketchRecordLists::new(&lane.native_payload);
+    entity_markers(lane, &SketchRecordLists::new(&lane.native_payload))
+}
+
+/// The ids of the markers of `lane` that `lists` holds as entities.
+pub(crate) fn entity_markers<'a>(
+    lane: &'a FeatureInputLane,
+    lists: &SketchRecordLists,
+) -> HashSet<&'a str> {
     lane.sketch_entities
         .iter()
         .filter(|marker| {

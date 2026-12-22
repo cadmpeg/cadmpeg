@@ -21,11 +21,11 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Face, Region, Shell};
-use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::brep::attrib::NativeIdentity;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::hops::face_lists;
+use crate::resolved_features::sketch_projection::FacePlane;
 
 /// The faces of one hole's input state that carry its start list.
 pub(in crate::design_v11) struct StateCarriers<'a> {
@@ -43,14 +43,6 @@ pub(in crate::design_v11) struct CurrentFaces<'a> {
     pub(super) shells: &'a [Shell],
     pub(super) regions: &'a [Region],
 }
-
-/// How far from one the absolute cosine of two axes may be. The same bound
-/// `sketch::off_plane` uses for a surface normal along a sketch normal.
-const AXIS_ALONG: f64 = 1.0e-8;
-
-/// Origin-on-plane, relative to the larger coordinate, as for a sketch frame
-/// on a principal plane.
-const ORIGIN_ON_PLANE: f64 = 1.0e-9;
 
 /// The faces of `faces` that carry the list of `hole`'s one unresolved start
 /// pick, when the state holds at least one such face. The placement sketch is
@@ -391,20 +383,11 @@ fn placement_frame<'a>(
 /// Whether `plane` is the plane of `frame`: the normals are parallel, either
 /// way, and the frame origin lies on the plane.
 fn on_sketch(plane: &PlaneSurface, frame: &FrameValue) -> bool {
-    let axis = plane.frame().axis().as_raw();
-    let normal = frame.z_axis.as_raw();
-    let alignment = axis.x * normal.x + axis.y * normal.y + axis.z * normal.z;
-    if (alignment.abs() - 1.0).abs() > AXIS_ALONG {
-        return false;
-    }
-    let origin = plane.origin().get();
-    let at = frame.origin.get();
-    let distance =
-        (at.x - origin.x) * axis.x + (at.y - origin.y) * axis.y + (at.z - origin.z) * axis.z;
-    let scale = [origin.x, origin.y, origin.z, at.x, at.y, at.z]
-        .into_iter()
-        .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    distance.abs() <= LINEAR_RESOLUTION_MM.max(ORIGIN_ON_PLANE * scale)
+    let plane = FacePlane {
+        origin: plane.origin().get(),
+        normal: *plane.frame().axis().as_raw(),
+    };
+    plane.holds(frame.origin.get(), *frame.z_axis.as_raw())
 }
 
 /// State `face` as what the one pick of `selection` resolves to.

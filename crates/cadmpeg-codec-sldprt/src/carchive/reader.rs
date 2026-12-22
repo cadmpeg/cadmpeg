@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
+use crate::archive::clipped;
 use crate::layout::stream_end_trailer;
 
 /// Why a read stopped.
@@ -1257,36 +1258,43 @@ impl<'b> Reader<'b> {
         });
     }
 
+    /// The last seed list, when it is that of the object being read.
+    fn open_pattern_list(&mut self) -> Option<&mut PatternSeedList> {
+        let &(_, owner) = self.open.last()?;
+        self.pattern_seeds
+            .last_mut()
+            .filter(|list| list.at == owner)
+    }
+
     pub(crate) fn note_pattern_body_helper(&mut self, helper_byte: u8) {
-        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
-            if list.at == owner {
-                list.body_carrier = Some(PatternBodyCarrier {
-                    helper_byte,
-                    end: None,
-                });
-            }
+        if let Some(list) = self.open_pattern_list() {
+            list.body_carrier = Some(PatternBodyCarrier {
+                helper_byte,
+                end: None,
+            });
         }
     }
 
     pub(crate) fn note_pattern_body_end(&mut self, end: PatternBodyEnd) {
-        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
-            if let Some(carrier) = list.body_carrier.as_mut().filter(|_| list.at == owner) {
-                carrier.end = Some(end);
-            }
+        if let Some(carrier) = self
+            .open_pattern_list()
+            .and_then(|list| list.body_carrier.as_mut())
+        {
+            carrier.end = Some(end);
         }
     }
 
     pub(crate) fn note_pattern_body_sources(&mut self, at: usize, count: usize) {
-        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
-            if list.at == owner && list.seeds.is_empty() {
+        if let Some(list) = self.open_pattern_list() {
+            if list.seeds.is_empty() {
                 list.body_sources = Some((at, count));
             }
         }
     }
 
     pub(crate) fn note_pattern_axis_reference(&mut self, at: usize) {
-        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
-            if list.at == owner && list.axis.is_some() {
+        if let Some(list) = self.open_pattern_list() {
+            if list.axis.is_some() {
                 list.axis_reference = Some(at);
             }
         }
@@ -2220,11 +2228,7 @@ impl<'b> Reader<'b> {
 
     /// `n` bytes from `at`, clipped to the stream.
     pub(crate) fn slice(&self, at: usize, n: usize) -> &'b [u8] {
-        let start = at.min(self.b.len());
-        let end = at
-            .checked_add(n)
-            .map_or(self.b.len(), |end| end.min(self.b.len()));
-        &self.b[start..end]
+        clipped(self.b, at, n)
     }
 
     /// The byte at `at`.

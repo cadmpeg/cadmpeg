@@ -43,6 +43,22 @@ impl Parameter {
         }
     }
 
+    /// The length the parameter stores.
+    pub(crate) fn length(&self) -> Option<Length> {
+        match self.value {
+            Some(ParameterValue::Length(length)) => Some(length),
+            _ => None,
+        }
+    }
+
+    /// The angle the parameter stores.
+    pub(crate) fn angle(&self) -> Option<Angle> {
+        match self.value {
+            Some(ParameterValue::Angle(angle)) => Some(angle),
+            _ => None,
+        }
+    }
+
     /// The value the parameter stores, where it is one of `quantity`.
     pub(crate) fn stored(&self, quantity: Quantity) -> Option<&ParameterValue> {
         self.value

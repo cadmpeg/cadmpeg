@@ -1,4 +1,5 @@
 use super::*;
+use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 
 const TOLERANCE: f64 = 1.0e-12;

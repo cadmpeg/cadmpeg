@@ -2,9 +2,9 @@
 //! their prefix and placement, the reference dimension and the dimension tolerance.
 
 use super::{
-    before_named_string, f64s, isclass, isver, list, objat, u32s, ver_or, F64_ONE, FFFEFF,
-    LONG_REF_EXTRA, LONG_REF_MARK, PLACEMENT_GAPS, TOLERANCE_ZEROS, TOLERANCE_ZEROS_BEFORE_10000,
-    U16_LEN,
+    before_named_string, f64s, isclass, isver, list, objat, u32s, unicode_cstring_end, ver_or,
+    F64_ONE, FFFEFF, LONG_REF_EXTRA, LONG_REF_MARK, PLACEMENT_GAPS, TOLERANCE_ZEROS,
+    TOLERANCE_ZEROS_BEFORE_10000,
 };
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
 use crate::carchive::reader::{bad, Ptr, Reader, Res, Stop, V};
@@ -536,10 +536,10 @@ pub(crate) fn placement(r: &mut Reader<'_>) -> Res<()> {
         let Some(at) = r.find(&FFFEFF, r.p, r.p + PLACEMENT_SHORT_MAX) else {
             return Err(bad("feature dim placement: no short block"));
         };
-        let end = cstring_end(r, at)
-            .and_then(|first| cstring_end(r, first))
+        let end = unicode_cstring_end(r, at)
+            .and_then(|first| unicode_cstring_end(r, first))
             .and_then(|second| second.checked_add(12))
-            .and_then(|tail| cstring_end(r, tail));
+            .and_then(|tail| unicode_cstring_end(r, tail));
         if end.is_none_or(|end| end > r.len()) {
             return Err(bad("feature dim placement: short block strings"));
         }
@@ -597,7 +597,7 @@ pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
         r.skip(6);
         let mut end = r.p;
         for _ in 0..4 {
-            end = cstring_end(r, end).ok_or_else(|| bad("component dimension strings"))?;
+            end = unicode_cstring_end(r, end).ok_or_else(|| bad("component dimension strings"))?;
         }
         if !r.eq(end + 234, &FFFEFF) && !r.eq(end + 262, &FFFEFF) {
             return Err(bad("component dimension placement frame"));
@@ -622,25 +622,6 @@ pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
             Ok(None)
         }
     }
-}
-
-/// The end of the `CString` that starts at `at`, in either length form, or
-/// `None` where none starts there.
-fn cstring_end(reader: &Reader<'_>, at: usize) -> Option<usize> {
-    if !reader.eq(at, &FFFEFF) {
-        return None;
-    }
-    let length_at = at + FFFEFF.len();
-    let short = reader.byte(length_at).ok()?;
-    let (start, units) = if short == 0xff {
-        (
-            length_at + 1 + U16_LEN,
-            usize::from(reader.pu16(length_at + 1).ok()?),
-        )
-    } else {
-        (length_at + 1, usize::from(short))
-    };
-    start.checked_add(units.checked_mul(U16_LEN)?)
 }
 
 /// The zero bytes that open a sketch dimension handle written among a placement's values.
