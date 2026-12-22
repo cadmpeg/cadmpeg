@@ -91,24 +91,58 @@ impl<'a> States<'a> {
             ir.design.evaluations.len(),
             FastBuildHasher::default(),
         );
-        for evaluation in &ir.design.evaluations {
-            let Some(content) = &evaluation.content else {
-                continue;
-            };
-            layers.entry(evaluation.id.as_str()).or_insert_with(|| {
-                let mut removed = FastSet::with_capacity_and_hasher(
-                    content.delta.removed.len(),
-                    FastBuildHasher::default(),
-                );
-                for record in &content.delta.removed {
-                    removed.insert(Arena::of_record(record).1);
-                }
+        let build_layer = |evaluation: &'a Evaluation| -> Option<(&'a str, Layer<'a>)> {
+            let content = evaluation.content.as_ref()?;
+            let mut removed = FastSet::with_capacity_and_hasher(
+                content.delta.removed.len(),
+                FastBuildHasher::default(),
+            );
+            for record in &content.delta.removed {
+                removed.insert(Arena::of_record(record).1);
+            }
+            Some((
+                evaluation.id.as_str(),
                 Layer {
                     evaluation,
                     entities: entities(&content.delta.records),
                     removed,
+                },
+            ))
+        };
+        let eval_count = ir.design.evaluations.len();
+        let workers = cadmpeg_core::parallelism();
+        if workers > 1 && eval_count >= 16 {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let slots: Vec<std::sync::Mutex<Option<(&'a str, Layer<'a>)>>> = (0..eval_count)
+                .map(|_| std::sync::Mutex::new(None))
+                .collect();
+            let worker = || loop {
+                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if idx >= eval_count {
+                    break;
                 }
-            });
+                if let Some(entry) = build_layer(&ir.design.evaluations[idx]) {
+                    *slots[idx]
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(entry);
+                }
+            };
+            let helpers = (workers - 1).min(eval_count - 1);
+            cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
+            for slot in slots {
+                if let Some((id, layer)) = slot
+                    .into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                {
+                    layers.entry(id).or_insert(layer);
+                }
+            }
+        } else {
+            for evaluation in &ir.design.evaluations {
+                if let Some((id, layer)) = build_layer(evaluation) {
+                    layers.entry(id).or_insert(layer);
+                }
+            }
         }
         let has_extents = ir
             .design
