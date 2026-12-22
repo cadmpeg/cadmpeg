@@ -2,6 +2,7 @@
 //! Decode Fusion `.protein` appearance assets and bind them to B-rep bodies.
 //!
 //! Material and appearance semantics are defined in [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials).
+//! [`decode`] reads appearance records without resolving body bindings.
 //! [`decode_with_body_bindings`] joins Protein assets, Design assignments, ACT
 //! channels, and blob-qualified Design body-map bindings through the
 //! design-entity join backbone in
@@ -769,6 +770,19 @@ struct ScannedDesignBulkStream {
     body_map: Vec<BodyBinding>,
     body_appearances: BodyAppearances,
     presentations: Vec<BodyPresentation>,
+}
+
+/// Decode `.protein` assets and Design and ACT assignments without resolved
+/// Design body-map bindings.
+///
+/// The [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)
+/// Design body-map join is skipped. Use [`decode_with_body_bindings`] when the
+/// resolved map pairs are available.
+pub(crate) fn decode<'a>(
+    ctx: &DecodeContext<'a>,
+    scan: &ContainerScan<'a>,
+) -> Result<DecodedMaterials, CodecError> {
+    decode_with_body_bindings(ctx, scan, &[])
 }
 
 /// Decoded `.protein` appearance assets and ACT/face lookup tables, ready to

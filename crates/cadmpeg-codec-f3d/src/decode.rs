@@ -2397,11 +2397,7 @@ impl<'a> F3dDecodeSession<'a> {
                         &prereqs.design_material_assignments,
                         &prereqs.design_body_bindings,
                     )?,
-                    None => materials::decode_with_body_bindings(
-                        self.ctx,
-                        scan,
-                        &prereqs.design_body_bindings,
-                    )?,
+                    None => materials::decode(self.ctx, scan)?,
                 };
                 if decoded_materials.untyped_distance_properties != 0 {
                     self.untyped.insert(cadmpeg_core::decode::ArenaClass::Model);
