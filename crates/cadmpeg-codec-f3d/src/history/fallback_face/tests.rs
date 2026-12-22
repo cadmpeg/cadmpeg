@@ -294,6 +294,7 @@ fn the_nodes_of_a_recipe_share_one_numbering_of_its_operands() {
         .unwrap()
         .unwrap()
     });
+    // Every node names all three lanes; lane 2 names the bottom 40.
     let mut operand = operand(&[&[20], &[30], &[40]]);
     operand.recipe_nodes = (0..3)
         .map(|ordinal| DesignFaceRecipeNode {
@@ -304,7 +305,7 @@ fn the_nodes_of_a_recipe_share_one_numbering_of_its_operands() {
         })
         .collect();
     let numberings = crate::records::topology::face::count_prefix_numberings(|| {
-        assert_eq!(fit_of(&operand, &[10]), LaneFit::Touches);
+        assert_eq!(fit_of(&operand, &[10]), LaneFit::Apart(2));
     });
     assert_eq!(numberings, 1);
 }
