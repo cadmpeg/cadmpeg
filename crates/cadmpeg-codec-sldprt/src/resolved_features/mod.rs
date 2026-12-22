@@ -140,6 +140,7 @@ pub(crate) mod feature_sources;
 
 pub(crate) mod scalars;
 
+pub(crate) mod setbacks;
 pub(crate) mod sheet_classes;
 
 pub(crate) mod scale_tail;
