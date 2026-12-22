@@ -199,6 +199,33 @@ fn an_instance_without_a_record_keeps_its_placement_with_a_loss() {
 }
 
 #[test]
+fn a_record_among_several_instances_reports_that_a_moved_container_moves_the_instance() {
+    let (carriers, components) = fixture(2);
+    let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];
+    let moved = pose(EYE, [-1.0, 0.5, 9.0]);
+    let local = |decided: &Decided| {
+        let leaf = instance(&carriers, &[100, 500, 600]);
+        let occurrences = &decided.ir.model.occurrences;
+        let occurrence = occurrences.iter().find(|occurrence| occurrence.id == leaf);
+        occurrence.unwrap().transform.unwrap().rows()
+    };
+    let before = decide(&carriers, &components, &paths, &[]);
+    let decided = decide(
+        &carriers,
+        &components,
+        &paths,
+        &[(&LEAF_CHAIN[..1], moved), (&LEAF_CHAIN, tabled())],
+    );
+    assert_close(
+        decided.world(&instance(&carriers, &[100])),
+        millimetres(moved),
+    );
+    assert_close(local(&decided), local(&before));
+    let notes = decided.notes(F3dLossCode::OperationPoseNative);
+    assert!(matches!(notes[..], [note] if note.contains("moves the instance away")));
+}
+
+#[test]
 fn the_operation_table_decides_without_one_record_pose_of_the_present_chain() {
     let (carriers, components) = fixture(1);
     let leaf = instance(&carriers, &[100, 500, 600]);

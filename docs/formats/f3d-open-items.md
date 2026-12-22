@@ -49,7 +49,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** The matrix of a local component path with a superseded chain and the occurrence-envelope parent composition can select different poses. The saved-state relation must identify the current pose.
 
-**Note.** DR-1253 covers empty and multi-reference operation-table paths. DR-153 covers component-path discriminators.
+**Note.** Where an operation table differs from the record of an occurrence with several expanded instances, the decoder drops the table and keeps the local placement of each instance. A table that moves a containing occurrence then moves the instance away from its record; `assembly.operation-table-pose-native` names this case. An occurrence that has a record of three or more elements and no operation table moves with its container in the same way, and no loss names it. DR-1253 covers empty and multi-reference operation-table paths. DR-153 covers component-path discriminators.
 ### DR-1195. Locator prefix fields and inserted-source member paths
 
 **Question.** What field boundaries and semantics occupy bytes 39 through 55 of the version-four null-construction locator, and is there a stored alias for an old unmatched insertion key after a link is broken?

@@ -420,8 +420,13 @@ pub(crate) mod operation_pose {
                 return Ok(Some(table));
             };
             losses.push(F3dLossCode::OperationPoseNative.note(format!(
-                "occurrence {id}: the component-path record of its containing chain states another pose than its operation table and takes precedence; {} of {instances} instance(s) stand at such a record, any other keeps its stored placement",
-                followed.len()
+                "occurrence {id}: the component-path record of its containing chain states another pose than its operation table and takes precedence; {} of {instances} instance(s) stand at such a record, any other keeps its stored placement{}",
+                followed.len(),
+                if instances > 1 {
+                    "; the local placement of each instance stays, so a table that moves a containing occurrence moves the instance away from its record (DR-1244)"
+                } else {
+                    ""
+                }
             )));
             table.record = Some(*record);
             Ok((instances == 1).then_some(table))
