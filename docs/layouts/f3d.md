@@ -773,8 +773,9 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the primary indexed header |
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | In the shifted form, offsets 11 through 19 are zero |
-| 20 | 1 | `head` | `u8` | little | spec | offset 20 is `1`, offsets 21 through 24 are zero · value `1` |
-| 21 | 4 | `zero_run_4` | `bytes[4]` | little | spec | offset 20 is `1`, offsets 21 through 24 are zero |
+| 20 | 1 | `head` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero · value `1` |
+| 21 | 1 | `head_flag` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero |
+| 22 | 3 | `zero_run_3` | `bytes[3]` | little | spec | offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero |
 | 25 | 1 | `tangent_chain` | `u8` | little | spec | The Boolean is then at offset 25 |
 | 26 | 1 | `rounded_corners` | `u8` | little | spec | each later field lies four bytes after its offset above |
 

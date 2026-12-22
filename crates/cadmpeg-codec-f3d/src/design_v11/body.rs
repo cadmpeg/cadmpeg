@@ -1489,12 +1489,20 @@ fn assume_table(
     let Some(group) = group else {
         return;
     };
+    let outside = stored
+        .wall_slots
+        .as_ref()
+        .and_then(|slots| slots.outside.as_ref())
+        .map(|wall| wall.thickness_record_index);
     let table = source
         .scope
         .reference_members()
         .values()
         .copied()
-        .filter(|record| ![group.record_index, stored.thickness_record_index].contains(record));
+        .filter(|record| {
+            ![group.record_index, stored.thickness_record_index].contains(record)
+                && Some(*record) != outside
+        });
     if !table.eq(group.members().iter().map(|member| member.value)) {
         source.assume(
             F3dLossCode::FeatureShellTableMembersAssumed,
@@ -1548,7 +1556,7 @@ fn shell(
     let removed = source.group(DesignOperandRole::ROLE_0X10);
     let mut native_options = NativeOptions::new();
     let bodies = body_group.map(|group| source.members(Some(group), "the shelled bodies"));
-    if slots.is_none() {
+    if slots.is_none() || stored.prefix_flag.is_some() {
         assume_table(stored, removed.or(body_group), source);
     }
     if body_group.is_some() && removed.is_some() {

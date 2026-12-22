@@ -2660,7 +2660,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Question.** Do the fixed-length `Shell` frames with a Boolean at offset 21 store the fields of the wall-slot form?
 
-**Known.** `f3d.md` §3.1 reads offset 21 as the outward convention in the class-369/261 frame, and the decoder reads the same offset that way in the other fixed-length frames. The wall-slot form stores the tangent-chain Boolean at offset 21 and states the wall direction by which slot is present.
+**Known.** `f3d.md` §3.1 reads offset 21 as the outward convention in the class-369/261 frame, and the decoder reads the same offset that way in the other fixed-length frames. The unshifted cornered wall-slot form stores the tangent-chain Boolean at offset 21, and each wall-slot form states the wall direction by which slot is present.
 
 **Need.** Controlled frames of the fixed-length forms that vary the wall direction and the tangent chain independently, with result volumes.
 
@@ -3569,9 +3569,9 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-330. Shell table references outside the face-group members
 
-**Question.** What does an ordered reference of a compact `Shell` scope name when it is neither the face group, the wall scalar, nor a member of the face group?
+**Question.** What does an ordered reference of a compact or shifted `Shell` scope name when it is neither the face group, the wall scalar, nor a member of the face group?
 
-**Known.** `f3d.md` §3.1 "A u32 group count, that many marked group references" states that the table names the face group, the wall scalars, and at least one member of the face group. The decoder projects such a `Shell` from its wall slot and face group and reports `feature.shell-table-members-assumed` with the remaining references and the group members.
+**Known.** `f3d.md` §3.1 "A u32 group count, that many marked group references" states that the table names the face group, the wall scalars, and at least one other reference. The decoder projects such a `Shell` from its wall slot and face group and reports `feature.shell-table-members-assumed` with the remaining references and the group members.
 
 **Need.** A `Shell` scope whose remaining ordered references differ from its face-group members, with the result body that shows whether those references change the walls.
 
@@ -3597,17 +3597,17 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** `feature.surface-untrim-negative-extension-assumed` retains a negative scalar as signed neutral extension. `feature.surface-untrim-extension-unresolved` preserves the parsed frame when its scalar owner does not resolve uniquely. `feature.design-operand-omitted` reports a value whose millimetre conversion overflows.
 
-### DR-625. Corner byte of the shifted cornered Shell prefix
+### DR-625. Option bytes of the shifted Shell prefixes
 
-**Question.** Does the byte at offset 26 of the shifted cornered `Shell` prefix select rounded corners when it is `1`?
+**Question.** Do the bytes at offsets 25 and 26 of the shifted cornered `Shell` prefix store the tangent-chain and corner Booleans, is the inside slot first when offset 26 is `1`, and what does the Boolean at offset 21 of the shifted prefixes select?
 
-**Known.** `f3d.md` §3.1 "Both prefixes have a shifted form" gives the byte the position of the corner Boolean of the cornered prefix, four bytes later. The slots follow the byte in both forms, inside first. The unshifted prefix stores `1` for rounded corners. A new `Shell` with rounded corners uses the unshifted form, also after an edit of its thickness, of the timeline position, of its suppression, or of a feature before it.
+**Known.** `f3d.md` §3.1 "Both prefixes have a shifted form" gives the bytes at offsets 25 and 26 the positions of the tangent-chain and corner Booleans of the cornered prefix, four bytes later. The slots follow them, inside first when offset 26 is `0`. The unshifted prefix stores `1` for rounded corners. A new `Shell` with rounded corners uses the unshifted form, also after an edit of its thickness, of the timeline position, of its suppression, or of a feature before it.
 
-**Need.** A `Shell` with rounded corners in the shifted form, and the condition that makes a save use the shifted form.
+**Need.** Saves of one `Shell` in the shifted cornered form that change only the tangent chain and only the corner type, and the condition that makes a save use the shifted form.
 
 **Conflict.** None.
 
-**Note.** The decoder reads byte `1` as rounded corners with inside-first slots and reports `feature.shell-slot-order-assumed`.
+**Note.** The decoder reads offsets 25 and 26 of the shifted cornered prefix by their positions and reports `feature.shell-prefix-flag-assumed`. It keeps the Boolean at offset 21 in the `prefix_flag` field of the native `Shell` operation. When offset 26 is `1`, it reads the slots inside first and also reports `feature.shell-slot-order-assumed`. In the shifted compact prefix, the `feature.shell-prefix-flag-assumed` note names offset 21 when it stores `1`.
 
 ### DR-626. Simultaneous Shell face and body groups
 

@@ -265,7 +265,8 @@ struct WallSlotPrefix {
 
 /// Fields of a prefix before its wall slots.
 struct WallSlotFlags {
-    shifted: bool,
+    /// The Boolean after the head byte of a shifted prefix.
+    head_flag: Option<bool>,
     /// Offset of the Boolean from the primary header.
     chain_offset: usize,
     chain: bool,
@@ -301,12 +302,14 @@ impl WallSlotPrefix {
             1 => Some(true),
             _ => None,
         };
+        let mut head_flag = None;
         let (chain_offset, corners_offset) = if self.shifted {
             zero(shell_shifted::ZERO_RUN_9, shell_shifted::HEAD)?;
             if *bytes.get(at(shell_shifted::HEAD)?)? != shell_shifted::HEAD_VALUE {
                 return None;
             }
-            zero(shell_shifted::ZERO_RUN_4, shell_shifted::TANGENT_CHAIN)?;
+            head_flag = Some(flag(shell_shifted::HEAD_FLAG)?);
+            zero(shell_shifted::ZERO_RUN_3, shell_shifted::TANGENT_CHAIN)?;
             (shell_shifted::TANGENT_CHAIN, shell_shifted::ROUNDED_CORNERS)
         } else {
             zero(shell_slots::ZERO_RUN_10, shell_slots::TANGENT_CHAIN)?;
@@ -320,7 +323,7 @@ impl WallSlotPrefix {
         let slots = at(corners_offset)?.checked_add(usize::from(self.cornered))?;
         Some((
             WallSlotFlags {
-                shifted: self.shifted,
+                head_flag,
                 chain_offset,
                 chain: flag(chain_offset)?,
                 rounded_corners,
@@ -464,14 +467,15 @@ pub(super) fn exact_shell_wall_slots(
         && table.contains(&frame.group)
         && walls
             .iter()
-            .all(|(record, _)| *record != frame.group && table.contains(record));
+            .all(|(record, _)| *record != frame.group && table.contains(record))
+        && frame.inside.map(|(record, _)| record) != frame.outside.map(|(record, _)| record);
     let ordered = table.first() == Some(&frame.group)
         && walls
             .iter()
             .rev()
             .map(|(record, _)| record)
             .eq(table.iter().rev().take(walls.len()));
-    let in_order = frame.flags.rounded_corners.is_some() && !frame.flags.shifted;
+    let in_order = frame.flags.rounded_corners.is_some() && frame.flags.head_flag.is_none();
     if !listed || (in_order && !ordered) {
         return None;
     }
@@ -498,31 +502,52 @@ pub(super) fn exact_shell_wall_slots(
     };
     let outward_offset = u64::try_from(first_at).ok()?;
     let WallSlotFlags {
-        shifted,
+        head_flag,
         chain_offset,
         chain,
         rounded_corners,
     } = frame.flags;
+    let stored_at = |offset: usize| scope.byte_offset().checked_add(u64::try_from(offset).ok()?);
+    let head_note = if head_flag == Some(true) {
+        format!(
+            " The prefix also stores Boolean 1 at primary-header offset {} (DR-625).",
+            shell_shifted::HEAD_FLAG
+        )
+    } else {
+        String::new()
+    };
     let (wall_slots, prefix_flag) = if let Some(rounded_corners) = rounded_corners {
-        if shifted && rounded_corners {
-            losses.push(crate::loss::F3dLossCode::FeatureShellSlotOrderAssumed.note(format!(
-                "Shell scope {} stores byte 1 at primary-header offset {} of its shifted cornered prefix; it is read as rounded corners with inside-first wall slots (DR-625).",
-                scope.id,
-                shell_shifted::ROUNDED_CORNERS,
-            )));
-        }
+        let prefix_flag = match head_flag {
+            None => None,
+            Some(value) => {
+                let offset = stored_at(shell_shifted::HEAD_FLAG)?;
+                losses.push(crate::loss::F3dLossCode::FeatureShellPrefixFlagAssumed.note(format!(
+                    "Shell scope {} stores byte {} at primary-header offset {chain_offset} and byte {} at offset {} of its shifted cornered prefix; their positions select the tangent chain and the corner type (DR-625).{head_note}",
+                    scope.id,
+                    u8::from(chain),
+                    u8::from(rounded_corners),
+                    shell_shifted::ROUNDED_CORNERS,
+                )));
+                if rounded_corners {
+                    losses.push(crate::loss::F3dLossCode::FeatureShellSlotOrderAssumed.note(format!(
+                        "Shell scope {} stores byte 1 at primary-header offset {} of its shifted cornered prefix; its wall slots are read inside first (DR-625).",
+                        scope.id,
+                        shell_shifted::ROUNDED_CORNERS,
+                    )));
+                }
+                Some(direct_face::DesignShellPrefixFlag { value, offset })
+            }
+        };
         let slots = direct_face::DesignShellWallSlots {
             tangent_chain: chain,
             rounded_corners,
             outside: both,
         };
-        (Some(slots), None)
+        (Some(slots), prefix_flag)
     } else {
-        let offset = scope
-            .byte_offset()
-            .checked_add(u64::try_from(chain_offset).ok()?)?;
+        let offset = stored_at(chain_offset)?;
         losses.push(crate::loss::F3dLossCode::FeatureShellPrefixFlagAssumed.note(format!(
-            "Shell scope {} stores Boolean {} at byte {offset} (primary-header offset {chain_offset} of its compact prefix); the Shell option this Boolean selects is unresolved (DR-315), and the present wall slot sets the wall direction.",
+            "Shell scope {} stores Boolean {} at byte {offset} (primary-header offset {chain_offset} of its compact prefix); the Shell option this Boolean selects is unresolved (DR-315), and the present wall slot sets the wall direction.{head_note}",
             scope.id,
             u8::from(chain),
         )));

@@ -504,33 +504,54 @@ fn each_prefix_starts_its_slots_at_its_offset() {
 }
 
 #[test]
-fn the_shifted_cornered_prefix_states_its_flags_and_both_walls() {
-    for (tangent_chain, rounded_corners) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-        let mut fixture = prefixed(Prefix::Cornered, true, Some(INSIDE), Some(OUTSIDE));
-        fixture.tangent_chain = tangent_chain;
-        fixture.rounded_corners = rounded_corners;
-        let (operation, losses) = fixture.decode_with_losses();
-        let operation = operation.unwrap();
-        assert_eq!(operation.prefix_flag, None);
-        assert_eq!(losses.len(), usize::from(rounded_corners));
-        for loss in &losses {
+fn the_shifted_cornered_prefix_reads_its_flags_by_position_with_a_loss() {
+    use crate::loss::F3dLossCode;
+    for head_flag in [0, 1] {
+        for (tangent_chain, rounded_corners) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let mut fixture = prefixed(Prefix::Cornered, true, Some(INSIDE), Some(OUTSIDE));
+            fixture.tangent_chain = tangent_chain;
+            fixture.rounded_corners = rounded_corners;
+            fixture.corrupt = Some((21, head_flag));
+            let (operation, losses) = fixture.decode_with_losses();
+            let operation = operation.unwrap();
             assert_eq!(
-                loss.code,
-                crate::loss::F3dLossCode::FeatureShellSlotOrderAssumed.kind()
+                operation.prefix_flag,
+                Some(DesignShellPrefixFlag {
+                    value: head_flag == 1,
+                    offset: 21,
+                })
             );
-            assert!(loss.message.contains("offset 26"), "{}", loss.message);
-            assert!(loss.message.contains("DR-625"), "{}", loss.message);
+            let mut expected = vec![F3dLossCode::FeatureShellPrefixFlagAssumed.kind()];
+            if rounded_corners == 1 {
+                expected.push(F3dLossCode::FeatureShellSlotOrderAssumed.kind());
+            }
+            assert_eq!(
+                losses
+                    .iter()
+                    .map(|loss| loss.code.clone())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            let message = &losses[0].message;
+            assert!(
+                message.contains(&format!(
+                    "byte {tangent_chain} at primary-header offset 25 and byte {rounded_corners} at offset 26"
+                )),
+                "{message}"
+            );
+            assert_eq!(message.contains("offset 21"), head_flag == 1, "{message}");
+            let slots = operation.wall_slots.unwrap();
+            assert_eq!(slots.tangent_chain, tangent_chain == 1);
+            assert_eq!(slots.rounded_corners, rounded_corners == 1);
+            assert_eq!(slots.outside.unwrap().thickness_record_index, OUTSIDE);
         }
-        let slots = operation.wall_slots.unwrap();
-        assert_eq!(slots.tangent_chain, tangent_chain == 1);
-        assert_eq!(slots.rounded_corners, rounded_corners == 1);
-        assert_eq!(slots.outside.unwrap().thickness_record_index, OUTSIDE);
     }
     for (offset, value) in [
         (11, 1),
         (20, 0),
         (20, 2),
-        (21, 1),
+        (21, 2),
+        (22, 1),
         (24, 1),
         (25, 2),
         (26, 2),
@@ -538,6 +559,34 @@ fn the_shifted_cornered_prefix_states_its_flags_and_both_walls() {
         let mut fixture = prefixed(Prefix::Cornered, true, Some(INSIDE), None);
         fixture.corrupt = Some((offset, value));
         assert_eq!(fixture.decode(), None, "offset {offset}");
+    }
+}
+
+#[test]
+fn the_shifted_compact_prefix_names_a_set_boolean_after_its_head() {
+    let mut fixture = prefixed(Prefix::Compact, true, Some(INSIDE), None);
+    fixture.corrupt = Some((21, 1));
+    let (operation, losses) = fixture.decode_with_losses();
+    assert_eq!(operation.unwrap().thickness_record_index, INSIDE);
+    assert_eq!(losses.len(), 1);
+    assert!(
+        losses[0]
+            .message
+            .contains("Boolean 1 at primary-header offset 21"),
+        "{}",
+        losses[0].message
+    );
+}
+
+#[test]
+fn two_walls_need_two_scalars_and_a_further_reference() {
+    for shifted in [false, true] {
+        let mut same = prefixed(Prefix::Cornered, shifted, Some(INSIDE), Some(INSIDE));
+        same.table = vec![GROUP, MEMBER, INSIDE, INSIDE];
+        assert_eq!(same.decode(), None);
+        let mut no_other = prefixed(Prefix::Cornered, shifted, Some(INSIDE), Some(OUTSIDE));
+        no_other.table = vec![GROUP, INSIDE, OUTSIDE];
+        assert_eq!(no_other.decode(), None);
     }
 }
 

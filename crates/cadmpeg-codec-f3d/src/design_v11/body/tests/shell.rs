@@ -2,7 +2,9 @@
 
 use super::{face_at, group, picks, scope, state, Document};
 use crate::loss::F3dLossCode;
-use crate::records::feature::direct_face::{DesignShellOperation, DesignShellWallSlots};
+use crate::records::feature::direct_face::{
+    DesignShellOperation, DesignShellOutsideWall, DesignShellPrefixFlag, DesignShellWallSlots,
+};
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::ReferenceRun;
 use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
@@ -90,6 +92,53 @@ fn shell_removed_face_group_selection_supplies_input_witness_and_sides() {
             ))
         );
     }
+}
+
+#[test]
+fn a_shifted_shell_reports_table_references_outside_its_group() {
+    let noted = |shifted: bool, table: &[u32]| {
+        let mut shell_scope = scope(DesignFeatureKind::Shell);
+        let DesignScopePayloadMut::Shell(slot) = shell_scope.payload_mut() else {
+            panic!("shell scope")
+        };
+        *slot = Some(DesignShellOperation {
+            thickness: cadmpeg_ir::scalar::PositiveReal::new(0.25).unwrap(),
+            thickness_record_index: 93,
+            thickness_offset: 0,
+            outward: false,
+            outward_offset: 0,
+            wall_slots: Some(DesignShellWallSlots {
+                tangent_chain: false,
+                rounded_corners: false,
+                outside: Some(DesignShellOutsideWall {
+                    thickness: cadmpeg_ir::scalar::PositiveReal::new(0.5).unwrap(),
+                    thickness_record_index: 94,
+                    thickness_offset: 0,
+                }),
+            }),
+            prefix_flag: shifted.then_some(DesignShellPrefixFlag {
+                value: false,
+                offset: 21,
+            }),
+            auxiliary_references: Vec::new(),
+        });
+        shell_scope
+            .try_edit(|draft| {
+                draft.reference_members = ReferenceRun::unlocated(table.to_vec());
+                draft.layout_fixture_references();
+                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        Document::new([shell_scope])
+            .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X10)])
+            .stated()
+            .noted(F3dLossCode::FeatureShellTableMembersAssumed)
+    };
+    assert!(!noted(true, &[100, 101, 93, 94]));
+    assert!(noted(true, &[100, 95, 93, 94]));
+    assert!(!noted(false, &[100, 101, 93, 94]));
 }
 
 fn body_shell() -> Document {

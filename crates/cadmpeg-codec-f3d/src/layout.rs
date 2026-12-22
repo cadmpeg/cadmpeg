@@ -866,8 +866,10 @@ pub(crate) mod shell_shifted_wall_slot_scope_prefix {
     pub(crate) const HEAD: usize = 20;
     /// Stated value of `head` (`u8`). Spec §3.1.
     pub(crate) const HEAD_VALUE: u8 = 1;
-    /// Offset of `zero_run_4` (`bytes[4]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_4: usize = 21;
+    /// Offset of `head_flag` (`u8`). Spec §3.1.
+    pub(crate) const HEAD_FLAG: usize = 21;
+    /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_3: usize = 22;
     /// Offset of `tangent_chain` (`u8`). Spec §3.1.
     pub(crate) const TANGENT_CHAIN: usize = 25;
     /// Offset of `rounded_corners` (`u8`). Spec §3.1.

@@ -1201,9 +1201,9 @@ pub(crate) enum F3dLossCode {
     FeatureShellTableMembersAssumed,
     FeatureShellRemovedFacesAssumed,
     FeatureShellGroupRolesAssumed,
-    /// A compact `Shell` prefix stores a Boolean before its wall slots whose Shell option is unresolved.
+    /// A compact or shifted `Shell` prefix stores a Boolean whose Shell option is unresolved or read by its position.
     FeatureShellPrefixFlagAssumed,
-    /// A shifted cornered `Shell` prefix stores corner byte `1`, whose meaning and slot order are assumed.
+    /// A shifted cornered `Shell` prefix stores corner byte `1`, and its wall-slot order is assumed.
     FeatureShellSlotOrderAssumed,
     /// `SurfaceTrim` group members without a decoded operand record project by group role.
     FeatureTrimMemberTypeAssumed,
