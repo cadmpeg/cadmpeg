@@ -322,9 +322,12 @@ fn oversized_serialized_lane_is_declined_before_geometry_work() {
             source_object: None,
         });
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        let points = vec![Point3::new(0.0, 0.0, 0.0); MAX_SUPPORT_UV_SAMPLES + 1];
-        let values =
-            SupportUvLane::new(vec![[0.0, 0.0]; MAX_SUPPORT_UV_SAMPLES + 1], points.len()).unwrap();
+        let points = [Point3::new(0.0, 0.0, 0.0)].repeat(MAX_SUPPORT_UV_SAMPLES + 1);
+        let values = SupportUvLane::new(
+            [[0.0, 0.0]].repeat(MAX_SUPPORT_UV_SAMPLES + 1),
+            points.len(),
+        )
+        .unwrap();
         let geometry_budget = GeometryWorkBudget::from_context(geometry_ctx, 1);
 
         assert!(!support_uv_lane_matches_surface_with_budget(

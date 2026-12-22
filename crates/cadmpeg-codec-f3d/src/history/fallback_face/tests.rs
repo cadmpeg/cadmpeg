@@ -284,6 +284,33 @@ fn a_one_clause_node_names_its_lanes() {
 }
 
 #[test]
+fn the_nodes_of_a_recipe_share_one_numbering_of_its_operands() {
+    use crate::records::topology::face::DesignFaceRecipeNode;
+    let structure = crate::test_support::with_decode_context(|ctx| {
+        crate::design::decode::operands::recipe_structure::face_recipe_structure(
+            ctx,
+            &[2, -1, 2, -1, 1, -1, 2, 0, -1, 1, -1, 0, 0, -1],
+        )
+        .unwrap()
+        .unwrap()
+    });
+    // Every node names all three lanes; lane 2 names the bottom 40.
+    let mut operand = operand(&[&[20], &[30], &[40]]);
+    operand.recipe_nodes = (0..3)
+        .map(|ordinal| DesignFaceRecipeNode {
+            byte_offset: 12 * ordinal,
+            end_byte_offset: 12 * (ordinal + 1),
+            program: Vec::new(),
+            recipe_structure: Some(structure.clone()),
+        })
+        .collect();
+    let numberings = crate::records::topology::face::count_prefix_numberings(|| {
+        assert_eq!(fit_of(&operand, &[10]), LaneFit::Apart(2));
+    });
+    assert_eq!(numberings, 1);
+}
+
+#[test]
 fn a_parsed_node_with_an_ordinal_outside_the_operands_names_no_lane() {
     use crate::records::topology::face::DesignFaceRecipeNode;
     // Lane 0 touches the top 10; lane 1 names the bottom 40.
