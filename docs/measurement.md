@@ -213,7 +213,7 @@ Each coedge resolves its parameter-plane image from the first applicable source:
 
 1. A pole segment (degenerate coedge whose vertex lies at a carrier singularity).
 2. Its pcurve uses, selecting the first candidate interval whose ends match within `max(allowance, pcurve_fit_tol)` from the use range, pcurve range, trim range, edge interval/negation, pcurve domain, or Newton recovery. Closed coedges align their departure tangent with the 3D curve when available; reversed chains emit `boundary.pcurve-order`.
-3. Its 3D curve interval inverted onto the carrier.
+3. Its 3D curve interval inverted onto the carrier. On an analytic carrier, the parameter velocity is the derivative of the inversion at the curve point, so the image closes where the curve stands off the surface within tolerance.
 
 When both a pcurve and a 3D curve exist, Gauss-Kronrod node images must follow the 3D curve monotonically within `max(allowance, pcurve_fit_tol)`; otherwise evaluation fails with `boundary.pcurve-curve-mismatch`. `coedges[].uv_source` records the chosen source. Curve-less edges derive length and bounding box from their first coedge's pcurve mapped through its surface.
 

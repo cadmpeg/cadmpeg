@@ -104,7 +104,8 @@ fn removed_face_selection(
 
 /// The role-`0x10` group, input state ID, and transition-derived removed face
 /// slots of one `Shell` scope, where its thickness and transition prove them.
-struct ShellWallSelection {
+pub(crate) struct ShellWallSelection {
+    scope_id: String,
     group_index: usize,
     previous_state_id: i64,
     faces: Vec<i64>,
@@ -160,6 +161,7 @@ fn find_shell_wall_selection(
         &*history.topology(state)?,
     )?;
     Some(ShellWallSelection {
+        scope_id: scope.id.clone(),
         group_index,
         previous_state_id: previous.state_id,
         faces,
@@ -192,41 +194,71 @@ fn all_members_have_unique_resolved_face(
 }
 
 /// Bind each `Shell` removed-face group whose recipes do not resolve to the
-/// removed faces proven by wall comparison across its input-to-output transition.
+/// removed faces proven by wall comparison across its input-to-output transition,
+/// returning the computed selections for reuse when reporting wall-vs-recipe losses.
 pub(crate) fn bind_shell_wall_selections(
     scopes: &[DesignParameterScope],
     groups: &mut [DesignConstructionOperandGroup],
     operands: &[DesignFaceOperand],
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
-) {
+) -> Vec<ShellWallSelection> {
+    let mut selections = Vec::new();
     for scope in scopes {
         let Some(selection) = find_shell_wall_selection(scope, groups, scope_histories, histories)
         else {
             continue;
         };
         let group = &mut groups[selection.group_index];
-        if group.selected.is_some() || all_members_have_unique_resolved_face(group, operands) {
-            continue;
+        if group.selected.is_none() && !all_members_have_unique_resolved_face(group, operands) {
+            let filled = match selection.faces.as_slice() {
+                [slot] => Some(*slot),
+                _ => None,
+            };
+            let member_slots = group.members().iter().map(|_| filled).collect();
+            group.selected = Some(DesignGroupSelection {
+                entity: DesignGroupEntity::Face,
+                state_id: selection.previous_state_id,
+                slots: selection.faces.clone(),
+                member_slots,
+                inferred: false,
+                member_evidence: Vec::new(),
+            });
         }
-        let filled = match selection.faces.as_slice() {
-            [slot] => Some(*slot),
-            _ => None,
-        };
-        let member_slots = group.members().iter().map(|_| filled).collect();
-        group.selected = Some(DesignGroupSelection {
-            entity: DesignGroupEntity::Face,
-            state_id: selection.previous_state_id,
-            slots: selection.faces,
-            member_slots,
-            inferred: false,
-            member_evidence: Vec::new(),
-        });
+        selections.push(selection);
     }
+    selections
+}
+
+/// A loss for each Shell scope whose face recipes and whose walls select
+/// different removed faces, reusing selections from [`bind_shell_wall_selections`].
+pub(crate) fn losses_from_selections(
+    selections: &[ShellWallSelection],
+    groups: &[DesignConstructionOperandGroup],
+    operands: &[DesignFaceOperand],
+) -> Vec<LossNote> {
+    selections
+        .iter()
+        .filter_map(|selection| {
+            let group = groups.get(selection.group_index)?;
+            let recipes = crate::design::face_resolve::historical_face_group_slots(
+                group,
+                operands,
+                crate::design::face_resolve::FaceGroupMembers::Resolved,
+            )?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+            if recipes.is_empty() {
+                return None;
+            }
+            dispute(&selection.scope_id, &recipes, &selection.faces)
+        })
+        .collect()
 }
 
 /// A loss for each Shell scope whose face recipes and whose walls select
 /// different removed faces.
+#[cfg(test)]
 pub(crate) fn losses(
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
@@ -234,22 +266,11 @@ pub(crate) fn losses(
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
 ) -> Vec<LossNote> {
-    let read = |scope: &DesignParameterScope| {
-        let selection = find_shell_wall_selection(scope, groups, scope_histories, histories)?;
-        let group = &groups[selection.group_index];
-        let recipes = crate::design::face_resolve::historical_face_group_slots(
-            group,
-            operands,
-            crate::design::face_resolve::FaceGroupMembers::Resolved,
-        )?
-        .into_iter()
-        .collect::<BTreeSet<_>>();
-        if recipes.is_empty() {
-            return None;
-        }
-        dispute(&scope.id, &recipes, &selection.faces)
-    };
-    scopes.iter().filter_map(read).collect()
+    let selections: Vec<_> = scopes
+        .iter()
+        .filter_map(|scope| find_shell_wall_selection(scope, groups, scope_histories, histories))
+        .collect();
+    losses_from_selections(&selections, groups, operands)
 }
 
 fn dispute(scope: &str, recipes: &BTreeSet<i64>, walls: &[i64]) -> Option<LossNote> {

@@ -231,15 +231,15 @@ pub(super) fn rectangular(
         }
         let direction = generated.or(direction);
         if stored.distribution().is_none()
+            && stored.instances().is_none()
             && active[axis]
-            && record.or_else(|| stored.directions().first()).is_some_and(|record| record.distance_type == 10)
             && !source.assumed.iter().any(|loss| {
                 loss.code == F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.kind()
             })
         {
             source.assume(
                 F3dLossCode::FeatureRectangularPatternDistanceFormAssumed,
-                "a distance is read as the distance from the seed to the last instance, and no distribution block states its form",
+                "no distribution block and no generated instance states whether a distance is a spacing or a total extent, and it is read as a spacing",
             );
         }
         run(stored, axis, record, direction, source)
@@ -444,12 +444,11 @@ fn run(
     direction: Option<UnitVector3>,
     source: &mut Source<'_>,
 ) -> Option<LinearRun> {
-    let adjacent = match stored.distribution() {
-        Some(distribution) => !distribution.total_extent.value,
-        None => record
-            .or_else(|| stored.directions().first())
-            .is_some_and(|record| record.distance_type == 7),
-    };
+    // Generated instances are found by the distance from the seed to the last one.
+    let adjacent = stored.distribution().map_or_else(
+        || stored.instances().is_none(),
+        |distribution| !distribution.total_extent.value,
+    );
     let count = [stored.u_count(), stored.v_count()][axis];
     let extent = [stored.u_extent(), stored.v_extent()][axis].abs() * MM_PER_CM;
     let distance = source.owned(

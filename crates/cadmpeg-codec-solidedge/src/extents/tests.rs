@@ -906,3 +906,37 @@ fn an_extrusion_without_a_readable_profile_marks_members() {
         .iter()
         .any(|code| code == "feature.extent-unread"));
 }
+
+#[test]
+fn external_key_point_keeps_the_stored_vertex_witness() {
+    let result = extrusion(
+        EXTRUDE,
+        72.0,
+        2.0,
+        Slot::ExternalKeyPoint(Some([0.003, 0.004, 0.02])),
+    );
+    let Limit::ToPoint(point) = one_sided(extrude_of(&result)) else {
+        panic!("expected point limit")
+    };
+    assert!((point.resolved.as_ref().unwrap().get().z - 20.0).abs() < EPS_VALUE);
+    assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}
+
+#[test]
+fn a_key_point_external_reference_stays_unresolved_without_a_proven_vertex() {
+    let result = extrusion(EXTRUDE, 72.0, 2.0, Slot::ExternalKeyPoint(None));
+    assert!(matches!(
+        result.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.extent-unread"
+            && loss
+                .message
+                .contains("limiting vertex has no finite point of the vertex class")));
+    assert!(!codes(&result).contains(&"feature.key-point-pick-assumed".to_owned()));
+}

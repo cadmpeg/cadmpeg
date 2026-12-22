@@ -199,6 +199,11 @@ class RunTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual([(binary.name, binary.tests) for binary in planned], [('big', 3), ('small', 1)])
 
+    def test_a_build_without_a_test_fails_the_run(self):
+        status, output, _ = self.plan_and_run({'crate': []})
+        self.assertEqual(status, 1)
+        self.assertIn('No built binary has a test.', output)
+
     def test_slow_tests_are_listed_with_their_times(self):
         status, output, _ = self.plan_and_run({'crate': ['a::passes', 'a::slow']})
         self.assertEqual(status, 0)

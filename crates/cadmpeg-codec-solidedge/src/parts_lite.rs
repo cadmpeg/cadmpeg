@@ -63,6 +63,41 @@ pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
     states
 }
 
+/// What the body entries state about the design bodies of the document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DesignEntries {
+    /// The stream holds no body entry.
+    Absent,
+    /// The one body entry states the first design body.
+    Sole,
+    /// The entries state another body, or one of them does not read.
+    Unproved,
+}
+
+/// The design bodies that the marked body entries state.
+pub(crate) fn design_entries(bytes: &[u8]) -> DesignEntries {
+    let mut marker = [0_u8; 8];
+    marker[..4].copy_from_slice(&entry::MAGIC_VALUE);
+    marker[4..].copy_from_slice(&entry::MARKER_WORD_VALUE.to_le_bytes());
+    let mut found = DesignEntries::Absent;
+    let mut from = 0;
+    while let Some(start) = next_entry(bytes, from, marker) {
+        match View::u32_le_at(bytes, start + entry::KIND) {
+            Some(KIND_DESIGN)
+                if found == DesignEntries::Absent && body_entry(bytes, start).is_some() =>
+            {
+                found = DesignEntries::Sole;
+            }
+            Some(KIND_DESIGN | KIND_ADDED_DESIGN | KIND_CONSTRUCTION) | None => {
+                return DesignEntries::Unproved;
+            }
+            Some(_) => {}
+        }
+        from = start + 1;
+    }
+    found
+}
+
 /// The start of the first entry marker at or after `from`.
 fn next_entry(bytes: &[u8], from: usize, marker: [u8; 8]) -> Option<usize> {
     let tail = bytes.get(from..)?;
@@ -110,7 +145,7 @@ fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{display_states, entries};
+    use super::{design_entries, display_states, entries, DesignEntries};
     use crate::test_support::body_entry;
 
     #[test]
@@ -174,5 +209,20 @@ mod tests {
             display_states(&bytes).into_iter().collect::<Vec<_>>(),
             [(4, false), (5, true)]
         );
+    }
+    #[test]
+    fn one_design_entry_states_one_design_body() {
+        let bytes = body_entry(0x0010_0800, 1, 1, "Body");
+        assert_eq!(design_entries(&bytes), DesignEntries::Sole);
+        assert_eq!(design_entries(b""), DesignEntries::Absent);
+    }
+
+    #[test]
+    fn additional_design_and_construction_entries_prevent_proof() {
+        for kind in [2, 15] {
+            let mut bytes = body_entry(0x0010_0800, 1, 1, "Body");
+            bytes.extend(body_entry(0x0010_0800, kind, 2, "Other"));
+            assert_eq!(design_entries(&bytes), DesignEntries::Unproved);
+        }
     }
 }

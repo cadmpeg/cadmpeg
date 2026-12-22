@@ -675,7 +675,12 @@ impl<'ir> Piece<'ir> {
             (Chart::Canal(canal), None) if !singular => {
                 canal.foot_partials(eval, lifted, point, tangent)?
             }
-            (_, None) => (chart.partials(eval, lifted[0], lifted[1])?, None),
+            (_, None) => (
+                chart.partials(eval, lifted[0], lifted[1])?,
+                (!singular)
+                    .then(|| chart.closed_inversion_velocity(point, tangent))
+                    .flatten(),
+            ),
         };
         let duv = match foot_velocity {
             Some(duv) => duv,

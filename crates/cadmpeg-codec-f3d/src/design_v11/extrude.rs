@@ -1036,8 +1036,8 @@ fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mu
     }
     if let Some(word) = prologue.opaque_distance_word() {
         losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
-            "Extrude {feature} reads the stored blind distance with an opaque word {:#010x} at offset {} (DR-819).",
-            word.value, word.byte_offset
+            "Extrude {feature} reads the stored blind distance with an unspecified word at offset {} (DR-819).",
+            word.byte_offset
         )));
     }
 }
