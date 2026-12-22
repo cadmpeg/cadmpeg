@@ -68,13 +68,14 @@ fn run_indexed_chunks<T: Send>(
 pub(in crate::validate) fn check_coedge_pairing(
     ir: &CadIr,
     findings: &mut Vec<Finding>,
+    workers: Option<usize>,
 ) -> Result<(), CodecError> {
     let coedges = &ir.geometry.coedges;
     let n = coedges.len();
     if n == 0 {
         return Ok(());
     }
-    let workers = cadmpeg_core::parallelism();
+    let workers = workers.unwrap_or_else(cadmpeg_core::parallelism);
     let mut by_id: FastMap<&str, u32> =
         HashMap::with_capacity_and_hasher(n, FastBuildHasher::default());
     for (idx, coedge) in coedges.iter().enumerate() {
@@ -312,8 +313,12 @@ pub(in crate::validate) fn check_coedge_pairing(
     Ok(())
 }
 
-pub(in crate::validate) fn check_wire_topology(ir: &CadIr, findings: &mut Vec<Finding>) {
-    let workers = cadmpeg_core::parallelism();
+pub(in crate::validate) fn check_wire_topology(
+    ir: &CadIr,
+    findings: &mut Vec<Finding>,
+    workers: Option<usize>,
+) {
+    let workers = workers.unwrap_or_else(cadmpeg_core::parallelism);
     let mut coedge_edges: FastSet<&str> =
         HashSet::with_capacity_and_hasher(ir.geometry.coedges.len(), FastBuildHasher::default());
     for coedge in &ir.geometry.coedges {
@@ -616,7 +621,11 @@ fn dup_check<'a>(
 /// owner, and each child is listed by the owner its parent pointer names: a
 /// region's `shells`, a face's `loops`, and a loop ring's `coedges` (D29). A
 /// shell's `members` name each wire edge, free vertex, and cage once.
-pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &mut Vec<Finding>) {
+pub(in crate::validate) fn check_child_list_reciprocity(
+    ir: &CadIr,
+    findings: &mut Vec<Finding>,
+    workers: Option<usize>,
+) {
     let run_regions_shells = || -> (Vec<Finding>, Vec<Finding>) {
         let mut parent_out = Vec::new();
         let mut child_out = Vec::new();
@@ -838,7 +847,7 @@ pub(in crate::validate) fn check_child_list_reciprocity(ir: &CadIr, findings: &m
     };
 
     let total = ir.geometry.coedges.len() + ir.geometry.loops.len() + ir.geometry.faces.len();
-    let workers = cadmpeg_core::parallelism();
+    let workers = workers.unwrap_or_else(cadmpeg_core::parallelism);
     let (mut d0, mut d1, mut d2) = if total >= 4096 && workers >= 2 {
         let next = AtomicUsize::new(0);
         let slot0 = Mutex::new(None);
@@ -990,6 +999,7 @@ const VERTEX_TAG: u64 = 1_u64 << 63;
 pub(in crate::validate) fn check_shell_connectivity(
     index: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
+    workers: Option<usize>,
 ) {
     let ir = index.ir();
     let faces = &ir.geometry.faces;
@@ -1090,7 +1100,7 @@ pub(in crate::validate) fn check_shell_connectivity(
     }
     let child_lists = index.child_lists();
     let shells = &ir.geometry.shells;
-    let workers = cadmpeg_core::parallelism();
+    let workers = workers.unwrap_or_else(cadmpeg_core::parallelism);
     let dense_edge_len = index_from_u32(next_edge_id);
     let dense_vert_len = index_from_u32(next_vertex_id);
     let run_range = |start: usize, end: usize, out: &mut Vec<Finding>| {
@@ -1250,6 +1260,7 @@ pub(in crate::validate) fn check_shell_connectivity(
 pub(in crate::validate) fn check_solid_edge_uses(
     index: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
+    workers: Option<usize>,
 ) {
     use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
     use crate::topology::{BodyKind, EdgeCarrier};
@@ -1347,7 +1358,7 @@ pub(in crate::validate) fn check_solid_edge_uses(
             }
         }
     };
-    let workers = cadmpeg_core::parallelism();
+    let workers = workers.unwrap_or_else(cadmpeg_core::parallelism);
     if bodies.len() >= 16 && workers > 1 {
         for mut chunk in run_indexed_chunks(bodies.len(), 8, workers, |s, e| {
             let mut local = Vec::new();

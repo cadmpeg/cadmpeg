@@ -60,11 +60,13 @@ fn surface_patch_recipe_uses_the_unique_common_boundary_edge() {
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![11],
-        }],
+        }]
+        .into(),
         loop_coedges: vec![AsmHistoricalRelation {
             owner_ref: 11,
             member_refs: vec![12],
-        }],
+        }]
+        .into(),
         coedge_topology: vec![AsmHistoricalCoedge {
             coedge: 12,
             owner_loop: 11,
@@ -72,7 +74,8 @@ fn surface_patch_recipe_uses_the_unique_common_boundary_edge() {
             next: 12,
             previous: 12,
             radial_next: 12,
-        }],
+        }]
+        .into(),
         ..Default::default()
     };
     assert_eq!(

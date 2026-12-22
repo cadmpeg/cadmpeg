@@ -148,6 +148,9 @@ pub(crate) enum CreoLossCode {
     CrossSectionCurveBodyOpaque,
     /// A generated round entry has no independently owned surface carrier.
     RoundCarrierOwnerUnresolved,
+    /// A face absent from the surface rows takes the analytic carrier,
+    /// orientation and body owner of its periodic seam partner.
+    PeriodicTwinCarrierAssumed,
     /// A surface carrier of the non-visible geometry namespace states no
     /// visibility: it has no color for an appearance binding to hold it.
     NonVisibleCarrierVisibilityNotStated,
@@ -409,6 +412,7 @@ impl CreoLossCode {
             Self::VisibGeomCurveUntransferred => "geometry.visibgeom-curve-untransferred",
             Self::CrossSectionCurveBodyOpaque => "curve.cross-section-body-opaque",
             Self::RoundCarrierOwnerUnresolved => "geometry.round-carrier-owner-unresolved",
+            Self::PeriodicTwinCarrierAssumed => "geometry.periodic-twin-carrier-assumed",
             Self::GeneralToleranceUnresolved => "product.general-tolerance-unresolved",
             Self::NonVisibleCarrierVisibilityNotStated => {
                 "presentation.non-visible-carrier-visibility-not-stated"
@@ -600,6 +604,7 @@ impl CreoLossCode {
             | Self::VisibGeomCurveUntransferred
             | Self::CrossSectionCurveBodyOpaque
             | Self::RoundCarrierOwnerUnresolved
+            | Self::PeriodicTwinCarrierAssumed
             | Self::LegacySurfaceCarrierUnresolved
             | Self::NurbsBoundaryCarrierUnresolved
             | Self::SectionSegmentGeometryUnresolved
@@ -753,7 +758,9 @@ impl CreoLossCode {
             | Self::RevolutionCarrierUnresolved
             | Self::RevolutionBoundaryIntervalUnresolved
             | Self::PlaneSupportVariantsCapped => LossTaxonomy::GeometryNotTransferred,
-            Self::CountFramedCurveCarrierUnverified => LossTaxonomy::CarrierAxisInferred,
+            Self::CountFramedCurveCarrierUnverified | Self::PeriodicTwinCarrierAssumed => {
+                LossTaxonomy::CarrierAxisInferred
+            }
             Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
             | Self::TopologyExplicitUnownedSurface
@@ -935,6 +942,7 @@ mod tests {
                 "geometry.visibgeom-curve-untransferred",
                 "curve.cross-section-body-opaque",
                 "geometry.round-carrier-owner-unresolved",
+                "geometry.periodic-twin-carrier-assumed",
                 "presentation.non-visible-carrier-visibility-not-stated",
                 "product.general-tolerance-unresolved",
                 "geometry.legacy-surface-carrier-unresolved",

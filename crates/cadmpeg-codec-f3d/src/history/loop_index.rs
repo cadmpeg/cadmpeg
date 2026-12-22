@@ -71,15 +71,18 @@ mod tests {
                 edge: 1,
                 start_vertex: 2,
                 end_vertex: 2,
-            }],
+            }]
+            .into(),
             vertex_points: vec![AsmHistoricalCarrierBinding {
                 entity: 2,
                 carrier: 3,
-            }],
+            }]
+            .into(),
             point_positions: vec![AsmHistoricalPoint {
                 point: 3,
                 position: cadmpeg_ir::math::Point3::new(x, 0.0, 0.0),
-            }],
+            }]
+            .into(),
             ..Default::default()
         };
         let first = topology(1.0);
@@ -112,7 +115,8 @@ mod tests {
                     start_vertex: 2,
                     end_vertex: 2,
                 },
-            ],
+            ]
+            .into(),
             vertex_points: vec![
                 AsmHistoricalCarrierBinding {
                     entity: 2,
@@ -122,7 +126,8 @@ mod tests {
                     entity: 2,
                     carrier: 3,
                 },
-            ],
+            ]
+            .into(),
             point_positions: vec![
                 AsmHistoricalPoint {
                     point: 3,
@@ -132,7 +137,8 @@ mod tests {
                     point: 3,
                     position: cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                 },
-            ],
+            ]
+            .into(),
             ..Default::default()
         };
         let index = LoopIndex::new(&topology);

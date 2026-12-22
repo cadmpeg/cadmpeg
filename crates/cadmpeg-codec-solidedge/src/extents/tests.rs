@@ -924,7 +924,19 @@ fn external_key_point_keeps_the_stored_vertex_witness() {
 }
 
 #[test]
-fn external_key_point_without_geometry_keeps_the_loss() {
+fn a_key_point_external_reference_stays_unresolved_without_a_proven_vertex() {
     let result = extrusion(EXTRUDE, 72.0, 2.0, Slot::ExternalKeyPoint(None));
-    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert!(matches!(
+        result.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.extent-unread"
+            && loss
+                .message
+                .contains("limiting vertex has no finite point of the vertex class")));
+    assert!(!codes(&result).contains(&"feature.key-point-pick-assumed".to_owned()));
 }

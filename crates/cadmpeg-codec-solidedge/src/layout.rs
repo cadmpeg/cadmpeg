@@ -1776,15 +1776,21 @@ pub(crate) mod bend_line {
 /// Spec §15.6. Record length 97 B.
 ///
 /// ```text
-/// Offsets are relative to the kind byte.
+/// Offsets are relative to the kind byte. Topology proxy geometry in section 7.6 uses the same vector offsets and arc end-angle offset.
 /// ```
 pub(crate) mod bend_arc {
     /// Record length in bytes. Spec §15.6.
     pub(crate) const LEN: usize = 97;
     /// Stated value of `kind` (`u8`). Spec §15.6.
     pub(crate) const KIND_VALUE: u8 = 16;
+    /// Offset of `center` (`f64[3]`, little-endian). Spec §15.6.
+    pub(crate) const CENTER: usize = 1;
+    /// Offset of `normal` (`f64[3]`, little-endian). Spec §15.6.
+    pub(crate) const NORMAL: usize = 25;
     /// Offset of `radius_vector` (`f64[3]`, little-endian). Spec §15.6.
     pub(crate) const RADIUS_VECTOR: usize = 49;
+    /// Offset of `one` (`f64`, little-endian). Spec §15.6.
+    pub(crate) const ONE: usize = 73;
     /// Offset of `start_angle` (`f64`, little-endian). Spec §15.6.
     pub(crate) const START_ANGLE: usize = 81;
     /// Offset of `end_angle` (`f64`, little-endian). Spec §15.6.
