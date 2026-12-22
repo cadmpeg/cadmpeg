@@ -3597,6 +3597,18 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** `feature.surface-untrim-negative-extension-assumed` retains a negative scalar as signed neutral extension. `feature.surface-untrim-extension-unresolved` preserves the parsed frame when its scalar owner does not resolve uniquely. `feature.design-operand-omitted` reports a value whose millimetre conversion overflows.
 
+### DR-625. Corner byte of the shifted cornered Shell prefix
+
+**Question.** Does the byte at offset 26 of the shifted cornered `Shell` prefix select rounded corners when it is `1`?
+
+**Known.** `f3d.md` §3.1 "Both prefixes have a shifted form" gives the byte the position of the corner Boolean of the cornered prefix, four bytes later. The slots follow the byte in both forms, inside first. The unshifted prefix stores `1` for rounded corners. A new `Shell` with rounded corners uses the unshifted form, also after an edit of its thickness, of the timeline position, of its suppression, or of a feature before it.
+
+**Need.** A `Shell` with rounded corners in the shifted form, and the condition that makes a save use the shifted form.
+
+**Conflict.** None.
+
+**Note.** The decoder reads byte `1` as rounded corners with inside-first slots and reports `feature.shell-slot-order-assumed`.
+
 ### DR-626. Simultaneous Shell face and body groups
 
 **Question.** How do the removed-face group and the target-body group jointly select a Shell operation when its prefix names both groups?

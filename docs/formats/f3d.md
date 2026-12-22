@@ -538,7 +538,7 @@ One of two prefixes precedes the slots. Offsets are relative to the primary inde
 - In the cornered prefix, offsets 11 through 20 are zero, offset 21 is the tangent-chain Boolean, and offset 22 is the corner Boolean, with `0` for sharp corners and `1` for rounded corners. The slots start at offset 23, and four zero bytes follow them.
 - In the compact prefix, offsets 11 through 20 are zero and offset 21 is a Boolean. The slots start at offset 22. Four zero bytes can follow them.
 
-Both prefixes have a shifted form. In the shifted form, offsets 11 through 19 are zero, offset 20 is `1`, offsets 21 through 24 are zero, and each later field lies four bytes after its offset above. The Boolean is then at offset 25, and the slots start at offset 27 in the cornered prefix and at offset 26 in the compact prefix.
+Both prefixes have a shifted form. In the shifted form, offsets 11 through 19 are zero, offset 20 is `1`, offsets 21 through 24 are zero, and each later field lies four bytes after its offset above. The Boolean is then at offset 25, and the slots start at offset 27 in the cornered prefix and at offset 26 in the compact prefix. Open item DR-625 holds the meaning of byte `1` at offset 26 of the shifted cornered prefix. The decoder reads it as rounded corners and charges `feature.shell-slot-order-assumed`.
 
 After the slots and their zero bytes, both prefixes store a u32 count `N`, `N` same-segment auxiliary references, and four zero bytes. The auxiliary references are outside the ordered reference table.
 
