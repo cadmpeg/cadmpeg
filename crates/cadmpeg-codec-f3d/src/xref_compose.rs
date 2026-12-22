@@ -359,6 +359,10 @@ pub(crate) mod operation_pose {
         by_chain: BTreeMap<(String, Vec<u64>), Vec<Transform>>,
         /// The record poses at which instances of a native occurrence stand.
         followed: BTreeMap<String, Vec<Transform>>,
+        /// The chains of those instances.
+        followed_chains: Vec<(String, Vec<u64>)>,
+        /// The native occurrence and the world pose of each instance.
+        instances: BTreeMap<(String, Vec<u64>), (String, Transform)>,
     }
 
     impl PathRecords {
@@ -392,6 +396,8 @@ pub(crate) mod operation_pose {
             Ok(Self {
                 by_chain,
                 followed: BTreeMap::new(),
+                followed_chains: Vec::new(),
+                instances: BTreeMap::new(),
             })
         }
 
@@ -402,8 +408,43 @@ pub(crate) mod operation_pose {
             if let Some(poses @ [pose, ..]) = self.by_chain.get(&key).map(Vec::as_slice) {
                 if poses.iter().all(|pose| agree(*pose, world)) {
                     self.followed.entry(id.to_owned()).or_default().push(*pose);
+                    self.followed_chains.push(key.clone());
                 }
             }
+            self.instances.insert(key, (id.to_owned(), world));
+        }
+
+        /// The number of instances that stand at a record, have no table by
+        /// `has_table`, and lie below an occurrence to which `tables` gives
+        /// another pose.
+        fn moved_away(
+            &self,
+            tables: &BTreeMap<String, OperationPose>,
+            has_table: impl Fn(&(String, u64)) -> bool,
+        ) -> Result<usize, CodecError> {
+            let mut moved = 0;
+            for (stream, chain) in &self.followed_chains {
+                let Some((target, containers)) = chain.split_last() else {
+                    continue;
+                };
+                if has_table(&(stream.clone(), *target)) {
+                    continue;
+                }
+                for depth in 1..=containers.len() {
+                    let container = (stream.clone(), containers[..depth].to_vec());
+                    let Some((id, world)) = self.instances.get(&container) else {
+                        continue;
+                    };
+                    let Some(table) = tables.get(id).filter(|table| table.record.is_none()) else {
+                        continue;
+                    };
+                    if !agree(neutral_transform(table.matrix)?, *world) {
+                        moved += 1;
+                        break;
+                    }
+                }
+            }
+            Ok(moved)
         }
 
         /// `table`, with the pose of the record that overrules it. `None` where only
@@ -439,6 +480,7 @@ pub(crate) mod operation_pose {
         token: NativeToken,
         scan: &crate::container::ContainerScan<'_>,
         ir: &cadmpeg_ir::CadIr,
+        paths: &[crate::records::component_path::DesignComponentPath],
         losses: &mut Vec<LossNote>,
     ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
         if ctx.container_only() {
@@ -464,7 +506,7 @@ pub(crate) mod operation_pose {
             )
             .collect::<Result<Vec<_>, _>>()?;
         let components = crate::design::decode::components::decode_local_components(scan, &spaces)?;
-        select_tables(ctx, token, table, &components, ir, losses)
+        select_tables(ctx, token, table, &components, ir, paths, losses)
     }
 
     /// The table that poses each occurrence of `ir`, by native record.
@@ -474,6 +516,7 @@ pub(crate) mod operation_pose {
         mut table: OperationTables,
         components: &BTreeMap<String, crate::design::decode::components::StreamComponents>,
         ir: &cadmpeg_ir::CadIr,
+        paths: &[crate::records::component_path::DesignComponentPath],
         losses: &mut Vec<LossNote>,
     ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
         let mut result = BTreeMap::new();
@@ -509,14 +552,8 @@ pub(crate) mod operation_pose {
                 "design_component_occurrences",
             )
             .collect::<Result<Vec<_>, _>>()?;
-        let paths = ns
-            .arena_iter_as_for_decode::<crate::records::component_path::DesignComponentPath>(
-                ctx,
-                "design_component_paths",
-            )
-            .collect::<Result<Vec<_>, _>>()?;
         let superseded =
-            crate::design::components::paths::superseded_paths(&paths, &locals, components);
+            crate::design::components::paths::superseded_paths(paths, &locals, components);
         let mut occ_records = BTreeMap::<&str, (&str, u64)>::new();
         for r in &xrefs {
             if let Some(source) = &r.placement_source {
@@ -540,7 +577,7 @@ pub(crate) mod operation_pose {
             .map(|(i, o)| (o.id.as_str(), i))
             .collect();
         let mut instance_paths: BTreeMap<&str, BTreeSet<Vec<u64>>> = BTreeMap::new();
-        let mut path_records = PathRecords::new(&paths, components)?;
+        let mut path_records = PathRecords::new(paths, components)?;
         for o in &ir.model.occurrences {
             let Some(ref_id) = o.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str) else {
                 continue;
@@ -639,6 +676,13 @@ pub(crate) mod operation_pose {
                     result.insert(r.id, pose);
                 }
             }
+        }
+        let moved =
+            path_records.moved_away(&result, |target| selection.by_target.contains_key(target))?;
+        if moved != 0 {
+            losses.push(F3dLossCode::OperationPoseNative.note(format!(
+                "{moved} occurrence instance(s) stand at a component-path record and have no operation table; the table of a containing occurrence states another pose for it, and each instance moves with that occurrence away from its record (DR-1244)"
+            )));
         }
         let mut reported_unmatched = BTreeSet::new();
         for ((stream, path), pose) in &table.poses {

@@ -16,6 +16,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Tessellation;
 
@@ -73,6 +74,8 @@ pub(super) struct Typed<'a> {
     pub(super) named: Vec<(FeatureId, FeatureId)>,
     /// The fields of features whose value no record stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
+    /// The assemblies that picks of other documents run through.
+    pub(super) external: Vec<ProductDefinition>,
 }
 
 impl Typed<'_> {
@@ -266,6 +269,7 @@ pub(super) fn project<'a>(
     context.surfaces = &no_solid.surfaces;
     context.faces = &no_solid.faces;
     let mut conic_ratio: HashSet<ParameterId> = operations.conic_ratio.iter().cloned().collect();
+    let mut external = operations.foreign.definitions.clone();
     for (configuration, read) in scope.configured {
         context.read = read;
         context.compare_keywords = scope.active == Some(configuration);
@@ -282,6 +286,7 @@ pub(super) fn project<'a>(
         let mut features = untyped.clone();
         let projected = ops::project(&mut features, &context);
         conic_ratio.extend(projected.conic_ratio.iter().cloned());
+        external.extend(projected.foreign.definitions);
         configured_kinds.extend(projected.bound);
         let mut unread = read.objects.unread.clone();
         unread.extend(projected.configuration_conflicts);
@@ -417,6 +422,7 @@ pub(super) fn project<'a>(
         active,
         named,
         inferred: operations.inferred,
+        external: external.into_values().collect(),
     })
 }
 

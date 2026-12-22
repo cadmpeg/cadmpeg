@@ -587,13 +587,14 @@ pub(crate) enum F3dLossCode {
     FeatureBaseFeatureSuffixRunOrderAssumed,
     /// A Base Feature whose only body entity suffix no body-map pair names takes the one body that the state after it adds.
     FeatureBaseFeatureStateBodyAssumed,
-    /// A compact Fillet flag run or set frame stores nonzero bytes in its padding positions, which are read as padding.
+    /// The third byte of a compact Fillet flag run is nonzero and is read as padding.
     FeatureFilletPaddingAssumed,
     /// Stored variable Fillet midpoint pairs are read in increasing edge position.
     FeatureFilletMidpointOrderAssumed,
     /// The support face of each offset of a two-offset Fillet set, and the byte that reverses them, are read under an assumption.
     FeatureFilletOffsetSideAssumed,
-    /// Equal-radius blend edges fill unresolved members in stable-slot order.
+    /// Equal-radius blend edges fill unresolved members in stable-slot order;
+    /// the endpoint clauses of the member recipes allow several orders.
     FeatureFilletMemberEdgeOrderAssumed,
     /// A Fillet set uses an inferred input assignment or retains an unresolved input.
     FeatureFilletSetInputUnresolved,
@@ -770,8 +771,9 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeSelectionInferred,
     /// A sweep path uses the unique wire edge named by its persistent references.
     HistoricalSweepWireReferenceAssumed,
-    /// A one-side edge recipe is read with its two values as zero-based
-    /// prefix-reference ordinals after the one-based readings select no edge.
+    /// The edge that the two values of a one-side edge recipe select as
+    /// zero-based prefix-reference ordinals does not match the face fan that
+    /// its clause stores.
     HistoricalEdgeOneSideBaseAssumed,
     /// A two-face treatment group takes the edges its transition deletes; the
     /// treated set is assumed to equal the deleted set.
@@ -888,6 +890,12 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
+    /// A control field of a side whose value the specification does not settle is
+    /// assumed to keep the extent (DR-4208).
+    FeatureExtrudeSideControlAssumed,
+    /// Bytes that spell a shape target and a through-all side are read as the
+    /// through-all side (DR-4208A).
+    FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
     /// An Extrude assumes the travel reading of its stored start-face offset.
@@ -1173,6 +1181,8 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved,
     /// A Split Body tool of Sketch curves is projected along the Sketch normal.
     FeatureSplitSketchNormalAssumed,
+    /// The one number of a selection names a design object and an edge or a face of the input state and is read as the design object.
+    FeatureSelectionSketchOrBodyAssumed,
     /// A `SurfaceExtend` scope stores a nonpositive extension distance and stays native.
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,
@@ -2054,6 +2064,10 @@ impl F3dLossCode {
             Self::FeatureExtrudeThroughAllControlsAssumed => {
                 "feature.extrude-through-all-controls-assumed"
             }
+            Self::FeatureExtrudeSideControlAssumed => "feature.extrude-side-control-assumed",
+            Self::FeatureExtrudeShapeTargetOrdinalAssumed => {
+                "feature.extrude-shape-target-ordinal-assumed"
+            }
             Self::FeatureExtrudeOpaqueDistanceWordAssumed => {
                 "feature.extrude-opaque-distance-word-assumed"
             }
@@ -2306,6 +2320,7 @@ impl F3dLossCode {
                 "feature.split-body-face-tool-group-assumed"
             }
             Self::FeatureSplitSketchNormalAssumed => "feature.split-sketch-normal-assumed",
+            Self::FeatureSelectionSketchOrBodyAssumed => "feature.selection-sketch-or-body-assumed",
             Self::FeatureSplitToolFaceUnresolved => "feature.split-tool-face-unresolved",
             Self::FeatureSplitToolExtensionAssumed => "feature.split-tool-extension-assumed",
             Self::FeatureSplitToolExtensionUnresolved => "feature.split-tool-extension-unresolved",
@@ -2951,6 +2966,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
+            | Self::FeatureExtrudeSideControlAssumed
+            | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -3113,6 +3130,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolFaceUnresolved
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
+            | Self::FeatureSelectionSketchOrBodyAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3606,6 +3624,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
+            | Self::FeatureExtrudeSideControlAssumed
+            | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -3768,6 +3788,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolFaceUnresolved
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
+            | Self::FeatureSelectionSketchOrBodyAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -4434,6 +4455,8 @@ mod tests {
                 "feature.extrude-face-control-assumed",
                 "feature.extrude-target-option-assumed",
                 "feature.extrude-through-all-controls-assumed",
+                "feature.extrude-side-control-assumed",
+                "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-offset-direction-assumed",
@@ -4595,6 +4618,7 @@ mod tests {
                 "feature.split-body-face-tool-group-assumed",
                 "feature.split-tool-face-unresolved",
                 "feature.split-sketch-normal-assumed",
+                "feature.selection-sketch-or-body-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",

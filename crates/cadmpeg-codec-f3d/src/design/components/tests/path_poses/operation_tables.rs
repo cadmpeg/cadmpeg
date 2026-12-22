@@ -95,9 +95,6 @@ fn decide(
     namespace
         .set_arena(&ctx, "design_component_occurrences", carriers)
         .unwrap();
-    namespace
-        .set_arena(&ctx, "design_component_paths", paths)
-        .unwrap();
     let poses = tables
         .iter()
         .zip(950..)
@@ -121,7 +118,7 @@ fn decide(
     let tables = OperationTables { poses, native: 0 };
     let mut losses = Vec::new();
     let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
-    let poses = select_tables(&ctx, token, tables, components, &ir, &mut losses).unwrap();
+    let poses = select_tables(&ctx, token, tables, components, &ir, paths, &mut losses).unwrap();
     let applied = poses.values().filter(|pose| pose.record.is_none()).count();
     let (_, protected) =
         project_protected(&ctx, token, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
@@ -181,6 +178,27 @@ fn a_table_that_moves_the_container_leaves_the_occurrence_at_its_record() {
         decided.world(&instance(&carriers, &[100, 500, 600])),
         millimetres(recorded()),
     );
+}
+
+#[test]
+fn a_record_without_a_table_below_a_moved_container_is_reported() {
+    let (carriers, components) = fixture(1);
+    let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];
+    let container = &LEAF_CHAIN[..2];
+    let moved = pose(EYE, [-1.0, 0.5, 9.0]);
+    let decided = decide(&carriers, &components, &paths, &[(container, moved)]);
+    let notes = decided.notes(F3dLossCode::OperationPoseNative);
+    assert!(matches!(notes[..], [note] if note.contains("away from its record")));
+
+    let unmoved = decide(&carriers, &components, &paths, &[]);
+    let mut stored_cm = unmoved.world(&instance(&carriers, &[100, 500]));
+    for row in &mut stored_cm[..3] {
+        row[3] /= 10.0;
+    }
+    for (paths, table) in [(&paths[..], stored_cm), (&paths[..0], moved)] {
+        let decided = decide(&carriers, &components, paths, &[(container, table)]);
+        assert!(decided.notes(F3dLossCode::OperationPoseNative).is_empty());
+    }
 }
 
 #[test]

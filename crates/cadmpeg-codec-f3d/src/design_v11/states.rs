@@ -2352,6 +2352,8 @@ impl<'r> Reader<'r, '_> {
         current: &ResolvedStateView<'_>,
     ) -> Result<Vec<Result<Walk, String>>, CodecError> {
         const WINDOW: u64 = 64 << 20;
+        const NORMAL_WINDOW: u64 = 16 << 20;
+        const HEAVY_BYTES: usize = 4 << 20;
         struct Attempt {
             walk: Result<Walk, String>,
             items: Vec<usize>,
@@ -2483,16 +2485,16 @@ impl<'r> Reader<'r, '_> {
                 }
             }
             let outer_workers = self.workers;
-            let heavy_inner_workers = (outer_workers / 2).max(1);
             let active_outer = AtomicUsize::new(0);
             let indices = (0..parallel).collect::<Vec<_>>();
-            let options = ForkOptions {
+            let mut options = ForkOptions {
                 workers,
-                max_inflight_weight: Some(WINDOW),
+                max_inflight_weight: Some(NORMAL_WINDOW),
             }
-            .with_heavy_weight(8 << 20);
+            .with_heavy_weight(u64_from_index(HEAVY_BYTES));
+            options.max_heavy_concurrent = 1;
             let mut wave_ends = vec![workers.min(parallel)];
-            let step = (4 * workers).clamp(16, 64);
+            let step = (2 * workers).clamp(16, 32);
             let mut next = workers;
             while next < parallel {
                 next = (next + step).min(parallel);
@@ -2522,8 +2524,8 @@ impl<'r> Reader<'r, '_> {
                         );
                         let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
                         let active = active_outer.load(Relaxed).max(1);
-                        let item_workers = if histories[index].blob.len() > (8 << 20) {
-                            heavy_inner_workers
+                        let item_workers = if histories[index].blob.len() >= HEAVY_BYTES {
+                            outer_workers
                         } else if active < outer_workers && end - start < outer_workers {
                             (outer_workers / active).clamp(1, 4)
                         } else {
@@ -2562,7 +2564,7 @@ impl<'r> Reader<'r, '_> {
                     if attempt.cancelled
                         || attempt.items != reach.targets(head.as_ref(), wants, index, projected).1
                     {
-                        let fallback_workers = if histories[index].blob.len() > (8 << 20) {
+                        let fallback_workers = if histories[index].blob.len() >= HEAVY_BYTES {
                             self.workers
                         } else {
                             1

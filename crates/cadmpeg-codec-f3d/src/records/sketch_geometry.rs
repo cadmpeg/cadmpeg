@@ -3029,7 +3029,7 @@ mod tests {
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![0.0, 0.0, 1.0, 1.0],
-            vec![vec![point; 2]; 2],
+            vec![[point; 2].to_vec(), [point; 2].to_vec()],
         )
         .unwrap();
         assert_eq!(
@@ -3039,12 +3039,12 @@ mod tests {
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
                 vec![0.0, 0.0, 1.0, 1.0],
-                vec![vec![point.get(); 2]; 2]
+                vec![[point.get(); 2].to_vec(), [point.get(); 2].to_vec()]
             )
             .unwrap()
         );
         let knots = vec![0.0, 0.0, 1.0, 1.0];
-        let poles = SketchNurbsPoles::Polynomial(vec![point; 2]);
+        let poles = SketchNurbsPoles::Polynomial([point; 2].to_vec());
         let curve = SketchNurbsGeometry::from_checked_parts(
             1,
             NonNegativeLength::new(0.0).unwrap(),

@@ -464,6 +464,9 @@ macro_rules! declare_records {
             /// merged archive states none.
             pub(crate) pose_histories:
                 std::collections::BTreeMap<String, crate::xref::operation_pose::StreamPoseHistories>,
+            /// The component-path carriers of the document. A merged archive
+            /// states none.
+            pub(crate) component_paths: Vec<crate::records::component_path::DesignComponentPath>,
         }
 
         impl Records {
@@ -506,6 +509,7 @@ macro_rules! declare_records {
                         .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty()),
                     body_states,
                     pose_histories: std::collections::BTreeMap::new(),
+                    component_paths: Vec::new(),
                     histories,
                     body_slots: BodySlotIndex::default(),
                 };
@@ -535,6 +539,7 @@ macro_rules! declare_records {
                         .map(str::to_owned)
                         .collect(),
                     pose_histories: std::collections::BTreeMap::new(),
+                    component_paths: native.design_component_paths,
                     histories: native.asm_histories,
                     body_slots: BodySlotIndex::default(),
                 }

@@ -309,10 +309,15 @@ fn project_scope(
     };
     let bodies = definition_bodies(ir, definition);
     let stated = operations::Stated::new(&ir.design.sketches, owners, names);
+    let active = active_features(ir, &bodies, timeline, names);
     let mut features = Vec::new();
     for record in timeline {
         ctx.charge_entities(1, "project Creo v11 feature")?;
-        features.push(project_feature(record, &stated)?);
+        let mut projected = project_feature(record, &stated)?;
+        projected.suppressed = active
+            .contains(&record.id)
+            .then_some(cadmpeg_ir::design::dimension::Dimension::Literal(false));
+        features.push(projected);
     }
     if timeline.is_empty() {
         scope.unproduced.extend(bodies);
@@ -366,8 +371,35 @@ fn project_scope(
     Ok(())
 }
 
-/// The decoder does not read Creo's suppression state, so `suppressed` is
-/// unstated.
+fn active_features(
+    ir: &CadIr,
+    bodies: &[BodyId],
+    timeline: &[&FeatureRecord],
+    names: &names::Names,
+) -> BTreeSet<FeatureId> {
+    use crate::decode::uniqueness::exactly_one;
+    use cadmpeg_ir::design::names::NameKind;
+
+    ir.geometry
+        .faces
+        .iter()
+        .filter_map(|face| {
+            let shell = exactly_one(ir.geometry.shells.iter().filter(|s| s.id == face.shell))?;
+            let region = exactly_one(ir.geometry.regions.iter().filter(|r| r.id == shell.region))?;
+            if !bodies.contains(&region.body) {
+                return None;
+            }
+            exactly_one(ir.geometry.bodies.iter().filter(|b| b.id == region.body))?;
+            let surface =
+                crate::identity::numbered_identity(face.surface.as_str(), names::SURFACE)?;
+            let producer = names.producer(NameKind::Surface, surface)?;
+            exactly_one(timeline.iter().filter(|record| record.id == producer))?;
+            Some(producer)
+        })
+        .collect()
+}
+
+/// Constructs a feature whose suppression state is unstated.
 fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String>) -> Feature {
     Feature {
         unstated: None,
