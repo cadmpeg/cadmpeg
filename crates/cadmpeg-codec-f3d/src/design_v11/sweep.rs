@@ -18,7 +18,7 @@ use super::body::{output, Source, MM_PER_CM};
 use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::{
     DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape, DesignSweepOrientation,
-    DesignSweepOrientationKind,
+    DesignSweepOrientationKind, DesignSweepProfileScaling,
 };
 use crate::records::feature::scope::DesignSweepScope;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -117,17 +117,46 @@ pub(super) fn sweep(
             .and_then(DesignSweepOrientation::kind)
             .map(|kind| match kind {
                 DesignSweepOrientationKind::Parallel => SweepOrientation::Fixed,
-                DesignSweepOrientationKind::Perpendicular => SweepOrientation::FollowPath,
+                DesignSweepOrientationKind::Perpendicular
+                | DesignSweepOrientationKind::RailToPathEnd
+                | DesignSweepOrientationKind::RailFullExtent => SweepOrientation::FollowPath,
             }),
     };
     if orientation.is_none() {
         source.unstated("the orientation");
+    }
+    let stored_orientation = construction
+        .orientation
+        .and_then(DesignSweepOrientation::kind);
+    let names_rail = stored_orientation.is_some_and(DesignSweepOrientationKind::follows_rail);
+    if stored_orientation.is_some() && guide.is_none() && (names_rail || rail.is_some()) {
+        source.assume(
+            F3dLossCode::FeatureSweepRailTurnAssumed,
+            "its section is assumed to keep the stated orientation, without a turn toward the guide rail",
+        );
+    }
+    if names_rail && rail.is_none() {
+        source.unstated("the guide rail");
     }
     let angle = |(value, record): Lane, source: &Source<'_>| {
         let value = value.get();
         (value != 0.0).then_some(())?;
         Some(source.owned(Angle::new(value)?, value, Quantity::ANGLE, record))
     };
+    let taper = turn.and_then(|[_, _, _, taper]| angle(taper, source));
+    let rail_scaling = construction.profile_scaling.and_then(rail_scaling);
+    if (names_rail || rail.is_some())
+        && (construction.profile_scaling.is_none() || (taper.is_some() && rail_scaling.is_some()))
+    {
+        source.unstated("the profile scaling of the guide rail");
+    }
+    let mut native_options = NativeOptions::new();
+    if stored_orientation == Some(DesignSweepOrientationKind::RailFullExtent) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:sweep_rail_full_extent"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        );
+    }
     let targets = source.unread_targets(construction.operation);
     Some(FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(match profile {
@@ -143,9 +172,7 @@ pub(super) fn sweep(
             twist: turn
                 .and_then(|[_, _, twist, _]| angle(twist, source))
                 .map(Twist::Angle),
-            scaling: turn
-                .and_then(|[_, _, _, taper]| angle(taper, source))
-                .map(ScalingLaw::Taper),
+            scaling: taper.map(ScalingLaw::Taper).or(rail_scaling),
         },
         guides: rail
             .into_iter()
@@ -162,9 +189,23 @@ pub(super) fn sweep(
         },
         transition: None,
         output: output(construction.operation, body, targets),
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     })))
+}
+
+/// The scaling law that a guide rail gives the section. Without scaling there
+/// is none.
+fn rail_scaling(scaling: DesignSweepProfileScaling) -> Option<ScalingLaw> {
+    match scaling {
+        DesignSweepProfileScaling::Scale => Some(ScalingLaw::Native(
+            cadmpeg_core::nonblank_literal!("f3d:sweep_rail_scale"),
+        )),
+        DesignSweepProfileScaling::Stretch => Some(ScalingLaw::Native(
+            cadmpeg_core::nonblank_literal!("f3d:sweep_rail_stretch"),
+        )),
+        DesignSweepProfileScaling::None => None,
+    }
 }
 
 pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> FeatureOperation {

@@ -30,6 +30,7 @@ fn swept(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Sta
     };
     *slot = Some(DesignSweepScope {
         construction: Some(DesignSweepConstruction {
+            profile_scaling: None,
             operation,
             operation_offset: 25,
             values: crate::test_support::reals([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]).to_vec(),
