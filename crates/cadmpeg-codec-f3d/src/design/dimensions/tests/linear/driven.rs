@@ -396,8 +396,9 @@ fn a_driven_dimension_projects_using_its_frame_measurement_not_its_stale_record(
     )));
 }
 
-/// A typed-reference frame gives its parameter the stored driven style also
-/// where the relation of the parameter comes from another frame.
+/// A typed-reference frame that measures the solved geometry gives its
+/// parameter the stored driven style also where the relation of the parameter
+/// comes from another frame.
 #[test]
 fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
     let ExactPair {
@@ -413,7 +414,7 @@ fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
         ..
     } = exact_pair();
     for (style, driving) in [(1, Some(false)), (0, None)] {
-        let frame = typed_annotation_of(stream, styled(style));
+        let frame = typed_annotation_of(stream, measured(style, 0.2));
         let (constraints, kept) = crate::design::dimensions::project_dimension_constraints(
             &crate::design::dimensions::DimensionConstraintInputs {
                 placements: std::slice::from_ref(&placement),
