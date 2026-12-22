@@ -454,8 +454,8 @@ pub(crate) enum F3dLossCode {
     /// A rectangular-pattern payload's seed kind or body references disagree
     /// with its seed group, whose seeds are kept.
     FeaturePatternPayloadSeedUnconfirmed,
-    /// A rectangular-pattern direction record of distance type 10 without a
-    /// readable distribution block is read as a seed-to-final-instance extent.
+    /// The distances of a rectangular pattern without a readable distribution
+    /// block or generated instances are read as spacings.
     FeatureRectangularPatternDistanceFormAssumed,
     /// A rectangular pattern of features with the Optimized Compute option is
     /// read as the Adjust method.
