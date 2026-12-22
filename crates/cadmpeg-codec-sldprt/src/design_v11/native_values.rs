@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, SheetMetalKind, SheetMetalRule};
 use cadmpeg_ir::design::options::{BlankText, NativeOption};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -29,6 +30,32 @@ pub(super) struct BlockInstances<'a> {
     pub(super) complete: HashSet<&'a str>,
 }
 
+/// The parameters a sheet-metal rule states as its thickness, bend radius or
+/// K-factor. Those have a typed place, so they are not native options too.
+fn rule_parameters(rules: &[SheetMetalRule]) -> HashSet<&ParameterId> {
+    fn stated<T>(dimension: &Dimension<T>) -> Option<&ParameterId> {
+        match dimension {
+            Dimension::Parameter(id) => Some(id),
+            _ => None,
+        }
+    }
+    rules
+        .iter()
+        .flat_map(|rule| {
+            let factor = match &rule.allowance {
+                Some(BendAllowance::KFactor(factor)) => stated(factor),
+                _ => None,
+            };
+            [
+                rule.thickness.as_ref().and_then(stated),
+                rule.bend.radius.as_ref().and_then(stated),
+                factor,
+            ]
+        })
+        .flatten()
+        .collect()
+}
+
 pub(super) fn project(
     features: &mut [Feature],
     parameters: &[DesignParameter],
@@ -36,8 +63,10 @@ pub(super) fn project(
     parameter_histories: &[FeatureHistory],
     entries: &Entries<'_>,
     instances: &BlockInstances<'_>,
+    rules: &[SheetMetalRule],
     losses: &mut Vec<LossNote>,
 ) {
+    let ruled = rule_parameters(rules);
     for history in histories {
         let roles = crate::history::classify::HistoryRoles::new(&history.features);
         for record in &history.features {
@@ -150,8 +179,11 @@ pub(super) fn project(
             .and_then(|record| *record)
             .unwrap_or(record);
         for name in values.parameters.keys() {
-            let option = entries
-                .owned(&feature.id, name.as_str())
+            let owned = entries.owned(&feature.id, name.as_str());
+            if owned.is_some_and(|id| ruled.contains(id)) {
+                continue;
+            }
+            let option = owned
                 .and_then(|id| parameters.get(id).copied())
                 .and_then(binding);
             let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str());

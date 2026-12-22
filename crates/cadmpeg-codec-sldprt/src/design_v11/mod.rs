@@ -1044,6 +1044,7 @@ pub(crate) fn project(
             stated: stated_instances,
             complete: complete_instances,
         },
+        &sheet_metal_rules,
         losses,
     );
     let roots = containers
