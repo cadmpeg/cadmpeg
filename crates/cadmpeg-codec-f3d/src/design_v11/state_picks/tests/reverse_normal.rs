@@ -29,12 +29,12 @@ fn reverse_normal_body_case(
         FeatureOperation::unresolved(OperationFamily::Extrude),
     );
     let scope = scope_at(DesignFeatureKind::ReverseNormal, SCOPE);
-    let mut pick = super::super::read::named(
+    let mut pick = super::super::super::read::named(
         cadmpeg_ir::design::selection::PickTarget::Native { within: None },
         101,
     );
     pick.resolved = existing.map(|body| vec![EntityRef::Body(body)]);
-    let bodies = super::super::selections::selection(vec![pick]).unwrap();
+    let bodies = super::super::super::selections::selection(vec![pick]).unwrap();
     let reverse = feature(
         "f3d:model:feature#reverse",
         Some(&scope.id),
