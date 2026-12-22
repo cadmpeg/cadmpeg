@@ -1031,6 +1031,18 @@ The version-3 `Assemble` scope (`f3d.md` §3.1, version-3 `Assemble` tail) has t
 
 **Need.** A design of one Sketch and one one-sided new-body `Revolve`, saved in a stream with serializer magic `1234`: the `Body` owner of its result body compared with the 103-byte form.
 
+### DR-4206. Body operand whose design link and face clauses name two bodies
+
+**Question.** Which body does a body-recipe member select when its design link names one body of the preceding state and its persistent-face clauses agree on another one?
+
+**Known.** `f3d.md` §3.1 "The ordered persistent-face clauses of a body-recipe member identify its body" gives both identities and their order. A body browser node of the member names the linked body when the recipe stores the Design id of the last clause. When the recipe stores the id of an earlier clause, the browser node names the linked body in some members and the body of the clauses in others.
+
+**Need.** A design with two bodies and a feature that selects one of them, saved before and after an earlier feature changes its operation from Join to New Body.
+
+**Conflict.** None.
+
+**Note.** A selection between two different bodies, with no browser node that names the selected one, reports `feature.body-design-link-assumed`.
+
 ### DR-1045. Clauses and body recipe of a body that other features changed
 
 **Question.** When the clause identities of the whole-body member of a join or cut name scopes of families other than `Extrude`, which clauses, forms, and recipe entries does the member store, and what do the further items of its body recipe hold?

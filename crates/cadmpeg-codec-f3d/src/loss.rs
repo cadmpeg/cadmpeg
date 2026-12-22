@@ -508,6 +508,9 @@ pub(crate) enum F3dLossCode {
     /// the one body that the transition into the state of its creating scope
     /// inserts.
     FeatureBodyTailSlotAssumed,
+    /// The design link and the agreeing face clauses of a body operand name
+    /// two bodies, and no body browser node names the selected one.
+    FeatureBodyDesignLinkAssumed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// The Extrude prologue fails admission of its controls or extent.
@@ -1779,6 +1782,7 @@ impl F3dLossCode {
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
             Self::FeaturePickStateUnstored => "feature.pick-state-unstored",
             Self::FeatureBodyTailSlotAssumed => "feature.body-tail-slot-assumed",
+            Self::FeatureBodyDesignLinkAssumed => "feature.body-design-link-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureExtrudePrologueUnparsed => "feature.extrude-prologue-unparsed",
             Self::FeatureRectangularPatternDirectionRecordDisagrees => {
@@ -2727,6 +2731,7 @@ impl F3dLossCode {
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
+            | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
@@ -3365,6 +3370,7 @@ impl F3dLossCode {
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
+            | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
@@ -4172,6 +4178,7 @@ mod tests {
                 "feature.body-tail-unbound",
                 "feature.pick-state-unstored",
                 "feature.body-tail-slot-assumed",
+                "feature.body-design-link-assumed",
                 "feature.native-value-omitted",
                 "feature.extrude-prologue-unparsed",
                 "feature.rectangular-pattern-direction-record-disagrees",
