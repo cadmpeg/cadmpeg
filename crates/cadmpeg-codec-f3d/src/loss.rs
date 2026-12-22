@@ -375,6 +375,12 @@ pub(crate) enum F3dLossCode {
     /// A complete Extrude profile boundary uses references to one earlier feature.
     FeatureFaceRecipePriorFeatureAssumed,
     FeatureFaceRecipeDesignReferenceStaleAssumed,
+    /// A `SurfaceDeleteFace` member selects the face that the first prefix
+    /// operand of its recipe names, because no complete boundary binds.
+    FeatureSurfaceDeleteFaceFirstOperandAssumed,
+    /// No complete transition interval shows that a `SurfaceDeleteFace`
+    /// deletes the faces that its member selects.
+    FeatureSurfaceDeleteFaceUnconfirmed,
     /// An Extrude termination selects the sole changed predecessor of its first reference.
     FeatureExtrudeTerminationChangedSupportAssumed,
     /// An Extrude start or termination face recipe binds several faces, and
@@ -1673,6 +1679,10 @@ impl F3dLossCode {
             Self::FeatureFaceRecipeDesignReferenceStaleAssumed => {
                 "feature.face-recipe-design-reference-stale-assumed"
             }
+            Self::FeatureSurfaceDeleteFaceFirstOperandAssumed => {
+                "feature.surface-delete-face-first-operand-assumed"
+            }
+            Self::FeatureSurfaceDeleteFaceUnconfirmed => "feature.surface-delete-face-unconfirmed",
             Self::FeatureFaceRecipePriorFeatureAssumed => {
                 "feature.face-recipe-prior-feature-assumed"
             }
@@ -2484,6 +2494,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
+            | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureDatumReferencedFaceAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
@@ -3317,6 +3329,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
+            | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureDatumReferencedFaceAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
@@ -4099,6 +4113,8 @@ mod tests {
                 "feature.face-recipe-work-exceeded",
                 "feature.face-recipe-prior-feature-assumed",
                 "feature.face-recipe-design-reference-stale-assumed",
+                "feature.surface-delete-face-first-operand-assumed",
+                "feature.surface-delete-face-unconfirmed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
                 "feature.extrude-limit-face-unresolved",
