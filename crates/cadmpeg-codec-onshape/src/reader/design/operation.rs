@@ -722,9 +722,10 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             reverse,
         )
     };
+    features::check_symmetric_bound(source.record)?;
     let symmetric = source.symmetric_extrude()?;
     let bound = source.tag("endBound");
-    if matches!(bound, Some("BLIND" | "THROUGH_ALL")) {
+    if matches!(bound, Some("BLIND" | "THROUGH_ALL" | "SYMMETRIC")) {
         source.usage.account(&["symmetric"]);
     } else {
         source.usage.ignore_false(&["symmetric"]);
@@ -751,7 +752,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             .account(&["offsetDistance", "offsetOppositeDirection"]);
     }
     let end = match bound {
-        Some("BLIND") => Limit::Amount(distance(
+        Some("BLIND" | "SYMMETRIC") => Limit::Amount(distance(
             "depth",
             if symmetric {
                 "TotalDistance"

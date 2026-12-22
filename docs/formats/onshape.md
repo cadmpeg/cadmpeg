@@ -170,6 +170,19 @@ absent and a body feature at or after that index exists, the reader reads the
 input state as the final snapshot topology and charges
 `snapshot.input-state-assumed` once for that feature.
 
+### Legacy symmetric extrusion bound
+
+`endBound = SYMMETRIC` uses the same symmetric span as `BLIND` with
+`symmetric = true`. `depth` is the total distance between the two caps,
+half on each side of the sketch plane. Without confirming topology immediately
+after the feature, this reading charges `history.symmetric-depth-assumed`
+once per feature (ONSHAPE-044). For `operationType` NEW, exactly two stored planes parallel
+to the sketch plane are the caps: a separation equal to `depth` removes the
+assumption loss and another separation causes a named refusal. Other
+operations keep the loss, because the planes can belong to the input body. Active
+`hasSecondDirection` and `hasOffset` cause named refusals. Direction flags
+are read and accounted for; they have no effect on the symmetric span.
+
 ## 3. Features and consistency
 
 The feature response has a `features` array in timeline order and can have

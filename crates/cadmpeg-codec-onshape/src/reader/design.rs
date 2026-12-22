@@ -304,8 +304,11 @@ impl<'a> Source<'a> {
     }
 
     fn symmetric_extrude(&self) -> Reading<bool> {
-        Ok(self.peek_flag("symmetric")?
-            && matches!(self.peek_tag("endBound"), Some("BLIND" | "THROUGH_ALL")))
+        Ok(features::symmetric_extrude(self.record)?
+            && matches!(
+                self.peek_tag("endBound"),
+                Some("BLIND" | "THROUGH_ALL" | "SYMMETRIC")
+            ))
     }
 
     fn peek_flag(&self, key: &'static str) -> Reading<bool> {
@@ -461,7 +464,7 @@ impl Source<'_> {
             }
             (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
             (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
-            (Some("extrude"), "depth") => tag("endBound") == Some("BLIND"),
+            (Some("extrude"), "depth") => matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC")),
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
                 tag("bodyType") == Some("THIN") && !flag("midplane")
@@ -477,7 +480,8 @@ impl Source<'_> {
             }
             (Some("extrude"), "draftAngle") => flag("hasDraft"),
             (Some("extrude"), "offsetDistance") => {
-                flag("hasOffset") && !matches!(tag("endBound"), Some("BLIND" | "THROUGH_ALL"))
+                flag("hasOffset")
+                    && !matches!(tag("endBound"), Some("BLIND" | "THROUGH_ALL" | "SYMMETRIC"))
             }
             (Some("extrude"), "startOffsetDistance") => {
                 flag("startOffset") && tag("startOffsetBound") == Some("BLIND")

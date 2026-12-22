@@ -32,6 +32,27 @@ pub(super) fn value<'a>(feature: &'a Value, key: &str) -> Option<&'a str> {
     parameter(feature, key).ok()?.get("value")?.as_str()
 }
 
+pub(super) fn check_symmetric_bound(feature: &Value) -> Reading<()> {
+    if value(feature, "endBound") == Some("SYMMETRIC") {
+        for key in ["hasSecondDirection", "hasOffset"] {
+            if enabled(feature, key)? {
+                return Err(Refusal::new(
+                    Cause::Parameter(key.to_owned()),
+                    format!("SYMMETRIC endBound with {key} is not proved"),
+                ));
+            }
+        }
+        enabled(feature, "oppositeDirection")?;
+        enabled(feature, "oppositeExtrudeDirection")?;
+    }
+    Ok(())
+}
+
+pub(super) fn symmetric_extrude(feature: &Value) -> Reading<bool> {
+    let flag = enabled(feature, "symmetric")?;
+    Ok(value(feature, "endBound") == Some("SYMMETRIC") || flag)
+}
+
 pub(super) fn enabled(feature: &Value, key: &str) -> Reading<bool> {
     if !rows(feature, "parameters")?
         .iter()
@@ -627,7 +648,9 @@ pub(super) fn report_evaluated_variables(
             continue;
         };
         let unused = match (key, text(feature, "featureType")) {
-            ("depth", Ok("extrude")) => value(feature, "endBound") != Some("BLIND"),
+            ("depth", Ok("extrude")) => {
+                !matches!(value(feature, "endBound"), Some("BLIND" | "SYMMETRIC"))
+            }
             ("angle", Ok("revolve")) => {
                 value(feature, "revolveType") == Some("FULL") || enabled(feature, "fullRevolve")?
             }
@@ -1307,11 +1330,34 @@ pub(super) fn map(
             } else {
                 profile
             };
-            if enabled(feature, "symmetric")? && value(feature, "endBound") != Some("BLIND") {
+            check_symmetric_bound(feature)?;
+            if value(feature, "endBound") == Some("SYMMETRIC") {
+                let normal = profile.as_ref().and_then(|profile| {
+                    let id = match profile {
+                        Profile::Sketch(id) | Profile::Regions { sketch: id, .. } => id,
+                        Profile::Entities(entities) => &entities.sketch,
+                    };
+                    let sketches = inputs.sketches.borrow();
+                    sketch::find(&sketches, id.as_str()).map(|sketch| sketch.frame.normal)
+                });
+                let confirmed = value(feature, "operationType") == Some("NEW")
+                    && inputs.symmetric_caps(
+                        ordinal,
+                        normal,
+                        length(feature, "depth", history)?,
+                    )?;
+                if !confirmed {
+                    report.push_coded(text(feature, "name")?, crate::loss::OnshapeLossCode::SymmetricDepthAssumed,
+                        "legacy SYMMETRIC depth is assumed to be the total distance between caps, half on each side of the sketch plane");
+                }
+            }
+            if enabled(feature, "symmetric")?
+                && !matches!(value(feature, "endBound"), Some("BLIND" | "SYMMETRIC"))
+            {
                 return Err("symmetric extrudes with this bound are not supported yet".into());
             }
             let end = match value(feature, "endBound") {
-                Some("BLIND") => {
+                Some("BLIND" | "SYMMETRIC") => {
                     length(feature, "depth", history)?;
                     End::Blind
                 }
@@ -1351,12 +1397,12 @@ pub(super) fn map(
                 }
                 _ => return Err("this extrude bound is not supported yet".into()),
             };
-            if value(feature, "endBound") == Some("BLIND") {
+            if matches!(value(feature, "endBound"), Some("BLIND" | "SYMMETRIC")) {
                 owned_formula(
                     feature,
                     ordinal,
                     "depth",
-                    if enabled(feature, "symmetric")? {
+                    if symmetric_extrude(feature)? {
                         "TotalDistance"
                     } else {
                         "AlongDistance"
