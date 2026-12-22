@@ -679,7 +679,41 @@ pub(crate) mod operation_pose {
         protected: &BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         losses: &mut Vec<LossNote>,
     ) -> Result<(usize, BTreeSet<cadmpeg_ir::ids::OccurrenceId>), CodecError> {
-        project_in_members_protected(ctx, ir, poses, protected, losses, &BTreeMap::new())
+        let projection = project_in_members_protected(
+            ctx,
+            ir,
+            poses,
+            protected,
+            losses,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        )?;
+        charge_assumed_frames(&projection.assumed_frames, losses);
+        Ok((projection.changed, projection.occurrences))
+    }
+
+    /// What one projection pass did, with its definitions by native record.
+    pub(crate) struct Projection {
+        /// Instance transforms that changed.
+        changed: usize,
+        /// The instances that take the pose of their table.
+        pub(crate) occurrences: BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+        /// The definitions whose pose stands in an assumed frame.
+        pub(crate) assumed_frames: BTreeSet<String>,
+        /// The refused definitions with an instance that still has its earlier pose.
+        pub(crate) kept: BTreeSet<String>,
+    }
+
+    pub(crate) fn charge_assumed_frames(
+        definitions: &BTreeSet<String>,
+        losses: &mut Vec<LossNote>,
+    ) {
+        if !definitions.is_empty() {
+            losses.push(F3dLossCode::OperationPoseFrameAssumed.note(format!(
+                "{} nested occurrence definition(s) take the pose of an operation table whose path names the containing occurrences; the pose is assumed to stand in the root component frame, and the stored placement does not confirm it (DR-1253).",
+                definitions.len()
+            )));
+        }
     }
 
     /// [`project_protected`] for a model that places archive member instances, whose
@@ -691,12 +725,19 @@ pub(crate) mod operation_pose {
         protected: &BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         losses: &mut Vec<LossNote>,
         instance_scopes: &BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
-    ) -> Result<(usize, BTreeSet<cadmpeg_ir::ids::OccurrenceId>), CodecError> {
+        earlier: &BTreeMap<cadmpeg_ir::ids::OccurrenceId, Transform>,
+    ) -> Result<Projection, CodecError> {
+        let mut projection = Projection {
+            changed: 0,
+            occurrences: BTreeSet::new(),
+            assumed_frames: BTreeSet::new(),
+            kept: BTreeSet::new(),
+        };
         if poses.is_empty() {
-            return Ok((0, BTreeSet::new()));
+            return Ok(projection);
         }
         let Some(ns) = ir.native.namespace("f3d") else {
-            return Ok((0, BTreeSet::new()));
+            return Ok(projection);
         };
         let mut streams = BTreeMap::new();
         let mut carriers = BTreeMap::new();
@@ -890,10 +931,24 @@ pub(crate) mod operation_pose {
         }
         let mut placed = Vec::new();
         let mut applied = BTreeSet::new();
-        let mut assumed_frames = 0_usize;
         for (&key, instances) in &groups {
             if refused.contains(key) {
-                losses.push(F3dLossCode::OperationPoseDisagrees.note(format!("occurrence {key}: operation-table pose cannot preserve the component-path constraints for every instance; the definition keeps its stored pose")));
+                let mut placed_earlier = false;
+                for &i in instances {
+                    let o = placement.occurrence(i)?;
+                    if let Some(pose) = earlier.get(&o.id) {
+                        placed_earlier = true;
+                        if o.transform == Some(*pose) {
+                            projection.kept.insert(key.to_owned());
+                        }
+                    }
+                }
+                let outcome = if placed_earlier {
+                    "an instance that no component path places keeps the pose that the table gave it before the containing occurrences were placed"
+                } else {
+                    "the definition keeps its stored pose"
+                };
+                losses.push(F3dLossCode::OperationPoseDisagrees.note(format!("occurrence {key}: operation-table pose cannot preserve the component-path constraints for every instance; {outcome}")));
                 continue;
             }
             let Some(&first) = instances.first() else {
@@ -911,7 +966,7 @@ pub(crate) mod operation_pose {
                     pose.outer_record_index.is_some() && !pose.has_settled_form()
                 })
             {
-                assumed_frames += 1;
+                projection.assumed_frames.insert(key.to_owned());
             }
             applied.insert(key.to_owned());
         }
@@ -934,7 +989,6 @@ pub(crate) mod operation_pose {
             .count();
         let identity = Transform::identity().rows();
         let mut left_identity = 0;
-        let mut applied_occurrences = BTreeSet::new();
         for (i, transform) in placed {
             if let Some(o) = ir.model.occurrences.get_mut(i) {
                 if crate::xref::is_document_definition(&o.prototype)
@@ -943,7 +997,7 @@ pub(crate) mod operation_pose {
                 {
                     left_identity += 1;
                 }
-                applied_occurrences.insert(o.id.clone());
+                projection.occurrences.insert(o.id.clone());
                 o.transform = Some(transform);
             }
         }
@@ -992,11 +1046,6 @@ pub(crate) mod operation_pose {
                 "{path_ordinals} occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-1253)."
             )));
         }
-        if assumed_frames != 0 {
-            losses.push(F3dLossCode::OperationPoseFrameAssumed.note(format!(
-                "{assumed_frames} nested occurrence definition(s) take the pose of an operation table whose path names the containing occurrences; the pose is assumed to stand in the root component frame, and the stored placement does not confirm it (DR-1253)."
-            )));
-        }
         let assumed_versions = applied
             .iter()
             .filter(|key| {
@@ -1013,7 +1062,8 @@ pub(crate) mod operation_pose {
         if !applied.is_empty() {
             losses.push(F3dLossCode::OperationPoseApplied.note(format!("{} occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed", applied.len())));
         }
-        Ok((count, applied_occurrences))
+        projection.changed = count;
+        Ok(projection)
     }
 
     #[cfg(test)]
