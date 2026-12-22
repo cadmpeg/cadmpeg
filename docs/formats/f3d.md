@@ -2768,7 +2768,8 @@ an additional nonnull reference follows the first tail reference. A null slot,
 one zero byte, can stand in its place (DR-1042); the span formula below is that
 of the filled slot. This tail uses separator length
 `S = 0`. It stores u8 `1` before its two flag bytes, and its last reference
-follows them directly. Version 5 uses eleven-byte plain local references. Its span is
+follows them directly. The meaning of `0` in place of that byte is open
+(DR-249). Version 5 uses eleven-byte plain local references. Its span is
 `377 + (R + K + 12 + A) * 11 + 128 * M + 4 * E + 10 * C`. The four explicit owner references
 select angle, Z, X, and Y lanes.
 An additional-owner run follows the four explicit alignment references.

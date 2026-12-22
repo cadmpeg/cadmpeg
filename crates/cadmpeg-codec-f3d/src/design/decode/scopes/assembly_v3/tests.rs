@@ -1162,13 +1162,23 @@ fn version_four_expanded_connector_guids_preserve_frames_and_alignment() {
 struct StatedJoint {
     scope: DesignParameterScope,
     alignment: Option<DesignAssemblyAlignment>,
-    /// The code of the loss of an assumed suppression.
-    assumed: Option<cadmpeg_ir::report::loss::LossKind>,
+    /// The codes of the losses of its tail state.
+    assumed: Vec<cadmpeg_ir::report::loss::LossKind>,
 }
 
 /// A version-`version` joint with paths, whose three state bytes are `state`
 /// and whose no-result and rolled-back flags are `flags`.
 fn joint_with_state(version: u32, state: [u8; 3], flags: [u8; 2]) -> StatedJoint {
+    joint_with_marker(version, state, None, flags)
+}
+
+/// As [`joint_with_state`], with `marker` in the byte before the two flags.
+fn joint_with_marker(
+    version: u32,
+    state: [u8; 3],
+    marker: Option<u8>,
+    flags: [u8; 2],
+) -> StatedJoint {
     let (mut bytes, scope, owners, mut types) =
         versioned_fixture(version, 7, false, false, false, 0);
     if version == 4 {
@@ -1184,6 +1194,9 @@ fn joint_with_state(version: u32, state: [u8; 3], flags: [u8; 2]) -> StatedJoint
     let end = usize::try_from(scope.paired_byte_offset()).unwrap();
     let flags_at = end - 2 - 11 - 2;
     bytes[flags_at..flags_at + 2].copy_from_slice(&flags);
+    if let Some(marker) = marker {
+        bytes[flags_at - 1] = marker;
+    }
     let alignment = crate::test_support::with_decode_context(|ctx| {
         alignment(
             ctx,
@@ -1195,7 +1208,10 @@ fn joint_with_state(version: u32, state: [u8; 3], flags: [u8; 2]) -> StatedJoint
         )
     })
     .unwrap();
-    let assumed = super::assumed_suppression(&bytes, &scope, &types).map(|loss| loss.code);
+    let assumed = super::assumed_tail_state(&bytes, &scope, &types)
+        .into_iter()
+        .map(|loss| loss.code)
+        .collect();
     StatedJoint {
         scope,
         alignment,
@@ -1215,7 +1231,7 @@ fn a_suppressed_joint_keeps_its_connector_frames_and_paths() {
     for version in [3, 5] {
         let active = joint_with_state(version, [0; 3], [0; 2]);
         assert!(has_paths(&active));
-        assert_eq!(active.assumed, None);
+        assert!(active.assumed.is_empty());
         for state in [[1, 0, 0], [0, 1, 0], [1, 1, 0]] {
             let suppressed = joint_with_state(version, state, [1, 0]);
             assert_eq!(
@@ -1227,13 +1243,15 @@ fn a_suppressed_joint_keeps_its_connector_frames_and_paths() {
             assert_eq!(
                 suppressed.assumed,
                 (!settled)
-                    .then(|| crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.kind()),
+                    .then(|| crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.kind())
+                    .into_iter()
+                    .collect::<Vec<_>>(),
                 "version {version}, state {state:?}"
             );
         }
         assert_eq!(
             joint_with_state(version, [1, 1, 0], [1, 1]).assumed,
-            Some(crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.kind())
+            [crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.kind()]
         );
     }
 }
@@ -1252,19 +1270,50 @@ fn a_version_five_tail_stores_a_marker_before_the_no_result_and_rolled_back_flag
     assert_eq!(flags([1, 1, 0]), Some([1, 0]));
     assert_eq!(flags([1, 0, 1]), Some([0, 1]));
     assert_eq!(flags([1, 1, 1]), Some([1, 1]));
-    assert_eq!(flags([0, 0, 0]), None);
-    assert_eq!(flags([0, 1, 0]), None);
+    assert_eq!(flags([0, 0, 0]), Some([0, 0]));
+    assert_eq!(flags([0, 1, 0]), Some([1, 0]));
+    assert_eq!(flags([2, 0, 0]), None);
     assert_eq!(flags([1, 2, 0]), None);
 }
 
 #[test]
+fn a_version_five_tail_with_a_zero_marker_keeps_its_joint_and_names_the_marker() {
+    use crate::loss::F3dLossCode::{AssemblyNoResultPathsAssumed, AssemblyTailMarkerAssumed};
+    let active = joint_with_state(5, [0; 3], [0; 2]);
+    let unmarked = joint_with_marker(5, [0; 3], Some(0), [0, 0]);
+    assert!(has_paths(&unmarked));
+    assert_eq!(unmarked.alignment, active.alignment);
+    assert_eq!(unmarked.assumed, [AssemblyTailMarkerAssumed.kind()]);
+    let without_result = joint_with_marker(5, [0; 3], Some(0), [1, 0]);
+    assert_eq!(without_result.alignment, active.alignment);
+    assert_eq!(
+        without_result.assumed,
+        [
+            AssemblyTailMarkerAssumed.kind(),
+            AssemblyNoResultPathsAssumed.kind()
+        ]
+    );
+    for (version, state, marker) in [(4, [0; 3], 0), (5, [1, 1, 0], 0), (5, [0; 3], 2)] {
+        let refused = joint_with_marker(version, state, Some(marker), [1, 0]);
+        assert_eq!(refused.alignment, None, "version {version}, {state:?}");
+        assert!(refused.assumed.is_empty());
+    }
+}
+
+#[test]
 fn a_joint_without_a_result_that_is_not_suppressed_assumes_no_suppression() {
-    for version in [3, 4, 5] {
-        for state in [[0, 0, 0], [0, 0, 1]] {
+    for state in [[0, 0, 0], [0, 0, 1]] {
+        for version in [3, 4] {
             let joint = joint_with_state(version, state, [1, 0]);
             assert!(!has_paths(&joint), "version {version}, state {state:?}");
-            assert_eq!(joint.assumed, None);
+            assert!(joint.assumed.is_empty());
         }
+        let joint = joint_with_state(5, state, [1, 0]);
+        assert!(has_paths(&joint), "version 5, state {state:?}");
+        assert_eq!(
+            joint.assumed,
+            [crate::loss::F3dLossCode::AssemblyNoResultPathsAssumed.kind()]
+        );
     }
 }
 
@@ -1294,7 +1343,7 @@ fn a_joint_with_an_unproven_state_form_stays_native() {
                 joint.alignment, None,
                 "version {version}, state {state:?}, flags {flags:?}"
             );
-            assert_eq!(joint.assumed, None);
+            assert!(joint.assumed.is_empty());
         }
     }
 }

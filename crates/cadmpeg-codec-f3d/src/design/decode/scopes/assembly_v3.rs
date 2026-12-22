@@ -72,29 +72,50 @@ pub(crate) fn unverified_slot_reference(
     })
 }
 
-/// The loss for a joint scope that is read as suppressed from state bytes that
-/// its version is not known to store in a suppressed feature.
-pub(crate) fn assumed_suppression(
+/// The losses for the readings of the tail state of a joint scope that its
+/// version is not known to store.
+pub(crate) fn assumed_tail_state(
     bytes: &[u8],
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let grammar = parse(bytes, scope, types).filter(ScopeGrammar::suppressed)?;
-    let version = types.get(&u64::from(scope.record_index))?.1;
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use crate::loss::F3dLossCode;
+    let Some(grammar) = parse(bytes, scope, types) else {
+        return Vec::new();
+    };
+    let version = types
+        .get(&u64::from(scope.record_index))
+        .map(|(_, version)| *version);
+    let subject = format!(
+        "Design Assemble scope {} at {}",
+        scope.record_index,
+        scope.byte_offset()
+    );
     let settled = grammar.tail_state == [1, 0]
         && matches!(
             (version, grammar.state),
-            (3 | 5, [1, 1, 0]) | (3, [0, 1, 0])
+            (Some(3 | 5), [1, 1, 0]) | (Some(3), [0, 1, 0])
         );
-    (!settled).then(|| {
-        crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.note(format!(
-            "Design Assemble scope {} at {} stores the state bytes {:?} and the no-result and rolled-back flags {:?}; its joint is assumed suppressed, as a feature of another kind with a set state byte 0 or 1 is.",
-            scope.record_index,
-            scope.byte_offset(),
+    let suppression = (grammar.suppressed() && !settled).then(|| {
+        F3dLossCode::AssemblyJointSuppressionAssumed.note(format!(
+            "{subject} stores the state bytes {:?} and the no-result and rolled-back flags {:?}; its joint is assumed suppressed, as a feature of another kind with a set state byte 0 or 1 is.",
             grammar.state,
             grammar.tail_state
         ))
-    })
+    });
+    let marker = (grammar.tail_marker == Some(0)).then(|| {
+        F3dLossCode::AssemblyTailMarkerAssumed.note(format!(
+            "{subject} stores 0 in place of the marker 1 before its no-result and rolled-back flags {:?}; the flags are assumed at the places that follow the marker.",
+            grammar.tail_state
+        ))
+    });
+    let paths = (version == Some(5) && grammar.tail_state == [1, 0] && !grammar.suppressed())
+        .then(|| {
+            F3dLossCode::AssemblyNoResultPathsAssumed.note(format!(
+                "{subject} stores the no-result flag and no suppression; its occurrence paths are assumed to name the operands of its connectors."
+            ))
+        });
+    suppression.into_iter().chain(marker).chain(paths).collect()
 }
 
 pub(crate) fn relation_only(
@@ -241,6 +262,8 @@ pub(crate) struct ScopeGrammar {
     pub(crate) tail_state: [u8; 2],
     /// The three state bytes of the feature.
     pub(crate) state: [u8; 3],
+    /// The byte before the two flags, where the version stores one.
+    tail_marker: Option<u8>,
 }
 
 impl ScopeGrammar {
@@ -252,9 +275,14 @@ impl ScopeGrammar {
     /// Whether the state bytes and the no-result flag are a stored form of
     /// `version`: a set state byte needs the no-result flag, state byte 2 is
     /// not set in a suppressed feature, and version 4 has no suppressed form.
+    /// The marker is 1, or 0 in a version-5 scope without a set state byte.
     fn state_holds(&self, version: u32) -> bool {
         (self.state == [0; 3] || self.tail_state[0] == 1)
             && !(self.suppressed() && (self.state[2] == 1 || version == 4))
+            && match self.tail_marker {
+                None | Some(1) => true,
+                Some(marker) => marker == 0 && version == 5 && self.state == [0; 3],
+            }
     }
 }
 
@@ -522,6 +550,7 @@ fn parse_with_layout(
     let tail = fields.view;
     let mut candidates = 0;
     let mut tail_state = [0; 2];
+    let mut tail_marker = None;
     let mut additional_tail_reference = None;
     for extra in 0..=usize::from(!layout.tail_reference) {
         for separator in 0..=usize::from(!layout.tail_reference && extra == 0) {
@@ -550,9 +579,11 @@ fn parse_with_layout(
                 }
                 fields.view.u32_le()?;
                 fields.reference()?;
-                if layout.tail_marker && fields.view.u8()? != 1 {
-                    return None;
-                }
+                let marker = if layout.tail_marker {
+                    Some(fields.view.u8()?)
+                } else {
+                    None
+                };
                 let state = [fields.view.u8()?, fields.view.u8()?];
                 if state.iter().any(|value| *value > 1) {
                     return None;
@@ -595,12 +626,13 @@ fn parse_with_layout(
                     .checked_add(closing)?
                     .checked_sub(2 * ASSEMBLE_NAME_UNITS)?;
                 (fields.view.position() == end && span == end.checked_sub(start)?)
-                    .then_some((state, reference))
+                    .then_some((state, reference, marker))
             })();
-            if let Some((state, reference)) = candidate {
+            if let Some((state, reference, marker)) = candidate {
                 candidates += 1;
                 tail_state = state;
                 additional_tail_reference = reference;
+                tail_marker = marker;
             }
         }
     }
@@ -618,6 +650,7 @@ fn parse_with_layout(
         joint,
         tail_state,
         state,
+        tail_marker,
     };
     (candidates == 1 && grammar.state_holds(version)).then_some(grammar)
 }
@@ -674,8 +707,8 @@ pub(super) fn alignment(
     }
     let paths = exact_assembly_operand_paths(bytes, records, scope, types)?;
     // A suppressed feature has no current result.
-    let plain_state =
-        grammar.tail_state == [0, 0] || grammar.suppressed() && grammar.tail_state == [1, 0];
+    let plain_state = grammar.tail_state == [0, 0]
+        || grammar.tail_state == [1, 0] && (grammar.suppressed() || version_five(scope, types));
     let form = match paths {
         Some(paths) if grammar.joint.checked_add(1) == Some(scope.record_index) && plain_state => {
             DesignAssemblyAlignmentForm::qualified(

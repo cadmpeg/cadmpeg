@@ -579,7 +579,7 @@ fn decode_header_chunk(
             type_guid,
             stream_types,
         ));
-        losses.extend(super::assembly_v3::assumed_suppression(
+        losses.extend(super::assembly_v3::assumed_tail_state(
             bytes,
             &scope,
             stream_types,
