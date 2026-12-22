@@ -3137,17 +3137,15 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** An import without a joined tessellation keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
-### DR-473. Geometry states of mesh operation scopes
+### DR-473. Copied mesh state under an older import
 
-**Question.** Which tessellation does each output-geometry and input-geometry reference of a mesh operation scope select?
+**Question.** Did the mesh operation change a mesh body that names the state that the operation makes, where the body is newer than the operation scope and its import scope is older?
 
-**Known.** Each reference names the Design GUID record of one mesh geometry state. The source group names the mesh bodies of the operation. The native record of `MeshReduce`, `MeshSmooth` and `MeshReverseNormals` keeps both references; the neutral operation states neither.
+**Known.** `f3d.md` §3.1 "The current mesh body count is the sum of the body counts in the mesh collections" gives the body that an operation changes and the later copy, whose feature scope is newer too. In the remaining case, the import states the mesh and the decoder reports `feature.mesh-import-state-assumed`.
 
-**Need.** The join from the GUID record of a superseded geometry state to its `.paramesh` container, checked against a controlled operation whose input and output meshes are known.
+**Need.** A save in which a mesh body of an import is copied after a mesh operation changed the original.
 
 **Conflict.** None.
-
-**Note.** `MeshReduce`, `MeshSmooth` and `MeshReverseNormals` state neither reference and keep both in the native record without a loss. Other mesh operations keep their native operation, and the decoder reports `feature.native-value-omitted`. Where a body that names the made state is newer than the operation and its import scope is older, the import states the mesh and reports `feature.mesh-import-state-assumed`.
 
 ### DR-474. Zero byte of a mesh reduction
 
