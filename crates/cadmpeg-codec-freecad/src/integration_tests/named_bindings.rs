@@ -72,7 +72,7 @@ fn named_constraint_recipe_bindings() {
             let properties = result
                 .ir()
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .unwrap()
                 .arena_as::<crate::native::PropertyRecord>("properties")
                 .unwrap();
@@ -461,7 +461,7 @@ fn named_constraint_recipe_profiles_constraints_and_body_measures() {
             );
             let properties = ir
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .unwrap()
                 .arena_as::<crate::native::PropertyRecord>("properties")
                 .unwrap();

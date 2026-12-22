@@ -184,7 +184,7 @@ fn decode_retains_compound_legacy_text_fields_and_relation_roles() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("CATIA native namespace"),
     )
     .expect("load compound legacy fields");
@@ -298,7 +298,7 @@ fn decode_retains_legacy_relation_synchronous_states() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("CATIA native namespace"),
     )
     .expect("load retained update states");

@@ -18,6 +18,8 @@ use crate::test_support::test_dump::{
     minimal_document, object_record, object_record_with_payload, point_payload, scan_with_objects,
     set_test_units, table, MESH_CLASS, POINT_CLASS, REV_SURFACE_CLASS,
 };
+use crate::RhinoCodec;
+use cadmpeg_ir::codec::Codec as _;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::ModelCheckpoint;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
@@ -80,7 +82,8 @@ fn point_commit_propagates_entity_limit() {
     let mut scan = scan_with_objects(&[object]);
     set_test_units(&mut scan, 1.0);
     let refusal = with_entity_limit(&scan, 4, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction admitted");
+        let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+            .expect("transaction admitted");
         let result = context.decode_geometry();
         assert!(
             result.is_err(),
@@ -96,7 +99,8 @@ fn point_commit_propagates_entity_limit() {
             if limit.operation == "rhino_instance_entities"
     ));
     with_entity_limit(&scan, 5, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction admitted");
+        let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+            .expect("transaction admitted");
         context.decode_geometry().expect("five point entities fit");
         assert_eq!(context.session.document().geometry.points.len(), 1);
     });
@@ -112,7 +116,8 @@ fn mesh_commit_propagates_entity_limit() {
     );
     let scan = scan_with_objects(&[object]);
     let refusal = with_entity_limit(&scan, 0, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction admitted");
+        let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+            .expect("transaction admitted");
         context
             .decode_geometry()
             .expect_err("mesh tessellation exceeds zero entities")
@@ -123,7 +128,8 @@ fn mesh_commit_propagates_entity_limit() {
             if limit.operation == "rhino_instance_entities"
     ));
     with_entity_limit(&scan, 1, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction admitted");
+        let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+            .expect("transaction admitted");
         context.decode_geometry().expect("mesh tessellation fits");
         assert_eq!(context.session.document().model.tessellations.len(), 1);
     });
@@ -140,9 +146,13 @@ fn transaction_source_record_bytes_refuse_retained_limit() {
     let (ctx, root) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(scan.data, &arena, &policy)
             .expect("test scan fits the root limit");
-    let error = DecodeContext::new(&scan, crate::mesh::MeshExpand::new(&ctx, root))
-        .err()
-        .expect("source record bytes exceed the retained limit");
+    let error = DecodeContext::new(
+        RhinoCodec.native_token(),
+        &scan,
+        crate::mesh::MeshExpand::new(&ctx, root),
+    )
+    .err()
+    .expect("source record bytes exceed the retained limit");
     assert!(
         matches!(
             &error,
@@ -152,7 +162,9 @@ fn transaction_source_record_bytes_refuse_retained_limit() {
         "unexpected transaction refusal: {error}"
     );
     assert!(with_expand(&scan, |expand| DecodeContext::new(
-        &scan, expand
+        RhinoCodec.native_token(),
+        &scan,
+        expand
     )
     .is_ok()));
 }
@@ -172,7 +184,8 @@ fn point_cloud_commits_one_vertex() {
         })
     };
     crate::decode::with_expand_bytes(scan.data, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction admitted");
+        let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+            .expect("transaction admitted");
         assert!(context
             .commit_geometry(0, cloud())
             .expect("vertex admitted"));
@@ -184,7 +197,8 @@ fn point_cloud_commits_one_vertex() {
 fn candidate_validation_propagates_entity_limit() {
     let scan = scan_with_objects(&[]);
     let refusal = with_entity_limit(&scan, 0, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction admitted");
+        let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+            .expect("transaction admitted");
         context
             .validate_candidate(|candidate, _| {
                 candidate.geometry.points.push(Point::new(
@@ -1053,7 +1067,8 @@ fn extrusion_cap_admission_error_is_not_reported_as_ir_validation() {
     let object = object_record(ArchiveVersion::V5, 8, [0; 16]);
     let scan = scan_with_objects(&[object]);
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context =
+            DecodeContext::new(RhinoCodec.native_token(), &scan, expand).expect("test transaction");
         let mut extrusion = cap_extrusion([true, false]);
         assert_eq!(
             cadmpeg_ir::units::UnitVector3::new(Vector3::new(0.0, 0.0, 0.0)),
@@ -1079,7 +1094,8 @@ fn extrusion_cap_admission_error_is_not_reported_as_ir_validation() {
 fn candidate_rejections_distinguish_admission_from_validation() {
     let scan = scan_with_objects(&[]);
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context =
+            DecodeContext::new(RhinoCodec.native_token(), &scan, expand).expect("test transaction");
         let admission =
             context.validate_candidate_fallible::<(), String>(|_, _| Err("admission".into()));
         assert!(
@@ -1110,7 +1126,8 @@ fn candidate_rejection_restores_native_records_annotations_and_all_model_arenas(
     let scan = scan_with_objects(&[object_record(ArchiveVersion::V5, 1, [0; 16])]);
     for admission_failure in [true, false] {
         with_expand(&scan, |expand| {
-            let mut context = DecodeContext::new(&scan, expand).expect("test transaction");
+            let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+                .expect("test transaction");
             let before_ir = context.session.document().clone();
             let before_annotations = context.annotations.clone();
             let before_budget = context.expansion_budget.entities;
@@ -1126,7 +1143,7 @@ fn candidate_rejection_restores_native_records_annotations_and_all_model_arenas(
                 });
                 candidate
                     .native
-                    .namespace_mut(cadmpeg_ir::codec_id!("rhino"))
+                    .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
                     .arenas_mut()
                     .insert(
                         cadmpeg_core::nonblank_literal!("history_records"),
@@ -1174,7 +1191,8 @@ fn candidate_rejection_restores_native_records_annotations_and_all_model_arenas(
 fn successful_candidate_leaves_final_unknown_attachment_as_its_single_owner() {
     let scan = scan_with_objects(&[object_record(ArchiveVersion::V5, 1, [0; 16])]);
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context =
+            DecodeContext::new(RhinoCodec.native_token(), &scan, expand).expect("test transaction");
         context
             .validate_candidate(|_, _| ())
             .expect("empty candidate admitted");
@@ -1194,7 +1212,8 @@ fn successful_candidate_leaves_final_unknown_attachment_as_its_single_owner() {
 fn successful_candidate_keeps_preceding_arena_order_for_instance_checkpoints() {
     let scan = scan_with_objects(&[]);
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context =
+            DecodeContext::new(RhinoCodec.native_token(), &scan, expand).expect("test transaction");
         let point = |key| {
             Point::new(
                 format!("rhino:test:point#{key}").try_into().unwrap(),
@@ -1373,7 +1392,8 @@ fn decode_context_transitions_object_status_once_and_links_unknowns() {
     let scan = crate::container::scan_owned(bytes).expect("required invariant");
     crate::decode::with_expand(&scan, |expand| {
         let mut context =
-            crate::decode::DecodeContext::new(&scan, expand).expect("test transaction");
+            crate::decode::DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+                .expect("test transaction");
         assert!(context.object(0).is_some());
         assert!(context.unknown(0).is_some());
         assert_eq!(
@@ -1466,7 +1486,8 @@ fn expansion_undo_restores_touched_links_and_statuses_exactly() {
     );
     let scan = crate::container::scan_owned(bytes).expect("required invariant");
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context =
+            DecodeContext::new(RhinoCodec.native_token(), &scan, expand).expect("test transaction");
         context
             .append_links(0, &["rhino:curve#5", "rhino:curve#1"])
             .expect("admitted links");
@@ -1520,7 +1541,8 @@ fn appending_a_descending_link_batch_merges_once() {
         .map(|index| format!("rhino:curve#{index:08}"))
         .collect::<Vec<_>>();
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context =
+            DecodeContext::new(RhinoCodec.native_token(), &scan, expand).expect("test transaction");
         context.append_links(0, &incoming).expect("admitted links");
         context.append_links(0, &incoming).expect("admitted links");
         let links = context.unknown(0).expect("required invariant").links();
@@ -1539,8 +1561,12 @@ fn source_record_links_refuse_retained_limit() {
     let (ctx, root) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(scan.data, &arena, &policy)
             .expect("test scan fits the root limit");
-    let mut context = DecodeContext::new(&scan, crate::mesh::MeshExpand::new(&ctx, root))
-        .expect("source record bytes fit the retained limit");
+    let mut context = DecodeContext::new(
+        RhinoCodec.native_token(),
+        &scan,
+        crate::mesh::MeshExpand::new(&ctx, root),
+    )
+    .expect("source record bytes fit the retained limit");
     context
         .append_link(0, "rhino:curve#1")
         .expect("a short link fits the retained limit");
@@ -1576,7 +1602,8 @@ fn rejected_candidate_rolls_back_entities_and_preserves_retained_bytes() {
     let scan = crate::container::scan_owned(bytes).expect("required invariant");
     crate::decode::with_expand(&scan, |expand| {
         let mut context =
-            crate::decode::DecodeContext::new(&scan, expand).expect("test transaction");
+            crate::decode::DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+                .expect("test transaction");
         let original = context
             .unknown(0)
             .expect("required invariant")
@@ -1766,7 +1793,8 @@ fn class_report_counts_terminal_outcomes_once() {
     );
     let scan = crate::container::scan_owned(bytes).expect("object table");
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context =
+            DecodeContext::new(RhinoCodec.native_token(), &scan, expand).expect("test transaction");
         assert!(context.mark_native_retained(3, RhinoLossCode::HatchFillNotTransferred));
         assert!(context.mark_native_retained(1, RhinoLossCode::HatchFillNotTransferred));
         assert!(!context.mark_native_retained(3, RhinoLossCode::HatchFillNotTransferred));
@@ -1828,7 +1856,8 @@ fn class_report_preserves_nil_class_source_selection() {
             };
         }
         with_expand(&scan, |expand| {
-            let context = DecodeContext::new(&scan, expand).expect("test transaction");
+            let context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+                .expect("test transaction");
             let result = seal_for_test(context.commit().expect("test decode commit"), false);
             let class_note = result
                 .report()

@@ -797,7 +797,7 @@ fn older_navigator_class_is_unread_instead_of_absent() {
 #[test]
 fn predecessor_chain_uses_links_instead_of_identifiers() {
     let links = [(90, 0), (7, 90), (31, 7)].into_iter().collect();
-    assert_eq!(super::ordered_chain(&links), Some(vec![90, 7, 31]));
+    assert_eq!(super::ordered_chain(&links).ok(), Some(vec![90, 7, 31]));
 }
 
 #[test]
@@ -809,7 +809,10 @@ fn predecessor_chain_rejects_incomplete_or_ambiguous_order() {
         vec![(9, 0), (7, 9), (8, 9)],
         vec![(9, 0), (7, 8), (8, 7)],
     ] {
-        assert_eq!(super::ordered_chain(&links.into_iter().collect()), None);
+        assert_eq!(
+            super::ordered_chain(&links.into_iter().collect()).ok(),
+            None
+        );
     }
 }
 
@@ -894,7 +897,7 @@ fn group_replaces_its_carrier_in_chain_order() {
     let links = [(90, 0), (7, 90), (31, 7)].into_iter().collect();
     let carriers = [(7, 400)].into_iter().collect();
     assert_eq!(
-        super::placed_chain(&links, &carriers),
+        super::placed_chain(&links, &carriers).ok(),
         Some(vec![90, 400, 31])
     );
 }
@@ -932,5 +935,32 @@ fn group_carrier_reads_both_older_slots() {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].object, 400);
         assert_eq!(listed[0].kind, Kind::Group);
+    }
+}
+
+#[test]
+fn predecessor_chain_reports_the_failed_rule() {
+    for (links, reason) in [
+        (vec![], "the cluster has no part functions"),
+        (vec![(0, 0)], "a part uses the null object identifier"),
+        (
+            vec![(1, 99)],
+            "a predecessor target is absent from the part chain",
+        ),
+        (vec![(1, 2), (2, 1)], "the predecessor chain has no root"),
+        (vec![(1, 0), (2, 0)], "the chain has more than one root"),
+        (
+            vec![(1, 0), (2, 1), (3, 1)],
+            "the predecessor chain branches",
+        ),
+        (
+            vec![(1, 0), (2, 3), (3, 2)],
+            "the predecessor chain has a disconnected cycle",
+        ),
+    ] {
+        assert_eq!(
+            super::ordered_chain(&links.into_iter().collect()),
+            Err(reason)
+        );
     }
 }

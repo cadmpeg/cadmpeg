@@ -194,7 +194,7 @@ fn fixture(keywords: &[u8]) -> (CadIr, crate::native::SldprtNative, DesignRead) 
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -534,6 +534,7 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
             condition,
             reference: FaceReference::Canonical("face".into()),
             selection: None,
+            list: None,
             identity: "face".into(),
         })
     };

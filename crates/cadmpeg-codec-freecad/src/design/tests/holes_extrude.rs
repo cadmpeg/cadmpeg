@@ -321,7 +321,7 @@ fn uses_only_direct_custom_hole_enumeration_labels() {
         result
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .and_then(|namespace| {
                 namespace
                     .arena_as::<crate::native::PropertyRecord>("properties")
@@ -1033,7 +1033,7 @@ pub(crate) fn transfers_non_default_extrusion_termination_branches() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -1111,7 +1111,7 @@ fn derives_extrusion_direction_from_a_non_sketch_profile_frame() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -1454,7 +1454,7 @@ fn transfers_partdesign_mixed_extrusion_side_controls() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

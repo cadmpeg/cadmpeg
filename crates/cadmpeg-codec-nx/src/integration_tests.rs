@@ -91,7 +91,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
-    assert!(result.ir().native.namespace("nx").is_some());
+    assert!(result.ir().native.namespace_any("nx").is_some());
 }
 
 fn one_preview_summary_scan() -> crate::decode::Scan<'static> {
@@ -510,7 +510,7 @@ fn display_jt_pipeline_decodes_mesh_scene_lod_and_property_streams() {
             ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
             ("/Root/UG_PART/DisplayJT", jt),
         ]));
-        let namespace = result.ir().native.namespace("nx").unwrap();
+        let namespace = result.ir().native.namespace_any("nx").unwrap();
         assert!(!namespace.arenas()[expected_arena].is_empty());
         assert_valid(&result);
     }
@@ -522,7 +522,7 @@ fn object_model_pipeline_projects_composed_feature_history_and_inputs() {
 
     let result = decode(composed_feature_history_prt());
     assert!(!result.ir().design.features.is_empty());
-    let namespace = result.ir().native.namespace("nx").unwrap();
+    let namespace = result.ir().native.namespace_any("nx").unwrap();
     assert!(!namespace.arenas()["feature_operation_records"].is_empty());
     assert!(!namespace.arenas()["feature_input_blocks"].is_empty());
 
@@ -709,7 +709,7 @@ fn document_pipeline_retains_configurations_attributes_external_links_and_opaque
     let document = decode(prt_with_arrangements());
     assert_eq!(document.ir().model.attributes.len(), 1);
     assert_eq!(document.ir().design.arrangements.len(), 2);
-    let namespace = document.ir().native.namespace("nx").unwrap();
+    let namespace = document.ir().native.namespace_any("nx").unwrap();
     let native = &namespace.arenas()["configurations"];
     let uses = &namespace.arenas()["configuration_attribute_uses"];
     for (name, index, active) in [("Model", 0, true), ("Exploded", 1, false)] {

@@ -575,7 +575,7 @@ fn decode_uses_type116_boundary_without_assigning_malformed_groups() {
         .iter()
         .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
 
-    let source = result.ir().native.namespace("iges").unwrap().arenas()["entities"]
+    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
         .find(|record| record.id() == "iges:entity:directory#1")
         .unwrap();
@@ -626,7 +626,7 @@ fn decode_uses_type116_entity_boundary_for_explicit_and_omitted_display_pointer(
             .losses
             .iter()
             .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
-        let source = result.ir().native.namespace("iges").unwrap().arenas()["entities"]
+        let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
             .iter()
             .find(|record| record.id() == "iges:entity:directory#3")
             .unwrap();
@@ -682,7 +682,7 @@ fn decode_uses_type102_entity_boundary_for_form7_association() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
-    let source = result.ir().native.namespace("iges").unwrap().arenas()["entities"]
+    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
         .find(|record| record.id() == "iges:entity:directory#7")
         .unwrap();
@@ -723,7 +723,7 @@ fn decode_uses_type106_entity_boundary_for_form7_association() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
-    let source = result.ir().native.namespace("iges").unwrap().arenas()["entities"]
+    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
         .find(|record| record.id() == "iges:entity:directory#3")
         .unwrap();
@@ -764,7 +764,7 @@ fn decode_uses_type123_entity_boundary_for_form7_association() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
-    let source = result.ir().native.namespace("iges").unwrap().arenas()["entities"]
+    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
         .find(|record| record.id() == "iges:entity:directory#3")
         .unwrap();
@@ -812,7 +812,7 @@ fn decode_uses_type110_entity_boundary_for_form7_association() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
-    let source = result.ir().native.namespace("iges").unwrap().arenas()["entities"]
+    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
         .find(|record| record.id() == "iges:entity:directory#5")
         .unwrap();
@@ -868,7 +868,7 @@ fn decode_uses_type402_entity_boundary_for_group_forms() {
             "Form {form}: {:#?}",
             result.report().losses
         );
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
         let source = native.arenas()["entities"]
             .iter()
             .find(|record| record.id() == "iges:entity:directory#1")
@@ -927,7 +927,7 @@ fn decode_uses_type126_entity_boundary_for_form7_association() {
 
         assert!(result.report().losses.is_empty(), "Form {form}");
         assert_eq!(result.ir().geometry.curves.len(), 1, "Form {form}");
-        let source = result.ir().native.namespace("iges").unwrap().arenas()["entities"]
+        let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
             .iter()
             .find(|record| record.id() == "iges:entity:directory#3")
             .unwrap();
@@ -973,7 +973,7 @@ fn decode_uses_type112_entity_boundary_for_form7_association() {
         .iter()
         .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind()));
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    let source = result.ir().native.namespace("iges").unwrap().arenas()["entities"]
+    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
         .find(|record| record.id() == "iges:entity:directory#3")
         .unwrap();

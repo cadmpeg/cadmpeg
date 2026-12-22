@@ -61,7 +61,7 @@ fn product_node(
     result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<native::ProductNodeRecord>("product_nodes")
         .expect("product nodes")
@@ -147,7 +147,7 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
     let nodes = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -409,7 +409,7 @@ fn retains_malformed_product_metadata_without_neutral_projection() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<native::PropertyRecord>("properties")
         .expect("properties");
@@ -456,7 +456,7 @@ fn applies_link_placement_whatever_link_transform_holds() {
     let nodes = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -506,7 +506,7 @@ fn accepts_axis_angle_placement_values() {
     let nodes = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -549,7 +549,7 @@ fn follows_freecad_axis_angle_precedence_and_zero_axis_fallback() {
     let nodes = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -592,7 +592,7 @@ fn accepts_nonzero_axis_below_machine_epsilon() {
     let nodes = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -632,7 +632,7 @@ fn accepts_nonzero_quaternion_below_machine_epsilon() {
     let nodes = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -978,7 +978,7 @@ fn link_group_retains_element_list_on_the_native_wire() {
     let records = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -1361,7 +1361,7 @@ fn preserves_external_copy_on_change_targets_when_local_names_collide() {
             &DecodeOptions::default(),
         )
         .expect("external copy-on-change target");
-    let namespace = result.ir().native.namespace("fcstd").expect("native");
+    let namespace = result.ir().native.namespace_any("fcstd").expect("native");
     let properties = namespace
         .arena_as::<native::PropertyRecord>("properties")
         .expect("properties");
@@ -1441,7 +1441,7 @@ fn a_non_schema_link_carrier_alias_leaves_the_link_with_no_prototype() {
     let records = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -1472,7 +1472,7 @@ fn restores_shadowed_link_subelement_name() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("properties");
@@ -1507,7 +1507,7 @@ fn a_conflicting_xlink_subelement_carrier_leaves_the_link_with_no_prototype() {
     let records = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -1604,7 +1604,7 @@ fn a_stated_zero_element_count_is_a_scalar_link_and_never_a_floored_one() {
     let records = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -1647,7 +1647,7 @@ fn a_stated_zero_element_count_is_a_scalar_link_and_never_a_floored_one() {
     let records = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -1754,7 +1754,7 @@ fn equal_stale_arrays_do_not_establish_missing_element_count() {
     let native = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native namespace")
         .arena_as::<serde_json::Value>("product_nodes")
         .expect("product nodes");
@@ -1795,7 +1795,7 @@ fn preserves_unknown_numeric_copy_on_change_index() {
     let records = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");
@@ -1805,7 +1805,7 @@ fn preserves_unknown_numeric_copy_on_change_index() {
             .expect("complete CADIR admission");
     let restored_records = restored
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<native::ProductNodeRecord>("product_nodes")
         .expect("product nodes");

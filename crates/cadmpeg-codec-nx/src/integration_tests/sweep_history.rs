@@ -29,7 +29,7 @@ fn sweep_history_keeps_branches_and_body_links_without_inventing_policies() {
             }
         ));
     }
-    let arenas = ir.native.namespace("nx").unwrap().arenas();
+    let arenas = ir.native.namespace_any("nx").unwrap().arenas();
     assert_eq!(arenas["feature_operation_body_writes"].len(), 2);
     assert!(arenas
         .get("feature_body_write_group_partition_uses")
