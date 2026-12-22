@@ -2,7 +2,7 @@
 //! Common settings carriers shared by sheet-metal feature families.
 
 use super::identity::{Located, NativeRecordId};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const SETTINGS_GUID: &str = "E75C86D6-76D8-4F1F-BC16-AB8CB74958B0";
@@ -125,7 +125,7 @@ pub(crate) struct DesignSheetMetalSettings {
     /// Byte offset of `rule_thickness`.
     pub(crate) rule_thickness_offset: Option<u64>,
     /// The rule record's inside bend radius in centimetres.
-    pub(crate) rule_bend_radius: Option<Located<PositiveReal>>,
+    pub(crate) rule_bend_radius: Option<Located<NonNegativeReal>>,
     /// The K factor of the rule's linear bend allowance.
     pub(crate) rule_k_factor: Option<Located<FiniteReal>>,
     /// Whether the rule's bend radius and K factor come from a version-0 rule.
@@ -146,7 +146,7 @@ cadmpeg_core::named_optional_field!(
 
 cadmpeg_core::named_optional_field!(
     deserialize_rule_bend_radius,
-    Located<PositiveReal>,
+    Located<NonNegativeReal>,
     "rule_bend_radius"
 );
 cadmpeg_core::named_optional_field!(
@@ -190,7 +190,7 @@ pub(crate) struct DesignSheetMetalSettingsWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_rule_bend_radius"
     )]
-    pub(crate) rule_bend_radius: Option<Located<PositiveReal>>,
+    pub(crate) rule_bend_radius: Option<Located<NonNegativeReal>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -269,7 +269,7 @@ struct DesignSheetMetalSettingsWireRef<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     rule_thickness_offset: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    rule_bend_radius: Option<Located<PositiveReal>>,
+    rule_bend_radius: Option<Located<NonNegativeReal>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rule_k_factor: Option<Located<FiniteReal>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]

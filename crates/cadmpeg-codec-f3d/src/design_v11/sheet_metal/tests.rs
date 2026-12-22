@@ -106,7 +106,7 @@ fn each_rule_record_of_a_definition_is_one_rule() {
 fn settings_with_rule_values() -> DesignSheetMetalSettings {
     let mut settings = settings(Some(0.2));
     settings.rule_bend_radius = Some(Located {
-        value: PositiveReal::new(0.5).unwrap(),
+        value: cadmpeg_ir::scalar::NonNegativeReal::new(0.5).unwrap(),
         offset: 870,
     });
     settings.rule_k_factor = Some(Located {
@@ -657,6 +657,33 @@ fn an_unnamed_bend_position_is_a_native_option() {
 }
 
 #[test]
+fn a_flange_or_hem_scalar_that_is_not_the_rule_thickness_is_charged() {
+    // The scopes store 2.5 mm.
+    for (thickness, differs) in [(0.25, false), (0.2, true)] {
+        for mut document in [
+            flange_document(flange_scope(flange_operation("full_edge", 1, &[]))),
+            hem_document(
+                DesignHemForm::Flat,
+                DesignHemParameterOwners {
+                    gap: Some(40),
+                    length: Some(50),
+                    ..DesignHemParameterOwners::default()
+                },
+                None,
+            ),
+        ] {
+            document.records.design_sheet_metal_settings = vec![settings(Some(thickness))];
+            assert_eq!(
+                document
+                    .stated()
+                    .noted(F3dLossCode::SheetMetalScopeScalarNotThickness),
+                differs
+            );
+        }
+    }
+}
+
+#[test]
 fn a_flange_without_its_own_bend_radius_takes_that_of_its_rule() {
     let mut document = flange_document(flange_scope(flange_operation("full_edge", 1, &[])));
     document.records.design_sheet_metal_settings = vec![settings_with_rule_values()];
@@ -811,11 +838,11 @@ fn a_reference_framed_flange_keeps_its_boundaries_as_options() {
     assert_eq!(boundaries, [111, 120]);
 }
 
-fn hem_of(
+fn hem_document(
     form: DesignHemForm,
     owners: DesignHemParameterOwners,
     gap_form: Option<DesignHemGapForm>,
-) -> Stated {
+) -> Document {
     let mut document = flange_document(DesignScopePayload::Hem(Some(DesignHemOperation {
         bend_position: SheetMetalHemBendPosition::Tangent,
         flipped: true,
@@ -830,7 +857,15 @@ fn hem_of(
         gap_form,
     })));
     document.records.design_sheet_metal_settings = vec![settings(None)];
-    document.stated()
+    document
+}
+
+fn hem_of(
+    form: DesignHemForm,
+    owners: DesignHemParameterOwners,
+    gap_form: Option<DesignHemGapForm>,
+) -> Stated {
+    hem_document(form, owners, gap_form).stated()
 }
 
 fn hem_form(stated: &Stated) -> &HemForm {

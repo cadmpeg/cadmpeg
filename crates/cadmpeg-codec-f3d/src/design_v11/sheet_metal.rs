@@ -336,6 +336,8 @@ struct EdgeFlange<'a> {
     height: Option<u32>,
     angle: Option<u32>,
     radius: Option<f64>,
+    /// The scalar of the scope in millimetres.
+    thickness_copy: Option<f64>,
     datum: Option<DesignSheetMetalHeightDatum>,
     position: Option<DesignBendPosition>,
     settings: Option<u32>,
@@ -357,6 +359,7 @@ impl<'a> EdgeFlange<'a> {
                 height: None,
                 angle: None,
                 radius: None,
+                thickness_copy: None,
                 datum: None,
                 position: None,
                 settings: None,
@@ -385,6 +388,7 @@ impl<'a> EdgeFlange<'a> {
                 Some(radius) => Some(radius.get()),
                 None => (!corner).then(|| stored.thickness_copy.get() * MM_PER_CM),
             },
+            thickness_copy: Some(stored.thickness_copy.get() * MM_PER_CM),
             datum: Some(stored.height_datum),
             position: Some(stored.bend_position),
             settings: Some(stored.settings_record_index),
@@ -394,6 +398,10 @@ impl<'a> EdgeFlange<'a> {
 
     fn references(stored: &'a DesignReferenceEdgeFlange) -> Self {
         let value = |field: &Option<Located<u32>>| field.as_ref().map(|field| field.value);
+        let scalar = stored
+            .radius_control
+            .as_ref()
+            .map(|scalar| scalar.value.get() * MM_PER_CM);
         Self {
             edges: stored
                 .edges
@@ -403,10 +411,8 @@ impl<'a> EdgeFlange<'a> {
             unread_edge: stored.edges.iter().any(|edge| edge.group.is_none()),
             height: value(&stored.height_owner),
             angle: value(&stored.angle_owner),
-            radius: stored
-                .radius_control
-                .as_ref()
-                .map(|radius| radius.value.get() * MM_PER_CM),
+            radius: scalar,
+            thickness_copy: scalar,
             datum: value(&stored.height_datum).map(DesignSheetMetalHeightDatum::from_code),
             position: value(&stored.bend_position).map(DesignBendPosition::from_code),
             settings: value(&stored.settings),
@@ -589,6 +595,26 @@ fn bounded_width(
     }
 }
 
+/// Charge a loss where `copy`, the scalar of a flange or hem scope in
+/// millimetres, is not the thickness of the rule that `settings` names.
+fn compare_thickness_copy(copy: f64, settings: Option<u32>, source: &mut Source<'_>) {
+    let thickness = source
+        .read
+        .settings(source.scope, settings)
+        .and_then(rule_thickness);
+    let Some(thickness) = thickness.map(PositiveLength::get) else {
+        return;
+    };
+    if (copy - thickness).abs() > source.read.tolerances.linear.get() {
+        source.assume(
+            F3dLossCode::SheetMetalScopeScalarNotThickness,
+            format_args!(
+                "the scope stores {copy} mm where its sheet-metal rule states a thickness of {thickness} mm (DR-161)"
+            ),
+        );
+    }
+}
+
 /// The inside bend radius: the parameter of the feature, else that of its
 /// rule, which the feature leaves unstated, else `stored` in millimetres.
 /// A parameter of 0 has no typed form.
@@ -674,6 +700,9 @@ pub(super) fn edge_flange(
             rule_bend_radius(settings).is_some()
                 && source.read.rule(source.scope, settings).is_some()
         });
+    if let Some(copy) = stored.thickness_copy {
+        compare_thickness_copy(copy, stored.settings, source);
+    }
     let resolved = matches!(stored.frame,
         Frame::Classed(stored) if stored.resolved_bend_radius.is_some());
     let rule = rule(stored.settings, source);
@@ -721,6 +750,11 @@ pub(super) fn edge_flange(
 pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> FeatureOperation {
     let edges = source.listed([stored.edge_group_record_index.get()], "the edges");
     let mut native_options = NativeOptions::new();
+    compare_thickness_copy(
+        stored.thickness_copy.get() * MM_PER_CM,
+        Some(stored.settings_record_index),
+        source,
+    );
     let owners = &stored.parameter_owners;
     let mut value = |record: Option<u32>, operand: &'static str| {
         let length = length(record?, source);
