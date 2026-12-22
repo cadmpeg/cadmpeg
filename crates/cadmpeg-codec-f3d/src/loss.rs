@@ -319,12 +319,14 @@ pub(crate) enum F3dLossCode {
     /// where a record of freedom entries binds no joint record of its
     /// stream.
     AssemblyJointMotionAssumedRigid,
-    /// Design assembly joints whose freedom code 6 is read as a translation
-    /// along the joint's local x axis; the stored value does not settle x
-    /// over y.
-    AssemblyJointSlideAxisAssumed,
-    /// Rotation limits retained natively because the zero-lane freedom value is unsettled.
+    /// Rotation limits retained natively because the freedom entry and the
+    /// joint record store different maxima, or because they are the limits of
+    /// a ball joint.
     AssemblyJointAngularLimitsNative,
+    /// Joint features with a freedom whose lane in the joint record is absent
+    /// or holds a refused flag or value. The feature states no range for that
+    /// freedom.
+    AssemblyJointLimitsUnread,
     /// Projected Design assembly joints whose operand paths carry occurrence
     /// identity pairs of unknown effect on the joint, retained natively.
     AssemblyOperandPathPairsNative,
@@ -412,6 +414,8 @@ pub(crate) enum F3dLossCode {
     BodyOverridePrecedenceAssumed,
     /// Appearances set on components or occurrences without a neutral binding.
     OccurrenceAppearanceNative,
+    /// Bodies keep an appearance that is assumed to be set on them over that of an occurrence.
+    BodyAppearanceOriginAssumed,
     /// A later body-override appearance naming a different appearance than the body's first override is not bound; the first override is assumed to bind.
     BodyOverrideSuperseded,
     /// Source parametric edge references marked lost have no independent proof.
@@ -617,6 +621,10 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     /// A face material GUID names distinct visual tokens without a selection rule.
     FaceAppearanceAmbiguous,
+    /// Face assignments name visual tokens that no decoded appearance has.
+    FaceAppearanceUnresolved,
+    /// Bodies whose records store a visual token state no appearance.
+    BodyAppearanceUnread,
     /// Parameter expression symbols name same-stream parameters without an edge.
     ParameterExpressionUnbound,
     /// The design omits parameters of a document without a design scope of its own.
@@ -1639,8 +1647,8 @@ impl F3dLossCode {
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
             Self::AssemblyJointMotionAssumedRigid => "assembly.joint-motion-assumed-rigid",
-            Self::AssemblyJointSlideAxisAssumed => "assembly.joint-slide-axis-assumed",
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
+            Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
             Self::AssemblyRootPathIdentitiesNative => "assembly.root-path-identities-native",
             Self::AssemblyOperandDescentAmbiguous => "assembly.operand-descent-ambiguous",
@@ -1697,6 +1705,7 @@ impl F3dLossCode {
             Self::DecalDefinitionUnresolved => "appearance.decal-definition-unresolved",
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
             Self::OccurrenceAppearanceNative => "appearance.occurrence-appearance-native",
+            Self::BodyAppearanceOriginAssumed => "appearance.body-appearance-origin-assumed",
             Self::BodyOverrideSuperseded => "appearance.body-override-superseded",
             Self::EdgeReferenceLostUnrepaired => "feature.edge-reference-lost",
             Self::FeatureEdgeGroupMembersLost => "feature.edge-group-members-lost",
@@ -1854,6 +1863,8 @@ impl F3dLossCode {
             Self::ParameterUnitUntyped => "parameter.unit-untyped",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
+            Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
+            Self::BodyAppearanceUnread => "material.body-appearance-unread",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
             Self::ParameterReferencedDesignUnscoped => "parameter.referenced-design-unscoped",
             Self::ParameterOwnerOutsideTimeline => "parameter.owner-outside-timeline",
@@ -2642,6 +2653,7 @@ impl F3dLossCode {
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
+            | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -2649,7 +2661,6 @@ impl F3dLossCode {
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
-            | Self::AssemblyJointSlideAxisAssumed
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
@@ -2773,8 +2784,11 @@ impl F3dLossCode {
             | Self::ParameterUnitUntyped
             | Self::MaterialDistanceUnitUntyped
             | Self::FaceAppearanceAmbiguous
+            | Self::FaceAppearanceUnresolved
+            | Self::BodyAppearanceUnread
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
+            | Self::BodyAppearanceOriginAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
             | Self::ParameterReferencedDesignUnscoped
@@ -3682,6 +3696,7 @@ impl F3dLossCode {
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
+            | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -3689,7 +3704,6 @@ impl F3dLossCode {
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
-            | Self::AssemblyJointSlideAxisAssumed
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
@@ -3709,8 +3723,11 @@ impl F3dLossCode {
             | Self::HistoryOnlyBodyOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::MaterialDistanceUnitUntyped => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
+            | Self::FaceAppearanceUnresolved
+            | Self::BodyAppearanceUnread
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
+            | Self::BodyAppearanceOriginAssumed
             | Self::BodyOverrideSuperseded => LossTaxonomy::AppearanceReduced,
             Self::XrefOwnerUnresolved
             | Self::ComponentBodyOwnerUnresolved
@@ -4062,8 +4079,8 @@ mod tests {
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
-                "assembly.joint-slide-axis-assumed",
                 "assembly.joint-angular-limits-native",
+                "assembly.joint-limits-unread",
                 "assembly.operand-path-pairs-native",
                 "assembly.root-path-identities-native",
                 "assembly.operand-descent-ambiguous",
@@ -4108,6 +4125,7 @@ mod tests {
                 "appearance.decal-definition-unresolved",
                 "appearance.body-override-precedence-assumed",
                 "appearance.occurrence-appearance-native",
+                "appearance.body-appearance-origin-assumed",
                 "appearance.body-override-superseded",
                 "feature.edge-reference-lost",
                 "feature.edge-group-members-lost",
@@ -4210,6 +4228,8 @@ mod tests {
                 "parameter.unit-untyped",
                 "material.distance-unit-untyped",
                 "material.face-appearance-ambiguous",
+                "material.face-appearance-unresolved",
+                "material.body-appearance-unread",
                 "parameter.expression-unbound",
                 "parameter.referenced-design-unscoped",
                 "parameter.owner-outside-timeline",

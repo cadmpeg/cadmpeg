@@ -182,6 +182,46 @@ pub(crate) fn f3d_with_painted_face(smbh: &[u8], face_visual: &str) -> Vec<u8> {
     design.archive(smbh, &[BODY_VISUAL, face_visual])
 }
 
+/// How the body-presentation record of an earlier type version states the
+/// appearance of the material of its body.
+#[derive(Clone, Copy)]
+pub(crate) struct MaterialAppearance {
+    /// Whether the browser-node GUID of the record names its body.
+    pub(crate) names_body: bool,
+    /// Whether the archive holds the appearance.
+    pub(crate) asset: bool,
+}
+
+/// An archive whose body-presentation record has an earlier type version and
+/// stores the physical-material library id after its visual token.
+pub(crate) fn f3d_with_material_appearance(smbh: &[u8], stated: MaterialAppearance) -> Vec<u8> {
+    let mut design = Design::generated();
+    let (ordinal, start) = design.body_record();
+    let end = usize::try_from(design.records[ordinal + 1].1).expect("record offset");
+    let mut replace = |from: &str, to: &str| {
+        let (mut old, mut new) = (Vec::new(), Vec::new());
+        lp_utf16(&mut old, from);
+        lp_utf16(&mut new, to);
+        let at = design.bulk[start..end]
+            .windows(old.len())
+            .position(|window| window == old)
+            .expect("the replaced string")
+            + start;
+        design.bulk[at..at + old.len()].copy_from_slice(&new);
+    };
+    replace(APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID);
+    if !stated.names_body {
+        replace(NODE_GUID, "BCDE0000-1111-8222-A333-444444444444");
+    }
+    for row in &mut design.types {
+        if row.0 == BODY_PRESENTATION_TYPE_GUID {
+            row.2 = EARLIER_BODY_PRESENTATION.version;
+        }
+    }
+    let visuals: &[&str] = if stated.asset { &[BODY_VISUAL] } else { &[] };
+    design.archive(smbh, visuals)
+}
+
 /// An archive with a further record of type `of`, which stores `visual` after
 /// the browser-node GUID of the body.
 pub(crate) fn f3d_with_appearance_record(smbh: &[u8], of: RecordType, visual: &str) -> Vec<u8> {

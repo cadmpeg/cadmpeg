@@ -366,6 +366,14 @@ struct Node {
     transparent: bool,
 }
 
+/// What [`own_once`] states beside the products.
+pub(crate) struct Owned {
+    pub(crate) losses: Vec<LossNote>,
+    /// The id that states each definition folded into another, by the id
+    /// that no definition has afterwards.
+    pub(crate) folded: HashMap<String, String>,
+}
+
 /// What [`own_once`] could not state exactly.
 #[derive(Default)]
 struct OwnLosses {
@@ -397,7 +405,7 @@ pub(crate) fn own_once(
     joints: &mut Vec<ScopeJoint>,
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     instance_scopes: &BTreeMap<OccurrenceId, String>,
-) -> Result<Vec<LossNote>, CodecError> {
+) -> Result<Owned, CodecError> {
     use crate::records::feature::assembly_features::DesignComponentOccurrence;
 
     let model = &ir.model;
@@ -409,7 +417,10 @@ pub(crate) fn own_once(
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     if roots.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Owned {
+            losses: Vec::new(),
+            folded: HashMap::new(),
+        });
     }
     let definitions = &model.product_definitions;
     let occurrences = &model.occurrences;
@@ -702,17 +713,23 @@ pub(crate) fn own_once(
             identity_map.insert(from.to_owned(), to.to_owned());
         }
     }
+    let mut folded = HashMap::new();
     for (&from, &(into, _)) in &folds {
         let (lost, kept) = if folded_id[&from] == from {
             (into, from)
         } else {
             (from, into)
         };
-        identity_map.insert(
+        folded.insert(
             definitions[lost].id.as_str().to_owned(),
             definitions[kept].id.as_str().to_owned(),
         );
     }
+    identity_map.extend(
+        folded
+            .iter()
+            .map(|(lost, kept)| (lost.clone(), kept.clone())),
+    );
     let mut scope_placements = BTreeMap::new();
     let mut ambiguous_scope_placements = Vec::new();
     for scope in scopes {
@@ -986,7 +1003,10 @@ pub(crate) fn own_once(
             losses.shared_references
         )));
     }
-    Ok(notes)
+    Ok(Owned {
+        losses: notes,
+        folded,
+    })
 }
 
 /// The namespace and key of an occurrence identity.

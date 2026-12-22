@@ -2555,7 +2555,7 @@ impl<'a> F3dDecodeSession<'a> {
                 "{native_visibility} hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected."
             )));
         }
-        let native_appearances = materials::occurrences::bind(
+        let unstated = materials::occurrences::bind(
             self.ctx,
             &mut self.ir,
             &parents,
@@ -2567,9 +2567,16 @@ impl<'a> F3dDecodeSession<'a> {
             ),
             &occurrence_appearances,
         )?;
-        if native_appearances != 0 {
+        if unstated.assumed != 0 {
+            self.report.losses.push(F3dLossCode::BodyAppearanceOriginAssumed.note(format!(
+                "{} body or bodies inside an occurrence with an appearance keep their own; their records end with the 08861000 library pair, which is assumed to mark an appearance set on the body.",
+                unstated.assumed
+            )));
+        }
+        if unstated.native != 0 {
             self.report.losses.push(F3dLossCode::OccurrenceAppearanceNative.note(format!(
-                "{native_appearances} appearance(s) set on a component or an occurrence are retained natively, in whole or for some of the bodies inside."
+                "{} appearance(s) set on a component or an occurrence are retained natively, in whole or for some of the bodies inside.",
+                unstated.native
             )));
         }
         self.report.losses.extend(local.losses);
@@ -3040,7 +3047,7 @@ fn standalone(
         &mut decoded.records.design_parameter_scopes,
         &std::collections::BTreeMap::new(),
     )?;
-    decoded.body.losses.extend(owned);
+    decoded.body.losses.extend(owned.losses);
     let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
     decoded.body.losses.extend(root_identity);
     crate::design::decode::units::state_document_units(
@@ -6715,6 +6722,7 @@ pub(crate) fn resolve_face_appearance_bindings(
     let appearance_index = materials::AppearanceIndex::new(&ir.model.appearances);
     let mut new_bindings = Vec::new();
     let mut losses = Vec::new();
+    let mut unresolved = 0_usize;
     for (face_guid, assignment) in assignments_by_guid {
         let Some(faces) = faces_by_guid.get(face_guid) else {
             continue;
@@ -6739,6 +6747,7 @@ pub(crate) fn resolve_face_appearance_bindings(
                 }
             }
             let Some(appearance) = appearance.as_ref() else {
+                unresolved += usize::from(assignment.visual_guid.is_some());
                 continue;
             };
             let Some(visual_guid) = assignment.visual_guid else {
@@ -6780,6 +6789,11 @@ pub(crate) fn resolve_face_appearance_bindings(
     }
     drop(bound_faces);
     ir.model.appearance_bindings.extend(new_bindings);
+    if unresolved != 0 {
+        losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
+            "{unresolved} face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image."
+        )));
+    }
     Ok(losses)
 }
 

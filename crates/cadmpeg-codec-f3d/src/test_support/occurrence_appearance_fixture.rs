@@ -101,18 +101,18 @@ impl Record {
 }
 
 /// The nested module design, whose body belongs to component `300`, with
-/// `appearances`. `own` is the visual token that the body-presentation record
-/// stores as the appearance of the body.
+/// `appearances`. `own` is the visual token of the body-presentation record and
+/// the library id after it.
 pub(crate) fn f3d_with_occurrence_appearances(
-    own: Option<&str>,
+    own: Option<(&str, &str)>,
     appearances: &[Record],
 ) -> Vec<u8> {
     let mut body = Vec::new();
-    if let Some(own) = own {
+    if let Some((own, library)) = own {
         lp_utf16(&mut body, PHYSICAL_MATERIAL_LIBRARY_ID);
         lp_utf16(&mut body, "PrismMaterial-018");
         lp_utf16(&mut body, own);
-        lp_utf16(&mut body, APPEARANCE_LIBRARY_ID);
+        lp_utf16(&mut body, library);
     }
     let extra = (600_u32..)
         .zip(appearances)

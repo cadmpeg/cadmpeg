@@ -22,7 +22,9 @@ use crate::records::references::DesignVisualToken;
 pub(super) const TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
 /// The type version whose record grammar is settled.
 const TYPE_VERSION: u32 = 2;
-/// Bytes of the indexed header of the record.
+/// Bytes of the indexed header.
+const RECORD_INDEX_END: usize = 11;
+/// Bytes of the indexed header and the eight zero bytes after it.
 const HEADER_LEN: usize = 19;
 
 /// The occurrences that one record names, by their record index.
@@ -44,6 +46,27 @@ struct OccurrenceAppearance {
     visual: DesignVisualToken,
 }
 
+/// Why a body has an appearance of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnAppearance {
+    /// The appearance library id follows the visual token of the body.
+    Set,
+    /// The library pair `08861000-…`, `005E1000-…` follows it. That the
+    /// appearance is set on the body is assumed.
+    Assumed,
+}
+
+/// The appearances that [`bind`] did not state.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Unstated {
+    /// Records whose appearance some instance does not take for a cause other
+    /// than a nearer appearance.
+    pub(crate) native: usize,
+    /// Bodies inside an occurrence with an appearance that keep their own
+    /// [`OwnAppearance::Assumed`] one.
+    pub(crate) assumed: usize,
+}
+
 /// The occurrence appearances of a document.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OccurrenceAppearances {
@@ -51,7 +74,7 @@ pub(crate) struct OccurrenceAppearances {
     /// Records that set an appearance the decoder does not read.
     unread: usize,
     /// Bodies with an appearance of their own.
-    pub(super) own: BTreeSet<BodyId>,
+    pub(super) own: BTreeMap<BodyId, OwnAppearance>,
 }
 
 impl OccurrenceAppearances {
@@ -147,7 +170,9 @@ fn text(record: &[u8], at: &mut usize, least: usize) -> Option<String> {
 /// stream.
 fn read_record(record: &[u8], placements: &HashSet<u64>) -> Option<Statement> {
     let mut at = HEADER_LEN;
-    if record.get(at) != Some(&1) {
+    if record.get(RECORD_INDEX_END..at)? != [0; HEADER_LEN - RECORD_INDEX_END]
+        || record.get(at) != Some(&1)
+    {
         return None;
     }
     at += 1;
@@ -172,10 +197,15 @@ fn read_record(record: &[u8], placements: &HashSet<u64>) -> Option<Statement> {
         PHYSICAL_MATERIAL_LIBRARY_ID => return Some(Statement::Material),
         _ => return None,
     }
-    // The display name, the preset, f32 `0`, and f32 `1`.
+    // The display name and the preset.
     text(record, &mut at, 0)?;
     text(record, &mut at, 0)?;
-    at += 2 * size_of::<f32>();
+    for expected in [0.0_f32, 1.0] {
+        if record.get(at..at + 4)? != expected.to_le_bytes() {
+            return None;
+        }
+        at += 4;
+    }
 
     let mut path = Vec::new();
     for _ in 0..u32_at(record, &mut at)? {
@@ -271,17 +301,20 @@ fn instance<'a>(
 /// the instance each one sits in. `carriers` gives the stream and the record
 /// index of each native occurrence record.
 ///
-/// Returns the number of records whose appearance some instance does not take
-/// for a cause other than a nearer appearance.
+/// Such a binding keeps the source entity and the change channels of the
+/// material binding it replaces, which identify the body.
 pub(crate) fn bind(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
     carriers: &HashMap<&str, (&str, u32)>,
     appearances: &OccurrenceAppearances,
-) -> Result<usize, CodecError> {
+) -> Result<Unstated, CodecError> {
     if appearances.set.is_empty() {
-        return Ok(appearances.unread);
+        return Ok(Unstated {
+            native: appearances.unread,
+            assumed: 0,
+        });
     }
     let (named, repeats) = Named::new(&appearances.set);
     let index = AppearanceIndex::new(&ir.model.appearances);
@@ -310,6 +343,7 @@ pub(crate) fn bind(
     // holds a component of another document.
     let mut populated = BTreeSet::new();
     let mut external = BTreeSet::new();
+    let mut assumed = BTreeSet::new();
     let mut instances = HashMap::<&BodyId, usize>::new();
     let mut by_body = BTreeMap::<&BodyId, Vec<(Vec<&OccurrenceId>, usize, AppearanceId)>>::new();
     for occurrence in &ir.model.occurrences {
@@ -352,7 +386,10 @@ pub(crate) fn bind(
             continue;
         };
         for body in &definition.bodies {
-            if appearances.own.contains(body) {
+            if let Some(own) = appearances.own.get(body) {
+                if *own == OwnAppearance::Assumed {
+                    assumed.insert(body);
+                }
                 continue;
             }
             ctx.charge_entities(1, "bind F3D occurrence appearances")?;
@@ -369,6 +406,8 @@ pub(crate) fn bind(
             assets[*record].is_none() || !populated.contains(record) || external.contains(record)
         })
         .count();
+
+    let assumed = assumed.len();
 
     let base_colors = ir
         .model
@@ -412,7 +451,7 @@ pub(crate) fn bind(
 
     // A body that shows one appearance in every instance states it in place
     // of the appearance of its material.
-    let mut replaced = HashMap::new();
+    let mut replaced = HashMap::<BodyId, AppearanceBinding>::new();
     ir.model.appearance_bindings.retain(|binding| {
         let AppearanceTarget::Body(body) = &binding.target.entity else {
             return true;
@@ -420,22 +459,38 @@ pub(crate) fn bind(
         if binding.target.path.is_some() || !whole_bodies.contains_key(body) {
             return true;
         }
-        replaced.insert(body.clone(), binding.appearance.clone());
+        replaced
+            .entry(body.clone())
+            .or_insert_with(|| binding.clone());
         false
     });
+    for binding in &mut bindings {
+        let AppearanceTarget::Body(body) = &binding.target.entity else {
+            continue;
+        };
+        if let Some(material) = replaced.get(body) {
+            binding
+                .source_entity_id
+                .clone_from(&material.source_entity_id);
+            binding.channels.clone_from(&material.channels);
+        }
+    }
     for body in &mut ir.geometry.bodies {
         let Some(appearance) = whole_bodies.get(&body.id) else {
             continue;
         };
         let material = replaced
             .get(&body.id)
-            .and_then(|appearance| base_colors.get(appearance).copied().flatten());
+            .and_then(|binding| base_colors.get(&binding.appearance).copied().flatten());
         if body.color == material {
             body.color = base_colors.get(appearance).copied().flatten();
         }
     }
     ir.model.appearance_bindings.extend(bindings);
-    Ok(appearances.unread + unbound)
+    Ok(Unstated {
+        native: appearances.unread + unbound,
+        assumed,
+    })
 }
 
 fn occurrence_path(path: &[&OccurrenceId]) -> OccurrencePath {
@@ -448,3 +503,6 @@ fn occurrence_path(path: &[&OccurrenceId]) -> OccurrencePath {
             .collect(),
     )
 }
+
+#[cfg(test)]
+mod tests;

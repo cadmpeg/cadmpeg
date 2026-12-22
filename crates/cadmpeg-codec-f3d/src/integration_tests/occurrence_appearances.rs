@@ -9,6 +9,7 @@ use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::decode;
+use crate::records::presentation::{APPEARANCE_LIBRARY_ID, MODERN_APPEARANCE_LIBRARY_IDS};
 use crate::test_support::occurrence_appearance_fixture::{
     f3d_with_occurrence_appearances, Record, StoredPath,
 };
@@ -18,8 +19,9 @@ const BLUE: &str = "00000000-2222-3333-4444-555555555555";
 /// The library of an appearance that a user stores.
 const USER_LIBRARY: &str = "9A127FB1-0000-4000-8000-000000000000";
 const NATIVE: &str = "appearance.occurrence-appearance-native";
+const ASSUMED: &str = "appearance.body-appearance-origin-assumed";
 
-fn design(own: Option<&str>, appearances: &[Record]) -> EditableDecodeResult {
+fn design(own: Option<(&str, &str)>, appearances: &[Record]) -> EditableDecodeResult {
     let result = decode(f3d_with_occurrence_appearances(own, appearances));
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the design");
     assert!(validation.is_ok(), "{validation:#?}");
@@ -73,12 +75,16 @@ fn at(path: &[&str], visual: &str) -> (Vec<String>, String) {
     )
 }
 
-fn native_losses(result: &EditableDecodeResult) -> usize {
+fn count_losses(result: &EditableDecodeResult, code: &str) -> usize {
     let losses = &result.report().losses;
     losses
         .iter()
-        .filter(|loss| loss.code.local_code() == NATIVE)
+        .filter(|loss| loss.code.local_code() == code)
         .count()
+}
+
+fn native_losses(result: &EditableDecodeResult) -> usize {
+    count_losses(result, NATIVE)
 }
 
 #[test]
@@ -133,9 +139,16 @@ fn a_body_with_one_appearance_in_every_instance_states_it_without_a_path() {
 
 #[test]
 fn the_appearance_of_a_body_holds_in_every_instance() {
-    let result = design(Some(BLUE), &[Record::set(&[401], RED)]);
-    assert!(bound(&result).iter().all(|(_, visual)| visual != RED));
-    assert_eq!(native_losses(&result), 0);
+    // That the library pair marks an appearance of the body is assumed.
+    for (library, assumed) in [
+        (APPEARANCE_LIBRARY_ID, 0),
+        (MODERN_APPEARANCE_LIBRARY_IDS[0], 1),
+    ] {
+        let result = design(Some((BLUE, library)), &[Record::set(&[401], RED)]);
+        assert!(bound(&result).iter().all(|(_, visual)| visual != RED));
+        assert_eq!(native_losses(&result), 0);
+        assert_eq!(count_losses(&result, ASSUMED), assumed);
+    }
 }
 
 #[test]

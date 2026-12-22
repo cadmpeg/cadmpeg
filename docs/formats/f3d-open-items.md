@@ -94,19 +94,27 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Note.** The writer creates the table with the `tableName` and `tableType` `Configurations`, a table id and asset ids it generates as version-8 UUIDs from the entry name, `tableVersion` `1`, empty `cachedRevIds` and `testRowData`, and charges `export:record.residual-unavailable` naming the table document. When the writer adds a column, it adds one `testRowData` entry with the value of the active row, members in key order and a `ParameterDoubleValue` `Value` in database units, and charges `export:record.residual-unavailable` naming the table document. A property column that the writer adds takes the `object` `id` of the first property column of its table; in a table with no property column, it takes a version-8 UUID that the writer generates from the entry name, and the writer charges `export:record.residual-unavailable` naming the property. The writer updates `testRowData` when the active row changes, a column takes another value in that row, or a parameter of the column takes another expression or value in the Design stream. The writer uses the active row to update the known members of each affected entry. It adds a missing entry when it adds the column, rewrites the Design parameter, or changes an entry for a table that already has an active row. It writes entry members in key order and charges `export:record.residual-unavailable` naming the table document. A stored entry whose column has no value in the active row keeps its members. The writer charges `export:value.unwritable` naming each column whose entry remains different from the active row or cannot be written.
 
+### DR-4237. Body-presentation records whose browser node names another body
+
+**Question.** Which body shows the appearance of a body-presentation record whose browser-node GUID resolves to an entity suffix other than the index of the record?
+
+**Known.** The visual token of such a record equals, with few exceptions, the token of the record of the body that the GUID names. The entity suffix that the GUID names can also have no record. The decoder binds no material appearance from such a record of an earlier type version. A solved body that then states no appearance charges `material.body-appearance-unread`.
+
+**Need.** A design saved before and after a body is copied, with the browser-node GUIDs and visual tokens of both body-presentation records and the appearance of each body.
+
 ### DR-4246. Appearances set on the root component and appearances of other libraries
 
-**Question.** Which body instances show an occurrence-appearance record that names no occurrence, and what does the library id of such a record select when it is neither the appearance library id nor the physical-material library id?
+**Question.** Which body instances show an occurrence-appearance record that names no occurrence, what does the library id of such a record select when it is neither the appearance library id nor the physical-material library id, and does a body whose visual token ends with the library pair `08861000-1D69-CF2A-C082-CBD98E7E5D7F`, `005E1000-55CE-AFB6-81A1-36E3EF077C5F` show the appearance of an occurrence above it?
 
-**Known.** `f3d.md` §3.2 "An occurrence-appearance record has type GUID" gives the record, and the paragraph after it gives the appearance of a body instance for a record with an occurrence path. A record with an empty path and byte `1` after it names component records alone. The decoder binds no appearance for such a record or for another library id, and charges `appearance.occurrence-appearance-native`.
+**Known.** `f3d.md` §3.2 "An occurrence-appearance record has type GUID" gives the record, and the paragraph after it gives the appearance of a body instance for a record with an occurrence path. A record with an empty path and byte `1` after it names component records alone. The decoder binds no appearance for such a record or for another library id, and charges `appearance.occurrence-appearance-native`. A body with the library pair keeps the appearance of its visual token, and `appearance.body-appearance-origin-assumed` counts such bodies inside an occurrence with an appearance.
 
-**Need.** Two saves of a design whose root component holds one body directly and one body in a child component: one with an appearance set on the root component, and one with an appearance set on the child component in place of its occurrence, each with the appearance that Fusion shows on each body. A save with an appearance of a user library set on an occurrence.
+**Need.** Two saves of a design whose root component holds one body directly and one body in a child component: one with an appearance set on the root component, and one with an appearance set on the child component in place of its occurrence, each with the appearance that Fusion shows on each body. A save of a body with the library pair inside an occurrence with an appearance. A save with an appearance of a user library set on an occurrence.
 
 ### DR-1014. Order of a body-override appearance and the body's material assignment
 
 **Question.** When a body has a material assignment that names one appearance and a body-override record that names a different appearance, which appearance does Fusion show on the body?
 
-**Known.** The material assignment of a body is its named-owner body-presentation record. `f3d.md` §3.1 "The named-owner form uses" gives what its visual token names. The decoder reads two forms as a body-override record: a bare-owner body-presentation record of the same body (`f3d.md` §3.1 "The bare-owner form stores"), and a visual token in a body-presentation record, followed by the appearance library id `BA5EE55E-9982-449B-9D66-9F036540E140`, whose preceding strings in that record, from three strings before the latest physical-material library id, name one body through a browser-node GUID. The named-owner record of a body with an appearance set on it has the second form, and both readings of that record name one appearance. A body whose records name one appearance shows that appearance.
+**Known.** The material assignment of a body is its named-owner body-presentation record. `f3d.md` §3.1 "The named-owner form uses" gives what its visual token names. A record of an earlier type version states the appearance of the material when its browser-node GUID names its own body. The decoder reads two forms as a body-override record: a bare-owner body-presentation record of the same body (`f3d.md` §3.1 "The bare-owner form stores"), and a visual token in a body-presentation record, followed by the appearance library id `BA5EE55E-9982-449B-9D66-9F036540E140`, whose preceding strings in that record, from three strings before the latest physical-material library id, name one body through a browser-node GUID. The named-owner record of a body with an appearance set on it has the second form, and both readings of that record name one appearance. A body whose records name one appearance shows that appearance.
 
 **Need.** A design whose body has a bare-owner record, saved after the appearance set on the body is changed to one other than the visual token of that bare-owner record, with the visual tokens of the named-owner and bare-owner records of the body and the appearance that Fusion shows on the body.
 
@@ -689,15 +697,13 @@ option `2`, and side extents `[1, 0]`.
 
 **Note.** The decoder retains the rule controls in the source record and reports `feature.sheet-metal-rule-controls-native`.
 
-### DR-94. Freedom entry word and trailing value
+### DR-94. Freedom entry word `1`
 
-**Question.** What does the u32 word before a freedom code state, and what does the f64 after the code of a word-`1` entry state?
+**Question.** What does the u32 word `1` before a freedom code state, in place of `2` or `3`?
 
-**Known.** Word-`3` entries occur in current-document joints. Word-`1` entries occur in the motion records of `As-built` joints in inserted designs. The trailing f64 of those entries is `0` or 2π. Their freedom codes select the same motion as word-`3` codes: each word-`1` code-`2` joint's two connector frames share an origin and a z axis.
+**Known.** `f3d.md` "**Joint freedoms.**" gives the entry and the words `2` and `3`. An entry with word `1` stores an empty expression and a value. The value of a translation lies in its enabled range. The value of a rotation can be `2π` in an entry whose enabled range does not hold that angle. The word occurs in motion records of versions `2` and `3`.
 
-**Need.** Joints that differ only in their motion settings, saved once with each word, would fix what the word selects. Varying such a joint's angle would show whether the trailing value tracks it.
-
-**Conflict.** Treating the trailing value as an angle, a period, or a limit states a meaning that the stored values do not fix.
+**Need.** Saves of one joint that is moved by a drag, by a drive command, and by a contact, compared at the word.
 
 ### DR-95. Rectangular-pattern direction selection kind `16` and the reference at offset 138
 
@@ -718,16 +724,6 @@ option `2`, and side extents `[1, 0]`.
 **Need.** Controlled Extrudes of one region with a line that ends inside it, at several positions and across several regions, with the stored loops and the resulting end caps, to state which piece a loop lists for such a line and when a region lists it.
 
 **Conflict.** None.
-
-### DR-97. Freedom entry second value `0`
-
-**Question.** What does a freedom entry state when its second f64 is `0` rather than π?
-
-**Known.** `f3d.md` "Assembly operands" gives the freedom entry and its second f64. A zero second value occurs in a word-`1` rotation entry whose joint record enables both limit flags, with a −58° minimum and a 0° maximum. Word-`1` rotation entries of unlimited joints and word-`1` translation entries of limited joints store π.
-
-**Need.** A reader must know whether the value bounds the freedom, so that it can tell whether a limited rotation's range is complete without it. Rotations saved with and without limits, and with ranges of different widths, would fix what it states.
-
-**Conflict.** Treating the value as a period or as a range bound states a meaning that one stored entry does not fix.
 
 ### DR-98. Persistent selection long-tail fields
 
@@ -1621,13 +1617,13 @@ The first closing reference run identifies a direct contained child by its local
 
 **Note.** The complete locator frame and ordered path remain native. A positive-count null-construction member path projects only with a concrete local occurrence carrier or placement carrier join. A member without that join contributes to `AssemblyJointUnprojected`.
 
-### DR-82. Other joint freedom codes and the limit flags
+### DR-82. Separate limit flags and the `SlideRest` owner
 
-**Question.** Which degree of freedom does freedom code `0` name, what do the two joint-record limit flag bytes select, and does the 444-byte `As-built` form's `SlideRest` owner hold the joint-record rest value?
+**Question.** Which of the two joint-record limit flag bytes enables the minimum and which the maximum, and does the 444-byte `As-built` form's `SlideRest` owner hold the joint-record rest value?
 
-**Known.** `f3d.md` "Assembly operands" gives the joint and motion records, the freedom entry, codes `1`, `2`, and `8`, and the limit lanes. The decoder reads code `6` as a slide along the joint's local x axis and charges `assembly.joint-slide-axis-assumed`. Freedom codes `0`, `6`, and `7` also occur, alone and in pairs such as `2` with `7`, `0` with `8`, and `2` with `6` and `7`. Both flags are `1` on a joint with a minimum and a maximum. A slide whose joint record stores −0.5 and 1.6 has `SlideMinimum` and `SlideMaximum` owners of −5 mm and 16 mm, so translation limits are in centimetres. The 444-byte `As-built` form adds `SlideMinimum`, `SlideMaximum`, and `SlideRest` owners at local ordinals four, five, and six. Where both a `SlideRest` owner and a joint-record rest value are stored, both are `0.0`, so the stored values do not show whether the owner holds the rest value. In a 444-byte scope, the `SlideRest` owner stores f64 `0.0` cm, and the linked joint rest lane stores the equal value f64 `0.0` cm (`0.0` mm). The joint rest flag is `1`. Joint-record lanes give limits only for a single-lane joint: no save shows a limited lane on a joint with more than one lane, so a cylindrical or ball joint with a limited lane keeps its codes as `JointMotion::Native`, and below the design depth its scope joint is projected fixed with `AssemblyJointMotionUndecoded`. In the lane sample `corpus/f3d/joint_record_freedom_lanes.f3d`, whose joints are named by their Fusion joint types, the pin-slot joint stores lane codes `2, 6`, the planar joint `2, 6, 7`, and the ball joint `3, 4, 5`. From those names, code `6` is a translation along the joint's local x axis and code `7` a translation along its local y axis; no test asserts an axis. The decoder projects codes `3, 4, 5` on lanes none of which is limited as a ball joint, projects one lane of code `6` as a slider along the joint's local x axis, and keeps a lane of code `7` undecoded.
+**Known.** `f3d.md` "**Joint freedoms.**" gives the slots, the codes, and the lanes. Both flags are `1` on a joint with a minimum and a maximum, and both are `0` on a joint without limits. A joint that is given only a minimum, or only a maximum, also stores both flags as `1` and the value `0` for the other limit, and both of its limits are enabled. A lane can store the flags `1 0`. The decoder states no range for a lane whose flags differ and keeps its flags and values as native options. The 444-byte `As-built` form adds `SlideMinimum`, `SlideMaximum`, and `SlideRest` owners at local ordinals four, five, and six. Where both a `SlideRest` owner and a joint-record rest value are stored, both are `0.0`, so the stored values do not show whether the owner holds the rest value.
 
-**Need.** Cylindrical, pin-slot, planar, and ball joints combine freedoms. A joint with only one limit needs the flag that enables it.
+**Need.** A save of a joint whose lane stores flags that differ, with the state of its minimum and of its maximum. An `As-built` slider with a nonzero rest value.
 
 ### DR-83. Attributed occurrence members
 
