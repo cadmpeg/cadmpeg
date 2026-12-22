@@ -291,6 +291,7 @@ mod joint_origins {
     use crate::record_ids::neutral_feature_id;
     use crate::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
+        DesignAssemblyOperandQualifier, DesignQualifiedAssemblyOperand,
     };
     use crate::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
@@ -316,14 +317,18 @@ mod joint_origins {
         )
     }
 
-    /// An `Assemble` scope whose operand frames name `origins`.
-    fn joint(stream: &str, record: u32, origins: [u32; 2]) -> DesignParameterScope {
-        let frames = origins.map(|reference_record_index| DesignAssemblyOperandFrame {
+    fn frame(reference_record_index: u32) -> DesignAssemblyOperandFrame {
+        DesignAssemblyOperandFrame {
             reference_record_index,
             reference_offset: 0,
             transform: SketchPlacementMatrix::IDENTITY,
             transform_offset: 0,
-        });
+        }
+    }
+
+    /// An `Assemble` scope whose operand frames name `origins`.
+    fn joint(stream: &str, record: u32, origins: [u32; 2]) -> DesignParameterScope {
+        let frames = origins.map(frame);
         assemble(
             stream,
             record,
@@ -448,6 +453,9 @@ mod joint_origins {
                 joint_origin_scope_record_index: 20,
             },
         );
+        let host = Host::Joint(neutral_feature_id(&envelope));
+        let scopes = [envelope.clone(), origin(20)];
+        assert_eq!(owned_by(&scopes, &scopes[..1]).1, Some(host));
         let scopes = [joint("Design", 10, [20, 30]), envelope, origin(20)];
         assert_eq!(
             owned_by(&scopes, &scopes[..1]),
@@ -492,19 +500,22 @@ mod joint_origins {
     }
 
     #[test]
-    fn an_assemble_scope_without_a_decoded_alignment_names_no_joint_origin() {
-        let undecoded =
-            DesignParameterScope::empty(&id("Design", 11), DesignScopePayload::Assemble(None), 11);
-        let scopes = [joint("Design", 10, [20, 30]), undecoded, origin(20)];
-        let host = Host::Joint(neutral_feature_id(&scopes[0]));
-        assert_eq!(owned_by(&scopes, &scopes[..2]).1, Some(host));
+    fn a_joint_scope_without_a_decoded_operand_names_no_joint_origin() {
+        let alignment = DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), None).unwrap();
+        for undecoded in [None, Some(alignment)] {
+            let payload = DesignScopePayload::Assemble(undecoded);
+            let undecoded = DesignParameterScope::empty(&id("Design", 11), payload, 11);
+            let scopes = [joint("Design", 10, [20, 30]), undecoded, origin(20)];
+            let host = Host::Joint(neutral_feature_id(&scopes[0]));
+            assert_eq!(owned_by(&scopes, &scopes[..2]).1, Some(host));
+        }
     }
 
     #[test]
     fn a_joint_takes_only_the_placement_parameters_of_its_joint_origin() {
         let scopes = [joint("Design", 10, [20, 30]), origin(20)];
         let kinds = ["OffsetX", "OffsetY", "OffsetZ", "AngleZ", "ExtraOffset"];
-        let owned = kinds.map(|kind| (kind, "d1", "2", 20));
+        let owned = kinds.map(|kind| (kind, kind, "2", 20));
         let hosted = stated(&scopes, &scopes[..1], 0, &owned)
             .iter()
             .map(|parameter| (parameter.role.clone().unwrap(), parameter.host.is_some()))
@@ -518,7 +529,7 @@ mod joint_origins {
     #[test]
     fn an_owner_without_a_scope_gives_its_parameter_no_joint() {
         let scopes = [joint("Design", 10, [20, 30]), origin(20)];
-        let owned = [("OffsetX", "d1", "2", 0), ("OffsetX", "d1", "2", 20)];
+        let owned = [("OffsetX", "d1", "2", 0), ("OffsetX", "d2", "2", 20)];
         let stated = stated(&scopes, &scopes[..1], 0, &owned);
         let owners = stated.iter().map(|parameter| parameter.owner.clone());
         assert_eq!(
@@ -533,7 +544,7 @@ mod joint_origins {
     #[test]
     fn a_local_ordinal_without_a_successor_does_not_reject_the_parameters_of_a_joint_origin() {
         let scopes = [joint("Design", 10, [20, 30]), origin(20)];
-        let owned = ["OffsetY", "OffsetX"].map(|kind| (kind, "d1", "2", 20));
+        let owned = ["OffsetY", "OffsetX"].map(|kind| (kind, kind, "2", 20));
         let mut stated = stated(&scopes, &scopes[..1], u32::MAX, &owned);
         stated.sort_by_key(|parameter| parameter.ordinal);
         let kinds = stated
@@ -543,7 +554,7 @@ mod joint_origins {
     }
 
     #[test]
-    fn a_joint_origin_parameter_does_not_make_the_name_of_a_feature_parameter_ambiguous() {
+    fn a_joint_takes_only_a_parameter_whose_name_no_other_parameter_of_the_stream_has() {
         let extrude = |record| {
             DesignParameterScope::empty(&id("Design", record), DesignFeatureKind::Extrude, record)
         };
@@ -553,20 +564,50 @@ mod joint_origins {
             extrude(50),
             origin(20),
         ];
-        let named = ("AlongDistance", "d1", "2", 40);
         let operand = ("OffsetX", "d1", "3", 20);
         let user = ("AlongDistance", "d2", "d1 * 2", 50);
-        for (owned, source) in [
-            (vec![named, operand, user], &scopes[0]),
-            (vec![operand, user], &scopes[3]),
-        ] {
+        for (scope, taken) in [(None, true), (Some(40), false), (Some(10), false)] {
+            let mut owned = vec![operand, user];
+            owned.extend(scope.map(|scope| ("AlongDistance", "d1", "2", scope)));
             let stated = stated(&scopes, &scopes[..3], 0, &owned);
-            let source = neutral_feature_id(source);
-            let expected = stated
-                .iter()
-                .find(|found| found.name == "d1" && found.owner.feature() == Some(&source));
-            let user = stated.iter().find(|found| found.name == "d2").unwrap();
-            assert_eq!(user.dependencies, [expected.unwrap().id.clone()]);
+            let by_role = |role: &str, name: &str| {
+                stated
+                    .iter()
+                    .find(|found| found.role.as_deref() == Some(role) && found.name == name)
+            };
+            let operand = by_role("OffsetX", "d1").unwrap();
+            assert_eq!(operand.host.is_some(), taken);
+            assert_eq!(operand.owner.feature().is_some(), taken);
+            let source = by_role("AlongDistance", "d1").unwrap_or(operand);
+            let user = by_role("AlongDistance", "d2").unwrap();
+            assert_eq!(user.dependencies, [source.id.clone()]);
+        }
+    }
+
+    #[test]
+    fn a_rigid_group_member_after_the_second_also_names_a_joint_origin() {
+        let member = |reference_record_index| DesignQualifiedAssemblyOperand {
+            frame: frame(reference_record_index),
+            qualifier: DesignAssemblyOperandQualifier::JointOrigin {
+                scope_record_index: reference_record_index,
+                class_tag: "307".to_owned().try_into().unwrap(),
+                byte_offset: 0,
+                paired_class_tag: "264".to_owned().try_into().unwrap(),
+                paired_byte_offset: 366,
+            },
+        };
+        let group = |third| {
+            let form = DesignAssemblyAlignmentForm::Qualified([member(40), member(50)]);
+            let alignment = DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), Some(form))
+                .unwrap()
+                .with_additional_members(vec![member(third)])
+                .unwrap();
+            let payload = DesignScopePayload::AsBuilt(Some(alignment));
+            DesignParameterScope::empty(&id("Design", 11), payload, 11)
+        };
+        for (third, hosted) in [(20, false), (60, true)] {
+            let scopes = [joint("Design", 10, [20, 30]), group(third), origin(20)];
+            assert_eq!(owned_by(&scopes, &scopes[..2]).1.is_some(), hosted);
         }
     }
 

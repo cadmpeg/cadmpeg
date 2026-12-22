@@ -4879,7 +4879,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
-**Note.** The decoder gives the parameters to the joint, without a position, and charges one `parameter.joint-origin-owner-assumed` loss that names them. A joint scope whose alignment is not decoded can name the same `JointOrigin` scope; the decoder does not compare it. When an `As-built` scope or a second `Assemble` scope names the `JointOrigin` scope, the design omits the parameters. The source setting `f3d:role` keeps the source kind of each parameter. The neutral joint does not state the operand to which a group belongs.
+**Note.** The decoder gives the parameters to the joint, without a position, and charges one `parameter.joint-origin-owner-assumed` loss that names them. A joint scope with no decoded operand frame can name the same `JointOrigin` scope; the decoder does not compare it. When an `As-built` scope or a second `Assemble` scope names the `JointOrigin` scope, the design omits the parameters. The source setting `f3d:role` keeps the source kind of each parameter. The neutral joint does not state the operand to which a group belongs.
 
 ### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
 
