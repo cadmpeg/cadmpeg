@@ -47,8 +47,8 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 /// The group parse of a scope reference. A record that the stream's type table
-/// registers with the point-data type places a feature and is not a group; any
-/// other record, registered or not, is parsed.
+/// registers with the point-data type is a point-data record and not a group;
+/// any other record, registered or not, is parsed.
 pub(super) fn reference_group_parse(
     stream_types: &HashMap<u64, (&str, u32)>,
     record_index: u32,
