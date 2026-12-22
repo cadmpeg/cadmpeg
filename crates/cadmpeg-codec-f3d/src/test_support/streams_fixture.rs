@@ -475,34 +475,6 @@ pub(crate) fn generated_design_types(
     types
 }
 
-/// The type row of a feature timeline at record 35.
-pub(super) const TIMELINE_TYPE: (Text, Text, u32, Text, &[u64]) = (
-    "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B",
-    "98542EB9-A4F2-4137-A808-DBB5B3CD6159",
-    2,
-    "Fusion",
-    &[35],
-);
-
-/// Append the feature timeline of [`TIMELINE_TYPE`], whose one item is the
-/// scope at `item`. `type_ordinal` is the place of its row in the type table.
-pub(super) fn append_timeline(
-    out: &mut Vec<u8>,
-    records: &mut Vec<(u64, u64)>,
-    type_ordinal: usize,
-    item: u64,
-) {
-    let offset = u64::try_from(out.len()).expect("synthetic timeline offset");
-    records.push((35, offset));
-    lp_ascii(out, &(256 + type_ordinal).to_string());
-    out.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(out, "Timeline");
-    out.extend_from_slice(&[0, 0]);
-    push_reference_u64(out, item);
-    out.extend_from_slice(&1_u32.to_le_bytes());
-    push_reference_u64(out, item);
-}
-
 /// The class tag of the type row of `variant` that registers `record`.
 pub(super) fn generated_design_class_tag(
     variant: GeneratedDesignMetastreamVariant,

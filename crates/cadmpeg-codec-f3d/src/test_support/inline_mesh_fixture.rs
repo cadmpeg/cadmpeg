@@ -4,14 +4,15 @@
 
 use super::smbh_geometry_fixture::synthetic_geometry_smbh;
 use super::streams_fixture::{
-    append_timeline, design_metastream_with_records, generated_design_bulkstream,
-    generated_design_types, GeneratedDesignMetastreamVariant, TIMELINE_TYPE,
+    design_metastream_with_records, generated_design_bulkstream, generated_design_types,
+    GeneratedDesignMetastreamVariant,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use super::{lp_utf16, push_reference_u64};
+use super::{lp_ascii, lp_utf16, push_reference_u64};
 
 const SCOPE: u32 = 1400;
 const MESH: u32 = 1410;
+const TIMELINE: u64 = 35;
 
 /// The vertices of a tetrahedron, in centimetres.
 pub(crate) const POSITIONS: [[f32; 3]; 4] = [
@@ -104,6 +105,19 @@ pub(crate) fn mesh_record(
     bytes
 }
 
+/// The frame of a feature timeline whose one item is the scope `item`.
+fn timeline(tag: &str, item: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    lp_ascii(&mut bytes, tag);
+    bytes.extend(TIMELINE.to_le_bytes());
+    lp_ascii(&mut bytes, "Timeline");
+    bytes.extend([0, 0]);
+    push_reference_u64(&mut bytes, item);
+    bytes.extend(1_u32.to_le_bytes());
+    push_reference_u64(&mut bytes, item);
+    bytes
+}
+
 /// An archive whose `Mesh` scope stores `count` meshes and names `named`, or
 /// the one mesh record of the design where `named` is absent.
 pub(crate) fn f3d_with_inline_mesh(count: u32, named: Option<u32>) -> Vec<u8> {
@@ -140,8 +154,15 @@ pub(crate) fn f3d_with_inline_mesh(count: u32, named: Option<u32>) -> Vec<u8> {
         MESH,
         &|tag| mesh_record(tag, MESH, SCOPE, &POSITIONS, &TRIANGLES, &EDGES),
     );
-    append_timeline(&mut bulk, &mut records, types.len(), u64::from(SCOPE));
-    types.push(TIMELINE_TYPE);
+    records.push((TIMELINE, u64::try_from(bulk.len()).expect("record offset")));
+    bulk.extend(timeline(&(256 + types.len()).to_string(), u64::from(SCOPE)));
+    types.push((
+        "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B",
+        "98542EB9-A4F2-4137-A808-DBB5B3CD6159",
+        2,
+        "Fusion",
+        &[TIMELINE],
+    ));
     let metastream = design_metastream_with_records(&types, &records);
     f3d_with_smbh_and_instance_properties_and_design_with_metastream(
         &synthetic_geometry_smbh(),
