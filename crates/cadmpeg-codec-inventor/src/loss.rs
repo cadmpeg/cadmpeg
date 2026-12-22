@@ -1355,6 +1355,7 @@ mod tests {
                 "feature.face-join-unshared-family",
                 "feature.face-join-identical-owners",
                 "feature.face-match-qualifier-assumed",
+                "feature.shell-face-state-assumed",
                 "feature.extrusion-operands-native",
                 "feature.extrusion-profile-native",
                 "feature.sheet-metal-cut-layout-assumed",
