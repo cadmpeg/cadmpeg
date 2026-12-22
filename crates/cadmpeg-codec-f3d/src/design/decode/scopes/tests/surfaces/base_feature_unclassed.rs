@@ -189,3 +189,93 @@ fn ordinary_base_feature_envelopes_select_their_layout_before_stream_local_class
         }
     }
 }
+
+/// Shortens the frame to the 76-byte scope tail, with the identity of the
+/// `previous` history state 30 bytes after the kind payload.
+fn shorten_tail(bytes: &mut Vec<u8>, scope: &mut DesignParameterScope, previous: Option<i64>) {
+    let frame_length = bytes.len() - 1;
+    bytes.truncate(frame_length);
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = u64_from_index(frame_length);
+            draft.paired_byte_offset = u64_from_index(frame_length);
+            draft.feature_ordinal_offset = draft.kind_offset + 24;
+            draft.history_state_id = Some(5);
+            draft.previous_history_state_id = previous;
+            draft.previous_history_state_id_offset =
+                previous.map(|_| draft.feature_ordinal_offset + 30);
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_262_byte_envelope_reads_with_a_76_byte_scope_tail() {
+    for (count, classes) in [
+        (Count::Passive, ("325", "258")),
+        (Count::BodySuffix, ("325", "258")),
+        (Count::Passive, ("360", "258")),
+        (Count::Passive, ("384", "264")),
+        (Count::Passive, ("409", "262")),
+        (Count::Passive, ("444", "263")),
+        (Count::BodySuffix, ("420", "258")),
+        (Count::BodySuffix, ("452", "266")),
+    ] {
+        let expected = Some((vec![[101, 201, 401]], 301, 2));
+        let (bytes, scope) = frame(count, 2, 1, classes);
+        assert_eq!(decoded(&bytes, &scope), expected, "{classes:?}");
+        let (mut short, mut short_scope) = (bytes.clone(), scope.clone());
+        shorten_tail(&mut short, &mut short_scope, Some(4));
+        assert_eq!(decoded(&short, &short_scope), expected, "{classes:?}");
+        let (mut other, mut other_scope) = (bytes, scope);
+        shorten_tail(&mut other, &mut other_scope, None);
+        assert_eq!(decoded(&other, &other_scope), None, "{classes:?}");
+    }
+}
+
+#[test]
+fn the_261_byte_envelope_has_one_length() {
+    let (mut bytes, mut scope) = frame(Count::Passive, 2, 1, ("290", "261"));
+    shorten_tail(&mut bytes, &mut scope, Some(4));
+    assert_eq!(
+        decoded(&bytes, &scope),
+        Some((vec![[101, 201, 401]], 301, 2))
+    );
+    // One padding byte less before the scope tail.
+    let kind_offset = usize::try_from(scope.kind_offset()).unwrap();
+    bytes.remove(kind_offset - 103);
+    scope
+        .try_edit(|draft| {
+            draft.frame_length -= 1;
+            draft.paired_byte_offset -= 1;
+            draft.reference_count_offset -= 1;
+            draft.kind_offset -= 1;
+            draft.feature_ordinal_offset -= 1;
+            draft.previous_history_state_id_offset =
+                draft.previous_history_state_id_offset.map(|at| at - 1);
+            draft.layout_fixture_references();
+        })
+        .unwrap();
+    assert_eq!(decoded(&bytes, &scope), None);
+}
+
+#[test]
+fn a_class_pair_envelope_length_follows_the_length_of_its_kind_name() {
+    // A kind name of seven code units shortens the frame by ten bytes.
+    let (mut bytes, mut scope) = frame(Count::Passive, 2, 1, ("325", "258"));
+    let frame_length = bytes.len() - 10;
+    bytes.truncate(frame_length);
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = u64_from_index(frame_length);
+            draft.paired_byte_offset = u64_from_index(frame_length);
+            draft.feature_ordinal_offset = draft.kind_offset + 14;
+        })
+        .unwrap();
+    assert_eq!(decoded(&bytes, &scope), None);
+    let kind_offset = usize::try_from(scope.kind_offset()).unwrap();
+    bytes[kind_offset - 4..kind_offset].copy_from_slice(&7u32.to_le_bytes());
+    assert_eq!(
+        decoded(&bytes, &scope),
+        Some((vec![[101, 201, 401]], 301, 2))
+    );
+}

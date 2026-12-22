@@ -281,6 +281,7 @@ fn string(value: &Value) -> Reading<&str> {
 fn call(name: &str, args: &[Value]) -> Reading<Value> {
     let mut object = Map::new();
     match (name, args) {
+        ("makeId", [id]) => return Ok(Value::String(string(id)?.to_owned())),
         ("sketchEntityQuery", [operation, entity, id]) => {
             string(operation)?;
             object.insert("queryType".into(), "SKETCH_ENTITY".into());

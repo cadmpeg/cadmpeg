@@ -47,6 +47,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 mod face_entries;
+pub(crate) mod occurrences;
 
 use face_entries::{face_entries, FaceEntries};
 
@@ -66,9 +67,6 @@ const SETTLED_DEFAULT_FACE_COLOR_VERSIONS: [u32; 4] = [15, 16, 18, 19];
 /// The largest difference between a component of a face entry, stored as f32,
 /// and the equal component of its appearance.
 const FACE_COLOR_TOLERANCE: f64 = 1.0e-6;
-
-/// The type of a record that sets an appearance on a component or occurrence.
-const OCCURRENCE_APPEARANCE_TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
 
 /// The library identifier an `InstanceProperties` record stores, when it names
 /// a library.
@@ -772,6 +770,8 @@ pub(crate) struct DecodedMaterials {
     pub(crate) mass_properties: Vec<MassProperties>,
     /// Pre-scanned per-stream body display names keyed by `(stream, entity_suffix)`.
     pub(crate) body_presentation_names: BTreeMap<(String, u64), Option<String>>,
+    /// Appearances set on occurrences, awaiting the product structure.
+    pub(crate) occurrence_appearances: occurrences::OccurrenceAppearances,
     /// Losses charged while joining appearances to topology.
     pub(crate) losses: Vec<LossNote>,
 }
@@ -780,6 +780,7 @@ struct ScannedDesignBulkStream {
     stream: String,
     body_map: Vec<BodyBinding>,
     body_appearances: BodyAppearances,
+    occurrence_appearances: occurrences::OccurrenceAppearances,
     presentations: Vec<BodyPresentation>,
 }
 
@@ -1158,6 +1159,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     let mut material_appearances = Vec::new();
     let mut stored_appearances = BTreeSet::new();
+    let mut occurrence_appearances = occurrences::OccurrenceAppearances::default();
     let mut version_assumed = BTreeSet::new();
     let mut owner_assumed = BTreeSet::new();
     for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
@@ -1168,6 +1170,12 @@ pub(crate) fn bind_with_body_bindings<'a>(
                     entity_suffix: *entity_suffix,
                     visual_guid: visual_guid.clone(),
                 });
+            }
+        }
+        occurrence_appearances.extend(stream.occurrence_appearances.clone());
+        for (entity_suffix, origin) in &stream.body_appearances.own {
+            if let Some(body) = appearance_body(stream, body_map, &body_index, *entity_suffix)? {
+                occurrence_appearances.insert_own(body, *origin);
             }
         }
         for (given, assumed) in [
@@ -1290,6 +1298,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
         physical_materials,
         mass_properties,
         body_presentation_names,
+        occurrence_appearances,
         losses,
     })
 }
@@ -1329,6 +1338,7 @@ fn scan_one_design_bulkstream(
     };
     let body_map = crate::design::decode::body::body_bindings(bytes, &metadata)?;
     let body_appearances = collect_body_appearances(bytes, &metadata)?;
+    let occurrence_appearances = occurrences::read_stream(stream_name, bytes, &metadata)?;
     let presentations = crate::design::decode::presentation::scan_body_presentations(
         scan,
         stream_name,
@@ -1339,6 +1349,7 @@ fn scan_one_design_bulkstream(
         stream: stream_name.to_owned(),
         body_map,
         body_appearances,
+        occurrence_appearances,
         presentations,
     }))
 }
@@ -1949,12 +1960,14 @@ fn is_lowercase_guid(value: &str) -> bool {
 /// entity suffix.
 #[derive(Default)]
 struct BodyAppearances {
-    /// The appearances set on a body or on an occurrence.
+    /// The appearances set on a body.
     set: Vec<(u64, DesignVisualToken)>,
     /// The appearances of the materials of the bodies.
     material: Vec<(u64, DesignVisualToken)>,
     /// The bodies whose record stores a visual token.
     stored: Vec<u64>,
+    /// The bodies that have, or can have, an appearance of their own.
+    own: Vec<(u64, occurrences::OwnAppearance)>,
     /// The members of `set` and `material` from a record of a type version
     /// without a settled meaning.
     version_assumed: Vec<(u64, DesignVisualToken)>,
@@ -1981,32 +1994,20 @@ fn body_presentation_versions(
         .collect()
 }
 
-/// Read the body-presentation and occurrence-appearance records of one Design
-/// `BulkStream`.
+/// Read the body-presentation records of one Design `BulkStream`.
 ///
 /// The appearance records of faces and features store the same library marker
-/// after a visual token and name no body, so only the two record types here
-/// are read.
+/// after a visual token and name no body.
 fn collect_body_appearances(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
 ) -> Result<BodyAppearances, CodecError> {
-    let entities = |guid: &str| {
-        metadata
-            .types
-            .iter()
-            .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(guid))
-            .flat_map(|row| row.entities.values().copied())
-            .collect::<std::collections::HashSet<u64>>()
-    };
     let bodies = body_presentation_versions(metadata);
-    let occurrences = entities(OCCURRENCE_APPEARANCE_TYPE_GUID);
     let mut out = BodyAppearances::default();
-    if bodies.is_empty() && occurrences.is_empty() {
+    if bodies.is_empty() {
         return Ok(out);
     }
     let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
-    let mut stream_strings = None;
     let mut owned = BTreeSet::new();
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
         if let Some(version) = bodies.get(&frame.entity_id) {
@@ -2024,6 +2025,8 @@ fn collect_body_appearances(
                 }
             }
             out.set.extend(set);
+            out.own
+                .extend(own_appearances(&record, &nodes, frame.entity_id));
             let Some((visual, library)) = stored_appearance(&record) else {
                 if stores_unread_token(&record, &nodes) {
                     out.stored.push(frame.entity_id);
@@ -2042,20 +2045,61 @@ fn collect_body_appearances(
                 }
                 out.material.push((frame.entity_id, token));
             }
-        } else if occurrences.contains(&frame.entity_id) {
-            let strings = stream_strings.get_or_insert_with(|| lp_utf16_strings(bytes));
-            out.set
-                .extend(marked_visual_tokens(strings).filter_map(|(index, visual)| {
-                    (frame.start..frame.end)
-                        .contains(&strings[index].0)
-                        .then(|| body_node_candidate(strings, index, &nodes))
-                        .flatten()
-                        .map(|entity| (entity, visual))
-                }));
         }
     }
     out.owner_assumed.retain(|given| !owned.contains(given));
     Ok(out)
+}
+
+/// Whether the preset of an appearance of the physical-material library names
+/// another material than that of the body, so that it is not the appearance of
+/// that material.
+fn preset_names_another_material(strings: &[(usize, String)], visual: usize) -> bool {
+    let material =
+        named_physical_library(strings).and_then(|library| strings.get(library.checked_add(1)?));
+    let preset_material = strings
+        .get(visual + 2)
+        .and_then(|(_, preset)| preset.split_once("_physmat_aspects"));
+    preset_material
+        .zip(material)
+        .is_some_and(|((named, _), (_, material))| named != material)
+}
+
+/// The bodies to which the body-presentation record of `entity` gives an
+/// appearance of their own.
+fn own_appearances(
+    strings: &[(usize, String)],
+    nodes: &std::collections::HashMap<String, u64>,
+    entity: u64,
+) -> Vec<(u64, occurrences::OwnAppearance)> {
+    use occurrences::OwnAppearance;
+
+    let stored = match stored_appearance(strings) {
+        Some((visual, crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)) => {
+            Some(if preset_names_another_material(strings, visual) {
+                OwnAppearance::Assumed
+            } else {
+                OwnAppearance::Unclear
+            })
+        }
+        Some((visual, APPEARANCE_LIBRARY_ID))
+            if record_node_candidate(strings, visual, nodes)
+                .is_none_or(|named| named == entity) =>
+        {
+            Some(OwnAppearance::Set)
+        }
+        Some(_) => Some(OwnAppearance::Assumed),
+        None => stores_unread_token(strings, nodes).then_some(OwnAppearance::Assumed),
+    };
+    let named = body_record_appearances(strings, nodes)
+        .into_iter()
+        .filter(|(named, _)| *named != entity)
+        .map(|(named, _)| (named, OwnAppearance::Assumed));
+    stored
+        .map(|origin| (entity, origin))
+        .into_iter()
+        .chain(named)
+        .collect()
 }
 
 /// The appearances that the strings of one body-presentation record state for its body
