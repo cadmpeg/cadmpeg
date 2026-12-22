@@ -134,7 +134,9 @@ fn occurrence_id(name: &str) -> OccurrenceId {
 }
 
 /// The occurrence each named nested occurrence sits in.
-pub(crate) fn parents(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<OccurrenceId, OccurrenceId> {
+pub(crate) fn parents(
+    pairs: &[(&str, &str)],
+) -> std::collections::BTreeMap<OccurrenceId, OccurrenceId> {
     pairs
         .iter()
         .map(|(child, parent)| (occurrence_id(child), occurrence_id(parent)))
