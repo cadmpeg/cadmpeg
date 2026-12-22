@@ -4770,7 +4770,7 @@ Use the stored state after the Extrude as the cap oracle. The head historical st
 
 Decoded curve members constrain the chosen outline. Admit a region set only when its union boundary agrees with a cap at the linear tolerance. Region membership uses line and circle carriers. A cap carrier read from edge samples also requires sampled agreement on both boundaries. Distinct matching region sets leave the pick native.
 
-The fallback records `feature.profile-arrangement-region-assumed` and `feature.profile-after-state-cap-assumed`. Sampled cap carriers also record `feature.profile-cap-carrier-assumed` and `feature.profile-cap-outline-assumed`. Stored selection resolution runs first. Native records remain available.
+The fallback records `feature.profile-arrangement-region-assumed` and `feature.profile-after-state-cap-assumed`. Sampled cap carriers also record `feature.profile-cap-carrier-assumed` and `feature.profile-cap-outline-assumed`. Stored selection resolution runs first. The cap checks apply to native picks with a known Sketch owner. A resolved selection keeps its regions. Native records remain available.
 
 A profile selection of an `Extrude`, a `Loft` profile section, or a `Face` source pair that selects no region of its `Sketch` stays a native pick within that `Sketch`. The decoder records `feature.profile-region-unresolved` with one of these causes:
 
