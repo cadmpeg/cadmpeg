@@ -54,6 +54,7 @@ mod helix_axes;
 mod hidden_bodies;
 mod member_bindings;
 mod native_carry;
+mod owned_states;
 mod revision_changes;
 mod suppressed_groups;
 mod tail_states;
@@ -818,6 +819,9 @@ fn run_stopping(
         fidelity,
         scope: &design.scope,
         tails: &tails,
+        owned: &super::owned::Items::default(),
+        unread: &mut BTreeMap::new(),
+        short: &mut false,
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),

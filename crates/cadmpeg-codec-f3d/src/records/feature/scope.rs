@@ -172,6 +172,11 @@ cadmpeg_core::named_optional_field!(
     "derived_base_source"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_component_item,
+    super::component_item::DesignComponentItem,
+    "component_item"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_assembly_alignment,
     DesignAssemblyAlignment,
     "assembly_alignment"
@@ -1293,6 +1298,9 @@ pub(crate) struct DesignParameterScope {
     pub(crate) derived_base_owner: Option<super::derived_base::DesignDerivedBaseOwner>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) derived_base_source: Option<super::derived_base::DesignDerivedBaseSource>,
+    /// The timeline item that creates the component of the scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) component_item: Option<super::component_item::DesignComponentItem>,
     /// Per-file dynamic class tag of the paired header.
     pub(crate) paired_class_tag: DesignClassTag,
     /// Byte offset of the paired indexed record header.
@@ -1919,6 +1927,13 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_derived_base_source"
     )]
     derived_base_source: Option<super::derived_base::DesignDerivedBaseSource>,
+    /// The timeline item that creates the component of the scope.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_component_item"
+    )]
+    component_item: Option<super::component_item::DesignComponentItem>,
     /// Exact point-and-direction construction carried by a `Hole` scope.
     #[serde(
         default,
@@ -3388,6 +3403,15 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         admitted.derived_base_source = wire.derived_base_source;
+        if wire
+            .component_item
+            .is_some_and(|item| !item.frame_holds(admitted.paired_byte_offset()))
+        {
+            return Err(DesignParameterScopePayloadError(
+                "component_item disagrees with scope".into(),
+            ));
+        }
+        admitted.component_item = wire.component_item;
         Ok(admitted)
     }
 }
@@ -3501,6 +3525,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             deleted_members: scope.deleted_members,
             derived_base_owner: scope.derived_base_owner,
             derived_base_source: scope.derived_base_source,
+            component_item: scope.component_item,
             hole_construction: None,
             hole_extent: None,
             sketch_entity: None,
@@ -4081,6 +4106,7 @@ impl DesignParameterScope {
             deleted_members: draft.deleted_members,
             derived_base_owner: None,
             derived_base_source: None,
+            component_item: None,
             paired_class_tag: draft.paired_class_tag,
             paired_byte_offset: draft.paired_byte_offset,
         };
