@@ -10,6 +10,7 @@ use crate::design::ids::ParameterId;
 use crate::examples::unit_cube;
 use crate::ids::{AppearanceId, AttributeId};
 use crate::report::check::Check;
+use crate::report::Severity;
 use crate::validate::validate_neutral;
 use crate::CadIr;
 
@@ -250,6 +251,20 @@ fn an_unresolved_binding_states_what_the_decoder_read_and_no_instance() {
         }),
         ["an unresolved target states a path or a state"]
     );
+}
+
+#[test]
+fn a_blank_source_entity_id_is_a_warning() {
+    let mut ir = unit_cube().unwrap();
+    ir.model.appearances.push(appearance());
+    let mut assigned = binding(AppearanceTarget::Unresolved);
+    assigned.source_entity_id = Some(String::new());
+    ir.model.appearance_bindings.push(assigned);
+    let report = validate_neutral(&ir).unwrap();
+    assert!(report.is_ok());
+    assert!(report.findings.iter().any(|finding| {
+        finding.severity == Severity::Warning && finding.message == "source_entity_id is blank"
+    }));
 }
 
 #[test]

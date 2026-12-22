@@ -3057,6 +3057,7 @@ fn project_document(
                     walk: Some(&walk),
                     retain_member_scopes: false,
                     member_scope_histories: None,
+                    ..Default::default()
                 },
                 losses,
             )?;
@@ -4326,7 +4327,7 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     pub(crate) sketches: crate::design::sketches::Sketches,
-    tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
+    pub(crate) tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
     pub(crate) records: crate::design_v11::records::Records,
     /// The joints of the assembly scopes, in order of their ids.
