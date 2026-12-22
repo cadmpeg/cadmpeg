@@ -1365,11 +1365,11 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Question.** How does a sketch derivation record bind its source selection record to model geometry, and which relation joins a derivation result entry that names no decoded sketch point or curve record?
 
-**Known.** A derivation record of type `F1451EC8-11A4-4952-84ED-5AB7C13E2E83` references a result map (`CA72DD8E-2861-4DDD-9721-03039B5FB113`), a `Sketch` scope (`8DA771B7-52ED-42FC-94E2-2353FE141373`), and a source selection (`2CA5A1CD-C99B-4C9B-91AF-57989148E841`). The result map closes with `[1, 0, 0, 0, 0, 0, 0, 0]`. Some derivation records do not close the grammar, some result entries name no decoded sketch point or curve record, and decoded derived entities leave their source selection record native without resolving the picked model entities.
+**Known.** A derivation record of type `F1451EC8-11A4-4952-84ED-5AB7C13E2E83` references a result map (`CA72DD8E-2861-4DDD-9721-03039B5FB113`), a `Sketch` scope (`8DA771B7-52ED-42FC-94E2-2353FE141373`), and a source selection (`2CA5A1CD-C99B-4C9B-91AF-57989148E841`). The result map closes with `[1, 0, 0, 0, 0, 0, 0, 0]`. Some derivation records do not close the grammar, some result entries name no decoded sketch point or curve record, and some recipes of a source selection name no single model entity in the state before the sketch. For such a recipe, the solved results of a projection select one entity that the recipe admits (`f3d.md` §3.1 "**Sketch derivation record.**"). No stored field that states this entity is known.
 
 **Need.** Controlled saves that project a model face, edge, and vertex into a sketch, and include and intersect curves across sketches, with the derivation, result-map, and source-selection frames compared before and after editing the source model entity.
 
-**Note.** Unresolved source selections report `design.sketch-derivation-source-native`. Undecoded derivation records and result entries without a decoded sketch entity report `sketch.derivation-undecoded` and keep the sketch records as free entities.
+**Note.** Unresolved source selections report `design.sketch-derivation-source-native`, and a source that the solved results select reports `design.sketch-derivation-source-assumed`. Undecoded derivation records and result entries without a decoded sketch entity report `sketch.derivation-undecoded` and keep the sketch records as free entities.
 
 ### DR-4065A. Zero-based prefix-reference reading of one-sided edge recipes
 

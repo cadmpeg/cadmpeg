@@ -273,12 +273,152 @@ impl<'a> SketchProjectInputs<'a> {
     }
 }
 
+/// The plane of a placed sketch. `foot_origin` says that its coordinates start
+/// from the foot of the design origin.
+pub(crate) fn placement_frame(
+    placement: &DesignSketchPlacement,
+    foot_origin: bool,
+) -> Option<crate::design::sketches::SketchFrame> {
+    let rows = placement.transform();
+    let column = |index: usize| Vector3::new(rows[0][index], rows[1][index], rows[2][index]);
+    crate::design::sketches::SketchFrame::new(
+        placement_origin(placement, foot_origin),
+        column(2),
+        column(0),
+    )
+}
+
+/// The geometry of a curve record on the plane of its sketch, `None` where the
+/// record states no planar curve.
+pub(crate) fn planar_curve(
+    curve: &SketchCurveIdentity,
+) -> Result<Option<SketchGeometry>, cadmpeg_core::CodecError> {
+    use cadmpeg_ir::scalar::{Angle, Length};
+
+    let Some(source) = curve.geometry.as_ref() else {
+        return Ok(None);
+    };
+    Ok(Some(match source {
+        SketchCurveGeometry::Line { start, end, .. }
+            if planar_point(start.as_raw()) && planar_point(end.as_raw()) =>
+        {
+            let start = start.as_raw();
+            let end = end.as_raw();
+            let Some(geometry) =
+                SketchGeometry::line(Point2::new(start.x, start.y), Point2::new(end.x, end.y))
+            else {
+                return Ok(None);
+            };
+            geometry
+        }
+        SketchCurveGeometry::Arc {
+            center,
+            normal,
+            reference_direction,
+            radius,
+            start_angle,
+            end_angle,
+        } if planar_point(center.as_raw())
+            && reference_direction.as_raw().z.abs()
+                <= EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9 =>
+        {
+            let Some(orientation) = sketch_normal_sign(normal.as_raw()) else {
+                return Ok(None);
+            };
+            let phase = reference_direction
+                .as_raw()
+                .y
+                .atan2(reference_direction.as_raw().x);
+            let start_angle = phase + orientation * start_angle.get();
+            let end_angle = phase + orientation * end_angle.get();
+            let center = Point2::new(center.get().x, center.get().y);
+            let radius = Length::from(*radius);
+            let geometry = if (end_angle - start_angle).abs()
+                >= std::f64::consts::TAU - EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
+            {
+                SketchGeometry::circle(center, radius)
+            } else {
+                let (Some(start_angle), Some(end_angle)) =
+                    (Angle::new(start_angle), Angle::new(end_angle))
+                else {
+                    return Ok(None);
+                };
+                SketchGeometry::arc(center, radius, start_angle, end_angle)
+            };
+            let Some(geometry) = geometry else {
+                return Ok(None);
+            };
+            geometry
+        }
+        SketchCurveGeometry::Ellipse {
+            center,
+            major_direction,
+            minor_direction,
+            major_radius,
+            minor_radius,
+            start_parameter,
+            end_parameter,
+        } => {
+            let Some(geometry) = planar_ellipse(
+                center.get(),
+                [*major_direction.as_raw(), *minor_direction.as_raw()],
+                [*major_radius, *minor_radius],
+                [start_parameter.get(), end_parameter.get()],
+            ) else {
+                return Ok(None);
+            };
+            geometry
+        }
+        SketchCurveGeometry::Nurbs { geometry, .. }
+            if geometry.degree() != 0
+                && geometry.poles().point_count() > index_from_u32(geometry.degree())
+                && geometry.poles().points().all(planar_point) =>
+        {
+            let poles = geometry.poles();
+            let planar_poles = poles
+                .points()
+                .map(|point| Point2::new(point.x, point.y))
+                .collect::<Vec<_>>();
+            let weights = poles
+                .weights()
+                .next()
+                .is_some()
+                .then(|| poles.weights().collect::<Vec<_>>());
+            SketchGeometry::Curve(PlanarCurve::Nurbs(
+                cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    geometry.degree(),
+                    geometry.knots_copy(),
+                    planar_poles,
+                    weights,
+                    false,
+                )?,
+            ))
+        }
+        SketchCurveGeometry::Conic { geometry, .. }
+            if geometry.poles().points().all(planar_point) =>
+        {
+            let poles = geometry.poles();
+            SketchGeometry::Curve(PlanarCurve::Nurbs(
+                cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    geometry.degree(),
+                    geometry.knots_copy(),
+                    poles
+                        .points()
+                        .map(|point| Point2::new(point.x, point.y))
+                        .collect(),
+                    Some(poles.weights().collect()),
+                    false,
+                )?,
+            ))
+        }
+        _ => return Ok(None),
+    }))
+}
+
 /// Project placed Design sketches and their exact planar point/curve records.
 pub(crate) fn project_planar_sketches(
     inputs: &SketchProjectInputs<'_>,
 ) -> Result<(Vec<Sketch>, Vec<SketchEntity>), cadmpeg_core::CodecError> {
-    use cadmpeg_ir::scalar::{Angle, Length};
-
     let placements = inputs.placements;
     let points = inputs.points;
     let curves = inputs.curves;
@@ -306,21 +446,9 @@ pub(crate) fn project_planar_sketches(
         }) {
             continue;
         }
-        let Some(resolved) = crate::design::sketches::SketchFrame::new(
-            placement_origin(
-                placement,
-                foot_origin.is_some_and(|set| set.contains(&placement.id)),
-            ),
-            Vector3::new(
-                placement.transform()[0][2],
-                placement.transform()[1][2],
-                placement.transform()[2][2],
-            ),
-            Vector3::new(
-                placement.transform()[0][0],
-                placement.transform()[1][0],
-                placement.transform()[2][0],
-            ),
+        let Some(resolved) = placement_frame(
+            placement,
+            foot_origin.is_some_and(|set| set.contains(&placement.id)),
         ) else {
             continue;
         };
@@ -399,123 +527,8 @@ pub(crate) fn project_planar_sketches(
         let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
             continue;
         };
-        let Some(source) = curve.geometry.as_ref() else {
+        let Some(geometry) = planar_curve(curve)? else {
             continue;
-        };
-        let geometry = match source {
-            SketchCurveGeometry::Line { start, end, .. }
-                if planar_point(start.as_raw()) && planar_point(end.as_raw()) =>
-            {
-                let start = start.as_raw();
-                let end = end.as_raw();
-                let Some(geometry) =
-                    SketchGeometry::line(Point2::new(start.x, start.y), Point2::new(end.x, end.y))
-                else {
-                    continue;
-                };
-                geometry
-            }
-            SketchCurveGeometry::Arc {
-                center,
-                normal,
-                reference_direction,
-                radius,
-                start_angle,
-                end_angle,
-            } if planar_point(center.as_raw())
-                && reference_direction.as_raw().z.abs()
-                    <= EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9 =>
-            {
-                let Some(orientation) = sketch_normal_sign(normal.as_raw()) else {
-                    continue;
-                };
-                let phase = reference_direction
-                    .as_raw()
-                    .y
-                    .atan2(reference_direction.as_raw().x);
-                let start_angle = phase + orientation * start_angle.get();
-                let end_angle = phase + orientation * end_angle.get();
-                let center = Point2::new(center.get().x, center.get().y);
-                let radius = Length::from(*radius);
-                let geometry = if (end_angle - start_angle).abs()
-                    >= std::f64::consts::TAU - EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
-                {
-                    SketchGeometry::circle(center, radius)
-                } else {
-                    let (Some(start_angle), Some(end_angle)) =
-                        (Angle::new(start_angle), Angle::new(end_angle))
-                    else {
-                        continue;
-                    };
-                    SketchGeometry::arc(center, radius, start_angle, end_angle)
-                };
-                let Some(geometry) = geometry else {
-                    continue;
-                };
-                geometry
-            }
-            SketchCurveGeometry::Ellipse {
-                center,
-                major_direction,
-                minor_direction,
-                major_radius,
-                minor_radius,
-                start_parameter,
-                end_parameter,
-            } => {
-                let Some(geometry) = planar_ellipse(
-                    center.get(),
-                    [*major_direction.as_raw(), *minor_direction.as_raw()],
-                    [*major_radius, *minor_radius],
-                    [start_parameter.get(), end_parameter.get()],
-                ) else {
-                    continue;
-                };
-                geometry
-            }
-            SketchCurveGeometry::Nurbs { geometry, .. }
-                if geometry.degree() != 0
-                    && geometry.poles().point_count() > index_from_u32(geometry.degree())
-                    && geometry.poles().points().all(planar_point) =>
-            {
-                let poles = geometry.poles();
-                let planar_poles = poles
-                    .points()
-                    .map(|point| Point2::new(point.x, point.y))
-                    .collect::<Vec<_>>();
-                let weights = poles
-                    .weights()
-                    .next()
-                    .is_some()
-                    .then(|| poles.weights().collect::<Vec<_>>());
-                SketchGeometry::Curve(PlanarCurve::Nurbs(
-                    cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                        geometry.degree(),
-                        geometry.knots_copy(),
-                        planar_poles,
-                        weights,
-                        false,
-                    )?,
-                ))
-            }
-            SketchCurveGeometry::Conic { geometry, .. }
-                if geometry.poles().points().all(planar_point) =>
-            {
-                let poles = geometry.poles();
-                SketchGeometry::Curve(PlanarCurve::Nurbs(
-                    cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                        geometry.degree(),
-                        geometry.knots_copy(),
-                        poles
-                            .points()
-                            .map(|point| Point2::new(point.x, point.y))
-                            .collect(),
-                        Some(poles.weights().collect()),
-                        false,
-                    )?,
-                ))
-            }
-            _ => continue,
         };
         let sketch = crate::record_ids::neutral_sketch_id(placement);
         let native_ref = curve.id.clone();

@@ -2808,7 +2808,13 @@ fn extend_related_design_records(
     swept.vertex_operands?;
     design.design_edge_treatment_vertex_operands = vertex_operands;
     let face_history_losses = swept.face_losses?;
-    crate::history::sketch_derivations::resolve_sketch_derivation_sources(
+    let foot_origin =
+        crate::design::decode::placement_construction::work_planes::foot_origin_placements(
+            &design.design_sketch_placements,
+            &design.design_parameter_scopes,
+            &design.design_placement_constructions,
+        );
+    let derivation_losses = crate::history::sketch_derivations::resolve_sketch_derivation_sources(
         ctx,
         scan,
         &mut design.sketch_derivations,
@@ -2821,8 +2827,11 @@ fn extend_related_design_records(
             scope_histories: &scope_histories,
             sketch_points,
             sketch_curves: sketch_curve_identities,
+            placements: &design.design_sketch_placements,
+            foot_origin: &foot_origin,
         },
     )?;
+    profile_losses.extend(derivation_losses);
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
