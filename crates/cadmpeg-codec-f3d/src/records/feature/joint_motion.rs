@@ -9,10 +9,11 @@ cadmpeg_core::named_optional_field!(deserialize_entry_maximum, f64, "maximum");
 cadmpeg_core::named_optional_field!(deserialize_entry_value, f64, "value");
 cadmpeg_core::named_optional_field!(deserialize_rest, DesignJointRest, "rest");
 cadmpeg_core::named_optional_field!(deserialize_activation, DesignJointActivation, "activation");
+cadmpeg_core::named_optional_field!(deserialize_locked, Located<bool>, "locked");
 
 /// The freedoms and limits of one assembly joint, read from its motion record
 /// and its joint record, or from the freedom lanes of a joint record that has
-/// no motion record. A joint without freedoms has no motion here: it is rigid.
+/// no motion record. A motion without freedoms is that of a rigid joint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignJointMotion {
     /// Globally unique deterministic identifier for this native motion.
@@ -82,8 +83,14 @@ pub(crate) struct DesignJointInstance {
 /// light-bulb bytes of its motion record's suffix.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignJointActivation {
-    /// The joint is locked, at the lock byte of the first freedom entry.
-    pub(crate) locked: Located<bool>,
+    /// Whether the joint is locked, at the lock byte of the first freedom
+    /// entry. A rigid joint stores no entry.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_locked"
+    )]
+    pub(crate) locked: Option<Located<bool>>,
     /// The joint is suppressed.
     pub(crate) suppressed: Located<bool>,
     /// The joint's light bulb is on.

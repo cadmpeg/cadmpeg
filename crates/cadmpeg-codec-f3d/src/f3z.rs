@@ -458,6 +458,7 @@ fn finalize_result(
             job_index: usize,
             ok: bool,
             head_consumed: std::collections::BTreeMap<(String, u64), cadmpeg_ir::ids::BodyId>,
+            restated: crate::design_v11::Restated,
             losses: Vec<cadmpeg_ir::report::loss::LossNote>,
             marks: Vec<crate::design_v11::exactness::Mark>,
         }
@@ -620,6 +621,7 @@ fn finalize_result(
                         job_index,
                         ok: true,
                         head_consumed: projection.head_consumed,
+                        restated: projection.restated,
                         losses: job_losses,
                         marks: projection.marks,
                     });
@@ -633,6 +635,7 @@ fn finalize_result(
                         job_index,
                         ok: false,
                         head_consumed: std::collections::BTreeMap::new(),
+                        restated: crate::design_v11::Restated::default(),
                         losses: job_losses,
                         marks: Vec::new(),
                     });
@@ -793,6 +796,9 @@ fn finalize_result(
                     &mut body.losses,
                 )?
             };
+            member
+                .restated
+                .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
             member.head_consumed.clear();
             cleared.extend(resolved);
         }
