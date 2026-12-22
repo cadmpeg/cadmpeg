@@ -1207,3 +1207,40 @@ fn recipe_reference_unframed_token_integer_uses_the_complete_operand_frame() {
         }
     }
 }
+
+#[test]
+fn recipe_reference_suffix_accepts_counted_multi_entry_and_rejects_malformed() {
+    let mut multi = Vec::new();
+    for word in [
+        3u32, 1, 0, 0, 2, 605, 610, 0, 1, 0, 0, 1, 610, 0, 1, 0, 0, 1, 646, 0,
+    ] {
+        multi.extend_from_slice(&word.to_le_bytes());
+    }
+    assert!(super::recipe_reference_suffix(&multi));
+
+    let mut legacy_single = Vec::new();
+    for word in [1u32, 1, 0, 0, 2, 538, 539, 0] {
+        legacy_single.extend_from_slice(&word.to_le_bytes());
+    }
+    assert!(super::recipe_reference_suffix(&legacy_single));
+    legacy_single.extend_from_slice(&[0, 0]);
+    assert!(super::recipe_reference_suffix(&legacy_single));
+    assert!(super::recipe_reference_suffix(&[0; 4]));
+
+    // Rejections: zero count, zero ref, trailing nonzero, truncated, overflow count.
+    assert!(!super::recipe_reference_suffix(&[0; 8]));
+    let mut zero_ref = multi.clone();
+    zero_ref[20..24].copy_from_slice(&0u32.to_le_bytes());
+    assert!(!super::recipe_reference_suffix(&zero_ref));
+    let mut bad_tail = multi.clone();
+    *bad_tail.last_mut().unwrap() = 1;
+    assert!(!super::recipe_reference_suffix(&bad_tail));
+    assert!(!super::recipe_reference_suffix(&multi[..multi.len() - 4]));
+    let mut huge_count = Vec::new();
+    huge_count.extend_from_slice(&u32::MAX.to_le_bytes());
+    huge_count.extend_from_slice(&[0; 24]);
+    assert!(!super::recipe_reference_suffix(&huge_count));
+    let mut multi_extra_two_zeros = multi.clone();
+    multi_extra_two_zeros.extend_from_slice(&[0, 0]);
+    assert!(!super::recipe_reference_suffix(&multi_extra_two_zeros));
+}
