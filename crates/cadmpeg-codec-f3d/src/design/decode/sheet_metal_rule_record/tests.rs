@@ -1,6 +1,7 @@
 use super::{read, RuleValues, ALLOWANCE_GUID};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::sheet_metal_settings::SETTINGS_GUID;
+use crate::test_support::lp_utf16;
 use crate::test_support::sheet_metal_rule::Rule;
 use cadmpeg_core::decode::View;
 use std::collections::HashMap;
@@ -116,6 +117,28 @@ fn a_version_zero_rule_keeps_its_values_behind_another_identifier() {
     let at = bytes.windows(uuid.len()).position(|part| part == uuid);
     bytes[at.expect("the UUID")] = b'z';
     assert_eq!(read(&bytes), (0.3, true));
+}
+
+#[test]
+fn a_rule_with_a_long_expression_keeps_its_values() {
+    let expression = |text: &str| {
+        let mut bytes = Vec::new();
+        lp_utf16(&mut bytes, text);
+        bytes
+    };
+    let short = expression("Thickness * 0.5");
+    let long = expression(&format!("Thickness * 0.5{}", " + 0 mm".repeat(40)));
+    for version in [0, 1] {
+        let mut bytes = vec![0; 11];
+        bytes.extend(Rule::new(version).body());
+        let at = bytes.windows(short.len()).position(|part| part == short);
+        let at = at.expect("the third entry");
+        bytes.splice(at..at + short.len(), long.iter().copied());
+        let types = HashMap::new();
+        let values = read(View::over_retained(&bytes), version, &types, |_| None).unwrap();
+        assert_eq!(values.bend_radius.unwrap().value.get(), 0.5);
+        assert_eq!(values.thickness.unwrap().value.get(), 0.125);
+    }
 }
 
 #[test]

@@ -710,9 +710,9 @@ pub(super) fn edge_flange(
             rule_bend_radius(settings).is_some()
                 && source.read.rule(source.scope, settings).is_some()
         });
-    if let Some(copy) = stored.thickness_copy {
-        is_rule_thickness(copy, stored.settings, source);
-    }
+    let other_scalar = stored
+        .thickness_copy
+        .filter(|copy| !is_rule_thickness(*copy, stored.settings, source));
     let resolved = matches!(stored.frame,
         Frame::Classed(stored) if stored.resolved_bend_radius.is_some());
     let rule = rule(stored.settings, source);
@@ -726,6 +726,16 @@ pub(super) fn edge_flange(
             None
         }
     };
+    let scalar_is_radius = matches!(radius, Some(Dimension::Literal(_))) && !resolved;
+    if let Some(scalar) = other_scalar
+        .filter(|_| !scalar_is_radius)
+        .and_then(Length::new)
+    {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:flange_scope_scalar"),
+            NativeOption::Length(Dimension::Literal(scalar)),
+        );
+    }
     if matches!(radius, Some(Dimension::Literal(_))) {
         if resolved {
             source.mark("value.kind.value.bend.radius", Exactness::Derived);
@@ -909,12 +919,14 @@ pub(super) fn contour_flange(
         None => ruled.and_then(|rule| literal(rule.bend_radius.as_ref()?.value.get())),
     };
     if rule_radius.is_some() {
-        if ruled.is_some_and(|rule| rule.values_assumed) {
-            source.assume(
-                F3dLossCode::ContourRuleRadiusAssumed,
-                "the second entry of the linked version-0 rule is read as the inside bend radius",
-            );
-        }
+        source.assume(
+            F3dLossCode::ContourRuleRadiusAssumed,
+            if ruled.is_some_and(|rule| rule.values_assumed) {
+                "the second entry of the linked version-0 rule is read as the inside bend radius, and the flange is assumed to be built with it"
+            } else {
+                "the flange is assumed to be built with the inside bend radius of the linked rule"
+            },
+        );
     } else if radius.is_none() {
         source.unstated("the bend radius");
     }
