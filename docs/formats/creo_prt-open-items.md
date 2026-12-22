@@ -639,9 +639,12 @@ torus/sphere form all reject?
 **Known.** `creo_prt.md` §3.3 places a type-26 positional row through the
 inline-carrier form, the local-system-suffix form, and the placement-complete
 positional torus/sphere form (`decode_positional_torus_frame`,
-`crates/cadmpeg-codec-creo/src/surface.rs:6644-6679`). The placement-complete
-form matches a unique envelope-closing `e3` followed by a twelve-slot local
-system (first-coordinate lane before positional row lane, with `41 <tail7>`
+`crates/cadmpeg-codec-creo/src/surface.rs:6644-6679`). A row whose
+envelope-closing `e3` is followed by the general orthonormal rotation matrix of
+§3.3 and the two radius slots is admitted when the matrix columns form a
+right-handed unit frame and the radius slots consume the body. The
+placement-complete form matches a unique envelope-closing `e3` followed by a
+twelve-slot local system (first-coordinate lane before positional row lane, with `41 <tail7>`
 reconstructing `bf <tail7>`) and two terminal radius slots in the type-26
 radius-slot lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`,
 `crates/cadmpeg-codec-creo/src/scalar.rs:1005-1015`). It accepts

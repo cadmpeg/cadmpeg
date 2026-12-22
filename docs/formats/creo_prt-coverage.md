@@ -138,6 +138,7 @@ that gate.
 | Family | Admitted gate and semantics | Refusal loss and open items |
 | --- | --- | --- |
 | Quarter-turn positional cylinders | Shared compact rotation gate, stateful envelope scalars, positive radius, agreeing axial/radial intervals, and following canonical linkage references on closed compact plane frames. Coaxial circle boundaries select bounded intervals from the stored cylinder domain; planar circle pcurves retain the full arc with native endpoint constraints and full source compounds. | Synthetic checks cover carrier admission, conflicting-radius refusal, neutral validation, linkage framing, domain-bound circle intervals, and attributed losses. |
+| Nonvisible plane and rotation-frame carriers | Complete held-coordinate `NovisGeom` plane envelopes transfer under their `NovisGeom` surface identity with the neutral positive basis reference direction; torus prototypes and positional torus rows admit the complete right-handed rotation-matrix production, and cone/torus inline compact rotation images admit the complete compact basis with the compact origin. | Synthetic checks cover the `NovisGeom` identity and chart, the rotation-matrix torus row, the compact rotation cone suffix, and the oblique angular plane-envelope close. |
 | Bounded cylinder instances | Twelve-slot matrix, coordinate-axis, positive-radius, radial-envelope, and axial-bound gate; complete ten-slot envelopes bound following named cylinder prototypes; complete angular sample fields admit seven-byte `1d` and eight-byte `1e` scalar forms. | Synthetic checks cover both geometry namespaces, sample-field completion, extent/radius conflicts, neutral validation, and attributed refusals. |
 | Hole owners and generators | Explicit hole owners pair plane/cylinder samples to prove circular edge intervals and complete cap pcurves under bounded-carrier, sample-agreement, endpoint, and strict-ordering predicates. Hole generators pair two partial cylinder domains with matching endpoints, a shared angular boundary, opposing interiors, bounded full-chart travel, and the rotation placement gate. | `geometry.hole-circle-interval-unresolved` (curve and offset); `geometry.hole-generator-unresolved`; remaining small scalar forms in SE-15. |
 | Bend compounds and angular wall frames | Positive-lower-bound bend compounds validate stored signed matrices and radii against all XYZ extrema for circular interval selection. Angular-stream wall frames validate row-major columns and complete signed origins; rotation-reproduced plane envelopes take precedence, and conflicting reproductions are refused. | `creo/geometry.plane-angular-frame-unresolved` (source row and payload offset) for incomplete/extended fields or envelope conflict; synthetic tests cover both section namespaces, arbitration outcomes, and trailing-byte refusal. |
@@ -962,7 +963,10 @@ boundary admission. The corner values and held-coordinate plane therefore use
 the same scalar interpretation. Leading-compact and structural-prefix terminal scalar frames retain
 their row-lane production. A bounded envelope without a complete scalar table
 emits `creo/geometry.plane-envelope-unresolved`. Synthetic tests cover nonzero
-repeats, signed units, bounds, and attributed refusal.
+repeats, signed units, bounds, and attributed refusal. An oblique standard
+envelope close is admitted when the following angular local system rotation
+reproduces the stored envelope extrema; a synthetic fixture covers that close
+proof.
 
 Complete signed axis-permutation plane matrices also use the shared unit, orthogonality, and
 handedness gate. Matrix columns define the chart, including signed axis

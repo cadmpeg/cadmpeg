@@ -723,6 +723,28 @@ fn surface_row_direction_slots_decode_near_zero_tokens_and_torus_41() {
 }
 
 #[test]
+fn decodes_positional_torus_frame_from_compact_rotation_suffix() {
+    let mut local = vec![
+        0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x0f, 0x2f, 0x00, 0x00, 0x2e, 0x08, 0x00,
+        0x19,
+    ];
+    local.extend_from_slice(&[0u8; 7]);
+    let mut payload = vec![7, 0x26, 4, 0x01, 0, 0, 0x18, 0xe3];
+    payload.extend_from_slice(&local);
+    payload.extend_from_slice(&[0x0f, 0x0d, 0xe3]);
+    let frame = parameter_records(&payload)
+        .remove(0)
+        .positional_torus_frame()
+        .expect("rotation-matrix positional torus frame");
+    assert_eq!(frame.frame().origin()[..2], [2.0, 3.0]);
+    assert!(frame.frame().origin()[2].abs() < 1.0e-12);
+    assert_eq!(frame.frame().axis(), [0.0, 0.0, 1.0]);
+    assert_eq!(frame.frame().ref_direction(), [1.0, 0.0, 0.0]);
+    assert_eq!(frame.major_radius.get(), 1.0);
+    assert_eq!(frame.minor_radius.get(), 0.25);
+}
+
+#[test]
 fn decodes_repeated_diameter_type24_round_envelopes() {
     let record = |body: &[u8]| {
         let mut payload = vec![7, 0x24, 4, 0x01, 0, 0];

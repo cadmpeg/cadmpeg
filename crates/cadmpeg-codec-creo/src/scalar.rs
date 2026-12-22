@@ -99,6 +99,69 @@ fn repeat_scalar_slots(values: &mut [f64], slot: &mut usize, token: u8) -> Optio
 pub(crate) const COMPACT_PLANE_ORIGIN_REFUSAL: &str =
     "compact plane rotation requires exactly twelve finite slots and no trailing bytes";
 
+/// Expand the leading compact rotation image into the three direction rows,
+/// with the origin left zero for the caller's separate origin production.
+/// Returns the consumed prefix length.
+pub(crate) fn decode_compact_rotation_frame_prefix(
+    body: &[u8],
+) -> Option<(FiniteVector<12>, usize)> {
+    let mut values = [0.0; 9];
+    let mut slot = 0usize;
+    let mut repeated = false;
+    let mut view = View::over_retained(body);
+    while slot < 9 {
+        match view.u8()? {
+            token @ 0xe4..=0xe6 => {
+                repeat_scalar_slots(&mut values, &mut slot, token)?;
+                repeated = true;
+            }
+            0xe7 => {
+                let (count, end) = crate::psb::reference_id(body, view.read_len()).ok()?;
+                let count = usize::try_from(count).ok()?;
+                (count > 0).then_some(())?;
+                let previous = *values.get(slot.checked_sub(1)?)?;
+                let next = slot.checked_add(count)?;
+                (previous == 0.0 && next <= values.len()).then_some(())?;
+                values.get_mut(slot..next)?.fill(previous);
+                slot = next;
+                view.seek(end)?;
+                repeated = true;
+            }
+            token @ (0x18 | 0x0f | 0x10) => {
+                values[slot] = match token {
+                    0x0f => 1.0,
+                    0x10 => -1.0,
+                    _ => 0.0,
+                };
+                slot += 1;
+            }
+            _ => return None,
+        }
+    }
+    repeated.then_some(())?;
+    let [u, v, normal] =
+        [0, 1, 2].map(|column| [values[column], values[column + 3], values[column + 6]]);
+    if ![u, v, normal]
+        .into_iter()
+        .all(|axis| axis.into_iter().map(|value| value * value).sum::<f64>() == 1.0)
+        || crate::vecmath::dot(u, v) != 0.0
+        || crate::vecmath::dot(u, normal) != 0.0
+        || crate::vecmath::dot(v, normal) != 0.0
+    {
+        return None;
+    }
+    if <[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v)),
+    ) != normal
+    {
+        return None;
+    }
+    let slots = FiniteVector::new([
+        u[0], u[1], u[2], v[0], v[1], v[2], normal[0], normal[1], normal[2], 0.0, 0.0, 0.0,
+    ])?;
+    Some((slots, view.read_len()))
+}
+
 /// Expand a compact plane rotation and origin into two support directions.
 pub(crate) fn decode_compact_plane_rotation(
     body: &[u8],
@@ -944,9 +1007,15 @@ pub(crate) fn decode_inline_non_plane_local_system_prefix(
     body: &[u8],
     cache: &ScalarCache,
 ) -> Result<impl Iterator<Item = InlineNonPlaneLocalSystemPrefix>, CodecError> {
-    let compact =
-        decode_inline_compact_image(body).and_then(|(axes, reference_sign, axis_sign, cursor)| {
+    let compact = decode_inline_compact_image(body)
+        .and_then(|(axes, reference_sign, axis_sign, cursor)| {
             let values = FiniteVector::new(compact_inline_frame(axes, reference_sign, axis_sign))?;
+            Some(InlineNonPlaneLocalSystemPrefix::Compact(
+                InlineLocalSystemFrame { values, cursor },
+            ))
+        })
+        .or_else(|| {
+            let (values, cursor) = decode_compact_rotation_frame_prefix(body)?;
             Some(InlineNonPlaneLocalSystemPrefix::Compact(
                 InlineLocalSystemFrame { values, cursor },
             ))
@@ -3001,7 +3070,9 @@ pub(crate) fn decode_stateful_scalar_run(
     let token = *body.get(cursor)?;
     if matches!(
         kind,
-        StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+        StatefulScalarKind::Pcurve
+            | StatefulScalarKind::LegacyTwoChart
+            | StatefulScalarKind::CylinderRotation
     ) && token == 0xed
     {
         let (value, end) = decode_section_full_width_scalar(body, cursor)?;

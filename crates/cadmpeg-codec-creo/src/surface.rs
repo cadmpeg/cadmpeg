@@ -6741,8 +6741,9 @@ fn decode_positional_torus_after_envelope(
     local_start: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalTorusFrame> {
-    let (slots, frame_end) =
-        scalar::decode_positional_torus_local_system_prefix(body.get(local_start..)?, cache)?;
+    let local = body.get(local_start..)?;
+    let (slots, frame_end) = scalar::decode_positional_torus_local_system_prefix(local, cache)
+        .or_else(|| scalar::decode_cylinder_rotation_prefix(local, cache))?;
     let cursor = local_start.checked_add(frame_end)?;
     let (major_radius, next) = scalar::decode_type26_radius_slot(body, cursor, cache)?;
     let (minor_radius, end) = scalar::decode_type26_radius_slot(body, next, cache)?;
@@ -8274,14 +8275,19 @@ fn plane_envelope_boundary_has_local_system(
     else {
         return Ok(false);
     };
-    Ok(matches!(
-        plane_local_system_reading(
-            ctx,
-            &body[local_system_start..local_system_close],
-            cache,
-            losses,
-        )?,
+    let frame_body = &body[local_system_start..local_system_close];
+    if matches!(
+        plane_local_system_reading(ctx, frame_body, cache, losses)?,
         PlaneLocalSystemReading::Frame(..)
+    ) {
+        return Ok(true);
+    }
+    let Some(envelope) = scalar::sheet_frames::envelope(&body[..envelope_close], cache) else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        scalar::sheet_frames::plane_with_envelope(frame_body, cache, &envelope),
+        Some(scalar::sheet_frames::EnvelopeRotation::Unique(_))
     ))
 }
 

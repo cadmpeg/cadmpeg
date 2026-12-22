@@ -1659,7 +1659,11 @@ An explicit frame consumes the first five direction coordinates, then
 `[0, 0, 0, -1]`. In both forms the final three slots are the model-space
 origin. The standalone `18 e5` image expands to `[0, 1, 0]`. The remaining
 explicit slots use the scalar lanes already defined for tabulated-cylinder
-coordinates and positional surface rows.
+coordinates and positional surface rows. An inline non-plane local-system
+prefix also admits the complete compact rotation image of §3.4 when its first
+nine direction slots consume the complete image with at least one repeat and
+form a right-handed signed basis; its columns supply the reference direction,
+transverse direction, and axis, and the compact origin production follows.
 
 The three-coordinate origin operand after a compact image has the repeat
 semantics of the compact plane origin in §3.4. `e4`, `e5`, and `e6` repeat the
@@ -2078,7 +2082,11 @@ slot tokens use the first-coordinate lane before the positional row lane. The
 two terminal radius slots use the type-26 radius-slot lane (`0d` for `0.25`).
 Nonnegative `radius1` and positive `radius2` define a torus when `radius1 > 0`,
 and a sphere of radius `radius2` when `radius1 = 0`. The local system and both
-radius slots consume the remainder of the bounded body.
+radius slots consume the remainder of the bounded body. A local system in the
+general orthonormal rotation-matrix production of §3.3 also completes this
+row: its columns supply the reference direction and signed axis, its final
+three slots supply the center, and the two terminal radius slots follow the
+same grammar.
 
 A bounded type-24 rotation carrier starts with ten stateful scalars:
 `u0, v0, u1, v1, x0, y0, z0, x1, y1, z1`. The first four scalars are
@@ -2367,7 +2375,12 @@ below one. For an
 axis-aligned frame, both corner coordinates on its normal axis equal the
 frame origin coordinate. For an inclined frame, the four mapped UV corners
 have the stored XYZ bounding-box extrema. An envelope without a complete
-frame can establish one held-coordinate plane from its corner relations.
+frame can establish one held-coordinate plane from its corner relations. An
+oblique standard envelope whose following local system carries an angular
+rotation that reproduces those extrema also proves the envelope close. A
+held-coordinate envelope in the nonvisible `NovisGeom` namespace transfers
+under its `NovisGeom` surface identity when no visible row owns the identifier,
+with the neutral positive basis reference direction as its chart.
 The selected values and tokens supply native records and carrier placement.
 
 In the stateful production, `18` is zero, `0f` is positive one, `10` is negative one, and
@@ -3204,10 +3217,10 @@ endpoint evidence, and vertex-domain agreement use a `1e-5` relative
 tolerance on the largest coordinate to accommodate stored sample rounding.
 
 The pcurve and cylinder-rotation scalar streams define `11` as positive pi
-and `13` as positive two pi. The pcurve and two-chart scalar streams also read
-the nine-byte section full-width scalar `ed <tail8>` as a big-endian binary64
-value; the opener is not part of the IEEE word and a non-finite value is
-refused. The three-byte form `00 K B`, with
+and `13` as positive two pi. The pcurve, two-chart, and cylinder-rotation
+scalar streams also read the nine-byte section full-width scalar `ed <tail8>`
+as a big-endian binary64 value; the opener is not part of the IEEE word and a
+non-finite value is refused. The three-byte form `00 K B`, with
 `K` in `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754 byte
 of the corresponding constant with `B`. Those constants are positive one
 half, positive one, negative one, positive pi, positive pi/2, and positive
