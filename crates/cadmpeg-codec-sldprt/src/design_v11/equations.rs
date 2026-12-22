@@ -354,7 +354,9 @@ pub(super) fn stored_values(
 /// them gives: every name the line reads resolves, the relation stores a
 /// value beside each, and that value is the parameter's cache; the line's
 /// tree with a length target, evaluated over those caches, is that length to
-/// one part in 10⁹.
+/// one part in 10⁹. A line that reads global variables only can instead give
+/// that length as a number in document units. A dimension of a known kind
+/// other than a length has no value in metres.
 pub(super) fn results(
     parameters: &[DesignParameter],
     manager: &HashMap<ParameterId, f64>,
@@ -373,7 +375,9 @@ pub(super) fn results(
         .flatten()
         .filter_map(|(line, stored)| {
             let target = &parameters[names.resolve(&line.name)?];
-            if matches!(target.definition, ParameterDefinition::Driven) {
+            if matches!(target.definition, ParameterDefinition::Driven)
+                || !may_be_length(target.kind.as_ref())
+            {
                 return None;
             }
             let metres = *manager.get(&target.id)?;
@@ -415,9 +419,10 @@ pub(super) fn results(
             let number = ValueKind::Quantity(Quantity::REAL);
             let gives = match value(&length) {
                 Some((millimetres, Quantity::LENGTH)) => millimetres / MM_PER_M,
-                _ if reads
-                    .iter()
-                    .all(|&read| parameters[read].kind.as_ref() == Some(&number)) =>
+                _ if reads.iter().all(|&read| {
+                    let read = &parameters[read];
+                    read.owner.is_none() && read.kind.as_ref() == Some(&number)
+                }) =>
                 {
                     let (number, _) = value(&number)?;
                     let (_, scale) = super::parameters::canonical(linking.length_unit?)?;
@@ -429,6 +434,16 @@ pub(super) fn results(
                 .then(|| target.id.clone())
         })
         .collect()
+}
+
+/// Whether a dimension of `kind` can hold a length: it is one, or no source
+/// gives its kind.
+fn may_be_length(kind: Option<&ValueKind>) -> bool {
+    match kind {
+        None | Some(ValueKind::Native(_)) => true,
+        Some(ValueKind::Quantity(quantity)) => *quantity == Quantity::LENGTH,
+        Some(ValueKind::Integer | ValueKind::Boolean | ValueKind::Text) => false,
+    }
 }
 
 /// What the lines are read against.

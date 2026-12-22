@@ -5,9 +5,12 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self as expr, Expression, ExpressionDialect, ExpressionToken};
-use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -1277,6 +1280,107 @@ fn a_global_variable_takes_its_evaluated_number_and_confirms_what_it_drives() {
     ));
     assert_eq!(parameter(&ir, "Lead").value, None);
     assert!(!messages(&losses, SldprtLossCode::DesignParameterValueUnread).is_empty());
+}
+
+/// The names that [`super::results`] confirms in a part of `unit` whose one line
+/// drives `target`, a dimension of the feature `Boss` of `kind`, to `metres`,
+/// by `right`, which reads `read` with the number 4.
+fn confirmed(
+    kind: ValueKind,
+    (right, read): (&str, DesignParameter),
+    metres: f64,
+    unit: UnitSymbol,
+) -> usize {
+    let target = owned_by("Boss", valued("D2", kind, number(4.0)));
+    let managers = Managers(vec![Manager {
+        slot: 0,
+        lines: Walk::Lines(vec![Relation {
+            text: format!("\"D2@Boss\" = {right}"),
+            stored: Some(Stored {
+                assigned: Some(metres),
+                reads: vec![Some(4.0)],
+            }),
+        }]),
+    }]);
+    let manager = std::collections::HashMap::from([(target.id.clone(), metres)]);
+    super::results(
+        &[target, read],
+        &manager,
+        &Linking {
+            managers: &managers,
+            scope: &super::super::root_definition(),
+            active: None,
+            features: &[named_feature("Boss"), named_feature("Fillet")],
+            length_unit: Some(unit),
+            tolerances: &CadIr::empty().tolerances,
+        },
+    )
+    .len()
+}
+
+fn feature_id(name: &str) -> FeatureId {
+    FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap()
+}
+
+fn owned_by(feature: &str, parameter: DesignParameter) -> DesignParameter {
+    DesignParameter {
+        owner: Some(ParameterOwner::Feature(feature_id(feature))),
+        ..parameter
+    }
+}
+
+fn named_feature(name: &str) -> Feature {
+    Feature {
+        id: feature_id(name),
+        name: Some(name.to_owned()),
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        unstated: None,
+        native_ref: None,
+    }
+}
+
+/// A line that reads global variables only gives a length in document units.
+/// A line that reads a feature's dimensionless parameter does not, and a line
+/// that drives a count gives no length.
+#[test]
+fn only_global_variables_give_a_length_in_document_units() {
+    let real = ValueKind::Quantity(Quantity::REAL);
+    let unread = ValueKind::Native(cadmpeg_core::nonblank_const!("sldprt:dimension"));
+    let global = || ("\"R\" * 2.468", valued("R", real.clone(), number(4.0)));
+    let scaler = || {
+        (
+            "\"R@Fillet\" * 2.468",
+            owned_by("Fillet", valued("R", real.clone(), number(4.0))),
+        )
+    };
+    let millimetre = UnitSymbol::Mm;
+    assert_eq!(
+        confirmed(unread.clone(), global(), 0.009_872, millimetre),
+        1
+    );
+    assert_eq!(
+        confirmed(unread.clone(), scaler(), 0.009_872, millimetre),
+        0
+    );
+    // In a part in metres the count and the length of the line are one number.
+    let count = || ("\"R\"", valued("R", real.clone(), number(4.0)));
+    assert_eq!(confirmed(unread, count(), 4.0, UnitSymbol::M), 1);
+    for kind in [
+        ValueKind::Integer,
+        ValueKind::Quantity(Quantity::REAL),
+        ValueKind::Quantity(Quantity::ANGLE),
+    ] {
+        assert_eq!(confirmed(kind, count(), 4.0, UnitSymbol::M), 0);
+    }
 }
 
 /// A part of `keywords` whose length unit is `unit` and whose length
