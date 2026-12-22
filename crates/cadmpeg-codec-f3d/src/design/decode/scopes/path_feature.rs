@@ -585,28 +585,51 @@ pub(super) fn loft_lists_loss(
     })
 }
 
-/// The `Loft` scope type version whose four-flag prefix forms store the
-/// tangent-edge merge flag before the result operation.
-const MERGE_FLAG_VERSION: u32 = 9;
+/// The `Loft` scope type version that settles the place of the tangent-edge
+/// merge flag in the four-flag prefix forms and of the end conditions.
+const SETTLED_LOFT_VERSION: u32 = 9;
 
-/// The loss of a Loft that states the merge flag of a scope type version other
-/// than `MERGE_FLAG_VERSION`. `type_version` is the version that the scope
-/// class row states.
+/// The name of `type_version`, the version that the scope class row states,
+/// where it is not `SETTLED_LOFT_VERSION`.
+fn unsettled_loft_version(type_version: Option<u32>) -> Option<String> {
+    match type_version {
+        Some(SETTLED_LOFT_VERSION) => None,
+        Some(version) => Some(format!("version {version}")),
+        None => Some("no stated version".to_owned()),
+    }
+}
+
+/// The loss of a Loft that states the merge flag of an unsettled scope type
+/// version.
 pub(super) fn loft_merge_flag_loss(
     scope: &DesignParameterScope,
     construction: &path_features::DesignLoftConstruction,
     type_version: Option<u32>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    if type_version == Some(MERGE_FLAG_VERSION) || construction.section_records.is_empty() {
+    if construction.section_records.is_empty() {
         return None;
     }
+    let version = unsettled_loft_version(type_version)?;
     construction.merge_flag?.set()?;
-    let version = type_version.map_or_else(
-        || "no stated version".to_owned(),
-        |version| format!("version {version}"),
-    );
     Some(crate::loss::F3dLossCode::FeatureLoftMergeFlagAssumed.note(format!(
-        "Loft scope {} has a scope type of {version}; the flag byte before its result operation is read as the tangent-edge merge flag, as in version {MERGE_FLAG_VERSION} (DR-331).",
+        "Loft scope {} has a scope type of {version}; the flag byte before its result operation is read as the tangent-edge merge flag, as in version {SETTLED_LOFT_VERSION} (DR-331).",
+        scope.id
+    )))
+}
+
+/// The loss of a Loft that states an end condition of an unsettled scope type
+/// version.
+pub(super) fn loft_end_condition_loss(
+    scope: &DesignParameterScope,
+    construction: &path_features::DesignLoftConstruction,
+    type_version: Option<u32>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    construction
+        .first_condition
+        .or(construction.last_condition)?;
+    let version = unsettled_loft_version(type_version)?;
+    Some(crate::loss::F3dLossCode::FeatureLoftEndConditionAssumed.note(format!(
+        "Loft scope {} has a scope type of {version}; its end conditions are read as in version {SETTLED_LOFT_VERSION} (DR-331).",
         scope.id
     )))
 }

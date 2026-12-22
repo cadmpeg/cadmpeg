@@ -1170,6 +1170,8 @@ pub(crate) enum F3dLossCode {
     FeatureLoftRailRoleAssumed,
     /// The merge flag of a four-flag `Loft` scope is read at the place that scope type version 9 gives it, in another version.
     FeatureLoftMergeFlagAssumed,
+    /// The end conditions of a `Loft` scope are read at the place that scope type version 9 gives them, in another version.
+    FeatureLoftEndConditionAssumed,
     /// A `Loft` section stays native because its selection is ambiguous across multiple loops or branches in its input state.
     FeatureLoftSectionAmbiguous,
     /// A `Loft` section stays native because its operand does not resolve in its input state.
@@ -2317,6 +2319,7 @@ impl F3dLossCode {
             Self::FeatureLoftListsUnresolved => "feature.loft-lists-unresolved",
             Self::FeatureLoftRailRoleAssumed => "feature.loft-rail-role-assumed",
             Self::FeatureLoftMergeFlagAssumed => "feature.loft-merge-flag-assumed",
+            Self::FeatureLoftEndConditionAssumed => "feature.loft-end-condition-assumed",
             Self::FeatureLoftSectionAmbiguous => "feature.loft-section-ambiguous",
             Self::FeatureLoftSectionUnresolved => "feature.loft-section-unresolved",
             Self::FeatureLoftPointUnresolved => "feature.loft-point-unresolved",
@@ -3123,6 +3126,7 @@ impl F3dLossCode {
             | Self::FeatureLoftListsUnresolved
             | Self::FeatureLoftRailRoleAssumed
             | Self::FeatureLoftMergeFlagAssumed
+            | Self::FeatureLoftEndConditionAssumed
             | Self::FeatureLoftSectionAmbiguous
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
@@ -3781,6 +3785,7 @@ impl F3dLossCode {
             | Self::FeatureLoftListsUnresolved
             | Self::FeatureLoftRailRoleAssumed
             | Self::FeatureLoftMergeFlagAssumed
+            | Self::FeatureLoftEndConditionAssumed
             | Self::FeatureLoftSectionAmbiguous
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
@@ -4614,6 +4619,7 @@ mod tests {
                 "feature.loft-lists-unresolved",
                 "feature.loft-rail-role-assumed",
                 "feature.loft-merge-flag-assumed",
+                "feature.loft-end-condition-assumed",
                 "feature.loft-section-ambiguous",
                 "feature.loft-section-unresolved",
                 "feature.loft-point-unresolved",

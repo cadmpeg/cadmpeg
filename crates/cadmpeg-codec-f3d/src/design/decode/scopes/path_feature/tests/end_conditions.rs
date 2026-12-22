@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{listed_loft, loft_prefix, push_loft_body, LISTED_LOFT_MEMBERS};
+use super::super::loft_end_condition_loss;
+use super::{
+    listed_loft, loft_prefix, loft_scope_with_members, push_loft_body, LISTED_LOFT_MEMBERS,
+};
+use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::DesignLoftEndCondition;
 
 /// A Loft whose first section has the parameters `Start Weight` 1 and
@@ -109,4 +113,56 @@ fn a_loft_body_without_the_condition_word_states_no_end_condition() {
             value
         );
     }
+}
+
+#[test]
+fn an_end_condition_of_a_loft_scope_type_version_other_than_nine_keeps_its_value_and_is_charged() {
+    let direction = vec![291, 294, 297, 300, 305, 308, 312];
+    let point = vec![290, 293, 296, 301, 304, 308];
+    let mut last_only = direction.clone();
+    last_only.retain(|member| *member != 291);
+    for (bytes, members, first, last) in [
+        (
+            padded(&DIRECTION_AT_THE_FIRST_SECTION),
+            direction,
+            Some(3),
+            Some(0),
+        ),
+        (
+            padded(&DIRECTION_AT_THE_FIRST_SECTION),
+            last_only,
+            None,
+            Some(0),
+        ),
+        (
+            padded(&TANGENT_POINT_AT_THE_LAST_SECTION),
+            point,
+            Some(0),
+            Some(5),
+        ),
+    ] {
+        let scope = loft_scope_with_members(members.clone());
+        let loft = listed_loft(&bytes, members);
+        assert_eq!(loft.first_condition.map(|end| end.value), first);
+        assert_eq!(loft.last_condition.map(|end| end.value), last);
+        assert_eq!(loft_end_condition_loss(&scope, &loft, Some(9)), None);
+        for version in [Some(8), Some(10), None] {
+            assert_eq!(
+                loft_end_condition_loss(&scope, &loft, version).map(|loss| loss.code),
+                Some(F3dLossCode::FeatureLoftEndConditionAssumed.kind())
+            );
+        }
+    }
+}
+
+#[test]
+fn a_loft_that_states_no_end_condition_has_no_end_condition_loss() {
+    let scope = loft_scope_with_members(LISTED_LOFT_MEMBERS.to_vec());
+    let mut bytes = loft_prefix(29, true, false);
+    bytes.truncate(33);
+    bytes.push(0);
+    push_loft_body(&mut bytes, false, &[40], &[29, 44], false);
+    let loft = listed_loft(&bytes, LISTED_LOFT_MEMBERS.to_vec());
+    assert_eq!(loft.section_records, [29, 44]);
+    assert_eq!(loft_end_condition_loss(&scope, &loft, Some(8)), None);
 }
