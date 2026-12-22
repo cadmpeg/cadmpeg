@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::evaluation::StateBase;
+use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
-use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
@@ -117,17 +117,51 @@ fn check(bytes: &[u8], expected: &[Instance<'_>], marker: usize, evaluated: &[us
         }
     };
     verify(marker, &BTreeMap::new());
-    let mut stated = BTreeMap::<&str, BTreeMap<OccurrencePath, Transform>>::new();
     let mut found = Vec::new();
     for evaluation in &ir.design.evaluations {
         let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
             continue;
         };
+        let after = number(feature.as_str()).expect("a timeline item");
+        verify(after, &stated_poses(ir, evaluation));
+        found.push(after);
+    }
+    for after in evaluated {
+        assert!(
+            found.contains(after),
+            "no evaluation after item {after}: {found:?}"
+        );
+    }
+}
+
+/// The content of `evaluation` and of each state below it, the base that
+/// stands on no evaluation first.
+fn chain<'a>(ir: &'a CadIr, evaluation: &'a Evaluation) -> Vec<&'a StateContent> {
+    let mut chain = Vec::new();
+    let mut next = Some(evaluation);
+    while let Some(evaluation) = next {
+        assert!(chain.len() < ir.design.evaluations.len(), "a base cycle");
         let content = evaluation.content.as_ref().expect("a stored state");
-        let mut poses = match &content.base {
-            StateBase::Evaluation(base) => stated[base.as_str()].clone(),
-            StateBase::Empty | StateBase::Current(_) => BTreeMap::new(),
+        chain.push(content);
+        next = match &content.base {
+            StateBase::Evaluation(base) => Some(
+                ir.design
+                    .evaluations
+                    .iter()
+                    .find(|evaluation| evaluation.id == *base)
+                    .expect("the base evaluation"),
+            ),
+            StateBase::Empty | StateBase::Current(_) => None,
         };
+    }
+    chain.reverse();
+    chain
+}
+
+/// The poses that the state of `evaluation` holds.
+fn stated_poses(ir: &CadIr, evaluation: &Evaluation) -> BTreeMap<OccurrencePath, Transform> {
+    let mut poses = BTreeMap::new();
+    for content in chain(ir, evaluation) {
         for (path, pose) in &content.delta.poses {
             match pose {
                 Some(pose) => {
@@ -138,17 +172,49 @@ fn check(bytes: &[u8], expected: &[Instance<'_>], marker: usize, evaluated: &[us
                 }
             }
         }
-        let after = number(feature.as_str()).expect("a timeline item");
-        verify(after, &poses);
-        found.push(after);
-        stated.insert(evaluation.id.as_str(), poses);
     }
-    for after in evaluated {
-        assert!(
-            found.contains(after),
-            "no evaluation after item {after}: {found:?}"
-        );
+    poses
+}
+
+/// The definition that lists each body of the current state.
+fn current_owners(ir: &CadIr) -> BTreeMap<BodyId, ProductDefinitionId> {
+    ir.model
+        .product_definitions
+        .iter()
+        .flat_map(|definition| {
+            definition
+                .bodies
+                .iter()
+                .map(|body| (body.clone(), definition.id.clone()))
+        })
+        .collect()
+}
+
+/// The owner of each body in the state of `evaluation`. A body that no owner
+/// entry names belongs to the scope's definition.
+fn stated_owners(ir: &CadIr, evaluation: &Evaluation) -> BTreeMap<BodyId, ProductDefinitionId> {
+    let chain = chain(ir, evaluation);
+    let mut owners = match chain[0].base {
+        StateBase::Current(_) => current_owners(ir),
+        StateBase::Empty | StateBase::Evaluation(_) => BTreeMap::new(),
+    };
+    for content in chain {
+        for body in &content.delta.records.bodies {
+            owners
+                .entry(body.id.clone())
+                .or_insert_with(|| evaluation.scope.clone());
+        }
+        for (body, owner) in &content.delta.owners {
+            let owner = owner.as_ref().unwrap_or(&evaluation.scope);
+            owners.insert(body.clone(), owner.clone());
+        }
+        for removed in &content.delta.removed {
+            if let RecordRef::Body(body) = removed {
+                owners.remove(body);
+            }
+        }
     }
+    owners
 }
 
 /// The numbers of the timeline items that have an evaluation, and the
@@ -509,10 +575,42 @@ fn a_component_created_after_a_body_leaves_the_owner_of_the_body() {
 }
 
 #[test]
-fn a_body_that_moves_to_a_new_component_keeps_the_membership_loss() {
-    // Item 5 gives body P1 to a new component. The states before it hold P1
-    // under its current owner, so the loss names the item.
-    let (items, losses, _) = evaluated(save!("occurrence_states_body_to_component"));
-    assert!(items.iter().any(|item| *item < 5), "{items:?}");
-    assert_eq!(losses.len(), 1, "{losses:?}");
+fn a_body_that_moves_to_a_new_component_changes_its_owner_at_its_item() {
+    // Items 2 and 4 make the bodies P1 and P2 in the root component. Item 5
+    // gives P1 to a new component.
+    let (_, losses, result) = evaluated(save!("occurrence_states_body_to_component"));
+    assert!(losses.is_empty(), "{losses:?}");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::ComponentBodyOwnerFallback.kind()));
+    let ir = result.ir();
+    let [occurrence] = ir.model.occurrences.as_slice() else {
+        panic!("one occurrence");
+    };
+    let Some(Container::Ordered { members, .. }) = ir.design.containers.first() else {
+        panic!("no timeline");
+    };
+    let mut counted = BTreeMap::new();
+    for evaluation in &ir.design.evaluations {
+        let Evaluated::State(Position::After(at)) = &evaluation.of else {
+            panic!("a state after an item");
+        };
+        let after = members.iter().position(|member| member == at).unwrap() + 1;
+        let owners = stated_owners(ir, evaluation);
+        let moved = owners
+            .values()
+            .filter(|owner| **owner == occurrence.prototype)
+            .count();
+        let root = owners
+            .values()
+            .filter(|owner| **owner == evaluation.scope)
+            .count();
+        counted.insert(after, (root, moved, owners.len()));
+    }
+    assert_eq!(
+        counted,
+        BTreeMap::from([(2, (1, 0, 1)), (4, (2, 0, 2)), (5, (1, 1, 2))])
+    );
 }

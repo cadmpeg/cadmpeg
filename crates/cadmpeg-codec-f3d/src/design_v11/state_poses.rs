@@ -152,6 +152,19 @@ impl StatePoses {
             .retain(|instance, _| !contested.contains(instance));
         poses.drop_unproven();
         if complete {
+            let placed = model.owners.keys().all(|occurrence| {
+                poses.tracks.keys().any(|instance| {
+                    instance
+                        .last()
+                        .is_some_and(|last| last.as_str() == *occurrence)
+                })
+            });
+            let unmoved = model
+                .captures
+                .iter()
+                .filter(|feature| placed && !moved.contains_key(**feature))
+                .map(|feature| (*feature).clone())
+                .collect::<Vec<_>>();
             poses.read = moved
                 .into_iter()
                 .filter(|(feature, instances)| {
@@ -164,6 +177,7 @@ impl StatePoses {
                 })
                 .map(|(feature, _)| feature.clone())
                 .collect();
+            poses.read.extend(unmoved);
             // Existence follows from the creating feature (§6.7), which
             // changes no pose of another occurrence.
             poses.read.extend(
@@ -313,6 +327,12 @@ fn moves_only(operation: &FeatureOperation) -> bool {
     }
 }
 
+/// Whether an item of `operation` is a capture position. A suppressed one has
+/// no entry in any operation table.
+fn captures(operation: &FeatureOperation) -> bool {
+    matches!(operation, FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:Position")
+}
+
 /// Whether `operation` places a new component or a pasted instance.
 fn creates_only(operation: &FeatureOperation) -> bool {
     let FeatureOperation::Place(place) = operation else {
@@ -334,6 +354,8 @@ struct Model<'a> {
     natives: BTreeMap<&'a str, (&'a OccurrenceId, &'a str, Transform)>,
     /// The features that move occurrences and change no owner.
     moves: BTreeSet<&'a FeatureId>,
+    /// The capture positions.
+    captures: BTreeSet<&'a FeatureId>,
     /// The `Place` features whose item creates an occurrence and gives no
     /// existing body or occurrence another owner.
     creates: BTreeSet<&'a FeatureId>,
@@ -399,6 +421,7 @@ impl<'a> Model<'a> {
                 })
                 .collect(),
             moves: of_kind(moves_only),
+            captures: of_kind(captures),
             creates: of_kind(creates_only),
             created,
         }
