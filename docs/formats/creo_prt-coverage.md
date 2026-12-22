@@ -204,6 +204,9 @@ that gate.
   circular loops on one plane additionally require a common center, distinct
   radii, and antipodal endpoints so radius order proves outer versus inner;
   line-only and ambiguous circular loops remain native.
+- A non-planar face whose loops have simple native parameter polygons with
+  pairwise disjoint parameter bounds splits into one region per loop.
+  Overlapping, nested, or non-simple parameter polygons remain native.
 - Legacy ASCII neutral body transfer requires one admitted component when body
   metadata does not resolve multi-quilt ownership. Ambiguous multi-component
   sets remain native until their body assignment is decoded.
@@ -966,8 +969,11 @@ handedness gate. Matrix columns define the chart, including signed axis
 permutations. Axis-aligned matrices retain envelope reconciliation. Compact
 analytic-prototype frames use the same complete plane-frame gate; named
 prototype pcurves use the same eight-slot parser as direct pcurve bodies.
-Synthetic tests assert complete admission and attributed refusal for both
-named forms.
+Cylinder and torus prototype general rotation matrices use the stateful
+pcurve and cylinder-rotation scalar stream, with columns as reference,
+transverse, and axis. Named analytic surface-radius fields read prefix `04` as
+the largest double below one. Synthetic tests assert complete admission and
+attributed refusal for both named forms.
 
 Pcurve scalar streams preserve the quarter-turn literal and positive counted
 repeats through both native token values and geometric endpoints. Counted

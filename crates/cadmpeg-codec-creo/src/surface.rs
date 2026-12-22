@@ -3988,8 +3988,10 @@ fn parsed_named_surface_value(
                 && slot_count == 12)
                 .then(|| scalar::decode_compact_plane_rotation(remaining, cache))
                 .flatten();
-            let cylinder_rotation = (matches!(family, SurfacePrototypeFamily::Cylinder)
-                && slot_count == 12)
+            let cylinder_rotation = (matches!(
+                family,
+                SurfacePrototypeFamily::Cylinder | SurfacePrototypeFamily::Torus(_)
+            ) && slot_count == 12)
                 .then(|| scalar::decode_cylinder_rotation_prefix(remaining, cache))
                 .flatten()
                 .filter(|(_, end)| {

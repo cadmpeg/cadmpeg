@@ -735,6 +735,9 @@ pub(crate) fn decode_named_surface_radius(
     offset: usize,
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
+    if data.get(offset) == Some(&0x04) {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), offset + 1));
+    }
     if data.get(offset) == Some(&0x28) {
         return ieee8(data, offset, 0x3f);
     }

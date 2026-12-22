@@ -761,7 +761,8 @@ A decoder must not infer the kind of a row without a materialized parameter row 
 In a named analytic surface-radius field, prefix `28` stores a positive
 eight-byte scalar: `3f` is the implicit first IEEE-754 byte and the seven bytes
 after the prefix are bytes one through seven. Prefix `2d` stores the positive
-full-width form with implicit first IEEE-754 byte `40`. Prefix `0f` stores
+full-width form with implicit first IEEE-754 byte `40`. Prefix `04` stores the
+largest double below one, `3fef ffff ffff ffff`. Prefix `0f` stores
 `1.0`. A lattice prefix `19..4a` that no generic named-scalar form assigns
 stores the frame-slot lattice scalar of §9.1, in the same forms the inline
 radius suffix reads.
@@ -886,12 +887,14 @@ lane and leaves the local system unresolved.
 A plane, cylinder, cone, or torus prototype can store a complete signed
 axis-permutation matrix inside its bounded `local_sys f9 04 03` field.
 This body uses the compact rotation production in §3.4. The following named
-field bounds the frame. A cylinder prototype also admits a complete general
+field bounds the frame. A cylinder or torus prototype also admits a complete general
 orthonormal rotation matrix in the pcurve and cylinder-rotation scalar stream.
 Its first nine slots are row-major direction values, its final three slots
 are the origin, and the columns are the radial reference, transverse direction,
 and signed axis. The complete field has twelve finite slots and an optional
-terminal `e1` null marker. Its unique positive `radius` completes the carrier.
+terminal `e1` null marker. Its unique positive `radius` completes a cylinder
+carrier; its unique nonnegative `radius1` and positive `radius2` complete a
+torus or sphere carrier.
 
 Within a sequential support-triple named prototype `local_sys`, `e7 <count>` advances over `count`
 inherited scalar slots. The count is a positive compact integer, must not cross

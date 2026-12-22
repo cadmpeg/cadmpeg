@@ -192,7 +192,7 @@ fn arcs_cross(first: &CircularArc, second: &CircularArc) -> bool {
     })
 }
 
-fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
+pub(super) fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
     if polygon.len() < 3 || polygon.iter().flatten().any(|value| !value.is_finite()) {
         return false;
     }
