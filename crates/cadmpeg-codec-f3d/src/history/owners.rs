@@ -511,7 +511,7 @@ fn resolve(
             if !sole_component(native, id) =>
         {
             losses.push(F3dLossCode::AssemblyJointOwnerUnread.note(format!(
-                "Scope {id} names no owner collection of one component; its feature leaves the component out."
+                "Scope {id} names no owner collection of one component; its feature leaves the component out, and a connector without an occurrence path is read in the definition of the design."
             )));
             return None;
         }
@@ -550,10 +550,14 @@ fn resolve(
         } else {
             "multiple-definitions"
         };
-        losses.push(
-            F3dLossCode::ScopeOwnerUnresolved
-                .note(format!("Scope {id} product ownership unresolved: {cause}.")),
-        );
+        let assumed = if sources.joints.contains_key(id) {
+            " A connector without an occurrence path is read in the definition of the design."
+        } else {
+            ""
+        };
+        losses.push(F3dLossCode::ScopeOwnerUnresolved.note(format!(
+            "Scope {id} product ownership unresolved: {cause}.{assumed}"
+        )));
         None
     };
     owner

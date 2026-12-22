@@ -36,6 +36,14 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `as_built_rigid_joint.f3d` | Rigid as-built joint between `B:1` and `A:1` |
 | `rigid_group_pair.f3d` | Rigid group of `A:1` and `B:1` |
 
+### Joint to the origin of its component
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. The root places component `Sub` once, turned by 90° about Z, with its origin at `(50, 20, 10) mm`. `Sub` holds the parts `A` and `B`, and the root also places the part `C`. The API read back the owner of the joint, its occurrences, and its two origins.
+
+| File | Description |
+| --- | --- |
+| `joint_to_component_origin.f3d` | Rigid joint of `Sub` between `Sub:1+A:1` and the origin of `Sub`, which Fusion reads at `(50, 20, 10) mm` |
+
 ### Hidden part in linked design
 
 `hidden_part_in_linked_design.f3z` inserts a linked sub-assembly of three `20 mm` cube components (`a`, `b`, and `c`) into the root twice: once at the origin, where `b` is hidden from the root's browser inside that insertion, and once at `x = 100 mm` with nothing hidden. A linked single-part design is also inserted twice, at `y = −60 mm` and at `(50, −60) mm`, with the second insertion hidden whole. Fusion displays the first sub-assembly with `a` and `c` only, the second with `a`, `b`, and `c`, and the first single part.

@@ -317,6 +317,18 @@ fn group_of(
     owner: &ProductDefinitionId,
     connectors: [Connector; 2],
 ) -> cadmpeg_ir::design::ops::assembly::RigidGroup {
+    owned_group(definitions, occurrences, owner, None, connectors)
+}
+
+/// [`group_of`], where the scope record states `stated` as the owner of the
+/// group.
+fn owned_group(
+    definitions: &[ProductDefinition],
+    occurrences: &[Occurrence],
+    owner: &ProductDefinitionId,
+    stated: Option<&ProductDefinitionId>,
+    connectors: [Connector; 2],
+) -> cadmpeg_ir::design::ops::assembly::RigidGroup {
     let group = joint("shared-group", 107, fixed(), connectors);
     let mut features = [unresolved("shared-group", &group)];
     let scope = group.scope.clone();
@@ -327,6 +339,7 @@ fn group_of(
             scope.as_str(),
             Source {
                 group: true,
+                owner: stated,
                 ..Source::default()
             },
         )]),
@@ -409,4 +422,86 @@ fn a_group_of_a_linked_design_starts_its_member_paths_in_that_design() {
         [own_root, below("m1", &["y"])],
     );
     assert_eq!(group.members, [path(&[]), path(&["y"])].into());
+}
+
+/// The linked design of [`linked_twice`], which also places the component
+/// `sub` as `s`.
+fn linked_with_component() -> (Vec<ProductDefinition>, Vec<Occurrence>) {
+    let (mut definitions, mut occurrences) = linked_twice();
+    definitions[1].occurrences.push(occurrence("s"));
+    definitions.push(ProductDefinition::new(definition("sub"), Storage::Embedded));
+    occurrences.push(Occurrence::new(occurrence("s"), definition("sub"), None));
+    (definitions, occurrences)
+}
+
+/// The connector on the root of the linked design that `m1` places.
+fn linked_root() -> Connector {
+    let mut root = connector(
+        Operand::occurrence(occurrence("m1"), ZERO_GUID.to_owned(), Vec::new()),
+        STORED,
+    );
+    root.member_root = Some(definition("linked"));
+    root
+}
+
+#[test]
+fn a_group_owned_by_a_component_of_a_linked_design_names_that_component() {
+    let (definitions, occurrences) = linked_with_component();
+    let sub = definition("sub");
+    let cases: [(&str, Option<&ProductDefinitionId>, &[&str], &[&str]); 4] = [
+        ("linked", Some(&sub), &["s"], &["y"]),
+        ("root", Some(&sub), &["m1", "s"], &["m1", "y"]),
+        ("linked", None, &[], &["y"]),
+        ("root", None, &["m1"], &["m1", "y"]),
+    ];
+    for (owner, stated, first, second) in cases {
+        let group = owned_group(
+            &definitions,
+            &occurrences,
+            &definition(owner),
+            stated,
+            [linked_root(), below("m1", &["y"])],
+        );
+        assert_eq!(
+            group.members,
+            [path(first), path(second)].into(),
+            "{owner} {stated:?}"
+        );
+    }
+}
+
+#[test]
+fn a_joint_owned_by_a_component_of_a_linked_design_picks_in_that_component() {
+    let (definitions, occurrences) = linked_with_component();
+    let sub = definition("sub");
+    for (stated, context) in [
+        (Some(&sub), Some(PickContext::Occurrence(path(&["s"])))),
+        (None, None),
+    ] {
+        let stored = joint(
+            "linked-joint",
+            108,
+            fixed(),
+            [linked_root(), connector(on("y"), STORED)],
+        );
+        let mut features = [unresolved("linked-joint", &stored)];
+        let scope = stored.scope.clone();
+        let joints = [stored];
+        let inputs = Inputs::new(
+            &joints,
+            HashMap::from([(
+                scope.as_str(),
+                Source {
+                    owner: stated,
+                    ..Source::default()
+                },
+            )]),
+            Places::new(&definitions, &occurrences, OperandKeys::new(&[], &[], &[])),
+        );
+        let mut losses = Vec::new();
+        project(&mut features, &definition("linked"), &inputs, &mut losses);
+        assert!(losses.is_empty(), "{losses:?}");
+        let [root, _] = &the_joint(&features[0]).connectors;
+        assert_eq!(only_pick(construction(root)).context, context);
+    }
 }
