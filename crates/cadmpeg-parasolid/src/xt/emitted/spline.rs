@@ -112,6 +112,7 @@ pub(crate) mod surf_desc {
 
 #[derive(Debug, Default)]
 struct Arrays {
+    spans: HashMap<(u8, u32), Vec<ArraySpan>>,
     f64s: HashMap<u32, Vec<f64>>,
     u16s: HashMap<u32, Vec<u16>>,
     compact: HashMap<u32, Vec<CompactArray>>,
@@ -317,6 +318,19 @@ fn scan_arrays(
         let Some((count, attr, values_at)) = array_header(bytes, p) else {
             continue;
         };
+        if let Some(attrs) = compact_attrs {
+            if count <= MAX_ARRAY_VALUES && attrs.contains(&attr) {
+                arrays
+                    .spans
+                    .entry((tag, attr))
+                    .or_default()
+                    .push(ArraySpan {
+                        start: values_at,
+                        count,
+                    });
+            }
+            continue;
+        }
         if attr <= 1
             || count > MAX_ARRAY_VALUES
             || referenced_attrs.is_some_and(|attrs| !attrs.contains(&attr))
@@ -511,26 +525,8 @@ fn array_span(bytes: &[u8], tag: u8, attr: u32) -> Option<(usize, usize)> {
     None
 }
 
-fn array_spans(bytes: &[u8], arrays: &Arrays, tag: u8, attr: u32) -> Vec<ArraySpan> {
-    let mut spans = Vec::new();
-    for off in 0..bytes.len().checked_sub(9).map_or(0, |end| end) {
-        let Some(p) = array_body(bytes, off, tag) else {
-            continue;
-        };
-        let Some(count) = View::u32_be_at(bytes, p + arr_hdr::COUNT)
-            .and_then(|value| usize::try_from(value).ok())
-        else {
-            continue;
-        };
-        if count <= MAX_ARRAY_VALUES
-            && array_header(bytes, p).map(|(_, attr, _)| attr) == Some(attr)
-        {
-            spans.push(ArraySpan {
-                start: array_header(bytes, p).map_or(p + arr_hdr::LEN, |(_, _, at)| at),
-                count,
-            });
-        }
-    }
+fn array_spans(arrays: &Arrays, tag: u8, attr: u32) -> Vec<ArraySpan> {
+    let mut spans = arrays.spans.get(&(tag, attr)).cloned().unwrap_or_default();
     for array in arrays.compact.get(&attr).into_iter().flatten() {
         spans.push(ArraySpan {
             start: array.values_at,
@@ -568,7 +564,7 @@ fn unique_control_span(
     attr: u32,
     old_values: &[f64],
 ) -> Option<ArraySpan> {
-    let mut spans = array_spans(bytes, arrays, 0x2d, attr);
+    let mut spans = array_spans(arrays, 0x2d, attr);
     spans.retain(|span| span.count == old_values.len());
     if let [span] = spans.as_slice() {
         return Some(*span);
@@ -600,8 +596,8 @@ fn unique_surface_knot_span(
     if old_values.len() != declared_count || old_multiplicities.len() != declared_count {
         return None;
     }
-    let knot_spans = array_spans(bytes, arrays, 0x80, knot_attr);
-    let multiplicity_spans = array_spans(bytes, arrays, 0x7f, multiplicity_attr);
+    let knot_spans = array_spans(arrays, 0x80, knot_attr);
+    let multiplicity_spans = array_spans(arrays, 0x7f, multiplicity_attr);
     let mut pairs = Vec::new();
     for knot_span in knot_spans {
         let Some(knots) = f64_values(bytes, knot_span) else {

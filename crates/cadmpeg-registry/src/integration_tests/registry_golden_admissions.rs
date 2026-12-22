@@ -96,22 +96,48 @@ fn validate_snapshot(
     snapshot: &Path,
     registry: &RegistryRows,
 ) -> Result<usize, AdmissionViolation> {
-    let occurrences = collect_layer_sets(value, snapshot)?;
-    check_matching_view_identities(value, snapshot, "")?;
+    let (occurrences, views) = collect_layer_sets(value, snapshot)?;
+    for (pointer, view) in &views {
+        check_matching_view_identities(view, snapshot, pointer)?;
+    }
     for occurrence in &occurrences {
         check_layer_set(registry, occurrence)?;
     }
-    check_kernel_loss_counts(value, snapshot, "")?;
+    for (pointer, view) in &views {
+        check_kernel_loss_counts(view, snapshot, pointer)?;
+    }
     Ok(occurrences.len())
 }
 
-fn collect_layer_sets(
-    value: &serde_json::Value,
+/// The objects that the view checks can read, each with its pointer.
+type Views<'a> = Vec<(String, &'a serde_json::Value)>;
+
+/// Whether a view check can read `object`: a view, its source metadata, or an
+/// object that holds a pair of views.
+fn may_be_view(object: &serde_json::Map<String, serde_json::Value>, pointer: &str) -> bool {
+    ["", "/report", "/inspect", "/source"]
+        .iter()
+        .any(|end| pointer == *end || (!end.is_empty() && pointer.ends_with(end)))
+        || ["identity", "losses", "ir", "decode"]
+            .iter()
+            .any(|key| object.contains_key(*key))
+}
+
+fn collect_layer_sets<'a>(
+    value: &'a serde_json::Value,
     snapshot: &Path,
-) -> Result<Vec<LayerOccurrence>, AdmissionViolation> {
+) -> Result<(Vec<LayerOccurrence>, Views<'a>), AdmissionViolation> {
     let mut occurrences = Vec::new();
+    let mut views = Vec::new();
     let mut match_count = 0usize;
-    collect_layer_sets_at(value, snapshot, "", &mut occurrences, &mut match_count)?;
+    collect_layer_sets_at(
+        value,
+        snapshot,
+        "",
+        &mut occurrences,
+        &mut views,
+        &mut match_count,
+    )?;
 
     let typed_layer_count = occurrences
         .iter()
@@ -126,18 +152,22 @@ fn collect_layer_sets(
             ),
         ));
     }
-    Ok(occurrences)
+    Ok((occurrences, views))
 }
 
-fn collect_layer_sets_at(
-    value: &serde_json::Value,
+fn collect_layer_sets_at<'a>(
+    value: &'a serde_json::Value,
     snapshot: &Path,
     pointer: &str,
     occurrences: &mut Vec<LayerOccurrence>,
+    views: &mut Views<'a>,
     match_count: &mut usize,
 ) -> Result<(), AdmissionViolation> {
     match value {
         serde_json::Value::Object(object) => {
+            if may_be_view(object, pointer) {
+                views.push((pointer.to_owned(), value));
+            }
             if object.get("kind").and_then(serde_json::Value::as_str) == Some("classified")
                 && pointer.rsplit('/').next() == Some("identity")
                 && !object.contains_key("dialects")
@@ -184,6 +214,7 @@ fn collect_layer_sets_at(
                     snapshot,
                     &pointer_child(pointer, key),
                     occurrences,
+                    views,
                     match_count,
                 )?;
             }
@@ -195,6 +226,7 @@ fn collect_layer_sets_at(
                     snapshot,
                     &format!("{pointer}/{index}"),
                     occurrences,
+                    views,
                     match_count,
                 )?;
             }
@@ -301,14 +333,6 @@ fn check_matching_view_identities(
                     "dialects",
                 ),
             )?;
-        }
-
-        for (key, child) in object {
-            check_matching_view_identities(child, snapshot, &pointer_child(pointer, key))?;
-        }
-    } else if let serde_json::Value::Array(array) = value {
-        for (index, child) in array.iter().enumerate() {
-            check_matching_view_identities(child, snapshot, &format!("{pointer}/{index}"))?;
         }
     }
     Ok(())
@@ -570,83 +594,82 @@ fn check_kernel_loss_counts(
     snapshot: &Path,
     pointer: &str,
 ) -> Result<(), AdmissionViolation> {
-    match value {
-        serde_json::Value::Object(object) => {
-            let identity = object
-                .get("identity")
-                .and_then(serde_json::Value::as_object);
-            let is_view = object.contains_key("losses")
-                || pointer.is_empty()
-                || pointer.ends_with("/report")
-                || pointer.ends_with("/inspect");
-            if is_view {
-                if let Some(dialects) = identity.and_then(|identity| identity.get("dialects")) {
-                    let layers: DialectLayers =
-                        json::from_value(dialects.clone()).map_err(|error| {
-                            AdmissionViolation::new(
-                                snapshot,
-                                pointer_child(&pointer_child(pointer, "identity"), "dialects"),
-                                format!("invalid dialect layer set: {error}"),
-                            )
-                        })?;
-                    let host = layers.primary().format();
-                    let expected = layers
-                        .iter()
-                        .skip(1)
-                        .filter(|layer| matches!(layer.format(), "parasolid" | "acis"))
-                        .filter(|layer| {
-                            matches!(
-                                layer.admission(),
-                                Admission::Unverified { .. } | Admission::Residual
-                            )
-                        })
-                        .count();
-                    let losses = match object.get("losses") {
-                        Some(serde_json::Value::Array(losses)) => losses.as_slice(),
-                        Some(_) => {
-                            return Err(AdmissionViolation::new(
-                                snapshot,
-                                pointer_child(pointer, "losses"),
-                                "view losses must be an array",
-                            ));
-                        }
-                        None => &[],
-                    };
-                    let mut observed = 0usize;
-                    for (index, loss) in losses.iter().enumerate() {
-                        let loss_pointer =
-                            pointer_child(&pointer_child(pointer, "losses"), &index.to_string());
-                        let loss: LossNote = json::from_value(loss.clone()).map_err(|error| {
-                            AdmissionViolation::new(
-                                snapshot,
-                                &loss_pointer,
-                                format!("invalid typed loss note: {error}"),
-                            )
-                        })?;
-                        if loss.code.local_code() != "source.kernel-dialect-unverified" {
-                            continue;
-                        }
-                        if loss.code.namespace() != host
-                            || loss.code.taxonomy() != LossTaxonomy::SourceDialectUnverified
-                        {
-                            return Err(AdmissionViolation::new(
+    if let serde_json::Value::Object(object) = value {
+        let identity = object
+            .get("identity")
+            .and_then(serde_json::Value::as_object);
+        let is_view = object.contains_key("losses")
+            || pointer.is_empty()
+            || pointer.ends_with("/report")
+            || pointer.ends_with("/inspect");
+        if is_view {
+            if let Some(dialects) = identity.and_then(|identity| identity.get("dialects")) {
+                let layers: DialectLayers =
+                    json::from_value(dialects.clone()).map_err(|error| {
+                        AdmissionViolation::new(
+                            snapshot,
+                            pointer_child(&pointer_child(pointer, "identity"), "dialects"),
+                            format!("invalid dialect layer set: {error}"),
+                        )
+                    })?;
+                let host = layers.primary().format();
+                let expected = layers
+                    .iter()
+                    .skip(1)
+                    .filter(|layer| matches!(layer.format(), "parasolid" | "acis"))
+                    .filter(|layer| {
+                        matches!(
+                            layer.admission(),
+                            Admission::Unverified { .. } | Admission::Residual
+                        )
+                    })
+                    .count();
+                let losses = match object.get("losses") {
+                    Some(serde_json::Value::Array(losses)) => losses.as_slice(),
+                    Some(_) => {
+                        return Err(AdmissionViolation::new(
+                            snapshot,
+                            pointer_child(pointer, "losses"),
+                            "view losses must be an array",
+                        ));
+                    }
+                    None => &[],
+                };
+                let mut observed = 0usize;
+                for (index, loss) in losses.iter().enumerate() {
+                    let loss_pointer =
+                        pointer_child(&pointer_child(pointer, "losses"), &index.to_string());
+                    let loss: LossNote = json::from_value(loss.clone()).map_err(|error| {
+                        AdmissionViolation::new(
+                            snapshot,
+                            &loss_pointer,
+                            format!("invalid typed loss note: {error}"),
+                        )
+                    })?;
+                    if loss.code.local_code() != "source.kernel-dialect-unverified" {
+                        continue;
+                    }
+                    if loss.code.namespace() != host
+                        || loss.code.taxonomy() != LossTaxonomy::SourceDialectUnverified
+                    {
+                        return Err(AdmissionViolation::new(
                                 snapshot,
                                 loss_pointer,
                                 format!(
                                     "kernel loss must use the {host} namespaced source_dialect_unverified code"
                                 ),
                             ));
-                        }
-                        observed = observed.checked_add(1).ok_or_else(|| {
-                            AdmissionViolation::new(
-                                snapshot,
-                                pointer_child(pointer, "losses"),
-                                "kernel loss count overflow",
-                            )
-                        })?;
                     }
-                    if observed != expected {
-                        return Err(AdmissionViolation::new(
+                    observed = observed.checked_add(1).ok_or_else(|| {
+                        AdmissionViolation::new(
+                            snapshot,
+                            pointer_child(pointer, "losses"),
+                            "kernel loss count overflow",
+                        )
+                    })?;
+                }
+                if observed != expected {
+                    return Err(AdmissionViolation::new(
                             snapshot,
                             pointer_child(pointer, "losses"),
                             format!(
@@ -654,23 +677,9 @@ fn check_kernel_loss_counts(
                                 layers.primary().dialect()
                             ),
                         ));
-                    }
                 }
             }
-
-            for (key, child) in object {
-                check_kernel_loss_counts(child, snapshot, &pointer_child(pointer, key))?;
-            }
         }
-        serde_json::Value::Array(array) => {
-            for (index, child) in array.iter().enumerate() {
-                check_kernel_loss_counts(child, snapshot, &format!("{pointer}/{index}"))?;
-            }
-        }
-        serde_json::Value::Null
-        | serde_json::Value::Bool(_)
-        | serde_json::Value::Number(_)
-        | serde_json::Value::String(_) => {}
     }
     Ok(())
 }
