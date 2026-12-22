@@ -1428,7 +1428,7 @@ fn a_resolved_member_keeps_its_face_and_one_unresolved_member_states_only_the_in
 #[test]
 fn a_solid_join_cut_or_new_body_with_reversal_flag_zero_states_the_side_of_its_profile_face() {
     use DesignExtrudeOperation::{Cut, Intersect, Join, NewBody};
-    let states = |operation, offset, direction_reversed, solid_operation| {
+    let states = |operation, offset: u64, direction_reversed, solid_operation| {
         let prologue = DesignExtrudePrologue::LegacyShifted {
             operation_prefix_marker_offset: None,
             operation,
