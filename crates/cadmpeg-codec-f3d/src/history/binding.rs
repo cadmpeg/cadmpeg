@@ -4454,6 +4454,12 @@ impl<'a, 'w> Binder<'a, 'w> {
         let saved_pre_touched = had_free_saved
             && (compact_set_meets_mark(&self.free_saved_edges, &self.expanded_scratch)
                 || meets_map_mark(&self.free_saved_edge_deps, &self.expanded_scratch));
+        let old_free_saved = saved_pre_touched.then(|| {
+            (
+                self.free_saved_edges.items().to_vec(),
+                self.free_edge_slots(),
+            )
+        });
         let orphan_containers_pre = !self.orphan_containers.is_empty();
         self.attribute_targets_from_expanded(true);
         self.touched_scratch.clear();
@@ -4563,7 +4569,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             }
         }
         self.extend_container_targets_from_expanded();
-        let container_outcome = self.update_containers_into(reuse_containers);
+        let mut container_outcome = self.update_containers_into(reuse_containers);
         if wire_changed
             || self.revisions_scratch.iter().any(|&id| {
                 self.live
@@ -4595,7 +4601,12 @@ impl<'a, 'w> Binder<'a, 'w> {
         self.inert_subtype_admit_scratch.clear();
         let mut old_covered = true;
         for &id in self.expanded_scratch.items() {
-            if covered(id) {
+            if covered(id)
+                || (!saved_edge_added
+                    && old_free_saved
+                        .as_ref()
+                        .is_some_and(|(_, slots)| slots.contains(id)))
+            {
                 continue;
             }
             if !self.old_inert_scratch.contains(id) {
@@ -4652,63 +4663,55 @@ impl<'a, 'w> Binder<'a, 'w> {
             }
         }
         let orphan_containers = orphan_containers_pre || !self.orphan_containers.is_empty();
-        let saved_container_touched = had_free_saved
-            && (saved_pre_touched
-                || match container_outcome {
-                    ContainerOutcome::None => false,
-                    ContainerOutcome::Borrowed(body) => {
-                        let slots = &self.containers[&body].slots;
-                        if saved_edge_added {
-                            self.free_saved_edges.items().iter().any(|&id| {
-                                !self.expanded_scratch.contains(id)
-                                    && (slots.binary_search(&id).is_ok()
-                                        || self.live.table_get(id).is_some_and(|record| {
-                                            [3, 5, 8]
-                                                .iter()
-                                                .filter_map(|&f| {
-                                                    record
-                                                        .ref_at(f)
-                                                        .and_then(|s| self.interner.get(s))
-                                                })
-                                                .any(|dep| slots.binary_search(&dep).is_ok())
-                                        }))
-                            })
-                        } else {
-                            sorted_meets_compact_set(slots, &self.free_saved_edges)
-                                || sorted_meets_map(slots, &self.free_saved_edge_deps)
-                        }
+        let saved_container_in_body = had_free_saved
+            && match container_outcome {
+                ContainerOutcome::None => false,
+                ContainerOutcome::Borrowed(body) => {
+                    let slots = &self.containers[&body].slots;
+                    if saved_edge_added {
+                        self.free_saved_edges.items().iter().any(|&id| {
+                            !self.expanded_scratch.contains(id)
+                                && (slots.binary_search(&id).is_ok()
+                                    || self.live.table_get(id).is_some_and(|record| {
+                                        [3, 5, 8]
+                                            .iter()
+                                            .filter_map(|&f| {
+                                                record.ref_at(f).and_then(|s| self.interner.get(s))
+                                            })
+                                            .any(|dep| slots.binary_search(&dep).is_ok())
+                                    }))
+                        })
+                    } else {
+                        sorted_meets_compact_set(slots, &self.free_saved_edges)
+                            || sorted_meets_map(slots, &self.free_saved_edge_deps)
                     }
-                    ContainerOutcome::Multi => {
-                        if saved_edge_added {
-                            self.free_saved_edges.items().iter().any(|&id| {
-                                !self.expanded_scratch.contains(id)
-                                    && (self.container_keys_scratch.contains(id)
-                                        || self.live.table_get(id).is_some_and(|record| {
-                                            [3, 5, 8]
-                                                .iter()
-                                                .filter_map(|&f| {
-                                                    record
-                                                        .ref_at(f)
-                                                        .and_then(|s| self.interner.get(s))
-                                                })
-                                                .any(|dep| {
-                                                    self.container_keys_scratch.contains(dep)
-                                                })
-                                        }))
-                            })
-                        } else {
-                            compact_set_meets_mark(
-                                &self.free_saved_edges,
-                                &self.container_keys_scratch,
-                            ) || meets_map_mark(
+                }
+                ContainerOutcome::Multi => {
+                    if saved_edge_added {
+                        self.free_saved_edges.items().iter().any(|&id| {
+                            !self.expanded_scratch.contains(id)
+                                && (self.container_keys_scratch.contains(id)
+                                    || self.live.table_get(id).is_some_and(|record| {
+                                        [3, 5, 8]
+                                            .iter()
+                                            .filter_map(|&f| {
+                                                record.ref_at(f).and_then(|s| self.interner.get(s))
+                                            })
+                                            .any(|dep| self.container_keys_scratch.contains(dep))
+                                    }))
+                        })
+                    } else {
+                        compact_set_meets_mark(&self.free_saved_edges, &self.container_keys_scratch)
+                            || meets_map_mark(
                                 &self.free_saved_edge_deps,
                                 &self.container_keys_scratch,
                             )
-                        }
                     }
-                });
-        let pre_fallback =
-            orphan_containers || saved_container_touched || wire_changed || !old_covered;
+                }
+            };
+        let saved_free_fallback =
+            saved_container_in_body || (saved_pre_touched && saved_edge_added);
+        let pre_fallback = orphan_containers || saved_free_fallback || wire_changed || !old_covered;
         if pre_fallback {
             self.units.replace_with_transitions(
                 &self.rebuilt_scratch,
@@ -4727,7 +4730,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             });
             let reason = if orphan_containers {
                 "orphan-container"
-            } else if saved_container_touched {
+            } else if saved_free_fallback {
                 "saved-free-containers"
             } else if saved_ownership_changed {
                 "saved-edge-ownership"
@@ -4742,12 +4745,17 @@ impl<'a, 'w> Binder<'a, 'w> {
                 fast_containers: false,
             });
         }
+        let saved_free_incremental = old_free_saved.filter(|_| saved_pre_touched);
         self.first_scratch.clone_from(&self.dirty_scratch);
         self.units
             .neighbours_into(&self.dirty_scratch, &mut self.first_scratch);
         self.units
             .slots_into(&self.first_scratch, &mut self.old_first_scratch);
         self.second_scratch.clear();
+        if let Some((_, ref old_free_slots)) = saved_free_incremental {
+            self.units
+                .touching_into(old_free_slots, &mut self.second_scratch);
+        }
         self.units
             .touching_into(&self.old_first_scratch, &mut self.second_scratch);
         self.second_scratch
@@ -4776,6 +4784,40 @@ impl<'a, 'w> Binder<'a, 'w> {
             .extend(self.new_first_scratch.items().iter().copied());
         self.units
             .touching_into(&self.new_first_scratch, &mut self.second_scratch);
+        let mut saved_free_overflow = false;
+        let mut free_union_slots = Vec::new();
+        if let Some((old_edges, old_free_slots)) = saved_free_incremental {
+            for edge in old_edges {
+                old_edge_ownership.entry(edge).or_insert(false);
+            }
+            let new_free_slots = self.free_edge_slots();
+            let mut union_mark = MarkSet::with_capacity(self.interner.len());
+            for &id in old_free_slots
+                .items()
+                .iter()
+                .chain(new_free_slots.items().iter())
+            {
+                if union_mark.insert(id) {
+                    if self.wires.contains(id)
+                        || self
+                            .container_reverse
+                            .get(id.idx())
+                            .is_some_and(|b| !b.is_empty())
+                    {
+                        saved_free_overflow = true;
+                        break;
+                    }
+                    free_union_slots.push(id);
+                }
+            }
+            if !saved_free_overflow && free_union_slots.len() > 4_096 {
+                saved_free_overflow = true;
+            }
+            if !saved_free_overflow {
+                self.units
+                    .touching_into(&union_mark, &mut self.second_scratch);
+            }
+        }
         self.second_scratch
             .extend(self.first_scratch.items().iter().copied());
         tangled |= self
@@ -4783,6 +4825,34 @@ impl<'a, 'w> Binder<'a, 'w> {
             .tangled(&self.second_scratch, &mut self.seen_faces_scratch);
         self.units
             .slots_into(&self.second_scratch, &mut self.input_scratch);
+        let had_free_union = !saved_free_overflow && !free_union_slots.is_empty();
+        if had_free_union {
+            self.keys_scratch.extend(free_union_slots.iter().copied());
+            self.input_scratch.extend(free_union_slots.iter().copied());
+            match container_outcome {
+                ContainerOutcome::None => {
+                    self.container_keys_scratch.clear();
+                    self.container_keys_scratch
+                        .extend(free_union_slots.iter().copied());
+                    container_outcome = ContainerOutcome::Multi;
+                }
+                ContainerOutcome::Borrowed(body) => {
+                    self.container_keys_scratch.clear();
+                    self.container_keys_scratch
+                        .extend(self.containers[&body].slots.iter().copied());
+                    self.container_keys_scratch
+                        .extend(free_union_slots.iter().copied());
+                    container_outcome = ContainerOutcome::Multi;
+                }
+                ContainerOutcome::Multi => {
+                    self.container_keys_scratch
+                        .extend(free_union_slots.iter().copied());
+                }
+            }
+            if self.input_scratch.len() > 8_192 {
+                saved_free_overflow = true;
+            }
+        }
         self.units.context_into(
             &self.second_scratch,
             &mut self.seen_faces_scratch,
@@ -4795,7 +4865,10 @@ impl<'a, 'w> Binder<'a, 'w> {
                 .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
                 && was_reached == self.units.edge_users_empty(id)
         });
-        let global_dep = !saved_ownership_changed && !tangled && self.global_dependency_check();
+        let global_dep = !saved_ownership_changed
+            && !saved_free_overflow
+            && !tangled
+            && self.global_dependency_check();
         let empty_shell = || match container_outcome {
             ContainerOutcome::None => false,
             ContainerOutcome::Borrowed(body) => self.containers[&body].shells.iter().any(|id| {
@@ -4851,6 +4924,8 @@ impl<'a, 'w> Binder<'a, 'w> {
         };
         let reason = if saved_ownership_changed {
             Some("saved-edge-ownership")
+        } else if saved_free_overflow {
+            Some("saved-free-containers")
         } else if tangled {
             Some("shared-loop-chain")
         } else if global_dep {
@@ -4869,7 +4944,8 @@ impl<'a, 'w> Binder<'a, 'w> {
                 fast_containers: false,
             });
         }
-        let fast_containers = self.wires.is_empty()
+        let fast_containers = !had_free_union
+            && self.wires.is_empty()
             && match container_outcome {
                 ContainerOutcome::None => true,
                 ContainerOutcome::Borrowed(body) => {
