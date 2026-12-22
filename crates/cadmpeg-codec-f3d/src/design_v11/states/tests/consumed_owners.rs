@@ -12,6 +12,7 @@ fn pair(peers: &[&str], definition: Option<&ProductDefinitionId>) -> HistoryPair
     HistoryPairOwner {
         peers: peers.iter().map(|name| body(name, None).id).collect(),
         definition: definition.cloned(),
+        root: false,
     }
 }
 
@@ -168,6 +169,99 @@ fn a_consumed_body_with_no_current_peer_takes_its_cluster_definition_else_the_hi
     alone.own(&BTreeMap::new(), &BTreeSet::new(), None, &current);
     assert!(alone.placed.is_empty() && alone.owners.is_empty());
     assert_eq!(alone.unowned, BTreeSet::from([79]));
+}
+
+/// A history-only body-map pair of the blob `BREP.x` that states `key`.
+fn history_only(key: u64) -> crate::records::bodies::DesignBodyBinding {
+    let offset = 1000 * key;
+    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "id": format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
+        "stream": "Design/BulkStream.dat",
+        "pair_count": 1,
+        "pair_ordinal": 0,
+        "asm_body_key": key,
+        "asm_body_key_offset": offset,
+        "entity_suffix": 300 + key,
+        "entity_suffix_offset": offset + 8,
+        "blob_name": "BREP.x",
+        "blob_name_offset": offset + 32,
+        "history_only": true,
+        "consumers": [7],
+    }))
+    .expect("a wire-valid history-only pair")
+}
+
+/// Where no current body gives an owner, the scope's root definition owns only
+/// the bodies of the root component; a body of a component keeps that
+/// component, and one of a component that the model does not hold has no owner.
+#[test]
+fn only_the_consumed_bodies_of_the_root_component_take_the_root_definition() {
+    let mut design = design(&["a", "tessellate"], "tessellate", Vec::new());
+    let id = |name: &str| {
+        ProductDefinitionId::mint(format!("test:design:definition#{name}")).expect("identity")
+    };
+    let part = id("part");
+    let definition = ProductDefinition::new(part.clone(), Storage::Embedded);
+    design.ir.model.product_definitions.push(definition);
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .expect("the current state");
+    let bindings = [1, 2, 3].map(history_only);
+    let pairs = [
+        (Some(&id("root-component")), true),
+        (Some(&part), false),
+        (Some(&id("absent")), false),
+    ]
+    .into_iter()
+    .zip(&bindings)
+    .map(|((definition, root), binding)| {
+        let owner = HistoryPairOwner {
+            root,
+            ..pair(&[], definition)
+        };
+        (binding.id().clone(), owner)
+    })
+    .collect::<std::collections::HashMap<_, _>>();
+    let history = History {
+        blob: HistoryBlob {
+            stream: "BREP.x",
+            width: RefWidth::Eight,
+            namespace: None,
+            history_boundary: 0,
+            source: BlobSource::Bytes(&[]),
+        },
+        name: "BREP.x",
+        space: "f3d:brep:".to_owned(),
+        states: BTreeMap::new(),
+    };
+    let consumed = crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+        let reader = Reader {
+            workers: 1,
+            projected_ends: 0,
+            ctx,
+            ir: &design.ir,
+            fidelity: &no_fidelity(),
+            scope: &design.scope,
+            tails: &Tails::new(),
+            pairs: &pairs,
+            bindings: &bindings,
+            body_states: &BTreeSet::new(),
+            losses: &mut Vec::new(),
+        };
+        reader.consumed(&[history], &[None], &current)
+    });
+    let [consumed] = consumed.as_slice() else {
+        panic!("one history")
+    };
+    assert_eq!(
+        consumed.owners,
+        BTreeMap::from([
+            (1, (design.scope.definition.clone(), Rule::Cluster)),
+            (2, (part, Rule::Cluster)),
+        ])
+    );
+    assert_eq!(consumed.unowned, BTreeSet::from([3]));
 }
 
 #[test]

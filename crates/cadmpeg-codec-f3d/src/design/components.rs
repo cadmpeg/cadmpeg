@@ -2187,6 +2187,10 @@ pub(crate) struct HistoryPairOwner {
     pub(crate) peers: BTreeSet<BodyId>,
     /// The definition of the naming space bound to its entity cluster.
     pub(crate) definition: Option<ProductDefinitionId>,
+    /// Whether that naming space is the one of the document's root component:
+    /// the component that the root instance places, or the only one of the
+    /// stream.
+    pub(crate) root: bool,
 }
 
 /// The owner of each history-only pair of `bindings`, by pair id. A
@@ -2244,10 +2248,27 @@ pub(crate) fn history_pair_owners(
         .filter(|binding| binding.history_only)
         .filter_map(|binding| {
             let placement = place(binding)?;
-            let definition = cluster(&placement.0, binding.entity_suffix)
-                .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid));
+            let cluster = cluster(&placement.0, binding.entity_suffix);
+            let root = cluster.is_some_and(|cluster| {
+                components.get(&placement.0).is_some_and(|components| {
+                    components.roots.len() == 1
+                        || components
+                            .root_component
+                            .and_then(|record| components.roots.get(&record))
+                            .is_some_and(|root| root.root_entity == cluster.root_entity)
+                })
+            });
+            let definition =
+                cluster.map(|root| crate::record_ids::neutral_component_id(&root.context_uuid));
             let peers = live.get(&placement).cloned().unwrap_or_default();
-            Some((binding.id().clone(), HistoryPairOwner { peers, definition }))
+            Some((
+                binding.id().clone(),
+                HistoryPairOwner {
+                    peers,
+                    definition,
+                    root,
+                },
+            ))
         })
         .collect()
 }

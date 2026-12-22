@@ -259,6 +259,7 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
             definition: Some(crate::record_ids::neutral_component_id(&super::guid(
                 super::COMPONENT_CONTEXT
             ))),
+            root: false,
         }
     );
     assert_eq!(
@@ -268,6 +269,7 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
             definition: Some(crate::record_ids::neutral_component_id(&super::guid(
                 super::ROOT_CONTEXT
             ))),
+            root: true,
         }
     );
     assert_eq!(pair(5000), super::super::HistoryPairOwner::default());

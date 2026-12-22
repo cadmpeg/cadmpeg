@@ -1084,8 +1084,8 @@ impl Consumed {
     /// that `pairs` places with it, by key. Where `current` holds none of
     /// them, it takes the definition that `pairs` binds to its entity
     /// cluster where `defined` holds it, and else the owner `history` of the
-    /// current bodies of its history, or the one definition of the document.
-    /// A placed body with no such owner becomes unowned.
+    /// current bodies of its history. A placed body with no such owner
+    /// becomes unowned.
     fn own(
         &mut self,
         pairs: &BTreeMap<u64, HistoryPairOwner>,
@@ -1093,7 +1093,6 @@ impl Consumed {
         history: Option<&ProductDefinitionId>,
         current: &ResolvedStateView<'_>,
     ) {
-        let sole = defined.first().filter(|_| defined.len() == 1).copied();
         for key in self.placed.keys() {
             let pair = pairs.get(key);
             let mut found = pair
@@ -1109,10 +1108,7 @@ impl Consumed {
                     .and_then(|pair| pair.definition.as_ref())
                     .filter(|definition| defined.contains(definition))
                     .map(|definition| (definition, Rule::Cluster))
-                    .or(history.map(|owner| (owner, Rule::Assumed)))
-                    .or(sole
-                        .filter(|_| pair.is_some())
-                        .map(|owner| (owner, Rule::Cluster))),
+                    .or(history.map(|owner| (owner, Rule::Assumed))),
             };
             match owner {
                 Some((owner, rule)) => {
@@ -2007,7 +2003,9 @@ impl<'r> Reader<'r, '_> {
     /// The consumed bodies of the head of each of `histories`: the
     /// history-only bodies of the root document's body maps that name its
     /// blob, with their owners in `current`, where `owners` holds the one
-    /// owner of the current bodies of each history.
+    /// owner of the current bodies of each history. The model states a root
+    /// component that holds no current body as the root definition of the
+    /// scope, which then owns the bodies of its entity cluster.
     fn consumed(
         &self,
         histories: &[History<'_>],
@@ -2018,10 +2016,11 @@ impl<'r> Reader<'r, '_> {
             .iter()
             .map(|_| Consumed::default())
             .collect::<Vec<_>>();
-        let mut keyed = vec![
-            BTreeMap::<u64, (BTreeSet<BodyId>, BTreeSet<&ProductDefinitionId>)>::new();
-            histories.len()
-        ];
+        let mut keyed =
+            vec![
+                BTreeMap::<u64, (BTreeSet<BodyId>, BTreeSet<(&ProductDefinitionId, bool)>)>::new();
+                histories.len()
+            ];
         let positions = self
             .scope
             .members
@@ -2053,7 +2052,11 @@ impl<'r> Reader<'r, '_> {
             let entry = keyed[at].entry(key).or_default();
             if let Some(pair) = self.pairs.get(binding.id().as_str()) {
                 entry.0.extend(pair.peers.iter().cloned());
-                entry.1.extend(&pair.definition);
+                entry.1.extend(
+                    pair.definition
+                        .iter()
+                        .map(|definition| (definition, pair.root)),
+                );
             }
             let consumer = binding
                 .consumers
@@ -2078,12 +2081,21 @@ impl<'r> Reader<'r, '_> {
                 .into_iter()
                 .map(|(key, (peers, definitions))| {
                     let mut definitions = definitions.into_iter();
-                    let definition = definitions.next().filter(|_| definitions.next().is_none());
+                    let found = definitions.next().filter(|_| definitions.next().is_none());
+                    let root = found.is_some_and(|(_, root)| root);
+                    let definition = found.map(|(definition, _)| {
+                        if root && history.is_none() && !defined.contains(definition) {
+                            &self.scope.definition
+                        } else {
+                            definition
+                        }
+                    });
                     (
                         key,
                         HistoryPairOwner {
                             peers,
                             definition: definition.cloned(),
+                            root,
                         },
                     )
                 })

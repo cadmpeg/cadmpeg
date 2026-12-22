@@ -111,6 +111,26 @@ fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
         let result = super::corpus_decode(bytes);
         let ir = wire(result.ir());
         assert_eq!(rows(&ir["geometry"]["bodies"]).len(), current);
+        // The file states no owner for a consumed body. The entity cluster of
+        // the solid gives the root component.
+        let codes = result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>();
+        assert!(
+            codes.contains(&"assembly.component-body-owner-fallback"),
+            "{codes:?}"
+        );
+        assert!(!codes.contains(&"history.states-unread"), "{codes:?}");
+        for evaluation in rows(&ir["design"]["evaluations"]) {
+            let owners = &evaluation["content"]["delta"]["owners"];
+            assert!(
+                owners.as_object().is_none_or(serde_json::Map::is_empty),
+                "{owners}"
+            );
+        }
         for (ordinal, source) in sources.iter().enumerate() {
             let held = bodies_after(&ir, feature(&ir, source));
             assert_eq!(held.len(), ordinal + 1, "{source}: {held:?}");
