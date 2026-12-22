@@ -62,6 +62,7 @@ mod parameter_owner;
 mod parameter_scope;
 mod repro_fragments;
 mod revolve_target_roles;
+mod shape_target_ordinal;
 mod split_face;
 mod stored_flags;
 mod sweep_body_roles;

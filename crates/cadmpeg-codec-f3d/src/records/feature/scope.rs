@@ -27,8 +27,8 @@ use super::direct_face::{
 };
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
-    DesignExtrudeWalls,
+    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
+    DesignExtrudeStart, DesignExtrudeWalls,
 };
 use super::fixed_parameters::{
     DesignFixedChamferParameters, DesignFixedExtrudeParameters, DesignFixedFilletParameters,
@@ -312,6 +312,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_walls,
     DesignExtrudeWalls,
     "extrude_walls"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_extrude_side_controls,
+    DesignExtrudeSideControls,
+    "extrude_side_controls"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_fixed_chamfer_parameters,
@@ -2159,6 +2164,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
         None => true,
         Some(extrude) => {
             extrude.extrude_prologue.is_none()
+                && extrude.extrude_side_controls.is_none()
                 && extrude.fixed_extrude_parameters.is_none()
                 && extrude.extrude_profile.is_none()
                 && extrude.extrude_native_profiles.is_none()
@@ -2205,6 +2211,13 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_prologue"
     )]
     pub(crate) extrude_prologue: Option<DesignExtrudePrologue>,
+    /// Control fields beside the side extents of the prologue.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_side_controls"
+    )]
+    pub(crate) extrude_side_controls: Option<DesignExtrudeSideControls>,
     /// Thin-wall block of a current reference-aware Extrude.
     #[serde(
         default,
@@ -4791,6 +4804,21 @@ impl DesignParameterScope {
 
     pub(crate) fn extrude_prologue(&self) -> Option<DesignExtrudePrologue> {
         self.extrude().and_then(|extrude| extrude.extrude_prologue)
+    }
+
+    /// Whether the scope stores 51-byte typed reference-table entries: the last
+    /// entry's target is followed by the 7-byte entry tail and the kind string.
+    pub(crate) fn has_typed_references(&self) -> bool {
+        self.reference_members()
+            .offsets()
+            .last()
+            .and_then(|last| self.kind_offset().checked_sub(*last))
+            == Some(u64_from_index(crate::bytes::TYPED_LOCAL_REFERENCE_LEN) + 7)
+    }
+
+    pub(crate) fn extrude_side_controls(&self) -> Option<DesignExtrudeSideControls> {
+        self.extrude()
+            .and_then(|extrude| extrude.extrude_side_controls)
     }
 
     pub(crate) fn is_legacy_class_330_symmetric_distance(&self) -> bool {
