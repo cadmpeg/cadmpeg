@@ -1166,8 +1166,18 @@ pub(crate) fn project(
         });
     }
     let mut dropped_edges = BTreeSet::new();
-    let evaluated_model = std::cell::OnceCell::new();
-    let support_model = crate::sp_curve::SupportModel::new(&evaluated_model);
+    let mut sampled_edges = sample_edges(
+        ctx,
+        &ir,
+        CarrierSource {
+            nodes: &nodes,
+            stream,
+        },
+        &emitted,
+        &edges,
+        &edge_reads,
+    )?;
+    let mut admission = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
     for edge in edges {
         let (Some(node), Some(Ok(read))) = (nodes.get(&edge).copied(), edge_reads.get(&edge))
         else {
@@ -1196,32 +1206,8 @@ pub(crate) fn project(
                 let mut projected = geometry::curve(&nodes, source);
                 let mut interior_isoline = false;
                 let construction = geometry::trim_basis(&nodes, source);
-                if projected.is_none() && construction.kind() == kind::SP_CURVE {
-                    let target = crate::sp_curve::FIT_TOLERANCE_MM.min(0.5 * document_linear);
-                    if let Some(sampled) = {
-                        let support = construction
-                            .pointer("surface")
-                            .map(|id| resolved_surface(&nodes, stream, id));
-                        crate::sp_curve::edge_sample(
-                            ctx,
-                            &nodes,
-                            source,
-                            target,
-                            support
-                                .as_ref()
-                                .map(|surface| support_model.support(&ir, surface)),
-                        )?
-                        .filter(|sampled| {
-                            sampled_reaches_vertices(
-                                &nodes,
-                                node,
-                                endpoints,
-                                sampled,
-                                document_linear,
-                            )
-                        })
-                    } {
-                        let owner = curve_id(stream, curve_index);
+                if construction.kind() == kind::SP_CURVE {
+                    if let Some(EdgeSample { owner, sampled, .. }) = sampled_edges.remove(&edge) {
                         fit_tolerances.insert(owner.clone(), sampled.fit_tolerance);
                         if sampled.departure > document_linear {
                             departures.insert(owner, sampled.departure);
@@ -1384,10 +1370,7 @@ pub(crate) fn project(
                     },
                 );
                 if let Some(definition) = definition {
-                    if let Err(error) =
-                        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
-                            .add_curve(&mut ir.geometry, &owner, definition)?
-                    {
+                    if let Err(error) = admission.add_curve(&mut ir.geometry, &owner, definition)? {
                         losses.push(SolidEdgeLossCode::CurveConstructionDropped.note(format!(
                             "the surface-intersection construction is not admitted: {error}"
                         )));
@@ -1395,53 +1378,18 @@ pub(crate) fn project(
                 }
             }
             carrier = EdgeCarrier::Curve(curve_id(stream, curve_index));
-        } else if let Some((sp, stated, range)) =
-            first.and_then(|first| crate::sp_curve::locate(&nodes, first))
-        {
-            let target = crate::sp_curve::FIT_TOLERANCE_MM.min(0.5 * document_linear);
-            let support = sp
-                .pointer("surface")
-                .map(|id| resolved_surface(&nodes, stream, id));
-            let reaches = |sampled: &crate::sp_curve::Sampled| {
-                sampled_reaches_vertices(&nodes, node, endpoints, sampled, document_linear)
-            };
-            let mut sampled = crate::sp_curve::sample(
-                ctx,
-                &nodes,
-                sp,
-                range,
-                target,
-                support
-                    .as_ref()
-                    .map(|surface| support_model.support(&ir, surface)),
-            )?
-            .filter(reaches);
-            let ends = endpoints.and_then(|[start, end]| {
-                Some([
-                    vertex_position(&nodes, start)?,
-                    vertex_position(&nodes, end)?,
-                ])
-            });
-            let mut owner = curve_id(stream, stated);
-            if let (None, Some(surface), Some(ends)) = (&sampled, &support, ends) {
-                sampled = crate::sp_curve::sample_on_chart_blend(
-                    ctx,
-                    &nodes,
-                    sp,
-                    range,
-                    target,
-                    support_model.support(&ir, surface),
-                    ends,
-                )?
-                .filter(reaches);
-                if sampled.is_some() {
-                    owner = curve_id(stream, edge);
+        } else if first.is_some_and(|first| crate::sp_curve::locate(&nodes, first).is_some()) {
+            if let Some(EdgeSample {
+                owner,
+                sampled,
+                blend_parameter_assumed,
+            }) = sampled_edges.remove(&edge)
+            {
+                if blend_parameter_assumed {
                     losses.push(SolidEdgeLossCode::EdgeBlendParameterAssumed.note(
                         "a tolerant edge states its curve on a blend by a spine parameter that departs from the parameter of the spine chart; the departure is assumed to vary linearly between the edge vertices",
                     ));
                 }
-            }
-            if let Some(sampled) = sampled {
                 if !emitted.curves.contains_key(&owner) {
                     fit_tolerances.insert(owner.clone(), sampled.fit_tolerance);
                     if sampled.departure > document_linear {
@@ -1978,6 +1926,131 @@ fn swept_surface(
         );
     }
     Ok(())
+}
+
+/// The carrier sampled for an edge that states its curve in the parameter
+/// space of its support surface.
+struct EdgeSample {
+    owner: CurveId,
+    sampled: crate::sp_curve::Sampled,
+    /// Whether the edge takes its spine parameter on a blend from its vertices.
+    blend_parameter_assumed: bool,
+}
+
+/// The sampled carriers of `edges`, by edge. The first edge that names a curve
+/// states its carrier. Each curve that a surface names is in `ir`, so the
+/// carriers that edges add do not change the value of a support.
+fn sample_edges(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    source: CarrierSource<'_, '_>,
+    emitted: &Emitted,
+    edges: &BTreeSet<u32>,
+    edge_reads: &EdgeReads,
+) -> Result<BTreeMap<u32, EdgeSample>, CodecError> {
+    let CarrierSource { nodes, stream } = source;
+    let document_linear = ir.tolerances.linear.get();
+    let target = crate::sp_curve::FIT_TOLERANCE_MM.min(0.5 * document_linear);
+    let model = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let support_of = |sp: Node<'_>| {
+        sp.pointer("surface")
+            .map(|index| resolved_surface(nodes, stream, index))
+    };
+    let mut named = BTreeSet::new();
+    let mut samples = BTreeMap::new();
+    for &edge in edges {
+        let (Some(node), Some(Ok(read))) = (nodes.get(&edge).copied(), edge_reads.get(&edge))
+        else {
+            continue;
+        };
+        let reaches = |sampled: &crate::sp_curve::Sampled| {
+            sampled_reaches_vertices(nodes, node, read.endpoints, sampled, document_linear)
+        };
+        if let Some(curve_index) = read.curve {
+            let Some(curve) = nodes.get(&curve_index).copied() else {
+                continue;
+            };
+            let sp = geometry::trim_basis(nodes, curve);
+            let owner = curve_id(stream, curve_index);
+            if sp.kind() != kind::SP_CURVE
+                || emitted.curves.contains_key(&owner)
+                || !named.insert(curve_index)
+            {
+                continue;
+            }
+            let support = support_of(sp);
+            let sampled = crate::sp_curve::edge_sample(
+                ctx,
+                nodes,
+                curve,
+                target,
+                support.as_ref().map(|surface| (&model, surface)),
+            )?;
+            if let Some(sampled) = sampled.filter(reaches) {
+                samples.insert(
+                    edge,
+                    EdgeSample {
+                        owner,
+                        sampled,
+                        blend_parameter_assumed: false,
+                    },
+                );
+            }
+            continue;
+        }
+        let Some((sp, stated, range)) = nodes
+            .get(&read.fin)
+            .and_then(|first| crate::sp_curve::locate(nodes, *first))
+        else {
+            continue;
+        };
+        let support = support_of(sp);
+        let on_support = crate::sp_curve::sample(
+            ctx,
+            nodes,
+            sp,
+            range,
+            target,
+            support.as_ref().map(|surface| (&model, surface)),
+        )?;
+        if let Some(sampled) = on_support.filter(reaches) {
+            samples.insert(
+                edge,
+                EdgeSample {
+                    owner: curve_id(stream, stated),
+                    sampled,
+                    blend_parameter_assumed: false,
+                },
+            );
+            continue;
+        }
+        let ends = read.endpoints.and_then(|[start, end]| {
+            Some([vertex_position(nodes, start)?, vertex_position(nodes, end)?])
+        });
+        let (Some(surface), Some(ends)) = (&support, ends) else {
+            continue;
+        };
+        let on_blend = crate::sp_curve::sample_on_chart_blend(
+            ctx,
+            nodes,
+            sp,
+            range,
+            target,
+            (&model, surface),
+            ends,
+        )?;
+        if let Some(sampled) = on_blend.filter(reaches) {
+            samples.insert(
+                edge,
+                EdgeSample {
+                    owner: curve_id(stream, edge),
+                    sampled,
+                    blend_parameter_assumed: true,
+                },
+            );
+        }
+    }
+    Ok(samples)
 }
 
 /// The vertex that bounds a vertexless ring edge. Parasolid states a closed

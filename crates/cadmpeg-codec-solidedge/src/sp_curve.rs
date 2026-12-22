@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-space carriers sampled from edge-owned or fin-owned `SP_CURVE` records.
 
-use std::cell::OnceCell;
-
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -13,7 +11,6 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::geometry::nurbs::BCurve;
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
@@ -61,49 +58,6 @@ pub(crate) struct Sampled {
     pub(crate) through_construction: bool,
 }
 
-/// The index that evaluates the constructed supports of a partition's edges,
-/// built from the model at the first support that needs it. Each curve that a
-/// surface names is in the model before the first edge, so the carriers that
-/// edges add do not change the value of a support.
-pub(crate) struct SupportModel<'m> {
-    model: &'m OnceCell<CadIr>,
-    index: OnceCell<ModelIndex<'m>>,
-}
-
-impl<'m> SupportModel<'m> {
-    pub(crate) fn new(model: &'m OnceCell<CadIr>) -> Self {
-        Self {
-            model,
-            index: OnceCell::new(),
-        }
-    }
-
-    /// The support `surface` of an edge in the model `ir`.
-    pub(crate) fn support<'a>(&'a self, ir: &'a CadIr, surface: &'a SurfaceId) -> Support<'a, 'm> {
-        Support {
-            supports: self,
-            ir,
-            surface,
-        }
-    }
-}
-
-/// The support surface of one `SP_CURVE` in its model.
-#[derive(Clone, Copy)]
-pub(crate) struct Support<'a, 'm> {
-    supports: &'a SupportModel<'m>,
-    ir: &'a CadIr,
-    surface: &'a SurfaceId,
-}
-
-impl<'a, 'm> Support<'a, 'm> {
-    fn index(self) -> &'a ModelIndex<'m> {
-        self.supports.index.get_or_init(|| {
-            ModelIndex::new_model_only(self.supports.model.get_or_init(|| self.ir.clone()))
-        })
-    }
-}
-
 /// The `SP_CURVE` node a tolerant edge's fins state, the index of the node
 /// that states it, and the parameter range its trimmed curve restricts it to.
 pub(crate) fn locate<'a>(
@@ -138,7 +92,7 @@ pub(crate) fn edge_sample(
     nodes: &Nodes<'_>,
     source: Node<'_>,
     target: f64,
-    support_model: Option<Support<'_, '_>>,
+    model: Option<(&ModelIndex<'_>, &SurfaceId)>,
 ) -> Result<Option<Sampled>, CodecError> {
     let basis = geometry::trim_basis(nodes, source);
     if basis.kind() != kind::SP_CURVE {
@@ -159,7 +113,7 @@ pub(crate) fn edge_sample(
     } else {
         None
     };
-    sample(ctx, nodes, basis, range, target, support_model)
+    sample(ctx, nodes, basis, range, target, model)
 }
 
 /// A support's stored parameters as the IR's: planes state metres on both
@@ -187,7 +141,7 @@ pub(crate) fn sample(
     sp: Node<'_>,
     range: Option<[f64; 2]>,
     target: f64,
-    support_model: Option<Support<'_, '_>>,
+    model: Option<(&ModelIndex<'_>, &SurfaceId)>,
 ) -> Result<Option<Sampled>, CodecError> {
     let support = sp
         .pointer("surface")
@@ -210,10 +164,9 @@ pub(crate) fn sample(
         }
         return polyline(ctx, &support, &pcurve, range, target);
     }
-    let Some(support) = support_model else {
+    let Some((index, surface)) = model else {
         return Ok(None);
     };
-    let (index, surface) = (support.index(), support.surface);
     if pcurve
         .try_map_control_points_in_place(|point| {
             let uv = point.get();
@@ -266,7 +219,7 @@ pub(crate) fn sample_on_chart_blend(
     sp: Node<'_>,
     range: Option<[f64; 2]>,
     target: f64,
-    support: Support<'_, '_>,
+    (index, surface): (&ModelIndex<'_>, &SurfaceId),
     ends: [Point3; 2],
 ) -> Result<Option<Sampled>, CodecError> {
     let base = sp
@@ -308,7 +261,6 @@ pub(crate) fn sample_on_chart_blend(
         };
         *end = uv.get();
     }
-    let (index, surface) = (support.index(), support.surface);
     let surface_point = |uv: Point2| -> Result<Option<Point3>, CodecError> {
         let point =
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::model_surface_point_by_id(
