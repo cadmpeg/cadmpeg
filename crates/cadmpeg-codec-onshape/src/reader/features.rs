@@ -395,10 +395,10 @@ fn sketch_entity_selection(
             let [operation] = rows(&query, "operationId")? else {
                 return Err("a sketch entity needs one source operation".into());
             };
-            let native = operation
+            let operation = operation
                 .as_str()
-                .and_then(|s| s.strip_suffix(".wireOp"))
                 .ok_or("the source sketch operation is not supported yet")?;
+            let native = operation.strip_suffix(".wireOp").unwrap_or(operation);
             let sketch = id("sketch", native);
             if !multiple_sketches
                 && selected
@@ -432,6 +432,63 @@ fn sketch_entity_selection(
     }
     Ok(selected.ok_or("the sketch selection is empty")?)
 }
+pub(super) fn datum_plane(feature: &Value, key: &str) -> Reading<Option<String>> {
+    let queries = queries(feature, key)?;
+    let [source] = queries else {
+        return Ok(None);
+    };
+    let leaves = super::query::resolved_leaves(source)?;
+    let [leaf] = leaves.as_slice() else {
+        return Ok(None);
+    };
+    if leaf.get("queryType").and_then(Value::as_str) != Some("DUMMY")
+        || leaf.get("entityType").and_then(Value::as_str) != Some("FACE")
+        || leaf.get("historyType").and_then(Value::as_str) != Some("CREATION")
+    {
+        return Ok(None);
+    }
+    let [operation] = rows(leaf, "operationId")? else {
+        return Ok(None);
+    };
+    Ok(operation
+        .as_str()
+        .and_then(|operation| operation.strip_suffix(".planeOp"))
+        .map(str::to_owned))
+}
+
+/// The construction planes that bound an extrude, by the parameter that names them.
+pub(super) fn plane_bounds(
+    feature: &Value,
+    history: &History,
+) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> {
+    let mut bounds = std::collections::BTreeMap::new();
+    if feature.get("featureType").and_then(Value::as_str) != Some("extrude") {
+        return bounds;
+    }
+    let start = enabled(feature, "startOffset").unwrap_or(false)
+        && value(feature, "startOffsetBound") == Some("ENTITY");
+    for (key, active) in [
+        (
+            "endBoundEntityFace",
+            value(feature, "endBound") == Some("UP_TO_SURFACE"),
+        ),
+        ("startOffsetEntity", start),
+    ] {
+        if !active {
+            continue;
+        }
+        if let Ok(Some(native)) = datum_plane(feature, key) {
+            if history.plane(&native).is_ok() {
+                bounds.insert(
+                    key.to_owned(),
+                    std::collections::BTreeMap::from([(native.clone(), native)]),
+                );
+            }
+        }
+    }
+    bounds
+}
+
 /// The selected sketch line of a revolve axis, a construction line or a line that a sketch
 /// mirror produced.
 pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
@@ -678,6 +735,9 @@ pub(super) fn validate_dependencies(
                     "entities"
                 } || key == "endBoundEntityFace"
                     && value(source, "endBound") == Some("UP_TO_SURFACE")
+                    || key == "startOffsetEntity"
+                        && enabled(source, "startOffset")?
+                        && value(source, "startOffsetBound") == Some("ENTITY")
                     || key == "booleanScope" && value(source, "operationType") != Some("NEW")
             }
             Operation::Revolve => {
@@ -749,9 +809,15 @@ pub(super) fn validate_dependencies(
                             .as_str()
                             .ok_or("feature dependency operation is unresolved")?;
                         push_unique(&mut identities.operation_ids, full);
-                        let (native, _) = full
-                            .rsplit_once('.')
-                            .ok_or("feature dependency operation is unresolved")?;
+                        let native = if operand.get("queryType").and_then(Value::as_str)
+                            == Some("SKETCH_ENTITY")
+                        {
+                            full.strip_suffix(".wireOp").unwrap_or(full)
+                        } else {
+                            full.rsplit_once('.')
+                                .ok_or("feature dependency operation is unresolved")?
+                                .0
+                        };
                         push_unique(&mut explicit, native);
                     }
                 }
@@ -764,7 +830,8 @@ pub(super) fn validate_dependencies(
                 | (Operation::Hole, "scope") => Some(topology::OperandKind::Body),
                 (Operation::OffsetPlane, "entities")
                 | (Operation::Sketch, "sketchPlane")
-                | (Operation::Extrude { .. }, "endBoundEntityFace") => {
+                | (Operation::Extrude { .. }, "endBoundEntityFace")
+                | (Operation::Extrude { .. }, "startOffsetEntity") => {
                     Some(topology::OperandKind::Face)
                 }
                 (Operation::Fillet { .. } | Operation::Chamfer { .. }, "entities") => {
@@ -1146,10 +1213,12 @@ pub(super) fn map(
                             || !history.variables().any(|p| p.name == *var)
                     })
                 });
+            let tabled = history.tabled(name, dimension).filter(|_| !suppressed);
             let cached = (!missing_reference)
                 .then(|| {
                     super::expression::stored(source, dimension)
                         .or_else(|| inputs.variable_value(name, dimension))
+                        .or(tabled)
                 })
                 .flatten();
             if !suppressed && evaluated.is_none() && cached.is_none() {
@@ -1157,6 +1226,7 @@ pub(super) fn map(
             }
             let native = text(feature, "featureId")?;
             let description = value(feature, "description").map(str::to_owned);
+            let row = Row::new(source, dimension, ordinal, ordinal).with_value(tabled);
             staged.parameters.push(Parameter {
                 id: parameter::mint(native)?,
                 owner: suppressed.then(|| parameter::owner(native)).transpose()?,
@@ -1167,7 +1237,7 @@ pub(super) fn map(
                     .map(|evaluated| evaluated.value)
                     .or(cached),
                 definition: stated,
-                row: Row::new(source, dimension, ordinal, ordinal),
+                row,
                 kind: Kind::Variable {
                     display_unit: evaluated.and_then(|evaluated| evaluated.display_unit),
                     description,
@@ -1220,6 +1290,12 @@ pub(super) fn map(
                     End::Blind
                 }
                 Some("THROUGH_ALL") => End::ThroughAll,
+                Some("UP_TO_SURFACE") if datum_plane(feature, "endBoundEntityFace")?.is_some() => {
+                    let native = datum_plane(feature, "endBoundEntityFace")?
+                        .ok_or("the datum bound has no source plane")?;
+                    history.plane(&native)?;
+                    End::Datum
+                }
                 Some("UP_TO_SURFACE") => {
                     let state = scoped.map_or_else(|| load(inputs, ordinal, feature), Ok)?;
                     let face = state.selection(

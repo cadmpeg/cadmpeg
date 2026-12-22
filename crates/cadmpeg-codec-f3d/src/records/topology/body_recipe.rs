@@ -50,6 +50,10 @@ pub(crate) struct DesignBodyRecipeOperand {
     /// Unique input-state body containing every reference's candidate faces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resolved_body_slot: Option<i64>,
+    /// The other body, where the design link of the recipe and the agreeing
+    /// face clauses name two bodies of the input state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) disputed_body_slot: Option<i64>,
     /// Complete boundary-face set of the resolved body in its input state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) resolved_body_face_slots: Vec<i64>,
@@ -85,6 +89,7 @@ impl Clone for DesignBodyRecipeOperand {
             resolved_face_slot: self.resolved_face_slot,
             resolved_body_state_id: self.resolved_body_state_id,
             resolved_body_slot: self.resolved_body_slot,
+            disputed_body_slot: self.disputed_body_slot,
             resolved_body_face_slots: self.resolved_body_face_slots.clone(),
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
@@ -186,6 +191,7 @@ impl DesignBodyRecipeOperand {
             resolved_face_slot: draft.resolved_face_slot,
             resolved_body_state_id: draft.resolved_body_state_id,
             resolved_body_slot: draft.resolved_body_slot,
+            disputed_body_slot: None,
             resolved_body_face_slots: draft.resolved_body_face_slots,
             next_record_index: draft.next_record_index,
             next_byte_offset: draft.next_byte_offset,
@@ -298,6 +304,8 @@ impl Serialize for DesignBodyRecipeOperand {
             resolved_body_state_id: Option<i64>,
             #[serde(skip_serializing_if = "Option::is_none")]
             resolved_body_slot: Option<i64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            disputed_body_slot: Option<i64>,
             #[serde(skip_serializing_if = "<[i64]>::is_empty")]
             resolved_body_face_slots: &'a [i64],
             next_record_index: u32,
@@ -323,6 +331,7 @@ impl Serialize for DesignBodyRecipeOperand {
             resolved_face_slot: self.resolved_face_slot,
             resolved_body_state_id: self.resolved_body_state_id,
             resolved_body_slot: self.resolved_body_slot,
+            disputed_body_slot: self.disputed_body_slot,
             resolved_body_face_slots: &self.resolved_body_face_slots,
             next_record_index: self.next_record_index(),
             next_byte_offset: self.next_byte_offset,
@@ -450,6 +459,14 @@ struct DesignBodyRecipeOperandWire {
         deserialize_with = "deserialize_resolved_body_slot"
     )]
     resolved_body_slot: Option<i64>,
+    /// The other body, where the design link of the recipe and the agreeing
+    /// face clauses name two bodies of the input state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_disputed_body_slot"
+    )]
+    disputed_body_slot: Option<i64>,
     /// Complete boundary-face set of the resolved body in its input state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     resolved_body_face_slots: Vec<i64>,
@@ -462,7 +479,7 @@ struct DesignBodyRecipeOperandWire {
 impl TryFrom<DesignBodyRecipeOperandWire> for DesignBodyRecipeOperand {
     type Error = String;
     fn try_from(wire: DesignBodyRecipeOperandWire) -> Result<Self, Self::Error> {
-        Self::try_new(DesignBodyRecipeOperandDraft {
+        let mut operand = Self::try_new(DesignBodyRecipeOperandDraft {
             id: wire.id,
             scope_record_index: wire.scope_record_index,
             owner: wire.owner,
@@ -488,13 +505,16 @@ impl TryFrom<DesignBodyRecipeOperandWire> for DesignBodyRecipeOperand {
             resolved_body_face_slots: wire.resolved_body_face_slots,
             next_record_index: wire.next_record_index,
             next_byte_offset: wire.next_byte_offset,
-        })
+        })?;
+        operand.disputed_body_slot = wire.disputed_body_slot;
+        Ok(operand)
     }
 }
 
 #[cfg(test)]
 impl From<DesignBodyRecipeOperand> for DesignBodyRecipeOperandWire {
     fn from(record: DesignBodyRecipeOperand) -> Self {
+        let disputed_body_slot = record.disputed_body_slot;
         let record = record.into_draft();
         Self {
             id: record.id,
@@ -516,6 +536,7 @@ impl From<DesignBodyRecipeOperand> for DesignBodyRecipeOperandWire {
             resolved_face_slot: record.resolved_face_slot,
             resolved_body_state_id: record.resolved_body_state_id,
             resolved_body_slot: record.resolved_body_slot,
+            disputed_body_slot,
             resolved_body_face_slots: record.resolved_body_face_slots,
             next_record_index: record.next_record_index,
             next_byte_offset: record.next_byte_offset,
@@ -661,6 +682,8 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(deserialize_resolved_body_slot, i64, "resolved_body_slot");
+
+cadmpeg_core::named_optional_field!(deserialize_disputed_body_slot, i64, "disputed_body_slot");
 
 #[cfg(test)]
 mod tests;

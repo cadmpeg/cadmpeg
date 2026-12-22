@@ -204,12 +204,45 @@ enum ReachDelta {
 const UNLINKED_TARGET_LIMIT: usize = 2048;
 const SUSPECT_NODE_LIMIT: usize = 16_384;
 
+#[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
+enum SlotNodes {
+    #[default]
+    Empty,
+    One(u32),
+    Many(Vec<u32>),
+}
+
+impl SlotNodes {
+    fn push(&mut self, node: u32) {
+        match self {
+            Self::Empty => *self = Self::One(node),
+            Self::One(first) => {
+                let first = *first;
+                *self = Self::Many(vec![first, node]);
+            }
+            Self::Many(nodes) => nodes.push(node),
+        }
+    }
+
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Empty => &[],
+            Self::One(node) => std::slice::from_ref(node),
+            Self::Many(nodes) => nodes.as_slice(),
+        }
+    }
+}
+
 /// The ids of the graphs of a walk, and, of the last decoded graph, the ids
 /// each one depends on, as [`Brep::retain_bodies`] links them.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 struct Graph {
     nodes: FastMap<Box<str>, u32>,
+    /// Graph nodes keyed by their `#<slot>` reference for `O(|changed_slots|)`
+    /// revision lookup.
+    slot_nodes: FastMap<i64, SlotNodes>,
     /// The nodes each node depends on, once for each row that links them.
     out: Vec<SmallAdj>,
     /// Multiset transpose of `out`, maintained alongside `link`/`unlink`.
@@ -245,6 +278,9 @@ impl Graph {
         let at = id_from_index(node)
             .ok_or_else(|| CodecError::malformed("an F3D retention graph holds too many ids"))?;
         self.nodes.insert(id.into(), at);
+        if let Some(slot) = crate::history::body_closures::stable_ref(id) {
+            self.slot_nodes.entry(slot).or_default().push(at);
+        }
         self.out.push(SmallAdj::default());
         self.in_edges.push(SmallAdj::default());
         self.visit_marks.push(0);
@@ -899,6 +935,35 @@ struct Arena {
     kept_nodes: Vec<usize>,
     /// Whether each row is a subset curve.
     subsets: Vec<bool>,
+}
+
+impl Arena {
+    #[inline]
+    fn push_kept_positions(&self, key: usize, out: &mut Vec<usize>) {
+        let Some(&slot) = self.rows_by_key.slots.get(key) else {
+            return;
+        };
+        match slot {
+            NO_ROW => {}
+            MULTI_ROW => {
+                if let Some(rows) = self.rows_by_key.overflow.get(&key) {
+                    for &row in rows {
+                        let kept = self.kept[row];
+                        if kept != NONE {
+                            out.push(kept);
+                        }
+                    }
+                }
+            }
+            single => {
+                let row = index_from_u32(single);
+                let kept = self.kept[row];
+                if kept != NONE {
+                    out.push(kept);
+                }
+            }
+        }
+    }
 }
 
 /// How the rows of an arena match those of the last state, plus displaced old
@@ -1875,6 +1940,9 @@ pub(crate) struct Dirty {
     /// The sequence number of the state decoded before.
     pub(crate) prior: u64,
     pub(crate) arenas: DirtyArenas,
+    /// True once every live kept position matching `changed` slots has been
+    /// merged into `arenas.*.here`.
+    pub(crate) revised_included: bool,
 }
 
 /// The positions in one arena of the records of a state, `here`, and of the
@@ -2028,29 +2096,45 @@ macro_rules! patch {
             }
         }
 
+        type QualifiedProcedurals = (
+            Vec<(
+                cadmpeg_ir::ids::SurfaceId,
+                cadmpeg_ir::geometry::ProceduralSurface,
+            )>,
+            Vec<(
+                cadmpeg_ir::ids::CurveId,
+                cadmpeg_ir::geometry::ProceduralCurve,
+            )>,
+        );
+
         impl AllKept {
-            /// The kept rows of the entity, procedural and unknown arenas of
-            /// `asm`, qualified.
-            fn qualified(
+            /// Populates `geometry`, `unknowns`, and returns the qualified
+            /// procedural arenas directly without a full intermediate `AsmBrep`.
+            fn qualify_into_topology(
                 &self,
                 ctx: &DecodeContext<'_>,
                 qualify: &mut Qualify<'_>,
                 asm: &AsmBrep,
                 arenas: &Arenas,
-            ) -> Result<AsmBrep, CodecError> {
+                geometry: &mut cadmpeg_ir::document::Topology,
+                unknowns: &mut Vec<UnknownRecord>,
+            ) -> Result<QualifiedProcedurals, CodecError> {
                 within(ctx, &ASM_ROW, || {
-                    Ok(AsmBrep {
-                        $($entity: self.$entity.iter_rows(&arenas.$entity)
+                    $(
+                        geometry.$entity = self.$entity.iter_rows(&arenas.$entity)
                             .map(|row| qualify.row(ctx, asm.$entity[row].clone()))
-                            .collect::<Result<_, _>>()?,)*
-                        $($procedural: self.$procedural.iter_rows(&arenas.$procedural)
-                            .map(|row| qualify.row(ctx, asm.$procedural[row].clone()))
-                            .collect::<Result<_, _>>()?,)*
-                        unknowns: self.unknowns.iter_rows(&arenas.unknowns)
-                            .map(|row| qualify.row(ctx, asm.unknowns[row].clone()))
-                            .collect::<Result<_, _>>()?,
-                        ..AsmBrep::default()
-                    })
+                            .collect::<Result<Vec<_>, _>>()?;
+                    )*
+                    let proc_surfaces = self.procedural_surfaces.iter_rows(&arenas.procedural_surfaces)
+                        .map(|row| qualify.row(ctx, asm.procedural_surfaces[row].clone()))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let proc_curves = self.procedural_curves.iter_rows(&arenas.procedural_curves)
+                        .map(|row| qualify.row(ctx, asm.procedural_curves[row].clone()))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    *unknowns = self.unknowns.iter_rows(&arenas.unknowns)
+                        .map(|row| qualify.row(ctx, asm.unknowns[row].clone()))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok((proc_surfaces, proc_curves))
                 })
             }
         }
@@ -2215,6 +2299,7 @@ impl Patch {
             Some(prior) if unique && self.unique => Some(Dirty {
                 prior,
                 arenas: self.dirty(asm, &matches, &kept),
+                revised_included: false,
             }),
             _ => None,
         };
@@ -2352,14 +2437,23 @@ impl Patch {
         kept: &AllKept,
         attributes: usize,
     ) -> Result<Full, CodecError> {
-        let mut graph = kept.qualified(ctx, qualify, asm, arenas)?;
-        qualify.finish()?;
         let mut scratch = CadIr::empty();
         scratch.tolerances = *decoder.tolerances;
-        cadmpeg_asm::brep::transfer::transfer_state_geometry(
+        let mut unknowns = Vec::new();
+        let (proc_surfaces, proc_curves) = kept.qualify_into_topology(
+            ctx,
+            qualify,
+            asm,
+            arenas,
+            &mut scratch.geometry,
+            &mut unknowns,
+        )?;
+        qualify.finish()?;
+        cadmpeg_asm::brep::transfer::finalize_state_topology(
             ctx,
             &mut scratch.geometry,
-            &mut graph,
+            proc_surfaces,
+            proc_curves,
             attributes,
         )?;
         let admission = geometry_admission::admit_parts(ctx, &mut scratch)?;
@@ -2367,7 +2461,6 @@ impl Patch {
             edges: admission.edges,
             supports: admission.supports,
         };
-        let mut unknowns = std::mem::take(&mut graph.unknowns);
         let mut notes = Vec::new();
         notes.extend(admission.replaced.into_iter().map(|slot| {
             Note::SpringPcurve {
@@ -2416,6 +2509,94 @@ impl Patch {
         let mut records = patched.records;
         records.prior = patched.undo.map(|undo| undo.removed.records);
         records
+    }
+
+    /// Merges every live kept position whose `#<slot>` is in `changed` into
+    /// `dirty.arenas.*.here` in O(|changed|) time so `step_with_revisions`
+    /// can skip full-arena `revised()` scans.
+    pub(super) fn extend_revised(&self, changed: &super::Slots, dirty: &mut Dirty) {
+        if dirty.revised_included || changed.is_empty() {
+            return;
+        }
+        let mut touched = [false; ENTITY_ARENAS + 2];
+        for slot in changed.iter() {
+            let Some(nodes) = self.graph.slot_nodes.get(&slot) else {
+                continue;
+            };
+            for &node_u32 in nodes.as_slice() {
+                let node = index_from_u32(node_u32);
+                macro_rules! push_one {
+                    ($idx:expr, $field:ident) => {{
+                        let before = dirty.arenas.$field.here.len();
+                        self.arenas
+                            .$field
+                            .push_kept_positions(node, &mut dirty.arenas.$field.here);
+                        if dirty.arenas.$field.here.len() != before {
+                            touched[$idx] = true;
+                        }
+                    }};
+                }
+                push_one!(12, procedural_surfaces);
+                push_one!(13, procedural_curves);
+                let Some(&arena_tag) = self.graph.key_arena.get(node) else {
+                    continue;
+                };
+                match arena_tag {
+                    UNUSED_ARENA => {}
+                    0 => push_one!(0, bodies),
+                    1 => push_one!(1, regions),
+                    2 => push_one!(2, shells),
+                    3 => push_one!(3, faces),
+                    4 => push_one!(4, loops),
+                    5 => push_one!(5, coedges),
+                    6 => push_one!(6, edges),
+                    7 => push_one!(7, vertices),
+                    8 => push_one!(8, points),
+                    9 => push_one!(9, surfaces),
+                    10 => push_one!(10, curves),
+                    11 => push_one!(11, pcurves),
+                    _ => {
+                        push_one!(0, bodies);
+                        push_one!(1, regions);
+                        push_one!(2, shells);
+                        push_one!(3, faces);
+                        push_one!(4, loops);
+                        push_one!(5, coedges);
+                        push_one!(6, edges);
+                        push_one!(7, vertices);
+                        push_one!(8, points);
+                        push_one!(9, surfaces);
+                        push_one!(10, curves);
+                        push_one!(11, pcurves);
+                    }
+                }
+            }
+        }
+        macro_rules! sort_dedup {
+            ($($idx:expr => $field:ident,)*) => {$(
+                if touched[$idx] {
+                    dirty.arenas.$field.here.sort_unstable();
+                    dirty.arenas.$field.here.dedup();
+                }
+            )*};
+        }
+        sort_dedup!(
+            0 => bodies,
+            1 => regions,
+            2 => shells,
+            3 => faces,
+            4 => loops,
+            5 => coedges,
+            6 => edges,
+            7 => vertices,
+            8 => points,
+            9 => surfaces,
+            10 => curves,
+            11 => pcurves,
+            12 => procedural_surfaces,
+            13 => procedural_curves,
+        );
+        dirty.revised_included = true;
     }
 
     /// The candidates of the records of a graph against those of the last

@@ -3701,12 +3701,16 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 | 5 | 4 | `lead_word` | `u32` | little | spec | a u32 `3` · value `3` |
 | 9 | 2 | `zero_pair` | `bytes[2]` | little | spec | two zero bytes follow the result-operation u32 · value `[0, 0]` |
 | 11 | 1 | `solid_flag` | `u8` | little | spec | the next byte is the solid flag |
+| 12 | 1 | `rail_scaling_first` | `u8` | little | spec | The bytes at 12 and 13 then give the profile scaling |
+| 13 | 1 | `rail_scaling_second` | `u8` | little | spec | The bytes at 12 and 13 then give the profile scaling |
+| 94 | 1 | `rail_reference` | `u8` | little | spec | a nullable reference at 94 bytes after the result-operation u32 names the guide-rail group |
 | 128 | 4 | `orientation` | `u32` | little | spec | stores the section orientation as a u32 at 128 bytes after |
 | 132 | 4 | `orientation_follow` | `u32` | little | spec | A u32 `1` follows the orientation u32 · value `1` |
 
 Unstated regions:
 
-- `12..128` (116 B): Marked references of the scope body.
+- `14..94` (80 B): Marked references of the scope body.
+- `95..128` (33 B): Marked references of the scope body.
 
 ## `two_lane_sweep_controls`
 
@@ -4140,7 +4144,7 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
 | 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | In the plain form of a group, bytes 11 through 20 of the primary record are zero |
 | 21 | 4 | `ordinal` | `u32` | little | spec | offset 21 stores the u32 group ordinal |
-| 25 | 1 | `flag` | `u8` | little | spec | A one-byte flag, `0` or `1`, follows the ordinal |
+| 25 | 1 | `flag` | `u8` | little | spec | A one-byte flag follows the ordinal |
 | 26 | 4 | `member_count` | `u32` | little | spec | A u32 member count `N`, `N` not zero, follows the flag |
 
 ## `timeline_group_marked_prefix`
@@ -4157,7 +4161,7 @@ Parsed by:
 | 20 | 1 | `marker` | `u8` | little | spec | byte 20 is `0x01` |
 | 21 | 4 | `zero_u32` | `bytes[4]` | little | spec | bytes 21 through 24 are zero |
 | 25 | 4 | `ordinal` | `u32` | little | spec | offset 25 stores the u32 group ordinal |
-| 29 | 1 | `flag` | `u8` | little | spec | A one-byte flag, `0` or `1`, follows the ordinal |
+| 29 | 1 | `flag` | `u8` | little | spec | A one-byte flag follows the ordinal |
 | 30 | 4 | `member_count` | `u32` | little | spec | A u32 member count `N`, `N` not zero, follows the flag |
 
 ## `timeline_owned_base_feature_typed_body_entry`
@@ -14919,21 +14923,16 @@ Unstated regions:
 
 ## `assembly_motion_suffix`
 
-Spec §Assembly operands · layout: byte offsets · size: 64 B
+Spec §Assembly operands · layout: byte offsets · size: 6 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/joint_motion/entries.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `suppressed` | `u8` | little | spec | Suffix offset 0 stores the |
-| 1 | 1 | `joint_type` | `u8` | little | spec | stores the joint type |
+| 0 | 1 | `suppressed` | `u8` | little | spec | State offset 0 stores the |
+| 1 | 4 | `ordinal` | `u32` | little | spec | stores the u32 joint ordinal |
 | 5 | 1 | `light_bulb` | `u8` | little | spec | Offset 5 stores the light-bulb byte |
-
-Unstated regions:
-
-- `2..5` (3 B): Zero bytes.
-- `6..64` (58 B): Suffix remainder after the light-bulb byte.
 
 ## `motion_link_rotation_scope`
 
