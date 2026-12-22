@@ -2287,7 +2287,8 @@ Parsed by:
 
 Unstated regions:
 
-- `0..124` (124 B): Other feature fields.
+- `0..68` (68 B): Other feature fields.
+- `72..124` (52 B): Other feature fields.
 - `128..152` (24 B): Other feature fields.
 - `156..180` (24 B): Other feature fields.
 - `184..208` (24 B): Other feature fields.
