@@ -75,7 +75,7 @@ pub(crate) fn run(
     run_in_stream(body, cursor, previous, cache, StatefulScalarKind::Plane)
 }
 
-fn run_rotation(
+pub(crate) fn run_rotation(
     body: &[u8],
     cursor: usize,
     previous: Option<f64>,
