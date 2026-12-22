@@ -97,7 +97,15 @@ fn fixture() -> (F3dNative, DesignParameterScope) {
 fn linked(native: &F3dNative, scope: &DesignParameterScope) -> bool {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     crate::test_support::with_decode_context(|ctx| {
-        super::placement_link(&crate::validate::Ctx::new(&ir, native, ctx), scope)
+        super::placement_link(
+            &crate::validate::Ctx::new(
+                &ir,
+                native,
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            ),
+            scope,
+        )
     })
 }
 

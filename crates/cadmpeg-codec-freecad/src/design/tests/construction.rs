@@ -343,7 +343,7 @@ pub(crate) fn transfers_part_construction_geometry_features() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -738,7 +738,7 @@ fn transfers_part_ruled_surface_and_section_intersection() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -813,7 +813,7 @@ fn transfers_standalone_part_mirror_plane_semantics() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -876,7 +876,7 @@ fn transfers_part_projection_on_surface_construction() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -1066,7 +1066,7 @@ fn transfers_ordered_loft_sections_and_subtractive_pipe_path() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -1687,7 +1687,7 @@ fn transfers_part_thickness_and_shape_offset_construction() {
         let properties = result
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .unwrap()
             .arena_as::<crate::native::PropertyRecord>("properties")
             .unwrap();

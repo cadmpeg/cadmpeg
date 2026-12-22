@@ -523,7 +523,7 @@ fn a_subassembly_is_decoded_below_its_occurrence() {
     let ir = result.ir();
     // The top assembly places two occurrences, the subassembly two more.
     assert_eq!(ir.model.occurrences.len(), 4);
-    let records = &ir.native.namespace("alibre").unwrap().arenas()
+    let records = &ir.native.namespace_any("alibre").unwrap().arenas()
         [&cadmpeg_core::nonblank_literal!("inclusions")];
     assert_eq!(records.len(), 4);
     for occurrence in &ir.model.occurrences {
@@ -905,7 +905,7 @@ fn component_members_are_retained_in_native_inclusions() {
         count_loss(&result, AlibreLossCode::AssemblyMemberGuidUnmapped),
         0
     );
-    let records = &result.ir().native.namespace("alibre").unwrap().arenas()
+    let records = &result.ir().native.namespace_any("alibre").unwrap().arenas()
         [&cadmpeg_core::nonblank_literal!("inclusions")];
     assert_eq!(records.len(), 2);
     for record in records {

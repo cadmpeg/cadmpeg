@@ -786,7 +786,11 @@ fn native_namespace_binds_two_definition_value_chains() {
         0
     );
     let mut native = crate::native::CatiaNative::load(
-        decoded.ir().native.namespace("catia").expect("namespace"),
+        decoded
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
     )
     .expect("load definition-chain evaluation");
     assert_eq!(
@@ -879,9 +883,10 @@ fn native_namespace_binds_two_definition_value_chains() {
         ),
         0
     );
-    let atom_native =
-        crate::native::CatiaNative::load(atom.ir().native.namespace("catia").expect("namespace"))
-            .expect("load definition-chain atom");
+    let atom_native = crate::native::CatiaNative::load(
+        atom.ir().native.namespace_any("catia").expect("namespace"),
+    )
+    .expect("load definition-chain atom");
     assert_eq!(
         atom_native.entity_records[0]
             .definition_chain_value()
@@ -925,9 +930,14 @@ fn native_namespace_binds_two_definition_value_chains() {
         ),
         1
     );
-    let nested_native =
-        crate::native::CatiaNative::load(nested.ir().native.namespace("catia").expect("namespace"))
-            .expect("load nested definition-chain selector");
+    let nested_native = crate::native::CatiaNative::load(
+        nested
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
+    )
+    .expect("load nested definition-chain selector");
     assert_eq!(
         nested_native.entity_records[0]
             .definition_chain_value()
@@ -1087,7 +1097,11 @@ fn literal_owner_slots_remain_unassigned() {
     );
 
     let native = crate::native::CatiaNative::load(
-        decoded.ir().native.namespace("catia").expect("namespace"),
+        decoded
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
     )
     .expect("load literal owner slot");
     let record = &native.object_graphs[0].records[0];
@@ -1154,7 +1168,11 @@ fn native_namespace_binds_and_validates_definition_values() {
         0
     );
     let mut native = crate::native::CatiaNative::load(
-        decoded.ir().native.namespace("catia").expect("namespace"),
+        decoded
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
     )
     .expect("load definition-bound value");
     assert_eq!(

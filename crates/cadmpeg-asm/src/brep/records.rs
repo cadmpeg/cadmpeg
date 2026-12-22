@@ -727,7 +727,7 @@ mod tests {
         let admitted: cadmpeg_ir::CadIr = json::from_value(document.clone()).unwrap();
         let typed: Vec<T> = admitted
             .native
-            .namespace("f3d")
+            .namespace_any("f3d")
             .unwrap()
             .arena_as(arena)
             .unwrap();
@@ -747,7 +747,7 @@ mod tests {
             let admitted: cadmpeg_ir::CadIr = json::from_value(invalid).unwrap();
             let error = admitted
                 .native
-                .namespace("f3d")
+                .namespace_any("f3d")
                 .unwrap()
                 .arena_as::<T>(arena)
                 .unwrap_err()
