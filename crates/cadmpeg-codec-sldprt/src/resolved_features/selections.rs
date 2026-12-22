@@ -3614,7 +3614,7 @@ fn component_source_record_matching(
 /// The source ID that a sweep cross-section states after its child prefix at
 /// `prefix`, and whether its reference word holds a feature identifier.
 pub(super) fn sweep_section_source_at(payload: &[u8], prefix: usize) -> Option<(u32, bool)> {
-    if let Some(source) = component_profile_source_at(payload, prefix) {
+    if let Some(source) = section_profile_source_at(payload, prefix) {
         return Some((source, false));
     }
     identified_section_source(payload, prefix).map(|source| (source, true))
@@ -3714,6 +3714,18 @@ pub(super) fn component_profile_path_record_at(
     let (source, end) =
         component_source_record_at(payload, prefix.checked_add(sweep_profile::LEN)?)?;
     Some((source, end, true))
+}
+
+/// The source ID of a sweep cross-section that reads as a component profile,
+/// at a placement of its child prefix or after a u32 header word.
+pub(super) fn section_profile_source_at(payload: &[u8], prefix: usize) -> Option<u32> {
+    component_profile_path_record_at(payload, prefix).map(|(source, _, _)| source)
+}
+
+/// Whether the child prefix at `prefix` places its source record after a u32
+/// header word.
+pub(super) fn header_word_source_at(payload: &[u8], prefix: usize) -> bool {
+    component_profile_path_record_at(payload, prefix).is_some_and(|(_, _, header)| header)
 }
 
 pub(super) fn component_reference_curve_path_at(

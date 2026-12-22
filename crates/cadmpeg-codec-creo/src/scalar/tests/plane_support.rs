@@ -745,3 +745,36 @@ fn subunit_rotation_keeps_literal_components_and_rejects_incomplete_origins() {
         .expect("subunit matrix production")
         .is_err());
 }
+
+#[test]
+fn compact_rotation_frame_prefix_transposes_a_right_handed_basis() {
+    let body = [0x18, 0x0f, 0x18, 0xe5, 0x10, 0xe4, 0x18, 0xe4, 0x2f, 0, 0];
+    let (slots, consumed) =
+        crate::scalar::decode_compact_rotation_frame_prefix(&body).expect("compact frame prefix");
+    assert_eq!(consumed, 8);
+    assert_eq!(
+        slots.get()[..9],
+        [0.0, 0.0, -1.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0]
+    );
+
+    let mirrored = [0x0f, 0x18, 0xe5, 0x0f, 0x18, 0x18, 0x18, 0x10];
+    assert!(crate::scalar::decode_compact_rotation_frame_prefix(&mirrored).is_none());
+    let without_repeat = [0x18, 0x0f, 0x10, 0x0f, 0x0f, 0x0f, 0x0f, 0x10, 0x10];
+    assert!(crate::scalar::decode_compact_rotation_frame_prefix(&without_repeat).is_none());
+}
+
+#[test]
+fn cylinder_rotation_text_scalars_read_section_full_width_scalar() {
+    let bytes = [0xed, 0xba, 0xa9, 0x68, 0xbb, 0xb8, 0xc6, 0x2c, 0x0b];
+    let cache = ScalarCache::default();
+    let (value, repeat, end) = decode_stateful_scalar_run(
+        &bytes,
+        0,
+        None,
+        &cache,
+        StatefulScalarKind::CylinderRotation,
+    )
+    .expect("cylinder-rotation full-width scalar");
+    assert_eq!((repeat, end), (1, 9));
+    assert_eq!(value.to_bits(), 0xbaa9_68bb_b8c6_2c0b);
+}
