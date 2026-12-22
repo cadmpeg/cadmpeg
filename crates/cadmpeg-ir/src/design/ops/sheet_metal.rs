@@ -649,6 +649,22 @@ pub enum SheetMetalKind {
         )]
         rule: Option<SheetMetalRuleId>,
     },
+    /// A relief cut where two bends meet, at a corner whose walls other
+    /// features close.
+    CornerRelief {
+        /// The corners, each the two bends that meet there, each bend picked
+        /// by one of its cylindrical faces.
+        corners: Vec<[SetSelection; 2]>,
+        /// The shape of the cut.
+        cut: CornerCut,
+        /// The sheet-metal rule the feature names, where the source names one.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_rule"
+        )]
+        rule: Option<SheetMetalRuleId>,
+    },
     /// An existing wall carried on from an edge, in the wall's own surface,
     /// until it meets a plane.
     ExtendWall {
@@ -1121,6 +1137,48 @@ pub enum CornerRelief {
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     TrimToBend,
     /// A source relief whose meaning is not established.
+    Native(NonBlankString),
+}
+
+/// The cut of a corner relief that closes no seam. Its centre is, in the flat
+/// state, the point where the lines of the two walls' end faces at the corner
+/// meet.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum CornerCut {
+    /// A round hole about the centre.
+    Round {
+        /// The hole's radius.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<Dimension<PositiveLength>>,
+    },
+    /// A square hole about the centre, its sides parallel to the bends'
+    /// centre lines.
+    Square {
+        /// The length of each side.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_width"
+        )]
+        width: Option<Dimension<PositiveLength>>,
+    },
+    /// Each bend zone cut along the line of its wall's end face as far as the
+    /// centre, no material removed.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Tear,
+    /// A source cut whose meaning is not established.
     Native(NonBlankString),
 }
 

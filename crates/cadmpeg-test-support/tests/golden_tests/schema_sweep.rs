@@ -516,6 +516,20 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
+            "corner relief with a round cut",
+            corner_relief_document(
+                json!({"kind": "round", "value": {"radius": {"kind": "literal", "value": 4.0}}}),
+            ),
+        ),
+        (
+            "corner relief with a square cut of no stated width",
+            corner_relief_document(json!({"kind": "square", "value": {}})),
+        ),
+        (
+            "corner relief with a tear",
+            corner_relief_document(json!({"kind": "tear"})),
+        ),
+        (
             "pick resolution with alias and unresolved evidence",
             design_document(
                 "features",
@@ -599,6 +613,27 @@ fn corner_seam_document(seam: Value, relief: Option<Value>) -> Value {
     if let Some(relief) = relief {
         value["relief"] = relief;
     }
+    corner_document("corner_seam", &value)
+}
+
+/// A design whose one feature is a one-corner relief with `cut`.
+fn corner_relief_document(cut: Value) -> Value {
+    let face = |key: u32| {
+        json!({
+            "at": {"kind": "input"},
+            "picks": {"kind": "named", "value": [{"target": {"kind": "feature", "value": format!("test:sweep:feature#{key}")}}]},
+        })
+    };
+    let mut value = json!({
+        "corners": [[face(1), face(2)]],
+        "rule": "test:sweep:sheet-metal-rule#0",
+    });
+    value["cut"] = cut;
+    corner_document("corner_relief", &value)
+}
+
+/// A design whose one feature is the sheet-metal operation `kind` of `value`.
+fn corner_document(kind: &str, value: &Value) -> Value {
     design_document(
         "features",
         json!({
@@ -606,7 +641,7 @@ fn corner_seam_document(seam: Value, relief: Option<Value>) -> Value {
                 "operation": {
                     "kind": "sheet_metal",
                     "value": {
-                        "kind": {"kind": "corner_seam", "value": value},
+                        "kind": {"kind": kind, "value": value},
                         "native_options": {},
                         "source_settings": {},
                     },

@@ -326,6 +326,11 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
             relief: None,
             rule: None,
         },
+        SheetMetalKind::CornerRelief {
+            corners: vec![[selection(1), selection(2)]],
+            cut: corner_cut_samples().remove(0),
+            rule: Some(id("sheet-metal-rule", 1)),
+        },
         SheetMetalKind::ExtendWall {
             edge: selection(1),
             to: plane(),
@@ -559,6 +564,21 @@ fn corner_relief_samples() -> Vec<CornerRelief> {
         CornerRelief::Tear,
         CornerRelief::TrimToBend,
         CornerRelief::Native(text("codec:native")),
+    ]
+}
+
+fn corner_cut_samples() -> Vec<CornerCut> {
+    vec![
+        CornerCut::Round {
+            radius: Some(lit(positive(2.0))),
+        },
+        CornerCut::Round { radius: None },
+        CornerCut::Square {
+            width: Some(lit(positive(2.0))),
+        },
+        CornerCut::Square { width: None },
+        CornerCut::Tear,
+        CornerCut::Native(text("codec:native")),
     ]
 }
 
@@ -960,6 +980,7 @@ fn every_sheet_metal_type_round_trips() {
     report.check("CornerBreak", corner_break_samples());
     report.check("CornerSeamForm", corner_seam_form_samples());
     report.check("CornerRelief", corner_relief_samples());
+    report.check("CornerCut", corner_cut_samples());
     report.check("ConvertBend", convert_bend_samples());
     report.check("NormalSide", normal_side_samples());
     report.check("VertexBend", vertex_bend_samples());
@@ -1043,9 +1064,10 @@ fn each_sheet_metal_enum_has_its_tag_form() {
 /// tagged enum is its `kind` alone and refuses a stated `value`.
 #[test]
 fn every_adjacent_unit_variant_refuses_a_stated_value() {
-    let readers: [(&'static str, Reader); 5] = [
+    let readers: [(&'static str, Reader); 6] = [
         ("BendQuantity", reads::<BendQuantity>),
         ("CornerBreak", reads::<CornerBreak>),
+        ("CornerCut", reads::<CornerCut>),
         ("CornerRelief", reads::<CornerRelief>),
         ("FlangeWidth", reads::<FlangeWidth>),
         ("ReliefShape", reads::<ReliefShape>),

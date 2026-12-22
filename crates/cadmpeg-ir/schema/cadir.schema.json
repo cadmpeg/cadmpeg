@@ -8595,6 +8595,93 @@
         }
       ]
     },
+    "CornerCut": {
+      "description": "The cut of a corner relief that closes no seam. Its centre is, in the flat\nstate, the point where the lines of the two walls' end faces at the corner\nmeet.",
+      "oneOf": [
+        {
+          "description": "A round hole about the centre.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "round"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "radius": {
+                  "description": "The hole's radius.",
+                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A square hole about the centre, its sides parallel to the bends'\ncentre lines.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "square"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "width": {
+                  "description": "The length of each side.",
+                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Each bend zone cut along the line of its wall's end face as far as the\ncentre, no material removed.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tear"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A source cut whose meaning is not established.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "CornerMode": {
       "description": "How the junctions inside a cutting pass are cut.",
       "oneOf": [
@@ -54291,6 +54378,51 @@
               "required": [
                 "corners",
                 "seam"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A relief cut where two bends meet, at a corner whose walls other\nfeatures close.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "corner_relief"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "corners": {
+                  "description": "The corners, each the two bends that meet there, each bend picked\nby one of its cylindrical faces.",
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/UnorderedSelection"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "cut": {
+                  "description": "The shape of the cut.",
+                  "$ref": "#/$defs/CornerCut"
+                },
+                "rule": {
+                  "description": "The sheet-metal rule the feature names, where the source names one.",
+                  "$ref": "#/$defs/SheetMetalRuleId"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "corners",
+                "cut"
               ]
             }
           },

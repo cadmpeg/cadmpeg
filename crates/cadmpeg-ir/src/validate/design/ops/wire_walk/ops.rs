@@ -562,6 +562,7 @@ wire_fields! {
         Convert(v0),
         BreakCorner { size: _, shape: _, corners },
         CornerSeam { seam: _, rule: _, relief: _, corners },
+        CornerRelief { rule: _, cut: _, corners },
         ExtendWall { to, edge },
         ExtrudedHole { rule: _, root_fillet: _, height: _, entry, bore },
         Stamp { rule: _, form, entry },

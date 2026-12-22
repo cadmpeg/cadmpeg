@@ -5,7 +5,7 @@ use cadmpeg_core::CodecError;
 
 use crate::design::ops::sheet_metal::{
     AngleRange, BendAllowance, BendEquations, BendQuantity, BendSet, BendSpec, BendTable,
-    BendTableLookup, ConnectBetween, Convert, ConvertBend, ConvertFrom, ConvertRip, CornerRelief,
+    BendTableLookup, ConnectBetween, Convert, ConvertBend, ConvertFrom, ConvertRip, CornerCut, CornerRelief,
     CornerSeamForm, Flange, FlangeHeight, FlangeWidth, Hem, HemForm, KFactorRow, KFactorTable,
     OutsideGrid, Relief, Rip, RipPath, RipWidth, SheetMetal, SheetMetalKind, SheetMetalRule,
     StampForm, StampOutline, VertexBend,
@@ -75,6 +75,12 @@ collect_fields! {
         Absent,
         Tear,
         TrimToBend,
+        Native(_),
+    }
+    enum CornerCut {
+        Round { radius => "CornerCut::Round.radius" },
+        Square { width => "CornerCut::Square.width" },
+        Tear,
         Native(_),
     }
     enum CornerSeamForm {
@@ -190,6 +196,7 @@ collect_fields! {
         Convert(f0),
         BreakCorner { size => "SheetMetalKind::BreakCorner.size", corners, shape: _ },
         CornerSeam { rule, seam, relief, corners },
+        CornerRelief { rule, cut, corners },
         ExtendWall { edge, to },
         ExtrudedHole {
             rule,

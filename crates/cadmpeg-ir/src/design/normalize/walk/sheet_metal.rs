@@ -99,6 +99,7 @@ normalize_fields! {
         Convert(f0),
         BreakCorner { corners, size: _, shape: _ },
         CornerSeam { corners, seam: _, relief: _, rule: _ },
+        CornerRelief { corners, cut: _, rule: _ },
         ExtendWall { edge, to },
         ExtrudedHole { bore, entry, height: _, root_fillet: _, rule: _ },
         Stamp { entry, form, rule: _ },

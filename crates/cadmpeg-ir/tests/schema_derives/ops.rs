@@ -343,6 +343,7 @@ mod sheet_metal {
         generates::<CornerBreak>(&mut generator);
         generates::<CornerSeamForm>(&mut generator);
         generates::<CornerRelief>(&mut generator);
+        generates::<CornerCut>(&mut generator);
         generates::<ConvertBend>(&mut generator);
         generates::<NormalSide>(&mut generator);
         generates::<VertexBend>(&mut generator);
