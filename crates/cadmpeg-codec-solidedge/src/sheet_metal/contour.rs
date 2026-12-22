@@ -23,7 +23,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 use super::{features_of, millimetres, option_key};
 use crate::extents::{double_slot, is, measure_slot, profile_of, profile_selection};
 use crate::features::{feature_id, Listed};
-use crate::layout::{contour_slots, hole_slots};
+use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
@@ -65,7 +65,7 @@ pub(crate) fn project(
         let loss_start = losses.len();
         let id = feature_id(entry);
         let sketch = end
-            .checked_add(hole_slots::PROFILE)
+            .checked_add(contour_slots::PROFILE)
             .and_then(|at| View::u32_le_at(object.bytes, at))
             .and_then(|profile| {
                 crate::sketches::stated_sketch(ir, &id, profile, "contour flange").ok()
@@ -180,11 +180,7 @@ pub(crate) fn project(
                     .map(|metres| (metres, millimetres(metres)))
                 {
                     Ok((metres, Some(length))) if metres > 0.0 => {
-                        distance = millimetres(if projection == Some(1) {
-                            -metres
-                        } else {
-                            metres
-                        });
+                        distance = Some(length);
                         if let Some(key) = option_key("extent_distance") {
                             native_options
                                 .insert(key, NativeOption::Length(Dimension::Literal(length)));
@@ -245,10 +241,14 @@ pub(crate) fn project(
                         limit: None,
                     }
                 } else {
-                    Span::Between {
-                        start: Box::new(Limit::AtOrigin),
-                        end: Box::new(Limit::Amount(Dimension::Literal(amount))),
-                    }
+                    let origin = Box::new(Limit::AtOrigin);
+                    let amount = Box::new(Limit::Amount(Dimension::Literal(amount)));
+                    let (start, end) = if side == 1 {
+                        (amount, origin)
+                    } else {
+                        (origin, amount)
+                    };
+                    Span::Between { start, end }
                 };
                 feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
                     kind: SheetMetalKind::ContourFlange {
