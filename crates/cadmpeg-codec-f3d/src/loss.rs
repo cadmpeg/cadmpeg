@@ -310,9 +310,8 @@ pub(crate) enum F3dLossCode {
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
     AssemblyJointStateNative,
-    /// A joint feature whose set tail state bytes or configured suppression
-    /// disagree with the suppression byte of its motion record. The feature
-    /// keeps the stated suppression.
+    /// A joint feature that its configuration states as active and whose motion
+    /// record suppresses the joint. The feature keeps the configured state.
     AssemblyJointSuppressionConflict,
     /// Design joints stated rigid where the motion record of their scope is
     /// unread: two motion records bind the scope, or the scope binds none
@@ -526,6 +525,9 @@ pub(crate) enum F3dLossCode {
     /// An affected body slot has no unique active body in the selected BREP.
     FeatureOutputBodyUnbound,
     FeatureSweepResultModeInferred,
+    /// The section of a Sweep with a guide rail is assumed to keep the stated
+    /// orientation, without a turn toward the rail.
+    FeatureSweepRailTurnAssumed,
     FeaturePipePathParameterizationAssumed,
     SurfacePatchInteriorConstraintAssumed,
     SurfacePatchUnnamedGroupsAssumedInactive,
@@ -568,6 +570,8 @@ pub(crate) enum F3dLossCode {
     FeatureBaseFeatureNullFlagAssumed,
     /// A Base Feature suffix result-body frame with more than one body reads its body, repeated, and result entries as three consecutive runs.
     FeatureBaseFeatureSuffixRunOrderAssumed,
+    /// A Base Feature whose only body entity suffix no body-map pair names takes the one body that the state after it adds.
+    FeatureBaseFeatureStateBodyAssumed,
     /// A compact Fillet flag run or set frame stores nonzero bytes in its padding positions, which are read as padding.
     FeatureFilletPaddingAssumed,
     /// Stored variable Fillet midpoint pairs are read in increasing edge position.
@@ -1803,6 +1807,7 @@ impl F3dLossCode {
             Self::FeatureOutputStateChainUnbound => "feature.output-state-chain-unbound",
             Self::FeatureOutputBodyUnbound => "feature.output-body-unbound",
             Self::FeatureSweepResultModeInferred => "feature.sweep-result-mode-inferred",
+            Self::FeatureSweepRailTurnAssumed => "feature.sweep-rail-turn-assumed",
             Self::FeaturePipePathParameterizationAssumed => {
                 "feature.pipe-path-parameterization-assumed"
             }
@@ -1860,6 +1865,7 @@ impl F3dLossCode {
             Self::FeatureBaseFeatureSuffixRunOrderAssumed => {
                 "feature.base-feature-suffix-run-order-assumed"
             }
+            Self::FeatureBaseFeatureStateBodyAssumed => "feature.base-feature-state-body-assumed",
             Self::FeatureFilletPaddingAssumed => "feature.fillet-padding-assumed",
             Self::FeatureFilletMidpointOrderAssumed => "feature.fillet-midpoint-order-assumed",
             Self::FeatureFilletOffsetSideAssumed => "feature.fillet-offset-side-assumed",
@@ -2752,6 +2758,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
+            | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
             | Self::SurfacePatchInteriorConstraintAssumed
             | Self::SurfacePatchUnnamedGroupsAssumedInactive
@@ -2774,6 +2781,7 @@ impl F3dLossCode {
             | Self::HoleTaperTappedBoreCylindrical
             | Self::FeatureBaseFeatureNullFlagAssumed
             | Self::FeatureBaseFeatureSuffixRunOrderAssumed
+            | Self::FeatureBaseFeatureStateBodyAssumed
             | Self::FeatureFilletPaddingAssumed
             | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
@@ -3395,6 +3403,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
+            | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
             | Self::SurfacePatchInteriorConstraintAssumed
             | Self::SurfacePatchUnnamedGroupsAssumedInactive
@@ -3433,6 +3442,7 @@ impl F3dLossCode {
             | Self::HoleTaperTappedBoreCylindrical
             | Self::FeatureBaseFeatureNullFlagAssumed
             | Self::FeatureBaseFeatureSuffixRunOrderAssumed
+            | Self::FeatureBaseFeatureStateBodyAssumed
             | Self::FeatureFilletPaddingAssumed
             | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
@@ -4210,6 +4220,7 @@ mod tests {
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
                 "feature.sweep-result-mode-inferred",
+                "feature.sweep-rail-turn-assumed",
                 "feature.pipe-path-parameterization-assumed",
                 "feature.surface-patch-interior-constraint-assumed",
                 "feature.surface-patch-unnamed-groups-assumed-inactive",
@@ -4233,6 +4244,7 @@ mod tests {
                 "feature.hole-taper-tapped-bore-cylindrical",
                 "feature.base-feature-null-flag-assumed",
                 "feature.base-feature-suffix-run-order-assumed",
+                "feature.base-feature-state-body-assumed",
                 "feature.fillet-padding-assumed",
                 "feature.fillet-midpoint-order-assumed",
                 "feature.fillet-offset-side-assumed",

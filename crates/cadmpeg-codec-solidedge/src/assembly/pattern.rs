@@ -35,7 +35,7 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 
-use crate::features::feature_id;
+use crate::features::{charge_legacy_operands, feature_id, holds_assumed_class};
 use crate::layout::{asm_pattern, asm_pattern_occurrence, assembly_reference};
 use crate::loss::SolidEdgeLossCode;
 use crate::patterns::sketch_layout;
@@ -394,6 +394,12 @@ pub(super) fn project(
     losses: &mut Vec<LossNote>,
 ) {
     let mut features = Vec::new();
+    let has_pattern = cluster
+        .objects()
+        .any(|object| types.class_name(object.form, object.flags) == Some(PATTERN_CLASS));
+    if has_pattern && holds_assumed_class(cluster, types, |_| true) {
+        charge_legacy_operands(losses);
+    }
     for object in cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(PATTERN_CLASS))
