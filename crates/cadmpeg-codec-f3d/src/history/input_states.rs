@@ -469,7 +469,7 @@ fn held(
 /// The edges of `wanted` whose two coedges belong to plane faces.
 fn edges_between_planes(topology: &AsmHistoricalTopology, wanted: &BTreeSet<i64>) -> BTreeSet<i64> {
     let mut loops: HashMap<i64, Vec<i64>> = HashMap::new();
-    for coedge in topology.coedge_topology.iter() {
+    for coedge in &topology.coedge_topology {
         if wanted.contains(&coedge.edge) {
             loops
                 .entry(coedge.edge)
