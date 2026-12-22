@@ -3619,6 +3619,18 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** A nonzero counted-prefix byte emits `feature.shell-slot-order-assumed`. Decoded counted shells project to `FeatureOperation::Shell`; partial Shell projection reports `feature.native-value-omitted`. Unresolved values and selections remain in `shell:source` with their references and byte locations.
 
+### DR-4386. Selected faces of a stored tangent chain
+
+**Question.** Which members of the face group of a `Shell` or `Thicken` scope are the faces that the user selected when the tangent-chain Boolean is on, and which members does the feature use when the members are no longer tangent?
+
+**Known.** `f3d.md` §3.1 "With the tangent-chain Boolean on" gives the faces that the group stores. Two `Shell` scopes with the same three-face chain and different selected end faces store the same members in the same order. In `Thicken` scopes with a three-face chain and one selected end face, the selected face is the last member. When the fillet between two members is suppressed, Fusion also suppresses the `Shell` or the `Thicken`, and the fillet returns with the feature.
+
+**Need.** A `Thicken` with the middle face of a chain selected, and one with two selected faces. A `Shell` and a `Thicken` whose chain loses its tangency through an edit that does not suppress the feature, with the result bodies.
+
+**Conflict.** None.
+
+**Note.** The decoder states the stored members as the resolved set. For more than one member it states no seed, and it keeps the tangent chain as the native option `f3d:tangent_chain`.
+
 ### DR-626. Simultaneous Shell face and body groups
 
 **Question.** How do the removed-face group and the target-body group jointly select a Shell operation when its prefix names both groups?
@@ -5008,6 +5020,18 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Need.** A document of the serializer generation that writes typed references (DR-1284), with known design intent: three circles of one diameter, each with its own diameter dimension; one circle with a diameter dimension and two circles Equal to it; and horizontal, vertical, and aligned dimensions between corner pairs of equal length. A reader that admits every typed-reference frame of a chain, or such a document, also settles whether a holder with no read governing frame is only a container.
 
 **Conflict.** None.
+
+### DR-4346. Owner of the placement parameters of a joint operand
+
+**Question.** Does Fusion give the `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ` parameters of a `JointOrigin` scope with no timeline position to the joint that uses it, and to which operand of the joint does each group belong?
+
+**Known.** `f3d.md` §3.1 "A `JointOrigin` scope with no timeline position can be an operand of a joint" gives the rule. An `Assemble` scope can list placement groups of the same four source kinds before or after its alignment parameters, and the `JointOrigin` scope that its operand frame names can list one more such group. The construction reference of the first or the second operand frame of an `Assemble` scope names the `JointOrigin` scope. A parameter with a zero value does not show whether the operand frame includes it.
+
+**Need.** A document that stores such parameters, with a nonzero offset and a nonzero rotation on one operand of a joint, and the Fusion parameter list of that document with the creating feature of each parameter.
+
+**Conflict.** None.
+
+**Note.** The decoder gives the parameters to the joint, without a position, and charges one `parameter.joint-origin-owner-assumed` loss that names them. A joint scope with no decoded operand frame and no datum envelope can name the same `JointOrigin` scope; the decoder does not compare it. When another joint scope also names a `JointOrigin` scope with no timeline position, or another parameter of the stream has the name, the design omits the parameter. The source setting `f3d:role` keeps the source kind of each parameter. The neutral joint does not state the operand to which a group belongs.
 
 ### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
 

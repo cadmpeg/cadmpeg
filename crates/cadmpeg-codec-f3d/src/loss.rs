@@ -701,6 +701,10 @@ pub(crate) enum F3dLossCode {
     DesignSketchDimensionUnbound,
     /// The design omits model parameters whose owner is unresolved.
     ParameterOwnerUnresolvedOmitted,
+    /// Model parameters of a joint origin with no timeline position are assumed to
+    /// be parameters of the one joint whose decoded operands name the joint
+    /// origin.
+    ParameterJointOriginOwnerAssumed,
     /// The design omits parameters with a blank name.
     ParameterNameBlank,
     /// Configuration rows of a document without a design scope of its own; the design states none of them.
@@ -1955,6 +1959,7 @@ impl F3dLossCode {
             Self::DesignScopeBodyUnspanned => "design.scope-body-unspanned",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
             Self::ParameterOwnerUnresolvedOmitted => "parameter.owner-unresolved-omitted",
+            Self::ParameterJointOriginOwnerAssumed => "parameter.joint-origin-owner-assumed",
             Self::ParameterNameBlank => "parameter.name-blank",
             Self::ConfigurationReferencedDesignUnscoped => {
                 "configuration.referenced-design-unscoped"
@@ -2897,6 +2902,7 @@ impl F3dLossCode {
             | Self::ParameterReferencedDesignUnscoped
             | Self::ParameterOwnerOutsideTimeline
             | Self::ParameterOwnerUnresolvedOmitted
+            | Self::ParameterJointOriginOwnerAssumed
             | Self::ParameterNameBlank
             | Self::ConfigurationReferencedDesignUnscoped
             | Self::ConfigurationOverrideUnstated
@@ -3561,6 +3567,7 @@ impl F3dLossCode {
             | Self::ParameterReferencedDesignUnscoped
             | Self::ParameterOwnerOutsideTimeline
             | Self::ParameterOwnerUnresolvedOmitted
+            | Self::ParameterJointOriginOwnerAssumed
             | Self::ParameterNameBlank
             | Self::ConfigurationReferencedDesignUnscoped
             | Self::ConfigurationOverrideUnstated
@@ -4387,6 +4394,7 @@ mod tests {
                 "design.scope-body-unspanned",
                 "design.sketch-dimension-unbound",
                 "parameter.owner-unresolved-omitted",
+                "parameter.joint-origin-owner-assumed",
                 "parameter.name-blank",
                 "configuration.referenced-design-unscoped",
                 "configuration.override-unstated",

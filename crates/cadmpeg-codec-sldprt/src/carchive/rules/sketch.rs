@@ -4496,6 +4496,21 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             let nm = V::Str(reader.cstring()?);
             return Ok(V::List(vec![V::from(entry), V::List(first), nm]));
         }
+        if isclass(reader, reader.p, &["moContextChainComponent_c"])? {
+            // The silhouette of another part: its context component, then the version and the name.
+            let context = reader.ptr(None)?;
+            let Some(at) = versioned_name_at(reader, reader.p) else {
+                return Err(bad("silhouette context tail"));
+            };
+            reader.p = at;
+            let nm = V::Str(reader.cstring()?);
+            return Ok(V::List(vec![
+                V::from(entry),
+                V::List(first),
+                V::from(context),
+                nm,
+            ]));
+        }
         reader.expect_bytes(&[1, 0, 0, 0], "silhouette u32 1")?;
         let fl = reader.u8()?;
         if fl > 1 {
@@ -5339,6 +5354,9 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
         {
             r.skip(z);
             return Ok(V::List(vec![V::from(c2), V::Str(r.cstring()?)]));
+        } else if let Some(at) = versioned_name_at(r, r.p) {
+            r.p = at;
+            return Ok(V::List(vec![V::from(c2), V::Str(r.cstring()?)]));
         } else if r.zeros(r.p, 12) && r.eq(r.p + 12, &[1, 0, 0, 0, 0, 0]) {
             // Twelve zero bytes, u32 `1` and u16 `0` after the context component's transforms.
             r.skip(18);
@@ -5561,6 +5579,22 @@ const SETTINGS_WORD_TRAILS: [usize; 2] = [12, 4];
 
 /// The zero bytes before an entity's name after backed-up geometry that ends with a point.
 const ENTITY_NAME_LONG_LEAD: usize = 12;
+
+/// The zero bytes between the i32 `-1` and the name of a handle whose context component a version
+/// follows.
+const VERSIONED_NAME_ZEROS: usize = 10;
+
+/// Where the name `CString` of a handle stands whose context component ends at `at`: after a handle
+/// block version, twelve zero bytes, i32 `-1` and ten zero bytes.
+fn versioned_name_at(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let zeros = at + 4 + zeros12_then(&[0xff; 4]).len();
+    let name = zeros + VERSIONED_NAME_ZEROS;
+    (handle_version(r, at)
+        && r.eq(at + 4, &zeros12_then(&[0xff; 4]))
+        && r.zeros(zeros, VERSIONED_NAME_ZEROS)
+        && r.eq(name, &[0xff, 0xfe, 0xff]))
+    .then_some(name)
+}
 
 /// The most zero bytes between a handle tail's context component and the
 /// entity name.
