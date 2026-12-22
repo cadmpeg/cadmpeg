@@ -398,6 +398,23 @@ fn propagates_unique_pcurve_endpoints_through_a_vertex_component() {
 }
 
 #[test]
+fn stored_endpoint_within_sample_precision_survives_analytic_domain() {
+    let witness = [1.0, 0.0, 0.0];
+    let adjacent = [2.0, 0.0, 0.0];
+    let constraints = [([1, 2], [witness, adjacent])];
+    let near = BTreeMap::from([(1, vec![[1.0 + 5.0e-8, 0.0, 0.0]])]);
+    assert_eq!(
+        solve_pcurve_vertex_domains(&constraints, &BTreeMap::new(), &near, &BTreeMap::new(),),
+        BTreeMap::from([(1, witness), (2, adjacent)])
+    );
+    let far = BTreeMap::from([(1, vec![[1.0 + 1.0e-4, 0.0, 0.0]])]);
+    assert!(
+        solve_pcurve_vertex_domains(&constraints, &BTreeMap::new(), &far, &BTreeMap::new(),)
+            .is_empty()
+    );
+}
+
+#[test]
 fn authoritative_native_endpoint_survives_conflicting_inferred_domain() {
     let witness = [1.0, 0.0, 0.0];
     let adjacent = [2.0, 0.0, 0.0];

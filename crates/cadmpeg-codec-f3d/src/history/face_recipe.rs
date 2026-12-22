@@ -5,7 +5,7 @@ use super::cache::SnapshotCache;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::{
-    prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
+    prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -331,6 +331,22 @@ impl FaceRecipeIndex {
         root.contains(left) && other.contains(right) || root.contains(right) && other.contains(left)
     }
 
+    /// The edges of `edges` that `node` binds: the faces of `lanes` that its
+    /// incident pair names bound the edge, and the faces around the ends of
+    /// the edge match its endpoint clauses.
+    pub(super) fn node_edges(
+        &self,
+        node: &DesignFaceRecipeStructure,
+        lanes: &[BTreeSet<i64>],
+        edges: &[i64],
+    ) -> Vec<i64> {
+        edges
+            .iter()
+            .copied()
+            .filter(|&edge| self.node_matches(node, edge, lanes))
+            .collect()
+    }
+
     fn node_matches(
         &self,
         node: &DesignFaceRecipeStructure,
@@ -455,9 +471,10 @@ impl FaceRecipeIndex {
             .iter()
             .map(|node| node.recipe_structure.as_ref())
             .collect::<Option<Vec<_>>>()?;
+        let operand_count = prefix_operand_count(&ordinals);
         if nodes
             .iter()
-            .any(|node| !node.has_valid_boundary_edge_ordinals(&operand.recipe_references))
+            .any(|node| !node.has_boundary_edge_ordinals_below(operand_count))
         {
             return None;
         }
