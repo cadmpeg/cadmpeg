@@ -18,7 +18,7 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::edit::state_view::EvaluationResolver;
 use cadmpeg_ir::design::edit::DesignDependencies;
 use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, StateBase, StateContent};
-use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
+use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::CadIr;
@@ -28,6 +28,7 @@ use clap::Args;
 use super::features::status_text;
 use super::semantic::{self, scope_choices, Cell, ScopeChoice, Table};
 use crate::application::refusal::ApplicationError;
+use crate::design_projection::DesignIndex;
 
 const HEADER: &[&str] = &[
     "scope",
@@ -91,6 +92,7 @@ struct Placed {
 
 fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<Table> {
     let dependencies = ir.design_dependencies()?;
+    let index = DesignIndex::new(ir);
     let mut depths = BaseDepths {
         by_id: ir
             .design
@@ -111,7 +113,7 @@ fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<T
                 continue;
             }
             placed.push(evaluation_row(
-                ir,
+                &index,
                 &mut resolver,
                 scope_index,
                 evaluation,
@@ -128,7 +130,7 @@ fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<T
             .iter()
             .find(|scope| scope.definition == choice.definition);
         for current in scope.into_iter().flat_map(|scope| &scope.current) {
-            placed.push(current_row(ir, choice, scope_index, current, &ranks));
+            placed.push(current_row(&index, choice, scope_index, current, &ranks));
         }
     }
     placed.sort_by(|left, right| {
@@ -161,7 +163,7 @@ fn keep_current(choice: &ScopeChoice, config_selected: bool) -> bool {
 }
 
 fn evaluation_row(
-    ir: &CadIr,
+    index: &DesignIndex<'_>,
     resolver: &mut EvaluationResolver<'_>,
     scope_index: usize,
     evaluation: &Evaluation,
@@ -170,7 +172,7 @@ fn evaluation_row(
 ) -> Placed {
     let position = evaluated_text(&evaluation.of);
     let feature = match &evaluation.of {
-        Evaluated::Tool(id) => Some(id.as_str()),
+        Evaluated::Tool(id) => Some(id),
         Evaluated::State(position) => position_feature(position),
     };
     let bodies = evaluation.content.as_ref().and_then(|_| {
@@ -189,7 +191,7 @@ fn evaluation_row(
         ),
         Cell::text("evaluation"),
         Cell::text(evaluation.id.as_str()),
-        Cell::optional(feature.and_then(|id| feature_name(ir, id))),
+        Cell::optional(feature.and_then(|id| index.feature_name(id))),
         Cell::text(position),
         Cell::text(status_text(evaluation.status)),
         Cell::optional(base_text(evaluation.content.as_ref())),
@@ -212,7 +214,7 @@ fn evaluation_row(
 }
 
 fn current_row(
-    ir: &CadIr,
+    index: &DesignIndex<'_>,
     choice: &ScopeChoice,
     scope_index: usize,
     current: &CurrentState,
@@ -224,7 +226,7 @@ fn current_row(
         Cell::optional(choice.active.as_ref().map(ConfigurationId::as_str)),
         Cell::text("current_state"),
         Cell::text(position.clone()),
-        Cell::optional(position_feature(&current.at).and_then(|id| feature_name(ir, id))),
+        Cell::optional(position_feature(&current.at).and_then(|id| index.feature_name(id))),
         Cell::text(position.clone()),
         Cell::text(status_text(current.status)),
         Cell::null(),
@@ -269,19 +271,11 @@ fn evaluated_text(of: &Evaluated) -> String {
     }
 }
 
-fn position_feature(position: &Position) -> Option<&str> {
+fn position_feature(position: &Position) -> Option<&FeatureId> {
     match position {
-        Position::After(Member::Feature(id)) => Some(id.as_str()),
+        Position::After(Member::Feature(id)) => Some(id),
         Position::After(Member::Container(_)) | Position::Start(_) => None,
     }
-}
-
-fn feature_name<'a>(ir: &'a CadIr, id: &str) -> Option<&'a str> {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == id)
-        .and_then(|feature| feature.name.as_deref())
 }
 
 struct Ranks {

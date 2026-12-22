@@ -90,8 +90,8 @@ impl ProjectedFeature<'_> {
     }
 }
 
-/// Resolves `scope` of `ir` in `configuration`, or in its base where it is
-/// `None`.
+/// Resolves `scope` of the document of `index` in `configuration`, or in its
+/// base where it is `None`.
 ///
 /// # Errors
 ///
@@ -99,15 +99,15 @@ impl ProjectedFeature<'_> {
 /// [`EditError::UnknownFeature`] for a timeline feature the document does
 /// not hold.
 pub(crate) fn project<'a>(
-    ir: &'a CadIr,
+    index: &DesignIndex<'a>,
     dependencies: &DesignDependencies,
     scope: &ProductDefinitionId,
     configuration: Option<&ConfigurationId>,
 ) -> Result<ScopeProjection<'a>, EditError> {
+    let ir = index.ir;
     let mut configured = ir.configured_parameters(scope, configuration)?;
     let mut states = ir.configured_feature_states(scope, configuration)?;
     let records = parameter_order(ir, scope);
-    let index = OwnerIndex::new(ir);
     let owners: Vec<Option<String>> = records
         .iter()
         .map(|record| record.owner.as_ref().and_then(|owner| index.label(owner)))
@@ -136,9 +136,7 @@ pub(crate) fn project<'a>(
     let mut features = Vec::new();
     for entry in dependencies.scope_timeline(scope) {
         let feature = index
-            .features
-            .get(&entry.feature)
-            .copied()
+            .feature(&entry.feature)
             .ok_or_else(|| EditError::UnknownFeature(entry.feature.clone()))?;
         let configured = states.remove(&entry.feature);
         features.push(ProjectedFeature {
@@ -225,31 +223,55 @@ fn base_expression(definition: &ParameterDefinition) -> Option<Expression> {
     }
 }
 
-/// The records that can own a parameter, by id. The first record of an id
-/// answers for it.
-struct OwnerIndex<'a> {
-    ir: &'a CadIr,
-    features: HashMap<&'a FeatureId, &'a Feature>,
-    containers: HashMap<&'a ContainerId, &'a Container>,
-    /// Built for the first parameter that an attribute owns.
+/// The design records of a document by id. The first record of an id answers
+/// for it. Each arena is indexed by its first lookup.
+pub(crate) struct DesignIndex<'a> {
+    pub(crate) ir: &'a CadIr,
+    parameters: OnceCell<HashMap<&'a ParameterId, &'a DesignParameter>>,
+    features: OnceCell<HashMap<&'a FeatureId, &'a Feature>>,
+    containers: OnceCell<HashMap<&'a ContainerId, &'a Container>>,
     attributes: OnceCell<HashMap<&'a AttributeId, &'a SourceAttribute>>,
 }
 
-impl<'a> OwnerIndex<'a> {
-    fn new(ir: &'a CadIr) -> Self {
+impl<'a> DesignIndex<'a> {
+    pub(crate) fn new(ir: &'a CadIr) -> Self {
         Self {
             ir,
-            features: first_by_id(&ir.design.features, |feature| &feature.id),
-            containers: first_by_id(&ir.design.containers, Container::id),
+            parameters: OnceCell::new(),
+            features: OnceCell::new(),
+            containers: OnceCell::new(),
             attributes: OnceCell::new(),
         }
+    }
+
+    pub(crate) fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
+        self.parameters
+            .get_or_init(|| first_by_id(&self.ir.design.parameters, |parameter| &parameter.id))
+            .get(id)
+            .copied()
+    }
+
+    fn feature(&self, id: &FeatureId) -> Option<&'a Feature> {
+        self.features
+            .get_or_init(|| first_by_id(&self.ir.design.features, |feature| &feature.id))
+            .get(id)
+            .copied()
+    }
+
+    /// The name that a feature states, blank or not.
+    pub(crate) fn feature_name(&self, id: &FeatureId) -> Option<&'a str> {
+        self.feature(id)?.name.as_deref()
     }
 
     /// The name of a parameter's owner: a feature, container, or attribute.
     fn label(&self, owner: &ParameterOwner) -> Option<String> {
         let raw = match owner {
-            ParameterOwner::Feature(id) => self.features.get(id)?.name.as_deref(),
-            ParameterOwner::Container(id) => match self.containers.get(id)? {
+            ParameterOwner::Feature(id) => self.feature_name(id),
+            ParameterOwner::Container(id) => match self
+                .containers
+                .get_or_init(|| first_by_id(&self.ir.design.containers, Container::id))
+                .get(id)?
+            {
                 Container::Ordered { name, .. } | Container::Unordered { name, .. } => {
                     name.as_deref()
                 }
@@ -294,7 +316,7 @@ pub(crate) fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<S
 
 /// The parameter names that select `record`: its name, and its owner-
 /// qualified name where the owner has a name.
-fn parameter_names(owners: &OwnerIndex<'_>, record: &DesignParameter) -> Vec<String> {
+fn parameter_names(owners: &DesignIndex<'_>, record: &DesignParameter) -> Vec<String> {
     let Some(name) = record.name.as_ref().map(|name| name.as_str().to_owned()) else {
         return Vec::new();
     };
@@ -759,7 +781,7 @@ pub(crate) fn select_parameter(
         .iter()
         .filter(|record| scope.is_none_or(|scope| &record.scope == scope))
         .collect();
-    let owners = OwnerIndex::new(ir);
+    let owners = DesignIndex::new(ir);
     let candidates: Vec<Candidate> = records
         .iter()
         .map(|record| {
