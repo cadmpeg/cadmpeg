@@ -480,6 +480,33 @@ fn a_word_prefixed_thread_reads_the_full_length_flag_as_an_assumption() {
     }
 }
 
+#[test]
+fn an_external_extended_compact_thread_reads_the_full_length_flag_as_an_assumption() {
+    for (full_length, length, expected) in [(1, 0.0, true), (1, 0.2, true), (0, 0.4, false)] {
+        let fixture = Fixture {
+            full_length,
+            length,
+            ..Fixture::cosmetic()
+        };
+        let construction = fixture.decode_bytes_with_references(
+            &hole_owned(&fixture),
+            HOLE_OWNED_REFERENCES.to_vec(),
+            0.0,
+        );
+        assert_eq!(construction.is_some(), expected, "flag {full_length}");
+        let Some(construction) = construction else {
+            continue;
+        };
+        assert!(extended(&construction).external);
+        assert_eq!(construction.full_length, Some(true));
+        assert_eq!(
+            thread_full_length_loss(&hole_owned_scope(), &construction).map(|loss| loss.code),
+            Some(crate::loss::F3dLossCode::ThreadFullLengthAssumed.kind()),
+            "length {length}"
+        );
+    }
+}
+
 fn hole_owned_scope() -> DesignParameterScope {
     DesignParameterScope::empty(
         "f3d:test:extended-thread#100",

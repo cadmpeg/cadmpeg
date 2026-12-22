@@ -396,15 +396,23 @@ pub(super) fn thread_modeled_entries_loss(
     })
 }
 
-/// The loss of a full-length flag outside the extended prefix.
+/// The loss of a full-length flag in a compact form that states no internal
+/// thread.
 pub(super) fn thread_full_length_loss(
     scope: &DesignParameterScope,
     construction: &DesignThreadConstruction,
 ) -> Option<LossNote> {
-    (construction.extended.is_none() && construction.full_length == Some(true)).then(|| {
+    (construction.full_length == Some(true)
+        && matches!(construction.form, DesignThreadForm::CompactExtended(_))
+        && construction.external() != Some(false))
+    .then(|| {
         crate::loss::F3dLossCode::ThreadFullLengthAssumed.note(format!(
-            "Thread scope {} has the word-prefixed compact form and stores construction marker byte 1; it is read as a thread along the full face length, as in the extended forms (DR-142).",
-            scope.id
+            "Thread scope {} has {} and stores construction marker byte 1; it is read as a thread along the full face length, as in the extended compact form of an internal thread (DR-142).",
+            scope.id,
+            match construction.external() {
+                Some(_) => "the extended compact form of an external thread",
+                None => "the word-prefixed compact form",
+            }
         ))
     })
 }
