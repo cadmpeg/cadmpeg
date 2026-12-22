@@ -489,3 +489,59 @@ fn a_patch_keeps_the_edge_that_counting_design_references_selects() {
         assert_eq!(operand.resolved_edge_slot, Some(expected), "{kind:?}");
     }
 }
+
+/// The names of `a_patch_keeps_the_edge_that_counting_design_references_selects`
+/// with their entities bound in the entering state.
+#[test]
+fn an_executed_patch_keeps_the_edge_that_counting_design_references_selects() {
+    const OTHER_REFERENCE: u32 = DESIGN_REFERENCE + 1;
+    let mut topology = topology([21, TARGET, 23, 24]);
+    topology.persistent_subentity_tags = [
+        ("8", DESIGN_REFERENCE, AsmHistoricalEntityKind::Face, FACE),
+        ("6", DESIGN_REFERENCE, AsmHistoricalEntityKind::Edge, 21),
+        ("6", OTHER_REFERENCE, AsmHistoricalEntityKind::Edge, TARGET),
+        ("-3", DESIGN_REFERENCE, AsmHistoricalEntityKind::Edge, 23),
+    ]
+    .map(
+        |(token, reference, entity_kind, entity_ref)| AsmHistoricalPersistentSubentityTag {
+            entity_kind,
+            entity_ref,
+            selector: 1,
+            token: token.into(),
+            token_integer: 0,
+            design_references: vec![i64::from(reference)],
+            ordinal: 0,
+        },
+    )
+    .to_vec()
+    .into();
+    let one = &[DESIGN_REFERENCE][..];
+    let names = [
+        ("8", one),
+        ("6", &[DESIGN_REFERENCE, OTHER_REFERENCE][..]),
+        ("-3", one),
+        ("3", one),
+    ];
+    for (kind, expected) in [
+        (DesignFeatureKind::SurfacePatch, TARGET),
+        (DesignFeatureKind::SurfaceExtend, 23),
+    ] {
+        let mut records = decoded_with(
+            kind.clone(),
+            &names,
+            &crate::test_support::two_clause_edge_recipe::PROGRAM,
+        );
+        assert_eq!(records.operand.recipe_references.len(), 5);
+        let structure = records
+            .operand
+            .surface_patch_recipe_structure
+            .as_mut()
+            .unwrap();
+        for (clause, edges) in structure.clauses.iter_mut().zip([[1, 2], [2, 3]]) {
+            clause.face_reference_ordinals = vec![0];
+            clause.edge_reference_ordinals = edges;
+        }
+        let operand = bound_records(records, true, &topology);
+        assert_eq!(operand.resolved_edge_slot, Some(expected), "{kind:?}");
+    }
+}
