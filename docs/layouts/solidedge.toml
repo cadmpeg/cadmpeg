@@ -517,6 +517,81 @@ source = "spec"
 anchor = "| 292 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
 
 [[record]]
+name = "profile_extended"
+note = "The frame fields are shared with the profile record. The member and plane references have the extended offsets."
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
+section = "5.1"
+anchor = "An extended profile has the same frame fields and these references:"
+size = 312
+
+[[record.gap]]
+offset = 0
+size = 26
+note = "§5.1 states no field before the origin."
+
+[[record.field]]
+name = "origin"
+offset = 26
+type = "f64[3]"
+source = "spec"
+anchor = "| 26 | three `f64`: origin in model space |"
+
+[[record.field]]
+name = "normal"
+offset = 50
+type = "f64[3]"
+source = "spec"
+anchor = "| 50 | three `f64`: vector `A`, the plane normal |"
+
+[[record.field]]
+name = "x_axis"
+offset = 74
+type = "f64[3]"
+source = "spec"
+anchor = "| 74 | three `f64`: vector `B`, the local x axis |"
+
+[[record.gap]]
+offset = 98
+size = 50
+note = "§5.1 states no field between the local x axis and the profile-2d identifier."
+
+[[record.field]]
+name = "profile_2d"
+offset = 148
+type = "u32"
+source = "spec"
+anchor = "| 148 | `u32` identifier of the `CLSID_JProfile2d` object |"
+
+[[record.gap]]
+offset = 152
+size = 148
+note = "§5.1 states no field between the profile-2d identifier and the plane reference."
+
+[[record.field]]
+name = "plane_marker_a"
+offset = 300
+type = "u32"
+value = 0x10
+source = "spec"
+anchor = "| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
+
+[[record.field]]
+name = "plane_marker_b"
+offset = 304
+type = "u32"
+value = 0x80000000
+source = "spec"
+anchor = "| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
+
+[[record.field]]
+name = "plane"
+offset = 308
+type = "u32"
+source = "spec"
+anchor = "| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
+
+[[record]]
 name = "profile_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"

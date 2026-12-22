@@ -1067,6 +1067,9 @@ fn studio_in(
                 }
             }
         }
+        if dependencies.producers.is_empty() {
+            dependencies.producers = features::plane_bounds(feature, &history);
+        }
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
         }
