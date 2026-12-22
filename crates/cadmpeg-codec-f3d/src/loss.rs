@@ -160,6 +160,10 @@ pub(crate) enum F3dLossCode {
     /// Planar sketch-curve tails with two opaque bytes read a u32 lane of `1`
     /// as construction geometry.
     SketchCurveTailConstructionAssumed,
+    /// Planar sketch-line tails after two inline-typed point references, other
+    /// than the spline control-frame tail, are read with the pad and fields of
+    /// the eleven-byte reference tail.
+    SketchTypedCurveTailAssumed,
     /// Elliptical sketch curves without the tail form that states their
     /// construction lane are read as profile geometry.
     SketchEllipseConstructionAssumed,
@@ -1545,6 +1549,7 @@ impl F3dLossCode {
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
             Self::SketchCurveTailMarkerAssumed => "sketch.curve-tail-marker-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
+            Self::SketchTypedCurveTailAssumed => "sketch.typed-curve-tail-assumed",
             Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
@@ -2566,6 +2571,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchTypedCurveTailAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
             | Self::SketchOriginAssumed
@@ -3196,6 +3202,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchTypedCurveTailAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
             | Self::SketchOriginAssumed
@@ -3971,6 +3978,7 @@ mod tests {
                 "sketch.fixed-point-assumed",
                 "sketch.curve-tail-marker-assumed",
                 "sketch.curve-tail-construction-assumed",
+                "sketch.typed-curve-tail-assumed",
                 "sketch.ellipse-construction-assumed",
                 "sketch.fixed-line-assumed",
                 "sketch.origin-assumed",

@@ -9176,6 +9176,34 @@ Parsed by:
 | 40 | 4 | `flag_guard` | `u32` | little | spec | u32 `1` |
 | 44 | 1 | `construction_flag` | `u8` | little | spec | u8 construction flag |
 
+## `sketch_curve_control_frame_tail`
+
+Spec §3.1 · layout: byte offsets · size: 115 B
+
+Two inline-typed sketch-point references. Offsets are relative to the end of the analytic payload of the line or arc record.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `first_reference_marker` | `u8` | little | spec | 51-byte inline-typed references · value `1` |
+| 1 | 8 | `first_reference_record_index` | `u64` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
+| 9 | 4 | `first_reference_guid_length` | `u32` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `36` |
+| 13 | 36 | `first_reference_type_guid` | `bytes[36]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
+| 49 | 2 | `first_reference_zero_trailer` | `bytes[2]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
+| 51 | 1 | `second_reference_marker` | `u8` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `1` |
+| 52 | 8 | `second_reference_record_index` | `u64` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
+| 60 | 4 | `second_reference_guid_length` | `u32` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `36` |
+| 64 | 36 | `second_reference_type_guid` | `bytes[36]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
+| 100 | 2 | `second_reference_zero_trailer` | `bytes[2]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
+| 102 | 3 | `pad` | `bytes[3]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
+| 105 | 3 | `opaque` | `bytes[3]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
+| 108 | 1 | `tail_marker` | `u8` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `0` |
+| 109 | 4 | `lane` | `u32` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `0` |
+| 113 | 1 | `flag` | `u8` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `0` |
+| 114 | 1 | `trailer` | `u8` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `1` |
+
 ## `sketch_curve_short_tail_1_reference`
 
 Spec §3.1 · layout: byte offsets · size: 24 B
