@@ -114,7 +114,7 @@ fn output_losses_keyed(
     });
     let wrapper = "inventor:native:body#result";
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("pm_dc_feature_properties"),
@@ -169,10 +169,10 @@ fn output_losses_keyed(
         .collect::<Vec<_>>();
     let mut losses = Vec::new();
     charge(
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
         &ir,
         reads,
-        &[result],
-        &HashMap::from([(wrapper.to_owned(), body.id)]),
+        (&[result], &HashMap::from([(wrapper.to_owned(), body.id)])),
         &held,
         ResultKeys {
             history: &history,

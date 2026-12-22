@@ -69,7 +69,7 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
     }
     .store(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("sldprt")),
     )
     .unwrap();
     read.parameters.push(Parameter {
@@ -269,7 +269,7 @@ fn direct_native_design_losses_match_append_design_losses() {
     native
         .store(
             &ctx,
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("sldprt")),
         )
         .unwrap();
 

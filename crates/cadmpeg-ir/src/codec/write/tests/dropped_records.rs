@@ -442,7 +442,7 @@ fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
     ir.design.parameters.push(negated_parameter("kept", 1));
     let target = ir.design.parameters[0].id.to_string();
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records(
             "needs",
             vec![crate::NativeRecord::new(
@@ -466,7 +466,7 @@ fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
     let (omitted, written) = written_with_losses(&read, "native.records-omitted");
     assert!(written
         .native
-        .namespace("test")
+        .namespace_any("test")
         .is_none_or(|namespace| namespace.arenas().values().all(Vec::is_empty)));
     assert_eq!(written.geometry.faces.len(), ir.geometry.faces.len());
     assert_eq!(

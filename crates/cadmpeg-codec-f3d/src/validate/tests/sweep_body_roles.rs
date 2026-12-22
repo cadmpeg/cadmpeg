@@ -40,7 +40,12 @@ fn sweep_body_roles_preserve_group_frames_and_operation_contracts() {
                 native.design_construction_operand_groups[0].operand_role =
                     DesignConstructionOperandRole::Other(role);
                 let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-                let ctx = super::super::Ctx::new(&ir, &native, decode);
+                let ctx = super::super::Ctx::new(
+                    &ir,
+                    &native,
+                    decode,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                );
                 let mut findings = Vec::new();
                 super::super::construction_operands::validate_construction_operand_groups(
                     &ctx,
@@ -62,7 +67,12 @@ fn sweep_body_roles_preserve_group_frames_and_operation_contracts() {
                     group.operand_role = DesignConstructionOperandRole::Other(operand_role);
                     native.design_construction_operand_groups.push(group);
                 }
-                let ctx = super::super::Ctx::new(&ir, &native, decode);
+                let ctx = super::super::Ctx::new(
+                    &ir,
+                    &native,
+                    decode,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                );
                 super::super::path_features::validate_path_feature_operand_roles(
                     &ctx,
                     &mut findings,
@@ -77,7 +87,12 @@ fn sweep_body_roles_preserve_group_frames_and_operation_contracts() {
                 );
                 if operation == DesignExtrudeOperation::NewBody {
                     native.design_construction_operand_groups.remove(0);
-                    let ctx = super::super::Ctx::new(&ir, &native, decode);
+                    let ctx = super::super::Ctx::new(
+                        &ir,
+                        &native,
+                        decode,
+                        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                    );
                     let mut findings = Vec::new();
                     super::super::path_features::validate_path_feature_operand_roles(
                         &ctx,
@@ -86,7 +101,12 @@ fn sweep_body_roles_preserve_group_frames_and_operation_contracts() {
                     assert!(findings.is_empty());
                 }
                 native.design_construction_operand_groups.push(template);
-                let ctx = super::super::Ctx::new(&ir, &native, decode);
+                let ctx = super::super::Ctx::new(
+                    &ir,
+                    &native,
+                    decode,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                );
                 let mut findings = Vec::new();
                 super::super::path_features::validate_path_feature_operand_roles(
                     &ctx,
@@ -135,7 +155,12 @@ fn sweep_findings_with_unclosed(
             native.design_construction_operand_groups.push(group);
         }
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
         findings.len()

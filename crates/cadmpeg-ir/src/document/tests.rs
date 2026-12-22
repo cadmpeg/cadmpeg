@@ -1137,7 +1137,7 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
         );
     }
     ir.native
-        .namespace_mut(crate::codec_id!("test"))
+        .namespace_any_mut(crate::codec_id!("test"))
         .arenas_mut()
         .insert(
             cadmpeg_core::text::NonBlankString::new("items").unwrap(),
@@ -1147,7 +1147,7 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
     serial.finalize_on(1);
     ir.finalize_on(4);
     assert_eq!(ir, serial);
-    let sorted = &ir.native.namespace("test").unwrap().arenas()["items"];
+    let sorted = &ir.native.namespace_any("test").unwrap().arenas()["items"];
     assert_eq!(
         sorted[0].field("nested"),
         Some(cadmpeg_core::json!([[1, 0.0]]))
@@ -1182,7 +1182,7 @@ fn repeated_ids_parallel_matches_serial() {
         );
     }
     ir.native
-        .namespace_mut(crate::codec_id!("test"))
+        .namespace_any_mut(crate::codec_id!("test"))
         .arenas_mut()
         .insert(
             cadmpeg_core::text::NonBlankString::new("items").unwrap(),
