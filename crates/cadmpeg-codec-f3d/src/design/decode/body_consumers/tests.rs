@@ -175,3 +175,45 @@ fn the_item_that_names_a_removal_scope_consumes_its_bodies() {
         }
     }
 }
+
+/// A `RemoveBody` scope that a timeline record lists is an item of its own,
+/// and a scope that two items name belongs to neither.
+#[test]
+fn a_listed_removal_scope_and_one_with_two_owners_belong_to_no_other_item() {
+    const REMOVAL: u64 = 40;
+    let combine = (COMBINE_TYPE_GUID, 70_u32);
+    let paste = (PASTE_BODIES_TYPE_GUID, 71);
+    let timeline = (FEATURE_TIMELINE_TYPE_GUID, 72);
+    for (named_by, consumers) in [
+        (&[combine][..], &[REMOVAL, 70][..]),
+        (&[combine, timeline][..], &[REMOVAL][..]),
+        (&[combine, paste][..], &[REMOVAL][..]),
+        (
+            &[(COMBINE_TYPE_GUID, 70), (COMBINE_TYPE_GUID, 71)][..],
+            &[REMOVAL][..],
+        ),
+    ] {
+        let (mut bytes, mut meta) = source(REMOVE_BODY_TYPE_GUID, true, false, false);
+        for (guid, record) in named_by {
+            let start = bytes.len();
+            indexed_header(&mut bytes, *b"259", *record);
+            bytes.extend_from_slice(&[0; 10]);
+            local(&mut bytes, REMOVAL);
+            meta.types.push(design_type(
+                guid,
+                None,
+                2,
+                "Fusion",
+                vec![u64::from(*record)],
+            ));
+            meta.records.push(primary_record(u64::from(*record), start));
+        }
+        let consumed =
+            consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap();
+        assert_eq!(
+            consumed,
+            HashMap::from([(50, consumers.iter().copied().collect())]),
+            "{named_by:?}"
+        );
+    }
+}

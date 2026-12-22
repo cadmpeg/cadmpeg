@@ -9,6 +9,7 @@ use cadmpeg_core::CodecError;
 
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;
+use crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID;
 use crate::design::decode::scopes::base_feature::{
     BODY_TO_COMPONENT_TYPE_GUID, PASTE_BODIES_TYPE_GUID,
 };
@@ -236,10 +237,12 @@ fn consumed_nodes(
     Ok(consumed)
 }
 
-/// The timeline item that owns each `RemoveBody` scope: the `Combine`,
-/// Boundary Fill, paste, or body-to-component record that names the scope by a
-/// same-segment reference. A paste or body-to-component object stands in the
-/// timeline as the `Base Feature` scope that it owns, which is listed too.
+/// The timeline item that owns each `RemoveBody` scope that no timeline
+/// record lists: the one `Combine`, Boundary Fill, paste, or body-to-component
+/// record that names the scope by a same-segment reference. A scope that
+/// several of these records name has no owner. A paste or body-to-component
+/// object stands in the timeline as the `Base Feature` scope that it owns,
+/// which is given too.
 fn removal_items(
     bytes: &[u8],
     meta: &MetaStream,
@@ -250,33 +253,46 @@ fn removal_items(
             types.iter().any(|kind| kind.eq_ignore_ascii_case(guid))
         })
     };
-    let removals = of(&[REMOVE_BODY_TYPE_GUID]);
-    let mut owners = HashMap::<u64, BTreeSet<u64>>::new();
+    let named_by = |record: u64| {
+        frames
+            .get(&record)
+            .and_then(|frame| bytes.get(frame.start..frame.member_end))
+            .map(|record| {
+                (0..record.len())
+                    .filter_map(|mut at| Some(take_reference(record, &mut at)?.into_local()?.0))
+                    .collect::<HashSet<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let mut removals = of(&[REMOVE_BODY_TYPE_GUID]);
     if removals.is_empty() {
-        return owners;
+        return HashMap::new();
+    }
+    for timeline in of(&[FEATURE_TIMELINE_TYPE_GUID]) {
+        let listed = named_by(timeline);
+        removals.retain(|removal| !listed.contains(removal));
     }
     let placements = of(&BODY_PLACEMENT_TYPE_GUIDS);
     let base_features = of(&[BASE_FEATURE_TYPE_GUID]);
     let items = of(&[COMBINE_TYPE_GUID, BOUNDARY_FILL_TYPE_GUID]);
+    let mut owners = HashMap::<u64, Vec<BTreeSet<u64>>>::new();
     for item in items.union(&placements) {
-        let Some(record) = frames
-            .get(item)
-            .and_then(|frame| bytes.get(frame.start..frame.member_end))
-        else {
-            continue;
-        };
-        let targets = (0..record.len())
-            .filter_map(|mut at| Some(take_reference(record, &mut at)?.into_local()?.0))
-            .collect::<HashSet<_>>();
-        for removal in targets.intersection(&removals) {
-            let owner = owners.entry(*removal).or_default();
-            owner.insert(*item);
-            if placements.contains(item) {
-                owner.extend(targets.intersection(&base_features));
-            }
+        let named = named_by(*item);
+        let mut owner = BTreeSet::from([*item]);
+        if placements.contains(item) {
+            owner.extend(named.intersection(&base_features));
+        }
+        for removal in named.intersection(&removals) {
+            owners.entry(*removal).or_default().push(owner.clone());
         }
     }
     owners
+        .into_iter()
+        .filter_map(|(removal, owners)| {
+            let [owner]: [BTreeSet<u64>; 1] = owners.try_into().ok()?;
+            Some((removal, owner))
+        })
+        .collect()
 }
 
 fn browser_node(
