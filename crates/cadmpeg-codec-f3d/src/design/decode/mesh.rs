@@ -1812,6 +1812,28 @@ fn mesh_diagnostic(message: std::fmt::Arguments<'_>) -> CodecError {
     CodecError::Malformed(message.to_string())
 }
 
+/// Refuse a mesh graph that leaves records of a kind unused. The message lists
+/// the records of each kind in ascending order.
+fn no_mesh_leftovers(
+    stream: &str,
+    mut leftovers: [(&'static str, Vec<u32>); 6],
+) -> Result<(), CodecError> {
+    if leftovers.iter().all(|(_, records)| records.is_empty()) {
+        return Ok(());
+    }
+    let lists = leftovers
+        .iter_mut()
+        .map(|(kind, records)| {
+            records.sort_unstable();
+            format!("{kind} {records:?}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(mesh_diagnostic(format_args!(
+        "F3D Design mesh graph leftovers in {stream}: {lists}"
+    )))
+}
+
 fn mesh_collection_indices(collections: &[MeshCollectionRecord]) -> HashSet<u32> {
     let mut indices = HashSet::new();
     for collection in collections {
@@ -2347,20 +2369,17 @@ where
     scopes.retain(|_, scope| !scope.body_records.is_empty());
     entry_names.retain(|index, _| !used_entries.contains(index));
     guids.retain(|index, _| !used_guids.contains(index));
-    if !entry_names.is_empty()
-        || !guids.is_empty()
-        || !bodies.is_empty()
-        || !texture_tables.is_empty()
-        || !wrappers.is_empty()
-        || !scopes.is_empty()
-    {
-        return Err(mesh_diagnostic(format_args!(
-            "F3D Design mesh graph leftovers in {stream}: entry names {:?}, GUIDs {:?}, bodies {:?}, textures {:?}, wrappers {:?}, scopes {:?}",
-            entry_names.keys().collect::<Vec<_>>(), guids.keys().collect::<Vec<_>>(),
-            bodies.keys().collect::<Vec<_>>(), texture_tables.keys().collect::<Vec<_>>(),
-            wrappers.keys().collect::<Vec<_>>(), scopes.keys().collect::<Vec<_>>()
-        )));
-    }
+    no_mesh_leftovers(
+        &stream,
+        [
+            ("entry names", entry_names.into_keys().collect()),
+            ("GUIDs", guids.into_keys().collect()),
+            ("bodies", bodies.into_keys().collect()),
+            ("textures", texture_tables.into_keys().collect()),
+            ("wrappers", wrappers.into_keys().collect()),
+            ("scopes", scopes.into_keys().collect()),
+        ],
+    )?;
     Ok(features)
 }
 
