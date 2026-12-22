@@ -229,7 +229,8 @@ fn bound_fixture(
     bound_fixture_with_losses(fixture).0
 }
 
-/// `bound_fixture` with the losses of its profile geometry work.
+/// `bound_fixture` with the losses of its profile geometry work and of the
+/// binding.
 fn bound_fixture_with_losses(
     fixture: (
         Sketch,
@@ -256,7 +257,7 @@ fn bound_placed_fixture(
     let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
     let mut extrusion = crate::test_support::extrusion::new_body(&scopes[0], profile);
     extrusion.travel.operation = DesignExtrudeOperation::Cut;
-    crate::test_support::with_decode_context(|ctx| {
+    let bound = crate::test_support::with_decode_context(|ctx| {
         let sketches = [sketch];
         bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
@@ -291,7 +292,9 @@ fn bound_placed_fixture(
     })
     .unwrap();
     assert_eq!(extrusion.inferred, work.assumptions() != 0);
-    (extrusion.profile, work.losses())
+    let mut losses = work.losses();
+    losses.extend(bound);
+    (extrusion.profile, losses)
 }
 
 #[test]

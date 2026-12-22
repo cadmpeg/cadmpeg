@@ -263,11 +263,39 @@ fn each_entry_names_its_piece_in_the_partition_of_its_own_ring() {
         }
     }
     let hole = Shape::Circle((14.0, 5.0), 2.0);
-    for (fields, regions) in [([1, 1, 1], Some(1)), ([1, 1, 2], None), ([1, 2, 2], None)] {
+    for (fields, regions) in [
+        ([1, 1, 1], Some(1)),
+        ([0, 1, 1], None),
+        ([1, 1, 2], None),
+        ([1, 2, 2], None),
+    ] {
         assert_eq!(
             read_sketch(SIDES, WHOLE_SIDES, Some((hole, fields)), &divider),
             regions,
             "hole fields {fields:?}"
+        );
+    }
+}
+
+#[test]
+fn the_direction_and_the_piece_of_each_entry_tell_the_parts_of_two_circles_apart() {
+    let shapes = [
+        (Shape::Circle((8.0, 5.0), 4.0), OLDER),
+        (Shape::Circle((12.0, 5.0), 4.0), OLDER),
+        (Shape::Line((-4.0, 5.0), (24.0, 5.0)), LATER),
+    ];
+    for (left, right, regions) in [
+        ([0, 1, 2], [0, 2, 2], Some(1)),
+        ([0, 2, 2], [1, 2, 2], Some(1)),
+        ([1, 1, 2], [0, 1, 2], Some(1)),
+        ([0, 1, 2], [1, 2, 2], None),
+        ([0, 1, 2], [0, 1, 2], None),
+        ([0, 1, 1], [0, 2, 2], None),
+    ] {
+        assert_eq!(
+            read_group(SIDES, None, &shapes, &[vec![(5, left), (6, right)]], &[]),
+            regions,
+            "left {left:?}, right {right:?}"
         );
     }
 }

@@ -6,13 +6,14 @@ use super::{
     DesignParameterScope, EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
 };
-use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use std::collections::{BTreeSet, HashSet};
 
 /// The curves of one stored loop, each with its traversal and its piece
@@ -257,41 +258,64 @@ fn resolve(
         else {
             return Ok(None);
         };
-        if !selected.identity_unique
-            || selected.crossing_runs_assumed()
+        if selected.crossing_runs_assumed()
             || selected.assumptions.coincident
             || selected.assumptions.island_absence
             || selected.assumptions.coincident_circle_piece
         {
             return Ok(None);
         }
-        let [region] = selected.regions.as_slice() else {
-            return Ok(None);
-        };
-        let SketchProfileRegion::Trimmed {
+        let [SketchProfileRegion::Trimmed {
             outer_boundary,
             hole_boundaries,
-        } = region
+        }] = selected.regions.as_slice()
         else {
             return Ok(None);
         };
-        let holes = hole_boundaries
+        let Some(outer) = whole_curve_joined(outer_boundary) else {
+            return Ok(None);
+        };
+        let Some(holes) = hole_boundaries
             .iter()
-            .map(|hole| hole.to_vec())
-            .collect::<Vec<_>>();
+            .map(|hole| whole_curve_joined(hole))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(None);
+        };
         // A piece whose ends lie between two cuts of the complete Sketch has
         // no neutral fragment.
         if work
-            .trimmed_sketch_region(sketch, entities, outer_boundary, &holes, tolerance)
+            .trimmed_sketch_region(sketch, entities, &outer, &holes, tolerance)
             .is_none()
         {
             return Ok(None);
         }
-        if !regions.contains(region) {
-            regions.push(region.clone());
+        let Ok(region) = SketchProfileRegion::trimmed(outer, holes) else {
+            return Ok(None);
+        };
+        if !regions.contains(&region) {
+            regions.push(region);
         }
     }
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
+}
+
+/// `ring`, with one use of the whole curve when one closed curve makes the
+/// ring. The arrangement divides such a curve at points that no curve cuts.
+fn whole_curve_joined(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBoundaryUse>> {
+    let first = ring.first()?;
+    if ring.len() == 1 || ring.iter().any(|use_| use_.entity != first.entity) {
+        return Some(ring.to_vec());
+    }
+    let ends = ring
+        .iter()
+        .flat_map(|use_| use_.parameter_range.endpoints());
+    let low = ends.clone().fold(f64::INFINITY, f64::min);
+    let high = ends.fold(f64::NEG_INFINITY, f64::max);
+    Some(vec![SketchProfileBoundaryUse {
+        parameter_range: DirectedParameterRange::new([low, high]).ok()?,
+        ..first.clone()
+    }])
 }
 
 /// The curves of an exterior loop and of each hole loop.
