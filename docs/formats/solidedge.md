@@ -296,9 +296,10 @@ Older type declarations use `PartObject`, `GrouFeatureObject`,
 `JMPartOwner` and `JMPartReference Object` for `CLSID_JMPart`,
 `CLSID_JMGroup`, `CLSID_JMPartOwner` and `CLSID_JMPartReference`.
 `ReferencePlaneObject` keeps its name.
-`Pattern Profile Object`, `JDim Object`, `Hole Data Holder` and
-`TopologyProxyObject` use `CLSID_JPatternProfile`, `CLSID_JDim`,
-`CLSID_JMHolePropData` and `CLSID_JMTopologyProxy` layouts under
+`Pattern Profile Object`, `JDim Object`, `Hole Data Holder`,
+`TopologyProxyObject` and `Construction object` use `CLSID_JPatternProfile`,
+`CLSID_JDim`, `CLSID_JMHolePropData`, `CLSID_JMTopologyProxy` and
+`CLSID_JMConstruction` layouts under
 `feature.legacy-operands-assumed`.
 `Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
 `Arc Object`, `Hole2d Object`, `ReferenceAxisObject` and
@@ -328,6 +329,19 @@ from the `CLSID_JMPartOwner` object (§4.3). When that object does not state it,
 the decoder charges `feature.rollback-unread`. The decoder reads the
 suppressed state of an older object at the offsets of §4.3 under
 `feature.legacy-operands-assumed`.
+
+A predecessor can be a construction object (§12.1). The object stores a
+`u32` byte count, then an ASCII function name that starts with `JM` and ends
+with one zero byte. Its predecessor identifier is at the same offset,
+function-name end + 40. The object is a member of the chain and has its own
+place in the feature order. The decoder adds each construction object that a
+predecessor link reaches, and applies the chain rules to parts and
+construction objects together. A construction object that does not have
+exactly one such name, or that ends before the slot, starts the chain. The
+decoder names these assumptions in the text of `feature.chain-assumed`. Two
+features with one construction object as predecessor are a branch.
+Groups and construction objects that have no place in the chain are not
+stated; the loss text gives their number.
 
 A group replaces its carrier part in the chain. In the navigator form,
 the carrier identifier is at group offset 106 (§8.1). Older group forms
@@ -856,9 +870,11 @@ The 325-byte dimension form stores marker `1` at offset 92, target `T`
 at 96, repeated target `T` at 138, and the `f64` value at 142.
 The 289-byte form stores marker `1` at 88, target `T` at 92, repeated
 target `T` at 126, and the `f64` value at 130. The target must be nonzero.
-These forms require the stated object length. Their values supply round
-radii in metres. The older operand class mapping reports
-`feature.legacy-operands-assumed`.
+The decoder reads a 332-byte object with the offsets of the 325-byte form,
+and a 296-byte object with the offsets of the 289-byte form. These forms
+require one of the stated object lengths. Their values supply round radii
+and finite extrusion depths in metres. The older operand class mapping
+reports `feature.legacy-operands-assumed`.
 
 ### 7.2 Holes
 
