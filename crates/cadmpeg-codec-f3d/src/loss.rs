@@ -449,8 +449,9 @@ pub(crate) enum F3dLossCode {
     /// A Revolve plane target is read from the `WorkPlane` scope at the record after its selection identity.
     FeatureRevolvePlaneWorkPlaneAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
-    /// A circular pattern assumes equal spacing, or a partial-turn 130-byte
-    /// axis separator that does not reverse the direction of travel.
+    /// A circular pattern assumes equal spacing and, on a partial turn with a
+    /// 130-byte axis record, a separator byte that does not reverse the
+    /// direction of travel.
     FeatureCircularPatternControlsAssumed,
     /// A rectangular-pattern payload's seed kind or body references disagree
     /// with its seed group, whose seeds are kept.
