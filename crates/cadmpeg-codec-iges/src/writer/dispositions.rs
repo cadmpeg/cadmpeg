@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::codec::write::{NativeDisposition, NativeDispositions};
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::native::bytes::NativeBytes;
-use cadmpeg_ir::native::{NativeNamespace, NativeRecord};
+use cadmpeg_ir::native::{NativeNamespace, NativeRecord, NativeToken};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
@@ -155,13 +155,14 @@ pub(super) fn color_definition_sequence(id: &str) -> Option<u32> {
 /// entities it emitted. An arena this declares nothing for is dropped, and
 /// the export wrapper charges every dropped record.
 pub(super) fn native_dispositions(
+    token: NativeToken,
     ir: &CadIr,
     synthesis: &Synthesis,
     version: crate::IgesVersion,
 ) -> NativeDispositions {
     let entities = synthesis.entities.as_slice();
     let mut native = NativeDispositions::dropped("which the semantic writer does not encode");
-    let Some(namespace) = ir.native.namespace("iges") else {
+    let Some(namespace) = ir.native.own(token) else {
         return native;
     };
     for arena in REGENERATED_NATIVE_ARENAS {
@@ -170,7 +171,7 @@ pub(super) fn native_dispositions(
     for (arena, reason) in DROPPED_NATIVE_ARENAS {
         native.drop_arena("iges", arena, reason);
     }
-    let sources = Sources::new(ir, namespace);
+    let sources = Sources::new(token, ir, namespace);
     let held = Held::of(&sources, entities);
     let reasons = Reasons::new(ir, &sources, &held, entities);
     let mut drops = BTreeMap::<String, &'static str>::new();
@@ -254,12 +255,12 @@ struct Sources<'a> {
 }
 
 impl<'a> Sources<'a> {
-    fn new(ir: &'a CadIr, namespace: &'a NativeNamespace) -> Self {
+    fn new(token: NativeToken, ir: &'a CadIr, namespace: &'a NativeNamespace) -> Self {
         let mut records = BTreeMap::new();
         let mut pointers = BTreeMap::new();
         let mut degenerate_lines = BTreeSet::new();
         let mut unsequenced = Vec::new();
-        let global = super::source_global::source_global_bytes(ir)
+        let global = super::source_global::source_global_bytes(token, ir)
             .and_then(|bytes| crate::global::resolved(&bytes));
         for record in namespace.arenas().get("entities").into_iter().flatten() {
             let Some(sequence) = directory_sequence(record) else {

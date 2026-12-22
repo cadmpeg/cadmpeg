@@ -7,6 +7,7 @@ use super::selection::Picked;
 pub(super) enum End {
     Blind,
     ThroughAll,
+    Datum,
     Face(Picked),
 }
 

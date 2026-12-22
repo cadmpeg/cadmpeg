@@ -35,7 +35,7 @@ use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{edge_line, edge_selection};
+use crate::proxy::{edge_line, sheet_edges, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The function of a flange.
@@ -183,18 +183,13 @@ impl Slots<'_, '_> {
         Ok(bound.contains(&slot(self.object, self.end, after)?))
     }
 
-    fn edges(&self) -> Result<OrderedSelection, String> {
+    fn edges(&self) -> Result<(OrderedSelection, bool), String> {
         let id = slot(self.object, self.end, flange_slots::EDGE)?;
         let (proxy, class) = named(self.cluster, self.types, id, "edge")?;
         if class != PROXY_CLASS {
             return Err(format!("the edge object is of class {class}"));
         }
-        let (selection, stated) = edge_selection(&proxy);
-        if stated {
-            Ok(selection)
-        } else {
-            Err("the edge object does not store a straight edge".to_owned())
-        }
+        sheet_edges(&proxy)
     }
 
     /// The length of the stored edge, in millimetres.
@@ -432,10 +427,18 @@ fn flange(
     bound: &BTreeSet<u32>,
     losses: &mut Losses<'_>,
 ) -> SheetMetal {
-    let edges = slots.edges().unwrap_or_else(|reason| {
-        reported(losses, object, &reason);
-        unread_edges()
-    });
+    let edges = match slots.edges() {
+        Ok((edges, stated)) => {
+            if !stated {
+                reported(losses, object, UNREAD_EDGE_RECORD);
+            }
+            edges
+        }
+        Err(reason) => {
+            reported(losses, object, &reason);
+            unread_edges()
+        }
+    };
     let height_datum = take(
         losses,
         object,

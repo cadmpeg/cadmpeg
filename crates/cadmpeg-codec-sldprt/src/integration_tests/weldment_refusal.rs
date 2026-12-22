@@ -67,7 +67,12 @@ fn malformed_optional_weldment_keeps_the_primary_model_and_whole_source() {
     assert!(loss
         .message
         .contains("part parasolid-streams \"ThirdPty/WELDMENT_STORAGE\""));
-    assert!(decoded.ir().native.0["sldprt"].arenas()["unknowns"]
+    assert!(decoded
+        .ir()
+        .native
+        .namespace_any("sldprt")
+        .unwrap()
+        .arenas()["unknowns"]
         .iter()
         .any(|stub| loss.message.contains(&format!(" record={}: ", stub.id()))));
     let records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();

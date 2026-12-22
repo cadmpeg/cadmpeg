@@ -21,6 +21,7 @@ mod cam;
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_ir::native::NativeToken;
 
 use cadmpeg_core::container::ContainerRole;
 
@@ -830,6 +831,7 @@ fn design_projection_gaps(
 
 fn refresh_parameter_unit_loss(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
@@ -839,7 +841,7 @@ fn refresh_parameter_unit_loss(
     else {
         return Ok(());
     };
-    let Some(namespace) = ir.native.namespace("f3d") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(());
     };
     let typed = ir
@@ -1509,6 +1511,7 @@ impl NativeCompact {
 /// State shared by every finalization path for one decoded F3D member.
 #[derive(Debug)]
 struct DecodeSessionState {
+    token: NativeToken,
     admitted_entities: u64,
     report_scope: crate::report::ReportScope,
     model_body_count: Option<usize>,
@@ -1653,6 +1656,7 @@ impl FinalizePath {
 struct F3dDecodeSession<'a> {
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     ctx: &'a DecodeContext<'a>,
+    token: NativeToken,
     scan: &'a ContainerScan<'a>,
     native: F3dNative,
     ir: CadIr,
@@ -1688,6 +1692,7 @@ impl<'a> F3dDecodeSession<'a> {
         session_state: DecodeSessionState,
     ) -> Result<(Self, SessionPath), CodecError> {
         let DecodeSessionState {
+            token,
             admitted_entities: _,
             report_scope,
             model_body_count,
@@ -1797,6 +1802,7 @@ impl<'a> F3dDecodeSession<'a> {
             Self {
                 given_up,
                 ctx,
+                token,
                 scan,
                 native,
                 ir,
@@ -1832,6 +1838,7 @@ impl<'a> F3dDecodeSession<'a> {
         brep_outcome: &ModelBrepOutcome,
     ) -> Result<(Self, SessionPath), CodecError> {
         let DecodeSessionState {
+            token,
             admitted_entities,
             report_scope,
             model_body_count,
@@ -1869,6 +1876,7 @@ impl<'a> F3dDecodeSession<'a> {
             Self {
                 given_up,
                 ctx,
+                token,
                 scan,
                 native,
                 ir,
@@ -2807,7 +2815,7 @@ impl<'a> F3dDecodeSession<'a> {
         let records = geometry
             .as_ref()
             .map(|index| index.annotation_records.as_slice());
-        let namespace = self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        let namespace = self.ir.native.own_mut(self.token);
         let annotations = if ctx.wants_native("f3d") {
             let mut f3d_namespace = std::mem::take(namespace);
             let compact = self.native_compact;
@@ -2832,7 +2840,7 @@ impl<'a> F3dDecodeSession<'a> {
                 (stored, handle.join().unwrap_or_else(|_| annotate()))
             });
             stored?;
-            *self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")) = f3d_namespace;
+            *self.ir.native.own_mut(self.token) = f3d_namespace;
             annotations?
         } else {
             self.native.store_projection_inputs(
@@ -2868,6 +2876,7 @@ impl<'a> F3dDecodeSession<'a> {
             self.ir,
             self.report,
             RetainedArtifacts {
+                token: self.token,
                 given_up: self.given_up,
                 annotations,
                 unknowns: self.unknowns,
@@ -2895,12 +2904,14 @@ pub(crate) struct StandalonePrepared<'a> {
 
 pub(crate) fn start_standalone<'h>(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan<'_>,
     buffers: &mut container::ProjectionBuffers<'_, 'h>,
 ) -> Result<StandalonePrepared<'h>, CodecError> {
     let mut decoded = standalone(
         std::mem::take(&mut buffers.solved),
         ctx,
+        token,
         scan,
         NativeCompact::Standalone,
     )?;
@@ -2923,6 +2934,7 @@ pub(crate) fn start_standalone<'h>(
 
 pub(crate) fn finish_standalone(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     source_image: &[u8],
     prepared: StandalonePrepared<'_>,
 ) -> Result<Decoded, CodecError> {
@@ -2933,6 +2945,7 @@ pub(crate) fn finish_standalone(
     } = prepared;
     let mut decoded = project_document(
         ctx,
+        token,
         decoded,
         body_tails,
         crate::design_v11::states::HistorySource::Standalone(&histories),
@@ -2940,17 +2953,19 @@ pub(crate) fn finish_standalone(
     drop(histories);
     decoded.clear_projection_inputs();
     decoded.retain_image(source_image)?;
-    compact_source_backed_native(&mut decoded.ir, &mut decoded.source_fidelity);
+    compact_source_backed_native(token, &mut decoded.ir, &mut decoded.source_fidelity);
     Ok(decoded.into_decoded())
 }
 
 pub(crate) fn decode_scanned_single(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan<'_>,
 ) -> Result<Decoded, CodecError> {
     let mut decoded = standalone(
         std::collections::BTreeMap::new(),
         ctx,
+        token,
         scan,
         NativeCompact::Off,
     )?;
@@ -2961,6 +2976,7 @@ pub(crate) fn decode_scanned_single(
     );
     let mut decoded = project_document(
         ctx,
+        token,
         decoded,
         body_tails,
         crate::design_v11::states::HistorySource::Member(scan),
@@ -2972,11 +2988,13 @@ pub(crate) fn decode_scanned_single(
 fn standalone(
     solved: std::collections::BTreeMap<String, Box<[u8]>>,
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan<'_>,
     native_compact: NativeCompact,
 ) -> Result<AuthoredDecoded, CodecError> {
     let mut decoded = decode_scanned_document(
         ctx,
+        token,
         scan,
         crate::report::ReportScope::Standalone,
         solved,
@@ -2984,18 +3002,21 @@ fn standalone(
     )?;
     joint_descent::bind_standalone_joints(
         ctx,
+        token,
         &mut decoded.ir,
         &mut decoded.joints,
         &mut decoded.body.losses,
     )?;
     let poses = crate::xref_compose::operation_pose::collect(
         ctx,
+        token,
         scan,
         &decoded.ir,
         &mut decoded.body.losses,
     )?;
     let (_, operation_protected) = crate::xref_compose::operation_pose::project_protected(
         ctx,
+        token,
         &mut decoded.ir,
         &poses,
         &std::collections::BTreeSet::new(),
@@ -3003,17 +3024,20 @@ fn standalone(
     )?;
     crate::design::assembly::rigid_group_poses::state_member_poses(
         ctx,
+        token,
         &mut decoded.ir,
         &decoded.joints,
         &operation_protected,
         &std::collections::BTreeMap::new(),
         &mut decoded.body.losses,
     )?;
-    let has_scene = crate::scene::collect(ctx, scan, &mut decoded.ir, &mut decoded.body.losses)?;
+    let has_scene =
+        crate::scene::collect(ctx, token, scan, &mut decoded.ir, &mut decoded.body.losses)?;
     if has_scene {
-        let sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
+        let sources = crate::scene::sources(ctx, token, scan, &decoded.ir)?;
         crate::scene::bind(
             ctx,
+            token,
             &mut decoded.ir,
             &sources,
             &std::collections::BTreeMap::new(),
@@ -3022,13 +3046,14 @@ fn standalone(
     }
     let owned = crate::tree::own_once(
         ctx,
+        token,
         &mut decoded.ir,
         &mut decoded.joints,
         &mut decoded.records.design_parameter_scopes,
         &std::collections::BTreeMap::new(),
     )?;
     decoded.body.losses.extend(owned.losses);
-    let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
+    let root_identity = crate::tree::state_root_definition(ctx, token, &mut decoded.ir)?;
     decoded.body.losses.extend(root_identity);
     crate::design::decode::units::state_document_units(
         scan,
@@ -3057,6 +3082,7 @@ fn projection_tails(
 
 fn project_document(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     mut decoded: AuthoredDecoded,
     body_tails: ProjectionTails,
     histories: crate::design_v11::states::HistorySource<'_>,
@@ -3083,11 +3109,12 @@ fn project_document(
         |ir, losses| {
             projected = crate::design_v11::project(
                 ctx,
+                token,
                 ir,
                 depth,
-                &decoded.joints,
                 &std::collections::HashMap::new(),
                 crate::design_v11::Reads {
+                    scope_joints: &decoded.joints,
                     document: Some(sources),
                     walk: Some(&walk),
                     retain_member_scopes: false,
@@ -3111,7 +3138,7 @@ fn project_document(
         &mut decoded.body.coverage,
         projected.line_endpoints,
     );
-    refresh_parameter_unit_loss(ctx, &decoded.ir, &mut decoded.body.losses)?;
+    refresh_parameter_unit_loss(ctx, token, &decoded.ir, &mut decoded.body.losses)?;
     decoded.source_fidelity.attach_native_unknown_records(
         &mut decoded.ir,
         "f3d",
@@ -3123,7 +3150,7 @@ fn project_document(
         &mut decoded.source_fidelity.annotations,
         projected.marks,
     )?;
-    release_projection_inputs(ctx, &mut decoded.ir);
+    release_projection_inputs(ctx, token, &mut decoded.ir);
     decoded.ir.finalize();
     Ok(decoded)
 }
@@ -3132,6 +3159,7 @@ fn project_document(
 /// `design`, the member decodes its design intent at every depth.
 pub(crate) fn decode_archive_member<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     scan: &'a ContainerScan<'a>,
     dialects: &cadmpeg_core::dialect::DialectLayers,
     design: bool,
@@ -3139,6 +3167,7 @@ pub(crate) fn decode_archive_member<'a>(
 ) -> Result<AuthoredDecoded, CodecError> {
     let mut decoded = decode_scanned_document(
         ctx,
+        token,
         scan,
         crate::report::ReportScope::ArchiveMember {
             layers: dialects.clone(),
@@ -3156,16 +3185,18 @@ pub(crate) fn decode_archive_member<'a>(
     decoded.retain_image(scan.source_image)?;
     decoded.operation_poses = crate::xref_compose::operation_pose::collect(
         ctx,
+        token,
         scan,
         &decoded.ir,
         &mut decoded.body.losses,
     )?;
-    decoded.scene_sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
+    decoded.scene_sources = crate::scene::sources(ctx, token, scan, &decoded.ir)?;
     Ok(decoded)
 }
 
 fn decode_scanned_document<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     scan: &'a ContainerScan<'a>,
     report_scope: crate::report::ReportScope,
     solved: std::collections::BTreeMap<String, Box<[u8]>>,
@@ -3231,6 +3262,7 @@ fn decode_scanned_document<'a>(
             ir,
             report,
             RetainedArtifacts {
+                token,
                 given_up,
                 annotations,
                 unknowns,
@@ -3372,6 +3404,7 @@ fn decode_scanned_document<'a>(
                 body_visibilities,
                 model_breps.len() - decoded_brep_count,
                 DecodeSessionState {
+                    token,
                     admitted_entities,
                     report_scope,
                     model_body_count: model_selection.body_count,
@@ -3395,6 +3428,7 @@ fn decode_scanned_document<'a>(
             Vec::new(),
             0,
             DecodeSessionState {
+                token,
                 admitted_entities,
                 report_scope,
                 model_body_count: model_selection.body_count,
@@ -3411,6 +3445,7 @@ fn decode_scanned_document<'a>(
         ctx,
         scan,
         DecodeSessionState {
+            token,
             admitted_entities,
             report_scope,
             model_body_count: model_selection.body_count,
@@ -3425,7 +3460,7 @@ fn decode_scanned_document<'a>(
 
 /// Projected mesh geometry and the Design records that own it.
 struct MeshProjection {
-    /// Number of joined mesh-body containers.
+    /// Number of projected mesh bodies, from containers and Design streams.
     count: usize,
     /// Number of decoded mesh geometry containers that no Design mesh body joins.
     unjoined: usize,
@@ -3560,6 +3595,69 @@ fn mesh_texture_asset(
     .map_err(CodecError::Malformed)
 }
 
+/// The meshes that `Mesh` scopes store in the Design streams, each a triangle
+/// list of the document root. Returns their number.
+fn project_inline_meshes(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &mut CadIr,
+    native: &mut F3dNative,
+    report: &mut DecodeBody,
+) -> Result<usize, CodecError> {
+    let meshes = match crate::design::decode::inline_mesh::decode_inline_meshes(ctx, scan) {
+        Ok(meshes) => meshes,
+        Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
+        Err(e) => {
+            push_loss_vec(
+                &mut report.losses,
+                F3dLossCode::MeshInlineUndecoded,
+                format_args!("the meshes of the Design streams could not be decoded: {e}"),
+            );
+            return Ok(0);
+        }
+    };
+    let count = meshes.len();
+    for (record, geometry) in meshes {
+        let mesh = cadmpeg_ir::tessellation::TessellationMesh::from_corner_lanes(
+            geometry.vertices,
+            geometry.triangles,
+            None,
+        )
+        .map_err(|error| {
+            CodecError::malformed(format_args!("inline mesh record {}: {error}", record.id))
+        })?;
+        let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
+            cadmpeg_ir::tessellation::TessellationId::mint(record.tessellation_id.clone())
+                .map_err(|error| CodecError::Malformed(error.to_string()))?,
+            mesh,
+            Vec::new(),
+        )
+        .map_err(|error| CodecError::Malformed(error.to_string()))?
+        .with_of(cadmpeg_ir::tessellation::Meshed::definition(
+            crate::tree::file_root_id(),
+        ));
+        push_loss_vec(
+            &mut report.losses,
+            F3dLossCode::MeshInlineFrameAssumed,
+            format_args!(
+                "mesh {}: its vertices are read in the frame of the design",
+                record.id
+            ),
+        );
+        push_loss_vec(
+            &mut report.losses,
+            F3dLossCode::MeshInlineCurrentAssumed,
+            format_args!(
+                "mesh {}: it is stated as a mesh of the current model; the decoder does not read whether its scope is suppressed or rolled back, or whether a later item changes or removes it (DR-4169)",
+                record.id
+            ),
+        );
+        ir.model.tessellations.push(tessellation);
+        native.design_inline_meshes.push(record);
+    }
+    Ok(count)
+}
+
 /// Project each mesh body's container geometry into the tessellation arena.
 ///
 /// A mesh body carries no B-rep topology: its geometry is a triangle list, and
@@ -3574,6 +3672,7 @@ fn project_mesh_bodies(
     report: &mut DecodeBody,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<MeshProjection, CodecError> {
+    let inline = project_inline_meshes(ctx, scan, ir, native, report)?;
     let decoded = match crate::design::decode::mesh::decode_mesh_bodies(ctx, scan) {
         Ok(decoded) => decoded,
         Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
@@ -3599,7 +3698,7 @@ fn project_mesh_bodies(
                 );
             }
             return Ok(MeshProjection {
-                count: 0,
+                count: inline,
                 unjoined: 0,
             });
         }
@@ -3709,7 +3808,7 @@ fn project_mesh_bodies(
     }
     let mut unresolved = std::collections::BTreeMap::new();
     let projection = MeshProjection {
-        count: bodies.len(),
+        count: bodies.len() + inline,
         unjoined,
     };
     for mut body in bodies {
@@ -4411,6 +4510,7 @@ impl AuthoredDecoded {
 }
 
 struct RetainedArtifacts {
+    token: NativeToken,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     annotations: cadmpeg_ir::Annotations,
     unknowns: Vec<UnknownRecord>,
@@ -4456,8 +4556,9 @@ fn decode_result(
             report.omit(Product::ModelingHistory);
         }
     }
+    let token = retained.token;
     if retained.native_compact == NativeCompact::Off {
-        cam::capture(ctx, scan, &mut ir)?;
+        cam::capture(ctx, token, scan, &mut ir)?;
     }
     report.losses.extend(saved_free_edge_bodies_loss(&ir));
     let mut source_fidelity = cadmpeg_ir::SourceFidelity::with_annotations(
@@ -4485,10 +4586,10 @@ fn decode_result(
     if archive_member {
         report
             .losses
-            .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
+            .extend(crate::tree::state_root_definition(ctx, token, &mut ir)?);
         crate::design::decode::units::state_document_units(scan, &mut ir, &mut report.losses);
     }
-    crate::cam::project::collect(ctx, scan, &mut ir, &mut report.losses)?;
+    crate::cam::project::collect(ctx, token, scan, &mut ir, &mut report.losses)?;
     let source = crate::report::classify_document(
         scan,
         report_scope,
@@ -5246,6 +5347,7 @@ fn collect_native_refs<'a>(
 /// for every document scope whose `source_image` is retained in
 /// `source_fidelity`.
 pub(crate) fn compact_source_backed_native(
+    token: NativeToken,
     ir: &mut CadIr,
     source_fidelity: &mut cadmpeg_ir::SourceFidelity,
 ) {
@@ -5276,7 +5378,7 @@ pub(crate) fn compact_source_backed_native(
     };
     let linked = collect_native_refs(&ir.model, &ir.design, &ir.process);
     let mut dropped_ids: Vec<String> = Vec::new();
-    if let Some(namespace) = ir.native.0.get_mut("f3d") {
+    if let Some(namespace) = ir.native.own_get_mut(token) {
         namespace.arenas_mut().retain(|name, records| {
             if !F3dNative::is_source_backed_arena(name.as_str()) {
                 return true;
@@ -5300,11 +5402,10 @@ pub(crate) fn compact_source_backed_native(
     }
     if ir
         .native
-        .0
-        .get("f3d")
+        .own(token)
         .is_some_and(|namespace| namespace.arenas().is_empty())
     {
-        ir.native.0.remove("f3d");
+        ir.native.own_remove(token);
     }
 }
 
@@ -5312,11 +5413,11 @@ pub(crate) fn compact_source_backed_native(
 /// `native_ref` set and explicitly supplied arenas of `reference`. Used by the
 /// patch completeness check when comparing a reconstructed baseline against a
 /// source-image-compacted target.
-pub(crate) fn compact_root_source_backed(ir: &mut CadIr, reference: &CadIr) {
+pub(crate) fn compact_root_source_backed(token: NativeToken, ir: &mut CadIr, reference: &CadIr) {
     let linked = collect_native_refs(&reference.model, &reference.design, &reference.process);
     let supplied_arenas: crate::history_records::fast_map::FastSet<&str> = reference
         .native
-        .namespace("f3d")
+        .own(token)
         .map(|namespace| {
             namespace
                 .arenas()
@@ -5325,7 +5426,7 @@ pub(crate) fn compact_root_source_backed(ir: &mut CadIr, reference: &CadIr) {
                 .collect()
         })
         .unwrap_or_default();
-    if let Some(namespace) = ir.native.0.get_mut("f3d") {
+    if let Some(namespace) = ir.native.own_get_mut(token) {
         namespace.arenas_mut().retain(|name, records| {
             if !F3dNative::is_source_backed_arena(name.as_str()) {
                 return true;
@@ -5359,15 +5460,18 @@ pub(crate) fn compact_root_source_backed(ir: &mut CadIr, reference: &CadIr) {
     }
     if ir
         .native
-        .0
-        .get("f3d")
+        .own(token)
         .is_some_and(|namespace| namespace.arenas().is_empty())
     {
-        ir.native.0.remove("f3d");
+        ir.native.own_remove(token);
     }
 }
 
-pub(crate) fn release_projection_inputs(ctx: &DecodeContext<'_>, ir: &mut CadIr) {
+pub(crate) fn release_projection_inputs(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    ir: &mut CadIr,
+) {
     if ctx.wants_native("f3d") {
         return;
     }
@@ -5387,7 +5491,7 @@ pub(crate) fn release_projection_inputs(ctx: &DecodeContext<'_>, ir: &mut CadIr)
         .map(cadmpeg_ir::ids::Identity::as_str)
         .collect::<std::collections::HashSet<_>>();
     let history = ctx.wants(Product::ModelingHistory);
-    let Some(namespace) = ir.native.0.get_mut("f3d") else {
+    let Some(namespace) = ir.native.own_get_mut(token) else {
         return;
     };
     namespace.arenas_mut().retain(|name, records| {
@@ -5397,7 +5501,7 @@ pub(crate) fn release_projection_inputs(ctx: &DecodeContext<'_>, ir: &mut CadIr)
         !records.is_empty()
     });
     if namespace.arenas().is_empty() {
-        ir.native.0.remove("f3d");
+        ir.native.own_remove(token);
     }
 }
 
@@ -6712,6 +6816,7 @@ pub(crate) fn resolve_face_appearance_bindings(
     let appearance_index = materials::AppearanceIndex::new(&ir.model.appearances);
     let mut new_bindings = Vec::new();
     let mut losses = Vec::new();
+    let mut unresolved = 0_usize;
     for (face_guid, assignment) in assignments_by_guid {
         let Some(faces) = faces_by_guid.get(face_guid) else {
             continue;
@@ -6736,6 +6841,7 @@ pub(crate) fn resolve_face_appearance_bindings(
                 }
             }
             let Some(appearance) = appearance.as_ref() else {
+                unresolved += usize::from(assignment.visual_guid.is_some());
                 continue;
             };
             let Some(visual_guid) = assignment.visual_guid else {
@@ -6777,6 +6883,11 @@ pub(crate) fn resolve_face_appearance_bindings(
     }
     drop(bound_faces);
     ir.model.appearance_bindings.extend(new_bindings);
+    if unresolved != 0 {
+        losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
+            "{unresolved} face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image."
+        )));
+    }
     Ok(losses)
 }
 

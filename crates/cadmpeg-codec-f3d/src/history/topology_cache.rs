@@ -17,6 +17,8 @@ pub(super) struct TopologyQueryCache<'a> {
     pub(super) boundaries: SnapshotCache<'a, AsmHistoricalTopology, FaceBoundaries>,
     pub(super) loops: SnapshotCache<'a, AsmHistoricalTopology, LoopIndex<'a>>,
     pub(super) edge_contexts: SnapshotCache<'a, AsmHistoricalTopology, EdgeContextIndex<'a>>,
+    pub(super) face_recipes:
+        SnapshotCache<'a, AsmHistoricalTopology, super::face_recipe::FaceRecipeIndex>,
 }
 
 pub(super) struct VertexBoundaryIndex {

@@ -125,7 +125,7 @@ fn every_member_survives_as_a_retained_record() {
     let unknowns = result
         .ir()
         .native
-        .namespace("solidcraft")
+        .namespace_any("solidcraft")
         .and_then(|namespace| namespace.arenas().get("unknowns"))
         .map_or(0, Vec::len);
     // The four members, and the appearances section on its own.
