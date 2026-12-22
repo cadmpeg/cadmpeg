@@ -122,7 +122,7 @@ pub(crate) enum F3dLossCode {
     /// kept relation of its parameter, and the companion relation is kept.
     DimensionCompanionRelationAssumed,
     /// A typed-reference dimension frame states one relation of a parameter
-    /// whose companion relation repeats every equal measure, and the relation of
+    /// that has a repeated relation of equal measures, and the relation of
     /// the frame is stated.
     DimensionFrameRelationAssumed,
     /// A whole-body reference tail has no admitted standard reference-run frame.

@@ -254,7 +254,18 @@ pub(crate) struct TypedFrameConflicts {
     /// The companion relation is kept.
     pub(crate) kept: Vec<String>,
     /// The relation of the frame replaces the companion relation.
-    pub(crate) replaced: Vec<String>,
+    pub(crate) replaced: Vec<ReplacedMeasure>,
+}
+
+/// A repeated measure that the relation of a typed-reference frame replaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReplacedMeasure {
+    /// The identity of the frame.
+    pub(crate) frame: String,
+    /// The identity of the constraint that the frame replaces.
+    pub(crate) constraint: String,
+    /// The number of members of that constraint.
+    pub(crate) members: usize,
 }
 
 /// Project the dimension constraints of `inputs`. The plain frames project as
@@ -295,32 +306,45 @@ fn project_read_dimension_constraints(
         linear_tolerance,
     );
     let read = project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
-    let companions = inputs
-        .companions
+    let searched = inputs
+        .annotation_frames
         .iter()
-        .map(DesignParameterCompanion::id)
+        .filter(|frame| {
+            frame
+                .operands()
+                .iter()
+                .filter(|operand| operand.geometry_record_index.is_some())
+                .count()
+                < 2
+        })
+        .map(|frame| frame.id.as_str())
         .collect::<HashSet<_>>();
-    merge_typed_frame_constraints(constraints, read, &typed, &companions)
+    merge_typed_frame_constraints(constraints, read, &typed, &searched)
 }
 
-/// Whether the definition names each solved measure of a sketch that equals
-/// the value of its parameter, where a dimension measures one.
-fn is_repeated_measure(definition: &crate::design::sketches::SketchConstraintDefinition) -> bool {
+/// The number of members of a definition that a search of the solved sketch
+/// for the length of its parameter fills with several members. `None` for
+/// another definition.
+fn repeated_measure_members(
+    definition: &crate::design::sketches::SketchConstraintDefinition,
+) -> Option<usize> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    matches!(
-        definition,
-        Definition::RepeatedLength { .. }
-            | Definition::RepeatedDistance { .. }
-            | Definition::ParallelLineSetDistance { .. }
-    )
+    match definition {
+        Definition::RepeatedLength { entities, .. } => Some(entities.len()),
+        Definition::RepeatedDistance { measurements, .. } => Some(measurements.len()),
+        Definition::ParallelLineSetDistance { first, second, .. } => {
+            Some(first.len() + second.len())
+        }
+        _ => None,
+    }
 }
 
 /// Add to `constraints` the constraint of each typed-reference frame of `typed`
 /// in `read` whose parameters have no constraint in `constraints` other than
-/// native ones and repeated measures of the companions `companions`, which it
-/// replaces. Typed constraints that share an identity and differ are not
-/// added. A kept constraint with no driving state takes the driving state that
+/// native ones and repeated measures, which it replaces. An offset of a frame of
+/// `searched`, which names one curve and not the other, replaces no repeated
+/// measure. Typed constraints that share an identity and differ are not added. A kept constraint with no driving state takes the driving state that
 /// `read` gives its parameter. Also returns the typed frames whose constraint
 /// differs from every kept constraint of its parameter, and those whose
 /// constraint replaces a repeated measure.
@@ -328,23 +352,32 @@ fn merge_typed_frame_constraints(
     mut constraints: Vec<crate::design::sketches::SketchConstraint>,
     read: Vec<crate::design::sketches::SketchConstraint>,
     typed: &HashSet<&str>,
-    companions: &HashSet<&str>,
+    searched: &HashSet<&str>,
 ) -> (
     Vec<crate::design::sketches::SketchConstraint>,
     TypedFrameConflicts,
 ) {
     use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition as Definition};
 
-    let repeated = |constraint: &SketchConstraint| {
-        is_repeated_measure(&constraint.definition)
-            && constraint
-                .native_ref
-                .as_deref()
-                .is_some_and(|native_ref| companions.contains(native_ref))
-    };
     let yields = |constraint: &SketchConstraint| {
-        matches!(constraint.definition, Definition::Native { .. }) || repeated(constraint)
+        matches!(constraint.definition, Definition::Native { .. })
+            || repeated_measure_members(&constraint.definition).is_some()
     };
+    let repeated = constraints
+        .iter()
+        .filter_map(|constraint| {
+            let members = repeated_measure_members(&constraint.definition)?;
+            Some((constraint, members))
+        })
+        .flat_map(|(constraint, members)| {
+            constraint_parameters(&constraint.definition).map(move |parameter| {
+                (
+                    parameter.clone(),
+                    (constraint.id.as_str().to_owned(), members),
+                )
+            })
+        })
+        .collect::<HashMap<_, _>>();
     let mut related = HashMap::<_, Vec<_>>::new();
     for constraint in constraints.iter().filter(|constraint| !yields(constraint)) {
         for parameter in constraint_parameters(&constraint.definition) {
@@ -379,7 +412,13 @@ fn merge_typed_frame_constraints(
         let kept_definitions = parameters
             .filter_map(|parameter| related.get(parameter))
             .collect::<Vec<_>>();
-        if kept_definitions.is_empty() {
+        let searched_offset = matches!(constraint.definition, Definition::Offset { .. })
+            && searched.contains(frame)
+            && constraint_parameters(&constraint.definition)
+                .any(|parameter| repeated.contains_key(parameter));
+        if searched_offset {
+            kept.insert(frame.to_owned());
+        } else if kept_definitions.is_empty() {
             added.push(constraint);
         } else if !kept_definitions
             .iter()
@@ -395,24 +434,21 @@ fn merge_typed_frame_constraints(
             .or_default()
             .push(constraint.definition.clone());
     }
-    let repeated_parameters = constraints
-        .iter()
-        .filter(|constraint| repeated(constraint))
-        .flat_map(|constraint| constraint_parameters(&constraint.definition))
-        .cloned()
-        .collect::<HashSet<_>>();
-    let mut replaced = BTreeSet::new();
+    let mut replaced = BTreeMap::new();
     let mut seen = HashSet::new();
     added.retain(|constraint| {
         let agrees = definitions.get(&constraint.id).is_some_and(|all| {
             all.iter()
                 .all(|definition| *definition == constraint.definition)
         });
-        if constraint_parameters(&constraint.definition)
-            .any(|parameter| repeated_parameters.contains(parameter))
-        {
-            let frames = if agrees { &mut replaced } else { &mut kept };
-            frames.extend(constraint.native_ref.clone());
+        let measure = constraint_parameters(&constraint.definition)
+            .find_map(|parameter| repeated.get(parameter));
+        if let (Some(measure), Some(frame)) = (measure, constraint.native_ref.clone()) {
+            if agrees {
+                replaced.insert(frame, measure.clone());
+            } else {
+                kept.insert(frame);
+            }
         }
         agrees && seen.insert(constraint.id.clone())
     });
@@ -438,7 +474,14 @@ fn merge_typed_frame_constraints(
         constraints,
         TypedFrameConflicts {
             kept: kept.into_iter().collect(),
-            replaced: replaced.into_iter().collect(),
+            replaced: replaced
+                .into_iter()
+                .map(|(frame, (constraint, members))| ReplacedMeasure {
+                    frame,
+                    constraint,
+                    members,
+                })
+                .collect(),
         },
     )
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{read, Sources};
-use crate::design::dimensions::TypedFrameConflicts;
+use crate::design::dimensions::{ReplacedMeasure, TypedFrameConflicts};
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::loss::F3dLossCode;
 use crate::records::references::DesignClassTag;
@@ -13,6 +13,8 @@ use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 use crate::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
+
+mod typed_frames;
 
 fn placement(scope: &str) -> DesignSketchPlacement {
     DesignSketchPlacement {
@@ -157,7 +159,14 @@ fn typed_frame_notes_name_each_frame_up_to_the_bound() {
     };
     let replaced = |frames: &[String]| TypedFrameConflicts {
         kept: Vec::new(),
-        replaced: frames.to_vec(),
+        replaced: frames
+            .iter()
+            .map(|frame| ReplacedMeasure {
+                frame: frame.clone(),
+                constraint: "constraint#1".to_owned(),
+                members: 2,
+            })
+            .collect(),
     };
     for (code, conflicts) in [
         (

@@ -3,12 +3,13 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 
 use super::super::EPS_DIMENSION_PROJECTION_LINEAR;
-use super::driven::{measured, typed_annotation_of};
+use super::driven::measured;
 use super::{exact_pair, ExactPair};
-use crate::design::dimensions::TypedFrameConflicts;
+use crate::design::dimensions::{ReplacedMeasure, TypedFrameConflicts};
 use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
+use crate::design::test_support::typed_annotation_of;
 
 /// Two lines have the length of the dimension. The typed-reference frame of the
 /// dimension names two points, and the dimension relates those points and no
@@ -64,11 +65,11 @@ fn a_typed_frame_states_its_points_where_two_lines_have_the_measured_length() {
     };
 
     let (unread, conflicts) = project(&[]);
-    let [constraint] = unread.as_slice() else {
+    let [repeated] = unread.as_slice() else {
         panic!("one companion relation: {unread:?}");
     };
     assert!(matches!(
-        &constraint.definition,
+        &repeated.definition,
         SketchConstraintDefinition::RepeatedLength { entities, .. } if *entities == line_ids
     ));
     assert_eq!(conflicts, TypedFrameConflicts::default());
@@ -86,7 +87,11 @@ fn a_typed_frame_states_its_points_where_two_lines_have_the_measured_length() {
         conflicts,
         TypedFrameConflicts {
             kept: Vec::new(),
-            replaced: vec![frame.id.clone()],
+            replaced: vec![ReplacedMeasure {
+                frame: frame.id.clone(),
+                constraint: repeated.id.as_str().to_owned(),
+                members: 2,
+            }],
         }
     );
 }

@@ -257,10 +257,14 @@ mod merge {
     use std::collections::{BTreeMap, HashSet};
 
     use cadmpeg_ir::design::ids::{ParameterId, SketchConstraintId, SketchEntityId, SketchId};
+    use cadmpeg_ir::scalar::Length;
 
-    use crate::design::dimensions::{merge_typed_frame_constraints, TypedFrameConflicts};
+    use crate::design::dimensions::{
+        merge_typed_frame_constraints, ReplacedMeasure, TypedFrameConflicts,
+    };
     use crate::design::sketches::{
-        SketchConstraint, SketchConstraintDefinition, SketchDistanceMeasurement, SketchLocus,
+        OffsetParameter, SketchConstraint, SketchConstraintDefinition, SketchDistanceMeasurement,
+        SketchLocus, SketchOffsetPair,
     };
 
     const TYPED: &str = "f3d:A:design-dimension-annotation-frame#100";
@@ -318,10 +322,19 @@ mod merge {
         }
     }
 
-    fn replaced(frames: &[&str]) -> TypedFrameConflicts {
+    /// The repeated measure `companion` with `members` members, which each of
+    /// `frames` replaces.
+    fn replaced(frames: &[&str], members: usize) -> TypedFrameConflicts {
         TypedFrameConflicts {
             kept: Vec::new(),
-            replaced: frames.iter().map(ToString::to_string).collect(),
+            replaced: frames
+                .iter()
+                .map(|frame| ReplacedMeasure {
+                    frame: (*frame).to_owned(),
+                    constraint: "synthetic:test:constraint#companion".to_owned(),
+                    members,
+                })
+                .collect(),
         }
     }
 
@@ -341,7 +354,7 @@ mod merge {
             kept,
             read,
             &HashSet::from([TYPED, OTHER_TYPED]),
-            &HashSet::from([COMPANION]),
+            &HashSet::new(),
         )
     }
 
@@ -442,27 +455,33 @@ mod merge {
             first: locus(first),
             second: locus(second),
         };
-        for repeated in [
-            repeated_length(),
-            SketchConstraintDefinition::RepeatedDistance {
-                measurements: vec![
-                    measurement("first", "second"),
-                    measurement("third", "fourth"),
-                ],
-                parameter: parameter("d2"),
-            },
-            SketchConstraintDefinition::ParallelLineSetDistance {
-                first: vec![entity("first")],
-                second: vec![entity("second"), entity("third")],
-                parameter: parameter("d2"),
-            },
+        for (repeated, members) in [
+            (repeated_length(), 2),
+            (
+                SketchConstraintDefinition::RepeatedDistance {
+                    measurements: vec![
+                        measurement("first", "second"),
+                        measurement("third", "fourth"),
+                    ],
+                    parameter: parameter("d2"),
+                },
+                2,
+            ),
+            (
+                SketchConstraintDefinition::ParallelLineSetDistance {
+                    first: vec![entity("first")],
+                    second: vec![entity("second"), entity("third")],
+                    parameter: parameter("d2"),
+                },
+                3,
+            ),
         ] {
             let (constraints, conflicts) = merge(
                 vec![constraint("companion", COMPANION, repeated)],
                 vec![typed.clone()],
             );
             assert_eq!(constraints, std::slice::from_ref(&typed));
-            assert_eq!(conflicts, replaced(&[TYPED]));
+            assert_eq!(conflicts, replaced(&[TYPED], members));
         }
     }
 
@@ -485,18 +504,42 @@ mod merge {
     }
 
     #[test]
-    fn a_repeated_measure_that_another_record_states_is_kept() {
-        let group = constraint(
-            "group",
-            "f3d:A:design-dimension-locus-group#50",
-            repeated_length(),
+    fn an_offset_of_a_frame_that_names_one_curve_replaces_no_repeated_measure() {
+        let offset = || SketchConstraintDefinition::Offset {
+            pairs: vec![SketchOffsetPair {
+                source: entity("first"),
+                result: entity("third"),
+                source_reversed: false,
+            }],
+            distance: Length::new(10.0).unwrap(),
+            parameter: Some(OffsetParameter {
+                id: parameter("d2"),
+                negated: false,
+            }),
+        };
+        let companion = constraint("companion", COMPANION, repeated_length());
+        let native = constraint("native", COMPANION, native("d2"));
+        let typed = constraint("typed", TYPED, offset());
+        let merge = |stated: &SketchConstraint, searched: &[&str]| {
+            merge_typed_frame_constraints(
+                vec![stated.clone()],
+                vec![typed.clone()],
+                &HashSet::from([TYPED]),
+                &searched.iter().copied().collect(),
+            )
+        };
+        assert_eq!(
+            merge(&companion, &[TYPED]),
+            (vec![companion.clone()], kept(&[TYPED]))
         );
-        let (constraints, conflicts) = merge(
-            vec![group.clone()],
-            vec![constraint("typed", TYPED, diameter("second", "d2"))],
+        assert_eq!(
+            merge(&companion, &[]),
+            (vec![typed.clone()], replaced(&[TYPED], 2))
         );
-        assert_eq!(constraints, [group]);
-        assert_eq!(conflicts, kept(&[TYPED]));
+        assert_eq!(
+            merge(&native, &[TYPED]),
+            (vec![typed.clone()], TypedFrameConflicts::default())
+        );
     }
 
     #[test]
@@ -545,7 +588,7 @@ mod merge {
             ],
         );
         assert_eq!(constraints, [typed]);
-        assert_eq!(conflicts, replaced(&[TYPED, OTHER_TYPED]));
+        assert_eq!(conflicts, replaced(&[TYPED, OTHER_TYPED], 2));
     }
 
     #[test]

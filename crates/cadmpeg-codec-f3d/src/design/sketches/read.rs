@@ -213,33 +213,41 @@ const TYPED_FRAME_NOTES: usize = 16;
 /// Charge the assumption of each typed-reference frame of `conflicts`.
 fn charge_typed_frame_conflicts(conflicts: &TypedFrameConflicts, losses: &mut Vec<LossNote>) {
     charge_frames(
-        &conflicts.kept,
+        conflicts.kept.iter().map(|frame| {
+            format!("Typed-reference dimension frame {frame} states a relation other than the kept relation of its parameter; the companion relation is kept.")
+        }),
         crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
-        "a relation other than the kept relation of its parameter; the companion relation is kept",
+        "a relation other than the kept relation of its parameter",
         losses,
     );
     charge_frames(
-        &conflicts.replaced,
+        conflicts.replaced.iter().map(|replaced| {
+            format!(
+                "Typed-reference dimension frame {} states one relation of its parameter; the relation of the frame is stated, and the repeated relation {} over {} members that measure the same value is not.",
+                replaced.frame, replaced.constraint, replaced.members
+            )
+        }),
         crate::loss::F3dLossCode::DimensionFrameRelationAssumed,
-        "one relation of a parameter whose value several measures of its sketch equal; the relation of the frame is stated and the repeated companion relation is not",
+        "one relation of its parameter in place of a repeated relation",
         losses,
     );
 }
 
-/// Charge `code` for each of `frames`, up to [`TYPED_FRAME_NOTES`], and once
+/// Charge `code` with each of `notes`, up to [`TYPED_FRAME_NOTES`], and once
 /// for the count of the rest. `statement` tells what a frame states.
 fn charge_frames(
-    frames: &[String],
+    mut notes: impl ExactSizeIterator<Item = String>,
     code: crate::loss::F3dLossCode,
     statement: &str,
     losses: &mut Vec<LossNote>,
 ) {
-    for frame in frames.iter().take(TYPED_FRAME_NOTES) {
-        losses.push(code.note(format!(
-            "Typed-reference dimension frame {frame} states {statement}."
-        )));
-    }
-    let rest = frames.get(TYPED_FRAME_NOTES..).map_or(0, <[_]>::len);
+    losses.extend(
+        notes
+            .by_ref()
+            .take(TYPED_FRAME_NOTES)
+            .map(|note| code.note(note)),
+    );
+    let rest = notes.len();
     if rest != 0 {
         losses.push(code.note(format!(
             "{rest} further typed-reference dimension frame(s) each state {statement}."
