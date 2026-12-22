@@ -667,7 +667,10 @@ pub(crate) fn matches_alnum_ascii(value: &str, expected: &[u8]) -> bool {
 }
 
 pub(crate) fn is_thin_revolve(feature: &Feature) -> bool {
-    matches_alnum_ascii(&feature.kind, b"revolvethin")
+    matches!(
+        feature.input_class.as_deref(),
+        Some("moRevolutionThin_c" | "moRevCutThin_c")
+    ) || matches_alnum_ascii(&feature.kind, b"revolvethin")
         || matches_alnum_ascii(&feature.kind, b"cutrevolvethin")
 }
 
