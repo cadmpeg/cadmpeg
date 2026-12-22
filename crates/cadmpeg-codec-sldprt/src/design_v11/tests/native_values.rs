@@ -391,3 +391,34 @@ fn a_saved_body_is_a_linked_stored_feature() {
     );
     assert!(note.unwrap().message.contains(saved.id.as_str()));
 }
+
+/// A record that only the `Config-0` stream declares takes its class from there.
+#[test]
+fn a_record_declared_in_the_configuration_stream_takes_its_class() {
+    let keywords = br#"<Keywords Name="Part"><Feature Name="Lamps" Type="Localized" id="19"/><Feature Name="Turn" Type="Localized2" id="33"/></Keywords>"#;
+    let mut source = with_history(sldprt_with_body(&triangle_body()), keywords, &[]);
+    source.extend(crate::test_support::container::make_block(
+        0x42,
+        "Contents/Config-0",
+        &crate::test_support::history::resolved_feature_classes_with_ids(&[
+            ("moEnvFolder_c", "Lamps", 19),
+            ("moRevolution_c", "Turn", 33),
+        ]),
+    ));
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = result.ir();
+    assert!(!ir
+        .design
+        .features
+        .iter()
+        .any(|feature| feature.name.as_deref() == Some("Lamps")));
+    assert!(matches!(
+        feature_named(ir, "Turn").definition.operation,
+        FeatureOperation::Revolve(_)
+    ));
+}

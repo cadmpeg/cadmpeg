@@ -194,6 +194,14 @@ impl DesignEntitySelectionOperand {
     pub(crate) fn try_new(draft: DesignEntitySelectionOperandDraft) -> Result<Self, String> {
         let selection = match draft.secondary {
             None if draft.identity_record_offset.checked_add(21)
+                == Some(draft.primary_identity_offset)
+                && draft.record_index.checked_add(2) == Some(draft.identity_record_index) =>
+            {
+                EntitySelectionFrame::CompactPrimary {
+                    next_record_index: draft.next_record_index,
+                }
+            }
+            None if draft.identity_record_offset.checked_add(21)
                 == Some(draft.primary_identity_offset) =>
             {
                 EntitySelectionFrame::Primary {
@@ -256,6 +264,8 @@ impl DesignEntitySelectionOperand {
             draft.byte_offset,
             if matches!(selection, EntitySelectionFrame::SketchCurve { .. }) {
                 4
+            } else if matches!(selection, EntitySelectionFrame::CompactPrimary { .. }) {
+                2
             } else {
                 3
             },
@@ -341,7 +351,10 @@ impl DesignEntitySelectionOperand {
         &self.class_tag
     }
     fn identity_record_index(&self) -> u32 {
-        self.frame.index(3)
+        match self.selection {
+            EntitySelectionFrame::CompactPrimary { .. } => self.frame.index(2),
+            _ => self.frame.index(3),
+        }
     }
     pub(crate) fn primary_identity_offset(&self) -> u64 {
         self.identity_record_offset + self.selection.primary_delta()
@@ -349,8 +362,16 @@ impl DesignEntitySelectionOperand {
     /// The single u64 identity of a compact 29-byte identity record, or
     /// `None` for a frame that stores an identity pair.
     pub(crate) fn compact_identity(&self) -> Option<u64> {
-        matches!(self.selection, EntitySelectionFrame::Primary { .. })
-            .then_some(self.primary_identity)
+        matches!(
+            self.selection,
+            EntitySelectionFrame::Primary { .. } | EntitySelectionFrame::CompactPrimary { .. }
+        )
+        .then_some(self.primary_identity)
+    }
+    /// Whether this operand uses the three-record compact identity frame
+    /// (`record_index`, `record_index + 1`, `record_index + 2`).
+    pub(crate) fn is_compact_three_record(&self) -> bool {
+        matches!(self.selection, EntitySelectionFrame::CompactPrimary { .. })
     }
     pub(crate) fn secondary(&self) -> Option<DesignSecondaryIdentity<Located<u64>>> {
         self.selection.secondary(self.identity_record_offset)
@@ -378,7 +399,8 @@ impl DesignEntitySelectionOperand {
     }
     pub(crate) fn next_record_index(&self) -> u32 {
         match self.selection {
-            EntitySelectionFrame::Primary { next_record_index }
+            EntitySelectionFrame::CompactPrimary { next_record_index }
+            | EntitySelectionFrame::Primary { next_record_index }
             | EntitySelectionFrame::Pair {
                 next_record_index, ..
             }
@@ -962,6 +984,9 @@ pub(crate) struct DesignEntitySelectionEdgeCandidate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EntitySelectionFrame {
+    CompactPrimary {
+        next_record_index: u32,
+    },
     Primary {
         next_record_index: u32,
     },
@@ -982,7 +1007,7 @@ enum EntitySelectionFrame {
 impl EntitySelectionFrame {
     fn primary_delta(self) -> u64 {
         match self {
-            Self::Primary { .. } => 21,
+            Self::CompactPrimary { .. } | Self::Primary { .. } => 21,
             Self::Pair { .. } => 29,
             Self::SketchPoint { .. } => u64_from_index(
                 crate::layout::work_point_sketch_point_compact_identity::SKETCH_RECORD_INDEX,
@@ -994,7 +1019,7 @@ impl EntitySelectionFrame {
     }
     fn length(self) -> u64 {
         match self {
-            Self::Primary { .. } => 29,
+            Self::CompactPrimary { .. } | Self::Primary { .. } => 29,
             Self::Pair { .. } => 45,
             Self::SketchPoint { .. } => {
                 u64_from_index(crate::layout::work_point_sketch_point_compact_identity::LEN)
@@ -1006,7 +1031,7 @@ impl EntitySelectionFrame {
     }
     fn secondary(self, offset: u64) -> Option<DesignSecondaryIdentity<Located<u64>>> {
         match self {
-            Self::Primary { .. } => None,
+            Self::CompactPrimary { .. } | Self::Primary { .. } => None,
             Self::Pair {
                 secondary, curve, ..
             } => Some(DesignSecondaryIdentity {

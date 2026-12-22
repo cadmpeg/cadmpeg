@@ -234,6 +234,13 @@ fn reserved_feature_tree_node_role(
     if !classless_builtin_node(feature) {
         return None;
     }
+    if feature.xml_tag.eq_ignore_ascii_case("Feature") && feature.name.is_empty() {
+        // The two nodes that the source leaves unnamed, whatever the layout.
+        return feature.source_id.map(|source| match source.value() {
+            Some(_) => TreeNodeRole::ExplodedViews,
+            None => TreeNodeRole::SheetMetal,
+        });
+    }
     let history_features = roles.features;
     let layout = (*roles
         .layout
@@ -329,7 +336,6 @@ fn reserved_feature_tree_node_role(
             Some(TreeNodeRole::DirectionalLight)
         }
         (_, tag, None) if tag.eq_ignore_ascii_case("Feature") => Some(TreeNodeRole::SheetMetal),
-        (_, _, _) if empty_feature_tree_node(feature) => Some(TreeNodeRole::ExplodedViews),
         _ => None,
     }
 }
@@ -354,6 +360,7 @@ fn classless_or_scene_builtin_node(feature: &Feature) -> bool {
                 Some(
                     TreeNodeRole::AmbientLight
                         | TreeNodeRole::DirectionalLight
+                        | TreeNodeRole::LightsAndCameras
                         | TreeNodeRole::PointLight
                         | TreeNodeRole::SpotLight
                 )
@@ -458,20 +465,13 @@ fn repeated_builtin_node_kind(
         _ => return false,
     };
     let mut anchors = features.iter().filter(|candidate| {
-        candidate.source_value() == Some(reserved_source) && classless_builtin_node(candidate)
+        candidate.source_value() == Some(reserved_source)
+            && classless_or_scene_builtin_node(candidate)
     });
     let Some(anchor) = anchors.next() else {
         return false;
     };
     anchors.next().is_none() && !anchor.kind.is_empty() && feature.kind == anchor.kind
-}
-
-fn empty_feature_tree_node(feature: &Feature) -> bool {
-    feature.xml_tag.eq_ignore_ascii_case("Feature")
-        && feature.name.is_empty()
-        && feature.dimension_properties.is_empty()
-        && feature.text.is_none()
-        && feature.content.is_empty()
 }
 
 pub(super) fn feature_family(feature: &Feature, family: &str) -> bool {
@@ -671,7 +671,10 @@ pub(crate) fn matches_alnum_ascii(value: &str, expected: &[u8]) -> bool {
 }
 
 pub(crate) fn is_thin_revolve(feature: &Feature) -> bool {
-    matches_alnum_ascii(&feature.kind, b"revolvethin")
+    matches!(
+        feature.input_class.as_deref(),
+        Some("moRevolutionThin_c" | "moRevCutThin_c")
+    ) || matches_alnum_ascii(&feature.kind, b"revolvethin")
         || matches_alnum_ascii(&feature.kind, b"cutrevolvethin")
 }
 
