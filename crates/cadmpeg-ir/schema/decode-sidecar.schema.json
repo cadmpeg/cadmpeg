@@ -31,17 +31,21 @@
   "additionalProperties": true,
   "$defs": {
     "AnnotationProvenance": {
+      "description": "The source location of an annotated record.",
       "type": "object",
       "properties": {
         "stream": {
+          "description": "Container stream that holds the record.",
           "$ref": "#/$defs/StreamName"
         },
         "offset": {
+          "description": "Byte offset of the record within its source stream, when known.",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
         },
         "tag": {
+          "description": "Source record or class name, when the decoder can attribute one.",
           "type": "string"
         }
       },
@@ -175,6 +179,7 @@
       ]
     },
     "Identity": {
+      "description": "An entity identity with validated namespace and key grammar.",
       "type": "string",
       "pattern": "^[a-z0-9]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+#[^#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+(?![\\s\\S])"
     },
@@ -199,10 +204,12 @@
       ]
     },
     "IrVersion": {
+      "description": "The current IR wire version.",
       "type": "string",
       "const": "11"
     },
     "NonEmptyMap": {
+      "description": "Field exactness overrides, at least one.",
       "type": "object",
       "additionalProperties": false,
       "patternProperties": {
@@ -298,6 +305,7 @@
       ]
     },
     "Sha256Digest": {
+      "description": "A SHA-256 digest spelled as exactly 64 lowercase hexadecimal characters.",
       "type": "string",
       "minLength": 64,
       "maxLength": 64,
@@ -370,6 +378,7 @@
       ]
     },
     "StreamName": {
+      "description": "Name of a container stream inside a source format.",
       "type": "string",
       "minLength": 1
     }

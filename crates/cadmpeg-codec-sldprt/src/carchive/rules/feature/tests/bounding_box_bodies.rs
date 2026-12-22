@@ -152,9 +152,14 @@ fn a_body_of_a_box_list_can_be_followed_by_its_selector() {
     assert_eq!(selector_len(&list([27, 0, 0, 1]), true), None);
     let short = [&1_u32.to_le_bytes()[..], &0x0075_8236_u32.to_le_bytes()].concat();
     assert_eq!(selector_len(&selector_then(&[0x67], &short), true), None);
+    // Before the next body, the selector's last two words can hold any value; before the list's
+    // identifiers they are zero.
     let mut bytes = selector_then(&[0x67], &body);
     bytes[12] = 1;
-    assert_eq!(selector_len(&bytes, false), None);
+    assert_eq!(selector_len(&bytes, false), Some(20));
+    let mut bytes = selector_then(&[0x67], &ids);
+    bytes[12] = 1;
+    assert_eq!(selector_len(&bytes, true), None);
 }
 
 #[test]
@@ -172,4 +177,39 @@ fn a_box_body_selector_keeps_its_identifiers_and_word() {
     );
     assert_eq!(selector.get("word"), &V::Int(0x3a));
     assert_eq!(reader.p, 24);
+}
+
+/// A `moBBoxCenterData_c` body in its short form: u32 `1`, four f64, eight zero bytes, u16 `0` and
+/// u32 `1`, `reference`, u16 `0`, two u16 `1` and the next chooser.
+fn box_with_reference(reference: &[u8]) -> Vec<u8> {
+    let mut bytes = 1_u32.to_le_bytes().to_vec();
+    for value in [0.0_f64, 0.01, 0.001, 0.02] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0; 8]);
+    bytes.extend([0, 0, 1, 0, 0, 0]);
+    bytes.extend(reference);
+    bytes.extend([0, 0, 1, 0, 1, 0]);
+    bytes.extend(declaration("moPerBodyChooserData_c"));
+    bytes
+}
+
+#[test]
+fn a_short_box_can_hold_a_reference_before_the_next_chooser() {
+    for (reference, index) in [
+        (&[0x41, 0x18][..], 0x1841),
+        (&[0xff, 0x7f, 0x41, 0x88, 1, 0][..], 0x0001_8841),
+    ] {
+        let bytes = box_with_reference(reference);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 2, Some(13000));
+        let value = bbox(&mut reader).expect("the box reads");
+        assert_eq!(value.get("id"), &V::Int(index));
+        assert_eq!(
+            reader.p,
+            bytes.len() - declaration("moPerBodyChooserData_c").len()
+        );
+    }
 }
