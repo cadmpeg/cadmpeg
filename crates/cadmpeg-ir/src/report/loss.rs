@@ -494,8 +494,11 @@ impl From<LossNamespaceName> for String {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NamespacedLossKind {
+    /// Codec namespace that owns the code.
     namespace: LossNamespaceName,
+    /// Local `family.detail` code within the namespace.
     code: String,
+    /// Shared taxonomy used for category and default severity.
     #[serde(rename = "kind")]
     taxonomy: LossTaxonomy,
     /// Strict-mode severity floor pinned by this code; absent when it has none.
