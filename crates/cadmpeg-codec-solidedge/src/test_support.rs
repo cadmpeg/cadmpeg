@@ -371,6 +371,7 @@ pub(crate) enum Feature<'a> {
         plane: bool,
         valid_source: bool,
         linked: bool,
+        suppressed: bool,
     },
     /// A `CLSID_JMPart` with this function name and state word.
     PartState(&'a str, u32),
@@ -406,6 +407,15 @@ pub(crate) fn feature_document_named(
     last: Option<u32>,
     names: &[(u32, &str)],
 ) -> Vec<u8> {
+    feature_document_streams(features, last, names, &[])
+}
+
+pub(crate) fn feature_document_streams(
+    features: &[Feature<'_>],
+    last: Option<u32>,
+    names: &[(u32, &str)],
+    extra: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut classes = vec![
         "ReferencePlaneObject",
         "CLSID_JMPart",
@@ -433,8 +443,9 @@ pub(crate) fn feature_document_named(
                 plane,
                 valid_source,
                 linked,
+                suppressed,
             } => {
-                let mut body = part_body("JMPartCopyFunction");
+                let mut body = part_body_state("JMPartCopyFunction", u32::from(*suppressed) * 0x10);
                 let end = body.len();
                 body.resize(end + crate::layout::part_copy::SECOND_SOURCE + 4, 0);
                 let source_id = 1000 + id * 10;
@@ -544,8 +555,18 @@ pub(crate) fn feature_document_named(
         ));
     }
     if !names.is_empty() {
-        streams.push(("PartsLiteData", names_stream(names)));
+        let mut data = names_stream(names);
+        for (_, bytes) in extra.iter().filter(|(name, _)| *name == "PartsLiteData") {
+            data.extend_from_slice(bytes);
+        }
+        streams.push(("PartsLiteData", data));
     }
+    streams.extend(
+        extra
+            .iter()
+            .filter(|(name, _)| names.is_empty() || *name != "PartsLiteData")
+            .cloned(),
+    );
     document(&streams)
 }
 
