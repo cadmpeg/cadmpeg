@@ -227,9 +227,31 @@ fn typed_profile_selection_reads_entry_kinds_zero_and_two() {
         }
         parse(&bytes)
     };
-    for kind in [0, 2] {
-        assert_eq!(with_kind(kind).as_ref(), Some(&selection));
+    let losses =
+        |selection: &crate::records::topology::entity_selection::DesignProfileCurveSelection| {
+            super::super::sketch_profiles::profile_entry_kind_losses(std::slice::from_ref(
+                selection,
+            ))
+            .map(|loss| loss.code)
+            .collect::<Vec<_>>()
+        };
+    assert_eq!(with_kind(2).as_ref(), Some(&selection));
+    assert!(losses(&selection).is_empty());
+    let mut assumed = with_kind(0).expect("typed profile selection of kind 0");
+    assert_eq!(
+        losses(&assumed),
+        [crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.kind()]
+    );
+    for group in &mut assumed.groups {
+        for entry in std::iter::once(&mut group.region)
+            .chain(&mut group.further)
+            .flatten()
+            .flat_map(|loop_| &mut loop_.entries)
+        {
+            assert_eq!(entry.assumed_kind.take(), Some(0));
+        }
     }
+    assert_eq!(assumed, selection);
     for kind in [1, 3] {
         assert_eq!(with_kind(kind), None);
     }

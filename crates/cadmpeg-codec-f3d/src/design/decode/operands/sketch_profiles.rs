@@ -749,10 +749,29 @@ pub(crate) fn decode_profile_curve_selections(
     Ok(out)
 }
 
+/// The typed entry kind that is read as the kind `2`, by assumption.
+const ASSUMED_ENTRY_KIND: u32 = 0;
 /// Entry kinds of a typed-reference profile identity record.
-const TYPED_ENTRY_KINDS: &[u32] = &[0, 2];
+const TYPED_ENTRY_KINDS: &[u32] = &[ASSUMED_ENTRY_KIND, 2];
 /// Entry kinds of a compact-reference profile identity record.
 const COMPACT_ENTRY_KINDS: &[u32] = &[3];
+
+/// The loss of each selection with an entry whose kind is read by assumption.
+pub(crate) fn profile_entry_kind_losses(
+    selections: &[crate::records::topology::entity_selection::DesignProfileCurveSelection],
+) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
+    selections.iter().filter_map(|selection| {
+        let kind = selection
+            .regions()
+            .flatten()
+            .flat_map(|loop_| &loop_.entries)
+            .find_map(|entry| entry.assumed_kind)?;
+        Some(crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
+            "Profile selection {} stores curve entries of kind {kind}, which are read as entries of kind 2 (DR-124).",
+            selection.id
+        )))
+    })
+}
 
 pub(super) fn parse_profile_curve_selection_prefix(
     bytes: &[u8],
@@ -1080,7 +1099,8 @@ pub(super) fn parse_profile_region(
             "F3D profile curve entries",
         )?;
         for entry in &mut loop_.entries {
-            if !entry_kinds.contains(&field!(view.u32_le())) {
+            let kind = field!(view.u32_le());
+            if !entry_kinds.contains(&kind) {
                 return Ok(None);
             }
             let primary_id_offset = cadmpeg_core::decode::u64_from_index(view.position());
@@ -1093,6 +1113,7 @@ pub(super) fn parse_profile_region(
                     field!(view.u32_le()),
                     field!(view.u32_le()),
                 ],
+                assumed_kind: (kind == ASSUMED_ENTRY_KIND).then_some(kind),
             };
             if view.take(8) != Some(&[0; 8][..]) {
                 return Ok(None);
