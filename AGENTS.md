@@ -16,7 +16,7 @@ Writing:
 - Write dense, direct technical prose in ASD-STE100. No hype, filler, rhetorical framing, or emphasis.
 - State the CLI contract independently of current codec support. Label capability limits and examples as such.
 - Follow [docs/formats/README.md](docs/formats/README.md) for specifications and open items.
-- Text in this repository refers only to CAD files committed under `corpus/`. This holds for specifications, open items, code, tests, commit messages, pull request titles and descriptions, and review comments. Each author applies it to the text they write.
+- Text in this repository refers only to CAD files committed under `corpus/` or published in a pinned `cadmpeg/corpus` dataset release. This holds for specifications, open items, code, tests, commit messages, pull request titles and descriptions, and review comments. Each author applies it to the text they write.
 - Fixed byte offsets live in `docs/layouts/<format>.toml`. Read the table before you derive an offset, and record a settled fixed-offset layout there. `docs/layouts/README.md` gives the check and regeneration commands.
 
 Code:

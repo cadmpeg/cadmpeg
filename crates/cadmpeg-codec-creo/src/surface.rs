@@ -8120,12 +8120,10 @@ fn complete_plane_envelope_slots<'a>(
     count: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<ScalarTokenTable<'a>> {
-    let slots = plane_envelope_stateful_scalar_slots_with_tokens_and_end(body, count, cache)
-        .or_else(|| {
-            (count == 10).then(|| {
-                plane_envelope_angular_scalar_slots_with_tokens_and_end(body, count, cache)
-            })?
-        })?;
+    let slots = (count == 10)
+        .then(|| plane_envelope_angular_scalar_slots_with_tokens_and_end(body, count, cache))
+        .flatten()
+        .or_else(|| plane_envelope_stateful_scalar_slots_with_tokens_and_end(body, count, cache))?;
     // The helper states every other condition. This is the caller's own: the
     // envelope owns the whole body, so a table that stops short of its end
     // leaves bytes no slot accounts for.

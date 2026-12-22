@@ -9,7 +9,7 @@
 //! pick's ASM slot against the live entity set of its anchored state and
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use crate::history_records::fast_map::FastMap;
@@ -110,6 +110,7 @@ impl SharedBaseGeometry {
 /// anchor in a stored state of `ir` and whose ASM slots are already resolved in
 /// `records`. Returns the features whose picks the resolution changed and
 /// whose operation then states no operand field in native terms alone.
+#[cfg(test)]
 pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
@@ -118,17 +119,70 @@ pub(crate) fn resolve(
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
-    resolve_inner(ir, None, records, scope_definition, inputs, marks, losses)
+    resolve_inner(
+        ir,
+        None,
+        records,
+        scope_definition,
+        (inputs, &BTreeMap::new()),
+        marks,
+        losses,
+    )
+}
+
+/// [`resolve`] with `(blob_name, asm_body_key)` mappings resolved from
+/// history heads.
+pub(crate) fn resolve_with_head_consumed(
+    ir: &mut CadIr,
+    records: &Records,
+    scope_definition: &ProductDefinitionId,
+    inputs: &Inputs<'_>,
+    head_consumed: &BTreeMap<(String, u64), BodyId>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<BTreeSet<FeatureId>, CodecError> {
+    resolve_inner(
+        ir,
+        None,
+        records,
+        scope_definition,
+        (inputs, head_consumed),
+        marks,
+        losses,
+    )
 }
 
 /// [`resolve`] reusing a caller-owned [`SharedBaseGeometry`] built once from
 /// `ir.geometry`.
+#[cfg(test)]
 pub(crate) fn resolve_with_base(
     ir: &mut CadIr,
     base: &SharedBaseGeometry,
     records: &Records,
     scope_definition: &ProductDefinitionId,
     inputs: &Inputs<'_>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<BTreeSet<FeatureId>, CodecError> {
+    resolve_inner(
+        ir,
+        Some(base),
+        records,
+        scope_definition,
+        (inputs, &BTreeMap::new()),
+        marks,
+        losses,
+    )
+}
+
+/// [`resolve_with_head_consumed`] reusing a caller-owned [`SharedBaseGeometry`]
+/// built once from `ir.geometry`.
+pub(crate) fn resolve_with_base_and_head_consumed(
+    ir: &mut CadIr,
+    base: &SharedBaseGeometry,
+    records: &Records,
+    scope_definition: &ProductDefinitionId,
+    inputs: (&Inputs<'_>, &BTreeMap<(String, u64), BodyId>),
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
@@ -157,7 +211,7 @@ fn resolve_inner(
     shared_base: Option<&SharedBaseGeometry>,
     records: &Records,
     scope_definition: &ProductDefinitionId,
-    inputs: &Inputs<'_>,
+    (inputs, head_consumed): (&Inputs<'_>, &BTreeMap<(String, u64), BodyId>),
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
@@ -181,7 +235,7 @@ fn resolve_inner(
     };
     let slots = OperandSlots::new(records, scope_histories, losses);
     let prefix = history_prefix(scope_definition.as_str());
-    let tails = TailBodies::new(records, scope_histories, &prefix, body_tails);
+    let tails = TailBodies::new(records, scope_histories, &prefix, body_tails, head_consumed);
     let scopes_by_id: FastMap<&str, (&str, u32)> = records
         .design_parameter_scopes
         .iter()
@@ -400,14 +454,24 @@ fn resolve_sketch_derivation_picks(
     scopes_by_id: &FastMap<&str, (&str, u32)>,
     marks: &mut Vec<Mark>,
 ) {
-    if slots.sketch_derivations.is_empty() {
+    if slots.sketch_derivations.is_empty() && slots.sketch_derivation_entities.is_empty() {
         return;
     }
     let mut planar_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
     let mut spatial_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
+    let mut sketch_owner_feature: HashMap<&str, &FeatureId> = HashMap::new();
     for feature in &design.features {
         if !states.owns_feature(&feature.id) {
             continue;
+        }
+        match &feature.definition.operation {
+            FeatureOperation::Sketch(id) => {
+                sketch_owner_feature.insert(id.as_str(), &feature.id);
+            }
+            FeatureOperation::SpatialSketch(id) => {
+                sketch_owner_feature.insert(id.as_str(), &feature.id);
+            }
+            _ => {}
         }
         let Some(native_ref) = feature
             .native_ref
@@ -435,6 +499,35 @@ fn resolve_sketch_derivation_picks(
             _ => {}
         }
     }
+    let mut planar_by_native: HashMap<
+        String,
+        Option<(cadmpeg_ir::design::ids::SketchEntityId, String)>,
+    > = HashMap::new();
+    let mut spatial_by_native: HashMap<
+        String,
+        Option<(cadmpeg_ir::design::ids::SpatialSketchEntityId, String)>,
+    > = HashMap::new();
+    let order = (!slots.sketch_derivation_entities.is_empty()).then(|| {
+        for entity in &design.sketch_entities {
+            if let Some(native_ref) = entity.native_ref.as_ref() {
+                let entry = (entity.id.clone(), entity.sketch.as_str().to_owned());
+                planar_by_native
+                    .entry(native_ref.as_str().to_owned())
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(entry));
+            }
+        }
+        for entity in &design.spatial_sketch_entities {
+            if let Some(native_ref) = entity.native_ref.as_ref() {
+                let entry = (entity.id.clone(), entity.sketch.as_str().to_owned());
+                spatial_by_native
+                    .entry(native_ref.as_str().to_owned())
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(entry));
+            }
+        }
+        OrderedFeaturePaths::build(&design.containers)
+    });
     let resolve_source = |feature_id: &FeatureId,
                           stream: &str,
                           scope_record_index: u32,
@@ -445,9 +538,6 @@ fn resolve_sketch_derivation_picks(
             return;
         };
         let stored = states.anchored_states(feature_id, &source.at);
-        if stored.is_empty() {
-            return;
-        }
         let mut picks = members.as_slice().to_vec();
         let mut changed = false;
         for (index, pick) in picks.iter_mut().enumerate() {
@@ -468,27 +558,69 @@ fn resolve_sketch_derivation_picks(
             let Ok(record) = u32::try_from(value) else {
                 continue;
             };
-            let Some(&(brep_source, entity_kind, slot)) =
+            if let Some(&(brep_source, entity_kind, slot)) =
                 slots
                     .sketch_derivations
                     .get(&(stream, scope_record_index, record))
-            else {
-                continue;
-            };
-            if states.slot_entities(&stored, prefix, brep_source, entity_kind, slot) != 1 {
+            {
+                if stored.is_empty() {
+                    continue;
+                }
+                if states.slot_entities(&stored, prefix, brep_source, entity_kind, slot) != 1 {
+                    continue;
+                }
+                let Some(entity) =
+                    states.match_slot(&stored, prefix, brep_source, entity_kind, slot)
+                else {
+                    continue;
+                };
+                pick.resolved = Some(vec![entity]);
+                changed = true;
+                marks.push(Mark {
+                    feature: feature_id.clone(),
+                    field: format!("sketch_entity.{entity_id}.source.picks.{index}.resolved"),
+                    exactness: Exactness::Derived,
+                });
                 continue;
             }
-            let Some(entity) = states.match_slot(&stored, prefix, brep_source, entity_kind, slot)
-            else {
-                continue;
-            };
-            pick.resolved = Some(vec![entity]);
-            changed = true;
-            marks.push(Mark {
-                feature: feature_id.clone(),
-                field: format!("sketch_entity.{entity_id}.source.picks.{index}.resolved"),
-                exactness: Exactness::Derived,
-            });
+            if let (Some(order), Some(record_id)) = (
+                order.as_ref(),
+                slots
+                    .sketch_derivation_entities
+                    .get(&(stream, scope_record_index, record)),
+            ) {
+                let target = match (
+                    planar_by_native.get(*record_id).and_then(Option::as_ref),
+                    spatial_by_native.get(*record_id).and_then(Option::as_ref),
+                ) {
+                    (Some((id, sketch)), None) => {
+                        let Some(&target_owner) = sketch_owner_feature.get(sketch.as_str()) else {
+                            continue;
+                        };
+                        if !order.strictly_precedes(target_owner, feature_id) {
+                            continue;
+                        }
+                        PickTarget::SketchEntity(id.clone())
+                    }
+                    (None, Some((id, sketch))) => {
+                        let Some(&target_owner) = sketch_owner_feature.get(sketch.as_str()) else {
+                            continue;
+                        };
+                        if !order.strictly_precedes(target_owner, feature_id) {
+                            continue;
+                        }
+                        PickTarget::SpatialSketchEntity(id.clone())
+                    }
+                    _ => continue,
+                };
+                pick.target = target;
+                changed = true;
+                marks.push(Mark {
+                    feature: feature_id.clone(),
+                    field: format!("sketch_entity.{entity_id}.source.picks.{index}.target"),
+                    exactness: Exactness::Derived,
+                });
+            }
         }
         if changed {
             if let Ok(rebuilt) = Members::new(picks) {
@@ -695,8 +827,94 @@ struct OperandSlots<'a> {
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
     /// Every vertex-recipe operand record.
     vertex_operands: HashSet<OperandKey<'a>>,
-    /// Resolved sketch derivation recipe sources keyed by `(stream, sketch_ref, member_record)`.
+    /// Resolved sketch derivation recipe or body sources keyed by `(stream, sketch_ref, member_record)`.
     sketch_derivations: HashMap<OperandKey<'a>, (Option<&'a str>, EntityKind, i64)>,
+    /// Resolved direct sketch-entity derivation sources keyed by `(stream, sketch_ref, member_record)`.
+    sketch_derivation_entities: HashMap<OperandKey<'a>, &'a str>,
+}
+
+/// Ordered-container path lookup for proving one feature strictly precedes
+/// another in the document's ordered timeline tree.
+struct OrderedFeaturePaths<'a> {
+    paths: HashMap<&'a str, Vec<(&'a str, usize)>>,
+}
+
+impl<'a> OrderedFeaturePaths<'a> {
+    fn build(containers: &'a [Container]) -> Self {
+        let by_id: HashMap<&'a str, &'a Container> = containers
+            .iter()
+            .map(|container| (container.id().as_str(), container))
+            .collect();
+        let mut child_ids = HashSet::new();
+        for container in containers {
+            match container {
+                Container::Ordered { members, .. } => {
+                    for member in members {
+                        if let Member::Container(child) = member {
+                            child_ids.insert(child.as_str());
+                        }
+                    }
+                }
+                Container::Unordered { members, .. } => {
+                    for member in members {
+                        if let Member::Container(child) = member {
+                            child_ids.insert(child.as_str());
+                        }
+                    }
+                }
+                Container::Unstated { .. } => {}
+            }
+        }
+        let mut paths: HashMap<&'a str, Vec<(&'a str, usize)>> = HashMap::new();
+        let mut visited = HashSet::new();
+        for container in containers {
+            if child_ids.contains(container.id().as_str()) {
+                continue;
+            }
+            if matches!(container, Container::Ordered { .. }) {
+                let mut stack = vec![(container.id().as_str(), Vec::<(&'a str, usize)>::new())];
+                while let Some((cid, prefix)) = stack.pop() {
+                    if !visited.insert(cid) {
+                        continue;
+                    }
+                    let Some(Container::Ordered { members, .. }) = by_id.get(cid).copied() else {
+                        continue;
+                    };
+                    for (index, member) in members.iter().enumerate() {
+                        let mut path = prefix.clone();
+                        path.push((cid, index));
+                        match member {
+                            Member::Feature(feature_id) => {
+                                paths.entry(feature_id.as_str()).or_insert(path);
+                            }
+                            Member::Container(child) => {
+                                stack.push((child.as_str(), path));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Self { paths }
+    }
+
+    fn strictly_precedes(&self, earlier: &FeatureId, later: &FeatureId) -> bool {
+        let (Some(a), Some(b)) = (
+            self.paths.get(earlier.as_str()),
+            self.paths.get(later.as_str()),
+        ) else {
+            return false;
+        };
+        for ((ca, ia), (cb, ib)) in a.iter().zip(b.iter()) {
+            if ca != cb {
+                return false;
+            }
+            if ia != ib {
+                return ia < ib;
+            }
+        }
+        false
+    }
 }
 
 impl<'a> OperandSlots<'a> {
@@ -1088,6 +1306,9 @@ impl<'a> OperandSlots<'a> {
                     let resolved = derivation.resolved_source.as_ref()?;
                     let stream = native_stream(&derivation.id)?;
                     let kind = match resolved.entity_kind {
+                        crate::records::sketch_geometry::SketchDerivationEntityKind::Body => {
+                            EntityKind::Body
+                        }
                         crate::records::sketch_geometry::SketchDerivationEntityKind::Face => {
                             EntityKind::Face
                         }
@@ -1105,6 +1326,22 @@ impl<'a> OperandSlots<'a> {
                             resolved.member_record_index,
                         ),
                         (resolved.brep_source.as_deref(), kind, resolved.slot),
+                    ))
+                })
+                .collect(),
+            sketch_derivation_entities: records
+                .sketch_derivations
+                .iter()
+                .filter_map(|derivation| {
+                    let resolved = derivation.resolved_sketch_source.as_ref()?;
+                    let stream = native_stream(&derivation.id)?;
+                    Some((
+                        (
+                            stream,
+                            derivation.sketch_reference,
+                            resolved.member_record_index,
+                        ),
+                        resolved.record_id.as_str(),
                     ))
                 })
                 .collect(),
@@ -3479,23 +3716,24 @@ impl FeatureWalker<'_, '_> {
         let &[value] = values.as_slice() else {
             return None;
         };
-        let tail = if asm_slot_direct
+        let tail_key = if asm_slot_direct
             || !matches!(
                 expected,
                 ExpectedKind::Body | ExpectedKind::FaceOrBody | ExpectedKind::Any
             ) {
             None
         } else {
-            u32::try_from(value).ok().and_then(|record| {
-                self.tails
-                    .slots
-                    .get(&(self.stream, self.scope_record_index, record))
-            })
+            u32::try_from(value)
+                .ok()
+                .map(|record| (self.stream, self.scope_record_index, record))
         };
+        let tail = tail_key.and_then(|key| self.tails.slots.get(&key));
+        let multi_tail = tail_key.and_then(|key| self.tails.multi_slots.get(&key));
         let owned = matches!(pick.target, PickTarget::Native { .. });
         if pick.resolved.is_some()
             || pick.context.is_some()
-            || !(pick.target == (PickTarget::Native { within: None }) || (tail.is_some() && owned))
+            || !(pick.target == (PickTarget::Native { within: None })
+                || ((tail.is_some() || multi_tail.is_some()) && owned))
         {
             return None;
         }
@@ -3514,6 +3752,16 @@ impl FeatureWalker<'_, '_> {
         if let Some(tail) = tail.filter(|tail| !tail.assumed || slot_resolution.is_none()) {
             if let Some(found) = self.resolve_tail(stored, tail) {
                 if tail.assumed {
+                    self.assumed_tail.set(true);
+                }
+                return Some(found);
+            }
+        }
+        if let Some(multi) = multi_tail
+            .filter(|multi| multi.iter().all(|tail| !tail.assumed) || slot_resolution.is_none())
+        {
+            if let Some(found) = self.resolve_multi_tail(stored, multi) {
+                if multi.iter().any(|tail| tail.assumed) {
                     self.assumed_tail.set(true);
                 }
                 return Some(found);
@@ -3592,6 +3840,27 @@ impl FeatureWalker<'_, '_> {
     /// non-empty and the tail binds through a creating feature's post-state,
     /// the same body entity must also be uniquely held at `tail.slot` in every
     /// stored state of the selection's anchor.
+    fn resolve_multi_tail(
+        &self,
+        stored: &[&LiveState],
+        tails: &[TailSlot],
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        let mut resolved = Vec::with_capacity(tails.len());
+        let mut exactness = Exactness::Derived;
+        for tail in tails {
+            let (mut entities, tail_exactness) = self.resolve_tail(stored, tail)?;
+            let entity = entities.pop()?;
+            if !entities.is_empty() || resolved.contains(&entity) {
+                return None;
+            }
+            if tail_exactness == Exactness::Inferred {
+                exactness = Exactness::Inferred;
+            }
+            resolved.push(entity);
+        }
+        (!resolved.is_empty()).then_some((resolved, exactness))
+    }
+
     fn resolve_tail(
         &self,
         stored: &[&LiveState],

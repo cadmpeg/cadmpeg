@@ -993,7 +993,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         prereqs,
         timelines,
         geometry,
-        &sketch_points,
+        (&sketch_points, &sketch_curve_identities),
         &mut design,
     )?;
     given_up.extend(related_given_up);
@@ -2016,7 +2016,10 @@ fn extend_related_design_records(
     prereqs: &ProductPrereqs,
     timelines: &[DesignFeatureTimeline],
     geometry: &DesignGeometry<'_>,
-    sketch_points: &[crate::records::sketch_geometry::SketchPoint],
+    (sketch_points, sketch_curve_identities): (
+        &[crate::records::sketch_geometry::SketchPoint],
+        &[crate::records::sketch_geometry::SketchCurveIdentity],
+    ),
     design: &mut DesignNative,
 ) -> Result<RelatedDesignOutcome, CodecError> {
     let indices = collect_related_indices(design.sketch_relations.iter().flat_map(|relation| {
@@ -2801,6 +2804,8 @@ fn extend_related_design_records(
             recipes: &prereqs.construction_recipes,
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
+            sketch_points,
+            sketch_curves: sketch_curve_identities,
         },
     )?;
     design.design_face_operands = face_operands;
