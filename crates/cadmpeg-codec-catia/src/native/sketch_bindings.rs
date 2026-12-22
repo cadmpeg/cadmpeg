@@ -5,7 +5,7 @@ use super::entity_record::CatiaEntityRecord;
 use super::paired_records::PairedRecords;
 use super::{CatiaDesignObject, CatiaObjectGraph, CatiaObjectRecord};
 use crate::entity_table::NumericPairSlot;
-use crate::object_graph::{HeadToken, ListItem, PayloadField};
+use crate::object_graph::{complete_list_members, HeadToken, PayloadField};
 use crate::unique_index::UniqueIndex;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -45,6 +45,7 @@ pub(crate) struct CatiaSketchMembership {
     pub(crate) source_entity: String,
     pub(crate) source_object: String,
     pub(crate) list_payload_offset: u64,
+    /// Count declared by the list header: the number of members plus one.
     pub(crate) declared_count: u32,
     pub(crate) items: Vec<CatiaSketchMember>,
     pub(crate) groups: Vec<String>,
@@ -207,17 +208,14 @@ fn membership(
         declared_count,
         items,
         offset: 0,
+        ..
     }) = object.payload.fields.first()
     else {
         return Ok(None);
     };
-    if usize::try_from(*declared_count).ok() != Some(items.len())
-        || items
-            .iter()
-            .any(|item| !matches!(item, ListItem::Reference { .. }))
-    {
+    let Some(members) = complete_list_members(*declared_count, items) else {
         return Ok(None);
-    }
+    };
     retain::<CatiaSketchMembership>(ctx)?;
     let mut result = CatiaSketchMembership {
         source_entity: text(ctx, &entity.id)?,
@@ -230,12 +228,9 @@ fn membership(
     };
     let mut member_groups = Summary::default();
     let mut member_children = Summary::default();
-    for (ordinal, item) in items.iter().enumerate() {
-        let ListItem::Reference { value, offset } = item else {
-            return Ok(None);
-        };
+    for (ordinal, (entity_id, offset)) in members.enumerate() {
         retain::<CatiaSketchMember>(ctx)?;
-        let target = member_target(ctx, &group.parent, *value, pairs, groups)?;
+        let target = member_target(ctx, &group.parent, entity_id, pairs, groups)?;
         if let Some(target) = &target {
             member_groups.add(ctx, &target.group)?;
             if let Some(child) = &target.child {
@@ -244,8 +239,8 @@ fn membership(
         }
         result.items.push(CatiaSketchMember {
             ordinal: u64_from_index(ordinal),
-            payload_offset: u64_from_index(*offset),
-            entity_id: *value,
+            payload_offset: u64_from_index(offset),
+            entity_id,
             target,
         });
     }
