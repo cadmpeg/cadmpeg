@@ -1635,7 +1635,7 @@ fn ordered_chart_polygon_hole_loops<'a>(
     curve_evidence: NativeCurveEvidence<'_>,
 ) -> Result<Option<Vec<&'a crate::topology::Loop>>, cadmpeg_core::CodecError> {
     let mut polygons = Vec::new();
-    let mut circles = Vec::new();
+    let mut circle_loops = Vec::new();
     for (index, lp) in loops.iter().enumerate() {
         if lp.half_edges().len() != 2 {
             let Some(polygon) = chart_loop_polygon(lp, face.1, incidence, solved_vertices) else {
@@ -1669,23 +1669,70 @@ fn ordered_chart_polygon_hole_loops<'a>(
         else {
             return Ok(None);
         };
-        circles.push(circle);
+        circle_loops.push((index, circle));
     }
-    if circles.is_empty() {
+    if circle_loops.is_empty() {
         return Ok(None);
     }
-    let Some(outer) = exactly_one(
-        polygons
-            .iter()
-            .filter(|(index, polygon)| {
-                polygons.iter().all(|(other, inner)| {
-                    other == index || polygon_strictly_contains_polygon(polygon, inner)
-                }) && crate::decode::sweep::revolution_cap::polygon_contains_circles(
-                    polygon, &circles,
-                )
+    let circles: Vec<_> = circle_loops.iter().map(|(_, circle)| *circle).collect();
+    let circle_scale = circles
+        .iter()
+        .map(|(center, radius)| radius.max(1.0).max(center[0].abs()).max(center[1].abs()))
+        .fold(1.0_f64, f64::max);
+    let tolerance = EPS_GEOMETRY_AGREE * circle_scale;
+    let circle_contains_circle = |outer: ([f64; 2], f64), inner: ([f64; 2], f64)| {
+        let distance = (outer.0[0] - inner.0[0]).hypot(outer.0[1] - inner.0[1]);
+        distance.is_finite()
+            && inner.1.is_finite()
+            && outer.1.is_finite()
+            && distance + inner.1 + tolerance < outer.1
+    };
+    let circle_contains_polygon = |outer: ([f64; 2], f64), polygon: &[[f64; 2]]| {
+        polygon.len() >= 3
+            && polygon.iter().flatten().all(|value| value.is_finite())
+            && polygon.iter().all(|point| {
+                let distance = (point[0] - outer.0[0]).hypot(point[1] - outer.0[1]);
+                distance.is_finite() && distance + tolerance < outer.1
             })
-            .map(|(index, _)| *index),
-    ) else {
+    };
+    let circles_are_disjoint = |indices: &[usize]| {
+        indices.iter().enumerate().all(|(position, first)| {
+            let (center, radius) = circles[*first];
+            indices.iter().skip(position + 1).all(|second| {
+                let (other_center, other_radius) = circles[*second];
+                (center[0] - other_center[0]).hypot(center[1] - other_center[1])
+                    > radius + other_radius + tolerance
+            })
+        })
+    };
+    let mut outer_candidates = Vec::new();
+    for (index, polygon) in &polygons {
+        let contains_polygons = polygons.iter().all(|(other, inner)| {
+            other == index || polygon_strictly_contains_polygon(polygon, inner)
+        });
+        if contains_polygons
+            && crate::decode::sweep::revolution_cap::polygon_contains_circles(polygon, &circles)
+        {
+            outer_candidates.push(*index);
+        }
+    }
+    for (position, (index, circle)) in circle_loops.iter().enumerate() {
+        let contains_polygons = polygons
+            .iter()
+            .all(|(_, polygon)| circle_contains_polygon(*circle, polygon));
+        let contains_circles = circle_loops.iter().enumerate().all(|(other, (_, inner))| {
+            other == position || circle_contains_circle(*circle, *inner)
+        });
+        let holes_are_disjoint = circles_are_disjoint(
+            &(0..circle_loops.len())
+                .filter(|other| *other != position)
+                .collect::<Vec<_>>(),
+        );
+        if contains_polygons && contains_circles && holes_are_disjoint {
+            outer_candidates.push(*index);
+        }
+    }
+    let Some(outer) = exactly_one(outer_candidates.into_iter()) else {
         return Ok(None);
     };
     let mut ordered = vec![loops[outer]];
