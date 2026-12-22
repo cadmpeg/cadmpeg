@@ -6,6 +6,7 @@ cadmpeg_ir::loss_codes! {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum OnshapeLossCode {
     SheetMetalNative,
+    SheetMetalControlsAssumed,
     ExtrudeBodyFaceUnsupported,
     ExtrudeFaceOrientationAssumed,
     HistoryNotSupported,
@@ -98,6 +99,7 @@ impl OnshapeLossCode {
             Self::ExtrudeFaceOrientationAssumed => "extrude.face-orientation-assumed",
             Self::ExtrudeBodyFaceUnsupported => "extrude.body-face-unsupported",
             Self::SheetMetalNative => "sheet-metal.form-native",
+            Self::SheetMetalControlsAssumed => "sheet-metal.controls-assumed",
             Self::DraftFormUnsupported => "draft.form-unsupported",
             Self::RibFormUnsupported => "rib.form-unsupported",
             Self::EncloseCellsUnresolved => "enclose.cells-unresolved",

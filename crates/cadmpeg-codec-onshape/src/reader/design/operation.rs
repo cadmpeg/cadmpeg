@@ -308,7 +308,7 @@ fn read<'a>(
         let typed = match kind {
             Some(kind) if kind.starts_with("sheetMetal") => {
                 return sheet_metal::project(source, context)
-                    .map(|operation| (operation, None))
+                    .map(|operation| (operation, sheet_metal::assumption(source)))
                     .map_err(|refusal| {
                         if matches!(refusal.cause, Cause::Parameter(_) | Cause::Parameters) {
                             unresolved(source, refusal)

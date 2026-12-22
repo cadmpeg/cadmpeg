@@ -497,3 +497,60 @@ fn refold_without_a_selection_refuses() {
         "toRefold empty",
     );
 }
+
+#[test]
+fn flange_refusals_name_the_unresolved_control() {
+    for (key, value) in [
+        ("limitType", json!("UP_TO_ENTITY")),
+        ("angleControlType", json!("ALIGN_GEOMETRY")),
+        ("isPartialFlange", json!(true)),
+    ] {
+        let mut rows = flange();
+        for row in &mut rows {
+            if row["parameterId"] == key {
+                row["value"] = value.clone();
+            }
+        }
+        let result = review::decode(&bundle("sheetMetalFlange", rows));
+        assert!(result.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "onshape/sheet-metal.form-native" && loss.message.contains(key)
+        }));
+    }
+}
+
+#[test]
+fn legacy_flange_controls_project_with_an_assumption() {
+    let mut rows = flange();
+    rows.retain(|row| row["parameterId"] != "isPartialFlange");
+    let result = review::decode(&bundle("sheetMetalFlange", rows));
+    assert_eq!(
+        review::design_operation(result.ir(), "Corner round")["kind"],
+        "sheet_metal"
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code.to_string() == "onshape/sheet-metal.controls-assumed" }));
+}
+
+#[test]
+fn legacy_round_corner_controls_project_with_an_assumption() {
+    let result = review::decode(&bundle(
+        "sheetMetalCornerBreak",
+        vec![
+            selection("entities"),
+            json!({"parameterId":"blendType","value":"FILLET"}),
+            json!({"parameterId":"radius","expression":"7 mm"}),
+        ],
+    ));
+    assert_eq!(
+        review::design_operation(result.ir(), "Corner round")["kind"],
+        "sheet_metal"
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code.to_string() == "onshape/sheet-metal.controls-assumed" }));
+}
