@@ -1719,10 +1719,12 @@ fn exact_current_extrude_prologue_with(
             first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?;
         let target_option = View::u32_le_at(bytes, target_option_offset)?;
         let tail = tapered_tail.or_else(|| {
-            (!typed && matches!(direction_face_extend_values[0], 2 | 3))
+            (direction_face_extend_values[0] == 3
+                || (!typed && direction_face_extend_values[0] == 2))
                 .then(|| {
                     extrude_distance_tail(
                         bytes,
+                        typed,
                         (target_option, target_option_offset),
                         second_side_extent_offset,
                         reference_count_at,
@@ -1907,9 +1909,11 @@ pub(crate) fn assumes_tapered_through_all(prologue: DesignExtrudePrologue) -> bo
 
 /// The fields after the second-side value of a two-sided or symmetric
 /// distance first side: six zero bytes, the nullable side-two taper slot, one
-/// zero byte, and the measurement word.
+/// zero byte, and the measurement word. A typed scope stores the taper slot as
+/// a typed reference.
 fn extrude_distance_tail(
     bytes: &[u8],
+    typed: bool,
     (target_option, target_option_offset): (u32, usize),
     second_side_extent_offset: usize,
     reference_count_at: usize,
@@ -1924,10 +1928,18 @@ fn extrude_distance_tail(
     match bytes.get(at)? {
         0 => at = at.checked_add(1)?,
         1 => {
-            if !reference_members.contains(&marked_record_reference(bytes, at)?) {
+            let (record_index, width) = if typed {
+                (
+                    crate::bytes::typed_local_reference_target(bytes, at)?,
+                    crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                )
+            } else {
+                (marked_record_reference(bytes, at)?, 11)
+            };
+            if !reference_members.contains(&record_index) {
                 return None;
             }
-            at = at.checked_add(11)?;
+            at = at.checked_add(width)?;
         }
         _ => return None,
     }

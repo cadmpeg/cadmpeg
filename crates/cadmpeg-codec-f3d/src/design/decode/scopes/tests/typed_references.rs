@@ -238,3 +238,74 @@ fn typed_zero_body_base_feature_reads_its_typed_metadata_reference() {
             .is_none()
     );
 }
+
+/// A symmetric typed-reference distance prologue whose tail holds
+/// `measurement`, with or without a side-two taper reference.
+fn symmetric_typed_prologue(taper: bool, measurement: u32) -> (Vec<u8>, usize) {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"320");
+    bytes.extend_from_slice(&652u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 11]);
+    for value in [4u32, 3, 2] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
+    for value in [0.0f64, 1.0, 0.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0, 0]);
+    typed_reference(&mut bytes, 701);
+    typed_reference(&mut bytes, 702);
+    bytes.push(0);
+    typed_reference(&mut bytes, 703);
+    bytes.push(0);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 6]);
+    if taper {
+        typed_reference(&mut bytes, 704);
+    } else {
+        bytes.push(0);
+    }
+    bytes.push(0);
+    let measurement_offset = bytes.len();
+    bytes.extend_from_slice(&measurement.to_le_bytes());
+    (bytes, measurement_offset)
+}
+
+#[test]
+fn typed_symmetric_extrude_prologue_reads_its_measurement_word() {
+    use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeMeasurement};
+    let members = [701, 702, 703, 704];
+    for taper in [false, true] {
+        for (word, expected) in [
+            (1, Some(DesignExtrudeMeasurement::WholeTravel)),
+            (2, Some(DesignExtrudeMeasurement::EachSide)),
+            (0, None),
+            (3, None),
+        ] {
+            let (bytes, measurement_offset) = symmetric_typed_prologue(taper, word);
+            let prologue = crate::design::decode::scopes::extrude::exact_typed_extrude_prologue(
+                &bytes,
+                0,
+                bytes.len(),
+                &members,
+            )
+            .expect("symmetric typed extrude prologue");
+            assert_eq!(
+                prologue.extent(),
+                Some(DesignExtrudeExtent::SymmetricDistance)
+            );
+            let tail = prologue.distance_tail();
+            assert_eq!(tail.map(|tail| tail.measurement), expected);
+            if let Some(tail) = tail {
+                assert_eq!(
+                    tail.measurement_offset,
+                    u64::try_from(measurement_offset).unwrap()
+                );
+            }
+        }
+    }
+}
