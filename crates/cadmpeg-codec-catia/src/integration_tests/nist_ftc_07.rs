@@ -1102,3 +1102,43 @@ fn nist_ftc_07_object_graph_owners_and_field_keys() {
             .all(|key| key.selection.name.as_deref() != Some("Profile"))
     }));
 }
+
+/// The compact and the fixed form of a definition selector name the class and
+/// the declared name of the same tolerance parameters.
+#[test]
+fn nist_ftc_07_compact_definition_selectors_name_tolerance_scalars() {
+    use crate::native::entity_record::CatiaEntityRecordBody;
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/nist-pmi/catia/nist_ftc_07_asme1_rd_ct5290_ra.CATPart");
+    let bytes = std::fs::read(path).expect("read FTC-07 CATPart");
+    let native = crate::native::CatiaNative::decode(&bytes);
+    let catalog = native
+        .catalogs
+        .iter()
+        .find(|catalog| catalog.id.ends_with("0000445298"))
+        .expect("design catalog");
+    assert_eq!(catalog.entries[0xF3 - 0x34].value, "LENGTH");
+    assert_eq!(catalog.entries[0xF4 - 0x34].value, "TolNumValue");
+    assert_eq!(catalog.entries[324 - 1].value, "RefTolNumValue");
+    let classes = |prefix: &[u8]| -> Vec<_> {
+        native
+            .entity_records
+            .iter()
+            .filter(|record| {
+                matches!(&record.body, CatiaEntityRecordBody::Nested { definition_prefix, .. }
+                    if definition_prefix == prefix)
+            })
+            .map(|record| {
+                record
+                    .compact_class
+                    .as_ref()
+                    .map(|class| class.name.as_str())
+            })
+            .collect()
+    };
+    assert_eq!(classes(&[0, 0, 0xF3, 0xF4]), [Some("LENGTH"); 20]);
+    let mut fixed = vec![0, 0, 0xF3, 0x32];
+    fixed.extend_from_slice(&324_u32.to_le_bytes());
+    assert_eq!(classes(&fixed), [Some("LENGTH"); 15]);
+}
