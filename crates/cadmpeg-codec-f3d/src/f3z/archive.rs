@@ -218,8 +218,8 @@ impl ArchiveSession {
 
     /// Runs `work` on a new scan of member `path`, as
     /// [`Self::with_member_scan`] does, once `ctx` has accepted the charges of
-    /// the expansion and the scan. Where they do not fit the limits left,
-    /// `ctx` is unchanged and `work` does not run.
+    /// the expansion and the scan. Where the charges of either do not fit the
+    /// limits left, they are not applied and `work` does not run.
     pub(super) fn with_member_scan_charged_to<T>(
         &self,
         ctx: &DecodeContext<'_>,
