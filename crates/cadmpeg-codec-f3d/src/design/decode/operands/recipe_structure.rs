@@ -64,7 +64,8 @@ pub(in crate::design::decode) fn edge_recipe_prelude_length(
     Some(length)
 }
 
-/// Decode the alternate two-clause edge-recipe grammar owned by `SurfacePatch`.
+/// Decode the alternate two-clause edge-recipe grammar of `SurfacePatch` and
+/// `SurfaceExtend`.
 ///
 /// After the seven-word prelude, each of the two clauses begins with its
 /// boundary-face reference count (`>= 1`), followed by that many single-word

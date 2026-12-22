@@ -273,7 +273,7 @@ pub(super) fn parse_edge_operand(
         Err(error) => return Some(Err(error)),
     };
     let surface_patch_recipe_structure =
-        if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfacePatch {
+        if super::edge_operands::has_two_clause_edge_recipe(&scope.kind()) {
             surface_patch_recipe_structure(
                 &parsed.recipe_program,
                 crate::records::dimensions::reference_lanes(&parsed.recipe_references).len(),

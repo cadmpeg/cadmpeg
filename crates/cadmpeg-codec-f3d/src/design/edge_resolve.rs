@@ -2707,6 +2707,9 @@ fn changed_boundary_count_edge_group_candidates<'a>(
 }
 
 pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> {
+    if operand.surface_patch_recipe_structure.is_some() {
+        return operand.resolved_edge_slot;
+    }
     if !operand.recipe_program.is_empty() && operand.recipe_structure.is_none() {
         return None;
     }
@@ -2718,7 +2721,8 @@ pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> 
 }
 
 pub(crate) fn side_neighbor_assumed(operand: &DesignEdgeOperand) -> bool {
-    (operand.recipe_program.is_empty() || operand.recipe_structure.is_some())
+    operand.surface_patch_recipe_structure.is_none()
+        && (operand.recipe_program.is_empty() || operand.recipe_structure.is_some())
         && operand.resolved_edge_slot.is_none()
         && primary_terminal_reference_shared_edge(operand).is_none()
         && primary_side_changed_reference_edge(operand).is_none()

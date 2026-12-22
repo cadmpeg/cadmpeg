@@ -690,7 +690,7 @@ pub(super) fn bind_historical_edge_operand<'a>(
     }
     let union_only_boundaries = face_boundaries.absorb(union_boundaries);
     operand.recipe_reference_contexts = reference_contexts;
-    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfacePatch
+    if crate::design::decode::operands::edge_operands::has_two_clause_edge_recipe(&scope.kind())
         && operand.surface_patch_recipe_structure.is_some()
     {
         operand.resolved_edge_slot = surface_patch_edge_operand_slot(
@@ -984,7 +984,7 @@ pub(super) fn bind_active_edge_operand_for_scope<'a>(
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     bind_active_edge_operand_candidates(operand, terminal_topologies, topology_queries)?;
-    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfacePatch
+    if crate::design::decode::operands::edge_operands::has_two_clause_edge_recipe(&scope.kind())
         && operand.surface_patch_recipe_structure.is_some()
     {
         operand.recipe_state_id = None;
@@ -1193,30 +1193,33 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
         &first.face_reference_ordinals,
         &second.face_reference_ordinals,
     )?;
-    let edge_reference = usize::try_from(common_edge_reference)
+    let lanes = crate::records::dimensions::reference_lanes(recipe_references);
+    let edge_lane = usize::try_from(common_edge_reference)
         .ok()
-        .and_then(|ordinal| recipe_references.get(ordinal))?;
-    let face_reference = usize::try_from(common_face_reference)
+        .and_then(|ordinal| lanes.get(ordinal))?;
+    let face_lane = usize::try_from(common_face_reference)
         .ok()
-        .and_then(|ordinal| recipe_references.get(ordinal))?;
-    if edge_reference.candidate_edges.is_empty() {
+        .and_then(|ordinal| lanes.get(ordinal))?;
+    let mut named_faces = Vec::new();
+    for reference in *face_lane {
+        let mut distinct = HashSet::new();
+        for face in &reference.candidate_faces {
+            if !distinct.insert(face) {
+                return None;
+            }
+            if !named_faces.contains(face) {
+                named_faces.push(face.clone());
+            }
+        }
+    }
+    if named_faces.is_empty() {
         return None;
     }
-    if face_reference.candidate_faces.is_empty()
-        || face_reference
-            .candidate_faces
-            .iter()
-            .collect::<HashSet<_>>()
-            .len()
-            != face_reference.candidate_faces.len()
-    {
-        return None;
-    }
-    let faces = super::selection::faces_in_topology(&face_reference.candidate_faces, topology);
+    let faces = super::selection::faces_in_topology(&named_faces, topology);
     let face_boundary_edges = face_boundary_edges(&faces, topology, topology_queries);
-    let mut candidates = edge_reference
-        .candidate_edges
+    let mut candidates = edge_lane
         .iter()
+        .flat_map(|reference| &reference.candidate_edges)
         .filter_map(|edge| stable_ref(edge.as_str()))
         .filter(|edge| face_boundary_edges.contains(edge))
         .collect::<Vec<_>>();

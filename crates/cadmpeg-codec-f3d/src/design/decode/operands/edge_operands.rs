@@ -393,6 +393,14 @@ pub(crate) fn edge_recipe_terminal_delta(
     }
 }
 
+/// Whether an edge recipe of a `kind` scope can use the two-clause tail.
+pub(crate) fn has_two_clause_edge_recipe(
+    kind: &crate::records::feature::scope::DesignFeatureKind,
+) -> bool {
+    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    matches!(kind, Kind::SurfacePatch | Kind::SurfaceExtend)
+}
+
 /// Whether `delta` is an admitted indexed-record distance from an edge-recipe
 /// primary record to its terminal record for `kind`.
 pub(crate) fn edge_recipe_terminal_delta_admitted(

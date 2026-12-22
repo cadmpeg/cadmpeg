@@ -681,3 +681,27 @@ fn surface_untrim_loop_groups_retain_exact_edge_recipe_members() {
         });
     });
 }
+
+#[test]
+fn the_two_clause_tail_is_read_for_surface_patch_and_surface_extend() {
+    use crate::test_support::two_clause_edge_recipe::decoded;
+
+    for kind in [
+        DesignFeatureKind::SurfacePatch,
+        DesignFeatureKind::SurfaceExtend,
+    ] {
+        let operand = decoded(kind.clone()).operand;
+        let structure = operand
+            .surface_patch_recipe_structure
+            .unwrap_or_else(|| panic!("{kind:?} tail"));
+        let [first, second] = &structure.clauses;
+        assert_eq!(first.face_reference_ordinals, [1]);
+        assert_eq!(first.edge_reference_ordinals, [2, 0]);
+        assert_eq!(second.face_reference_ordinals, [1]);
+        assert_eq!(second.edge_reference_ordinals, [0, 3]);
+    }
+    for kind in [DesignFeatureKind::SurfaceOffset, DesignFeatureKind::Fillet] {
+        let operand = decoded(kind.clone()).operand;
+        assert!(operand.surface_patch_recipe_structure.is_none(), "{kind:?}");
+    }
+}

@@ -75,12 +75,12 @@ pub(super) fn validate_edge_operands<'a>(
         }
         let expected_surface_patch_recipe_structure = scope
             .filter(|scope| {
-                scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfacePatch
+                design::decode::operands::edge_operands::has_two_clause_edge_recipe(&scope.kind())
             })
             .and_then(|_| {
                 design::decode::operands::recipe_structure::surface_patch_recipe_structure(
                     &operand.recipe_program,
-                    operand.recipe_references.len(),
+                    crate::records::dimensions::reference_lanes(&operand.recipe_references).len(),
                 )
             });
         let terminal_group_member = native

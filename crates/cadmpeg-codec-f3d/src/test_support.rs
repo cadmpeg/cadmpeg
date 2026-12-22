@@ -39,6 +39,7 @@ pub(crate) mod reverse_normal;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;
 pub(crate) mod split_face;
+pub(crate) mod two_clause_edge_recipe;
 pub(crate) mod verification;
 
 /// Whether `loss` gives up the external-reference table.
