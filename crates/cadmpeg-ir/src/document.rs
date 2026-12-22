@@ -59,6 +59,10 @@ impl<T: crate::document::records::RecordWeight> crate::document::records::Record
     for UnknownProjection<T>
 {
     const HEAVY: bool = T::HEAVY;
+
+    fn weight(&self) -> usize {
+        self.0.weight()
+    }
 }
 
 /// Every neutral arena with its [`ArenaClass`] token (`model`, `design`, or
@@ -337,12 +341,55 @@ impl Serialize for SurfaceWire<'_> {
 
 impl crate::document::records::RecordWeight for SurfaceWire<'_> {
     const HEAVY: bool = false;
+
+    fn weight(&self) -> usize {
+        use crate::geometry::SolvedSurfaceGeometry;
+        let n = match &self.0.geometry {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(n))
+            | SurfaceGeometry::Procedural {
+                cache: Some(SolvedSurfaceGeometry::Nurbs(n)),
+                ..
+            } => n
+                .u_count()
+                .checked_mul(n.v_count())
+                .unwrap_or(crate::document::records::INTRA_PARALLEL_WEIGHT * 32),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(p))
+            | SurfaceGeometry::Procedural {
+                cache: Some(SolvedSurfaceGeometry::Polygonal(p)),
+                ..
+            } => p
+                .vertices()
+                .len()
+                .checked_add(p.triangles().len())
+                .unwrap_or(crate::document::records::INTRA_PARALLEL_WEIGHT * 32),
+            _ => 0,
+        };
+        1 + n / 32
+    }
 }
 
 struct CurveWire<'a>(&'a Curve);
 
 impl crate::document::records::RecordWeight for CurveWire<'_> {
     const HEAVY: bool = false;
+
+    fn weight(&self) -> usize {
+        use crate::geometry::SolvedCurveGeometry;
+        let n = match &self.0.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(n))
+            | CurveGeometry::Procedural {
+                cache: Some(SolvedCurveGeometry::Nurbs(n)),
+                ..
+            } => n.pole_count(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Polyline(p))
+            | CurveGeometry::Procedural {
+                cache: Some(SolvedCurveGeometry::Polyline(p)),
+                ..
+            } => p.point_count(),
+            _ => 0,
+        };
+        1 + n / 32
+    }
 }
 
 impl Serialize for CurveWire<'_> {
@@ -589,11 +636,55 @@ macro_rules! impl_record_weights {
     (@one evaluations, $ty:ty) => {
         impl crate::document::records::RecordWeight for $ty {
             const HEAVY: bool = true;
+
+            fn weight(&self) -> usize {
+                self.content.as_ref().map_or(1, |c| {
+                    let counts = [
+                        c.delta.records.entity_count(),
+                        c.delta.removed.len(),
+                        c.delta.names.len(),
+                        c.delta.owners.len(),
+                        c.delta.members.len(),
+                        c.delta.instance_bodies.len(),
+                        c.delta.poses.len(),
+                    ];
+                    let mut total = 1usize;
+                    for n in counts {
+                        let Some(next) = total.checked_add(n) else {
+                            return crate::document::records::INTRA_PARALLEL_WEIGHT;
+                        };
+                        total = next;
+                    }
+                    total
+                })
+            }
         }
     };
     (@one states, $ty:ty) => {
         impl crate::document::records::RecordWeight for $ty {
             const HEAVY: bool = true;
+
+            fn weight(&self) -> usize {
+                self.content.as_ref().map_or(1, |c| {
+                    let counts = [
+                        c.delta.records.entity_count(),
+                        c.delta.removed.len(),
+                        c.delta.names.len(),
+                        c.delta.owners.len(),
+                        c.delta.members.len(),
+                        c.delta.instance_bodies.len(),
+                        c.delta.poses.len(),
+                    ];
+                    let mut total = 1usize;
+                    for n in counts {
+                        let Some(next) = total.checked_add(n) else {
+                            return crate::document::records::INTRA_PARALLEL_WEIGHT;
+                        };
+                        total = next;
+                    }
+                    total
+                })
+            }
         }
     };
     (@one $other:ident, $ty:ty) => {
