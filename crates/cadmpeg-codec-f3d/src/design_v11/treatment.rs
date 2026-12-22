@@ -528,7 +528,7 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
     if sided && !settled {
         source.assume(
             F3dLossCode::ChamferReferenceFaceAssumed,
-            "the first size of a set that does not treat one edge between two planes is read as the size on its reference face (DR-341)",
+            "the first size of a set that is not known to treat one edge between two planes is read as the size on its reference face (DR-341)",
         );
     }
     let rotate_angle = !source.held("Rotate Angle").is_empty()
