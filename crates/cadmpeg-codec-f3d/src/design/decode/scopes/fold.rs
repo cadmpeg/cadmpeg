@@ -126,8 +126,8 @@ fn group(
     let Some(count) = parsed else {
         return Ok(None);
     };
-    let mut members = ctx.alloc_filled(
-        count.get(),
+    let mut members = ctx.alloc_filled_bounded(
+        count,
         Located {
             value: 0,
             offset: 0,
