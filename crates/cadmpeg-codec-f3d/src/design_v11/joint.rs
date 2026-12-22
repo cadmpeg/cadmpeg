@@ -59,6 +59,9 @@ pub(in crate::design_v11) use geometric_relationship::GeometricInputs;
 /// Millimetres per stored centimetre of a translation lane.
 const MM_PER_CM: f64 = 10.0;
 
+/// The object key of an operand that names a document's root.
+const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
+
 /// What a joint's scope record states beside its joint.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Source<'a> {
@@ -79,6 +82,8 @@ pub(super) struct Places<'a> {
     pub(super) parents: BTreeMap<OccurrenceId, OccurrenceId>,
     /// The definition that lists each occurrence.
     pub(super) owners: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
+    /// The occurrences each definition lists.
+    children: HashMap<&'a ProductDefinitionId, Vec<&'a Occurrence>>,
     pub(super) keys: OperandKeys<'a>,
 }
 
@@ -88,8 +93,23 @@ impl<'a> Places<'a> {
         occurrences: &'a [Occurrence],
         keys: OperandKeys<'a>,
     ) -> Self {
+        let by_id = occurrences
+            .iter()
+            .map(|occurrence| (&occurrence.id, occurrence))
+            .collect::<HashMap<_, _>>();
         Self {
             occurrences,
+            children: definitions
+                .iter()
+                .map(|definition| {
+                    let children = definition
+                        .occurrences
+                        .iter()
+                        .filter_map(|id| by_id.get(id).copied())
+                        .collect();
+                    (&definition.id, children)
+                })
+                .collect(),
             parents: crate::tree::parent_ids(definitions, occurrences),
             owners: definitions
                 .iter()
@@ -175,6 +195,68 @@ impl<'a> Places<'a> {
         self.keys
             .descend(self.occurrences, &self.parents, &mut occurrence, &mut keys);
         Some((occurrence, keys))
+    }
+
+    /// The path from `owner` to the occurrence that a rigid-group connector
+    /// names; empty where it names the root of `owner`. The walk goes down
+    /// through the definition each occurrence places, so the stored keys pick
+    /// the placement of a definition that several occurrences place. `None`
+    /// where a key names no single child.
+    fn member_path(
+        &self,
+        connector: &Connector,
+        owner: &ProductDefinitionId,
+    ) -> Option<OccurrencePath> {
+        let operand = &connector.operand;
+        let (start, below) = match &operand.container {
+            OperandContainer::Root => {
+                return (operand.object == ZERO_GUID && operand.subelements.is_empty())
+                    .then(|| OccurrencePath(Vec::new()));
+            }
+            OperandContainer::Occurrence {
+                occurrence,
+                occurrence_path,
+            } => (occurrence, occurrence_path),
+            OperandContainer::External { .. } => return None,
+        };
+        let mut keys = below.iter().chain(&operand.subelements).peekable();
+        if connector.member_root.as_ref() == Some(owner)
+            && operand.object == ZERO_GUID
+            && keys.peek().is_none()
+        {
+            return Some(OccurrencePath(Vec::new()));
+        }
+        let mut at = self
+            .occurrences
+            .iter()
+            .find(|occurrence| occurrence.id == *start)?;
+        let mut chain = vec![at];
+        for key in keys {
+            let mut named = self
+                .children
+                .get(&at.prototype)?
+                .iter()
+                .filter(|child| self.keys.names(child, key));
+            let (Some(child), None) = (named.next(), named.next()) else {
+                return None;
+            };
+            at = *child;
+            chain.push(at);
+        }
+        let listed = chain
+            .iter()
+            .rposition(|occurrence| self.owners.get(&occurrence.id) == Some(&owner));
+        let mut path = match listed {
+            Some(_) => OccurrencePath(Vec::new()),
+            None => self.path(start, owner)?,
+        };
+        let walked = listed.unwrap_or(1);
+        path.0
+            .extend(chain[walked..].iter().map(|occurrence| PathStep {
+                occurrence: StepRef::Occurrence(occurrence.id.clone()),
+                configuration: None,
+            }));
+        Some(path)
     }
 }
 
@@ -809,18 +891,7 @@ impl<'a> Site<'_, 'a> {
                 seen.insert(ordinal);
                 ordinal
             };
-            let member = if matches!(connector.operand.container, OperandContainer::Root)
-                && connector.operand.object == "00000000-0000-0000-0000-000000000000"
-                && connector.operand.subelements.is_empty()
-            {
-                Some(OccurrencePath(Vec::new()))
-            } else {
-                self.inputs
-                    .places
-                    .reach(&connector.operand)
-                    .filter(|(_, below)| below.is_empty())
-                    .and_then(|(occurrence, _)| self.inputs.places.path(&occurrence, self.owner))
-            };
+            let member = self.inputs.places.member_path(connector, self.owner);
             let named = match &member {
                 Some(path) => steps(path),
                 None => {

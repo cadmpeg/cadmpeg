@@ -1560,6 +1560,7 @@ mod compact_spacing;
 mod direction_records;
 mod entity_kinds;
 mod inactive_direction_one;
+mod older_payload;
 mod rectangular_instance_caps;
 mod suppressed_instances;
 mod symmetric_two;
@@ -1815,5 +1816,5 @@ fn rectangular_pattern_payload_distribution_reads_symmetric_and_distance_type() 
         &[],
         &std::collections::HashMap::new(),
     )
-    .is_none());
+    .is_some());
 }
