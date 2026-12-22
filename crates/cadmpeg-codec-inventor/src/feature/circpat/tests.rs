@@ -183,7 +183,7 @@ fn a_native_pattern_reports_the_missing_axis_boundary() {
 #[test]
 fn a_native_pattern_reports_the_control_guard_first() {
     let mut source = circular(Vec::new());
-    source.control = 1;
+    source.edit(|payload| payload.control = 1);
     assert_eq!(
         super::native_reason(&source, |_| None),
         "its control byte states no field layout"
