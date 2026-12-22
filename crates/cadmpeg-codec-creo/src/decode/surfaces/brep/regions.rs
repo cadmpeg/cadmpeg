@@ -492,6 +492,27 @@ fn region_strictly_contains_circle(region: &OuterRegion, circle: Circle) -> bool
     clear && region_point_inside(region, center) == Some(true)
 }
 
+fn chord_arc_outer_region(polygon: &[[f64; 2]], conservative: &[[f64; 2]]) -> Option<OuterRegion> {
+    crate::decode::sweep::revolution_cap::convex_polygon_contains_circles(polygon, &[])
+        .then_some(())?;
+    let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
+    for point in conservative {
+        for axis in 0..2 {
+            bounds[0][axis] = bounds[0][axis].min(point[axis]);
+            bounds[1][axis] = bounds[1][axis].max(point[axis]);
+        }
+    }
+    let edges = polygon
+        .iter()
+        .enumerate()
+        .map(|(index, point)| RegionEdge::Segment {
+            start: *point,
+            end: polygon[(index + 1) % polygon.len()],
+        })
+        .collect();
+    Some(OuterRegion { edges, bounds })
+}
+
 pub(super) fn partition<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     loops: &[&'a crate::topology::Loop],
@@ -509,6 +530,7 @@ pub(super) fn partition<'a>(
         else {
             return Ok(None);
         };
+        let mut oriented_segments = Vec::new();
         for (index, edge) in lp.half_edges().iter().enumerate() {
             let Some(candidates) = pcurves.get(&(edge.curve_id, face.0)) else {
                 continue;
@@ -526,14 +548,36 @@ pub(super) fn partition<'a>(
             {
                 return Ok(None);
             }
+            oriented_segments.push(selection.endpoints);
         }
         if polygon.len() == 2 {
-            let Some(circle) =
+            if let Some(circle) =
                 bounded_planar_circle_loop_parameters(lp, &polygon, face.1, evidence)
+            {
+                holes.push((*lp, circle));
+                continue;
+            }
+            let world_segments: Vec<_> = world
+                .iter()
+                .map(|segment| segment.map(|point| [point.x, point.y, point.z]))
+                .collect();
+            let pcurve_segments =
+                (oriented_segments.len() == 2).then_some(oriented_segments.as_slice());
+            let Some(chord_arc) = super::proved_chord_arc_loop(
+                lp,
+                face.1,
+                pcurve_segments,
+                &world_segments,
+                evidence,
+            ) else {
+                return Ok(None);
+            };
+            let Some(region) =
+                chord_arc_outer_region(&chord_arc.inscribed, &chord_arc.circumscribed)
             else {
                 return Ok(None);
             };
-            holes.push((*lp, circle));
+            outer.push((*lp, region));
         } else {
             let Some(region) = outer_region(lp, face.1, &polygon, &world, evidence) else {
                 return Ok(None);

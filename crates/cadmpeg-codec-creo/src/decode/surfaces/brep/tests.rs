@@ -23,6 +23,7 @@ use super::{
 
 mod body_index;
 mod chart_hole_order;
+mod chord_arc;
 mod component_topology;
 mod eligible_index;
 mod face_references;
@@ -224,7 +225,7 @@ fn native_parameter_loop_polygon_service(
     incidence: &BTreeMap<crate::topology::HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
     native_pcurves: &super::NativePcurveCandidates,
-    typed_nonlinear_curve_ids: &BTreeSet<u32>,
+    curve_evidence: NativeCurveEvidence<'_>,
 ) -> Option<Vec<[f64; 2]>> {
     crate::decode::with_service_context(|ctx| {
         native_parameter_loop_polygon(
@@ -234,7 +235,7 @@ fn native_parameter_loop_polygon_service(
             incidence,
             solved_vertices,
             native_pcurves,
-            typed_nonlinear_curve_ids,
+            curve_evidence,
         )
     })
     .expect("build the native parameter loop polygon")
@@ -738,6 +739,17 @@ fn native_parameter_loops_order_non_planar_cylindrical_face() {
         .map(|binding| (binding.half_edge, binding))
         .collect::<BTreeMap<_, _>>();
 
+    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+        std::iter::empty::<&str>(),
+        "creo:visibgeom:curve#",
+    );
+    let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let curve_evidence = NativeCurveEvidence {
+        typed_nonlinear_curve_ids: &BTreeSet::new(),
+        model_curves: &[],
+        curve_positions: &curve_positions,
+        source_carriers: &source_carriers,
+    };
     assert_eq!(
         native_parameter_loop_polygon_service(
             &outer,
@@ -746,7 +758,7 @@ fn native_parameter_loops_order_non_planar_cylindrical_face() {
             &incidence,
             &solved_vertices,
             &native_pcurves,
-            &BTreeSet::new(),
+            curve_evidence,
         ),
         Some(outer_polygon.into_iter().collect())
     );
@@ -757,15 +769,7 @@ fn native_parameter_loops_order_non_planar_cylindrical_face() {
         &incidence,
         &solved_vertices,
         &native_pcurves,
-        NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &BTreeSet::new(),
-            model_curves: &[],
-            curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
-                std::iter::empty::<&str>(),
-                "creo:visibgeom:curve#",
-            ),
-            source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        },
+        curve_evidence,
     )
     .expect("one parameter-space outer loop");
     assert_eq!(ordered[0].half_edges()[0].curve_id, 10);
@@ -853,6 +857,17 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
         circle(21, 1.0),
     ];
     let typed_nonlinear_curve_ids = BTreeSet::from([10, 11, 20, 21]);
+    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+        model_curves.iter().map(|curve| curve.id.as_str()),
+        "creo:visibgeom:curve#",
+    );
+    let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let curve_evidence = NativeCurveEvidence {
+        typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
+        model_curves: &model_curves,
+        curve_positions: &curve_positions,
+        source_carriers: &source_carriers,
+    };
 
     assert_eq!(
         native_parameter_loop_polygon_service(
@@ -862,10 +877,11 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
             &incidence,
             &solved_vertices,
             &native_pcurves,
-            &typed_nonlinear_curve_ids,
+            curve_evidence,
         ),
         Some(vec![[2.0, 0.0], [-2.0, 0.0]])
     );
+    let empty_typed = BTreeSet::new();
     assert!(native_parameter_loop_polygon_service(
         &outer,
         5,
@@ -873,7 +889,10 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
         &incidence,
         &solved_vertices,
         &native_pcurves,
-        &BTreeSet::new(),
+        NativeCurveEvidence {
+            typed_nonlinear_curve_ids: &empty_typed,
+            ..curve_evidence
+        },
     )
     .is_none());
 
@@ -884,15 +903,7 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
         &incidence,
         &solved_vertices,
         &native_pcurves,
-        NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
-            model_curves: &model_curves,
-            curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
-                model_curves.iter().map(|curve| curve.id.as_str()),
-                "creo:visibgeom:curve#",
-            ),
-            source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        },
+        curve_evidence,
     )
     .expect("concentric two-edge circles have a proven outer loop");
     assert_eq!(ordered[0].half_edges()[0].curve_id, 10);
