@@ -435,6 +435,7 @@ fn finalize_result(
                         root_body_slots: root.map(|(_, walk)| &walk.body_slots),
                         root_body_tails: root
                             .map_or(&[][..], |(_, walk)| walk.body_tails.as_slice()),
+                        pre_compact: None,
                     },
                     losses,
                 )?;
