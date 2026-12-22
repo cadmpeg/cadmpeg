@@ -93,6 +93,15 @@ impl Design {
         header
     }
 
+    /// Give the body-presentation records the type version `version`.
+    fn set_body_version(&mut self, version: u32) {
+        for row in &mut self.types {
+            if row.0 == BODY_PRESENTATION_TYPE_GUID {
+                row.2 = version;
+            }
+        }
+    }
+
     fn body_record(&self) -> (usize, usize) {
         let ordinal = self
             .records
@@ -135,11 +144,12 @@ fn face_entry(visual: &str) -> Vec<u8> {
     entry
 }
 
-/// An archive whose body-presentation record holds one face entry with
-/// `face_visual`. A material record with the browser-node GUID of the body
+/// An archive whose body-presentation record of type version `version` holds
+/// one face entry with `face_visual`. A material record with the browser-node GUID of the body
 /// precedes the body record, as in a design with one component.
-pub(crate) fn f3d_with_painted_face(smbh: &[u8], face_visual: &str) -> Vec<u8> {
+pub(crate) fn f3d_with_painted_face(smbh: &[u8], face_visual: &str, version: u32) -> Vec<u8> {
     let mut design = Design::generated();
+    design.set_body_version(version);
     let (_, start) = design.body_record();
     let mut entity_id = Vec::new();
     lp_utf16(&mut entity_id, "0_985");
@@ -213,11 +223,7 @@ pub(crate) fn f3d_with_material_appearance(smbh: &[u8], stated: MaterialAppearan
     if !stated.names_body {
         replace(NODE_GUID, "BCDE0000-1111-8222-A333-444444444444");
     }
-    for row in &mut design.types {
-        if row.0 == BODY_PRESENTATION_TYPE_GUID {
-            row.2 = EARLIER_BODY_PRESENTATION.version;
-        }
-    }
+    design.set_body_version(EARLIER_BODY_PRESENTATION.version);
     let visuals: &[&str] = if stated.asset { &[BODY_VISUAL] } else { &[] };
     design.archive(smbh, visuals)
 }

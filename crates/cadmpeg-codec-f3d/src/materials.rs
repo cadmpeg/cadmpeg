@@ -41,7 +41,8 @@ use crate::bytes::{is_guid_prefix, lp_utf16_bounded, skip_lp_u32_bytes, take_lp_
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
 use crate::records::presentation::{
-    APPEARANCE_LIBRARY_ID, GUID_LEN, MODERN_APPEARANCE_LIBRARY_IDS as APPEARANCE_LIBRARY_ID_PAIR,
+    APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_TYPE_VERSION, GUID_LEN,
+    MODERN_APPEARANCE_LIBRARY_IDS as APPEARANCE_LIBRARY_ID_PAIR,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
@@ -789,6 +790,9 @@ pub(crate) struct DecodedMaterialAssets {
     given_up: Vec<GivenUpPart>,
     act_channels: std::collections::HashMap<u64, BTreeMap<String, String>>,
     face_assignments: Vec<FaceAppearanceAssignment>,
+    /// The face entries of records of another type version than 19 whose
+    /// default colour is read as no colour.
+    assumed_face_colors: usize,
     bulkstreams: Vec<ScannedDesignBulkStream>,
 }
 
@@ -1000,7 +1004,7 @@ pub(crate) fn decode_assets<'a>(
     );
     let decoded_entries = decoded_entries?;
     let act_channels = act_channels?;
-    let face_assignments = face_assignments?;
+    let (face_assignments, assumed_face_colors) = face_assignments?;
     let bulkstreams = bulkstreams?;
     let mut out = Vec::new();
     let mut phys_defs = BTreeMap::<String, DecodedPhysicalMaterial>::new();
@@ -1036,6 +1040,7 @@ pub(crate) fn decode_assets<'a>(
         given_up,
         act_channels,
         face_assignments,
+        assumed_face_colors,
         bulkstreams,
     })
 }
@@ -1056,6 +1061,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
         given_up,
         act_channels,
         face_assignments,
+        assumed_face_colors,
         bulkstreams,
     } = assets;
     let mut index = AppearanceIndex::new(&appearances);
@@ -1133,6 +1139,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     let mut material_appearances = Vec::new();
     let mut stored_appearances = BTreeSet::new();
     let mut occurrence_appearances = occurrences::OccurrenceAppearances::default();
+    let mut assumed_appearances = BTreeSet::new();
     for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
         for (entity_suffix, visual_guid) in &stream.body_appearances.material {
             if let Some(body) = appearance_body(stream, body_map, &body_index, *entity_suffix)? {
@@ -1147,6 +1154,14 @@ pub(crate) fn bind_with_body_bindings<'a>(
         for (entity_suffix, origin) in &stream.body_appearances.own {
             if let Some(body) = appearance_body(stream, body_map, &body_index, *entity_suffix)? {
                 occurrence_appearances.insert_own(body, *origin);
+            }
+        }
+        for (entity_suffix, visual_guid) in &stream.body_appearances.assumed {
+            if let (Some(body), Some(appearance)) = (
+                appearance_body(stream, body_map, &body_index, *entity_suffix)?,
+                index.visual_token(&appearances, visual_guid, None)?,
+            ) {
+                assumed_appearances.insert((body, appearance.id.clone()));
             }
         }
         for entity_suffix in &stream.body_appearances.stored {
@@ -1202,10 +1217,24 @@ pub(crate) fn bind_with_body_bindings<'a>(
         overrides.extend(record_binding(over)?);
     }
     bind_body_overrides(&mut bindings, &mut BTreeSet::new(), &mut losses, overrides);
+    let mut assumed = 0_usize;
     for binding in &bindings {
         if let AppearanceTarget::Body(body) = &binding.target.entity {
             stored_appearances.remove(body);
+            assumed += usize::from(
+                assumed_appearances.contains(&(body.clone(), binding.appearance.clone())),
+            );
         }
+    }
+    if assumed != 0 {
+        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note(format!(
+            "{assumed} body or bodies take their appearance from a body-presentation record of a type version other than {BODY_PRESENTATION_TYPE_VERSION}; that the library id after the visual token means what it means in that version is assumed (DR-4237A)."
+        )));
+    }
+    if assumed_face_colors != 0 {
+        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note(format!(
+            "{assumed_face_colors} face entry or entries of body-presentation records of a type version other than {BODY_PRESENTATION_TYPE_VERSION} store the default colour; that it states no colour is assumed (DR-4237A)."
+        )));
     }
     if !stored_appearances.is_empty() {
         losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
@@ -1639,7 +1668,8 @@ pub(crate) struct FaceAppearanceAssignment {
     pub(crate) color: Option<Color>,
 }
 
-/// Decode per-face appearance assignments from every Design `BulkStream`.
+/// Decode per-face appearance assignments from every Design `BulkStream`, with
+/// the number of those whose default colour is assumed to state no colour.
 ///
 /// A legacy face assignment ends with the `BA5EE55E-…` marker GUID. A current
 /// assignment ends with the paired-library tail decoded by
@@ -1648,8 +1678,9 @@ pub(crate) struct FaceAppearanceAssignment {
 /// ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)).
 fn decode_face_appearance_assignments(
     scan: &ContainerScan,
-) -> Result<Vec<FaceAppearanceAssignment>, CodecError> {
+) -> Result<(Vec<FaceAppearanceAssignment>, usize), CodecError> {
     let mut out = Vec::new();
+    let mut assumed_colors = 0;
     for entry in scan
         .entries
         .iter()
@@ -1661,27 +1692,41 @@ fn decode_face_appearance_assignments(
         else {
             continue;
         };
+        let versions = body_presentation_versions(&metadata);
         for frame in crate::metastream::primary_record_frames(&metadata, bytes.len())? {
-            out.extend(face_appearance_assignments_in_frame(
-                &bytes[frame.start..frame.end],
-            ));
+            let (legacy, modern) =
+                face_appearance_assignments_in_frame(&bytes[frame.start..frame.end]);
+            if versions
+                .get(&frame.entity_id)
+                .is_some_and(|version| *version != BODY_PRESENTATION_TYPE_VERSION)
+            {
+                assumed_colors += legacy.iter().filter(|face| face.color.is_none()).count();
+            }
+            out.extend(legacy);
+            out.extend(modern);
         }
     }
-    Ok(out)
+    Ok((out, assumed_colors))
 }
 
 /// Decode a synthetic test slice as one Design primary-index frame.
 #[cfg(test)]
 fn face_appearance_assignments(bytes: &[u8]) -> Vec<FaceAppearanceAssignment> {
-    face_appearance_assignments_in_frame(bytes)
+    let (mut out, modern) = face_appearance_assignments_in_frame(bytes);
+    out.extend(modern);
+    out
 }
 
-/// Decode face assignments from one exact Design primary-index frame.
-fn face_appearance_assignments_in_frame(bytes: &[u8]) -> Vec<FaceAppearanceAssignment> {
+/// Decode the legacy and the paired-library face assignments from one exact
+/// Design primary-index frame.
+fn face_appearance_assignments_in_frame(
+    bytes: &[u8],
+) -> (Vec<FaceAppearanceAssignment>, Vec<FaceAppearanceAssignment>) {
     let strings = lp_utf16_strings(bytes);
-    let mut out = legacy_face_appearance_assignments(bytes, &strings);
-    out.extend(modern_face_appearance_assignments(bytes, &strings));
-    out
+    (
+        legacy_face_appearance_assignments(bytes, &strings),
+        modern_face_appearance_assignments(bytes, &strings),
+    )
 }
 
 /// Decode the variable-width legacy face-assignment envelope.
@@ -1960,6 +2005,28 @@ struct BodyAppearances {
     stored: Vec<u64>,
     /// The bodies with an appearance of their own.
     own: Vec<(u64, occurrences::OwnAppearance)>,
+    /// The members of `set` and `material` that a record of a type version
+    /// without a settled meaning gives to a body.
+    assumed: Vec<(u64, DesignVisualToken)>,
+}
+
+/// The type version of each body-presentation record, by its entity ID.
+fn body_presentation_versions(
+    metadata: &crate::metastream::MetaStream,
+) -> std::collections::HashMap<u64, u32> {
+    metadata
+        .types
+        .iter()
+        .filter(|row| {
+            row.type_guid
+                .as_str()
+                .eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID)
+        })
+        .flat_map(|row| {
+            let version = row.version;
+            row.entities.values().map(move |entity| (*entity, version))
+        })
+        .collect()
 }
 
 /// Read the body-presentation records of one Design `BulkStream`.
@@ -1970,25 +2037,21 @@ fn collect_body_appearances(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
 ) -> Result<BodyAppearances, CodecError> {
-    let bodies = metadata
-        .types
-        .iter()
-        .filter(|row| {
-            row.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID)
-        })
-        .flat_map(|row| row.entities.values().copied())
-        .collect::<std::collections::HashSet<u64>>();
+    let bodies = body_presentation_versions(metadata);
     let mut out = BodyAppearances::default();
     if bodies.is_empty() {
         return Ok(out);
     }
     let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
-        if bodies.contains(&frame.entity_id) {
+        if let Some(version) = bodies.get(&frame.entity_id) {
+            let settled = *version == BODY_PRESENTATION_TYPE_VERSION;
             let record = lp_utf16_strings(&bytes[frame.start..frame.end]);
-            out.set.extend(body_record_appearances(&record, &nodes));
+            let set = body_record_appearances(&record, &nodes);
+            if !settled {
+                out.assumed.extend(set.iter().cloned());
+            }
+            out.set.extend(set);
             out.own
                 .extend(own_appearances(&record, &nodes, frame.entity_id));
             let Some((visual, library)) = stored_appearance(&record) else {
@@ -2005,6 +2068,9 @@ fn collect_body_appearances(
                 continue;
             }
             if let Ok(token) = DesignVisualToken::try_from(record[visual].1.clone()) {
+                if !settled {
+                    out.assumed.push((frame.entity_id, token.clone()));
+                }
                 out.material.push((frame.entity_id, token));
             }
         }
