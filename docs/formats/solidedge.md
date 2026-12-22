@@ -310,8 +310,11 @@ the corresponding slots in §5.3 and §15.2. The decoder applies this shift
 under the same assumption code.
 
 The little-endian `u32` at function-name end + 40 is the predecessor
-object identifier. Zero starts the chain. When the navigator does not read,
-the decoder uses this chain under `feature.chain-assumed`. Each part must
+object identifier. Zero starts the chain. When the document has no part
+navigator, or when its navigator does not parse and its parts have the older
+class `PartObject`, the decoder uses this chain under `feature.chain-assumed`.
+Another navigator that does not parse charges `feature.storage-unread` and
+states no order. Each part must
 occur once in one chain, with one root and no missing target, branch or
 cycle. An invalid chain charges `feature.storage-unread` and states no
 order. The owner list does not state tree order. The rollback position comes
@@ -324,7 +327,8 @@ A group replaces its carrier part in the chain. In the navigator form,
 the carrier identifier is at group offset 106 (§8.1). Older group forms
 use offset 107 for a fast pattern and offset 125 for a fast mirror.
 Other part references occur at 98, 111, 261, 289, 349 and 377, or at
-104, 120, 288, 320, 340 and 368. These references do not select a carrier. A slot must name a part with a mirror or pattern function:
+104, 120, 288, 320, 340 and 368. These references do not select a carrier. A slot
+must name a part with a mirror or pattern function:
 `JMMirrorCopyFunction`, `JMUserDefinedPatternFunction`, `JMFastPatternFunction`,
 `JMSmartPatternFunction`, `JMFastMirrorFunction` or
 `JMGroupDummyFastPatternFunction`. The decoder assumes the unique matching

@@ -121,6 +121,7 @@ pub(crate) enum Kind {
 /// The navigator of `cluster`, with the kind of each feature it lists.
 pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
     let mut candidates = false;
+    let mut damaged = false;
     for object in cluster.objects() {
         candidates |= types.class_name(object.form, object.flags) == Some("Feature Navigator View");
         if object
@@ -133,7 +134,7 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         if !names_navigator(object.bytes) {
             continue;
         }
-        candidates = true;
+        damaged = true;
         if let Some(entries) = entries(object.bytes) {
             let Entries {
                 last, opaque_tail, ..
@@ -146,6 +147,9 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
                 }
             });
         }
+    }
+    if damaged && !types.has_legacy_feature_storage() {
+        return Navigator::Unread;
     }
     if let Some(order) = chain_order(cluster, types) {
         if let Some(listed) = listed(cluster, types, &order) {
@@ -161,7 +165,7 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
             };
         }
     }
-    if candidates || has_feature_objects(cluster, types) {
+    if candidates || damaged {
         Navigator::Unread
     } else {
         Navigator::Absent
