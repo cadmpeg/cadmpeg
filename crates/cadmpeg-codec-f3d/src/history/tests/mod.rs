@@ -11,6 +11,7 @@ mod fallback_faces;
 mod feature_outputs;
 mod header_index;
 mod mirror;
+mod open_boundary_loft;
 mod planes;
 mod recipe_projection;
 mod recipes;

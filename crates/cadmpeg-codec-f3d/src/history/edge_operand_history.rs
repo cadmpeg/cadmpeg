@@ -1107,6 +1107,14 @@ fn resolve_swept_edge_in_topology<'a>(
                 &operand.preceding_boundary_edge_slots,
             )
         });
+    if operand.resolved_edge_slot.is_none() {
+        operand.resolved_edge_slot = unique_open_boundary_recipe_edge(
+            &operand.recipe_references,
+            operand.recipe_structure.as_ref(),
+            topology,
+            edge_contexts,
+        );
+    }
     if operand.resolved_edge_slot.is_none() && operand.recipe_structure.is_none() {
         operand.resolved_edge_slot = named_wire_edge(&operand.recipe_references, topology);
         if operand.resolved_edge_slot.is_some() {
@@ -1114,6 +1122,59 @@ fn resolve_swept_edge_in_topology<'a>(
         }
     }
     Ok(EdgeReading::Plain)
+}
+
+/// Resolve a swept/loft edge-recipe operand whose first reference names an
+/// open-sheet boundary edge (incident to a single live face) corroborated by a
+/// face named among the recipe's remaining references.
+pub(super) fn unique_open_boundary_recipe_edge(
+    references: &[crate::records::dimensions::DesignRecipeReference],
+    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
+    topology: &AsmHistoricalTopology,
+    edge_contexts: &super::selection::EdgeContextIndex<'_>,
+) -> Option<i64> {
+    let structure = structure?;
+    let first_side = structure.sides.first()?;
+    if first_side.header_value != 1 && !first_side.scalars.contains(&1) {
+        return None;
+    }
+    let (first, rest) = references.split_first()?;
+    if !first.candidate_faces.is_empty() || rest.is_empty() {
+        return None;
+    }
+    let mut corroborated_faces = HashSet::new();
+    for reference in rest {
+        for face in super::face_resolution::effective_faces(reference) {
+            if let Some(slot) = stable_ref(face.as_str()) {
+                corroborated_faces.insert(slot);
+            }
+        }
+    }
+    if corroborated_faces.is_empty() {
+        return None;
+    }
+    let mut candidates = BTreeSet::new();
+    for edge in &first.candidate_edges {
+        let slot = stable_ref(edge.as_str())?;
+        if !topology.edges.contains(&slot) {
+            continue;
+        }
+        let context = edge_contexts.context(slot);
+        let mut incident_faces = BTreeSet::new();
+        for incident in &context.incident_loops {
+            incident_faces.insert(incident.face_slot);
+        }
+        if incident_faces.len() == 1
+            && incident_faces
+                .iter()
+                .all(|face| corroborated_faces.contains(face))
+        {
+            candidates.insert(slot);
+        }
+    }
+    let mut candidates = candidates.into_iter();
+    let edge = candidates.next()?;
+    candidates.next().is_none().then_some(edge)
 }
 
 pub(super) fn surface_patch_edge_operand_slot<'a>(

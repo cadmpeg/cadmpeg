@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::records::sketch_geometry::SketchCurveIdentity;
+use crate::test_support::origin_types::{component_row, origin_design_types};
+use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::units::FinitePoint2;
+
+fn compact_entity(record: u32, primary_identity: u64) -> DesignEntitySelectionOperand {
+    DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
+        id: format!("{STREAM}:entity#{record}"),
+        scope_record_index: SCOPE,
+        group_record_index: 100,
+        group_member_ordinal: 0,
+        record_index: record,
+        byte_offset: 0,
+        class_tag: "267".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 32,
+        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: 108,
+        serialization_form: SelectionSerializationForm::Zero,
+        identity_record_index: record + 2,
+        identity_record_offset: 200,
+        primary_identity,
+        primary_identity_offset: 221,
+        secondary: None,
+        historical_edge_candidates: Vec::new(),
+        historical_face_candidates: Vec::new(),
+        resolved_edge_slot: None,
+        next_record_index: record + 3,
+        next_byte_offset: 229,
+    })
+    .unwrap()
+}
+
+fn sketch_scope(record: u32) -> DesignParameterScope {
+    let mut s = scope(DesignFeatureKind::Sketch);
+    s.record_index = record;
+    s.id = format!("{STREAM}:design-parameter-scope#{record}");
+    s
+}
+
+fn curve_doc(sketch_first: bool, duplicate_record: bool) -> Document {
+    let sketch = sketch_scope(600);
+    let split = split_scope(false);
+    let split_id = crate::record_ids::neutral_feature_id(&split);
+    let sketch_id = crate::record_ids::neutral_feature_id(&sketch);
+    let members = if sketch_first {
+        vec![Member::Feature(sketch_id), Member::Feature(split_id)]
+    } else {
+        vec![Member::Feature(split_id), Member::Feature(sketch_id)]
+    };
+    let mut doc = Document::new([split, sketch])
+        .groups([
+            group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
+            group(2, 102, &[103], DesignOperandRole::BODIES_A),
+        ])
+        .entities([compact_entity(101, 700)]);
+    doc.ir.design.containers = vec![Container::Ordered {
+        id: ContainerId::mint("synthetic:test:container#1").unwrap(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members,
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    }];
+    let make_curve = |owner: u32, primary_id: u64, suffix: &str| {
+        let native_id = format!("{STREAM}:sketch-curve#{suffix}");
+        let identity = SketchCurveIdentity {
+            id: native_id.clone(),
+            record_index: 700,
+            owner_reference: Some(owner),
+            geometry_group: None,
+            class_tag: "348".to_owned().try_into().unwrap(),
+            byte_offset: 0,
+            geometry_offset: 0,
+            entity_genesis: None,
+            primary_id: primary_id.try_into().unwrap(),
+            secondary_id: 0,
+            geometry: None,
+            planar_z_noise: None,
+            tail_marker: None,
+            construction: None,
+            fixed: None,
+        };
+        let entity = SketchEntity {
+            id: SketchEntityId::mint(format!("synthetic:test:sketch-entity#{suffix}")).unwrap(),
+            sketch: SketchId::mint("synthetic:test:sketch#tool").unwrap(),
+            definition: EntityDefinition::Free(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                end: FinitePoint2::new(Point2::new(5.0, 0.0)).unwrap(),
+            }),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: cadmpeg_ir::native::native_record_id(&native_id),
+        };
+        (identity, entity)
+    };
+    let (c1, e1) = make_curve(600, 10, "a");
+    doc.records.sketch_curve_identities.push(c1);
+    doc.sketches.entities.push(e1);
+    if duplicate_record {
+        let (c2, e2) = make_curve(600, 11, "b");
+        doc.records.sketch_curve_identities.push(c2);
+        doc.sketches.entities.push(e2);
+    }
+    doc
+}
+
+#[test]
+fn compact_three_record_split_resolves_preceding_sketch_curve() {
+    let stated = curve_doc(true, false).stated();
+    assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
+    assert!(stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
+    let FeatureOperation::Split(split) = stated.operation else {
+        panic!("expected split");
+    };
+    let SplitMode::ByTools {
+        tools: SplitTool::Geometry { tools, .. },
+        method,
+        ..
+    } = split.mode
+    else {
+        panic!("expected geometry split");
+    };
+    assert_eq!(picks(&tools).len(), 1);
+    assert!(matches!(
+        picks(&tools)[0].target,
+        PickTarget::SketchEntity(_)
+    ));
+    assert_eq!(
+        method,
+        Some(SplitMethod::Project(Box::new(
+            ProjectionDirection::SketchNormal
+        )))
+    );
+}
+
+#[test]
+fn compact_three_record_split_rejects_forward_or_ambiguous_sketch_curve() {
+    for (sketch_first, duplicate) in [(false, false), (true, true)] {
+        let stated = curve_doc(sketch_first, duplicate).stated();
+        assert!(stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
+        assert!(!stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
+    }
+}
+
+#[test]
+fn compact_three_record_split_resolves_origin_plane() {
+    let mut doc = Document::new([split_scope(false)])
+        .groups([
+            group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
+            group(2, 102, &[103], DesignOperandRole::BODIES_A),
+        ])
+        .entities([compact_entity(101, 42)]);
+    doc.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 37);
+    doc.records
+        .design_types
+        .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    let stated = doc.stated();
+    assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
+    let FeatureOperation::Split(split) = stated.operation else {
+        panic!("expected split");
+    };
+    let SplitMode::ByTools {
+        tools: SplitTool::Plane(tool),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected plane tool");
+    };
+    assert_eq!(
+        picks(reference(&tool.inputs[0]))[0].target,
+        PickTarget::Principal {
+            entity: PrincipalEntity::YzPlane,
+            container: None,
+        }
+    );
+}
