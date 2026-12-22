@@ -527,6 +527,9 @@ pub(super) enum Role {
     /// Nothing: a joint origin, a grounding, a rigid group, a motion link, a
     /// reference image, or a decal.
     Inert,
+    /// Nothing where the item stores no state id, and what that state changes
+    /// where it stores one: a coordinate system.
+    Frame,
     /// The poses, existence, or owners of occurrences: a joint, an insert,
     /// a new component, a paste, a component transfer, a capture position,
     /// or a component pattern or mirror. Its ASM history state is null.
@@ -541,6 +544,16 @@ pub(super) enum Role {
 }
 
 impl Role {
+    /// The role of an item whose scope tail stores a state id when `stored`
+    /// holds.
+    fn settled(self, stored: bool) -> Self {
+        match self {
+            Role::Frame if stored => Role::Geometry,
+            Role::Frame => Role::Inert,
+            _ => self,
+        }
+    }
+
     /// An item of this role whose state lies at `kind` moves, creates, or
     /// re-owns occurrences, and stores no history state of that change.
     fn moves(self, kind: &Kind) -> bool {
@@ -571,7 +584,8 @@ fn role(operation: &FeatureOperation) -> Role {
             _ => Role::Geometry,
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
-            Some("Ground" | "MotionLink" | "Canvas" | "CoordinateSystem") => Role::Inert,
+            Some("Ground" | "MotionLink" | "Canvas") => Role::Inert,
+            Some("CoordinateSystem") => Role::Frame,
             Some(
                 "NewComponent"
                 | "Paste"
@@ -2133,6 +2147,8 @@ impl<'r> Reader<'r, '_> {
         };
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
+        let role = role.settled(tail.is_some_and(|tail| tail.state.is_some()));
+        let stateless = stateless || role == Role::Inert;
         let deleted_in = tail
             .filter(|tail| role == Role::Delete && tail.state.is_none())
             .and_then(|tail| scope_history(histories, &tail, 0..histories.len()));
