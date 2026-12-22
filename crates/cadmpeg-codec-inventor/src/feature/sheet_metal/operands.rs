@@ -339,7 +339,8 @@ pub(crate) fn extension_repeats(
 
 /// The bend relief of a plate: a relief record whose width and minimum
 /// remnant repeat the attachment references `[width, minimum_remnant]` and
-/// whose form is the document-style bend-relief form.
+/// whose form has the enumeration type of the document-style bend-relief form.
+/// A different value is admitted; `relief_form_losses` charges the assumption.
 pub(crate) fn relief<'a>(
     source: Option<&PmDcFeatureProperty>,
     style: &Style,

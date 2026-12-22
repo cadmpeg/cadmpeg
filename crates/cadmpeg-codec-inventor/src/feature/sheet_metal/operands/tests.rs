@@ -108,7 +108,7 @@ fn either_relief_and_transition_boolean_keeps_the_equal_style_form() {
 }
 
 #[test]
-fn a_false_boolean_does_not_admit_a_form_other_than_the_style_form() {
+fn a_false_boolean_admits_another_relief_form_but_no_other_transition_form() {
     for (control, form) in [(29, 31), (35, 32)] {
         let mut fixture = Fixture::new();
         fixture.edit(control, |kind| {
@@ -124,7 +124,7 @@ fn a_false_boolean_does_not_admit_a_form_other_than_the_style_form() {
                 *value += 1;
             }
         });
-        assert!(projected(&fixture).is_err());
+        assert_eq!(projected(&fixture).is_ok(), form == 31);
     }
 }
 
@@ -768,10 +768,10 @@ fn the_first_refused_check_follows_the_evaluation_order() {
             31,
             |kind| {
                 if let PmDcFeaturePropertyKind::SheetMetal {
-                    definition: SheetMetalProperty::Enumeration { value, .. },
+                    definition: SheetMetalProperty::Enumeration { type_value, .. },
                 } = kind
                 {
-                    *value = 0;
+                    *type_value += 1;
                 }
             },
             PlateRefusal::Relief,
