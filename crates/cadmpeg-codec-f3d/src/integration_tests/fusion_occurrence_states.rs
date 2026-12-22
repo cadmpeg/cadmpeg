@@ -35,19 +35,19 @@ const fn at(origin: [f64; 3]) -> Pose {
 
 /// The poses of one placed instance, each from the timeline item with this
 /// one-based number on. The instance exists from the first of them on.
-type Steps = &'static [(usize, Pose)];
+type Steps<'a> = &'a [(usize, Pose)];
 
 /// A placed instance: the numbers of the items that create the occurrences
 /// of its path, outermost first, and its poses.
-type Instance = (&'static [usize], Steps);
+type Instance<'a> = (&'a [usize], Steps<'a>);
 
-const ALPHA: Steps = &[
+const ALPHA: Steps<'static> = &[
     (1, at([0.0, 0.0, 0.0])),
     (7, at([10.0, 0.0, 0.0])),
     (10, at([10.0, 7.0, 0.0])),
 ];
-const ALPHA_ONE_MOVE: Steps = &[(1, at([0.0, 0.0, 0.0])), (7, at([10.0, 0.0, 0.0]))];
-const BETA: Steps = &[
+const ALPHA_ONE_MOVE: Steps<'static> = &[(1, at([0.0, 0.0, 0.0])), (7, at([10.0, 0.0, 0.0]))];
+const BETA: Steps<'static> = &[
     (4, at([50.0, 0.0, 0.0])),
     (12, [[0.0, 50.0, 0.0], Y, MINUS_X]),
 ];
@@ -55,7 +55,7 @@ const BETA: Steps = &[
 /// Checks the pose of each occurrence in every evaluation and in the current
 /// state against `expected`, and that the evaluations after the items
 /// `evaluated` exist.
-fn check(bytes: &[u8], expected: &[Instance], marker: usize, evaluated: &[usize]) {
+fn check(bytes: &[u8], expected: &[Instance<'_>], marker: usize, evaluated: &[usize]) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
@@ -212,7 +212,7 @@ macro_rules! save {
     };
 }
 
-const BETA_UNMOVED: Steps = &[(4, at([50.0, 0.0, 0.0]))];
+const BETA_UNMOVED: Steps<'static> = &[(4, at([50.0, 0.0, 0.0]))];
 
 #[test]
 fn a_captured_move_changes_the_pose_from_its_item_on() {
@@ -317,21 +317,21 @@ fn an_outer_move_moves_two_nested_levels_that_exist_from_their_own_items() {
     );
 }
 
-const OUTER: Instance = (
+const OUTER: Instance<'static> = (
     &[1],
     &[
         (1, turned([100.0, 0.0, 0.0])),
         (8, turned([100.0, 11.0, 0.0])),
     ],
 );
-const MID: Instance = (
+const MID: Instance<'static> = (
     &[1, 2],
     &[
         (2, turned([70.0, 0.0, 0.0])),
         (8, turned([70.0, 11.0, 0.0])),
     ],
 );
-const LEAF: Instance = (
+const LEAF: Instance<'static> = (
     &[1, 2, 3],
     &[
         (3, turned([70.0, 0.0, 7.0])),
@@ -422,7 +422,7 @@ fn a_suppressed_move_changes_no_pose() {
 
 #[test]
 fn a_joint_moves_an_occurrence_from_its_item_on() {
-    const ALPHA_STILL: Instance = (&[1], &[(1, at([0.0, 0.0, 0.0]))]);
+    const ALPHA_STILL: Instance<'static> = (&[1], &[(1, at([0.0, 0.0, 0.0]))]);
     check(
         save!("occurrence_states_joint"),
         &[
