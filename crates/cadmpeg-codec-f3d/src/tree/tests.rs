@@ -62,6 +62,7 @@ fn own_once_with(
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     super::own_once(&ctx, ir, joints, &mut [], scopes)
         .unwrap()
+        .losses
         .into_iter()
         .map(|loss| loss.code)
         .collect()
@@ -308,7 +309,8 @@ fn a_scope_does_not_merge_two_placements_that_fold_to_one_occurrence() {
         &mut scopes,
         &BTreeMap::new(),
     )
-    .unwrap();
+    .unwrap()
+    .losses;
     assert_eq!(
         scopes[0].placed_occurrences.as_ref().unwrap().occurrences,
         original
