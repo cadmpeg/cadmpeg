@@ -50,7 +50,16 @@ fn text_parameter(at: u64, ordinal: u32, name: &str, text: &str) -> serde_json::
 /// The design and losses that the projection gives a document holding
 /// `records` and nothing else.
 fn project(records: Vec<serde_json::Value>) -> (cadmpeg_ir::CadIr, Vec<LossNote>) {
+    project_in(Vec::new(), records)
+}
+
+/// [`project`] in a model with the product `definitions`.
+fn project_in(
+    definitions: Vec<cadmpeg_ir::products::ProductDefinition>,
+    records: Vec<serde_json::Value>,
+) -> (cadmpeg_ir::CadIr, Vec<LossNote>) {
     let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.product_definitions = definitions;
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
         let parameters = records
@@ -164,4 +173,19 @@ fn a_design_with_no_parameter_and_no_history_states_nothing() {
     assert!(ir.design.parameters.is_empty());
     assert!(ir.design.scopes.is_empty());
     assert_eq!(unprojected(&losses), 0);
+}
+
+#[test]
+fn a_design_with_a_body_and_no_history_keeps_its_parameters_unstated() {
+    let root = super::definition(
+        crate::tree::file_root_id().as_str(),
+        cadmpeg_ir::products::Storage::Embedded,
+        &["f3d:model:body#1"],
+    );
+    let (ir, _) = project_in(
+        vec![root],
+        vec![user_parameter(22_160, 1, "He", "12 mm", "mm", 1.2)],
+    );
+    assert!(ir.design.parameters.is_empty());
+    assert!(ir.design.scopes.is_empty());
 }

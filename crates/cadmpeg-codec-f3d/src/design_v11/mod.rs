@@ -1513,11 +1513,8 @@ fn owning_definition(
     }
 }
 
-/// The definition whose design the document at `prefix` holds: the root
-/// definition for the root document, and the definition that stands for a
-/// referenced design otherwise.
-/// State the document-owned parameters of a design with no history, each in
-/// a design scope of its document's own definition.
+/// State the parameters of a design that holds no body and no history, each
+/// in a design scope of its document's own definition.
 fn project_parameter_only_scopes(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1525,12 +1522,18 @@ fn project_parameter_only_scopes(
     stated: &[crate::design::parameters::Parameter],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    fn prefix(parameter: &crate::design::parameters::Parameter) -> Option<&str> {
-        crate::ids::native_stream(&parameter.record).map(crate::ids::document_prefix)
+    if ir
+        .model
+        .product_definitions
+        .iter()
+        .any(|definition| !definition.bodies.is_empty() || !definition.instance_bodies.is_empty())
+    {
+        return Ok(());
     }
     let definitions = stated
         .iter()
-        .filter_map(prefix)
+        .filter_map(|parameter| crate::ids::native_stream(&parameter.record))
+        .map(crate::ids::document_prefix)
         .filter_map(|prefix| {
             Some((
                 prefix.to_owned(),
@@ -1538,21 +1541,10 @@ fn project_parameter_only_scopes(
             ))
         })
         .collect::<BTreeMap<_, _>>();
-    let document_owned = stated
-        .iter()
-        .filter(|parameter| {
-            matches!(parameter.owner, crate::design::parameters::Owner::Document)
-                && prefix(parameter).is_some_and(|prefix| definitions.contains_key(prefix))
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    if document_owned.is_empty() {
-        return Ok(());
-    }
     let places =
         parameters::owner_places(&records.design_parameter_owners, &records.design_parameters);
     let projected = parameters::project(
-        &document_owned,
+        stated,
         &places,
         &definitions,
         &BTreeSet::new(),
@@ -1583,6 +1575,9 @@ fn project_parameter_only_scopes(
     Ok(())
 }
 
+/// The definition whose design the document at `prefix` holds: the root
+/// definition for the root document, and the definition that stands for a
+/// referenced design otherwise.
 fn scope_definition(
     definitions: &[ProductDefinition],
     prefix: &str,
