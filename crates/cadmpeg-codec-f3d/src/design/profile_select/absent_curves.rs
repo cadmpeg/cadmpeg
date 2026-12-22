@@ -8,7 +8,7 @@ use super::{
 use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
-use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
+use crate::design::geometry::arrangement_regions_matching_member_rings;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntityUse};
 use crate::loss::F3dLossCode;
@@ -525,8 +525,8 @@ fn enclosed(
     if own.iter().any(|entity| entity.construction) {
         return Ok(None);
     }
-    let work = ProfileGeometryWork::new();
-    let Some(selected) = arrangement_regions_matching_member_rings(
+    let work = resolution.profile_work.with_isolated_flags();
+    let selected = arrangement_regions_matching_member_rings(
         held.sketch,
         &own,
         &rings,
@@ -534,8 +534,9 @@ fn enclosed(
         resolution.linear_tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(selected) = selected else {
         return Ok(None);
     };
     if selected.crossing_runs_assumed()

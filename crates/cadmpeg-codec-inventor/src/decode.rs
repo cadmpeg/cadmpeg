@@ -1635,6 +1635,10 @@ fn decode_container<'a>(
             &feature_inventory,
         ));
         losses.extend(crate::feature::sheet_metal::retained_control_losses(read));
+        losses.extend(crate::feature::sheet_metal::relief_form_losses(
+            &feature_inventory,
+            read,
+        ));
         losses.extend(unresolved.extrusion_losses);
         losses.extend(unresolved.revolve_losses);
         losses.extend(crate::feature::delete_face::native_losses(
@@ -1703,6 +1707,10 @@ fn decode_container<'a>(
         }
         losses.extend(crate::feature::shell::direction_losses(
             projected_operations.values(),
+        ));
+        losses.extend(crate::feature::shell::extension_losses(
+            &feature_inventory.features,
+            &projected_operations,
         ));
         losses.extend(unresolved.profile_losses);
         if unresolved.profile_bodies != 0 {

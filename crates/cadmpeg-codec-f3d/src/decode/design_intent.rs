@@ -2563,6 +2563,11 @@ fn extend_related_design_records(
                 &prereqs.construction_recipes,
             )?;
     }
+    profile_losses.extend(
+        crate::design::decode::operands::sketch_profiles::profile_entry_kind_losses(
+            &design.design_profile_curve_selections,
+        ),
+    );
     crate::history::selection::bind_selection_history(
         &mut design.design_entity_selection_operands,
         &mut design.design_parameter_scopes,

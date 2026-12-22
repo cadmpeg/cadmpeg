@@ -121,6 +121,19 @@ fn bind_form(
     stored: Stored<'_>,
     picks: &[u64],
 ) -> Bound {
+    let work = ProfileGeometryWork::new();
+    bind_with_work(&work, form, segments, loops, stored, picks)
+}
+
+/// [`bind_form`] with the work budget that the profiles of the design share.
+fn bind_with_work(
+    work: &ProfileGeometryWork,
+    form: Form,
+    segments: &[Segment],
+    loops: &[&[Segment]],
+    stored: Stored<'_>,
+    picks: &[u64],
+) -> Bound {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
     let curves = (1..)
@@ -221,7 +234,6 @@ fn bind_form(
         ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)),
     );
     let losses = crate::test_support::with_decode_context(|ctx| {
-        let work = ProfileGeometryWork::new();
         bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
             &ExtrudeBindInputs {
@@ -247,7 +259,7 @@ fn bind_form(
                     scope_histories: &HashMap::new(),
                     linear_tolerance: 1.0e-7,
                     angular_tolerance: 1.0e-9,
-                    profile_work: &work,
+                    profile_work: work,
                     ctx,
                 },
             },
@@ -386,6 +398,28 @@ fn a_closed_ring_replaces_the_whole_loop_of_the_transition() {
     assert!(outer_boundary.iter().any(|use_| use_.entity == divider));
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
     assert!(!bound.inferred);
+}
+
+/// The profiles before this one can spend the shared budget. The stored rings
+/// have their own, so the comparison stays the same.
+#[test]
+fn a_closed_ring_replaces_the_whole_loop_without_shared_work() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend([DIVIDED, ACROSS]);
+    let work = ProfileGeometryWork::with_arrangement_work(1);
+    let bound = bind_with_work(
+        &work,
+        Form::Counted,
+        &segments,
+        &[&RECTANGLE],
+        &[(0, false, &LEFT_PART)],
+        &[],
+    );
+    assert!(matches!(
+        bound.regions(),
+        [SketchProfileRegion::Trimmed { .. }]
+    ));
+    assert!(bound.losses.is_empty(), "{:?}", bound.losses);
 }
 
 /// The Sketch lost the divider, and the loop holds every other stored curve.

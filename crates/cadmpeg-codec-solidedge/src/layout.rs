@@ -174,6 +174,28 @@ pub(crate) mod profile {
     pub(crate) const PROFILE_2D: usize = 127;
 }
 
+/// Byte offsets for the `profile_extended` record.
+///
+/// Spec §5.1. Record length 312 B.
+///
+/// ```text
+/// The frame fields are shared with the profile record. The member and plane references have the extended offsets.
+/// ```
+pub(crate) mod profile_extended {
+    /// Offset of `profile_2d` (`u32`, little-endian). Spec §5.1.
+    pub(crate) const PROFILE_2D: usize = 148;
+    /// Offset of `plane_marker_a` (`u32`, little-endian). Spec §5.1.
+    pub(crate) const PLANE_MARKER_A: usize = 300;
+    /// Stated value of `plane_marker_a` (`u32`). Spec §5.1.
+    pub(crate) const PLANE_MARKER_A_VALUE: u32 = 0x0000_0010;
+    /// Offset of `plane_marker_b` (`u32`, little-endian). Spec §5.1.
+    pub(crate) const PLANE_MARKER_B: usize = 304;
+    /// Stated value of `plane_marker_b` (`u32`). Spec §5.1.
+    pub(crate) const PLANE_MARKER_B_VALUE: u32 = 0x8000_0000;
+    /// Offset of `plane` (`u32`, little-endian). Spec §5.1.
+    pub(crate) const PLANE: usize = 308;
+}
+
 /// Byte offsets for the `profile_2d` record.
 ///
 /// Spec §5.1. Record length 16 B.

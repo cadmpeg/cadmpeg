@@ -35,6 +35,16 @@ pub(in crate::feature) struct StoredSelector {
     context: PmDcReference,
 }
 
+impl StoredSelector {
+    pub(in crate::feature) fn same_body(&self, other: &Self) -> bool {
+        self.body == other.body && self.body_source == other.body_source
+    }
+
+    pub(in crate::feature) fn selects_item(&self, item: u32) -> bool {
+        self.item.record_ordinal() == Some(item)
+    }
+}
+
 pub(in crate::feature) fn parse(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
