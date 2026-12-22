@@ -1225,7 +1225,8 @@ fn a_suppressed_joint_keeps_its_connector_frames_and_paths() {
                 suppressed.alignment, active.alignment,
                 "version {version}, state {state:?}"
             );
-            let settled = version == 5 && state == [1, 1, 0];
+            let settled =
+                [(3, [0, 1, 0]), (3, [1, 1, 0]), (5, [1, 1, 0])].contains(&(version, state));
             assert_eq!(
                 suppressed.assumed,
                 (!settled)

@@ -72,16 +72,20 @@ pub(crate) fn unverified_slot_reference(
     })
 }
 
-/// The loss for a joint scope that is read as suppressed from another form than
-/// the version-5 state bytes `01 01 00` with the tail booleans `01 00`.
+/// The loss for a joint scope that is read as suppressed from state bytes that
+/// its version is not known to store in a suppressed feature.
 pub(crate) fn assumed_suppression(
     bytes: &[u8],
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let grammar = parse(bytes, scope, types).filter(ScopeGrammar::suppressed)?;
-    let settled =
-        version_five(scope, types) && grammar.state == [1, 1, 0] && grammar.tail_state == [1, 0];
+    let version = types.get(&u64::from(scope.record_index))?.1;
+    let settled = grammar.tail_state == [1, 0]
+        && matches!(
+            (version, grammar.state),
+            (3 | 5, [1, 1, 0]) | (3, [0, 1, 0])
+        );
     (!settled).then(|| {
         crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.note(format!(
             "Design Assemble scope {} at {} stores the state bytes {:?} and the tail booleans {:?}; its joint is assumed suppressed, as a feature of another kind with a set state byte 0 or 1 is.",

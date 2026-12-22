@@ -314,8 +314,8 @@ pub(crate) enum F3dLossCode {
     /// disagree with the suppression byte of its motion record. The feature
     /// keeps the stated suppression.
     AssemblyJointSuppressionConflict,
-    /// A joint read as suppressed from tail state bytes whose meaning for its
-    /// scope version is that of the other feature item tails.
+    /// A joint read as suppressed from tail state bytes that its scope version
+    /// is not known to store, by the rule of the other feature item tails.
     AssemblyJointSuppressionAssumed,
     /// Design joints stated rigid where the motion record of their scope is
     /// unread: two motion records bind the scope, or the scope binds none
