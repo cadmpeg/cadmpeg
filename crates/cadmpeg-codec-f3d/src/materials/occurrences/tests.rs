@@ -10,6 +10,7 @@ use cadmpeg_ir::topology::Color;
 
 use super::{
     bind, NamedOccurrences, OccurrenceAppearance, OccurrenceAppearances, OwnAppearance, Unstated,
+    MAX_BOUND_INSTANCES,
 };
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -91,6 +92,7 @@ fn bind_in_every_instance(own: Option<OwnAppearance>, unclear: usize) {
             entity: 600,
             occurrences: NamedOccurrences::Path(vec![1]),
             path_assumed: false,
+            version_assumed: false,
             visual: Some(RED.to_owned().try_into().expect("visual token")),
         }],
         ..OccurrenceAppearances::default()
@@ -98,15 +100,13 @@ fn bind_in_every_instance(own: Option<OwnAppearance>, unclear: usize) {
     if let Some(own) = own {
         appearances.insert_own(body.clone(), own);
     }
-    let unstated = crate::test_support::with_decode_context(|ctx| {
-        bind(
-            ctx,
-            &mut ir,
-            &BTreeMap::new(),
-            &HashMap::from([(CARRIER, (STREAM, 1))]),
-            &appearances,
-        )
-    })
+    let unstated = bind(
+        &mut ir,
+        &BTreeMap::new(),
+        &HashMap::from([(CARRIER, (STREAM, 1))]),
+        &appearances,
+        MAX_BOUND_INSTANCES,
+    )
     .expect("bind the occurrence appearance");
 
     let expected = Unstated {
@@ -155,19 +155,18 @@ fn an_instance_below_an_occurrence_without_a_native_record_is_counted() {
             entity: 600,
             occurrences: NamedOccurrences::Path(vec![1]),
             path_assumed: false,
+            version_assumed: false,
             visual: Some(RED.to_owned().try_into().expect("visual token")),
         }],
         ..OccurrenceAppearances::default()
     };
-    let unstated = crate::test_support::with_decode_context(|ctx| {
-        bind(
-            ctx,
-            &mut ir,
-            &parents,
-            &HashMap::from([(CARRIER, (STREAM, 1))]),
-            &appearances,
-        )
-    })
+    let unstated = bind(
+        &mut ir,
+        &parents,
+        &HashMap::from([(CARRIER, (STREAM, 1))]),
+        &appearances,
+        MAX_BOUND_INSTANCES,
+    )
     .expect("bind the occurrence appearance");
 
     let expected = Unstated {
@@ -219,22 +218,88 @@ fn a_record_names_no_occurrence_of_another_stream() {
                 entity: 600,
                 occurrences: NamedOccurrences::Members(vec![2, 1]),
                 path_assumed: false,
+                version_assumed: false,
                 visual: Some(RED.to_owned().try_into().expect("visual token")),
             }],
             ..OccurrenceAppearances::default()
         };
-        let unstated = crate::test_support::with_decode_context(|ctx| {
-            bind(
-                ctx,
-                &mut ir,
-                &parents,
-                &HashMap::from([(CARRIER, (STREAM, 1)), (NESTED, (stream, 2))]),
-                &appearances,
-            )
-        })
+        let unstated = bind(
+            &mut ir,
+            &parents,
+            &HashMap::from([(CARRIER, (STREAM, 1)), (NESTED, (stream, 2))]),
+            &appearances,
+            MAX_BOUND_INSTANCES,
+        )
         .expect("bind the occurrence appearance");
         assert_eq!(ir.model.appearance_bindings.len(), bindings, "{stream}");
         assert_eq!(unstated.native, 1 - bindings, "{stream}");
+    }
+}
+
+fn root_appearance() -> OccurrenceAppearances {
+    OccurrenceAppearances {
+        set: vec![OccurrenceAppearance {
+            stream: STREAM.to_owned(),
+            entity: 600,
+            occurrences: NamedOccurrences::Root,
+            path_assumed: false,
+            version_assumed: false,
+            visual: Some(RED.to_owned().try_into().expect("visual token")),
+        }],
+        ..OccurrenceAppearances::default()
+    }
+}
+
+/// A design without occurrences has its bodies in the root component. That
+/// its appearance applies to them is assumed.
+#[test]
+fn an_appearance_of_the_root_component_applies_without_occurrences() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+    let red = appearance(RED, 1.0);
+    ir.geometry.bodies[0].color = None;
+    ir.model.appearances = vec![red.clone()];
+    ir.model.appearance_bindings = Vec::new();
+    ir.model.occurrences = Vec::new();
+    let unstated = bind(
+        &mut ir,
+        &BTreeMap::new(),
+        &HashMap::new(),
+        &root_appearance(),
+        MAX_BOUND_INSTANCES,
+    )
+    .expect("bind the root appearance");
+    let expected = Unstated {
+        root_bodies: 1,
+        ..Unstated::default()
+    };
+    assert_eq!(unstated, expected);
+    let [binding] = ir.model.appearance_bindings.as_slice() else {
+        panic!("one binding")
+    };
+    let body = ir.geometry.bodies[0].id.clone();
+    assert_eq!(binding.target, AppearanceTarget::Body(body).into());
+    assert_eq!(binding.precedence, None);
+    assert_eq!(ir.geometry.bodies[0].color, red.base_color);
+}
+
+/// The instances past the limit take no appearance, and the record is counted.
+#[test]
+fn an_instance_past_the_limit_is_counted() {
+    for (limit, bindings) in [(0, 0), (1, 1)] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+        ir.model.appearances = vec![appearance(RED, 1.0)];
+        ir.model.appearance_bindings = Vec::new();
+        ir.model.occurrences = Vec::new();
+        let unstated = bind(
+            &mut ir,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            &root_appearance(),
+            limit,
+        )
+        .expect("bind the root appearance");
+        assert_eq!(ir.model.appearance_bindings.len(), bindings);
+        assert_eq!(unstated.native, 1 - bindings);
     }
 }
 
