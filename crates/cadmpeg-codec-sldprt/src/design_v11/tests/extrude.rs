@@ -194,7 +194,7 @@ fn fixture(keywords: &[u8]) -> (CadIr, crate::native::SldprtNative, DesignRead) 
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -534,6 +534,7 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
             condition,
             reference: FaceReference::Canonical("face".into()),
             selection: None,
+            walked: None,
             identity: "face".into(),
         })
     };
@@ -557,6 +558,83 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
 
     let boss = ended(&[], face(FaceCondition::OffsetFromFace));
     assert!(boss.unread("the offset of an extrude from its face"));
+}
+
+/// A face of another document of the assembly is a pick in the context of that assembly, by the
+/// identity that the document gives it. It is not looked up in this part.
+#[test]
+fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly() {
+    use crate::carchive::reader::{ComponentPath, ForeignEntity};
+    use crate::resolved_features::terminations::WalkedFace;
+    use cadmpeg_ir::design::selection::{PickContext, StepRef};
+
+    let place = |instance: &str| {
+        Some(std::sync::Arc::new(ComponentPath {
+            assembly: "Rig.SLDASM".into(),
+            instances: vec!["Frame-1".into(), instance.into()],
+            configuration: Some("Default".into()),
+        }))
+    };
+    let to_face = |target| {
+        ended(
+            &[],
+            Some(Termination::Face {
+                condition: FaceCondition::ToFace,
+                reference: FaceReference::Canonical("face".into()),
+                selection: None,
+                walked: Some(WalkedFace {
+                    list: vec![81, 7, 3, 0, 1, 1, 0],
+                    foreign: Some(ForeignEntity {
+                        target,
+                        own: place("Belt-1"),
+                    }),
+                }),
+                identity: "face".into(),
+            }),
+        )
+    };
+    let boss = to_face(place("Plate-2"));
+    let Limit::ToGeometry { target, .. } = ends(&boss).1 else {
+        panic!("a face limit: {:?}", boss.extrude.span);
+    };
+    let Picks::Named(picks) = &target.picks else {
+        panic!("a named face")
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one face")
+    };
+    assert!(matches!(pick.target, PickTarget::Native { within: None }));
+    let Some(PickContext::InContext {
+        assembly,
+        own: Some(own),
+        target: Some(target),
+    }) = &pick.context
+    else {
+        panic!("an in-context pick: {:?}", pick.context)
+    };
+    assert!(assembly
+        .definition
+        .as_str()
+        .starts_with("sldprt:assembly:external#Rig.SLDASM"));
+    assert!(assembly.configuration.is_some());
+    let names = |path: &cadmpeg_ir::design::selection::OccurrencePath| {
+        path.0
+            .iter()
+            .map(|step| match &step.occurrence {
+                StepRef::Native(name) => format!("{:?}", name.value),
+                StepRef::Occurrence(id) => panic!("an occurrence of this document: {id}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!((names(own).len(), names(target).len()), (2, 2));
+    assert!(names(own)[1].contains("Belt-1") && names(target)[1].contains("Plate-2"));
+    assert!(boss.noted(SldprtLossCode::DesignInContextCopyUnread));
+    assert!(boss.noted(SldprtLossCode::DesignInContextConfigurationAssumed));
+    assert!(!boss.noted(SldprtLossCode::DesignOperandNative));
+
+    // With no place of the entity, the face is unread.
+    let boss = to_face(None);
+    assert!(boss.unread("the face an extrude ends at"));
 }
 
 #[test]

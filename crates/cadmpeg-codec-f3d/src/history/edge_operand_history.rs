@@ -108,6 +108,7 @@ where
         operand.changed_boundary_edge_slots.clear();
         operand.deleted_boundary_edge_slots.clear();
         operand.transition_deleted_edge_slots.clear();
+        operand.clause_edge_slots.clear();
         operand.updated_boundary_edge_slots.clear();
         operand.treatment_radius_candidates.clear();
         operand.changed_boundary_edge_contexts.clear();
@@ -869,16 +870,70 @@ pub(super) fn bind_historical_edge_operand<'a>(
                 EdgeReading::Plain
             });
         }
+        operand.clause_edge_slots = clause_edge_slots(operand, topology, topology_queries);
         operand.resolved_edge_slot = super::reference_edge::fan_pair_common_edge(
             operand.recipe_structure.as_ref(),
             &operand.recipe_reference_contexts,
             &operand.transition_deleted_edge_slots,
         );
-        if operand.resolved_edge_slot.is_some() {
-            return Ok(EdgeReading::OneSideZeroBased);
+        if let Some(edge) = operand.resolved_edge_slot {
+            return Ok(if operand.clause_edge_slots == [edge] {
+                EdgeReading::Plain
+            } else {
+                EdgeReading::OneSideZeroBased
+            });
         }
     }
     Ok(EdgeReading::Plain)
+}
+
+/// The edges that the transition of `operand` deletes and that the endpoint
+/// clauses of its recipe bind. The fields of a recipe program after the
+/// sentinel `[-1, -1, 2]` are those of one face-recipe node.
+fn clause_edge_slots<'a>(
+    operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Vec<i64> {
+    let [-1, -1, 2, root, _, other, _, ..] = *operand.recipe_program.as_slice() else {
+        return Vec::new();
+    };
+    let Some(structure) = &operand.recipe_structure else {
+        return Vec::new();
+    };
+    if operand.transition_deleted_edge_slots.is_empty() {
+        return Vec::new();
+    }
+    let lanes = operand
+        .recipe_reference_contexts
+        .iter()
+        .map(|context| {
+            context
+                .preceding_faces
+                .iter()
+                .filter_map(|face| stable_ref(face.as_str()))
+                .collect::<BTreeSet<_>>()
+        })
+        .collect::<Vec<_>>();
+    let names_faces = |ordinal: i32| {
+        usize::try_from(ordinal)
+            .ok()
+            .and_then(|ordinal| lanes.get(ordinal))
+            .is_some_and(|faces| !faces.is_empty())
+    };
+    if !names_faces(root) || !names_faces(other) {
+        return Vec::new();
+    }
+    let node = crate::records::topology::face::DesignFaceRecipeStructure {
+        root,
+        prelude: [other, structure.root],
+        sides: structure.sides.clone(),
+        postlude_value: None,
+    };
+    topology_queries
+        .face_recipes
+        .get(topology, super::face_recipe::FaceRecipeIndex::new)
+        .node_edges(&node, &lanes, &operand.transition_deleted_edge_slots)
 }
 
 /// The note for an edge operand whose edge the faces its recipe's first
@@ -893,15 +948,16 @@ pub(crate) fn inferred_edge_selection_note(
     ))
 }
 
-/// The note for an edge operand whose one-side recipe the zero-based
-/// prefix-reference reading resolves.
+/// The note for an edge operand whose one-side recipe selects an edge by its
+/// two zero-based prefix-reference ordinals and whose clause does not match
+/// the faces around that edge's ends.
 pub(crate) fn one_side_zero_based_note(
     operand: &str,
     state: i64,
     edge: i64,
 ) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::HistoricalEdgeOneSideBaseAssumed.note(format!(
-        "edge operand {operand} reads edge slot {edge} of history state {state} from a one-side recipe whose two values are taken as zero-based prefix-reference ordinals; the one-based first-side readings select no edge."
+        "edge operand {operand} reads edge slot {edge} of history state {state} from a one-side recipe whose two values are taken as zero-based prefix-reference ordinals; the faces around the ends of the edge do not match the clause as the face fan of one closed edge."
     ))
 }
 
@@ -914,7 +970,8 @@ pub(super) enum EdgeReading {
     Plain,
     /// The named faces alone select the edge.
     Inferred,
-    /// The two values of a one-side recipe read as zero-based ordinals.
+    /// The two values of a one-side recipe read as zero-based ordinals, and
+    /// the clause does not match the edge as its face fan.
     OneSideZeroBased,
 }
 

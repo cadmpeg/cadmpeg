@@ -908,6 +908,31 @@ fn an_extrusion_without_a_readable_profile_marks_members() {
 }
 
 #[test]
+fn revolved_cutout_selects_cut_output() {
+    let result = decode(extent_document(
+        "JMRevolvedCutoutFunction",
+        &XZ,
+        &bar(),
+        Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(2.0),
+            third: Slot::Axis {
+                point: [0.0; 3],
+                direction: [0.0, 0.0, 1.0],
+            },
+            angle: Slot::Dim(TAU),
+        },
+    ));
+    assert!(matches!(
+        revolve_of(&result).output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn external_key_point_keeps_the_stored_vertex_witness() {
     let result = extrusion(
         EXTRUDE,
@@ -1103,4 +1128,90 @@ fn open_cut(first_member: u32, members: &[Member2d], side: Slot) -> DecodeResult
         side,
         &[],
     ))
+}
+
+#[test]
+fn legacy_dimension_classes_supply_finite_extrusion_depths() {
+    for depth in [
+        Slot::Dim(0.007),
+        Slot::DimCompact(0.007),
+        Slot::DimPrefix {
+            target_offset: 128,
+            value: 0.007,
+        },
+        Slot::DimPrefix {
+            target_offset: 124,
+            value: 0.007,
+        },
+        Slot::DimPrefix {
+            target_offset: 116,
+            value: 0.007,
+        },
+    ] {
+        let result = decode(crate::test_support::legacy::extent_document(
+            EXTRUDE,
+            &XY,
+            &square(),
+            Slots {
+                kind: Slot::Double(13.0),
+                side: Slot::Double(2.0),
+                third: depth,
+                angle: Slot::Empty,
+            },
+        ));
+        assert!((mm(one_sided(extrude_of(&result))) - 7.0).abs() <= EPS_VALUE);
+        assert!(!reversed(extrude_of(&result)));
+        assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    }
+}
+
+#[test]
+fn legacy_axis_and_dimension_classes_supply_a_revolution() {
+    let result = decode(crate::test_support::legacy::extent_document(
+        REVOLVE,
+        &XZ,
+        &bar(),
+        Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(2.0),
+            third: Slot::Axis {
+                point: [0.02, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+            },
+            angle: Slot::Dim(FRAC_PI_2),
+        },
+    ));
+    let revolve = revolve_of(&result);
+    let axis = revolve.axis.as_ref().unwrap().resolved.as_ref().unwrap();
+    assert!((axis.origin.get().x - 20.0).abs() <= EPS_VALUE);
+    assert!((Vector3::from(axis.direction).z - 1.0).abs() <= EPS_VALUE);
+    assert!((sweep(revolve) - FRAC_PI_2).abs() <= EPS_VALUE);
+    assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
+    assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn legacy_dimension_prefixes_supply_revolve_angles() {
+    for target_offset in [128, 124, 116] {
+        let result = decode(crate::test_support::legacy::extent_document(
+            REVOLVE,
+            &XZ,
+            &bar(),
+            Slots {
+                kind: Slot::Double(13.0),
+                side: Slot::Double(2.0),
+                third: Slot::Axis {
+                    point: [0.02, 0.0, 0.0],
+                    direction: [0.0, 0.0, 1.0],
+                },
+                angle: Slot::DimPrefix {
+                    target_offset,
+                    value: FRAC_PI_2,
+                },
+            },
+        ));
+        assert!((sweep(revolve_of(&result)) - FRAC_PI_2).abs() <= EPS_VALUE);
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    }
 }

@@ -1688,7 +1688,7 @@ mod tests {
                 name: "edge".into(),
                 entity_references: vec![7, -1],
             },
-            raw_bytes: (vec![0xab; 4096]).into(),
+            raw_bytes: ([0xab; 4096].to_vec()).into(),
         };
         let needed = json::to_vec(&record).unwrap().len();
         let arena = DecodeArena::new();

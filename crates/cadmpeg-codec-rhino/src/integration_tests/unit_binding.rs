@@ -114,7 +114,7 @@ fn presentation_tables_retain_unit_dependent_records_without_binding() {
             ],
         );
         let result = decode(bytes);
-        let namespace = result.ir().native.namespace("rhino").unwrap();
+        let namespace = result.ir().native.namespace_any("rhino").unwrap();
         for arena in ["lights", "linetypes", "hatch_patterns", "dimension_styles"] {
             assert!(
                 namespace.arenas()[arena].is_empty(),

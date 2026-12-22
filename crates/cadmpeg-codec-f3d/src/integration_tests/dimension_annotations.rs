@@ -78,6 +78,7 @@ fn dimension_annotation_empty_metadata_projects_the_governed_parameter_and_entit
     );
     assert!(<F3dCodec as CodecBackend>::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         result.ir(),
         None
     )

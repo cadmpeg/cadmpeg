@@ -361,7 +361,7 @@ fn decode_preserves_native_entities_and_graph() {
             .data(),
         Some(bytes.as_slice())
     );
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     // Start, two Global, and Terminate cards; the entity record locates its
     // Directory Entry and Parameter Data cards.
     assert_eq!(native.arenas()["cards"].len(), 4);
@@ -420,7 +420,7 @@ fn a_geometry_depth_decode_builds_no_native_arena() {
     assert!(geometry
         .ir()
         .native
-        .namespace("iges")
+        .namespace_any("iges")
         .is_none_or(|namespace| !namespace.arenas().contains_key("entities")
             && !namespace.arenas().contains_key("cards")));
     let ledger = |result: &cadmpeg_ir::codec::DecodeResult| {
@@ -526,7 +526,7 @@ fn directory_id_serializes_identically_to_string_uri() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let ns = decoded.ir().native.namespace("iges").unwrap();
+    let ns = decoded.ir().native.namespace_any("iges").unwrap();
     assert_eq!(ns.arenas()["entities"].len(), 600);
     assert_eq!(ns.arenas()["display_attributes"].len(), 600);
     let second = ns.arenas()["entities"]

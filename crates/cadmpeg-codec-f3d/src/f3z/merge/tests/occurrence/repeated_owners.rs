@@ -44,7 +44,12 @@ fn check_repeated_owners(placements: usize) {
     let policy = DecodePolicy::default();
     let (ctx, bytes) = DecodeContext::from_root_bytes(&archive, &arena, &policy).unwrap();
     let scan = crate::container::scan(&ctx, bytes).unwrap();
-    let session = crate::F3zSession::open_scanned(&ctx, scan.fork()).unwrap();
+    let session = crate::F3zSession::open_scanned(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        scan.fork(),
+    )
+    .unwrap();
     let archive = &session.archive;
     let reference = XrefReference {
         current_pose: None,
@@ -196,7 +201,15 @@ fn check_repeated_owners(placements: usize) {
         );
     }
     assert_eq!(expanded.occurrences.len(), ir.model.occurrences.len());
-    crate::tree::own_once(&ctx, &mut ir, &mut Vec::new(), &mut [], &instance_scopes).unwrap();
+    crate::tree::own_once(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &mut Vec::new(),
+        &mut [],
+        &instance_scopes,
+    )
+    .unwrap();
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert_eq!(ir.geometry.bodies[0], root_body);
     assert!(ir.geometry.bodies[1].transform.is_none());
@@ -263,7 +276,7 @@ fn check_repeated_owners(placements: usize) {
     assert_eq!(translations, expected);
     let references: Vec<XrefReference> = ir
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arena_as_for_decode(&ctx, "xref_references")
         .unwrap();

@@ -59,7 +59,12 @@ fn chamfer_sets_name_scope_members_and_owners_of_their_namespace() {
         });
         crate::test_support::with_decode_context(|service_ctx| {
             let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-            let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                service_ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::chamfer_sets::validate(&ctx, &mut findings);
             findings.len()
@@ -144,7 +149,12 @@ fn a_chamfer_set_with_a_face_group_names_a_role_0x08_edge_group_and_a_role_0x10_
         });
         crate::test_support::with_decode_context(|service_ctx| {
             let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-            let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                service_ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::chamfer_sets::validate(&ctx, &mut findings);
             findings.len()

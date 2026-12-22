@@ -28,7 +28,12 @@ fn validation_findings(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check:
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("validation context");
-    crate::validate::validate_native(&ctx, ir).expect("validation fits service policy")
+    crate::validate::validate_native(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        ir,
+    )
+    .expect("validation fits service policy")
 }
 
 #[test]
@@ -327,7 +332,7 @@ fn decode_distinguishes_container_only_from_untransferred_geometry() {
     let namespace = container_only
         .ir()
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("Inventor native namespace exists");
     let bulk = namespace
         .arena_as::<crate::native::SegmentBulkRecord>("segment_bulk")
@@ -404,7 +409,7 @@ fn design_records_project_from_design_depth() {
     let native = container
         .ir()
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("Inventor namespace");
     assert_eq!(
         native
@@ -536,7 +541,7 @@ fn drawing_records_are_delivered_at_geometry_depth() {
         let records = result
             .ir()
             .native
-            .namespace("inventor")
+            .namespace_any("inventor")
             .expect("Inventor namespace")
             .arenas()
             .iter()
@@ -577,7 +582,7 @@ fn database_record_projects_schema_and_creation_and_save_versions() {
     let native = decoded
         .ir()
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("Inventor namespace");
     let records = native
         .arena_as::<DatabaseRecord>("databases")
@@ -623,7 +628,7 @@ fn database_issues_preserve_the_unframed_database_instead_of_a_database_record()
     let native = decoded
         .ir()
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("Inventor namespace");
     assert!(native
         .arena_as::<DatabaseRecord>("databases")
@@ -672,7 +677,7 @@ fn decodes_the_synthetic_primary_rse_envelope_end_to_end() {
     let native = decoded
         .ir()
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("Inventor native namespace exists");
     let active = native
         .arena_as::<crate::native::ActiveCarrierRecord>("active_carrier")

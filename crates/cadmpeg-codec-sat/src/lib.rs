@@ -28,6 +28,7 @@ use self::registry_ids::FORMAT;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
 /// Bare ASM stream codec.
@@ -52,8 +53,13 @@ impl CodecBackend for SatCodec {
         detect::inspect(ctx, root)
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        let mut decoded = decode::decode(ctx, root.window())?;
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
+        let mut decoded = decode::decode(ctx, token, root.window())?;
         if decoded.body.transfer.depth() == cadmpeg_core::decode::DecodeDepth::Container {
             return Ok(decoded);
         }

@@ -544,6 +544,64 @@ pub(crate) struct WalkedFaceReference {
     pub(crate) hops: Vec<WalkedFaceHop>,
 }
 
+/// The place of a component in an assembly, from a `moReferenceChain_c` object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ComponentPath {
+    /// The path of the assembly document.
+    pub(crate) assembly: String,
+    /// The instance names, from the assembly down.
+    pub(crate) instances: Vec<String>,
+    /// The configuration that the chain names.
+    pub(crate) configuration: Option<String>,
+}
+
+/// One `moContextChainComponent_c` object whose component path the walk read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedContext {
+    /// The tag position of the object.
+    pub(crate) at: usize,
+    /// Whether the path is that of the part itself, not that of the referenced entity.
+    pub(crate) own: bool,
+    pub(crate) path: Arc<ComponentPath>,
+}
+
+/// An entity of another document of the assembly that the part is edited in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ForeignEntity {
+    /// The place of the entity's component, where the walk read it.
+    pub(crate) target: Option<Arc<ComponentPath>>,
+    /// The place of the part itself in the same assembly.
+    pub(crate) own: Option<Arc<ComponentPath>>,
+}
+
+/// One `moEndSpec_c` object read inside an archive walk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedEndSpec {
+    /// Where its sixteen header bytes start: the direction count, the Boolean word and the
+    /// reversal word.
+    pub(crate) header: usize,
+    /// Where the u32 end type stands. A second end after a direction's end states its own.
+    pub(crate) kind_at: usize,
+    /// Stream position immediately after the object.
+    pub(crate) end: usize,
+    /// What the end stops at, where it stops at one face or vertex.
+    pub(crate) target: Option<WalkedEndTarget>,
+}
+
+/// The target of an end spec. The identities of a `foreign` target name no feature of this part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WalkedEndTarget {
+    /// One face: the offset of its reference's 16-byte marker, and the `FACE_ID_2001` list of the
+    /// reference's first hop.
+    Face {
+        marker: usize,
+        list: Option<Vec<u32>>,
+        foreign: Option<ForeignEntity>,
+    },
+    /// A vertex; `at` is the tag position of its reference.
+    Vertex { at: usize },
+}
+
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProfileBody {
@@ -634,6 +692,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
     /// Every `moFaceRef_c` object read, in stream order.
     pub(crate) face_refs: Vec<WalkedFaceReference>,
+    /// Every `moEndSpec_c` object read, in stream order.
+    pub(crate) end_specs: Vec<WalkedEndSpec>,
     /// Indices into `face_refs` associated with each `moCompRefPlane_c` tag
     /// position, including targets reached via `Ptr::Ref`.
     pub(crate) plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
@@ -641,6 +701,12 @@ pub(crate) struct Reader<'b> {
     id_reps: SharedMap<HashMap<usize, WalkedFaceHop>>,
     fr_ids: SharedMap<HashMap<usize, (u32, u32)>>,
     active_face_refs: Vec<(usize, usize, Vec<WalkedFaceHop>)>,
+    /// The text of each `moCStringHandle_c` object, by its tag position.
+    strings: SharedMap<HashMap<usize, String>>,
+    /// The component path of each reference chain and of its feature list, by tag position.
+    component_paths: SharedMap<HashMap<usize, Arc<ComponentPath>>>,
+    /// The `moContextChainComponent_c` objects whose component path was read, in stream order.
+    pub(crate) contexts: Vec<WalkedContext>,
     /// The name each named object's header gave, by the object's tag position.
     pub(crate) names: SharedMap<HashMap<usize, String>>,
     /// The `moPMarkRecord_c` objects read, in stream order.
@@ -807,8 +873,12 @@ pub(crate) struct Snapshot {
     sketch_planes: usize,
     plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
     face_refs: usize,
+    end_specs: usize,
     plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
     scoped_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
+    strings: SharedMap<HashMap<usize, String>>,
+    component_paths: SharedMap<HashMap<usize, Arc<ComponentPath>>>,
+    contexts: usize,
     id_reps: SharedMap<HashMap<usize, WalkedFaceHop>>,
     fr_ids: SharedMap<HashMap<usize, (u32, u32)>>,
     active_face_refs: Vec<(usize, usize, Vec<WalkedFaceHop>)>,
@@ -866,9 +936,13 @@ impl<'b> Reader<'b> {
             sketch_planes: Vec::new(),
             plane_objects: SharedMap::default(),
             face_refs: Vec::new(),
+            end_specs: Vec::new(),
             plane_face_refs: SharedMap::default(),
             scoped_face_refs: SharedMap::default(),
             id_reps: SharedMap::default(),
+            strings: SharedMap::default(),
+            component_paths: SharedMap::default(),
+            contexts: Vec::new(),
             fr_ids: SharedMap::default(),
             active_face_refs: Vec::new(),
             names: SharedMap::default(),
@@ -974,9 +1048,13 @@ impl<'b> Reader<'b> {
             sketch_planes: self.sketch_planes.len(),
             plane_objects: self.plane_objects.clone(),
             face_refs: self.face_refs.len(),
+            end_specs: self.end_specs.len(),
             plane_face_refs: self.plane_face_refs.clone(),
             scoped_face_refs: self.scoped_face_refs.clone(),
             id_reps: self.id_reps.clone(),
+            strings: self.strings.clone(),
+            component_paths: self.component_paths.clone(),
+            contexts: self.contexts.len(),
             fr_ids: self.fr_ids.clone(),
             active_face_refs: self.active_face_refs.clone(),
             names: self.names.clone(),
@@ -1022,9 +1100,13 @@ impl<'b> Reader<'b> {
         self.sketch_planes.truncate(snapshot.sketch_planes);
         self.plane_objects = snapshot.plane_objects;
         self.face_refs.truncate(snapshot.face_refs);
+        self.end_specs.truncate(snapshot.end_specs);
         self.plane_face_refs = snapshot.plane_face_refs;
         self.scoped_face_refs = snapshot.scoped_face_refs;
         self.id_reps = snapshot.id_reps;
+        self.strings = snapshot.strings;
+        self.component_paths = snapshot.component_paths;
+        self.contexts.truncate(snapshot.contexts);
         self.fr_ids = snapshot.fr_ids;
         self.active_face_refs = snapshot.active_face_refs;
         self.names = snapshot.names;
@@ -1102,19 +1184,19 @@ impl<'b> Reader<'b> {
 
     pub(crate) fn u32_list_storage(&self, count: u32) -> Res<Vec<V>> {
         let remaining = self.len().checked_sub(self.p).ok_or(Stop::End(self.p))?;
-        let count = cadmpeg_core::decode::bounded_len(u64::from(count), 4, remaining)
+        let count = cadmpeg_core::decode::bounded_count(u64::from(count), 4, remaining)
             .ok_or(Stop::End(self.p))?;
         self.ctx
-            .alloc_filled(count, V::None, "read SLDPRT archive u32 list")
+            .alloc_filled_bounded(count, V::None, "read SLDPRT archive u32 list")
             .map_err(stopped)
     }
 
     pub(crate) fn object_list_storage(&self, count: u32) -> Res<Vec<V>> {
         let remaining = self.len().checked_sub(self.p).ok_or(Stop::End(self.p))?;
-        let count = cadmpeg_core::decode::bounded_len(u64::from(count), 2, remaining)
+        let count = cadmpeg_core::decode::bounded_count(u64::from(count), 2, remaining)
             .ok_or(Stop::End(self.p))?;
         self.ctx
-            .alloc_filled(count, V::None, "read SLDPRT archive object list")
+            .alloc_filled_bounded(count, V::None, "read SLDPRT archive object list")
             .map_err(stopped)
     }
 
@@ -1951,6 +2033,59 @@ impl<'b> Reader<'b> {
             self.id_reps.insert(*at, hop.clone());
         }
         self.push_active_face_hop(hop);
+    }
+
+    /// Keep the text of the `moCStringHandle_c` object being read.
+    pub(crate) fn note_string(&mut self, text: &str) {
+        if let Some(&(_, at)) = self.open.last() {
+            self.strings.insert(at, text.to_owned());
+        }
+    }
+
+    /// The tag position of the object that `pointer`, read at `at`, points to.
+    fn pointed_at(&self, at: usize, pointer: &Ptr) -> Option<usize> {
+        match pointer {
+            Ptr::Null => None,
+            Ptr::Ref { index, .. } => self.positions.get(index).copied(),
+            Ptr::Obj { .. } => Some(at),
+        }
+    }
+
+    /// The text of the `moCStringHandle_c` object that `pointer` points to.
+    pub(crate) fn pointed_string(&self, pointer: &Ptr) -> Option<String> {
+        match pointer {
+            Ptr::Obj {
+                value: V::Str(text),
+                ..
+            } => Some(text.clone()),
+            Ptr::Ref { index, .. } => self.strings.get(self.positions.get(index)?).cloned(),
+            _ => None,
+        }
+    }
+
+    /// Keep `path` as the component path of the object being read.
+    pub(crate) fn note_component_path(&mut self, path: Arc<ComponentPath>) {
+        if let Some(&(_, at)) = self.open.last() {
+            self.component_paths.insert(at, path);
+        }
+    }
+
+    /// The component path of the chain or list that `pointer`, read at `at`, points to.
+    pub(crate) fn pointed_component_path(
+        &self,
+        at: usize,
+        pointer: &Ptr,
+    ) -> Option<Arc<ComponentPath>> {
+        self.component_paths
+            .get(&self.pointed_at(at, pointer)?)
+            .cloned()
+    }
+
+    /// Keep the context component being read, whose chain gives `path`.
+    pub(crate) fn note_context(&mut self, own: bool, path: Arc<ComponentPath>) {
+        if let Some(&(_, at)) = self.open.last() {
+            self.contexts.push(WalkedContext { at, own, path });
+        }
     }
 
     pub(crate) fn begin_face_ref(&mut self, start: usize, marker: usize) {

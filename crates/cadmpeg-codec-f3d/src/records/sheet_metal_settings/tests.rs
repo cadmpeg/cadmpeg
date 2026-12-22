@@ -13,7 +13,7 @@ fn settings_wire_couples_version_arity_and_source_identity() {
         let mut wire = cadmpeg_core::json!({
             "id": "f3d:Design1/BulkStream.dat:design-sheet-metal-settings#20",
             "record_index": 50, "byte_offset": 20, "paired_byte_offset": 100,
-            "mask": 240, "inputs": {"version": version, "slots": vec![None::<u64>; count]},
+            "mask": 240, "inputs": {"version": version, "slots": (0..count).map(|_| None::<u64>).collect::<Vec<_>>()},
             "rule_record_index": 51, "presentation_record_index": 52,
             "owner_record_index": 53, "context_record_index": 54,
         });
@@ -73,7 +73,7 @@ fn leading_reference_form_has_no_mask() {
     assert!(json::from_value::<DesignSheetMetalSettings>(with_mask).is_err());
     let mut slots = wire;
     slots["inputs"] = cadmpeg_core::json!({
-        "version": "v3", "slots": vec![None::<u64>; 9], "rule_reference_tail": "0000",
+        "version": "v3", "slots": Vec::from([None::<u64>; 9]), "rule_reference_tail": "0000",
     });
     assert!(json::from_value::<DesignSheetMetalSettings>(slots).is_err());
 }

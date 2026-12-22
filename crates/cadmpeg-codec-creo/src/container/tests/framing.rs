@@ -605,11 +605,12 @@ fn visible_geometry_namespace_excludes_invisible_and_depdb_rows() {
             &DecodeOptions::default(),
         )
         .expect("decode");
-    let rows = &result.ir().native.namespace("creo").unwrap().arenas()["nonvisible_surface_rows"];
+    let rows =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["nonvisible_surface_rows"];
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id(), "creo:novisgeom:surface_row#8");
     assert_eq!(rows[0].fields().unwrap()["source_section"], "NovisGeom");
-    let namespace = result.ir().native.namespace("creo").unwrap();
+    let namespace = result.ir().native.namespace_any("creo").unwrap();
     let surface_parameters = &namespace.arenas()["nonvisible_surface_parameters"];
     assert_eq!(
         surface_parameters[0].id(),

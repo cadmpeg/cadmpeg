@@ -27,7 +27,7 @@ pub(super) fn validate_edge_operands<'a>(
     let mut edge_operand_slots = HashSet::new();
     let mut edge_operand_records = HashSet::new();
     let mut expected_edge_operands =
-        reload_native_arena(ctx.decode, ctx.ir, "design_edge_operands")?;
+        reload_native_arena(ctx.decode, ctx.token, ctx.ir, "design_edge_operands")?;
     let expected_face_boundaries =
         history::edge_operand_history::bind_edge_operand_history_candidates(
             &mut expected_edge_operands,
@@ -298,9 +298,13 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
     scope_histories: &HashMap<String, String>,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
-    let mut expected = reload_native_arena::<
-        records::feature::work_geometry::DesignEdgeTreatmentVertexOperand,
-    >(ctx.decode, ctx.ir, "design_edge_treatment_vertex_operands")?;
+    let mut expected =
+        reload_native_arena::<records::feature::work_geometry::DesignEdgeTreatmentVertexOperand>(
+            ctx.decode,
+            ctx.token,
+            ctx.ir,
+            "design_edge_treatment_vertex_operands",
+        )?;
     for operand in &mut expected {
         for reference in &mut operand.recipe.recipe_references {
             ctx.recipe_tags.bind(reference, &operand.id);

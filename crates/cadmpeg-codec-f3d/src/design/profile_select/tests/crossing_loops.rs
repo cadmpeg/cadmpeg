@@ -82,6 +82,7 @@ fn loop_selection(
                             primary_id_offset: 588 + 40 * index,
                             secondary_id: 0,
                             entry_fields: [1, 1, 1],
+                            assumed_kind: None,
                         })
                         .collect(),
                 }],
@@ -206,6 +207,7 @@ fn holed_selection(record_index: u32, ordinal: u32, hole_flag: u32) -> DesignPro
             primary_id_offset: 0,
             secondary_id: 0,
             entry_fields: [hole_flag, 1, 1],
+            assumed_kind: None,
         })
         .collect();
     selection.groups[0].region.push(DesignProfileCurveLoop {
@@ -341,6 +343,7 @@ fn divided_circle_selection(record_index: u32, ordinal: u32) -> DesignProfileCur
         primary_id_offset: 0,
         secondary_id: 0,
         entry_fields: [direction, 1, 1],
+        assumed_kind: None,
     };
     selection.groups[0].further = [0, 1]
         .map(|direction| {
@@ -541,6 +544,7 @@ fn union_group_selection(
                     primary_id_offset: 0,
                     secondary_id: 0,
                     entry_fields: *fields,
+                    assumed_kind: None,
                 })
                 .collect(),
         }]

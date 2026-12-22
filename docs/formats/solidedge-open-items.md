@@ -123,6 +123,10 @@ Save a document with one feature suppressed, move the rollback position, then sa
 
 **Known.** Set kind `1` is a constant radius and set kind `2` is a variable radius (§7.3). A corner round with unequal radii holds one set of kind `1` for each edge.
 
+The short dimension forms in §7.1 supply constant radii. A radius slot
+that names another value class is not covered by those forms. The meaning
+of that slot requires an independent check before the decoder can read it.
+
 **Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
 
 ### DR-1281. Side value 6
@@ -419,6 +423,8 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Question.** Which navigator entry layout fails the fixed `features.rs` parser and drops the entire feature order?
 
 **Known.** `solidedge.md` §4.1 states the navigator entry-pair layout and the optional 0-, 4-, or 32-byte tail. Saved parts carry a navigator object whose entry region fails `entries()` at the counted entry boundary, leaving the entire feature timeline undecoded with `feature.storage-unread` ("unsupported entry form").
+
+**Note.** Section 4.2 defines a predecessor chain for documents without a readable navigator. The decoder rejects branches, cycles, missing targets and multiple roots. Older operand classes use the corresponding layouts under `feature.legacy-operands-assumed`. The same code covers the suppressed-state bit of older objects.
 
 **Need.** Save a part with a minimal feature tree, then add one feature of each non-basic kind (folder, assembly copy, sheet-metal rule, or body-level command) per copy. Compare the bytes at the navigator entry boundary to locate the alternate entry record size or tag.
 
