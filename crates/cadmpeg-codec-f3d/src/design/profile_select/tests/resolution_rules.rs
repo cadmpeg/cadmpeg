@@ -1529,8 +1529,9 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 .unwrap()
             )
         );
-        assert!(losses.iter().any(|note| note.code
-            == crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.kind()));
+        assert!(!losses.iter().any(
+            |note| note.code == crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.kind()
+        ));
     });
 }
 

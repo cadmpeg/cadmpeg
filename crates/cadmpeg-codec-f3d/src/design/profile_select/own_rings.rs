@@ -12,8 +12,6 @@ use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::SketchEntityId;
-use std::collections::HashSet;
 
 /// The curves of one stored loop, each with its traversal and its piece
 /// ordinal and piece count.
@@ -221,7 +219,6 @@ fn resolve(
         ctx,
         ..
     } = resolution;
-    let empty = HashSet::<SketchEntityId>::new();
     let mut regions = Vec::new();
     for rings in stored {
         let own = entities
@@ -238,14 +235,8 @@ fn resolve(
         if own.iter().any(|entity| entity.construction) {
             return Ok(None);
         }
-        let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
-            sketch,
-            &own,
-            rings,
-            (&empty, &empty),
-            tolerance,
-            work,
-            ctx,
+        let Some(selected) = crate::design::geometry::arrangement_regions_of_own_rings(
+            sketch, &own, rings, tolerance, work, ctx,
         )?
         else {
             return Ok(None);

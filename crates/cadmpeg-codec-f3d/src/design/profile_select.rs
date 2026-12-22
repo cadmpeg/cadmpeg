@@ -468,23 +468,23 @@ pub(crate) struct ExtrudeBindInputs<'a> {
 }
 
 /// Replace the whole-loop regions of an Extrude's sketch-region profile by
-/// the atomic regions that cover them. True when a region was divided.
+/// the atomic regions that cover them.
 fn divide_loop_regions(
     profile: &mut crate::design::profiles::ProfileRef,
     sketches: &[crate::design::sketches::Sketch],
     resolution: &ExtrudeProfileResolution<'_>,
     fast: Option<&ExtrudeFastIndex<'_>>,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }) = profile else {
-        return Ok(false);
+        return Ok(());
     };
     let source = match fast {
         Some(fast) => fast.sketches_by_id.get(sketch.as_str()).copied(),
         None => sketches.iter().find(|source| source.id == *sketch),
     };
     let Some(source) = source else {
-        return Ok(false);
+        return Ok(());
     };
     let Some(atomic) = crate::design::geometry::loop_nesting::atomic_loop_regions(
         source,
@@ -495,13 +495,13 @@ fn divide_loop_regions(
         resolution.ctx,
     )?
     else {
-        return Ok(false);
+        return Ok(());
     };
     let Ok(atomic) = atomic.try_into() else {
-        return Ok(false);
+        return Ok(());
     };
     *regions = atomic;
-    Ok(true)
+    Ok(())
 }
 
 /// Why the Extrude profile `profile` names no region of its Sketch and stays
@@ -1508,13 +1508,7 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
-        if divide_loop_regions(profile, sketches, &resolution, fast)? {
-            losses.push(
-                crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
-                    "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name."
-                )),
-            );
-        }
+        divide_loop_regions(profile, sketches, &resolution, fast)?;
         if matches!(
             &*profile,
             ProfileRef::Planar(

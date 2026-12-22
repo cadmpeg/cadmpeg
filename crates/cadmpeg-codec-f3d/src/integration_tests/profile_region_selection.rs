@@ -729,7 +729,7 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
 }
 
 #[test]
-fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
+fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_without_a_loss() {
     // Loop 0 holds loop 2, and loop 2 holds loop 1.
     let (sketch, entities, curves, _) = fixture_with(
         vec![
@@ -794,9 +794,7 @@ fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
             SketchProfileRegion::loops(2, vec![1]).unwrap(),
         ])
     );
-    assert!(losses
-        .iter()
-        .any(|note| note.code == F3dLossCode::FeatureProfileRegionDivisionAssumed.kind()));
+    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]

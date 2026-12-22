@@ -128,15 +128,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A stored replacement or feature-time revision join for the absent hole circle, and a material-selection rule for the initial region and its descendants. The rule must bind the compact incidence operands to directed curve intervals and identify the selected holes.
 
-### DR-4294. Area of a stored profile ring with a missing curve
+### DR-4294. Area of a stored profile ring that its Sketch no longer closes
 
-**Question.** Which area does an Extrude take when its stored profile rings name a curve that its Sketch no longer holds?
+**Question.** Which area does an Extrude take when its stored profile rings name a curve that its Sketch no longer holds, or a piece count that the curves of the ring no longer give?
 
-**Known.** `f3d.md` §3.1 "The stored rings of a planar Extrude profile state the picked area by themselves" gives the area of rings whose curves are all present. An Extrude of one part of a rectangle that a line divides takes the whole rectangle after that line is deleted. Its stored ring still names the deleted line and the pieces of the two sides that the line divided.
+**Known.** `f3d.md` §3.1 "The stored rings of a planar Extrude profile state the picked area by themselves" gives the area of rings that their own curves close with the stored pieces. An Extrude of one part of a rectangle that a line divides takes the whole rectangle after that line is deleted. Its stored ring still names the deleted line and the pieces of the two sides that the line divided. An Extrude can also have an area when every listed curve is present and the piece counts of its rings differ from the stored counts.
 
-**Need.** Extrudes of one part, and of several parts, of a divided profile after one dividing curve is deleted, where the remaining curves close more than one candidate area.
+**Need.** Extrudes of one part, and of several parts, of a divided profile after one dividing curve is deleted, where the remaining curves close more than one candidate area. Extrudes whose listed curves are moved or trimmed after the pick until a curve has another number of pieces.
 
-**Note.** A profile whose rings name a missing curve does not take the area of its stored rings. The decoder also does not apply the rule when a listed curve is construction geometry now, when rings run along coincident curves, or when a named piece ends between two cuts of the complete Sketch.
+**Note.** The decoder keeps the native profile for these rings. It also keeps it when a listed curve is construction geometry now, when parts of a ring run along coincident curves, when more than one closed walk has the curves of a ring, or when a named piece ends between two cuts of the complete Sketch.
 
 ### DR-1076. Unnamed boundary curves of a counted region
 
@@ -4776,16 +4776,6 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder gives the name to the occurrence and charges `assembly.local-occurrence-instance-name-assumed`.
-
-### DR-1115. Whole-loop region that holds an unlisted Sketch loop
-
-**Question.** Which faces does an Extrude regenerate from a stored complete-loop region whose exterior loop holds a Sketch loop that the region neither lists as a hole nor places inside a hole?
-
-**Known.** A region of a typed-reference profile group can have an exterior loop and hole loops that each name every curve of one neutral Sketch loop, while another non-construction loop of the same Sketch lies inside the exterior loop and outside every hole loop. The unlisted loop can enclose a hole loop, as a larger concentric circle around a circle hole of a rectangle region. It can lie between the exterior loop and a hole loop in a chain of nested rectangles; a later Extrude on the same Sketch then selects the region between the unlisted loop and that hole loop. A region with zero hole loops can hold one loop. The decoder divides such a region into the atomic regions of the loop nesting that cover the same area, when every loop lies inside, around, or apart from the exterior loop and every two loops inside it nest or lie apart. It charges `feature.profile-region-division-assumed`.
-
-**Need.** Draw a rectangle with one circle inside it, extrude the region between them, then add a larger concentric circle around the first circle in the same Sketch without editing the Extrude. Save, and record the Extrude's faces and its stored region group. Repeat with the Extrude edited and its profile reselected after the circle is added, and compare the two region groups.
-
-**Conflict.** None.
 
 ### DR-1170. ExternalDerived result and source pairing
 
