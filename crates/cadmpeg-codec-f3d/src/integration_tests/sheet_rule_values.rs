@@ -97,15 +97,16 @@ fn a_flange_whose_rule_states_no_radius_assumes_the_sheet_thickness() {
 }
 
 #[test]
-fn a_rule_of_an_unknown_version_keeps_its_values_in_the_source_record() {
+fn a_rule_of_an_unknown_version_states_its_thickness_under_a_loss() {
     let bytes = f3d_with_edge_flange(&synthetic_geometry_smbh(), Rule::new(2));
     let (ir, flange, codes) = sheet(&bytes);
     let rule = rule(&ir);
     assert_eq!(flange["kind"]["value"]["rule"], rule["id"]);
-    assert!(rule["thickness"].is_null(), "{rule}");
+    assert_literal(&rule["thickness"], 1.25);
     assert!(rule["bend"]["radius"].is_null(), "{rule}");
     assert!(rule["allowance"].is_null(), "{rule}");
     assert!(charged(&codes, THICKNESS_READ_AS_RADIUS), "{codes:?}");
+    assert!(charged(&codes, VALUES_ASSUMED), "{codes:?}");
     let result = F3dCodec
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
         .expect("decode the generated design");
@@ -114,7 +115,7 @@ fn a_rule_of_an_unknown_version_keeps_its_values_in_the_source_record() {
         loss.code.to_string().ends_with(CONTROLS_NATIVE)
             && loss
                 .message
-                .contains("retains its thickness, its bend radius")
+                .contains("retains its bend radius, its allowance")
     }));
 }
 

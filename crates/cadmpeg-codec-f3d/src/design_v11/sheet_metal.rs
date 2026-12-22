@@ -89,8 +89,13 @@ pub(super) fn rules(
                 "Sheet-metal rule {id} retains {retained} in the source record (DR-93)."
             )));
             if settings.rule_values_assumed {
+                let reading = if radius.is_some() || settings.rule_k_factor.is_some() {
+                    "The bend radius and the K factor of version-0 sheet-metal rule"
+                } else {
+                    "The thickness, in a record version above 1, of sheet-metal rule"
+                };
                 losses.push(F3dLossCode::SheetMetalRuleValuesAssumed.note(format!(
-                    "The bend radius and the K factor of sheet-metal rule {id} are read from the places that a version-0 rule shares with version 1 (DR-93)."
+                    "{reading} {id} is read from the place that version 1 gives it (DR-93)."
                 )));
             }
             entry.insert(SheetMetalRule {
@@ -598,17 +603,18 @@ fn bounded_width(
     }
 }
 
-/// Charge a loss where `copy`, the scalar of a flange or hem scope in
-/// millimetres, is not the thickness of the rule that `settings` names.
-fn compare_thickness_copy(copy: f64, settings: Option<u32>, source: &mut Source<'_>) {
+/// Whether `copy`, the scalar of a flange or hem scope in millimetres, is the
+/// thickness of the rule that `settings` names. Another thickness is charged.
+fn is_rule_thickness(copy: f64, settings: Option<u32>, source: &mut Source<'_>) -> bool {
     let thickness = source
         .read
         .settings(source.scope, settings)
         .and_then(rule_thickness);
     let Some(thickness) = thickness.map(PositiveLength::get) else {
-        return;
+        return false;
     };
-    if (copy - thickness).abs() > source.read.tolerances.linear.get() {
+    let equal = (copy - thickness).abs() <= source.read.tolerances.linear.get();
+    if !equal {
         source.assume(
             F3dLossCode::SheetMetalScopeScalarNotThickness,
             format_args!(
@@ -616,6 +622,7 @@ fn compare_thickness_copy(copy: f64, settings: Option<u32>, source: &mut Source<
             ),
         );
     }
+    equal
 }
 
 /// The inside bend radius: the parameter of the feature, else that of its
@@ -704,7 +711,7 @@ pub(super) fn edge_flange(
                 && source.read.rule(source.scope, settings).is_some()
         });
     if let Some(copy) = stored.thickness_copy {
-        compare_thickness_copy(copy, stored.settings, source);
+        is_rule_thickness(copy, stored.settings, source);
     }
     let resolved = matches!(stored.frame,
         Frame::Classed(stored) if stored.resolved_bend_radius.is_some());
@@ -753,11 +760,19 @@ pub(super) fn edge_flange(
 pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> FeatureOperation {
     let edges = source.listed([stored.edge_group_record_index.get()], "the edges");
     let mut native_options = NativeOptions::new();
-    compare_thickness_copy(
-        stored.thickness_copy.get() * MM_PER_CM,
+    let scalar = stored.thickness_copy.get();
+    if !is_rule_thickness(
+        scalar * MM_PER_CM,
         Some(stored.settings_record_index),
         source,
-    );
+    ) {
+        if let Some(scalar) = positive(scalar) {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:hem_scope_scalar"),
+                length_option(Dimension::Literal(scalar)),
+            );
+        }
+    }
     let mut value = |record: u32, operand: &'static str| {
         let length = length(record, source);
         if length.is_none() {
@@ -953,6 +968,10 @@ pub(super) fn contour_flange(
         (travel.is_some(), "the direction"),
         (thickness.is_some(), "the thickness"),
         (ruled.is_some(), "the sheet-metal rule"),
+        (
+            ruled.is_none_or(|rule| rule.k_factor.is_some()),
+            "the neutral-axis factor",
+        ),
         (stored.is_some(), "the result operation"),
     ] {
         if !held {

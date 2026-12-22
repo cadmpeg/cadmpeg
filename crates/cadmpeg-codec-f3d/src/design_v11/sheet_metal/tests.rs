@@ -682,6 +682,27 @@ fn a_flange_or_hem_scalar_that_is_not_the_rule_thickness_is_charged() {
 }
 
 #[test]
+fn a_hem_states_its_scalar_where_no_rule_thickness_equals_it() {
+    for (thickness, stated) in [(None, true), (Some(0.25), false), (Some(0.2), true)] {
+        let owners = DesignHemParameterOwners::GapLength {
+            gap_owner_record_index: 40,
+            length_owner_record_index: 50,
+        };
+        let mut document = hem_document(owners, Some(DesignHemGapForm::Flat));
+        document.records.design_sheet_metal_settings = vec![settings(thickness)];
+        let hem = document.stated();
+        assert_eq!(
+            sheet(&hem)
+                .native_options
+                .get(&cadmpeg_ir::codec_name!("f3d:hem_scope_scalar")),
+            stated
+                .then(|| NativeOption::Length(mm(2.5, Length::new).unwrap()))
+                .as_ref()
+        );
+    }
+}
+
+#[test]
 fn a_flange_without_its_own_bend_radius_takes_that_of_its_rule() {
     let mut document = flange_document(flange_scope(flange_operation("full_edge", 1, &[])));
     document.records.design_sheet_metal_settings = vec![settings_with_rule_values()];

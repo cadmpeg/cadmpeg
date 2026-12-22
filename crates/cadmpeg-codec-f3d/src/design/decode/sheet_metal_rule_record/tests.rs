@@ -103,16 +103,19 @@ fn the_reference_run_of_a_version_zero_rule_names_settings_records() {
 }
 
 #[test]
-fn a_version_zero_rule_stores_a_uuid_before_its_k_factor() {
+fn a_version_zero_rule_keeps_its_values_behind_another_identifier() {
     let mut bytes = vec![0; 11];
     bytes.extend(Rule::new(0).body());
     let types = HashMap::new();
-    let read = |bytes: &[u8]| read(View::over_retained(bytes), 0, &types, |_| None).is_some();
-    assert!(read(&bytes));
+    let read = |bytes: &[u8]| {
+        let values = read(View::over_retained(bytes), 0, &types, |_| None).unwrap();
+        (values.k_factor.unwrap().value.get(), values.assumed)
+    };
+    assert_eq!(read(&bytes), (0.3, true));
     let uuid = [b'0', 0].repeat(8);
     let at = bytes.windows(uuid.len()).position(|part| part == uuid);
     bytes[at.expect("the UUID")] = b'z';
-    assert!(!read(&bytes));
+    assert_eq!(read(&bytes), (0.3, true));
 }
 
 #[test]

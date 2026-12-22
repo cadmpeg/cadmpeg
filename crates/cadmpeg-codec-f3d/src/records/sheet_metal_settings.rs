@@ -128,7 +128,8 @@ pub(crate) struct DesignSheetMetalSettings {
     pub(crate) rule_bend_radius: Option<Located<NonNegativeReal>>,
     /// The K factor of the rule's linear bend allowance.
     pub(crate) rule_k_factor: Option<Located<FiniteReal>>,
-    /// Whether the rule's bend radius and K factor come from a version-0 rule.
+    /// Whether the rule's bend radius and K factor come from a version-0 rule,
+    /// or its thickness from a rule of a version above 1.
     pub(crate) rule_values_assumed: bool,
 }
 

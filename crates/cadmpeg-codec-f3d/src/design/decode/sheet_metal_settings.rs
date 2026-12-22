@@ -216,9 +216,6 @@ impl SettingsStream<'_> {
 
     fn rule(&self, entity: u64) -> Option<Rule> {
         let (_, version) = self.by_entity.get(&entity)?;
-        if !matches!(version, 0 | 1) {
-            return None;
-        }
         let view = self.primary_view(entity)?;
         let values = sheet_metal_rule_record::read(view, *version, self.by_entity, |index| {
             self.primary_view(u64::from(index))
@@ -229,12 +226,18 @@ impl SettingsStream<'_> {
         });
         let bend_radius = values.as_ref().and_then(|values| values.bend_radius);
         let k_factor = values.as_ref().and_then(|values| values.k_factor);
+        let assumed = match version {
+            0 | 1 => {
+                (bend_radius.is_some() || k_factor.is_some())
+                    && values.is_some_and(|values| values.assumed)
+            }
+            _ => thickness.is_some(),
+        };
         Some(Rule {
             thickness,
             bend_radius,
             k_factor,
-            assumed: (bend_radius.is_some() || k_factor.is_some())
-                && values.is_some_and(|values| values.assumed),
+            assumed,
         })
     }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the values of a sheet-metal rule record.
 
-use crate::bytes::{is_guid_hyphenated, lp_utf16_bounded, take_reference};
+use crate::bytes::{lp_utf16_bounded, take_reference};
 use crate::layout::sheet_metal_bend_allowance as allowance_layout;
 use crate::layout::sheet_metal_rule_prefix as rule_layout;
 use crate::records::identity::Located;
@@ -51,7 +51,6 @@ pub(super) fn read<'a>(
             settings_reference(&mut view, types)?;
         }
     }
-    // The three-bend corner shape opens the entries.
     view.u32_le()?;
     entry(&mut view)?;
     if version == 0 {
@@ -71,9 +70,7 @@ pub(super) fn read<'a>(
     view.u32_le()?;
     entry(&mut view)?;
     let (thickness, k_factor) = if version == 0 {
-        if !is_guid_hyphenated(&text(&mut view)?) {
-            return None;
-        }
+        text(&mut view)?;
         let k_factor = Located {
             offset: u64_from_index(view.position()),
             value: view.f64_le()?,
