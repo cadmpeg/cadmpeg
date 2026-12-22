@@ -223,7 +223,7 @@ pub(crate) fn project(
         .collect::<Vec<_>>();
     if !joint_origins.is_empty() {
         losses.push(F3dLossCode::ParameterJointOriginOwnerAssumed.note(format!(
-            "{} model parameter(s) of joint origin(s) with no timeline position are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin; a joint scope with no decoded operand is not compared: {}",
+            "{} model parameter(s) of joint origin(s) with no timeline position are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin; a joint scope with no decoded operand frame and no datum envelope is not compared: {}",
             joint_origins.len(),
             joint_origins.join(" ")
         )));

@@ -301,13 +301,13 @@ pub(crate) fn read(
                 if names.get(&(stream, record.name())) != Some(&1) {
                     return None;
                 }
-                let (_, feature, joint) = joint_origins
-                    .get(&(stream, owner.scope_record_index()))
-                    .filter(|(origin, ..)| origin.names_owner(owner))?;
                 let role = (0..)
                     .zip(OPERAND_ROLES)
                     .find(|(_, role)| *role == record.source_kind_str())?
                     .0;
+                let (_, feature, joint) = joint_origins
+                    .get(&(stream, owner.scope_record_index()))
+                    .filter(|(origin, ..)| origin.names_owner(owner))?;
                 Some((role, feature, joint))
             });
             let bound = bound.or_else(|| operand.map(|(role, feature, _)| (role, feature)));
@@ -417,8 +417,8 @@ fn hole_threads(scopes: &[DesignParameterScope]) -> HashMap<(&str, u32), u32> {
 }
 
 /// The `Assemble` record that names each `JointOrigin` scope of its stream by
-/// an operand frame, where no other joint scope names it by an operand frame
-/// or as its datum envelope, by the stream and the `JointOrigin` scope.
+/// an operand frame or as its datum envelope, where no other joint scope names
+/// it, by the stream and the `JointOrigin` scope.
 fn operand_origins(scopes: &[DesignParameterScope]) -> Vec<((&str, &DesignParameterScope), u32)> {
     let mut joints = HashMap::<(&str, u32), HashMap<u32, DesignFeatureKind>>::new();
     for joint in scopes {
