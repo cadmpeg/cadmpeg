@@ -7,7 +7,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm, Spine};
 use cadmpeg_ir::design::options::{
-    Boolean, BooleanOp, NativeOption, SectionCondition, SolidOutput, Targets,
+    BodyForm, Boolean, BooleanOp, NativeOption, SectionCondition, SolidOutput, Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::report::loss::LossNote;
@@ -256,7 +256,7 @@ pub(super) fn project(
                 section_law: None,
             },
             output: SolidOutput {
-                body: None,
+                body: partial_body(source, inventory),
                 boolean: Some(partial.boolean),
             },
             native_options: options,
@@ -336,6 +336,19 @@ pub(super) fn project(
         }
     }
     Ok(())
+}
+
+fn partial_body(source: &PmDcFeature, inventory: &FeatureInventory) -> Option<BodyForm> {
+    let mut labels = inventory.labels.iter().filter(|label| {
+        label.identity.segment_token == source.identity.segment_token
+            && label.header.owner.qualified()
+            && label.header.owner.record_ordinal() == Some(source.identity.record_ordinal)
+    });
+    let label = labels.next()?;
+    if labels.next().is_some() {
+        return None;
+    }
+    (label.class_id() == crate::feature::loft_sweep::slots::LOFT_CLASS).then_some(BodyForm::Solid)
 }
 
 fn parameter_option(read: &ReadParameter) -> NativeOption {
