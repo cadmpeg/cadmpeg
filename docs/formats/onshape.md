@@ -1209,7 +1209,14 @@ copy. A `transformType` other than `TRANSLATION_3D` or `ROTATION` charges
 
 `mirror` stores `patternType` as `PART`, `FACE`, or `FEATURE`. The seed query is
 `entities` for parts and `faces` for faces. `mirrorPlane` selects the
-reflection plane. A part mirror with `operationType=NEW` creates separate
+reflection plane. The reader resolves default planes, earlier active mapped
+`cPlane` frames, and planar faces in rollback body details. Face origins use
+model millimetres. An in-plane axis is selected perpendicular to the surface
+normal; rotation about this normal does not change the reflection. Queries
+with readable picks and no resolved frame retain the typed mirror
+and charge `mirror.plane-unresolved` with the query kind. A query with no
+source reference charges `mirror.form-unsupported`.
+A part mirror with `operationType=NEW` creates separate
 bodies. FEATURE mirrors select preceding typed, unsuppressed features through
 `instanceFunction` and create one reflected instance about `mirrorPlane`.
 The feature seeds use the identical pattern method. `reapplyFeatures=true`
