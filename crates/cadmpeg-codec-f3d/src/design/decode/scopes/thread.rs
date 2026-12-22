@@ -681,10 +681,13 @@ pub(super) fn parse_thread_payload(
                 (ThreadPrefix::CompactHoleOwners(_), [flag @ (0 | 1), 2, 0, 0, 0]) => {
                     (ThreadTrailerKind::CompactWithOwners, Some(*flag == 1))
                 }
-                (ThreadPrefix::Extended(prefix), [flag @ (0 | 1), 2, 0, 0, 0])
-                    if !prefix.external || (*flag == 1 && !prefix.modeled) =>
+                (ThreadPrefix::Extended(prefix), [0, 2, 0, 0, 0]) if !prefix.external => {
+                    (ThreadTrailerKind::CompactWithOwners, Some(false))
+                }
+                (ThreadPrefix::Extended(prefix), [1, 2, 0, 0, 0])
+                    if !prefix.modeled || (!prefix.external && stated_modeled) =>
                 {
-                    (ThreadTrailerKind::CompactWithOwners, Some(*flag == 1))
+                    (ThreadTrailerKind::CompactWithOwners, Some(true))
                 }
                 (ThreadPrefix::Compact(_), [1, 1, 0, 0, 0]) => {
                     (ThreadTrailerKind::CompactLegacy, None)
