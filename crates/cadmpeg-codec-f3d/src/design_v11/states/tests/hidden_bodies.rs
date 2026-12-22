@@ -340,6 +340,7 @@ fn head_reads(
     let tails = Tails::new();
     let pairs = std::collections::HashMap::new();
     let mut losses = Vec::new();
+    let mut head_consumed = BTreeMap::new();
     let reader = Reader {
         workers: 4,
         projected_ends: 0,
@@ -351,7 +352,9 @@ fn head_reads(
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),
+        digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
+        head_consumed: &mut head_consumed,
     };
     let head = heads[0].map(|state| want(state, &[]));
     reader
@@ -539,7 +542,9 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
                 pairs: &std::collections::HashMap::new(),
                 bindings: &[],
                 body_states: &BTreeSet::new(),
+                digests: crate::design_v11::states::DigestCache::default(),
                 losses: &mut Vec::new(),
+                head_consumed: &mut BTreeMap::new(),
             };
             let outcomes = reader
                 .reads(&histories, &held, &heads, &consumed, &wants, &current)
@@ -612,7 +617,9 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
                 pairs: &std::collections::HashMap::new(),
                 bindings: &[],
                 body_states: &BTreeSet::new(),
+                digests: crate::design_v11::states::DigestCache::default(),
                 losses: &mut Vec::new(),
+                head_consumed: &mut BTreeMap::new(),
             };
             reader
                 .reads(&histories, &held, &heads, &consumed, &wants, &current)
@@ -695,6 +702,7 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
         let policy = DecodePolicy::desktop();
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let mut losses = Vec::new();
+            let mut head_consumed = BTreeMap::new();
             let reader = Reader {
                 workers,
                 projected_ends: 0,
@@ -706,7 +714,9 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
                 pairs: &std::collections::HashMap::new(),
                 bindings: &[],
                 body_states: &BTreeSet::new(),
+                digests: crate::design_v11::states::DigestCache::default(),
                 losses: &mut losses,
+                head_consumed: &mut head_consumed,
             };
             let walks = reader
                 .reads(&histories, &held, &heads, &consumed, &wants, &current)
