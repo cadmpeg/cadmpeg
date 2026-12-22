@@ -439,8 +439,14 @@ pub(super) fn compact_edge_selections(
 
 /// Keeps of `vectors`, the edge vectors of the linear pattern from `start` to
 /// `end`, the one that ends each line reference of a direction: the last
-/// vector between the line block before it and its own (`line_blocks`).
+/// vector between the line block before it and its own (`line_blocks`). A
+/// stream that states no map count can belong to a part of a version whose
+/// line blocks are not read, and keeps none.
 fn direction_edges(vectors: &mut Vec<(usize, Vec<u32>)>, payload: &[u8], start: usize, end: usize) {
+    if crate::archive::resolved_count(payload).is_none() {
+        vectors.clear();
+        return;
+    }
     let mut from = start;
     let kept = super::axes::line_blocks(payload, start, end, None)
         .iter()

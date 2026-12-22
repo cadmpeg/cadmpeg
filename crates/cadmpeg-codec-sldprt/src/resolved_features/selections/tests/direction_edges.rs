@@ -16,7 +16,13 @@ fn block() -> Vec<u8> {
 
 /// The vectors at `offsets` that are kept in a pattern whose line blocks start at `blocks`.
 fn kept(offsets: &[usize], blocks: &[usize]) -> Vec<usize> {
+    kept_after(&[], offsets, blocks)
+}
+
+/// As [`kept`], in a stream that opens with `opening`.
+fn kept_after(opening: &[u8], offsets: &[usize], blocks: &[usize]) -> Vec<usize> {
     let mut payload = vec![0; 1200];
+    payload[..opening.len()].copy_from_slice(opening);
     for &at in blocks {
         let block = block();
         payload[at..at + block.len()].copy_from_slice(&block);
@@ -36,4 +42,13 @@ fn an_edge_far_from_the_line_block_gives_no_direction() {
     assert_eq!(kept(&[100], &[600]), Vec::<usize>::new());
     // The second direction has no edge of its own.
     assert_eq!(kept(&[200], &[250, 500]), [200]);
+}
+
+/// The stream of a compound-file part, a version below 8000, opens with a u16 and a class
+/// declaration. The line blocks of its earliest versions are not read.
+#[test]
+fn a_stream_without_a_map_count_keeps_no_direction_edge() {
+    let opening = [0, 0, 0xff, 0xff, 1, 0];
+    assert_eq!(kept_after(&opening, &[200], &[250]), Vec::<usize>::new());
+    assert_eq!(kept(&[200], &[250]), [200]);
 }
