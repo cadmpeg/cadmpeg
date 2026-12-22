@@ -136,3 +136,105 @@ fn native_parameter_regions_split_disjoint_cylindrical_loops_only() {
         assert_eq!(regions.map(|groups| groups.len()), expected);
     }
 }
+
+#[test]
+fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
+    use crate::curve::TwoChartPcurveSamples;
+    use cadmpeg_ir::geometry::{analytic::PlaneSurface, SolvedSurfaceGeometry};
+
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane"),
+    ));
+    let make_loop = |first_curve: u32, first_vertex: u32, points: &[[f64; 2]]| {
+        let mut bindings = Vec::new();
+        let count = u32::try_from(points.len()).expect("small polygon");
+        for index in 0..count {
+            let curve_id = first_curve + index;
+            bindings.push(crate::topology::HalfEdgeVertexIncidence {
+                half_edge: crate::topology::HalfEdgeId {
+                    curve_id,
+                    side: crate::topology::Side::Zero,
+                },
+                start_vertex_id: std::num::NonZeroU32::new(first_vertex + index).expect("vertex"),
+                end_vertex_id: std::num::NonZeroU32::new(first_vertex + (index + 1) % count),
+            });
+        }
+        let lp = crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(5),
+            bindings.iter().map(|binding| binding.half_edge).collect(),
+        );
+        let vertices = points
+            .iter()
+            .enumerate()
+            .map(|(index, point)| {
+                (
+                    first_vertex + u32::try_from(index).expect("index"),
+                    [point[0], point[1], 0.0],
+                )
+            })
+            .collect::<Vec<_>>();
+        (lp, vertices, bindings)
+    };
+    let (first, first_vertices, first_bindings) =
+        make_loop(10, 1, &[[-3.0, 0.0], [3.0, 0.0], [0.0, 4.0]]);
+    let (second, second_vertices, second_bindings) = make_loop(
+        20,
+        11,
+        &[[-2.0, -2.0], [2.0, -2.0], [2.0, 0.5], [-2.0, 0.5]],
+    );
+    let mut vertices = BTreeMap::new();
+    vertices.extend(first_vertices);
+    vertices.extend(second_vertices);
+    let mut bindings = first_bindings;
+    bindings.extend(second_bindings);
+    let incidence = bindings
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect::<BTreeMap<_, _>>();
+    let chord_samples = vec![
+        [-3.0, 0.0],
+        [-2.4, 0.7],
+        [-1.5, 1.2],
+        [-0.5, 1.6],
+        [0.5, 1.6],
+        [1.5, 1.2],
+        [2.4, 0.7],
+        [3.0, 0.0],
+    ];
+    let make_record = |samples: Vec<[f64; 2]>| TwoChartPcurveSamples {
+        curve_id: 10,
+        faces: [5, 6],
+        samples: samples.into_iter().map(|uv| [uv, [0.0, 0.0]]).collect(),
+        offset: 0,
+    };
+    let loops = [&first, &second];
+    assert!(super::super::regions::disjoint_planar_regions(
+        &[],
+        &loops,
+        (5, &surface),
+        &incidence,
+        &vertices,
+    )
+    .is_none());
+    for samples in [
+        chord_samples.clone(),
+        chord_samples.into_iter().rev().collect(),
+    ] {
+        let groups = super::super::regions::disjoint_planar_regions(
+            &[make_record(samples)],
+            &loops,
+            (5, &surface),
+            &incidence,
+            &vertices,
+        )
+        .expect("sampled curved loop separates from the lower loop");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0][0].half_edges()[0].curve_id, 10);
+        assert_eq!(groups[1][0].half_edges()[0].curve_id, 20);
+    }
+}

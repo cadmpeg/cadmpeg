@@ -38,7 +38,6 @@ use crate::decode::analytic::edges::{
     full_periodic_nurbs_edge_parameter_range, orient_line_edge_carrier,
     orient_nonperiodic_conic_edge_carrier, orient_nonperiodic_nurbs_edge_carrier,
     orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range,
-    periodic_conic_edge_parameter_range_containing,
 };
 use crate::decode::analytic::equations::{CarrierEquation, PlaneEquation};
 use crate::decode::analytic::pcurve_geometry::{
@@ -57,6 +56,7 @@ use super::{fc05_cap_pair_model_frame, fc05_model_frame, NativeSurfaceNamespaces
 
 mod cone_generator;
 mod cylinder_intersection;
+mod fillet_intersection;
 mod regions;
 mod sampled_curve;
 
@@ -1342,68 +1342,6 @@ fn resolve_complementary_semicircle_ranges(
         resolved.push((curve_id, interval));
     }
     Ok(resolved)
-}
-
-fn sampled_periodic_conic_edge_parameter_range(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    geometry: &mut CurveGeometry,
-    curve_id: u32,
-    surfaces: &[Surface],
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-    points: [[f64; 3]; 2],
-) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
-    let model_surfaces = crate::decode::analytic::pcurves::ModelSurfaceIndex::new(surfaces);
-    let mut selected = None;
-    for record in scan
-        .curves
-        .two_chart_pcurves
-        .iter()
-        .filter(|record| record.curve_id == curve_id)
-    {
-        for (face_index, &face_id) in record.faces.iter().enumerate() {
-            let Some(surface) = model_surfaces.unique(face_id) else {
-                continue;
-            };
-            let surface_geometry = source_carriers.surface_geometry(surface);
-            let Some(sample) = record.samples.get(record.samples.len() / 2) else {
-                continue;
-            };
-            let Some(interior) = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-                    ctx,
-                    surface_geometry,
-                    sample[face_index][0],
-                    sample[face_index][1],
-                ))?,
-            )?
-            else {
-                continue;
-            };
-            let interior = [interior.x, interior.y, interior.z];
-            let Some(candidate) = periodic_conic_edge_parameter_range_containing(
-                geometry,
-                points,
-                interior,
-                2.0 * EPS_PARAMETER_AGREE.max(1.0e-5),
-            ) else {
-                continue;
-            };
-            if selected.is_some_and(|selected: [f64; 2]| {
-                candidate
-                    .into_iter()
-                    .zip(selected)
-                    .any(|(candidate, selected)| (candidate - selected).abs() > EPS_PARAMETER_AGREE)
-            }) {
-                return Ok(None);
-            }
-            selected = Some(candidate);
-        }
-    }
-    let Some(selected) = selected else {
-        return Ok(None);
-    };
-    orient_periodic_conic_edge_carrier(ctx, geometry, selected, points)
 }
 
 fn parameter_points_agree(first: [f64; 2], second: [f64; 2]) -> bool {
@@ -3457,13 +3395,22 @@ pub(in super::super) fn transfer_native_brep(
                     None
                 } else if let Some(pcurve) = sample {
                     if pcurve.faces == faces {
-                        cylinder_intersection::carrier(
+                        if let Some(geometry) = cylinder_intersection::carrier(
                             ctx,
                             pcurve,
                             [first_surface, second_surface],
                             points,
-                        )?
-                        .map(|geometry| (geometry, "paired_cylinder_intersection"))
+                        )? {
+                            Some((geometry, "paired_cylinder_intersection"))
+                        } else {
+                            fillet_intersection::carrier(
+                                ctx,
+                                pcurve,
+                                [first_surface, second_surface],
+                                points,
+                            )?
+                            .map(|geometry| (geometry, "fillet_nurbs_intersection"))
+                        }
                     } else {
                         None
                     }
@@ -3952,6 +3899,15 @@ pub(in super::super) fn transfer_native_brep(
         )? {
             eligible_faces.insert(face_id, regions.iter().flatten().copied().collect());
             face_regions.insert(face_id, regions);
+        } else if let Some(regions) = regions::disjoint_planar_regions(
+            &scan.curves.two_chart_pcurves,
+            loops,
+            (face_id, source_carriers.surface_geometry(surface)),
+            &incidence,
+            solved_vertices,
+        ) {
+            eligible_faces.insert(face_id, regions.iter().flatten().copied().collect());
+            face_regions.insert(face_id, regions);
         } else {
             diagnostics.reject_face(FaceAdmissionRejection::LoopOrdering, face_id);
         }
@@ -4246,14 +4202,14 @@ pub(in super::super) fn transfer_native_brep(
                                 source_carriers,
                             )?;
                             if range.is_none() {
-                                range = sampled_periodic_conic_edge_parameter_range(
+                                range = crate::decode::analytic::pcurves::sampled_pcurve_periodic_conic_parameter_range(
                                     ctx,
                                     scan,
                                     &mut geometry,
-                                    *curve_id,
+                                    (*curve_id, faces),
                                     &ir.geometry.surfaces,
-                                    source_carriers,
                                     points,
+                                    source_carriers,
                                 )?;
                             }
                             match crate::decode::sweep::surfaces::sampled_hole_circle_range(

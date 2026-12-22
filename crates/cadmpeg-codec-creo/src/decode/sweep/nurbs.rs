@@ -20,7 +20,6 @@ const EPS_TABULATED_ENDPOINT_ROUNDING: f64 = 1e-4;
 const EPS_TABULATED_FRAME_EXACT: f64 = 1.0e-9;
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-12;
 const EPS_FILLET_ANGULAR_SWEEP: f64 = 1.0e-9;
-const EPS_FILLET_QUADRANT_PAD: f64 = 1.0e-6;
 const EPS_FILLET_ARC_WEIGHT: f64 = 1.0e-6;
 
 /// Dense matrix entries one interpolation spline curve or surface may build.
@@ -759,6 +758,12 @@ pub(in super::super) fn extruded_nurbs_surface(
 
 /// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`
 /// tensor-product [`NurbsSurface`] for a decoded `fillet_srf` (`0x29`) carrier.
+///
+/// The native `u` chart is the rolling-ball sweep angle. A rational
+/// quadratic arc is exact in its own rational parameter, not in angle, so
+/// the sweep is split into short rational-quadratic spans whose knots are the
+/// native angles. Each span stays an exact circular arc, while evaluation at
+/// the native angle matches the source chart within stored-sample precision.
 pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     ctx: &DecodeContext<'_>,
     carrier: &crate::surface::fillet::FilletSurfaceCarrier,
@@ -767,24 +772,23 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::Point3;
 
+    const FILLET_ANGLE_STEP: f64 = 0.01;
+
     let [u0, u1] = carrier.u_bounds;
     let sweep = u1 - u0;
     if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
         return Ok(None);
     }
-    let quadrants: u8 = if sweep <= std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
-        1
-    } else if sweep <= std::f64::consts::PI + EPS_FILLET_QUADRANT_PAD {
-        2
-    } else if sweep <= 3.0 * std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
-        3
-    } else {
-        4
+    let segment_count_f64 = (sweep / FILLET_ANGLE_STEP).ceil();
+    if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
+        return Ok(None);
+    }
+    let Some(segments_u16) = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)
+    else {
+        return Ok(None);
     };
-    // The native fillet chart uses its cross-section angle as u; subdividing each
-    // quadrant keeps the rational quadratic arc parameter near that angle.
-    let segments = quadrants * 8;
-    let delta = sweep / f64::from(segments);
+    let segments = usize::from(segments_u16);
+    let delta = sweep / f64::from(segments_u16);
     let half = 0.5 * delta;
     let w_mid = half.cos();
     if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
@@ -792,24 +796,26 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     }
     let inv_w_mid = 1.0 / w_mid;
 
-    let mut u_knots = Vec::with_capacity(2 * usize::from(segments) + 4);
+    let mut u_knots = Vec::with_capacity(2 * segments + 4);
     u_knots.extend([u0, u0, u0]);
     for segment in 1..segments {
-        let knot = u0 + f64::from(segment) * delta;
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
+        };
+        let knot = u0 + segment_f64 * delta;
         u_knots.push(knot);
         u_knots.push(knot);
     }
     u_knots.extend([u1, u1, u1]);
 
-    let u_count = 2 * usize::from(segments) + 1;
+    let u_count = 2 * segments + 1;
     let mut u_profile = Vec::with_capacity(u_count);
     for segment in 0..segments {
-        let start_angle = if segment == 0 {
-            u0
-        } else {
-            u0 + f64::from(segment) * delta
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
         };
-        let mid_angle = u0 + (f64::from(segment) + 0.5) * delta;
+        let start_angle = u0 + segment_f64 * delta;
+        let mid_angle = u0 + (segment_f64 + 0.5) * delta;
         u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
         u_profile.push((
             w_mid,
@@ -859,56 +865,56 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
         return Ok(None);
     };
 
-    let mut pole_rows = Vec::with_capacity(u_count);
-    let mut weight_rows = Vec::with_capacity(u_count);
-    let mut v_knots: Option<Vec<f64>> = None;
-
-    for (weight, coeff_r, coeff_b) in u_profile {
-        let mut row_points = Vec::with_capacity(station_count);
-        for index in 0..station_count {
-            let point = add(
-                carrier.ctr_points[index],
-                add(
-                    scale(radials[index], coeff_r),
-                    scale(perp_vectors[index], coeff_b),
-                ),
-            );
-            row_points.push(point);
-        }
-        let deriv0 = add(c_d0, add(scale(r_d0, coeff_r), scale(b_d0, coeff_b)));
-        let deriv1 = add(c_d1, add(scale(r_d1, coeff_r), scale(b_d1, coeff_b)));
-        let Some(curve) =
-            interpolation_curve_data(ctx, &row_points, &carrier.params, [deriv0, deriv1])?
-        else {
-            return Ok(None);
-        };
-        if let Some(ref expected) = v_knots {
-            if expected.len() != curve.knots.len() {
-                return Ok(None);
-            }
-        } else {
-            v_knots = Some(curve.knots);
-        }
-        let v_count = curve.controls.len();
-        pole_rows.push(
-            curve
-                .controls
-                .into_iter()
-                .map(|[x, y, z]| Point3::new(x, y, z))
-                .collect(),
-        );
-        weight_rows.push(ctx.alloc_filled(v_count, weight, "creo rolling-ball fillet weights")?);
-    }
-    let Some(v_knots) = v_knots else {
+    // The three carrier vector splines are linear, so every `u` row is a
+    // fixed linear combination of these three interpolated control lanes.
+    let Some(c_spline) =
+        interpolation_curve_data(ctx, &carrier.ctr_points, &carrier.params, [c_d0, c_d1])?
+    else {
         return Ok(None);
     };
-    let span = carrier.par_v[1] - carrier.par_v[0];
-    if !span.is_finite() || span <= 0.0 {
+    let Some(r_spline) = interpolation_curve_data(ctx, &radials, &carrier.params, [r_d0, r_d1])?
+    else {
+        return Ok(None);
+    };
+    let Some(b_spline) =
+        interpolation_curve_data(ctx, &perp_vectors, &carrier.params, [b_d0, b_d1])?
+    else {
+        return Ok(None);
+    };
+    if c_spline.controls.len() != r_spline.controls.len()
+        || c_spline.controls.len() != b_spline.controls.len()
+        || c_spline.knots.len() != r_spline.knots.len()
+        || c_spline.knots.len() != b_spline.knots.len()
+    {
         return Ok(None);
     }
-    let v_knots = v_knots
+    let v_count = c_spline.controls.len();
+
+    let mut pole_rows = Vec::with_capacity(u_count);
+    let mut weight_rows = Vec::with_capacity(u_count);
+    for (weight, coeff_r, coeff_b) in u_profile {
+        let mut row = Vec::with_capacity(v_count);
+        for index in 0..v_count {
+            let point = add(
+                c_spline.controls[index],
+                add(
+                    scale(r_spline.controls[index], coeff_r),
+                    scale(b_spline.controls[index], coeff_b),
+                ),
+            );
+            row.push(Point3::new(point[0], point[1], point[2]));
+        }
+        pole_rows.push(row);
+        weight_rows.push(ctx.alloc_filled(v_count, weight, "creo rolling-ball fillet weights")?);
+    }
+    let par_v_span = carrier.par_v[1] - carrier.par_v[0];
+    if !par_v_span.is_finite() || par_v_span <= 0.0 {
+        return Ok(None);
+    }
+    let v_knots = c_spline
+        .knots
         .into_iter()
-        .map(|knot| (knot - carrier.par_v[0]) / span)
+        .map(|knot| (knot - carrier.par_v[0]) / par_v_span)
         .collect::<Vec<_>>();
     let Ok(surface) = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(2, u_knots, false),

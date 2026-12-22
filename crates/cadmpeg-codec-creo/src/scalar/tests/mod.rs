@@ -18,6 +18,7 @@ use super::{
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;
 
+mod literals;
 mod plane_support;
 
 const NORMAL_X_PLANE_SUPPORT_PREFIXES: [[u8; 8]; 4] = [

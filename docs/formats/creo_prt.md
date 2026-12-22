@@ -1198,9 +1198,9 @@ coordinates; each group must be complete.
 
 In the bounded cylinder-rotation stream, `19 <tail7>` reconstructs IEEE-754
 bytes `3c <tail7>`, `32 <tail7>` reconstructs `bc <tail7>`, and
-`41 <tail7>` reconstructs `bf <tail7>`. Each literal
-occupies one finite scalar slot and supplies the value used by following
-repeats. A bounded named cylinder placement pairs either literal with its
+`41 <tail7>` reconstructs `bf <tail7>`. A bare `0d` literal is positive one
+quarter. Each literal occupies one finite scalar slot and supplies the value
+used by following repeats. A bounded named cylinder placement pairs either literal with its
 complete ten-slot envelope. The inline rotation matrix and origin slots use the
 same literals; positional envelope scalars keep the signed first-coordinate
 lane, where `41 <tail7>` is positive. A named ten-slot envelope ends at its following
@@ -1245,7 +1245,10 @@ A named or inline cylinder whose rotation matrix uses `19` or `32` tokens is
 read by two productions: the coordinate-axis production above and the
 complete-rotation production, which admits a rotation whose columns are
 exactly orthogonal and whose axis may tilt by a sub-unit amount, provided the
-angular parameter interval and the corners agree with the carrier. A frame
+angular parameter interval and the corners agree with the carrier. The stored
+extent interval lies inside the carrier coordinate extrema within scaled
+`1e-4` tolerance; a coordinate parallel to the carrier axis has stored
+endpoints equal to the carrier endpoints within scaled `1e-9` tolerance. A frame
 either production admits is admitted, and the complete-rotation frame wins
 when both do. A frame neither admits is refused, and each production that
 recognized the body records its own loss. An inline body that the
@@ -2115,8 +2118,9 @@ control-only inline images use their support-frame productions.
 
 With frame columns `U`, `V`, and `N`, origin `O`, and radius `r`, the chart
 is `O + r * (U * cos(u) + V * sin(u)) + N * v`. Each stored extent interval
-lies inside the coordinate extrema of this chart over the stored limits.
-A coordinate parallel to `N` has the same stored and computed endpoints.
+lies inside the coordinate extrema of this chart over the stored limits within
+scaled `1e-4` tolerance. A coordinate parallel to `N` has stored endpoints
+equal to the computed endpoints within scaled `1e-9` tolerance.
 The axial span supplies the carrier length. The source frame, radius,
 parameter limits, and extent witnesses form one complete carrier.
 
@@ -2305,11 +2309,10 @@ and `tan_spline` defines `T(v)`, the unit tangents along the fillet axis.
 With `R(v) = P(v) - C(v)`, the carrier equation is
 `S(u,v) = C(v) + R(v)*cos(u) + (T(v) cross R(v))*sin(u)`.
 A straight-edge fillet uses a cylinder carrier. The emitted NURBS carrier uses
-the native chart parameterization: `u` knots span `u_bounds`, with each
-quadrant subdivided into eight rational quadratic segments so the rational
-parameter tracks the cross-section angle, and `v` knots are the shared station
-parameters mapped by `(v - par_v_0)/(par_v_1 - par_v_0)`, so the surface
-domain is `[0, 1]` and agrees with native fillet pcurve samples.
+the native angle chart: the sweep interval is split into exact rational
+quadratic arc spans on a native angle step, and the shared station parameters
+are mapped by `(v - par_v_0)/(par_v_1 - par_v_0)` so the `v` domain is `[0, 1]`
+and agrees with native fillet pcurve samples.
 
 The direct `fillet_srf` form has the three spline fields and `par_v_0` and
 `par_v_1`. In a positional type-41 (`0x29`) row, the 10-scalar envelope and its
@@ -2323,7 +2326,9 @@ or per-point tangent vectors (`3*2` for `tan_cond` in `{0, 3}`, or `3*n` for
 `tan_cond == 4`), optional `0xf7 <ref>` / `0xf8 <n>`, and `n` shared station
 parameters. Scalar tokens inside `fillet_srf` streams use the full `0x00..=0xdf`,
 `0xe4..=0xe7` repeat-run, and `0xea`/`0xec`/`0xed`/`0xee` encoding with
-DICT prefix `0xa4` mapped to IEEE high bytes `0xbfc0`.
+DICT prefix `0xa4` mapped to IEEE high bytes `0xbfc0`. The grouped lattice
+prefixes `0x19..=0x4a` use the five forms of §9.1, including form 3 as
+`lead x y z 00 00 00 00`.
 A complete placed carrier requires all three evaluable splines,
 their parameter domain, and a unique instance chart. The axis tangent has
 unit length and is perpendicular to the radius vector over the domain.
@@ -2390,8 +2395,8 @@ under its `NovisGeom` surface identity when no visible row owns the identifier,
 with the neutral positive basis reference direction as its chart.
 The selected values and tokens supply native records and carrier placement.
 
-In the stateful production, `18` is zero, `0f` is positive one, `10` is negative one, and
-`0e` within the scalar stream is positive one half. `e4`, `e5`, and `e6` repeat
+In the stateful production, `18` is zero, `0f` is positive one, `10` is negative one,
+`0d` is positive one quarter, and `0e` within the scalar stream is positive one half. `e4`, `e5`, and `e6` repeat
 the preceding scalar one, two, and three times. The first scalar is a literal.
 Every literal replaces the preceding value. Repeats carry across domain-bound
 and corner-coordinate boundaries but cannot exceed the complete declared
@@ -2869,6 +2874,29 @@ the cone within `1e-10` scaled by the midpoint coordinates. Both polar surface
 pcurves must project successfully; a refused pair or sample path leaves the
 edge carrier unresolved.
 
+A placed NURBS or analytic face pair with a complete two-chart path selects a
+sampled carrier when both charts map every stored sample to one point within
+`1e-5` relative tolerance, the first and last samples match the solved edge
+endpoints in one order, and one face parameter is strictly monotone through
+the samples. The carrier parameter is that monotone parameter. The other face
+parameter solves the residual equation of its surface at each station: a
+plane uses signed distance along its normal, a right circular cylinder uses
+radial distance minus radius, and a circular cone uses radial distance minus
+the absolute radius plus axial height times the half-angle tangent. A secant
+and Newton solve finds the root. A tangent contact whose first derivative is
+at most `1e-3` scaled uses a local quadratic vertex solve. The bound of a
+NURBS face is its complete knot interval; the bound of an analytic face
+extends the sample coordinate range by the larger of `0.25` and half of
+either sample span. The
+carrier is a clamped cubic B-spline at the first station count in
+`{32, 64, 128, 256}` that satisfies all stored samples within `1e-7` relative
+tolerance, matches the solved intersection at every interval midpoint within
+`1e-7` relative tolerance, and keeps every midpoint residual within `1e-6`
+scaled tolerance. Endpoint tangents use the five-point fourth-order
+difference. When both faces are analytic, the monotone parameter of either face
+is tried. A refused pair, sample path, or station count leaves the
+edge carrier unresolved.
+
 The two cylinder parameter envelopes also select an elliptic arc when each
 angular interval spans less than half a turn, both solved edge endpoints lie
 on both bounded cylinders, and exactly one arc shorter than half a turn stays
@@ -3237,8 +3265,12 @@ of the corresponding constant with `B`. Those constants are positive one
 half, positive one, negative one, positive pi, positive pi/2, and positive
 two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
 `3c X Y 00 00 00 00 00`; `34 X Y` reconstructs
-`bc X Y 00 00 00 00 00`. These forms occupy one scalar slot and replace
-the preceding value used by subsequent repeats. Cylinder-rotation repeats
+`bc X Y 00 00 00 00 00`. A bare `04` token is the largest double below one
+in the angular, legacy two-chart, revolution-endpoint, and pcurve streams. A
+bare `0d` token is positive one quarter in the stateful plane and
+cylinder-rotation streams.
+These forms occupy one scalar slot and replace the preceding value used by
+subsequent repeats. Cylinder-rotation repeats
 use `e4`, `e5`, and `e6`; pcurve streams also admit the counted `e7` form.
 
 The scalar stream uses the direct eight-slot pcurve literals and bounded
@@ -3546,7 +3578,7 @@ a loop inside this segment uses the inscribed polygon. Containment of this
 segment inside another loop uses the circumscribed polygon. A disjoint segment
 loop is an outer region of its planar face.
 
-Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry (circle, ellipse, parabola, hyperbola, or solved NURBS), or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When a face loop's start-vertex polygon is degenerate, complete two-chart sample paths supply the chart polygons for the same containment test. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. A complete two-chart sample path over any solved surface pair supplies a cubic NURBS intersection curve and both chart pcurves when the chart images agree at `2e-5` relative to the larger chart or model coordinate scale and the chart-mapped NURBS paths agree with the 3D curve at `1e-4`. A polar cylinder pcurve that crosses the negative chart branch uses the complete sampled chart pcurve instead. A periodic conic edge whose stored two-chart sample path contains an interior point selects the directed arc that contains that point; the carrier reverses its parameter when that arc starts at the end vertex. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
+Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry (circle, ellipse, parabola, hyperbola, or solved NURBS), or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When a face loop's start-vertex polygon is degenerate, complete two-chart sample paths supply the chart polygons for the same containment test. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. A complete two-chart sample path over any solved surface pair supplies a cubic NURBS intersection curve and both chart pcurves when the chart images agree at `2e-5` relative to the larger chart or model coordinate scale and the chart-mapped NURBS paths agree with the 3D curve at `1e-4`. A polar cylinder pcurve that crosses the negative chart branch uses the complete sampled chart pcurve instead. A periodic conic edge whose stored two-chart sample path contains an interior point selects the directed arc that contains that point; the carrier reverses its parameter when that arc starts at the end vertex. A planar face whose loop polygons are simple and pairwise disjoint, with no containment between them, splits into one region per loop. A curved loop edge follows its stored two-chart samples; a line or an edge without samples uses its solved vertex chord. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
 
 A positive `Geomlists.n_bodies` states expected body cardinality. A null
 `first_quilt_ptr` distinguishes the absence of a quilt root; a face-adjacency
@@ -7644,6 +7676,7 @@ leading byte is `L + (p - b) div 5` and the form is `(p - b) mod 5`:
 |    0 | `t1 .. t7`             | `lead t1 .. t7`             |
 |    1 | `x y`                  | `lead x y y y y y y`        |
 |    2 | `x y`                  | `lead x y 00 00 00 00 00`   |
+|    3 | `x y z`                | `lead x y z 00 00 00 00`    |
 |    4 | `t1 .. t6`             | `lead t1 .. t6 00`          |
 
 A signed DICT prefix `p` selects the first two bytes `H` of the double. Six

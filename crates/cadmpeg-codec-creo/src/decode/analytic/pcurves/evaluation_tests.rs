@@ -113,3 +113,62 @@ fn native_pcurve_selection_picks_the_unique_candidate() {
         Some((ENDPOINTS, 4))
     );
 }
+
+#[test]
+fn sampled_periodic_conic_range_uses_one_stored_interior_point() {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface};
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::Vector3;
+
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane"),
+    ));
+    let surfaces = [10_u32, 11].map(|face| Surface {
+        id: SurfaceId::mint(format!("creo:visibgeom:surface#{face}")).expect("surface identity"),
+        geometry: plane.clone(),
+        source_object: None,
+    });
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.curves
+        .two_chart_pcurves
+        .push(crate::curve::TwoChartPcurveSamples {
+            curve_id: 7,
+            faces: [10, 11],
+            samples: vec![
+                [[2.0, 0.0], [2.0, 0.0]],
+                [[0.0, 2.0], [0.0, 2.0]],
+                [[-2.0, 0.0], [-2.0, 0.0]],
+            ],
+            offset: 0,
+        });
+    let mut geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("circle"),
+    ));
+    let points = [[2.0, 0.0, 0.0], [-2.0, 0.0, 0.0]];
+    let range = crate::decode::with_service_context(|ctx| {
+        super::sampled_pcurve_periodic_conic_parameter_range(
+            ctx,
+            &scan,
+            &mut geometry,
+            (7, [10, 11]),
+            &surfaces,
+            points,
+            &SourceUnitCarriers::default(),
+        )
+    })
+    .expect("sampled conic range")
+    .expect("upper semicircle range");
+    assert!((range[0]).abs() < 1.0e-9);
+    assert!((range[1] - std::f64::consts::PI).abs() < 1.0e-9);
+}
