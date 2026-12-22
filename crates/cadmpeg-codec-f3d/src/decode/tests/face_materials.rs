@@ -4,7 +4,7 @@ use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::topology::Color;
 
-use crate::materials::FaceAppearanceAssignment;
+use crate::materials::{EntryOwner, FaceAppearanceAssignment};
 
 const FACE_GUID: &str = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
 const OTHER_GUID: &str = "cccccccc-1111-2222-3333-dddddddddddd";
@@ -16,6 +16,7 @@ fn assignment(guid: &str, token: &str) -> FaceAppearanceAssignment {
         face_guid: guid.into(),
         visual_guid: token.to_owned().try_into().expect("visual token"),
         color: Some(Color::new(0.25, 0.5, 0.75, 1.0).expect("normalized color")),
+        owner: EntryOwner::Unknown,
     }
 }
 
@@ -86,6 +87,54 @@ fn distinct_face_material_revisions_report_loss_without_selecting_by_order() {
         );
         assert_eq!(ir.geometry.faces[0].color, expected_color);
     }
+}
+
+/// Copied bodies share the GUIDs of their faces. The entry of the record of
+/// its own body gives the appearance of such a face.
+#[test]
+fn a_face_guid_of_several_bodies_takes_the_entry_of_its_own_body() {
+    let other = cadmpeg_ir::ids::BodyId::mint("test:brep:body#other").expect("identity");
+    for order in [[0, 1], [1, 0]] {
+        let mut ir = model();
+        let own = ir.geometry.bodies[0].id.clone();
+        let entries = [(VISUAL, own.clone()), (REVISION, other.clone())].map(|(token, body)| {
+            FaceAppearanceAssignment {
+                owner: EntryOwner::Body(body),
+                ..assignment(FACE_GUID, token)
+            }
+        });
+        let losses = super::super::resolve_face_appearance_bindings(
+            &mut ir,
+            &order.map(|index| entries[index].clone()),
+        )
+        .expect("the entry of the own body");
+        let [binding] = ir.model.appearance_bindings.as_slice() else {
+            panic!("one binding")
+        };
+        assert_eq!(binding.appearance, ir.model.appearances[0].id);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::FaceAppearanceAmbiguous.kind()
+        );
+        assert!(loss.message.contains("(DR-4320)"), "{}", loss.message);
+    }
+}
+
+#[test]
+fn a_face_with_two_entries_in_the_record_of_its_body_is_not_selected() {
+    let mut ir = model();
+    let own = ir.geometry.bodies[0].id.clone();
+    let entries = [VISUAL, REVISION].map(|token| FaceAppearanceAssignment {
+        owner: EntryOwner::Body(own.clone()),
+        ..assignment(FACE_GUID, token)
+    });
+    let losses = super::super::resolve_face_appearance_bindings(&mut ir, &entries)
+        .expect("distinct visual tokens are admitted");
+    assert!(ir.model.appearance_bindings.is_empty());
+    assert_eq!(losses.len(), 1);
 }
 
 #[test]

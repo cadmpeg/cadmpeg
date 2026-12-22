@@ -213,6 +213,17 @@ pub(crate) fn f3d_with_painted_face(smbh: &[u8], entry: &FaceEntry, version: u32
 
 /// As [`f3d_with_painted_face`], with several entries.
 pub(crate) fn f3d_with_face_entries(smbh: &[u8], faces: &[FaceEntry], version: u32) -> Vec<u8> {
+    f3d_with_face_entries_of_two_bodies(smbh, faces, &[], version)
+}
+
+/// As [`f3d_with_face_entries`], with a body-presentation record of another
+/// body that stores the entries `others`.
+pub(crate) fn f3d_with_face_entries_of_two_bodies(
+    smbh: &[u8],
+    faces: &[FaceEntry],
+    others: &[FaceEntry],
+    version: u32,
+) -> Vec<u8> {
     let mut design = Design::generated();
     design.set_body_version(version);
     let (_, start) = design.body_record();
@@ -255,8 +266,21 @@ pub(crate) fn f3d_with_face_entries(smbh: &[u8], faces: &[FaceEntry], version: u
             u64::try_from(start).expect("record offset"),
         ),
     );
+    if !others.is_empty() {
+        let start = u64::try_from(design.bulk.len()).expect("record offset");
+        let of = RecordType {
+            version,
+            ..EARLIER_BODY_PRESENTATION
+        };
+        let mut record = design.register(of, APPEARANCE_RECORD, &[APPEARANCE_RECORD]);
+        let count = u32::try_from(others.len()).expect("entry count");
+        record.extend_from_slice(&count.to_le_bytes());
+        record.extend(others.iter().flat_map(FaceEntry::bytes));
+        design.bulk.extend(record);
+        design.records.push((APPEARANCE_RECORD, start));
+    }
     let mut visuals = vec![BODY_VISUAL];
-    for face in faces {
+    for face in faces.iter().chain(others) {
         if !visuals.contains(&face.visual) {
             visuals.push(face.visual);
         }

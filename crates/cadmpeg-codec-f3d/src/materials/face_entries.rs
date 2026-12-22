@@ -6,7 +6,9 @@ use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::topology::Color;
 
-use super::{is_lowercase_guid, lp_utf16_string_at, stated_face_color, FaceAppearanceAssignment};
+use super::{
+    is_lowercase_guid, lp_utf16_string_at, stated_face_color, EntryOwner, FaceAppearanceAssignment,
+};
 use crate::bytes::{lp_utf16_bounded, take_reference};
 use crate::records::presentation::{APPEARANCE_LIBRARY_ID, GUID_LEN};
 use crate::records::references::DesignVisualToken;
@@ -104,6 +106,7 @@ impl FaceEntry {
             face_guid: self.face_guid,
             visual_guid,
             color,
+            owner: EntryOwner::Unknown,
         };
         if settled {
             out.settled.push(assignment);

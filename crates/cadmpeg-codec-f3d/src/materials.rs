@@ -1139,6 +1139,22 @@ pub(crate) fn bind_with_body_bindings<'a>(
         .iter()
         .map(|stream| index_body_map(&stream.body_map))
         .collect::<Vec<_>>();
+    for face in &mut face_assignments {
+        let EntryOwner::Record { stream, entity } = &face.owner else {
+            continue;
+        };
+        let body = bulkstreams
+            .iter()
+            .zip(&body_maps)
+            .find(|(scanned, _)| scanned.stream == *stream)
+            .filter(|(_, body_map)| matches!(body_map.get(entity), Some(BodyMapEntry::Unique(_))))
+            .and_then(|(scanned, body_map)| {
+                appearance_body(scanned, body_map, &body_index, *entity)
+                    .ok()
+                    .flatten()
+            });
+        face.owner = body.map_or(EntryOwner::Unknown, EntryOwner::Body);
+    }
     let body_overrides =
         decode_body_appearance_overrides(ctx, &bulkstreams, &body_maps, &body_index)?;
     let mut losses = Vec::new();
@@ -1708,6 +1724,20 @@ pub(crate) struct FaceAppearanceAssignment {
     pub(crate) visual_guid: DesignVisualToken,
     /// Face-local neutral color carried by a legacy assignment entry.
     pub(crate) color: Option<Color>,
+    pub(crate) owner: EntryOwner,
+}
+
+/// The body whose record stores a face entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum EntryOwner {
+    /// No body-presentation record stores the entry, or no body joins it.
+    Unknown,
+    /// The Design stream and the entity suffix of a body-presentation record.
+    Record {
+        stream: String,
+        entity: u64,
+    },
+    Body(BodyId),
 }
 
 /// The per-face appearance assignments of a design.
@@ -1781,8 +1811,19 @@ fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppear
         for frame in crate::metastream::primary_record_frames(&metadata, bytes.len())? {
             let version = versions.get(&frame.entity_id).copied();
             let record = &bytes[frame.start..frame.end];
-            let (entries, paired) = record_face_appearances(record, version);
+            let (mut entries, mut paired) = record_face_appearances(record, version);
             if version.is_some() {
+                for face in entries
+                    .settled
+                    .iter_mut()
+                    .chain(&mut entries.assumed)
+                    .chain(&mut paired)
+                {
+                    face.owner = EntryOwner::Record {
+                        stream: entry.name.clone(),
+                        entity: frame.entity_id,
+                    };
+                }
                 out.unread.extend(entries.unread);
                 out.assumed.extend(entries.assumed);
             }
@@ -1917,6 +1958,7 @@ fn modern_face_appearance_assignments(
             face_guid,
             visual_guid: visual,
             color: None,
+            owner: EntryOwner::Unknown,
         });
     }
     out

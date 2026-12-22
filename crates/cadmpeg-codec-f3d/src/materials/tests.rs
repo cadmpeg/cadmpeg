@@ -40,16 +40,6 @@ use super::{
     RECORD_MARKER, STREAM_HEADER_LEN,
 };
 
-#[test]
-fn legacy_face_selector_refuses_short_carriers_without_indexing() {
-    assert_eq!(super::legacy_face_selector_kind(Some(&[])), None);
-    assert_eq!(super::legacy_face_selector_kind(Some(&[1, 1])), None);
-    let mut carrier = [0; 12];
-    carrier[..2].copy_from_slice(&[1, 1]);
-    carrier[11] = 1;
-    assert_eq!(super::legacy_face_selector_kind(Some(&carrier)), Some(1));
-}
-
 pub(super) fn raw_body_map_pair(
     asm_key_offset: usize,
     entity_suffix: u64,
@@ -941,6 +931,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
             )
             .unwrap(),
             color: None,
+            owner: crate::materials::EntryOwner::Unknown,
         }],
     )
     .expect("unique face appearance");
@@ -996,6 +987,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
             )
             .unwrap(),
             color: None,
+            owner: crate::materials::EntryOwner::Unknown,
         }],
     )
     .expect_err("a face material attribute with two GUID operands is ambiguous");
@@ -1052,6 +1044,7 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
         )
         .unwrap(),
         color: Some(assignment_color),
+        owner: crate::materials::EntryOwner::Unknown,
     };
 
     let mut ir = make_ir();
@@ -1093,6 +1086,7 @@ fn duplicate_face_assignments_reject_conflicting_colors() {
         )
         .unwrap(),
         color: Some(Color::new(r, 0.25, 0.5, 1.0).expect("valid color")),
+        owner: crate::materials::EntryOwner::Unknown,
     };
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let error = crate::decode::resolve_face_appearance_bindings(
