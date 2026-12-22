@@ -765,6 +765,28 @@ fn a_sketch_with_two_stated_owners_is_charged() {
     }
 }
 
+/// The document that stands for the root owns the sketches of the root's
+/// collection, also where the scope names a component.
+#[test]
+fn a_sketch_of_the_document_whose_scope_names_a_component_is_charged() {
+    let mut document = Document::new([(40, DesignFeatureKind::Sketch)]);
+    let root = document.definitions.remove(0).id;
+    document.implicit_roots.insert(root);
+    let sketch = document.place(40, 7);
+    let archive = crate::ids::archive_product_definition_id();
+    document.listed.insert(sketch, archive.clone());
+    let id = document.scope(40).id.clone();
+    for (component, charged) in [(10, 0), (30, 1)] {
+        document.components.insert(id.clone(), Some(component));
+        let (owned, losses) = document.read();
+        assert_eq!(document.feature(&owned, 40).owner.as_ref(), Some(&archive));
+        assert_eq!(losses.len(), charged, "{losses:?}");
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code == F3dLossCode::ScopeSketchOwnerMismatch.kind()));
+    }
+}
+
 #[test]
 fn the_first_of_two_clusters_keeps_an_unlisted_sketch() {
     let mut document = Document::new([20, 40].map(|record| (record, DesignFeatureKind::Sketch)));

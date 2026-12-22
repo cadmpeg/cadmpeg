@@ -158,7 +158,7 @@ pub(crate) struct Components<'a> {
 }
 
 /// The definition of the component whose sketch collection lists each planar
-/// sketch of `sketches`.
+/// sketch of `sketches`: that of the document for a component it stands for.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -298,7 +298,9 @@ fn listed(
             .any(|definition| definition.id == owner)
         {
             listed.insert(sketch, owner);
-        } else if !components.implicit_roots.contains(&owner) {
+        } else if components.implicit_roots.contains(&owner) {
+            listed.insert(sketch, crate::ids::archive_product_definition_id());
+        } else {
             losses.push(F3dLossCode::SketchOwnerUnresolved.note(
                 "A sketch collection names a component without a projected product definition; the sketch remains at the design root.",
             ));

@@ -21,6 +21,7 @@ use crate::records::feature::assembly::{
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
+use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopeTailFlags,
 };
@@ -762,4 +763,80 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
             .iter()
             .all(|loss| loss.code != F3dLossCode::AssemblyRigidGroupMajorityAssumed.kind()));
     }
+}
+
+/// A group that the component `sub` owns, with the origin of `sub` as its
+/// first member and the unplaced occurrence `inside` of `sub` as its second.
+/// The root places `sub` at each of `placements`.
+fn group_in_component(placements: &[Transform], locator: Transform) -> (CadIr, Vec<ScopeJoint>) {
+    let mut ir = CadIr::empty();
+    let part = def_id("part");
+    let mut root = ProductDefinition::new(def_id("root"), Storage::Embedded);
+    let mut sub = ProductDefinition::new(def_id("sub"), Storage::Embedded);
+    sub.occurrences = vec![occ_id("inside")];
+    ir.model.occurrences = vec![Occurrence::new(
+        occ_id("inside"),
+        part.clone(),
+        Some(Transform::identity()),
+    )];
+    for (at, placement) in placements.iter().enumerate() {
+        let id = occ_id(&format!("sub-{at}"));
+        root.occurrences.push(id.clone());
+        ir.model
+            .occurrences
+            .push(Occurrence::new(id, def_id("sub"), Some(*placement)));
+    }
+    ir.model.product_definitions = vec![root, sub, ProductDefinition::new(part, Storage::Embedded)];
+    let scope_id = format!("{STREAM}:design-parameter-scope#100");
+    let mut scope = rigid_scope(&scope_id, None);
+    scope.product_owner = Some(DesignScopeOwner::Component(def_id("sub")));
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(
+            &service_decode_context(),
+            "design_parameter_scopes",
+            &[scope],
+        )
+        .unwrap();
+    let origin = connector(
+        Operand::root("00000000-0000-0000-0000-000000000000".into(), Vec::new()),
+        locator,
+    );
+    let joints = group(
+        &scope_id,
+        &origin,
+        &[member("inside", Transform::identity())],
+    );
+    (ir, joints)
+}
+
+#[test]
+fn the_origin_of_the_component_that_owns_a_group_stands_where_the_component_does() {
+    let turned = rotate_z_90_at(50.0, 20.0, 10.0);
+    for (locator, updated) in [(Transform::identity(), 0), (translate(5.0, 0.0, 0.0), 1)] {
+        let (mut ir, joints) = group_in_component(&[turned], locator);
+        let mut losses = Vec::new();
+        assert_eq!(state(&mut ir, &joints, &mut losses), updated);
+        assert_transform_close(ir.model.occurrences[0].transform.unwrap(), locator);
+        assert!(losses.is_empty(), "{losses:?}");
+    }
+}
+
+#[test]
+fn an_origin_of_a_component_placed_twice_that_holds_no_member_is_no_anchor() {
+    let (mut ir, joints) = group_in_component(
+        &[translate(50.0, 0.0, 0.0), translate(90.0, 0.0, 0.0)],
+        translate(5.0, 0.0, 0.0),
+    );
+    // The member is a part of the root, and `sub` is empty.
+    ir.model.product_definitions[1].occurrences.clear();
+    ir.model.product_definitions[0]
+        .occurrences
+        .push(occ_id("inside"));
+    let mut losses = Vec::new();
+    assert_eq!(state(&mut ir, &joints, &mut losses), 0);
+    assert_transform_close(
+        ir.model.occurrences[0].transform.unwrap(),
+        Transform::identity(),
+    );
 }

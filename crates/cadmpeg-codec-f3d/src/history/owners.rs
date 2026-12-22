@@ -545,6 +545,14 @@ fn sole_component(native: &F3dNative, id: &str) -> bool {
         .is_some_and(|first| components.all(|component| component == first))
 }
 
+/// Whether `id` names the scope of a joint or a rigid group.
+fn is_joint_scope(native: &F3dNative, id: &str) -> bool {
+    native
+        .design_parameter_scopes
+        .iter()
+        .any(|scope| scope.id == id && component_context::is_joint(scope))
+}
+
 /// The definition that owns the record `record_index` named `id`: for a scope,
 /// that of the component whose owner collection lists it. For another record,
 /// and for a scope that names none and is no joint or rigid group, it is that of
@@ -568,13 +576,9 @@ fn resolve(
         (Some(None), position @ (Some(ComponentHistoryNamespace::Component(_)) | None))
             if !sole_component(native, id) =>
         {
-            if native
-                .design_parameter_scopes
-                .iter()
-                .any(|scope| scope.id == id && component_context::is_joint(scope))
-            {
+            if is_joint_scope(native, id) {
                 losses.push(F3dLossCode::AssemblyJointOwnerUnread.note(format!(
-                    "Scope {id} names no owner collection of one component; its feature leaves the component out."
+                    "Scope {id} names no owner collection of one component; its feature leaves the component out, and a connector without an occurrence path is read in the definition of the design."
                 )));
                 return None;
             }
@@ -624,10 +628,14 @@ fn resolve(
         } else {
             "multiple-definitions"
         };
-        losses.push(
-            F3dLossCode::ScopeOwnerUnresolved
-                .note(format!("Scope {id} product ownership unresolved: {cause}.")),
-        );
+        let assumed = if is_joint_scope(native, id) {
+            " A connector without an occurrence path is read in the definition of the design."
+        } else {
+            ""
+        };
+        losses.push(F3dLossCode::ScopeOwnerUnresolved.note(format!(
+            "Scope {id} product ownership unresolved: {cause}.{assumed}"
+        )));
         None
     };
     owner

@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -13,6 +14,7 @@ use cadmpeg_ir::CadIr;
 use super::operand_keys::OperandKeys;
 use super::{release_joint_placed, rigid_as_built_scope};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
+use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::{
     first_by_scope, Connector, Operand, OperandContainer, ScopeJoint,
@@ -29,6 +31,9 @@ const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 /// Explicit carriers (`current_pose`, `contained_poses`, `owned_poses`,
 /// `operation_pose`, `XrefReference.transform`, `protected`, or an already
 /// non-identity `Occurrence.transform`) take precedence and act as anchors.
+///
+/// A connector without an occurrence is an anchor at the pose of the component
+/// that owns the group ([`owner_placement`]).
 ///
 /// Where the anchors disagree, the members that share a frame carry along each
 /// member outside it ([`majority_targets`]).
@@ -56,6 +61,10 @@ pub(crate) fn state_member_poses(
         .arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
         .collect::<Result<Vec<_>, _>>()?;
 
+    let scope_owners = scopes
+        .iter()
+        .filter_map(|scope| Some((scope.id.as_str(), scope.product_owner.as_ref()?)))
+        .collect::<HashMap<_, _>>();
     let active_scopes = scopes
         .iter()
         .filter(|scope| {
@@ -115,22 +124,52 @@ pub(crate) fn state_member_poses(
                 connectors.push(&member.connectors[1]);
             }
         }
+        let reached = connectors
+            .iter()
+            .map(|connector| {
+                reach_occurrence(&keys, &ir.model.occurrences, &parents, &connector.operand)
+                    .filter(|_| !is_owner_root_operand(connector))
+            })
+            .collect::<Vec<_>>();
+        let owner_pose = match scope_owners.get(scope_id) {
+            Some(DesignScopeOwner::Component(owner)) => {
+                match owner_placement(owner, &reached, &ir.model.occurrences, &parents) {
+                    OwnerPlacement::None => Some(identity),
+                    OwnerPlacement::Several => None,
+                    OwnerPlacement::One(occurrence) => compose_parent_world(
+                        &occurrence.id,
+                        scope_member.as_deref(),
+                        &parents,
+                        &occ_index,
+                        &ir.model.occurrences,
+                        instance_scopes,
+                    )?
+                    .map(|world| world.compose(occurrence.transform.unwrap_or(identity)))
+                    .transpose()
+                    .map_err(|_| {
+                        CodecError::malformed("F3D rigid-group owner transform overflow")
+                    })?,
+                }
+            }
+            Some(DesignScopeOwner::Document) | None => Some(identity),
+        };
         let mut resolved = Vec::with_capacity(connectors.len());
-        for connector in connectors.iter().copied() {
+        for (connector, occ_id) in connectors.iter().copied().zip(reached) {
             if is_owner_root_operand(connector) {
+                let Some(pose) = owner_pose else {
+                    continue;
+                };
                 resolved.push(ResolvedMember {
                     occ_idx: None,
                     parent_world: identity,
-                    member_world: identity,
+                    member_world: pose,
                     locator: connector.frame,
                     anchor_explicit: true,
                     unplaced_identity: false,
                 });
                 continue;
             }
-            let Some(occ_id) =
-                reach_occurrence(&keys, &ir.model.occurrences, &parents, &connector.operand)
-            else {
+            let Some(occ_id) = occ_id else {
                 continue;
             };
             let Some(&idx) = occ_index.get(&occ_id) else {
@@ -440,9 +479,53 @@ fn reaches_into(
 
 /// Whether `occurrence` places a linked design, before or after the archive
 /// member that stores the design is merged.
-fn places_linked_design(occurrence: &cadmpeg_ir::products::Occurrence) -> bool {
+fn places_linked_design(occurrence: &Occurrence) -> bool {
     crate::xref::is_document_definition(&occurrence.prototype)
         || crate::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
+}
+
+/// The occurrences that place the component that owns a group.
+enum OwnerPlacement<'a> {
+    None,
+    One(&'a Occurrence),
+    Several,
+}
+
+/// The occurrence of `owner` that holds the occurrences `reached` that the
+/// group connects, or the only occurrence of `owner` where it holds none.
+fn owner_placement<'a>(
+    owner: &ProductDefinitionId,
+    reached: &[Option<OccurrenceId>],
+    occurrences: &'a [Occurrence],
+    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
+) -> OwnerPlacement<'a> {
+    let placed = occurrences
+        .iter()
+        .filter(|occurrence| occurrence.prototype == *owner)
+        .collect::<Vec<_>>();
+    let holding = reached
+        .iter()
+        .flatten()
+        .filter_map(|member| {
+            ancestors(member, parents).find_map(|id| {
+                placed
+                    .iter()
+                    .copied()
+                    .find(|occurrence| occurrence.id == *id)
+            })
+        })
+        .map(|occurrence| (&occurrence.id, occurrence))
+        .collect::<BTreeMap<_, _>>();
+    let candidates = if holding.is_empty() {
+        placed
+    } else {
+        holding.into_values().collect()
+    };
+    match *candidates.as_slice() {
+        [] => OwnerPlacement::None,
+        [occurrence] => OwnerPlacement::One(occurrence),
+        _ => OwnerPlacement::Several,
+    }
 }
 
 struct ResolvedMember {
@@ -497,7 +580,7 @@ fn is_owner_root_operand(connector: &Connector) -> bool {
 
 fn reach_occurrence(
     keys: &OperandKeys<'_>,
-    occurrences: &[cadmpeg_ir::products::Occurrence],
+    occurrences: &[Occurrence],
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
     operand: &Operand,
 ) -> Option<OccurrenceId> {
@@ -523,7 +606,7 @@ fn compose_parent_world(
     scope_member: Option<&str>,
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
     occ_index: &HashMap<&OccurrenceId, usize>,
-    occurrences: &[cadmpeg_ir::products::Occurrence],
+    occurrences: &[Occurrence],
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> Result<Option<Transform>, CodecError> {
     let mut chain = Vec::new();

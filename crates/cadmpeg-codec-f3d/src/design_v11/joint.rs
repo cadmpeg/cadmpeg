@@ -72,6 +72,8 @@ pub(super) struct Source<'a> {
     pub(super) group: bool,
     /// What the scope is when it has the rigid-group layout.
     pub(super) rigid: Option<RigidAsBuilt>,
+    /// The definition that the scope record states as the owner of its feature.
+    pub(super) owner: Option<&'a ProductDefinitionId>,
     pub(super) additional_members: &'a [DesignQualifiedAssemblyOperand],
     /// The motion record that binds to the scope.
     pub(super) motion: Option<&'a DesignJointMotion>,
@@ -201,11 +203,12 @@ impl<'a> Places<'a> {
     }
 
     /// The path from `owner` to the occurrence that a rigid-group connector
-    /// names; that to `home` where it names a root, which is empty where `home`
-    /// is `owner`. The walk goes down
-    /// through the definition each occurrence places, so the stored keys pick
-    /// the placement of a definition that several occurrences place. `None`
-    /// where a key names no single child.
+    /// names; that to `home` where it names no occurrence, which is empty where
+    /// `home` is `owner`. In an archive member, that path goes through the
+    /// occurrence that places the member. The walk goes down through the
+    /// definition each occurrence places, so the stored keys pick the placement
+    /// of a definition that several occurrences place. `None` where a key names
+    /// no single child.
     fn member_path(
         &self,
         connector: &Connector,
@@ -230,11 +233,20 @@ impl<'a> Places<'a> {
             OperandContainer::External { .. } => return None,
         };
         let mut keys = below.iter().chain(&operand.subelements).peekable();
-        if connector.member_root.as_ref() == Some(owner)
-            && operand.object == ZERO_GUID
-            && keys.peek().is_none()
+        if let Some(member) = connector
+            .member_root
+            .as_ref()
+            .filter(|_| operand.object == ZERO_GUID && keys.peek().is_none())
         {
-            return Some(OccurrencePath(Vec::new()));
+            let mut path = if member == owner {
+                OccurrencePath(Vec::new())
+            } else {
+                self.path(start, owner)?
+            };
+            if let Some(below) = self.placement(home, member).ok()? {
+                path.0.extend(below.0);
+            }
+            return Some(path);
         }
         let mut at = self
             .occurrences
@@ -407,15 +419,17 @@ pub(super) fn project(
             continue;
         };
         let component = feature.component.clone();
+        let source = inputs.source(joint);
+        let stated = source.owner.or(component.as_ref());
         let site = |at, context_owner| Site {
             owner: at,
             context_owner,
-            home: component.as_ref().unwrap_or(owner),
+            stated,
+            home: stated.unwrap_or(owner),
             definitions: &definitions,
             coupled: &coupled,
             inputs,
         };
-        let source = inputs.source(joint);
         let (site, cleared) = match &component {
             Some(component)
                 if component != owner
@@ -631,8 +645,11 @@ struct Site<'s, 'a> {
     owner: &'s ProductDefinitionId,
     /// The feature's definition when its paths start in an assembly.
     context_owner: Option<&'s ProductDefinitionId>,
-    /// The definition a `Root` operand names: the feature's component, or the
-    /// scope's definition where the feature has none.
+    /// The definition that owns the feature by its scope record, or else the
+    /// feature's component.
+    stated: Option<&'s ProductDefinitionId>,
+    /// The definition a `Root` operand names: `stated`, or the scope's
+    /// definition where nothing states an owner.
     home: &'s ProductDefinitionId,
     /// The definition of each feature of the scope, by feature id.
     definitions: &'s HashMap<String, ProductDefinitionId>,
@@ -699,7 +716,15 @@ impl<'a> Site<'_, 'a> {
         }
     }
 
-    /// The definition of the datum feature a `Root` operand names.
+    /// The definition that a connector without an occurrence names: the owner
+    /// of the feature, or `member`, the definition of the archive member that
+    /// holds the connector, where nothing states an owner.
+    fn root<'r>(&'r self, member: Option<&'r ProductDefinitionId>) -> &'r ProductDefinitionId {
+        self.stated.or(member).unwrap_or(self.home)
+    }
+
+    /// The definition of the datum feature a `Root` operand names in the
+    /// document of `root`.
     fn datum(
         &self,
         operand: &Operand,
@@ -727,8 +752,10 @@ impl<'a> Site<'_, 'a> {
             let member_root = connector.member_root.as_ref().filter(|_| !group);
             match (&operand.container, member_root) {
                 (OperandContainer::Root, _) | (_, Some(_)) => {
-                    let root = member_root.unwrap_or(self.home);
-                    let home = self.datum(operand, root).map_or(root, |(_, home)| home);
+                    let root = self.root(member_root);
+                    let home = self
+                        .datum(operand, member_root.unwrap_or(root))
+                        .map_or(root, |(_, home)| home);
                     group
                         || home == self.home
                         || self.inputs.places.placement(home, self.owner).is_ok()
@@ -868,9 +895,10 @@ impl<'a> Site<'_, 'a> {
     /// the end of the operand's path; an occurrence path that goes below the
     /// occurrences the document holds ends in their native keys. A `Root`
     /// operand lies in `home`, or in its datum feature's own definition, and
-    /// its pick reaches that definition from `owner`. An
-    /// external document's placement is not one occurrence's, so its frame
-    /// states no resolved value.
+    /// its pick reaches that definition from `owner`; that of an archive member
+    /// lies in the member only where nothing states an owner. An external
+    /// document's placement is not one occurrence's, so its frame states no
+    /// resolved value.
     fn connector(&self, connector: &Connector, frame: Transform) -> Option<JointConnector> {
         let operand = &connector.operand;
         let pick = |target, context, native| Picked {
@@ -885,8 +913,8 @@ impl<'a> Site<'_, 'a> {
         let member_root = connector.member_root.as_ref();
         let (pick, after, resolved) = match (&operand.container, member_root) {
             (OperandContainer::Root, _) | (_, Some(_)) => {
-                let root = member_root.unwrap_or(self.home);
-                let datum = self.datum(operand, root);
+                let root = self.root(member_root);
+                let datum = self.datum(operand, member_root.unwrap_or(root));
                 let (target, native) = match datum {
                     Some((object, _)) => (
                         PickTarget::Datum {
@@ -966,10 +994,11 @@ impl<'a> Site<'_, 'a> {
                 seen.insert(ordinal);
                 ordinal
             };
-            let member = self
-                .inputs
-                .places
-                .member_path(connector, self.home, self.owner);
+            let member = self.inputs.places.member_path(
+                connector,
+                self.root(connector.member_root.as_ref()),
+                self.owner,
+            );
             let named = match &member {
                 Some(path) => steps(path),
                 None => {
