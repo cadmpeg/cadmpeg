@@ -168,6 +168,7 @@ fn remesh_scope_stores_its_shape_preservation_owner_before_the_edge_length() {
             preserve_sharp_edges: false,
             distribution: 0,
             shape_preservation_owner: Some(11),
+            preserve_boundaries: false,
             edge_length_owner: Some(12),
             target: 1,
         }
@@ -182,6 +183,7 @@ fn density_remesh_scope_stores_its_density_owner_first() {
     put(&mut scope, 21, &reference(11));
     put(&mut scope, 32, &[1]);
     put(&mut scope, 37, &reference(12));
+    put(&mut scope, 48, &[1]);
     tail(&mut scope, 54, 30, 20, 8);
     let read = read_scope(MeshOperationKind::Remesh, &scope).unwrap();
     assert_eq!(
@@ -191,11 +193,28 @@ fn density_remesh_scope_stores_its_density_owner_first() {
             preserve_sharp_edges: true,
             distribution: 0,
             shape_preservation_owner: Some(12),
+            preserve_boundaries: true,
             edge_length_owner: None,
             target: 0,
         }
     );
     assert!(read.deviations.is_empty());
+    assert_eq!(read.source_group, 8);
+}
+
+#[test]
+fn a_remesh_flag_other_than_zero_or_one_is_a_deviation() {
+    let mut scope = record(7, 128);
+    put(&mut scope, 21, &reference(11));
+    put(&mut scope, 32, &[2]);
+    put(&mut scope, 37, &reference(12));
+    put(&mut scope, 48, &[3]);
+    tail(&mut scope, 54, 30, 20, 8);
+    let read = read_scope(MeshOperationKind::Remesh, &scope).unwrap();
+    assert_eq!(
+        read.deviations,
+        [("sharp-edges flag", 2), ("preserve-boundaries flag", 3)]
+    );
     assert_eq!(read.source_group, 8);
 }
 
@@ -214,6 +233,7 @@ fn uniform_remesh_scope_stores_a_null_shape_preservation_reference() {
             preserve_sharp_edges: false,
             distribution: 1,
             shape_preservation_owner: None,
+            preserve_boundaries: false,
             edge_length_owner: Some(12),
             target: 1,
         }
