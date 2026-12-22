@@ -351,6 +351,39 @@ fn a_child_move_before_an_outer_move_keeps_both() {
 }
 
 #[test]
+fn an_outer_move_before_a_child_move_keeps_both() {
+    check(
+        save!("occurrence_states_outer_then_child"),
+        &[
+            (
+                &[1],
+                &[
+                    (1, turned([100.0, 0.0, 0.0])),
+                    (6, turned([100.0, 11.0, 0.0])),
+                ],
+            ),
+            (
+                &[1, 2],
+                &[
+                    (2, turned([70.0, 0.0, 0.0])),
+                    (6, turned([70.0, 11.0, 0.0])),
+                ],
+            ),
+            (
+                &[1, 2, 3],
+                &[
+                    (3, turned([70.0, 0.0, 7.0])),
+                    (6, turned([70.0, 11.0, 7.0])),
+                    (8, turned([70.0, 16.0, 7.0])),
+                ],
+            ),
+        ],
+        8,
+        &[5, 7],
+    );
+}
+
+#[test]
 fn a_nested_occurrence_of_two_instances_has_the_poses_of_each() {
     check(
         save!("occurrence_states_nested_instances"),

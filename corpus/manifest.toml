@@ -3838,6 +3838,18 @@ sha256 = "ac77a3410f8b1ffe726f39cdebd844bc025d71f1687c920c23a4f7531b0ab8c0"
 notes = "CC0 Fusion API save. Component Outer at (100, 0, 0) mm turned by 90 degrees about Z holds Mid at (0, 30, 0), which holds Leaf (8 x 6 x 4 mm box) at (0, 0, 7). Position1 moves Outer:1 by 11 mm along Y."
 
 [[file]]
+filename = "f3d/occurrence_states_outer_then_child.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "42730c768c78d6d7a22419ba42f1f4a56b510c96891d12366ea1d2989ec40b55"
+notes = "CC0 Fusion API save. Component Outer at (100, 0, 0) mm turned by 90 degrees about Z holds Mid at (0, 30, 0), which holds Leaf (8 x 6 x 4 mm box) at (0, 0, 7). Position1 moves Outer:1 by 11 mm along Y, Fillet1 rounds an edge of Leaf, and Position2 moves Leaf by 5 mm along its local X."
+
+[[file]]
 filename = "f3d/occurrence_states_child_then_outer.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
