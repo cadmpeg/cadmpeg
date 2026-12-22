@@ -7,7 +7,8 @@ fn simple_topology() -> crate::history_records::AsmHistoricalTopology {
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: Vec::new(),
-        }],
+        }]
+        .into(),
         ..Default::default()
     }
 }
@@ -23,16 +24,18 @@ fn wire_topology(free_vertex: bool) -> crate::history_records::AsmHistoricalTopo
     };
     AsmHistoricalTopology {
         bodies: vec![1],
-        body_regions: vec![relation(1, vec![2])],
-        region_shells: vec![relation(2, vec![3])],
-        shell_faces: vec![relation(3, Vec::new())],
-        shell_wire_edges: vec![relation(3, vec![7])],
-        shell_free_vertices: vec![relation(3, if free_vertex { vec![8] } else { Vec::new() })],
+        body_regions: vec![relation(1, vec![2])].into(),
+        region_shells: vec![relation(2, vec![3])].into(),
+        shell_faces: vec![relation(3, Vec::new())].into(),
+        shell_wire_edges: vec![relation(3, vec![7])].into(),
+        shell_free_vertices: vec![relation(3, if free_vertex { vec![8] } else { Vec::new() })]
+            .into(),
         edge_vertices: vec![AsmHistoricalEdge {
             edge: 7,
             start_vertex: 8,
             end_vertex: 9,
-        }],
+        }]
+        .into(),
         vertex_points: vec![
             AsmHistoricalCarrierBinding {
                 entity: 8,
@@ -42,7 +45,8 @@ fn wire_topology(free_vertex: bool) -> crate::history_records::AsmHistoricalTopo
                 entity: 9,
                 carrier: 29,
             },
-        ],
+        ]
+        .into(),
         ..Default::default()
     }
 }

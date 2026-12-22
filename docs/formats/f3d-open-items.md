@@ -2931,16 +2931,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** The decoder validates `ordinal_prefix` as one byte (`0` or `1`, only when no GUID marker is present) or two bytes, keeps it in the native occurrence frame, and checks the one-byte value `1` during placement handling.
 
-### DR-268. Loft setting of the standard Loft scope marked reference
-
-**Question.** Which Loft setting selects a non-null marked reference at standard `Loft` scope offset 33?
-
-**Known.** `f3d.md` §3.1 "The compact fixed-prefix `Loft` scope has ten zero bytes" gives the reference syntax, and §3.1 "A `Loft` has at least two sections" makes the group that the target names a rail. In each scope with a non-null reference, the scope has one role-`0x0000000500000000` rail group and the target equals the record index of that group. Scopes with rail groups or a centerline group also store a null reference. The decoder keeps the target in the Loft construction, records `feature.loft-reference-unresolved`, and projects the Loft with ruled false and linearize false and with closed from its closed flag.
-
-**Need.** Saves of one railed `Loft` that change one rail or guide setting at a time, each recording byte 33 and the target, and a save whose target is not a record of the scope's reference table.
-
-**Conflict.** None.
-
 ### DR-294. Flag bytes of the three-flag Loft prefixes
 
 **Question.** Which Loft settings do the three flag bytes at offsets 21 through 23 of the three-flag compact `Loft` prefix and at offsets 25 through 27 of the three-flag standard `Loft` prefix select?
@@ -2963,17 +2953,15 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-332. Centerline of a Loft rail list
+### DR-332. Role `0x7` of a Loft rail group
 
-**Question.** Does a rail list whose only entry is a role-`0x0000000700000000` group identify a centerline or one rail?
+**Question.** What does role `0x0000000700000000` of a Loft rail-list group state that role `0x0000000500000000` does not?
 
-**Known.** `f3d.md` §3.1 "A `Loft` has at least two sections" gives the rail list. A rail list with two or more entries can hold role-`0x0000000700000000` groups, and those groups are rails. When the rail list has one role-`0x0000000700000000` entry and the offset-33 reference is null, the decoder projects that entry as `LoftGuidance::Centerline` and records `feature.loft-centerline-assumed`.
+**Known.** `f3d.md` §3.1 "A `Loft` has at least two sections" gives the rail list and the centerline reference. A centerline group and a rail group with one sketch curve or one model edge have role `0x0000000500000000`. A rail list with two or more entries can hold role-`0x0000000700000000` groups, and those groups are rails. The decoder reads a sole rail-list entry of role `0x0000000700000000` as a rail and records `feature.loft-rail-role-assumed`.
 
-**Need.** One save of a centerline `Loft` and one save of a one-rail `Loft` whose rail is a model edge, each recording the rail list and the group roles.
+**Need.** A save of a `Loft` with a role-`0x0000000700000000` rail group. Candidates are a rail that is a chain of several edges or curves, and a rail picked before the sections. Each save records the rail list, the reference at offset 33, and the group roles.
 
-**Conflict.** The decoder assigns the centerline from the role of a sole rail-list entry, and role-`0x0000000700000000` entries of longer rail lists are rails.
-
-**Note.** None.
+**Conflict.** None.
 
 ### DR-313. Prologue flag byte of the Thicken scope frame
 
@@ -4558,9 +4546,19 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Known.** The extended scope stores a counted reference and a separate support placement target. The expanded form also stores a rigid matrix. The support frame composed on the left of this matrix agrees with the saved cylinder axis and transverse centre in resolved cases.
 
-**Need.** Controlled saves that vary the support frame, base centre, and selected construction independently.
+**Need.** Controlled saves that vary the support frame, base centre, and selected construction independently, and a cylinder whose support placement stores nonzero inferred-x and inferred-z fields.
 
-**Note.** The decoder uses the support frame directly for the compact form and composes it on the left of the local matrix for the expanded and typed forms. Both readings report `feature.cylinder-local-frame-assumed`. The native construction retains the counted reference and any local matrix.
+**Note.** The decoder uses the support frame directly for the compact form and composes it on the left of the local matrix for the expanded and typed forms. Both readings report `feature.cylinder-local-frame-assumed`. A support placement with a nonzero inferred-axis field supplies no frame, and the cylinder reports `feature.cylinder-placement-unbound`. The native construction retains the counted reference and any local matrix.
+
+### DR-4116. Cylinder references outside the five cylinder members
+
+**Question.** What do the ordered references outside the five cylinder members and the optional counted run of a matrix-form `CylinderPrimitive` name?
+
+**Known.** A seven-member table holds a two-member group, and the counted reference names its first member. An eight-member join table holds three references before the cylinder members, and its optional counted run names the first of them; its counted reference names a record outside the ordered table.
+
+**Need.** Controlled saves of a cylinder joined to one body, joined to two bodies, and cut from a body, with the target bodies read back.
+
+**Note.** The decoder reads the cylinder members, the counted reference and the matrix, and keeps the other references in the ordered reference table.
 
 ### DR-596. BoundaryFill cell geometry
 

@@ -59,9 +59,9 @@ fn scale_operation_refuses_a_nonpositive_uniform_factor() {
 
 #[test]
 fn mirror_construction_refuses_a_nonpositive_stitch_tolerance() {
-    let wire = r#"{"count":2,"count_record_index":11,"count_offset":0,"stitch_tolerance":0.001,"stitch_tolerance_offset":51,"stitch_tolerance_scope":{"marker":89,"marker_offset":47,"repeated_marker_offset":59,"first_reference":12,"first_reference_offset":63,"second_reference":11,"second_reference_offset":76},"seed_group_record_index":20,"plane_group_record_index":30}"#;
+    let wire = r#"{"count":2,"count_record_index":11,"count_offset":0,"stitch_tolerance":0.001,"stitch_tolerance_record_index":12,"stitch_tolerance_offset":51,"seed_group_record_index":20,"plane_group_record_index":30}"#;
     let construction: DesignMirrorConstruction =
-        serde_json::from_str(wire).expect("inline mirror tolerance");
+        serde_json::from_str(wire).expect("owned mirror tolerance");
     refuses_zero(
         &construction,
         "stitch_tolerance",

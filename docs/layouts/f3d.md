@@ -463,6 +463,27 @@ Parsed by:
 | 79 | 2 | `owner_flags` | `bytes[2]` | little | spec | the two zero flag bytes at offsets 79 and 80 |
 | 81 | 4 | `expression_length` | `u32` | little | spec | Its LP-UTF16 expression begins at offset 81 |
 
+## `design_parameter_typed_legacy_owned_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 84 B
+
+Offsets are relative to the indexed header of a typed legacy parameter through its expression length. The frame ends with the 52-byte typed parameter tail.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/parameters.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Its indexed header is followed by fourteen zero bytes |
+| 11 | 14 | `zero_run_14` | `bytes[14]` | little | spec | Its indexed header is followed by fourteen zero bytes |
+| 25 | 4 | `source_ordinal` | `u32` | little | spec | `u32 source_ordinal` at offset 25 |
+| 29 | 1 | `owner_marker` | `u8` | little | spec | The owner field at offset 29 is a typed local reference · value `1` |
+| 30 | 8 | `owner_record_index` | `u64` | little | spec | the u64 owner record index at offset 30 |
+| 38 | 4 | `owner_type_guid_length` | `u32` | little | spec | its u32 length `36` at offset 38 · value `36` |
+| 42 | 36 | `owner_type_guid` | `bytes[36]` | little | spec | the LP-ASCII 36 target type GUID |
+| 78 | 2 | `owner_flags` | `bytes[2]` | little | spec | the two zero flag bytes at offsets 78 and 79 |
+| 80 | 4 | `expression_length` | `u32` | little | spec | The LP-UTF16 expression begins at offset 80 |
+
 ## `design_parameter_discriminated_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 31 B
@@ -1196,120 +1217,6 @@ Parsed by:
 | 21 | 4 | `marker_zero_word` | `u32` | little | spec | Marker `1` is followed by u32 zero |
 | 25 | 1 | `prologue_flag` | `u8` | little | spec | An optional prologue flag byte stores `0` or `1` |
 | 26 | 4 | `result_operation` | `u32` | little | spec | stores `1` for join, `2` for cut, `3` for intersect, or `4` for a new body |
-
-## `design_mirror_scope_class369_tail`
-
-Spec §3.1 · layout: byte offsets · size: 77 B
-
-Offsets are relative to the first byte after the UTF-16LE Mirror kind. The variable class-369 reference-table prefix precedes this fixed tail.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `feature_ordinal` | `u32` | little | spec | offset 0 stores the feature ordinal |
-| 31 | 4 | `previous_history_state` | `u32` | little | spec | offset 31 stores the preceding-history state |
-| 35 | 4 | `scalar_marker` | `u32` | little | spec | offset 35 stores u32 marker `89` · value `89` |
-| 39 | 8 | `stitch_tolerance` | `f64` | little | spec | offset 39 stores the positive stitch tolerance as an f64 in source centimetres |
-| 47 | 4 | `repeated_scalar_marker` | `u32` | little | spec | offset 47 repeats marker `89` · value `89` |
-| 51 | 13 | `first_reference` | `bytes[13]` | little | spec | Offset 51 stores a marked reference to scope index plus two followed by two zero bytes |
-| 64 | 13 | `second_reference` | `bytes[13]` | little | spec | offset 64 stores a marked reference to scope index plus one followed by two zero bytes |
-
-Unstated regions:
-
-- `4..31` (27 B): The class-369 tail reserves the span before the preceding-history state.
-
-## `design_mirror_scope_class413_tail`
-
-Spec §3.1 · layout: byte offsets · size: 77 B
-
-Offsets are relative to the first byte after the UTF-16LE Mirror kind. The variable class-413 reference-table prefix precedes this fixed tail.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `feature_ordinal` | `u32` | little | spec | offset 0 stores the feature ordinal |
-| 31 | 4 | `previous_history_state` | `u32` | little | spec | offset 31 stores the preceding-history state |
-| 35 | 4 | `scalar_marker` | `u32` | little | spec | offset 35 stores u32 marker `89` · value `89` |
-| 39 | 8 | `stitch_tolerance` | `f64` | little | spec | offset 39 stores the positive stitch tolerance as an f64 in source centimetres |
-| 47 | 4 | `repeated_scalar_marker` | `u32` | little | spec | offset 47 repeats marker `89` · value `89` |
-| 51 | 13 | `first_reference` | `bytes[13]` | little | spec | Offset 51 stores a marked reference to scope index plus two followed by two zero bytes |
-| 64 | 13 | `second_reference` | `bytes[13]` | little | spec | offset 64 stores a marked reference to scope index plus one followed by two zero bytes |
-
-Unstated regions:
-
-- `4..31` (27 B): The class-413 tail reserves the span before the preceding-history state.
-
-## `design_mirror_scope_class440_tail`
-
-Spec §3.1 · layout: byte offsets · size: 77 B
-
-Offsets are relative to the first byte after the UTF-16LE Mirror kind. The variable class-440 reference-table prefix precedes this fixed tail.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `feature_ordinal` | `u32` | little | spec | offset 0 stores the feature ordinal |
-| 31 | 4 | `previous_history_state` | `u32` | little | spec | offset 31 stores the preceding-history state |
-| 35 | 4 | `scalar_marker` | `u32` | little | spec | both scalar markers are u32 `100` · value `100` |
-| 39 | 8 | `stitch_tolerance` | `f64` | little | spec | The f64 at tail offset 39 is the positive stitch tolerance in source centimetres |
-| 47 | 4 | `repeated_scalar_marker` | `u32` | little | spec | both scalar markers are u32 `100` · value `100` |
-| 51 | 13 | `first_reference` | `bytes[13]` | little | spec | the references at offsets 51 and 64 name scope index plus two and plus one |
-| 64 | 13 | `second_reference` | `bytes[13]` | little | spec | the references at offsets 51 and 64 name scope index plus two and plus one |
-
-Unstated regions:
-
-- `4..31` (27 B): The class-440 tail reserves the span before the preceding-history state.
-
-## `design_mirror_scope_class441_tail`
-
-Spec §3.1 · layout: byte offsets · size: 72 B
-
-Offsets are relative to the first byte after the UTF-16LE Mirror kind. The variable class-441 reference-table prefix precedes this fixed tail.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `feature_ordinal` | `u32` | little | spec | offset 0 stores the feature ordinal |
-| 30 | 4 | `previous_history_state` | `u32` | little | spec | offset 30 stores the preceding-history state |
-| 34 | 4 | `scalar_marker` | `u32` | little | spec | offset 34 stores u32 marker `61` · value `61` |
-| 38 | 8 | `stitch_tolerance` | `f64` | little | spec | offset 38 stores the positive stitch tolerance as an f64 in source centimetres |
-| 46 | 13 | `first_reference` | `bytes[13]` | little | spec | Offset 46 stores a marked reference to scope index plus two followed by two zero bytes |
-| 59 | 13 | `second_reference` | `bytes[13]` | little | spec | offset 59 stores a marked reference to scope index plus one followed by two zero bytes |
-
-Unstated regions:
-
-- `4..30` (26 B): The class-441 tail reserves the span before the preceding-history state.
-
-## `design_mirror_scope_class391_tail`
-
-Spec §3.1 · layout: byte offsets · size: 76 B
-
-Offsets are relative to the first byte after the UTF-16LE Mirror kind. The variable class-391 reference-table prefix precedes this fixed tail.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `feature_ordinal` | `u32` | little | spec | offset 0 stores the feature ordinal |
-| 30 | 4 | `previous_history_state` | `u32` | little | spec | offset 30 stores the preceding-history state |
-| 34 | 4 | `scalar_marker` | `u32` | little | spec | offset 34 stores u32 marker `94` · value `94` |
-| 38 | 8 | `stitch_tolerance` | `f64` | little | spec | offset 38 stores the positive stitch tolerance as an f64 in source centimetres |
-| 46 | 4 | `repeated_scalar_marker` | `u32` | little | spec | Offset 46 stores u32 marker `94` · value `94` |
-| 50 | 13 | `first_reference` | `bytes[13]` | little | spec | offset 50 stores a marked reference to scope index plus two followed by two zero bytes |
-| 63 | 13 | `second_reference` | `bytes[13]` | little | spec | offset 63 stores a marked reference to scope index plus one followed by two zero bytes |
-
-Unstated regions:
-
-- `4..30` (26 B): The class-391 tail reserves the span before the preceding-history state.
 
 ## `design_mirror_scope_class441_count_owner`
 
@@ -4910,7 +4817,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 128 B
 
-The block begins at primary indexed scope offset 77. Its final row is `(0, 0, 0, 1)`; the 572-byte form carries Boolean operations and the 578-byte form carries new body.
+The block begins at primary indexed scope offset 77. Its final row is `(0, 0, 0, 1)`.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -10158,7 +10065,7 @@ Parsed by:
 | 25 | 24 | `origin` | `f64[3]` | little | spec | a three-component origin in centimetres at offset 25 |
 | 49 | 24 | `displacement` | `f64[3]` | little | spec | a three-component displacement in centimetres at offset 49 |
 | 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | Sixteen zero bytes follow the displacement. |
-| 89 | 4 | `fixed_eight` | `u32` | little | spec | Offset 89 stores u32 `8` |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | Offset 89 stores u32 `8` |
 | 93 | 24 | `negative_ones` | `f64[3]` | little | spec | offsets 93, 101, and 109 store f64 `-1.0` |
 | 117 | 4 | `selection_count` | `u32` | little | spec | Offset 117 stores u32 `1` |
 | 121 | 11 | `selection_reference` | `bytes[11]` | little | spec | the marked selection-operand reference starts at offset 121, followed by two zero bytes |
@@ -10529,7 +10436,7 @@ Parsed by:
 | 25 | 24 | `origin` | `f64[3]` | little | spec | The 221-byte spacing direction form |
 | 49 | 24 | `displacement` | `f64[3]` | little | spec | The 221-byte spacing direction form |
 | 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The 221-byte spacing direction form |
-| 89 | 4 | `distance_type` | `u32` | little | spec | The 221-byte spacing direction form |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | The 221-byte spacing direction form |
 | 93 | 1 | `spacing_flag` | `u8` | little | spec | The 221-byte spacing direction form · value `0` |
 | 94 | 24 | `negative_ones` | `f64[3]` | little | spec | The 221-byte spacing direction form |
 | 118 | 4 | `selection_count` | `u32` | little | spec | The 221-byte spacing direction form |
@@ -13411,7 +13318,7 @@ Parsed by:
 | 25 | 24 | `origin` | `f64[3]` | little | spec | The compact spacing direction form is a 195-byte frame. |
 | 49 | 24 | `displacement` | `f64[3]` | little | spec | The compact spacing direction form is a 195-byte frame. |
 | 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The compact spacing direction form is a 195-byte frame. |
-| 89 | 4 | `distance_type` | `u32` | little | spec | The compact spacing direction form is a 195-byte frame. |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | The compact spacing direction form is a 195-byte frame. |
 | 93 | 4 | `selection_count` | `u32` | little | spec | The compact spacing direction form is a 195-byte frame. |
 | 97 | 11 | `selection_reference` | `bytes[11]` | little | spec | The compact spacing direction form is a 195-byte frame. |
 | 108 | 2 | `zero_run_2` | `bytes[2]` | little | spec | The compact spacing direction form is a 195-byte frame. |
@@ -13445,7 +13352,7 @@ Parsed by:
 | 25 | 24 | `origin` | `f64[3]` | little | spec | The compact extent direction form is a 196-byte frame. |
 | 49 | 24 | `displacement` | `f64[3]` | little | spec | The compact extent direction form is a 196-byte frame. |
 | 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The compact extent direction form is a 196-byte frame. |
-| 89 | 4 | `fixed_eight` | `u32` | little | spec | The compact extent direction form is a 196-byte frame. |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | The compact extent direction form is a 196-byte frame. |
 | 93 | 4 | `selection_count` | `u32` | little | spec | The compact extent direction form is a 196-byte frame. |
 | 97 | 11 | `selection_reference` | `bytes[11]` | little | spec | The compact extent direction form is a 196-byte frame. |
 | 108 | 2 | `zero_run_2` | `bytes[2]` | little | spec | The compact extent direction form is a 196-byte frame. |
@@ -17069,7 +16976,7 @@ Parsed by:
 | 25 | 24 | `origin` | `f64[3]` | little | spec | The linked spacing direction form is a 216-byte frame. |
 | 49 | 24 | `displacement` | `f64[3]` | little | spec | The linked spacing direction form is a 216-byte frame. |
 | 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The linked spacing direction form is a 216-byte frame. |
-| 89 | 4 | `distance_type` | `u32` | little | spec | The linked spacing direction form is a 216-byte frame. |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | The linked spacing direction form is a 216-byte frame. |
 | 93 | 4 | `selection_count` | `u32` | little | spec | The linked spacing direction form is a 216-byte frame. |
 | 97 | 11 | `selection_reference` | `bytes[11]` | little | spec | The linked spacing direction form is a 216-byte frame. |
 | 108 | 11 | `selection_link_one` | `bytes[11]` | little | spec | The linked spacing direction form is a 216-byte frame. |
@@ -17103,7 +17010,7 @@ Parsed by:
 | 25 | 24 | `origin` | `f64[3]` | little | spec | The linked extent direction form is a 215-byte frame. |
 | 49 | 24 | `displacement` | `f64[3]` | little | spec | The linked extent direction form is a 215-byte frame. |
 | 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The linked extent direction form is a 215-byte frame. |
-| 89 | 4 | `distance_type` | `u32` | little | spec | The linked extent direction form is a 215-byte frame. |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | The linked extent direction form is a 215-byte frame. |
 | 93 | 4 | `selection_count` | `u32` | little | spec | The linked extent direction form is a 215-byte frame. |
 | 97 | 11 | `selection_reference` | `bytes[11]` | little | spec | The linked extent direction form is a 215-byte frame. |
 | 108 | 11 | `selection_link_one` | `bytes[11]` | little | spec | The linked extent direction form is a 215-byte frame. |
@@ -17892,7 +17799,7 @@ Unstated regions:
 - `0..220` (220 B): The scope prologue and matrix precede the section fields.
 - `224..235` (11 B): The section fields have eleven intervening bytes.
 
-## `coil_matrix_new_body_section`
+## `coil_matrix_578_section`
 
 Spec §3.1 · layout: byte offsets · size: 235 B
 

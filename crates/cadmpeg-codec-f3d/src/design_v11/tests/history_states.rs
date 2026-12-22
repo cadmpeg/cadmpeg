@@ -252,6 +252,7 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
                 walk: Some(&walk),
                 retain_member_scopes: false,
                 member_scope_histories: None,
+                ..Default::default()
             },
             &mut losses,
         )
@@ -661,6 +662,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 walk: Some(&walk),
                 retain_member_scopes: false,
                 member_scope_histories: None,
+                ..Default::default()
             },
             &mut losses,
         )

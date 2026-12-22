@@ -2,9 +2,10 @@
 //! The body slots that the body browser nodes of whole-body reference tails
 //! name (§3.1).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::ids::BodyId;
 
 use super::{entity_matches_slot, OperandKey};
 use crate::design::decode::body_reference_tails::TailBodyNodes;
@@ -38,6 +39,8 @@ pub(super) struct TailBodies<'a> {
     /// The consuming scope and the record of every browser node.
     pub(super) nodes: HashSet<OperandKey<'a>>,
     pub(super) slots: HashMap<OperandKey<'a>, TailSlot>,
+    /// Multi-node operand tails where every node binds to a distinct slot.
+    pub(super) multi_slots: HashMap<OperandKey<'a>, Vec<TailSlot>>,
 }
 
 impl<'a> TailBodies<'a> {
@@ -48,6 +51,7 @@ impl<'a> TailBodies<'a> {
         scope_histories: &HashMap<String, String>,
         prefix: &str,
         tails: &[TailBodyNodes],
+        head_consumed: &BTreeMap<(String, u64), BodyId>,
     ) -> Self {
         let fallback;
         let body_slots = if records.body_slots.is_populated() || records.histories.is_empty() {
@@ -93,6 +97,7 @@ impl<'a> TailBodies<'a> {
                             body_slots,
                             scope_histories,
                             prefix,
+                            head_consumed,
                             (scope, stream),
                             node,
                         )
@@ -117,18 +122,50 @@ impl<'a> TailBodies<'a> {
                 }
                 continue;
             }
-            for (record, node) in operand_tail_nodes(records, scope, stream, tails) {
+            let OperandTailNodes { single, multi } =
+                operand_tail_nodes(records, scope, stream, tails);
+            for (record, node) in single {
                 if let Some(slot) = node_slot(
                     records,
                     body_slots,
                     scope_histories,
                     prefix,
+                    head_consumed,
                     (scope, stream),
                     &node,
                 ) {
                     bound
                         .slots
                         .insert((stream, scope.record_index, record), slot);
+                }
+            }
+            for (record, nodes) in multi {
+                let mut resolved = Vec::with_capacity(nodes.len());
+                let mut seen_slots = HashSet::with_capacity(nodes.len());
+                let mut complete = true;
+                for node in &nodes {
+                    let Some(slot) = node_slot(
+                        records,
+                        body_slots,
+                        scope_histories,
+                        prefix,
+                        head_consumed,
+                        (scope, stream),
+                        node,
+                    ) else {
+                        complete = false;
+                        break;
+                    };
+                    if !seen_slots.insert(slot.slot) {
+                        complete = false;
+                        break;
+                    }
+                    resolved.push(slot);
+                }
+                if complete && !resolved.is_empty() {
+                    bound
+                        .multi_slots
+                        .insert((stream, scope.record_index, record), resolved);
                 }
             }
         }
@@ -143,6 +180,34 @@ impl<'a> TailBodies<'a> {
     }
 }
 
+struct OperandTailNodes {
+    single: Vec<(u32, DesignCombineBodyNode)>,
+    multi: Vec<(u32, Vec<DesignCombineBodyNode>)>,
+}
+
+fn push_tail_for(
+    stream: &str,
+    tails: &[TailBodyNodes],
+    seen: &mut HashSet<u32>,
+    out: &mut OperandTailNodes,
+    record_index: u32,
+) {
+    if !seen.insert(record_index) {
+        return;
+    }
+    let mut named = tails.iter().filter(|tail| {
+        native_stream(&tail.tail_id) == Some(stream)
+            && tail.tail_record_index == u64::from(record_index)
+    });
+    if let (Some(tail), None) = (named.next(), named.next()) {
+        match tail.nodes.as_slice() {
+            [] => {}
+            [node] => out.single.push((record_index, *node)),
+            nodes => out.multi.push((record_index, nodes.to_vec())),
+        }
+    }
+}
+
 /// Operand-record-keyed body browser nodes on scopes that reference tails by
 /// operand record rather than expanding browser-node records (Combine, Split,
 /// Extrude, etc.).
@@ -151,20 +216,33 @@ fn operand_tail_nodes(
     scope: &DesignParameterScope,
     stream: &str,
     tails: &[TailBodyNodes],
-) -> Vec<(u32, DesignCombineBodyNode)> {
-    let mut entries = Vec::new();
+) -> OperandTailNodes {
+    let mut out = OperandTailNodes {
+        single: Vec::new(),
+        multi: Vec::new(),
+    };
     let mut seen = HashSet::new();
     if let Some(combine) = scope.combine_operation() {
         if let Some(node) = combine.target_body_node {
             if seen.insert(combine.target_record_index) {
-                entries.push((combine.target_record_index, node));
+                out.single.push((combine.target_record_index, node));
             }
+        } else {
+            push_tail_for(
+                stream,
+                tails,
+                &mut seen,
+                &mut out,
+                combine.target_record_index,
+            );
         }
         for tool in combine.tools.iter() {
             if let Some(node) = tool.body_node {
                 if seen.insert(tool.record_index) {
-                    entries.push((tool.record_index, node));
+                    out.single.push((tool.record_index, node));
                 }
+            } else {
+                push_tail_for(stream, tails, &mut seen, &mut out, tool.record_index);
             }
         }
     }
@@ -178,20 +256,9 @@ fn operand_tail_nodes(
         })
         .flat_map(DesignConstructionOperandGroup::members);
     for member in members {
-        if !seen.insert(member.value) {
-            continue;
-        }
-        let mut named = tails.iter().filter(|tail| {
-            native_stream(&tail.tail_id) == Some(stream)
-                && tail.tail_record_index == u64::from(member.value)
-        });
-        if let (Some(tail), None) = (named.next(), named.next()) {
-            if let [node] = tail.nodes.as_slice() {
-                entries.push((member.value, *node));
-            }
-        }
+        push_tail_for(stream, tails, &mut seen, &mut out, member.value);
     }
-    entries
+    out
 }
 
 /// Disambiguate a state pair shared by several histories using scope history
@@ -250,6 +317,7 @@ fn node_slot(
     body_slots: &BodySlotIndex,
     scope_histories: &HashMap<String, String>,
     prefix: &str,
+    head_consumed: &BTreeMap<(String, u64), BodyId>,
     (scope, stream): (&DesignParameterScope, &str),
     node: &DesignCombineBodyNode,
 ) -> Option<TailSlot> {
@@ -333,8 +401,15 @@ fn node_slot(
     let state_idx = history.unique_state(creator_state)?;
     let inserted = history.states[state_idx].inserted.as_slice();
     let source = historical_brep_source(&history.id);
+    let pair_body = pair.and_then(|pair| {
+        pair.body.as_ref().or_else(|| {
+            (pair.history_only && pair.blob_name().strip_prefix("BREP.") == source)
+                .then(|| head_consumed.get(&(pair.blob_name().to_owned(), pair.asm_body_key)))
+                .flatten()
+        })
+    });
     let match_body = |candidates: &[i64]| {
-        pair.and_then(|pair| pair.body.as_ref())
+        pair_body
             .map(|body| {
                 let mut slots = candidates
                     .iter()

@@ -101,6 +101,7 @@ impl<'a> HistoryRoles<'a> {
         reserved_feature_tree_node_role(feature, self)
             .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
             .or_else(|| scene_type_role(feature))
+            .or_else(|| materials_type_role(feature))
             .or_else(|| equation_container_role(feature))
             .or_else(|| cut_list_quantity_role(feature, history_features))
             .or_else(|| mate_reference_role(feature, history_features))
@@ -134,6 +135,17 @@ fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
         "Spot" | "SpotLight" => Some(TreeNodeRole::SpotLight),
         _ => None,
     }
+}
+
+/// Keywords type token of the materials node; the source writes it in every display language.
+const MATERIALS_TOKEN: &str = "SOLIDWORKS Materials";
+
+/// The materials role of a classless, empty record of the materials type token.
+fn materials_type_role(feature: &Feature) -> Option<TreeNodeRole> {
+    (classless_builtin_node(feature)
+        && feature.xml_tag.eq_ignore_ascii_case("Feature")
+        && feature.kind == MATERIALS_TOKEN)
+        .then_some(TreeNodeRole::Materials)
 }
 
 /// Keywords element of the count that a cut-list item holds.
@@ -398,7 +410,8 @@ fn feature_manager_layout(features: &[Feature]) -> Option<FeatureManagerLayout> 
         (4, "moRefPlane_c"),
         (5, "moRefPlane_c"),
         (6, "moOriginProfileFeature_c"),
-    ]) && matches_builtin_sources(&[2, 7, 8])
+    ]) && (matches_builtin_sources(&[2, 7, 8])
+        || matches_roster(&[(9, "moSurfaceBodyFolder_c"), (10, "moSolidBodyFolder_c")]))
         && !legacy;
     let lights_at_six = default_frame && matches_builtin_sources(&[6, 7, 8]);
     let folders_at_seven = default_frame

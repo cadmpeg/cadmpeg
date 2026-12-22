@@ -49,9 +49,8 @@ use super::fixed_parameters::exact_fixed_extrude_parameters;
 use super::fixed_parameters::exact_fixed_fillet_parameters;
 use super::hole::exact_hole_construction;
 use super::path_feature::{
-    exact_path_feature_construction, loft_lists_loss, loft_reference_loss,
-    marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
-    three_flag_loft_settings_loss,
+    exact_path_feature_construction, loft_lists_loss, marker_one_revolve_assumed_length,
+    referenced_revolve_reference_loss, three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
@@ -1046,7 +1045,6 @@ fn decode_header_chunk(
                 value,
             ) = &construction
             {
-                losses.extend(loft_reference_loss(&scope, value));
                 losses.extend(three_flag_loft_settings_loss(bytes, &scope, value));
                 losses.extend(loft_lists_loss(&scope, value));
             }

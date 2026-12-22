@@ -458,8 +458,8 @@ pub(crate) enum F3dLossCode {
     /// A rectangular-pattern payload's seed kind or body references disagree
     /// with its seed group, whose seeds are kept.
     FeaturePatternPayloadSeedUnconfirmed,
-    /// A rectangular-pattern direction record of distance type 10 without a
-    /// readable distribution block is read as a seed-to-final-instance extent.
+    /// The distances of a rectangular pattern without a readable distribution
+    /// block or generated instances are read as spacings.
     FeatureRectangularPatternDistanceFormAssumed,
     /// A rectangular pattern of features with the Optimized Compute option is
     /// read as the Adjust method.
@@ -1097,14 +1097,12 @@ pub(crate) enum F3dLossCode {
     FeatureModifyTableAssumed,
     /// A projected `Modify` commits a current history state.
     FeatureModifyStateAssumed,
-    /// A standard `Loft` scope stores a non-null marked reference whose target and setting are unresolved.
-    FeatureLoftReferenceUnresolved,
     /// A three-flag `Loft` scope stores flag bytes whose Loft settings are unresolved.
     FeatureLoftSettingsAssumed,
     /// A `Loft` scope body has no unique reading of its section and rail lists, and the scope stays native.
     FeatureLoftListsUnresolved,
-    /// A `Loft` projects the one role-`0x7` group of its rail list as a centerline.
-    FeatureLoftCenterlineAssumed,
+    /// A `Loft` projects the one role-`0x7` group of its rail list as a rail.
+    FeatureLoftRailRoleAssumed,
     /// A `Loft` section stays native because its selection is ambiguous across multiple loops or branches in its input state.
     FeatureLoftSectionAmbiguous,
     /// A `Loft` section stays native because its operand does not resolve in its input state.
@@ -2209,10 +2207,9 @@ impl F3dLossCode {
             Self::FeatureModifyUnlistedGroupsAssumed => "feature.modify-unlisted-groups-assumed",
             Self::FeatureModifyTableAssumed => "feature.modify-table-assumed",
             Self::FeatureModifyStateAssumed => "feature.modify-state-assumed",
-            Self::FeatureLoftReferenceUnresolved => "feature.loft-reference-unresolved",
             Self::FeatureLoftSettingsAssumed => "feature.loft-settings-assumed",
             Self::FeatureLoftListsUnresolved => "feature.loft-lists-unresolved",
-            Self::FeatureLoftCenterlineAssumed => "feature.loft-centerline-assumed",
+            Self::FeatureLoftRailRoleAssumed => "feature.loft-rail-role-assumed",
             Self::FeatureLoftSectionAmbiguous => "feature.loft-section-ambiguous",
             Self::FeatureLoftSectionUnresolved => "feature.loft-section-unresolved",
             Self::FeatureLoftPointUnresolved => "feature.loft-point-unresolved",
@@ -2986,10 +2983,9 @@ impl F3dLossCode {
             | Self::FeatureModifyUnlistedGroupsAssumed
             | Self::FeatureModifyTableAssumed
             | Self::FeatureModifyStateAssumed
-            | Self::FeatureLoftReferenceUnresolved
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
-            | Self::FeatureLoftCenterlineAssumed
+            | Self::FeatureLoftRailRoleAssumed
             | Self::FeatureLoftSectionAmbiguous
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
@@ -3625,10 +3621,9 @@ impl F3dLossCode {
             | Self::FeatureModifyUnlistedGroupsAssumed
             | Self::FeatureModifyTableAssumed
             | Self::FeatureModifyStateAssumed
-            | Self::FeatureLoftReferenceUnresolved
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
-            | Self::FeatureLoftCenterlineAssumed
+            | Self::FeatureLoftRailRoleAssumed
             | Self::FeatureLoftSectionAmbiguous
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
@@ -4428,10 +4423,9 @@ mod tests {
                 "feature.modify-unlisted-groups-assumed",
                 "feature.modify-table-assumed",
                 "feature.modify-state-assumed",
-                "feature.loft-reference-unresolved",
                 "feature.loft-settings-assumed",
                 "feature.loft-lists-unresolved",
-                "feature.loft-centerline-assumed",
+                "feature.loft-rail-role-assumed",
                 "feature.loft-section-ambiguous",
                 "feature.loft-section-unresolved",
                 "feature.loft-point-unresolved",

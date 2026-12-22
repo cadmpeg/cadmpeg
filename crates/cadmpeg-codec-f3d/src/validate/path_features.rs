@@ -307,7 +307,7 @@ fn loft_lists_fit_with_unclosed(
     unclosed: &[u32],
 ) -> bool {
     use crate::design::feature_project::sweep_loft::{LOFT_RAIL_ROLES, LOFT_SECTION_ROLES};
-    let Ok(reference_rail) = construction.reference_target.map(u32::try_from).transpose() else {
+    let Ok(centerline) = construction.reference_target.map(u32::try_from).transpose() else {
         return false;
     };
     let names = |record_index: u32, roles: &[DesignOperandRole]| {
@@ -328,15 +328,15 @@ fn loft_lists_fit_with_unclosed(
     let Some(sections) = sections else {
         return false;
     };
-    let rails = construction
+    let guides = construction
         .rail_groups
         .iter()
         .copied()
-        .chain(reference_rail)
+        .chain(centerline)
         .collect::<Vec<_>>();
     let named = sections
         .iter()
-        .chain(&rails)
+        .chain(&guides)
         .copied()
         .collect::<std::collections::HashSet<_>>();
     let expected_body_count = usize::from(
@@ -352,11 +352,11 @@ fn loft_lists_fit_with_unclosed(
         .count();
     !unclosed.is_empty()
         && sections.len() >= 2
-        && named.len() == sections.len() + rails.len()
+        && named.len() == sections.len() + guides.len()
         && sections
             .iter()
             .all(|record| names(*record, &LOFT_SECTION_ROLES))
-        && rails.iter().all(|record| names(*record, &LOFT_RAIL_ROLES))
+        && guides.iter().all(|record| names(*record, &LOFT_RAIL_ROLES))
         && bodies.len() <= expected_body_count
         && bodies.len() + free_unclosed >= expected_body_count
         && bodies.iter().all(|group| {

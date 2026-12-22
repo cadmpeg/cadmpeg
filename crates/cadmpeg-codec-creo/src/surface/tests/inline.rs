@@ -1309,7 +1309,7 @@ fn floating_rotation_cylinder_body(lower: f64, axial_corner: f64) -> Vec<u8> {
     if lower == 0.0 {
         body.extend_from_slice(&[0x18, 0xe4, 0x12]);
     } else {
-        push_inline_test_subunit(&mut body, 0x41, lower);
+        push_inline_test_subunit(&mut body, 0x28, lower);
         body.extend_from_slice(&[0x18, 0x12]);
     }
     let corners = [

@@ -237,6 +237,30 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
         Some(TreeNodeRole::LightsAndCameras)
     );
 
+    let mut body_folders = origin_at_six.to_vec();
+    body_folders.extend([
+        ("9", "moSurfaceBodyFolder_c"),
+        ("10", "moSolidBodyFolder_c"),
+    ]);
+    let mut views = feature("node", Some("654"), 0);
+    views.name.clear();
+    let mut sheet_root = feature("node", Some("-1"), 0);
+    sheet_root.name.clear();
+    for (node, role) in [
+        (&early_lights, TreeNodeRole::LightsAndCameras),
+        (&views, TreeNodeRole::ExplodedViews),
+        (&sheet_root, TreeNodeRole::SheetMetal),
+    ] {
+        assert_eq!(
+            feature_tree_node_role(node, &roster_from(node, &body_folders, &[])),
+            Some(role)
+        );
+        assert_eq!(
+            feature_tree_node_role(node, &roster_from(node, &origin_at_six, &[])),
+            None
+        );
+    }
+
     let ambiguous = feature("node", Some("99"), 0);
     assert_eq!(feature_tree_node_role(&ambiguous, &[]), None);
 
@@ -797,5 +821,17 @@ fn scene_type_roles_require_empty_classless_records_and_ignore_names() {
     assert_eq!(feature_tree_node_role(&node, &[]), None);
     node.input_class = None;
     node.text = Some("operand".into());
+    assert_eq!(feature_tree_node_role(&node, &[]), None);
+}
+
+#[test]
+fn the_materials_token_names_an_empty_classless_record_the_materials_node() {
+    let mut node = feature("5052-H32", Some("11"), 0);
+    node.kind = "SOLIDWORKS Materials".into();
+    assert_eq!(
+        feature_tree_node_role(&node, &[]),
+        Some(TreeNodeRole::Materials)
+    );
+    node.text = Some("steel".into());
     assert_eq!(feature_tree_node_role(&node, &[]), None);
 }
