@@ -61,6 +61,8 @@ fn selection(name: &str, offset: u64) -> CatiaEntityValueSchemaSelection {
 }
 fn record(id: u32) -> CatiaObjectRecord {
     CatiaObjectRecord {
+        declared_name: None,
+        field_keys: Vec::new(),
         id: format!("record-{id}"),
         parent: "graph".into(),
         design_object: None,
@@ -285,6 +287,7 @@ fn counted_terminal_list_retains_the_same_fourteen_reference_frame() {
             PayloadField::List {
                 declared_count: count,
                 items,
+                unclosed: false,
                 offset: 0,
             },
             PayloadField::Terminator,

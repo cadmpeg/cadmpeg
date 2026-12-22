@@ -908,6 +908,31 @@ fn an_extrusion_without_a_readable_profile_marks_members() {
 }
 
 #[test]
+fn revolved_cutout_selects_cut_output() {
+    let result = decode(extent_document(
+        "JMRevolvedCutoutFunction",
+        &XZ,
+        &bar(),
+        Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(2.0),
+            third: Slot::Axis {
+                point: [0.0; 3],
+                direction: [0.0, 0.0, 1.0],
+            },
+            angle: Slot::Dim(TAU),
+        },
+    ));
+    assert!(matches!(
+        revolve_of(&result).output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn external_key_point_keeps_the_stored_vertex_witness() {
     let result = extrusion(
         EXTRUDE,
@@ -939,4 +964,168 @@ fn a_key_point_external_reference_stays_unresolved_without_a_proven_vertex() {
                 .message
                 .contains("limiting vertex has no finite point of the vertex class")));
     assert!(!codes(&result).contains(&"feature.key-point-pick-assumed".to_owned()));
+}
+
+#[test]
+fn open_profile_side_survives_on_the_typed_extrusion() {
+    use cadmpeg_ir::design::names::CodecName;
+    use cadmpeg_ir::design::options::NativeOption;
+    let line = bar();
+    let ell = vec![
+        Member2d::Line([0., 0., 0.01, 0.]),
+        Member2d::Line([0.01, 0., 0.01, 0.01]),
+    ];
+    let two = vec![
+        Member2d::Line([0., 0., 0.01, 0.]),
+        Member2d::Line([0., 0.01, 0.01, 0.01]),
+    ];
+    for function in [CUTOUT, EXTRUDE] {
+        for members in [&line, &ell, &two] {
+            for (value, token) in [(1., "left"), (2., "right")] {
+                let result = decode(crate::test_support::extent_document_with_profile_side(
+                    function,
+                    &XY,
+                    200,
+                    members,
+                    Slots {
+                        kind: Slot::Double(13.),
+                        side: Slot::Double(2.),
+                        third: Slot::Dim(0.007),
+                        angle: Slot::Empty,
+                    },
+                    Slot::Double(value),
+                    &[],
+                ));
+                let key = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "open-profile-side")
+                    .unwrap();
+                let Some(NativeOption::Text(Dimension::Literal(side))) =
+                    extrude_of(&result).native_options.get(&key)
+                else {
+                    panic!("expected side text");
+                };
+                assert_eq!(side.as_str(), token);
+                assert!(!codes(&result).contains(&"feature.open-profile-side-unread".to_owned()));
+                assert!(codes(&result).contains(&"feature.open-profile-side-assumed".to_owned()));
+            }
+        }
+    }
+}
+
+#[test]
+fn open_profile_side_rejects_reversed_members_and_missing_slots() {
+    let reversed = vec![
+        Member2d::Line([0., 0., 0.01, 0.]),
+        Member2d::Line([0.01, 0.01, 0.01, 0.]),
+    ];
+    for (members, slot, losses) in [
+        (reversed, Slot::Double(1.), 1),
+        (
+            vec![
+                Member2d::Line([0.01, 0., 0.01, 0.01]),
+                Member2d::Line([0., 0., 0.01, 0.]),
+            ],
+            Slot::Double(1.),
+            1,
+        ),
+        (
+            vec![Member2d::Arc([0., 0., 0.01, 0., FRAC_PI_2])],
+            Slot::Double(1.),
+            1,
+        ),
+        (vec![Member2d::Circle([0., 0., 0.01])], Slot::Empty, 0),
+        (bar(), Slot::Empty, 1),
+        (square(), Slot::Empty, 0),
+        (
+            vec![Member2d::Spline(&BULGE, &[(4, 0.), (4, 1.)])],
+            Slot::Double(1.),
+            1,
+        ),
+    ] {
+        let result = decode(crate::test_support::extent_document_with_profile_side(
+            CUTOUT,
+            &XY,
+            200,
+            &members,
+            Slots {
+                kind: Slot::Double(13.),
+                side: Slot::Double(2.),
+                third: Slot::Dim(0.007),
+                angle: Slot::Empty,
+            },
+            slot,
+            &[],
+        ));
+        assert!(extrude_of(&result).native_options.is_empty());
+        assert!(!codes(&result).contains(&"feature.open-profile-side-assumed".to_owned()));
+        assert_eq!(
+            codes(&result)
+                .iter()
+                .filter(|c| c.as_str() == "feature.open-profile-side-unread")
+                .count(),
+            losses
+        );
+    }
+}
+
+const BULGE: [[f64; 2]; 4] = [[0., 0.], [0., 0.01], [0.01, 0.01], [0.01, 0.]];
+
+#[test]
+fn a_closed_profile_states_no_open_side_for_any_curve() {
+    let triangle = |x: f64, y: f64| {
+        [
+            Member2d::Line([0., 0., x, 0.]),
+            Member2d::Line([x, 0., x, y]),
+            Member2d::Line([x, y, 0., 0.]),
+        ]
+    };
+    let mut touching = Vec::from(triangle(0.01, 0.01));
+    touching.extend(triangle(-0.01, -0.01));
+    let mut with_hole = square();
+    with_hole.push(Member2d::Hole([0.002, 0.002]));
+    for members in [
+        vec![
+            Member2d::Spline(&BULGE, &[(4, 0.), (4, 1.)]),
+            Member2d::Line([0.01, 0., 0., 0.]),
+        ],
+        with_hole,
+        touching,
+    ] {
+        for side in [Slot::Empty, Slot::Double(1.), Slot::Double(2.)] {
+            let result = open_cut(200, &members, side);
+            assert!(extrude_of(&result).native_options.is_empty());
+            assert!(!codes(&result)
+                .iter()
+                .any(|code| code.starts_with("feature.open-profile-side")));
+        }
+    }
+}
+
+#[test]
+fn open_chain_order_is_the_stored_member_order() {
+    // The members are 999 and 1000, which sort the other way as text.
+    let first = Member2d::Line([0., 0., 0.01, 0.]);
+    let second = Member2d::Line([0.01, 0., 0.01, 0.01]);
+    let ordered = open_cut(999, &[first, second], Slot::Double(1.));
+    assert_eq!(extrude_of(&ordered).native_options.len(), 1);
+    assert!(!codes(&ordered).contains(&"feature.open-profile-side-unread".to_owned()));
+    let reordered = open_cut(999, &[second, first], Slot::Double(1.));
+    assert!(extrude_of(&reordered).native_options.is_empty());
+    assert!(codes(&reordered).contains(&"feature.open-profile-side-unread".to_owned()));
+}
+
+fn open_cut(first_member: u32, members: &[Member2d], side: Slot) -> DecodeResult {
+    decode(crate::test_support::extent_document_with_profile_side(
+        CUTOUT,
+        &XY,
+        first_member,
+        members,
+        Slots {
+            kind: Slot::Double(13.),
+            side: Slot::Double(2.),
+            third: Slot::Dim(0.007),
+            angle: Slot::Empty,
+        },
+        side,
+        &[],
+    ))
 }

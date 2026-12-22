@@ -950,25 +950,37 @@ fn project_operation_poses_around(
         &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<usize, CodecError>,
 ) -> Result<usize, CodecError> {
-    let (_, first) = crate::xref_compose::operation_pose::project_in_members_protected(
+    let first = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         ir,
         poses,
         protected,
         losses,
         instance_scopes,
+        &std::collections::BTreeMap::new(),
     )?;
+    let earlier = ir
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| first.occurrences.contains(&occurrence.id))
+        .filter_map(|occurrence| Some((occurrence.id.clone(), occurrence.transform?)))
+        .collect();
     let placed = place_parents(ir, protected, losses)?;
-    let (_, second) = crate::xref_compose::operation_pose::project_in_members_protected(
+    let second = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         ir,
         poses,
         protected,
         losses,
         instance_scopes,
+        &earlier,
     )?;
-    protected.extend(first);
-    protected.extend(second);
+    let mut assumed_frames = second.assumed_frames;
+    assumed_frames.extend(first.assumed_frames.intersection(&second.kept).cloned());
+    crate::xref_compose::operation_pose::charge_assumed_frames(&assumed_frames, losses);
+    protected.extend(first.occurrences);
+    protected.extend(second.occurrences);
     Ok(placed)
 }
 
