@@ -753,6 +753,12 @@ A removed face leaves an opening in either direction. The decoder does not map
 the hollow form, a `true` `oppositeDirection`, or another shell form that it
 refuses; a valid record in such a form charges `shell.not-supported`.
 
+Removed-face picks use the `Input` anchor and retain their deterministic IDs
+and stored surface witnesses. When the input rollback evaluation is decoded,
+each pick whose native name identifies one face in that state carries that
+face in `resolved`. A missing or unreadable rollback evaluation supplies no
+resolved face. The decoder does not use final topology to fill this cache.
+
 An unresolved feature retains its operation family and its stored parameters
 as native options. Parameter `items` retain their stored order. Each item's
 `parameters` retain value order within that item. Query lists retain their
