@@ -113,9 +113,20 @@ fn bottom(value: &operation::Hole) -> Option<HoleBottom> {
     }
 }
 
-/// A hole placed at each point the record reads. The bore's axis is a native
-/// option: the decoder does not set it against the start face, so the
-/// drilling sense is not established and the operation is partial.
+fn hole_direction(placements: &[HolePlacement]) -> Option<cadmpeg_ir::units::UnitVector3> {
+    let mut directions = placements.iter().map(|placement| match placement {
+        HolePlacement::Directed { direction, .. } => {
+            cadmpeg_ir::units::UnitVector3::normalized_nonzero((*direction).into())
+        }
+        HolePlacement::Axis { .. } => None,
+    });
+    let direction = directions.next()??;
+    directions
+        .all(|other| other == Some(direction))
+        .then_some(direction)
+}
+
+/// Project hole positions and a common proven drilling direction.
 pub(super) fn hole(
     value: &operation::Hole,
     holder: &FeatureId,
@@ -151,7 +162,8 @@ pub(super) fn hole(
                 .entry
                 .as_ref()
                 .and_then(|entry| selections::faces(entry, holder, stated)),
-            direction: None,
+            direction: hole_direction(&value.placements)
+                .map(|direction| selections::unread_construction(Some(direction))),
             shape: HoleShape::Bore(Bore {
                 diameter: value.diameter.map(Dimension::Literal),
                 head: head(value.form),

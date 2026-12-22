@@ -5031,7 +5031,15 @@ midpoints. Both cylinder uses share this carrier. Layouts with additional
 entries do not use this simple-hole rule. The midpoint of the entry square is
 the neutral hole position, twice the square half-span is its diameter, and the
 four-entry form is a simple cylindrical hole.
-The termination plane is the flat blind bottom of that simple hole.
+The termination plane is the flat blind bottom of that simple hole. The vector from the entry
+plane to the termination plane states the drilling sense. Design projection
+states one resolved direction when every placement has a proven drilling
+sense and all normalized directions agree. An unoriented axis or conflicting
+directions leave the common direction unread. The native bore-axis option
+retains each placement. Position and direction constructions retain unread
+inputs until the defining references are read. A hole with unread construction
+inputs or an unread target remains partial. The target is selected at input
+and unread until a record names its body.
 
 In the paired-replay form of a class-911 table-class-29 generated table, an
 adjacent class-204 and class-203 pair opens a replay run of the contiguous

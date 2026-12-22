@@ -778,3 +778,49 @@ fn shell_preserves_thickness_when_direction_is_unread() {
         })
     );
 }
+
+#[test]
+fn hole_direction_requires_agreement_of_all_placements() {
+    let directed = |z| HolePlacement::Directed {
+        position: FinitePoint3::ZERO,
+        direction: along([0.0, 0.0, z]),
+    };
+    let axis = HolePlacement::Axis {
+        origin: FinitePoint3::ZERO,
+        axis: along([0.0, 0.0, 1.0]),
+    };
+    for (placements, expected) in [
+        (vec![directed(1.0)], Some(unit([0.0, 0.0, 1.0]))),
+        (
+            vec![directed(1.0), directed(2.0)],
+            Some(unit([0.0, 0.0, 1.0])),
+        ),
+        (vec![directed(1.0), directed(-1.0)], None),
+        (vec![axis], None),
+        (vec![directed(1.0), axis], None),
+        (vec![], None),
+    ] {
+        let projected = project(Operation::Hole(Hole {
+            entry: Some(generated(7)),
+            placements,
+            form: HoleForm::Simple,
+            diameter: Some(positive(5.0)),
+            depth: Some(depth(10.0)),
+            flat_bottom: true,
+        }));
+        assert!(projected.partial);
+        let FeatureOperation::Hole(hole) = projected.operation else {
+            panic!("hole");
+        };
+        assert_eq!(
+            hole.direction.as_ref().and_then(|value| value.resolved),
+            expected
+        );
+        assert_eq!(
+            hole.targets,
+            Some(cadmpeg_ir::design::options::Targets::unread(
+                cadmpeg_ir::design::selection::Anchor::Input,
+            ))
+        );
+    }
+}
