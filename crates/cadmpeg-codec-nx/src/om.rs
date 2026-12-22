@@ -3,6 +3,7 @@
 
 pub(crate) mod journal_group;
 pub(crate) mod state_journal;
+use cadmpeg_core::text::is_decimal_digits;
 use journal_group::JournalGroup;
 pub(crate) mod state_counter;
 use state_counter::StateCounterMap;
@@ -513,9 +514,9 @@ pub(crate) fn offset_store_named_point<'a>(
     candidate
 }
 
-fn parse_positive_decimal_suffix(value: &str, prefix: &str) -> Option<u32> {
+pub(crate) fn parse_positive_decimal_suffix(value: &str, prefix: &str) -> Option<u32> {
     let suffix = value.strip_prefix(prefix)?;
-    if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+    if !is_decimal_digits(suffix) {
         return None;
     }
     let ordinal = suffix.parse::<u32>().ok()?;

@@ -12,6 +12,7 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::feature::schema::SchemaClass;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId};
@@ -511,13 +512,9 @@ pub(super) struct CommaList<'a, T>(pub(super) &'a [T]);
 
 impl<T: std::fmt::Display> std::fmt::Display for CommaList<'_, T> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, value) in self.0.iter().enumerate() {
-            if index > 0 {
-                formatter.write_str(",")?;
-            }
-            write!(formatter, "{value}")?;
-        }
-        Ok(())
+        write_separated(formatter, self.0, ",", |formatter, value| {
+            write!(formatter, "{value}")
+        })
     }
 }
 

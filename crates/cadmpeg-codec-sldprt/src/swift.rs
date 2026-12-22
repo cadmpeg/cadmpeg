@@ -3607,7 +3607,7 @@ fn native_value_key(value: &cadmpeg_ir::design::names::NativeNameValue) -> Strin
             .collect::<Vec<_>>()
             .join(","),
         cadmpeg_ir::design::names::NativeNameValue::Bytes(bytes) => {
-            crate::carchive::reader::hex(&bytes.0)
+            cadmpeg_core::text::lower_hex(&bytes.0)
         }
     }
 }

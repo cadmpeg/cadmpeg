@@ -1136,7 +1136,7 @@ fn short_digest_key(bytes: &[u8]) -> cadmpeg_ir::ids::IdentityKey {
 
 fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len() * 2);
-    crate::pmdc::push_hex(&mut text, bytes);
+    cadmpeg_core::text::push_lower_hex(&mut text, bytes);
     text
 }
 

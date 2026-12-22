@@ -2,6 +2,7 @@
 //! Body entries of the `PartsLiteData` stream and the display state they
 //! state (`docs/formats/solidedge.md` §12.2).
 
+use cadmpeg_core::bytes::find_from;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
@@ -51,7 +52,7 @@ pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
     marker[4..].copy_from_slice(&entry::MARKER_WORD_VALUE.to_le_bytes());
     let mut states = BTreeMap::new();
     let mut from = 0;
-    while let Some(start) = next_entry(bytes, from, marker) {
+    while let Some(start) = find_from(bytes, &marker, from) {
         if let Some((identifier, entry)) = body_entry(bytes, start) {
             states.entry(identifier).or_insert(entry);
         }
@@ -81,7 +82,7 @@ pub(crate) fn design_entries(bytes: &[u8]) -> DesignEntries {
     marker[4..].copy_from_slice(&entry::MARKER_WORD_VALUE.to_le_bytes());
     let mut found = DesignEntries::Absent;
     let mut from = 0;
-    while let Some(start) = next_entry(bytes, from, marker) {
+    while let Some(start) = find_from(bytes, &marker, from) {
         match View::u32_le_at(bytes, start + entry::KIND) {
             Some(KIND_DESIGN)
                 if found == DesignEntries::Absent && body_entry(bytes, start).is_some() =>
@@ -96,15 +97,6 @@ pub(crate) fn design_entries(bytes: &[u8]) -> DesignEntries {
         from = start + 1;
     }
     found
-}
-
-/// The start of the first entry marker at or after `from`.
-fn next_entry(bytes: &[u8], from: usize, marker: [u8; 8]) -> Option<usize> {
-    let tail = bytes.get(from..)?;
-    let at = tail
-        .windows(marker.len())
-        .position(|window| window == marker)?;
-    from.checked_add(at)
 }
 
 /// The body identifier, display state and name of the entry at `start`, when

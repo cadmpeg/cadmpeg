@@ -10,6 +10,7 @@
 //! unified policy.
 
 use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_core::text::is_guid_hyphenated;
 use std::ops::RangeInclusive;
 
 use cadmpeg_core::decode::View;
@@ -380,18 +381,6 @@ pub(crate) fn local_reference_target(bytes: &[u8], at: usize, typed: bool) -> Op
     }
 }
 
-/// Whether `value` is a 36-character hyphenated hexadecimal GUID.
-pub(crate) fn is_guid_hyphenated(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-}
-
 /// Whether `value` is 36 to 38 characters of alphanumerics, `-`, and `_`.
 pub(crate) fn is_guid_relaxed(value: &str) -> bool {
     matches!(value.len(), 36..=38)
@@ -402,15 +391,7 @@ pub(crate) fn is_guid_relaxed(value: &str) -> bool {
 
 /// Whether the first 36 bytes of `value` form a hyphenated hexadecimal GUID.
 pub(crate) fn is_guid_prefix(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() >= 36
-        && bytes[..36].iter().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                *byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
+    value.get(..36).is_some_and(is_guid_hyphenated)
 }
 
 /// Encode `value` as a u32-code-unit-prefixed UTF-16LE byte sequence, the form

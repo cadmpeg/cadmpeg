@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scene units of the `Document Data` stream (`ironcad.md` §4).
 
+use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 
-use crate::placement::{find, NAME_MARKER};
+use crate::placement::NAME_MARKER;
 
 /// The unit that each stored unit name selects.
 const UNIT_NAMES: [(&str, Quantity, UnitSymbol); 10] = [
@@ -162,7 +163,7 @@ fn entries(payload: &[u8]) -> Vec<Entry> {
     let mut run: Vec<(usize, String)> = Vec::new();
     let mut run_end = None;
     let mut at = 0;
-    while let Some(found) = find(payload, &NAME_MARKER, at) {
+    while let Some(found) = find_from(payload, &NAME_MARKER, at) {
         let Some(&count) = payload.get(found + NAME_MARKER.len()) else {
             break;
         };

@@ -3,6 +3,7 @@
 
 #![deny(clippy::disallowed_methods)]
 
+use cadmpeg_core::text::hex_value;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -507,16 +508,6 @@ fn try_parse_canonical_asm_entity_change(
     })
 }
 
-#[inline]
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 /// Fast canonical parser for framed `asm_history_records` records emitted by
 /// `emit_asm_history_records`. Returns `None` on opaque records or any
 /// non-canonical form so `NativeRecord::to_typed_fast` falls back to `serde_json`.
@@ -558,7 +549,7 @@ fn try_parse_canonical_asm_history_record(
     }
     let mut raw_bytes = Vec::new();
     for pair in hex_bytes.chunks_exact(2) {
-        raw_bytes.push((hex_nibble(pair[0])? << 4) | hex_nibble(pair[1])?);
+        raw_bytes.push((hex_value(pair[0])? << 4) | hex_value(pair[1])?);
     }
     let revision_id = if let Some(after) = rest.strip_prefix(",\"revision_id\":") {
         let (rev, after) = take_json_i64(after)?;

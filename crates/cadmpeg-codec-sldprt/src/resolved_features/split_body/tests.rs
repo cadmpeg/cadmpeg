@@ -407,7 +407,7 @@ fn the_head_and_paths_are_written_onto_the_feature() {
     state[0] = 4;
     assert_eq!(
         property(feature, "SplitBodyHeadState"),
-        Some(crate::carchive::reader::hex(&state).as_str())
+        Some(cadmpeg_core::text::lower_hex(&state).as_str())
     );
     assert_eq!(
         property(feature, "SplitBodyReferencedDocumentPath0"),

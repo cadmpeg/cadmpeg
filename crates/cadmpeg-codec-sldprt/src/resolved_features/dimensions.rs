@@ -1,6 +1,7 @@
 //! Dimensioned sketch geometry and radial circle records.
 
 use super::grid::GridCoordinate;
+use cadmpeg_core::collections::unique_values;
 
 use super::endpoints::{
     compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc_angles,
@@ -1395,7 +1396,7 @@ fn reconcile_direct_circle_dimension_carriers(
             continue;
         };
         let markers_by_id = markers_by_id.get_or_insert_with(|| {
-            unique_by_key(
+            unique_values(
                 inputs
                     .markers(feature)
                     .iter()
@@ -1410,7 +1411,7 @@ fn reconcile_direct_circle_dimension_carriers(
             continue;
         }
         let typed_circles = typed_circles.get_or_insert_with(|| {
-            unique_by_key(entities.iter().filter_map(|entity| {
+            unique_values(entities.iter().filter_map(|entity| {
                 let carrier = (
                     entity.native_ref.as_deref()?,
                     entity.geometry_ref.as_deref()?,
@@ -1495,20 +1496,6 @@ fn reconcile_direct_circle_dimension_carriers(
         sketch.profiles = profiles;
     }
     entities.retain(|entity| !removed.contains_key(entity.id()));
-}
-
-/// Map each key to its only item, or to `None` when the key repeats.
-fn unique_by_key<K: Eq + std::hash::Hash, T>(
-    items: impl Iterator<Item = (K, T)>,
-) -> HashMap<K, Option<T>> {
-    let mut unique = HashMap::new();
-    for (key, item) in items {
-        unique
-            .entry(key)
-            .and_modify(|only| *only = None)
-            .or_insert(Some(item));
-    }
-    unique
 }
 
 fn marker_circle_carrier_reference(lane_key: &str, offset: usize) -> String {

@@ -6,6 +6,8 @@
 //! A statement that cannot be read is given up as one part, and the records
 //! that need it are named as dropped by that part.
 
+use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -1033,13 +1035,9 @@ struct PartialNameList<'a>(&'a partials::RecordPartials);
 
 impl fmt::Display for PartialNameList<'_> {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, part) in self.0.iter().enumerate() {
-            if index != 0 {
-                output.write_str(", ")?;
-            }
-            output.write_str(&part.name)?;
-        }
-        Ok(())
+        write_separated(output, self.0.iter(), ", ", |output, part| {
+            output.write_str(&part.name)
+        })
     }
 }
 
@@ -1047,13 +1045,7 @@ struct SortedPartialNameList<'a>(&'a [&'a str]);
 
 impl fmt::Display for SortedPartialNameList<'_> {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, name) in self.0.iter().enumerate() {
-            if index != 0 {
-                output.write_str(", ")?;
-            }
-            output.write_str(name)?;
-        }
-        Ok(())
+        write_separated(output, self.0, ", ", |output, name| output.write_str(name))
     }
 }
 
@@ -3473,7 +3465,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
             )));
         }
         let Some(anchor) = self.anchors.get(fragment) else {
-            return if is_uuid_fragment(fragment) {
+            return if is_guid_hyphenated(fragment) {
                 self.clone_leaf(original)
             } else {
                 self.clone_leaf(&Value::Omitted)
@@ -3590,15 +3582,6 @@ fn reference_target_matches(name: ReferenceName, value: &Value) -> bool {
             Value::Reference(_) | Value::ConstantEntity(_) | Value::Resource(_)
         ),
     }
-}
-
-fn is_uuid_fragment(fragment: &str) -> bool {
-    fragment.len() == 36
-        && fragment.as_bytes().iter().enumerate().all(|(index, byte)| {
-            matches!(index, 8 | 13 | 18 | 23)
-                .then_some(*byte == b'-')
-                .unwrap_or_else(|| byte.is_ascii_hexdigit())
-        })
 }
 
 /// Count the value nodes of `value` before anchor expansion copies it. A

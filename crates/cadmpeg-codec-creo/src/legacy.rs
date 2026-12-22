@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Structural grammar for legacy ASCII persistence records.
 
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::CodecError;
@@ -1029,13 +1030,7 @@ fn is_unsigned_integer(bytes: &[u8]) -> bool {
 
 fn signed_integer(bytes: &[u8]) -> Option<i32> {
     let text = std::str::from_utf8(bytes).ok()?;
-    if text.is_empty()
-        || !text
-            .strip_prefix('-')
-            .unwrap_or(text)
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
-    {
+    if !is_decimal_digits(text.strip_prefix('-').unwrap_or(text)) {
         return None;
     }
     text.parse().ok()
@@ -1043,7 +1038,7 @@ fn signed_integer(bytes: &[u8]) -> Option<i32> {
 
 fn unsigned_integer(bytes: &[u8]) -> Option<u32> {
     let text = std::str::from_utf8(bytes).ok()?;
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+    if !is_decimal_digits(text) {
         return None;
     }
     text.parse().ok()

@@ -19,6 +19,7 @@ mod act_roles;
 mod cam;
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::text::write_separated;
 
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::native::NativeToken;
@@ -6487,13 +6488,9 @@ struct KindCounts<'a>(&'a std::collections::BTreeMap<String, usize>);
 
 impl std::fmt::Display for KindCounts<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, (name, count)) in self.0.iter().enumerate() {
-            if index != 0 {
-                formatter.write_str(", ")?;
-            }
-            write!(formatter, "{name}={count}")?;
-        }
-        Ok(())
+        write_separated(formatter, self.0, ", ", |formatter, (name, count)| {
+            write!(formatter, "{name}={count}")
+        })
     }
 }
 
@@ -7001,7 +6998,7 @@ pub(crate) fn resolve_face_appearance_bindings(
             ));
         }
         let mut face_guids = strings().filter(|value| {
-            crate::bytes::is_guid_hyphenated(value)
+            cadmpeg_core::text::is_guid_hyphenated(value)
                 && value.bytes().all(|byte| !byte.is_ascii_uppercase())
         });
         let Some(face_guid) = face_guids.next() else {

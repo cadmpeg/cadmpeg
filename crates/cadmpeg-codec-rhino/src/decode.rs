@@ -3,6 +3,7 @@
 
 use crate::loss::Diagnostics;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
@@ -318,12 +319,9 @@ struct InstanceKey<'a> {
 
 impl std::fmt::Display for InstanceKey<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, segment) in self.path.iter().enumerate() {
-            if index != 0 {
-                formatter.write_str(".")?;
-            }
-            formatter.write_str(segment)?;
-        }
+        write_separated(formatter, self.path, ".", |formatter, segment| {
+            formatter.write_str(segment)
+        })?;
         write!(formatter, ".{}", self.member)
     }
 }

@@ -6,8 +6,9 @@ use cadmpeg_core::decode::{bounded_len, u64_from_index};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{is_guid_hyphenated, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
+use crate::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
 use crate::records::entity_header::SegmentTypeData;
+use cadmpeg_core::text::is_guid_hyphenated;
 
 /// Serializer magic that selects the modern `MetaStream` header group.
 pub(crate) const MODERN_SERIALIZER_MAGIC: u32 = 1234;

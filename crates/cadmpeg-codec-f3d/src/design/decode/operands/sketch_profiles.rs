@@ -1224,7 +1224,7 @@ pub(super) fn sketchless_profile_selection_asset(
     let (asset_guid, after_asset) = lp_utf16_bounded(bytes, start + asset_at, 36..=36)?;
     let (owner_text, _) = lp_utf16_bounded(bytes, after_asset, 1..=36)?;
     if !(owner_text.len() <= 20 && owner_text.bytes().all(|byte| byte.is_ascii_digit())
-        || crate::bytes::is_guid_hyphenated(&owner_text))
+        || cadmpeg_core::text::is_guid_hyphenated(&owner_text))
     {
         return None;
     }

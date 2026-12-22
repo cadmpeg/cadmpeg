@@ -3,26 +3,13 @@
 
 use crate::history_records::AsmHistoricalEnvelope;
 use cadmpeg_asm::brep::AsmBrep;
+use cadmpeg_core::collections::unique_values;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
-use std::hash::Hash;
-
-fn index<'a, K: Eq + Hash + 'a, V: 'a>(
-    rows: impl Iterator<Item = (&'a K, &'a V)>,
-) -> HashMap<&'a K, Option<&'a V>> {
-    let mut result = HashMap::new();
-    for (key, value) in rows {
-        result
-            .entry(key)
-            .and_modify(|row| *row = None)
-            .or_insert(Some(value));
-    }
-    result
-}
 
 fn coordinates(point: Point3) -> [f64; 3] {
     [point.x, point.y, point.z]
@@ -255,10 +242,10 @@ fn cone_envelope(
 }
 
 pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHistoricalEnvelope>) {
-    let curves = index(brep.curves.iter().map(|curve| (&curve.id, curve)));
+    let curves = unique_values(brep.curves.iter().map(|curve| (&curve.id, curve)));
     let mut nurbs_bounds = HashMap::new();
-    let vertices = index(brep.vertices.iter().map(|row| (&row.id, row)));
-    let points = index(brep.points.iter().map(|row| (&row.id, row)));
+    let vertices = unique_values(brep.vertices.iter().map(|row| (&row.id, row)));
+    let points = unique_values(brep.points.iter().map(|row| (&row.id, row)));
     let mut edges: Vec<_> = brep
         .edges
         .iter()
@@ -276,9 +263,9 @@ pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHist
         .collect();
     edges.sort_by_key(|bounds| bounds.entity);
     let edge_bounds: HashMap<_, _> = edges.iter().map(|row| (row.entity, row)).collect();
-    let coedges = index(brep.coedges.iter().map(|row| (&row.id, row)));
-    let loops = index(brep.loops.iter().map(|row| (&row.id, row)));
-    let surfaces = index(brep.surfaces.iter().map(|row| (&row.id, row)));
+    let coedges = unique_values(brep.coedges.iter().map(|row| (&row.id, row)));
+    let loops = unique_values(brep.loops.iter().map(|row| (&row.id, row)));
+    let surfaces = unique_values(brep.surfaces.iter().map(|row| (&row.id, row)));
     let mut faces: Vec<_> = brep
         .faces
         .iter()

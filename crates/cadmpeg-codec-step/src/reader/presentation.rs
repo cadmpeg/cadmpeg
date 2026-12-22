@@ -2,6 +2,7 @@
 //! STEP presentation style and topology color decoding.
 
 use crate::ids::{key_word, kind};
+use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::reference::references;
@@ -1201,13 +1202,12 @@ struct ScalarStyleIds<'a>(&'a NonemptyGroup<(u64, Color)>);
 
 impl std::fmt::Display for ScalarStyleIds<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, (style_id, _)) in self.0.iter().enumerate() {
-            if index > 0 {
-                formatter.write_str(", ")?;
-            }
-            write!(formatter, "#{style_id}")?;
-        }
-        Ok(())
+        write_separated(
+            formatter,
+            self.0.iter(),
+            ", ",
+            |formatter, (style_id, _)| write!(formatter, "#{style_id}"),
+        )
     }
 }
 
@@ -1636,13 +1636,14 @@ struct TransparencyDetails<'a>(&'a [(u64, Fraction)]);
 
 impl std::fmt::Display for TransparencyDetails<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, (property_id, transparency)) in self.0.iter().enumerate() {
-            if index > 0 {
-                formatter.write_str(", ")?;
-            }
-            write!(formatter, "#{property_id}={}", transparency.get())?;
-        }
-        Ok(())
+        write_separated(
+            formatter,
+            self.0,
+            ", ",
+            |formatter, (property_id, transparency)| {
+                write!(formatter, "#{property_id}={}", transparency.get())
+            },
+        )
     }
 }
 

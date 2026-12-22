@@ -10,6 +10,7 @@ use crate::layout::compact_principal_plane_component as principal_component;
 use crate::layout::compact_principal_plane_component_second_rotation as principal_second_rotation;
 use crate::layout::compact_principal_plane_component_second_translation as principal_second_translation;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashMap;
 
@@ -1109,13 +1110,9 @@ impl PlaneGroups {
 
 impl std::fmt::Display for PlaneGroups {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, (plane, named)) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(", ")?;
-            }
-            write!(f, "{} on {plane} ({named})", named.count())?;
-        }
-        Ok(())
+        write_separated(f, &self.0, ", ", |f, (plane, named)| {
+            write!(f, "{} on {plane} ({named})", named.count())
+        })
     }
 }
 

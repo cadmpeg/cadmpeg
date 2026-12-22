@@ -5,6 +5,7 @@
 //! loss accounting, neutral-model admissibility, source metadata, generic
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
+use cadmpeg_core::collections::unique_values;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 
 use cadmpeg_core::decode::ArenaClass;
@@ -188,17 +189,11 @@ fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Ve
 fn unique_owners<'a, K: Eq + std::hash::Hash>(
     carriers: impl IntoIterator<Item = (Option<K>, Carrier<'a>)>,
 ) -> HashMap<K, Option<Carrier<'a>>> {
-    let mut owners = HashMap::new();
-    for (construction, carrier) in carriers {
-        let Some(construction) = construction else {
-            continue;
-        };
-        owners
-            .entry(construction)
-            .and_modify(|owner| *owner = None)
-            .or_insert(Some(carrier));
-    }
-    owners
+    unique_values(
+        carriers
+            .into_iter()
+            .filter_map(|(construction, carrier)| Some((construction?, carrier))),
+    )
 }
 
 /// Carriers that are solved, or that a construction resolves from resolved

@@ -3,6 +3,7 @@
 
 use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::text::is_decimal_digits;
 
 use std::collections::HashMap;
 
@@ -930,10 +931,7 @@ fn preceding_lp_utf16(bytes: &[u8], start: usize, marker_at: usize) -> Option<(u
 }
 
 pub(crate) fn is_default_body_name(name: &str) -> bool {
-    name == "Body"
-        || name
-            .strip_prefix("Body")
-            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+    name == "Body" || name.strip_prefix("Body").is_some_and(is_decimal_digits)
 }
 
 pub(crate) fn collect_body_presentation_names(

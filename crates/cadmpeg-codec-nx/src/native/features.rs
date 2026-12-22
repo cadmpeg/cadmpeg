@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-history record extractors and their record types.
 
+use crate::om::parse_positive_decimal_suffix;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -7229,12 +7230,7 @@ pub(super) fn feature_sketch_datum_csys_dependencies(
 }
 
 fn parse_sketch_point_name(value: &str) -> Option<u32> {
-    let suffix = value.strip_prefix("Point")?;
-    if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let ordinal = suffix.parse::<u32>().ok()?;
-    (ordinal != 0).then_some(ordinal)
+    parse_positive_decimal_suffix(value, "Point")
 }
 
 /// Decode and resolve the ordered counted-reference field in sketch payloads.

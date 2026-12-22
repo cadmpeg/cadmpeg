@@ -20,6 +20,7 @@
 //! The rows of each arena take the order that the decode of the whole table
 //! gives them: the order of the passes that emit them, then of the records.
 
+use cadmpeg_core::bytes::bytes_eq;
 use cadmpeg_ir::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -194,20 +195,6 @@ macro_rules! arena_names {
     };
 }
 asm_arenas!(arena_names);
-
-const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
 
 const fn arena_idx(name: &str) -> Option<usize> {
     let target = name.as_bytes();

@@ -13,6 +13,7 @@
 #[doc(hidden)]
 pub mod comparison;
 
+use cadmpeg_core::text::push_lower_hex;
 use serde::Deserialize;
 
 fn deserialize_local_id<'de, D: serde::Deserializer<'de>>(
@@ -863,7 +864,7 @@ impl IdentityKey {
     #[must_use]
     pub fn with_hex_bytes(self, bytes: &[u8]) -> Self {
         let mut text = self.0.into_owned();
-        append_hex_bytes(&mut text, bytes);
+        push_lower_hex(&mut text, bytes);
         Self(IdentityKeyRepr::from_string(text))
     }
 
@@ -888,14 +889,6 @@ impl IdentityKey {
     #[inline]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
-    }
-}
-
-fn append_hex_bytes(text: &mut String, bytes: &[u8]) {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    for byte in bytes {
-        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        text.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
     }
 }
 

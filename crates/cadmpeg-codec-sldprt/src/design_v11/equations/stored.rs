@@ -15,10 +15,11 @@
 use cadmpeg_core::decode::View;
 
 use super::line::{self, Line, Segment};
-use super::{counted, find, REPEAT, STRING};
+use super::{counted, REPEAT, STRING};
 use crate::layout::equation_dimension_reference_token as reference;
 use crate::layout::equation_expression_separator as separator;
 use crate::layout::equation_token_words as words;
+use cadmpeg_core::bytes::find_from;
 
 /// The declaration of the relation-dimension class and of its wrapper, which
 /// holds the dimension's value.
@@ -170,14 +171,14 @@ fn token(payload: &[u8], at: usize) -> Option<(String, u32, usize)> {
 /// The offset after the first name token from `from` whose text is `name`
 /// quoted, in any letter case.
 fn name_token(payload: &[u8], from: usize, name: &str) -> Option<usize> {
-    let mut at = find(payload, STRING, from)?;
+    let mut at = find_from(payload, STRING, from)?;
     loop {
         if let Some((text, lead, end)) = token(payload, at) {
             if lead == NAME_LEAD && same_name(&text, name) {
                 return Some(end);
             }
         }
-        at = find(payload, STRING, at + 1)?;
+        at = find_from(payload, STRING, at + 1)?;
     }
 }
 

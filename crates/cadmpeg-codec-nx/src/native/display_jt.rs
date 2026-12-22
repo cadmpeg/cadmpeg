@@ -13,6 +13,7 @@ mod scene_admission_tests;
 mod segment_admission_tests;
 mod version;
 
+use cadmpeg_core::collections::unique_values;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use std::cell::OnceCell;
@@ -5395,13 +5396,7 @@ fn unique_by_key<T: Copy, K: Eq + Hash>(
     records: impl IntoIterator<Item = T>,
     key: impl Fn(T) -> K,
 ) -> HashMap<K, Option<T>> {
-    let mut map = HashMap::new();
-    for record in records {
-        map.entry(key(record))
-            .and_modify(|unique| *unique = None)
-            .or_insert(Some(record));
-    }
-    map
+    unique_values(records.into_iter().map(|record| (key(record), record)))
 }
 
 /// Upper bound on node visits while enumerating the instance paths of one

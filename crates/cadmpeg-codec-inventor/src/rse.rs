@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `RSe` storage navigation and stable governing types.
 
+use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{btree_map, BTreeMap, HashMap};
 
 use cadmpeg_container::compound::{
@@ -32,7 +33,7 @@ impl StorageBand {
         if !prefix.eq_ignore_ascii_case("V") {
             return None;
         }
-        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        if !is_decimal_digits(digits) {
             return None;
         }
         digits.parse().ok().map(Self)

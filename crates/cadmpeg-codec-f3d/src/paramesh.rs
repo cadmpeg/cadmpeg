@@ -482,7 +482,7 @@ impl UniqueFaceGroups {
         let mut keys = HashSet::new();
         let mut guids = HashSet::new();
         for (key, guid) in &groups {
-            if !crate::bytes::is_guid_hyphenated(guid) {
+            if !cadmpeg_core::text::is_guid_hyphenated(guid) {
                 return Err(CodecError::malformed(
                     "paramesh face-group identity is not a GUID",
                 ));
@@ -575,7 +575,7 @@ struct MeshRegistry {
 fn guid(bytes: &[u8], context: &str) -> Result<String, CodecError> {
     let value = std::str::from_utf8(bytes)
         .map_err(|_| CodecError::malformed(format_args!("paramesh {context} is not ASCII")))?;
-    if !crate::bytes::is_guid_hyphenated(value) {
+    if !cadmpeg_core::text::is_guid_hyphenated(value) {
         return Err(CodecError::malformed(format_args!(
             "paramesh {context} is not a GUID"
         )));
@@ -1551,7 +1551,7 @@ fn attribute_names(
                 ))
             }
         };
-        if !crate::bytes::is_guid_hyphenated(resource_guid) {
+        if !cadmpeg_core::text::is_guid_hyphenated(resource_guid) {
             return Err(CodecError::malformed(
                 "paramesh TriName has an undefined form",
             ));

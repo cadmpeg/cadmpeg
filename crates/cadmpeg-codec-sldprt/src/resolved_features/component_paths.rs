@@ -8,6 +8,7 @@ use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane, FeatureInputName,
 };
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{HashMap, HashSet};
 
 enum ComponentProducer<'a> {
@@ -495,9 +496,7 @@ pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) ->
             .name
             .rsplit_once('<')
             .and_then(|(_, suffix)| suffix.strip_suffix('>'))
-            .is_some_and(|ordinal| {
-                !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
-            })
+            .is_some_and(is_decimal_digits)
 }
 
 /// Mark each unbound sketch that repeats the profile of the one sketch feature

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{is_guid_hyphenated, lp_ascii_strict, lp_utf16_bounded};
+use crate::bytes::{lp_ascii_strict, lp_utf16_bounded};
 use crate::container::ContainerScan;
 use crate::metastream::MetaStream;
 use crate::records::{
@@ -21,6 +21,7 @@ use crate::records::{
     identity::Located,
     references::DesignClassTag,
 };
+use cadmpeg_core::text::is_guid_hyphenated;
 
 pub(crate) struct DecodedAct {
     pub(crate) entities: Vec<ActEntity>,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned `native.iges` physical cards and entity records.
 
+use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::{NativeConvertError, NativeToken};
 
@@ -1151,6 +1152,7 @@ struct NativeUnitsData {
 /// be set independently: [`NativeProductOccurrence::new`] derives both from the
 /// instance path and the optional member, and the id from the same path.
 mod occurrence {
+    use cadmpeg_core::text::write_separated;
     use serde::{Serialize, Serializer};
 
     /// What one product occurrence record is: the assembly root, a nested
@@ -1191,13 +1193,9 @@ mod occurrence {
 
     impl std::fmt::Display for OccurrencePath<'_> {
         fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            for (index, sequence) in self.0.iter().enumerate() {
-                if index != 0 {
-                    formatter.write_str("/")?;
-                }
-                write!(formatter, "{sequence}")?;
-            }
-            Ok(())
+            write_separated(formatter, self.0, "/", |formatter, sequence| {
+                write!(formatter, "{sequence}")
+            })
         }
     }
 
@@ -2150,13 +2148,9 @@ struct ColonsAsUnderscores<'a>(&'a str);
 
 impl std::fmt::Display for ColonsAsUnderscores<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, part) in self.0.split(':').enumerate() {
-            if index != 0 {
-                formatter.write_str("_")?;
-            }
-            formatter.write_str(part)?;
-        }
-        Ok(())
+        write_separated(formatter, self.0.split(':'), "_", |formatter, part| {
+            formatter.write_str(part)
+        })
     }
 }
 

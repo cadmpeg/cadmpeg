@@ -617,7 +617,7 @@ fn parse_mesh_guid_record(
         let opaque_run = (opaque_run != [0; 11]).then_some(opaque_run);
         let (fusion_uuid, end) = lp_ascii_strict(record, guid_join::FUSION_UUID, 36..=36)?;
         (end == guid_join::ENTRY_NAME_BACKLINK).then_some(())?;
-        crate::bytes::is_guid_hyphenated(fusion_uuid).then_some(())?;
+        cadmpeg_core::text::is_guid_hyphenated(fusion_uuid).then_some(())?;
         let entry_name_record_index =
             exact_local_record_index(record, guid_join::ENTRY_NAME_BACKLINK)?;
         Some((fusion_uuid, opaque_run, entry_name_record_index))
@@ -812,7 +812,7 @@ fn parse_variable_mesh_body_at(
         (transforms[1]? == transform).then_some(())?;
         let guid_at = at.checked_add(MESH_BODY_PRESENTATION_PREFIX_BYTES)?;
         let (first_guid, after_first) = lp_utf16_bounded(record, guid_at, 36..=36)?;
-        crate::bytes::is_guid_hyphenated(&first_guid).then_some(())?;
+        cadmpeg_core::text::is_guid_hyphenated(&first_guid).then_some(())?;
         let (library, after_library) = lp_utf16_bounded(record, after_first, 36..=36)?;
         (library.eq_ignore_ascii_case(crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)
             && View::u32_le_at(record, after_library) == Some(0))
@@ -1055,7 +1055,7 @@ fn parse_mesh_texture_table_record(
             let Some((resource_guid, end)) = lp_ascii_strict(record, at, 36..=36) else {
                 return Ok(None);
             };
-            if !crate::bytes::is_guid_hyphenated(resource_guid) {
+            if !cadmpeg_core::text::is_guid_hyphenated(resource_guid) {
                 return Ok(None);
             }
             let key: [u8; 36] = resource_guid
@@ -1107,7 +1107,7 @@ fn parse_mesh_texture_table_record(
             let Some((resource_guid, end)) = lp_ascii_strict(record, at, 36..=36) else {
                 return Ok(None);
             };
-            if !crate::bytes::is_guid_hyphenated(resource_guid) {
+            if !cadmpeg_core::text::is_guid_hyphenated(resource_guid) {
                 return Ok(None);
             }
             let key: [u8; 36] = resource_guid
