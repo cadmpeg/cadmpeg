@@ -185,7 +185,7 @@ pub(super) fn bind_chamfer_groups(
         .zip(&edges)
         .all(|(set, slots)| agrees(&set.edges, previous_state_id, slots))
     {
-        return GroupBinding::Unbound;
+        return GroupBinding::Refused;
     }
     let mut rebound = false;
     for (set, slots) in sets.iter_mut().zip(edges) {

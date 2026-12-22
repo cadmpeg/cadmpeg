@@ -125,6 +125,7 @@ where
         operand.deleted_boundary_edge_slots.clear();
         operand.transition_deleted_edge_slots.clear();
         operand.clause_edge_slots.clear();
+        operand.replaced_first_side = None;
         operand.updated_boundary_edge_slots.clear();
         operand.treatment_radius_candidates.clear();
         operand.changed_boundary_edge_contexts.clear();
@@ -390,7 +391,7 @@ impl EdgeOperandPlan<'_> {
         if let Some((_, error)) = self.first_error {
             return Err(error);
         }
-        release_shared_node_edges(operands, node_edges, &mut self.inferred);
+        let node_edges = release_shared_node_edges(operands, node_edges, &mut self.inferred);
         let scope_index = super::binding_histories::scope_index(scopes);
         bind_cross_history_pattern_direction_edges(
             operands,
@@ -399,18 +400,11 @@ impl EdgeOperandPlan<'_> {
             scope_histories,
         )?;
         self.inferred.sort_by_key(|(position, ..)| *position);
+        record_replaced_first_sides(operands, node_edges, &self.inferred);
         let notes = self
             .inferred
             .into_iter()
-            .map(|(_, reading, operand, state, edge)| match reading {
-                EdgeReading::OneSideZeroBased => one_side_zero_based_note(&operand, state, edge),
-                EdgeReading::NodeOverFirstSide { first_side } => {
-                    node_over_first_side_note(&operand, state, edge, first_side)
-                }
-                EdgeReading::NodeWithUnheldName => unheld_name_note(&operand, state, edge),
-                EdgeReading::WireReference => crate::loss::F3dLossCode::HistoricalSweepWireReferenceAssumed.note(format!("edge operand {operand} reads wire edge slot {edge} of history state {state} as the sweep path because its persistent references name only that wire edge; the remaining recipe program is not interpreted")),
-                _ => inferred_edge_selection_note(&operand, state, edge),
-            })
+            .map(|(_, reading, operand, state, edge)| reading_note(reading, &operand, state, edge))
             .collect();
         Ok((face_boundaries.into_records(), notes))
     }
@@ -573,48 +567,95 @@ pub(super) fn bind_historical_edge_operand<'a>(
     Ok((reading, first_side))
 }
 
-/// Whether another operand of its scope selects the edge of each of
-/// `node_edges`.
+/// The note of the edge that `reading` gives an operand.
+fn reading_note(
+    reading: EdgeReading,
+    operand: &str,
+    state: i64,
+    edge: i64,
+) -> cadmpeg_ir::report::loss::LossNote {
+    match reading {
+        EdgeReading::OneSideZeroBased => one_side_zero_based_note(operand, state, edge),
+        EdgeReading::NodeOverFirstSide { first_side } => {
+            node_over_first_side_note(operand, state, edge, first_side)
+        }
+        EdgeReading::NodeWithUnheldName => unheld_name_note(operand, state, edge),
+        EdgeReading::WireReference => crate::loss::F3dLossCode::HistoricalSweepWireReferenceAssumed.note(format!("edge operand {operand} reads wire edge slot {edge} of history state {state} as the sweep path because its persistent references name only that wire edge; the remaining recipe program is not interpreted")),
+        _ => inferred_edge_selection_note(operand, state, edge),
+    }
+}
+
+/// The scope of an operand: its stream and its record index.
+fn scope_key(
+    operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+) -> (Option<&str>, u32) {
+    (
+        crate::ids::native_stream(&operand.id),
+        operand.scope_record_index,
+    )
+}
+
+/// Whether an operand of the same scope with another recipe selects the edge
+/// of each of `node_edges`. Operands with one recipe name one edge.
 fn shared_edges(
     operands: &[crate::records::topology::edge_identity::DesignEdgeOperand],
     node_edges: &[NodeEdge],
 ) -> Vec<bool> {
-    let mut members = HashMap::<_, BTreeSet<u32>>::new();
+    let scopes = node_edges
+        .iter()
+        .map(|node| scope_key(&operands[node.position]))
+        .collect::<HashSet<_>>();
+    let mut recipes = HashMap::<_, BTreeSet<_>>::new();
     for operand in operands {
+        let scope = scope_key(operand);
+        if !scopes.contains(&scope) {
+            continue;
+        }
         if let Some(edge) = crate::design::edge_resolve::resolved_edge_operand(operand) {
-            let stream = crate::ids::native_stream(&operand.id);
-            members
-                .entry((stream, operand.scope_record_index, edge))
+            let names = operand
+                .recipe_references
+                .iter()
+                .map(|name| {
+                    (
+                        name.selector,
+                        name.token.as_str(),
+                        name.token_integer,
+                        name.design_reference,
+                    )
+                })
+                .collect::<Vec<_>>();
+            recipes
+                .entry((scope, edge))
                 .or_default()
-                .insert(operand.record_index());
+                .insert((operand.recipe_program.as_slice(), names));
         }
     }
     node_edges
         .iter()
         .map(|node| {
             let operand = &operands[node.position];
-            let stream = crate::ids::native_stream(&operand.id);
             operand.resolved_edge_slot.is_some_and(|edge| {
-                members
-                    .get(&(stream, operand.scope_record_index, edge))
-                    .is_some_and(|members| members.len() > 1)
+                recipes
+                    .get(&(scope_key(operand), edge))
+                    .is_some_and(|recipes| recipes.len() > 1)
             })
         })
         .collect()
 }
 
-/// Gives each operand of `node_edges` back the edge of its first side while
-/// another operand of its scope selects the same edge: an operation treats an
-/// edge once, so one of the two names a like-named copy.
+/// Gives each operand of `node_edges` back the edge of its first side while an
+/// operand of its scope with another recipe selects the same edge: an
+/// operation treats an edge once, so one of the two names a like-named copy.
+/// Returns the operands that keep the edge of their node.
 pub(super) fn release_shared_node_edges(
     operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
     mut node_edges: Vec<NodeEdge>,
     inferred: &mut Vec<(usize, EdgeReading, String, i64, i64)>,
-) {
-    while !node_edges.is_empty() {
+) -> Vec<NodeEdge> {
+    loop {
         let shared = shared_edges(operands, &node_edges);
         if !shared.contains(&true) {
-            return;
+            return node_edges;
         }
         let mut kept = Vec::new();
         for (node, shared) in node_edges.into_iter().zip(shared) {
@@ -638,6 +679,69 @@ pub(super) fn release_shared_node_edges(
         }
         node_edges = kept;
     }
+}
+
+/// Records on each operand of `node_edges` the first-side reading that its
+/// node replaces. `inferred` is in operand order.
+fn record_replaced_first_sides(
+    operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
+    node_edges: Vec<NodeEdge>,
+    inferred: &[(usize, EdgeReading, String, i64, i64)],
+) {
+    for node in node_edges {
+        let FirstSide { slot, reading } = node.first_side;
+        let operand = &mut operands[node.position];
+        let node_note = inferred
+            .binary_search_by_key(&node.position, |(position, ..)| *position)
+            .ok()
+            .map(|index| {
+                let (_, reading, operand, state, edge) = &inferred[index];
+                reading_note(*reading, operand, *state, *edge)
+            });
+        operand.replaced_first_side =
+            Some(crate::records::topology::edge_identity::ReplacedFirstSide {
+                edge_slot: slot,
+                note: slot
+                    .filter(|_| reading != EdgeReading::Plain)
+                    .map(|edge| reading_note(reading, &operand.id, node.state_id, edge)),
+                node_note,
+            });
+    }
+}
+
+/// The operands after the operations `scopes` give the edges of their nodes
+/// back, with the notes of the nodes and those of the first sides.
+pub(crate) struct ReleasedOperands {
+    pub(crate) operands: Vec<crate::records::topology::edge_identity::DesignEdgeOperand>,
+    pub(crate) node_notes: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) first_side_notes: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
+/// Gives the members of the operations `scopes` back the edges of their first
+/// sides.
+pub(crate) fn release_node_edges(
+    operands: &[crate::records::topology::edge_identity::DesignEdgeOperand],
+    scopes: &[&crate::records::feature::scope::DesignParameterScope],
+) -> ReleasedOperands {
+    let keys = scopes
+        .iter()
+        .map(|scope| (crate::ids::native_stream(&scope.id), scope.record_index))
+        .collect::<HashSet<_>>();
+    let mut released = ReleasedOperands {
+        operands: operands.to_vec(),
+        node_notes: Vec::new(),
+        first_side_notes: Vec::new(),
+    };
+    for operand in &mut released.operands {
+        if !keys.contains(&scope_key(operand)) {
+            continue;
+        }
+        if let Some(replaced) = operand.release_node_edge() {
+            released.node_notes.extend(replaced.node_note);
+            released.first_side_notes.extend(replaced.note);
+        }
+    }
+    released
 }
 
 /// Binds the history candidates of `operand` and the edge that its first side

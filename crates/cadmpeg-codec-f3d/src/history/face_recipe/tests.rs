@@ -282,22 +282,33 @@ fn a_recipe_node_with_a_name_without_a_face_is_an_assumption_unless_the_first_si
     }
 }
 
-/// Two members of one operation cannot select the same edge, so a member whose
-/// edge its node alone gives returns to its first side.
+/// Two recipes of one operation cannot select the same edge, so a member whose
+/// edge its node alone gives returns to its first side. A repeated recipe
+/// selects the same edge.
 #[test]
 fn a_node_edge_that_another_member_selects_returns_to_the_first_side() {
-    let program = edge_program(&[&[1, 0, 2], &[1, 3, 0]]);
+    let programs =
+        [[1, 0, 2], [0, 2, 1], [2, 1, 0]].map(|clause| edge_program(&[&clause, &[1, 3, 0]]));
     let none = (None, EdgeReading::Plain);
     let first = (Some(12), EdgeReading::Inferred);
     // The edge of each member, and the first side of each edge of a node.
-    for (edges, first_sides, expected, notes) in [
+    for (recipes, edges, first_sides, expected, notes) in [
         (
+            [0, 1, 2],
             [Some(10), Some(11), None],
             [Some(none), Some(first), None],
             [Some(10), Some(11), None],
             vec![],
         ),
         (
+            [0, 0, 1],
+            [Some(10), Some(10), Some(11)],
+            [Some(none), Some(none), None],
+            [Some(10), Some(10), Some(11)],
+            vec![],
+        ),
+        (
+            [0, 1, 2],
             [Some(10), Some(10), Some(11)],
             [Some(none), Some(first), None],
             [None, Some(12), Some(11)],
@@ -305,6 +316,7 @@ fn a_node_edge_that_another_member_selects_returns_to_the_first_side() {
         ),
         // The edge that one member returns to is the edge of another node.
         (
+            [0, 1, 2],
             [Some(12), Some(10), Some(10)],
             [Some(none), Some(first), None],
             [None, Some(12), Some(10)],
@@ -312,13 +324,15 @@ fn a_node_edge_that_another_member_selects_returns_to_the_first_side() {
         ),
         // The first sides of two members can select one edge.
         (
+            [0, 1, 2],
             [Some(10), Some(10), None],
             [None, None, None],
             [Some(10), Some(10), None],
             vec![],
         ),
     ] {
-        let mut operands = [20, 30, 40].map(|record| edge_operand_at(record, &program));
+        let mut operands = [(20, recipes[0]), (30, recipes[1]), (40, recipes[2])]
+            .map(|(record, recipe): (u32, usize)| edge_operand_at(record, &programs[recipe]));
         for (operand, edge) in operands.iter_mut().zip(edges) {
             operand.resolved_edge_slot = edge;
         }

@@ -133,6 +133,8 @@ pub(crate) struct Sources<'a> {
 pub(crate) struct Resolved<'a> {
     pub(crate) treatments: Vec<Treatment<'a>>,
     groups: Vec<(&'a DesignConstructionOperandGroup, GroupEdges)>,
+    /// The notes of the treatment of each scope, by the id of the scope.
+    pub(crate) treatment_notes: HashMap<String, Vec<LossNote>>,
 }
 
 /// A scope: its stream and its record index.
@@ -277,6 +279,7 @@ pub(crate) fn resolve<'a>(
     let mut resolved = Resolved {
         treatments: Vec::new(),
         groups: Vec::new(),
+        treatment_notes: HashMap::new(),
     };
     let index = Index::new(sources);
     for scope in sources.scopes {
@@ -292,8 +295,14 @@ pub(crate) fn resolve<'a>(
         };
         match scope.payload() {
             DesignScopePayload::Fillet(_) | DesignScopePayload::Chamfer(_) => {
+                let before = losses.len();
                 let treatment = treatment(ctx, &records, histories, losses)?;
                 resolved.treatments.extend(treatment);
+                if losses.len() > before {
+                    resolved
+                        .treatment_notes
+                        .insert(scope.id.clone(), losses[before..].to_vec());
+                }
             }
             DesignScopePayload::EdgeFlange(_) => {
                 for group in edge_groups() {
@@ -347,6 +356,64 @@ pub(crate) fn resolve<'a>(
         }
     }
     Ok(resolved)
+}
+
+/// The edges of the sets of a fillet or chamfer, with their notes.
+pub(crate) struct TreatmentReading {
+    pub(crate) edges: Vec<GroupEdges>,
+    pub(crate) notes: Vec<LossNote>,
+}
+
+/// Read each fillet and chamfer that has the edge of a recipe node again, from
+/// the first sides of its members alone, by the id of its scope.
+pub(crate) fn first_side_readings(
+    ctx: &DecodeContext<'_>,
+    sources: Sources<'_>,
+    histories: &[AsmHistory],
+) -> Result<HashMap<String, TreatmentReading>, CodecError> {
+    let key = |operand: &DesignEdgeOperand| {
+        let stream = native_stream(&operand.id).map(str::to_owned);
+        (stream, operand.scope_record_index)
+    };
+    let replaced = sources
+        .operands
+        .iter()
+        .filter(|operand| operand.replaced_first_side.is_some())
+        .map(key)
+        .collect::<HashSet<_>>();
+    let mut readings = HashMap::new();
+    if replaced.is_empty() {
+        return Ok(readings);
+    }
+    let mut operands = sources
+        .operands
+        .iter()
+        .filter(|operand| replaced.contains(&key(operand)))
+        .cloned()
+        .collect::<Vec<_>>();
+    for operand in &mut operands {
+        operand.release_node_edge();
+    }
+    let index = Index::new(Sources {
+        operands: &operands,
+        ..sources
+    });
+    for scope in sources.scopes {
+        let stream = native_stream(&scope.id).map(str::to_owned);
+        if !replaced.contains(&(stream, scope.record_index)) {
+            continue;
+        }
+        let records = ScopeRecords {
+            index: &index,
+            scope,
+        };
+        let mut notes = Vec::new();
+        if let Some(treatment) = treatment(ctx, &records, histories, &mut notes)? {
+            let edges = treatment.sets.into_iter().map(|set| set.edges).collect();
+            readings.insert(scope.id.clone(), TreatmentReading { edges, notes });
+        }
+    }
+    Ok(readings)
 }
 
 fn treatment<'a>(

@@ -3,7 +3,7 @@
 use crate::design::edge_resolve::group_edges::{self, GroupEdges};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
+use crate::records::topology::edge_identity::{DesignEdgeOperand, ReplacedFirstSide};
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -69,23 +69,19 @@ fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
         let mut operands = operands.clone();
         operands[0].resolved_edge_slot = resolved;
         let mut losses = Vec::new();
+        let sources = group_edges::Sources {
+            scopes: std::slice::from_ref(&scope),
+            groups: std::slice::from_ref(&group),
+            radius_groups: &[],
+            operands: &operands,
+            identities: &[],
+            vertices: &[],
+            owners: &[],
+            parameters: &[],
+            boundaries: &[],
+        };
         let resolved_groups = crate::test_support::with_decode_context(|ctx| {
-            group_edges::resolve(
-                ctx,
-                group_edges::Sources {
-                    scopes: std::slice::from_ref(&scope),
-                    groups: std::slice::from_ref(&group),
-                    radius_groups: &[],
-                    operands: &operands,
-                    identities: &[],
-                    vertices: &[],
-                    owners: &[],
-                    parameters: &[],
-                    boundaries: &[],
-                },
-                &[],
-                &mut losses,
-            )
+            group_edges::resolve(ctx, sources, &[], &mut losses)
         })
         .unwrap()
         .into_groups();
@@ -106,6 +102,31 @@ fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
             assert_eq!(slots, &[10, 11]);
             assert!(unresolved.is_empty());
         }
+        // An edge that the node of a member gives leaves the first sides, which
+        // read the whole deleted set.
+        operands[0].replaced_first_side = Some(ReplacedFirstSide {
+            edge_slot: None,
+            note: None,
+            node_note: None,
+        });
+        let readings = crate::test_support::with_decode_context(|ctx| {
+            let sources = group_edges::Sources {
+                operands: &operands,
+                scopes: std::slice::from_ref(&scope),
+                groups: std::slice::from_ref(&group),
+                radius_groups: &[],
+                identities: &[],
+                vertices: &[],
+                owners: &[],
+                parameters: &[],
+                boundaries: &[],
+            };
+            group_edges::first_side_readings(ctx, sources, &[])
+        })
+        .unwrap();
+        let reading = &readings[&scope.id];
+        assert_eq!(reading.edges[0].complete(), Some((7, &[10, 11][..])));
+        assert_eq!(reading.notes.len(), 1);
         assert_eq!(losses.len(), expected_notes);
         if expected_notes == 1 {
             assert_eq!(losses[0],

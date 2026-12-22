@@ -1646,7 +1646,7 @@ fn named_history(id: &str, output: AsmHistoricalTopology) -> crate::history_reco
 
 /// The fixture history under `id` from state 1 with `input` to state 2 with
 /// `output`.
-fn history_between(
+pub(in crate::history) fn history_between(
     id: &str,
     input: AsmHistoricalTopology,
     output: AsmHistoricalTopology,
@@ -1758,5 +1758,68 @@ fn a_fillet_binds_from_the_transition_of_its_scope() {
     assert_eq!(slots(&edges), ["17"]);
     assert!(bindings.inferred_scope_histories.is_empty());
 }
+
+/// The edges 17 and 18 take the blends of the fillet, and its transition also
+/// deletes edge 19.
+#[test]
+fn a_node_edge_outside_the_blends_gives_way_to_the_first_sides() {
+    use crate::design::edge_resolve::group_edges::{GroupEdges, TreatmentReading};
+    let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
+    let scope = scope(42);
+    let groups = [group(42, &[7, 8])];
+    let partial = |slot| GroupEdges::State {
+        state_id: 1,
+        slots: vec![slot],
+        unresolved: vec!["f3d:Design/BulkStream.dat:operand#8".into()],
+        inferred: false,
+    };
+    let both = GroupEdges::state(1, [17, 18]);
+    for (node, first_side, expected, rebound) in [
+        (partial(19), GroupEdges::Unread, both.clone(), true),
+        (
+            GroupEdges::state(1, [17, 19]),
+            partial(17),
+            both.clone(),
+            true,
+        ),
+        // The first side contradicts the blends too.
+        (partial(19), partial(19), partial(19), false),
+        // The node agrees with the blends.
+        (partial(18), GroupEdges::Unread, both.clone(), false),
+    ] {
+        let mut sets = treatments::sets(&fillet(native(), three_mm()), &feature, &scope, &groups);
+        sets[0].edges = node;
+        let mut treatments = [Treatment {
+            scope: &scope,
+            sets,
+            feature: feature.clone(),
+            fillet: true,
+        }];
+        let mut histories = [named_history("f3d:history", two_blends())];
+        let scope_histories = std::collections::HashMap::new();
+        let mut bindings =
+            super::bind_treatment_edges(&mut treatments, &mut histories, &scope_histories);
+        let note = F3dLossCode::HistoricalEdgeSelectionInferred.note("first side");
+        let reading = TreatmentReading {
+            edges: vec![first_side],
+            notes: vec![note.clone()],
+        };
+        let scopes = super::rebind_from_first_sides(
+            &mut treatments,
+            &mut histories,
+            &scope_histories,
+            [(scope.id.clone(), reading)].into(),
+            &mut bindings,
+        );
+        assert_eq!(treatments[0].sets[0].edges, expected);
+        assert_eq!(scopes.len(), usize::from(rebound));
+        assert_eq!(bindings.notes.contains(&note), rebound);
+        assert_eq!(
+            bindings.equal_radius_blend_groups.contains(GROUP_ID),
+            expected == both
+        );
+    }
+}
+
 mod covering;
 mod rerecorded_carrier;

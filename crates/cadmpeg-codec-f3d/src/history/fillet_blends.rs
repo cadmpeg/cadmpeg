@@ -7,10 +7,11 @@ use super::blend_spine::{
     CylinderAxis, EdgeGeometry, SurfaceIndex,
 };
 use crate::design::edge_resolve::group_edges::{
-    GroupEdges, Treatment, TreatmentSet, TreatmentSize,
+    GroupEdges, Treatment, TreatmentReading, TreatmentSet, TreatmentSize,
 };
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory};
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -646,7 +647,7 @@ pub(super) fn bind_fillet_groups(
         .zip(&edges)
         .all(|(set, slots)| agrees(&set.edges, previous_state_id, slots))
     {
-        return GroupBinding::Unbound;
+        return GroupBinding::Refused;
     }
     let found = blends
         .iter()
@@ -717,11 +718,14 @@ pub(super) fn bind_fillet_groups(
     }
 }
 
-/// What `bind_fillet_groups` bound from one transition.
+/// What `bind_fillet_groups` or `bind_chamfer_groups` bound from one transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GroupBinding {
     /// No group binds.
     Unbound,
+    /// No group binds, because the edges of a set disagree with its blends or
+    /// bevels.
+    Refused,
     /// A group binds, and no blend of the transition takes the covering
     /// reading.
     Bound,
@@ -820,6 +824,9 @@ pub(crate) struct TreatmentBlendBindings {
     /// Each unbound scope that took the one history in which its edges
     /// resolve, with that history's id.
     pub(crate) inferred_scope_histories: Vec<(String, String)>,
+    /// The positions of the treatments whose edges disagree with the blends or
+    /// bevels of their transition.
+    pub(crate) refused: Vec<usize>,
 }
 
 /// Bind the edges of each fillet from the blend faces of its transition and
@@ -952,7 +959,7 @@ pub(crate) fn bind_treatment_edges(
         for (position, candidate, sets, local_notes, binding) in batch {
             match candidate {
                 None => {
-                    primary_results.insert(position, (sets, local_notes));
+                    primary_results.insert(position, (sets, local_notes, binding));
                 }
                 Some(idx) => {
                     candidate_results
@@ -965,6 +972,7 @@ pub(crate) fn bind_treatment_edges(
     }
     let mut notes = Vec::new();
     let mut inferred_scope_histories = Vec::new();
+    let mut refused = Vec::new();
     for (position, ((treatment, state), candidates)) in treatments
         .iter_mut()
         .zip(states)
@@ -972,9 +980,12 @@ pub(crate) fn bind_treatment_edges(
         .enumerate()
     {
         if state.is_some() {
-            if let Some((sets, mut primary_notes)) = primary_results.remove(&position) {
+            if let Some((sets, mut primary_notes, binding)) = primary_results.remove(&position) {
                 treatment.sets = sets;
                 notes.append(&mut primary_notes);
+                if binding == GroupBinding::Refused {
+                    refused.push(position);
+                }
             }
             continue;
         }
@@ -989,13 +1000,13 @@ pub(crate) fn bind_treatment_edges(
             let Some(state) = candidates.get(candidate) else {
                 continue;
             };
-            if binding == GroupBinding::BoundOverlapping {
+            if !matches!(binding, GroupBinding::Bound | GroupBinding::BoundCovering) {
                 continue;
             }
             let every_set_historical = sets
                 .iter()
                 .all(|set| matches!(set.edges, GroupEdges::State { .. }));
-            if binding != GroupBinding::Unbound && every_set_historical {
+            if every_set_historical {
                 resolved.push((
                     state.history,
                     sets,
@@ -1050,7 +1061,53 @@ pub(crate) fn bind_treatment_edges(
         notes,
         equal_radius_blend_groups,
         inferred_scope_histories,
+        refused,
     }
+}
+
+/// Bind each refused treatment of `bindings` again with the edges that the
+/// first sides of its members give in `readings`. The blends and bevels of a
+/// transition name exactly the treated edges, so a node edge that contradicts
+/// them names a like-named copy. Returns the scopes that take the first sides.
+pub(crate) fn rebind_from_first_sides<'a>(
+    treatments: &mut [Treatment<'a>],
+    histories: &mut [AsmHistory],
+    scope_histories: &HashMap<String, String>,
+    mut readings: HashMap<String, TreatmentReading>,
+    bindings: &mut TreatmentBlendBindings,
+) -> Vec<&'a DesignParameterScope> {
+    let mut trials = Vec::new();
+    let mut sources = Vec::new();
+    for &position in &bindings.refused {
+        let Some(reading) = readings.remove(&treatments[position].scope.id) else {
+            continue;
+        };
+        let mut trial = treatments[position].clone();
+        for (set, edges) in trial.sets.iter_mut().zip(reading.edges) {
+            set.edges = edges;
+        }
+        trials.push(trial);
+        sources.push((position, reading.notes));
+    }
+    if trials.is_empty() {
+        return Vec::new();
+    }
+    let rebound = bind_treatment_edges(&mut trials, histories, scope_histories);
+    let refused = rebound.refused.into_iter().collect::<HashSet<_>>();
+    let mut scopes = Vec::new();
+    for (index, (trial, (position, notes))) in trials.into_iter().zip(sources).enumerate() {
+        if refused.contains(&index) {
+            continue;
+        }
+        scopes.push(trial.scope);
+        treatments[position].sets = trial.sets;
+        bindings.notes.extend(notes);
+    }
+    bindings.notes.extend(rebound.notes);
+    bindings
+        .equal_radius_blend_groups
+        .extend(rebound.equal_radius_blend_groups);
+    scopes
 }
 
 /// Bind the sets of a fillet or chamfer from the blends or bevels of its
@@ -1079,4 +1136,4 @@ fn bind_treatment_groups(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
