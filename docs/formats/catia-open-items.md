@@ -178,15 +178,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** The current owner-first head interpretation groups records by runtime class. The paired definition suffix identifies that class; the next head operand selects the owner. Compact references and escaped `80` references use different identity encodings. Applying a one-based correction to the escaped form selects the wrong owner or a sketch itself.
 
-### DI-30. Source-schema selector indexing
+### DI-30. Value-block selector indexing and value-program owners
 
-**Question.** Which source-schema identity and catalog index does each compact or fixed-width selector use, and how does a selected value program bind to its owner?
+**Question.** Is the fixed-width ordinal of a `7C0B` value-block selector zero-based or one-based, and how does a selected value program bind to its owner?
 
-**Known.** `catia.md` §7.3 defines the current fixed-width selector lookup and the value-chain productions. Tolerance scalar candidates can carry compact definition bytes `F3 F4`. Reading each byte as a one-based identity selects the entries `LENGTH` and `TolNumValue` of the associated catalog. Under the same interpretation, a fixed selector `324` on a tolerance scalar selects `RefTolNumValue`.
+**Known.** `catia.md` §7.4 reads the stored `7C0B` ordinal as zero-based, with an absent-schema sentinel equal to the entry population. Every fixed-width schema selector in a `7C05` or `7C0A` record is one-based. Under a one-based `7C0B` reading, the key that recurs across the entity groups of a value block selects `VPGlobal`, and a stored ordinal equal to the population selects the last catalog entry. Tolerance scalar candidates can carry compact definition bytes `F3 F4`. Reading each byte as a one-based identity selects the entries `LENGTH` and `TolNumValue` of the associated catalog.
 
-**Need.** Resolve complete selector and value-program framing across definition, value, and suffix fields. Preserve each decoded scalar and its source owner when changing a lookup. Establish contextual entity-reference encoding independently of schema indexing.
+**Need.** Save one part with a visible body, hide that body, and save again. Compare the changed `7C0B` group: its key gives the ordinal base of `VPGlobal`, and a key equal to the population shows whether an absent-schema form exists. For the owner binding, change one tolerance magnitude between two saves and compare the definition, value, and suffix fields of the changed scalar with the records that reference it.
 
-**Conflict.** The current lookup selects the catalog entry at the stored fixed-width ordinal. The one-based interpretation selects the preceding entry and gives scalar-compatible roles for these controls. A partial change also alters the number of selectors in a definition and changes downstream value-chain admission.
+**Conflict.** The zero-based `7C0B` reading selects the entry after `VPGlobal` for the same keys, and the absent-schema sentinel has the value of the last one-based ordinal.
 
 ### DI-31. Non-semantic feature control frame content
 

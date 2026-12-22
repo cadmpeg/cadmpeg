@@ -743,7 +743,6 @@ fn scoped_standalone_definition_chains_stay_native() {
         "PRTSketch",
         "CurrentFeature",
         "EndLimit",
-        "Angle",
         "Real",
     ]));
     let result = decode(outer_container_catpart(&stream).0);
