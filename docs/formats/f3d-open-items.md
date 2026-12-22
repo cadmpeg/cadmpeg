@@ -104,7 +104,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-4237A. Body appearance and default face colour in body-presentation records of the other type versions
 
-**Question.** In a body-presentation record of a type version other than `15`, `16`, `18`, and `19`, does the last visual token name the appearance that the body shows? In a type version other than `18` and `19`, does the colour `(0, 0, 0, 1)` of a face entry state no colour? When the physical-material library id follows the last visual token, which member states whether the appearance is that of the material or set on the body?
+**Question.** In a body-presentation record of a type version other than `15`, `16`, `18`, and `19`, does the last visual token name the appearance that the body shows? In the same other type versions, does the colour `(0, 0, 0, 1)` of a face entry state no colour? When the physical-material library id follows the last visual token, which member states whether the appearance is that of the material or set on the body?
 
 **Known.** `f3d.md` §3.1 "The named-owner form uses" gives the pair and its meaning, and `f3d.md` §3.2 "Legacy per-face appearance assignments live" gives the face entry. The decoder reads the other versions in the same way and charges `material.body-presentation-version-assumed`. An appearance of the physical-material library that is set on a body can have the library preset of the material and another colour, so the preset does not separate the two cases. The decoder binds the appearance to the body in both cases.
 
@@ -117,6 +117,19 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** `f3d.md` §3.1 "The named-owner form uses" gives the members. The library id can be a GUID or a path. The decoder binds no appearance from such a token. A solved body that then states no appearance charges `material.body-appearance-unread`.
 
 **Need.** A save of a body with an appearance of a user library, a save of a body with a material of a user library, and a save of a body that takes its appearance from such a material, each with the appearance and its source as Fusion shows them.
+
+### DR-4320. Face entries with an inline type GUID, a shader family without a colour, or another library
+
+**Question.** Which appearance and which colour does Fusion show on a face whose entry has one of these forms?
+
+1. An inline-typed reference in a record of type version `15`, `16`, or `17`, and a stored colour other than `(0, 0, 0, 1)`.
+2. An inline-typed reference and the colour `(0, 0, 0, 1)`, in a record of type version `17`, or in one of type version `15` with a shader-family name.
+3. A plain reference, selector-name form `0`, and a shader-family name.
+4. A library id other than the appearance library id `BA5EE55E-9982-449B-9D66-9F036540E140`, or a selector name that its form does not have.
+
+**Known.** `f3d.md` §3.2 "Legacy per-face appearance assignments live" gives the entry. In form 1, Fusion shows an appearance of its own on each face that carries the GUID of an entry, and the stored colour is the base colour of the appearance that the visual token names. Fusion gives one name and one colour to the different appearances with selector `PrismOpaque` in such a design, also where it shows them on bodies. The decoder reads forms 1 to 3 as the other entries and charges `material.body-presentation-version-assumed`. In these forms, an entry whose colour differs from the base colour of its appearance is not read. The decoder does not read form 4, nor an inline-typed reference in a record of another type version. A face with an entry that is not read charges `material.face-appearance-unread`.
+
+**Need.** The display colour of the faces of a design of form 1, seen in the viewport. The appearance and its colour, as Fusion shows them, for painted faces with an entry of form 2, form 3, and each library and selector of form 4.
 
 ### DR-1014. Order of a body-override appearance and the body's material assignment
 

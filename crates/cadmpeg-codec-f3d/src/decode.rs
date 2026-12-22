@@ -6821,7 +6821,7 @@ pub(crate) fn unread_face_appearance_loss(
     }
     (!faces.is_empty()).then(|| {
         F3dLossCode::FaceAppearanceUnread.note(format!(
-            "{} face(s) have an appearance entry that is not read: the version of its record, its library, or its selector has no known meaning, or its colour differs from that of its appearance (@DR@). The entries remain in the source image.",
+            "{} face(s) have an appearance entry that is not read: the version of its record, its library, or its selector has no known meaning, or its colour differs from that of its appearance (DR-4320). The entries remain in the source image.",
             faces.len()
         ))
     })

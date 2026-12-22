@@ -23,6 +23,7 @@ mod emboss_operands;
 mod encode_sets;
 mod external_placement;
 mod f30_placements;
+mod face_appearances;
 mod feature_input_geometry;
 mod fusion_box_primitives;
 mod fusion_circular_patterns;

@@ -1261,7 +1261,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     if assumed_face_entries != 0 {
         losses.push(F3dLossCode::BodyPresentationVersionAssumed.note(format!(
-            "{assumed_face_entries} face entry or entries of body-presentation records have an inline type GUID, or a shader family and no stored colour, in a combination for which that they set the appearance of the face is assumed (@DR@)."
+            "{assumed_face_entries} face entry or entries of body-presentation records have an inline type GUID, or a shader family and no stored colour, in a combination for which that they set the appearance of the face is assumed (DR-4320)."
         )));
     }
     if assumed_default_colors != 0 {

@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The appearance that a face takes from an entry of a body-presentation
+//! record.
+
+use cadmpeg_ir::appearance::AppearanceTarget;
+
+use super::decode;
+use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
+use crate::test_support::appearance_fixture::{f3d_with_painted_face, FaceEntry, FACE_GUID};
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_face_material_smbh;
+
+const VISUAL: &str = "00000000-2222-3333-4444-555555555555";
+const PROTEIN_ASSET_MANAGER: &str = "2C54F6D6-5C2B-4C4A-89A2-2AB486EF152D";
+/// The colour of the generated appearance.
+const SHOWN: [f32; 3] = [0.1, 0.2, 0.3];
+
+const PLAIN: FaceEntry = FaceEntry::new(VISUAL);
+const PLAIN_EDITED: FaceEntry = FaceEntry {
+    selector: "PrismOpaque",
+    ..PLAIN
+};
+const PLAIN_COLORED: FaceEntry = FaceEntry {
+    form: 1,
+    color: SHOWN,
+    ..PLAIN_EDITED
+};
+const TYPED: FaceEntry = typed(PLAIN);
+const TYPED_EDITED: FaceEntry = typed(PLAIN_EDITED);
+const TYPED_COLORED: FaceEntry = typed(PLAIN_COLORED);
+
+const fn typed(entry: FaceEntry) -> FaceEntry {
+    FaceEntry {
+        type_guid: Some(PROTEIN_ASSET_MANAGER),
+        ..entry
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Reading {
+    /// The face takes the appearance and its colour.
+    Shown,
+    /// As `Shown`, with a loss that names the assumption.
+    Assumed,
+    /// The face states nothing, and a loss says so.
+    Unread,
+}
+
+/// What the generated face states for `entry` in a record of type version
+/// `version`.
+fn reading(entry: &FaceEntry, version: u32) -> Reading {
+    let result = decode(f3d_with_painted_face(
+        &synthetic_geometry_with_face_material_smbh(FACE_GUID),
+        entry,
+        version,
+    ));
+    let ir = result.ir();
+    let losses = |code: &str, text: &str| {
+        let losses = &result.report().losses;
+        losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == code && loss.message.contains(text))
+            .count()
+    };
+    let assumed = losses("material.body-presentation-version-assumed", "(DR-4320)");
+    let unread = losses("material.face-appearance-unread", "1 face(s)");
+    let [face] = ir.geometry.faces.as_slice() else {
+        panic!("one generated face")
+    };
+    let bound = ir.model.appearance_bindings.iter().any(|binding| {
+        matches!(&binding.target.entity, AppearanceTarget::Face(target) if *target == face.id)
+            && ir.model.appearances.iter().any(|appearance| {
+                appearance.id == binding.appearance
+                    && appearance.visual_guid.as_deref() == Some(VISUAL)
+            })
+    });
+    let shown = face.color.is_some_and(|color| {
+        [color.r(), color.g(), color.b()]
+            .into_iter()
+            .zip(SHOWN)
+            .all(|(stated, shown)| (stated - f64::from(shown)).abs() < 1.0e-6)
+    });
+    match (bound, shown, assumed, unread) {
+        (true, true, 0, 0) => Reading::Shown,
+        (true, true, 1, 0) => Reading::Assumed,
+        (false, false, 0, 1) => {
+            assert_eq!(face.color, None);
+            Reading::Unread
+        }
+        other => panic!("binding, colour, assumed, unread: {other:?}"),
+    }
+}
+
+#[test]
+fn an_entry_with_a_type_guid_paints_its_face_in_versions_15_to_17() {
+    for (version, entry, expected) in [
+        (15, TYPED, Reading::Shown),
+        (16, TYPED, Reading::Shown),
+        (17, TYPED, Reading::Assumed),
+        (15, TYPED_EDITED, Reading::Assumed),
+        (16, TYPED_EDITED, Reading::Shown),
+        (17, TYPED_EDITED, Reading::Assumed),
+        (15, TYPED_COLORED, Reading::Assumed),
+        (16, TYPED_COLORED, Reading::Assumed),
+        (17, TYPED_COLORED, Reading::Assumed),
+    ] {
+        assert_eq!(
+            reading(&entry, version),
+            expected,
+            "version {version}, form {}, {}",
+            entry.form,
+            entry.selector
+        );
+    }
+}
+
+#[test]
+fn an_entry_with_a_type_guid_in_another_version_is_charged() {
+    for version in [13, 14, 18, 19, 20] {
+        for entry in [TYPED, TYPED_COLORED] {
+            assert_eq!(
+                reading(&entry, version),
+                Reading::Unread,
+                "version {version}"
+            );
+        }
+    }
+}
+
+/// The colour of an entry whose reading is assumed confirms its appearance.
+#[test]
+fn an_entry_with_another_colour_than_its_appearance_is_charged() {
+    let entry = FaceEntry {
+        color: [0.1, 0.2, 0.4],
+        ..TYPED_COLORED
+    };
+    for version in [15, 16, 17] {
+        assert_eq!(
+            reading(&entry, version),
+            Reading::Unread,
+            "version {version}"
+        );
+    }
+}
+
+#[test]
+fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
+    let user_library = FaceEntry {
+        library: "9A127FB1-0000-4000-8000-000000000000",
+        ..PLAIN
+    };
+    let material_library = FaceEntry {
+        library: PHYSICAL_MATERIAL_LIBRARY_ID,
+        ..PLAIN
+    };
+    let other_form = FaceEntry { form: 2, ..PLAIN };
+    for (entry, expected) in [
+        (PLAIN, Reading::Shown),
+        (PLAIN_COLORED, Reading::Shown),
+        (PLAIN_EDITED, Reading::Assumed),
+        (user_library, Reading::Unread),
+        (material_library, Reading::Unread),
+        (other_form, Reading::Unread),
+    ] {
+        assert_eq!(
+            reading(&entry, 19),
+            expected,
+            "form {}, {}, {}",
+            entry.form,
+            entry.library,
+            entry.selector
+        );
+    }
+}
