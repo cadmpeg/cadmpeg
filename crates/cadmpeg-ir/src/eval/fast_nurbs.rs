@@ -136,6 +136,8 @@ struct AxisBasis<const N: usize> {
     /// The basis values, then its first and second derivatives through the
     /// order asked for.
     levels: [[f64; N]; 3],
+    /// Whether `levels[1]` caches Cox-de Boor step ratios for deferred slope computation.
+    ratios_cached: bool,
 }
 
 const BASIS_MIN_BITS: u64 = BASIS_RANGE[0].to_bits();
@@ -192,6 +194,7 @@ impl<const N: usize> AxisBasis<N> {
         degree: 0,
         steps: 0,
         levels: [[0.0; N]; 3],
+        ratios_cached: false,
     };
 
     /// Fast basis evaluation using closed-form Bernstein polynomials on Bézier
@@ -217,10 +220,14 @@ impl<const N: usize> AxisBasis<N> {
             bspline_span_hinted(knots, degree, count, t, span_hint)?
         };
         let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
-        if self.try_fill_bezier::<ORDER, SAVE_LOWER>(window, span, degree, t, steps) {
+        if self.try_fill_bezier::<ORDER, SAVE_LOWER>(window, span, degree, t, steps, charged) {
             return Some(());
         }
-        self.fill_from_window::<ORDER, SAVE_LOWER>(window, span, degree, t, steps)
+        if charged {
+            self.fill_from_window::<ORDER, SAVE_LOWER, true>(window, span, degree, t, steps)
+        } else {
+            self.fill_from_window::<ORDER, SAVE_LOWER, false>(window, span, degree, t, steps)
+        }
     }
 
     #[inline]
@@ -231,6 +238,7 @@ impl<const N: usize> AxisBasis<N> {
         degree: usize,
         t: f64,
         steps: usize,
+        exact_bits: bool,
     ) -> bool {
         let (low, high) = match degree {
             2 if window[1] == window[2] && window[3] == window[4] => (window[2], window[3]),
@@ -247,9 +255,9 @@ impl<const N: usize> AxisBasis<N> {
             return false;
         }
         let width = high - low;
-        // Restrict to unit and exact power-of-two spans so `1.0 / width` is
-        // exact and every basis/derivative bit matches Cox-de Boor.
-        if !width.is_normal() || width.to_bits().trailing_zeros() < 52 {
+        // Keep bit-exact power-of-two spans when WorkBudget counts exact replays;
+        // admit any finite normal-width span otherwise.
+        if !width.is_normal() || (exact_bits && width.to_bits().trailing_zeros() < 52) {
             return false;
         }
         let right = high - t;
@@ -352,6 +360,7 @@ impl<const N: usize> AxisBasis<N> {
         self.span = span;
         self.degree = degree;
         self.steps = steps;
+        self.ratios_cached = false;
         true
     }
 
@@ -376,11 +385,11 @@ impl<const N: usize> AxisBasis<N> {
             bspline_span_hinted(knots, degree, count, t, span_hint)?
         };
         let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
-        self.fill_from_window::<ORDER, true>(window, span, degree, t, steps)
+        self.fill_from_window::<ORDER, true, true>(window, span, degree, t, steps)
     }
 
     #[inline]
-    fn fill_from_window<const ORDER: usize, const SAVE_LOWER: bool>(
+    fn fill_from_window<const ORDER: usize, const SAVE_LOWER: bool, const EXACT_BITS: bool>(
         &mut self,
         window: &[f64],
         span: usize,
@@ -449,17 +458,29 @@ impl<const N: usize> AxisBasis<N> {
                 if ORDER >= 2 {
                     curvatures[0] = 1.0;
                 }
-                cox_de_boor_step_const::<1>(values, &right_d, &left_d)?;
+                let r1 = cox_de_boor_step_const::<1>(values, &right_d, &left_d)?;
                 if ORDER >= 1 || (SAVE_LOWER && N == CUBIC_SUPPORT) {
                     slopes[0] = values[0];
                     slopes[1] = values[1];
                 }
-                cox_de_boor_step_const::<2>(values, &right_d, &left_d)?;
+                let r2 = cox_de_boor_step_const::<2>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
-                    differentiate_window_const::<2>(window, slopes)?;
+                    if EXACT_BITS {
+                        differentiate_window_const::<2>(window, slopes)?;
+                    } else {
+                        slopes_from_ratios::<2>(window, &r2, slopes)?;
+                    }
+                } else if !EXACT_BITS && SAVE_LOWER && N == CUBIC_SUPPORT {
+                    slopes[0] = r2[0];
+                    slopes[1] = r2[1];
+                    self.ratios_cached = true;
                 }
                 if ORDER >= 2 {
-                    differentiate_window_const::<1>(&window[1..], curvatures)?;
+                    if EXACT_BITS {
+                        differentiate_window_const::<1>(&window[1..], curvatures)?;
+                    } else {
+                        slopes_from_ratios::<1>(&window[1..], &r1, curvatures)?;
+                    }
                     differentiate_window_const::<2>(window, curvatures)?;
                 }
             }
@@ -481,18 +502,31 @@ impl<const N: usize> AxisBasis<N> {
                     curvatures[0] = values[0];
                     curvatures[1] = values[1];
                 }
-                cox_de_boor_step_const::<2>(values, &right_d, &left_d)?;
+                let r2 = cox_de_boor_step_const::<2>(values, &right_d, &left_d)?;
                 if ORDER >= 1 || (SAVE_LOWER && N == CUBIC_SUPPORT) {
                     slopes[0] = values[0];
                     slopes[1] = values[1];
                     slopes[2] = values[2];
                 }
-                cox_de_boor_step_const::<3>(values, &right_d, &left_d)?;
+                let r3 = cox_de_boor_step_const::<3>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
-                    differentiate_window_const::<3>(window, slopes)?;
+                    if EXACT_BITS {
+                        differentiate_window_const::<3>(window, slopes)?;
+                    } else {
+                        slopes_from_ratios::<3>(window, &r3, slopes)?;
+                    }
+                } else if !EXACT_BITS && SAVE_LOWER && N == CUBIC_SUPPORT {
+                    slopes[0] = r3[0];
+                    slopes[1] = r3[1];
+                    slopes[2] = r3[2];
+                    self.ratios_cached = true;
                 }
                 if ORDER >= 2 {
-                    differentiate_window_const::<2>(&window[1..], curvatures)?;
+                    if EXACT_BITS {
+                        differentiate_window_const::<2>(&window[1..], curvatures)?;
+                    } else {
+                        slopes_from_ratios::<2>(&window[1..], &r2, curvatures)?;
+                    }
                     differentiate_window_const::<3>(window, curvatures)?;
                 }
             }
@@ -668,11 +702,37 @@ impl<const N: usize> AxisBasis<N> {
 }
 
 #[inline]
+fn slopes_from_ratios<const DEGREE: usize>(
+    window: &[f64],
+    ratios: &[f64; DEGREE],
+    level: &mut [f64],
+) -> Option<()> {
+    let degree_real = f64_from_index(DEGREE)?;
+    if !(window[DEGREE] - window[0]).is_finite()
+        || !(window[2 * DEGREE + 1] - window[DEGREE + 1]).is_finite()
+    {
+        return None;
+    }
+    let mut left = 0.0;
+    for (local, &ratio) in ratios.iter().enumerate() {
+        let right = degree_real * ratio;
+        if !right.is_finite() {
+            return None;
+        }
+        level[local] = left - right;
+        left = right;
+    }
+    level[DEGREE] = left;
+    Some(())
+}
+
+#[inline]
 fn cox_de_boor_step_const<const J: usize>(
     values: &mut [f64],
     right_d: &[f64],
     left_d: &[f64],
-) -> Option<()> {
+) -> Option<[f64; J]> {
+    let mut ratios = [0.0; J];
     let mut saved = 0.0;
     for r in 0..J {
         let value = values[r];
@@ -689,13 +749,14 @@ fn cox_de_boor_step_const<const J: usize>(
             if !ratio.is_finite() || ratio.abs() <= f64::MIN_POSITIVE {
                 return None;
             }
+            ratios[r] = ratio;
             [normal_product(ratio, right)?, normal_product(ratio, left)?]
         };
         values[r] = saved + right_term;
         saved = left_term;
     }
     values[J] = saved;
-    Some(())
+    Some(ratios)
 }
 
 #[inline]
@@ -826,6 +887,7 @@ pub(super) struct FastPointCache {
     pub(super) v_values: [f64; CUBIC_SUPPORT],
     pub(super) u_lower: [f64; CUBIC_SUPPORT],
     pub(super) v_lower: [f64; CUBIC_SUPPORT],
+    pub(super) ratios_cached: [bool; 2],
     pub(super) point_sum: Lanes,
     pub(super) reference: [f64; 3],
 }
@@ -1993,6 +2055,7 @@ fn grid_lanes_with<
             v_values,
             u_lower,
             v_lower,
+            ratios_cached: [u_basis.ratios_cached, v_basis.ratios_cached],
             point_sum: sums[POINT],
             reference,
         })
@@ -2016,7 +2079,20 @@ fn grid_lanes_with<
 
 /// Differentiate a cached lower-degree basis matching `AxisBasis::fill_fast`.
 #[inline]
-fn differentiate_cached_axis(window: &[f64], degree: usize, level: &mut [f64]) -> Option<()> {
+fn differentiate_cached_axis(
+    window: &[f64],
+    degree: usize,
+    level: &mut [f64],
+    ratios_cached: bool,
+    exact_bits: bool,
+) -> Option<()> {
+    if ratios_cached {
+        return match degree {
+            2 => slopes_from_ratios::<2>(window, &[level[0], level[1]], level),
+            3 => slopes_from_ratios::<3>(window, &[level[0], level[1], level[2]], level),
+            _ => None,
+        };
+    }
     let (low, high) = match degree {
         2 if window[1] == window[2] && window[3] == window[4] => (window[2], window[3]),
         3 if window[1] == window[2]
@@ -2037,7 +2113,7 @@ fn differentiate_cached_axis(window: &[f64], degree: usize, level: &mut [f64]) -
     };
     if low.is_finite() && high.is_finite() && low < high {
         let width = high - low;
-        if width.is_normal() && width.to_bits().trailing_zeros() >= 52 {
+        if width.is_normal() && (!exact_bits || width.to_bits().trailing_zeros() >= 52) {
             let inv = 1.0 / width;
             if inv.is_normal() {
                 match degree {
@@ -2086,7 +2162,13 @@ pub(super) fn surface_first_from_cached(
         let u_window = surface
             .u_knots()
             .get(u_span.checked_sub(u_deg)?..=u_span.checked_add(u_deg + 1)?)?;
-        differentiate_cached_axis(u_window, u_deg, &mut u_slopes)?;
+        differentiate_cached_axis(
+            u_window,
+            u_deg,
+            &mut u_slopes,
+            cache.ratios_cached[0],
+            charged,
+        )?;
         for &value in &u_slopes[..=u_deg] {
             if !in_basis_range_or_zero(value) {
                 return None;
@@ -2100,7 +2182,13 @@ pub(super) fn surface_first_from_cached(
         let v_window = surface
             .v_knots()
             .get(v_span.checked_sub(v_deg)?..=v_span.checked_add(v_deg + 1)?)?;
-        differentiate_cached_axis(v_window, v_deg, &mut v_slopes)?;
+        differentiate_cached_axis(
+            v_window,
+            v_deg,
+            &mut v_slopes,
+            cache.ratios_cached[1],
+            charged,
+        )?;
         for &value in &v_slopes[..=v_deg] {
             if !in_basis_range_or_zero(value) {
                 return None;
