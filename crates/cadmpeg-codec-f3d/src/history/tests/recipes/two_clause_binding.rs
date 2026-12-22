@@ -545,3 +545,31 @@ fn an_executed_patch_keeps_the_edge_that_counting_design_references_selects() {
         assert_eq!(operand.resolved_edge_slot, Some(expected), "{kind:?}");
     }
 }
+
+#[test]
+fn an_edge_in_each_of_two_terminal_states_binds_nothing() {
+    let topology = topology([21, TARGET, 23, 24]);
+    for kind in KINDS {
+        let bind = |states: &[(i64, &AsmHistoricalTopology)]| {
+            let mut records = decoded(kind.clone());
+            let references = &mut records.operand.recipe_references;
+            references[0].candidate_edges =
+                vec![EdgeId::mint(format!("f3d:brep:entity#{TARGET}")).unwrap()];
+            references[1].candidate_faces =
+                vec![FaceId::mint(format!("f3d:brep:entity#{FACE}")).unwrap()];
+            crate::history::edge_operand_history::bind_active_edge_operand_for_scope(
+                &mut records.operand,
+                &records.scope,
+                states,
+                &mut crate::history::topology_cache::TopologyQueryCache::default(),
+            )
+            .unwrap();
+            (
+                records.operand.recipe_state_id,
+                records.operand.resolved_edge_slot,
+            )
+        };
+        assert_eq!(bind(&[(1, &topology)]), (Some(1), Some(TARGET)), "{kind:?}");
+        assert_eq!(bind(&[(1, &topology), (4, &topology)]).1, None, "{kind:?}");
+    }
+}
