@@ -392,7 +392,8 @@ pub(crate) struct DesignBodyBinding {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) selector_ordinal: bool,
     /// The record indices of the `Combine`, Remove, and join `Extrude` scopes
-    /// that consume the pair's history-only body, ascending.
+    /// that consume the pair's history-only body, and of the timeline items
+    /// that own such a Remove scope, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) consumers: Vec<u64>,
 }
@@ -520,7 +521,8 @@ pub(crate) struct DesignBodyBindingWire {
     /// The selectors of the pair's blob's body maps are read as ordinals.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) selector_ordinal: bool,
-    /// The record indices of the scopes that consume the history-only body.
+    /// The record indices of the scopes that consume the history-only body,
+    /// and of the timeline items that own them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) consumers: Vec<u64>,
 }
