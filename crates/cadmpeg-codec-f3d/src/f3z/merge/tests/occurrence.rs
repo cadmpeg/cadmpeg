@@ -135,7 +135,9 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
             archive,
             session: &session,
             design: true,
-            decoded: &mut std::collections::BTreeMap::new(),
+            decoded: &mut crate::f3z::session::MemberSource::Predecoded(
+                &mut std::collections::BTreeMap::new(),
+            ),
             stack: vec!["root.f3d".to_owned()],
             members: std::collections::BTreeMap::new(),
             failed: std::collections::BTreeSet::new(),
@@ -1132,6 +1134,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             cadmpeg_ir::codec::DecodeBody::new(DecodeTransfer::at(DecodeDepth::Design, false));
         let mut instance_scopes = crate::f3z::merge::InstanceScopes::new();
         let mut decoded = std::collections::BTreeMap::new();
+        let mut source = crate::f3z::session::MemberSource::Predecoded(&mut decoded);
         let mut scene_sources = crate::scene::Sources::new();
         let mut merger = MergeSession {
             ctx: &ctx,
@@ -1139,7 +1142,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             archive,
             session: &session,
             design: true,
-            decoded: &mut decoded,
+            decoded: &mut source,
             stack: vec!["root.f3d".into()],
             members: std::collections::BTreeMap::from([("member.f3d".into(), member)]),
             failed: std::collections::BTreeSet::new(),

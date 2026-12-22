@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent member decoding and deterministic archive composition.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Condvar, Mutex};
 
 use cadmpeg_core::decode::{
     DecodeArena, DecodeCheckpoint, DecodeContext, DecodeDepth, DecodeTrace, View,
@@ -69,6 +69,224 @@ const MEMBER_WORKERS: usize = 4;
 /// parallel member pre-decode so several large members do not collide.
 const MEMBER_INFLIGHT_WEIGHT_BUDGET: u64 = 128 << 20;
 const MEMBER_INFLIGHT_WEIGHT_WINDOW: usize = 128 << 20;
+
+/// Source of pre-decoded or concurrently streamed member results consumed in
+/// archive DFS order during composition.
+pub(super) enum MemberSource<'a> {
+    Predecoded(&'a mut BTreeMap<String, F3zDecodedMember>),
+    Streaming(&'a StreamingMemberPool<'a>),
+}
+
+impl MemberSource<'_> {
+    fn take(&mut self, id: &str) -> Option<F3zDecodedMember> {
+        match self {
+            Self::Predecoded(map) => map.remove(id),
+            Self::Streaming(pool) => pool.take(id),
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        match self {
+            Self::Predecoded(map) => map.clear(),
+            Self::Streaming(pool) => pool.cancel(),
+        }
+    }
+}
+
+struct PoolState {
+    next_idx: usize,
+    inflight: HashSet<usize>,
+    inflight_bytes: u64,
+    ready: BTreeMap<usize, (F3zDecodedMember, u64)>,
+    ready_bytes: u64,
+    failed: HashSet<usize>,
+    priority: VecDeque<usize>,
+    cancelled: bool,
+}
+
+/// Bounded streaming member-decode pool that prefetches reachable members in
+/// DFS reference order and evicts skipped entries so completed members are
+/// merged and dropped without accumulating the whole archive in memory.
+pub(super) struct StreamingMemberPool<'a> {
+    state: Mutex<PoolState>,
+    cvar: Condvar,
+    order: &'a [String],
+    root_dfs_len: usize,
+    pos_by_path: HashMap<&'a str, usize>,
+    weights: &'a [u64],
+}
+
+impl<'a> StreamingMemberPool<'a> {
+    pub(super) fn new(order: &'a [String], root_dfs_len: usize, weights: &'a [u64]) -> Self {
+        let pos_by_path = order
+            .iter()
+            .enumerate()
+            .map(|(idx, path)| (path.as_str(), idx))
+            .collect();
+        Self {
+            state: Mutex::new(PoolState {
+                next_idx: 0,
+                inflight: HashSet::new(),
+                inflight_bytes: 0,
+                ready: BTreeMap::new(),
+                ready_bytes: 0,
+                failed: HashSet::new(),
+                priority: VecDeque::new(),
+                cancelled: false,
+            }),
+            cvar: Condvar::new(),
+            order,
+            root_dfs_len,
+            pos_by_path,
+            weights,
+        }
+    }
+
+    pub(super) fn worker_loop(&self, session: &F3zSession<'_>, ready_cap: usize) {
+        let lock = || {
+            self.state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        loop {
+            let idx = {
+                let mut state = lock();
+                loop {
+                    if state.cancelled {
+                        return;
+                    }
+                    let mut chosen = None;
+                    while let Some(prio) = state.priority.pop_front() {
+                        if !state.inflight.contains(&prio)
+                            && !state.ready.contains_key(&prio)
+                            && !state.failed.contains(&prio)
+                        {
+                            chosen = Some(prio);
+                            break;
+                        }
+                    }
+                    if let Some(prio) = chosen {
+                        let weight = self.weights[prio];
+                        state.inflight.insert(prio);
+                        state.inflight_bytes = state.inflight_bytes.saturating_add(weight);
+                        break prio;
+                    }
+                    while state.next_idx < self.order.len()
+                        && (state.inflight.contains(&state.next_idx)
+                            || state.ready.contains_key(&state.next_idx)
+                            || state.failed.contains(&state.next_idx))
+                    {
+                        state.next_idx += 1;
+                    }
+                    if state.next_idx >= self.order.len() {
+                        return;
+                    }
+                    let next = state.next_idx;
+                    let weight = self.weights[next];
+                    let active = state.inflight_bytes.saturating_add(state.ready_bytes);
+                    let fits_budget = active == 0
+                        || active
+                            .checked_add(weight)
+                            .is_some_and(|sum| sum <= MEMBER_INFLIGHT_WEIGHT_BUDGET);
+                    if state.ready.len() < ready_cap && fits_budget {
+                        state.next_idx += 1;
+                        state.inflight.insert(next);
+                        state.inflight_bytes = state.inflight_bytes.saturating_add(weight);
+                        break next;
+                    }
+                    state = self
+                        .cvar
+                        .wait(state)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                }
+            };
+            let decoded = session.decode_member(&self.order[idx]);
+            let weight = self.weights[idx];
+            {
+                let mut state = lock();
+                state.inflight.remove(&idx);
+                state.inflight_bytes = state.inflight_bytes.saturating_sub(weight);
+                if !state.cancelled {
+                    match decoded {
+                        Ok(member) => {
+                            state.ready.insert(idx, (member, weight));
+                            state.ready_bytes = state.ready_bytes.saturating_add(weight);
+                        }
+                        Err(_) => {
+                            state.failed.insert(idx);
+                        }
+                    }
+                }
+                self.cvar.notify_all();
+            }
+        }
+    }
+
+    fn take(&self, path: &str) -> Option<F3zDecodedMember> {
+        let &req_pos = self.pos_by_path.get(path)?;
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if req_pos < self.root_dfs_len {
+            let mut evicted = false;
+            while let Some((&first_pos, _)) = state.ready.first_key_value() {
+                if first_pos < req_pos && first_pos < self.root_dfs_len {
+                    if let Some((_, (_, weight))) = state.ready.pop_first() {
+                        state.ready_bytes = state.ready_bytes.saturating_sub(weight);
+                        evicted = true;
+                    }
+                } else {
+                    break;
+                }
+            }
+            if evicted {
+                self.cvar.notify_all();
+            }
+        }
+        loop {
+            if let Some((member, weight)) = state.ready.remove(&req_pos) {
+                state.ready_bytes = state.ready_bytes.saturating_sub(weight);
+                self.cvar.notify_all();
+                return Some(member);
+            }
+            if state.cancelled || state.failed.contains(&req_pos) {
+                return None;
+            }
+            if !state.inflight.contains(&req_pos) {
+                if req_pos >= state.next_idx {
+                    if !state.priority.contains(&req_pos) {
+                        state.priority.push_back(req_pos);
+                        self.cvar.notify_all();
+                    }
+                } else {
+                    return None;
+                }
+            }
+            state = self
+                .cvar
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
+    pub(super) fn cancel(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.cancelled = true;
+        state.ready.clear();
+        state.ready_bytes = 0;
+        self.cvar.notify_all();
+    }
+}
+
+impl Drop for StreamingMemberPool<'_> {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
 
 /// An independent member result, including its report body and resource trace.
 ///
@@ -462,7 +680,7 @@ impl<'a> F3zSession<'a> {
         decoded
     }
 
-    fn member_working_bytes(&self, id: &str) -> u64 {
+    pub(super) fn member_working_bytes(&self, id: &str) -> u64 {
         if let Some(ClassifiedMember::Scanned {
             working_bytes: Some(bytes),
             ..
@@ -508,6 +726,49 @@ impl<'a> F3zSession<'a> {
         }
         reachable.sort_by_key(|&(_, bytes)| std::cmp::Reverse(bytes));
         reachable.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Reachable members in exact DFS `MemberMetadata::references` order
+    /// (deduplicated by first visit), followed by any extra derive-source paths.
+    /// Returns `(order, root_dfs_len)`.
+    pub(super) fn prefetch_order(&self, extra_paths: &[String]) -> (Vec<String>, usize) {
+        let listed = self
+            .members
+            .iter()
+            .map(|member| (member.id.as_str(), member))
+            .collect::<BTreeMap<_, _>>();
+        let mut seen = BTreeSet::new();
+        let mut order = Vec::new();
+        let mut stack = vec![self.model_root.as_str()];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(member) = listed.get(id) else {
+                continue;
+            };
+            if !matches!(
+                self.archive.members.get(id),
+                Some(ClassifiedMember::Scanned { .. })
+            ) {
+                continue;
+            }
+            order.push(id.to_owned());
+            stack.extend(member.references.iter().rev().map(String::as_str));
+        }
+        let root_dfs_len = order.len();
+        for path in extra_paths {
+            if !seen.insert(path.as_str()) {
+                continue;
+            }
+            if matches!(
+                self.archive.members.get(path.as_str()),
+                Some(ClassifiedMember::Scanned { .. })
+            ) {
+                order.push(path.clone());
+            }
+        }
+        (order, root_dfs_len)
     }
 
     /// Composes one result for every listed entry, in any arrival order,
@@ -556,7 +817,7 @@ impl<'a> F3zSession<'a> {
                 "F3Z composition requires every listed member",
             ));
         }
-        super::compose(ctx, self, &mut results)
+        super::compose(ctx, self, &mut MemberSource::Predecoded(&mut results))
     }
 
     /// The decode of member `id` at its traversal position: its result from
@@ -567,10 +828,10 @@ impl<'a> F3zSession<'a> {
         &self,
         ctx: &DecodeContext<'_>,
         id: &str,
-        results: &mut BTreeMap<String, F3zDecodedMember>,
+        results: &mut MemberSource<'_>,
         design: bool,
     ) -> Result<MemberDecoded, CodecError> {
-        if let Some(result) = results.remove(id) {
+        if let Some(result) = results.take(id) {
             let cut = |decoded: &Result<Decoded, CodecError>| {
                 decoded
                     .as_ref()
@@ -603,6 +864,10 @@ impl<'a> F3zSession<'a> {
         self.reexecutions
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.decode_in_context(ctx, id, design)
+    }
+
+    pub(super) fn member_worker_limit() -> usize {
+        cadmpeg_core::parallelism().min(MEMBER_WORKERS)
     }
 
     fn decode_in_context(
@@ -706,7 +971,11 @@ impl F3zSession<'_> {
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<Decoded, CodecError> {
-        super::compose(ctx, self, &mut BTreeMap::new())
+        super::compose(
+            ctx,
+            self,
+            &mut MemberSource::Predecoded(&mut BTreeMap::new()),
+        )
     }
 }
 

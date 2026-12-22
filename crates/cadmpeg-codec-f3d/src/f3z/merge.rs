@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 mod hidden;
 
 use super::archive::ClassifiedMember;
-use super::{F3zDecodedMember, F3zSession};
+use super::F3zSession;
 use crate::container::ContainerScan;
 use crate::decode::joint_descent::{rebind_joint_descent, JointRebind};
 use crate::loss::F3dLossCode;
@@ -41,7 +41,7 @@ pub(super) struct Stated {
 pub(super) fn merge_archive(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
-    decoded: &mut std::collections::BTreeMap<String, F3zDecodedMember>,
+    decoded: &mut super::session::MemberSource<'_>,
     placement: (
         super::session::OperationPoses,
         &mut crate::scene::Sources,
@@ -199,14 +199,14 @@ struct MemberDefinition {
 }
 
 /// State shared by recursive F3Z reference traversal.
-struct MergeSession<'r, 'a> {
+struct MergeSession<'r, 'a, 'm> {
     ctx: &'r DecodeContext<'a>,
     scan: &'r ContainerScan<'a>,
     archive: &'r super::archive::ArchiveSession,
     session: &'r F3zSession<'a>,
     /// Whether the archive delivers design.
     design: bool,
-    decoded: &'r mut std::collections::BTreeMap<String, F3zDecodedMember>,
+    decoded: &'r mut super::session::MemberSource<'m>,
     stack: Vec<String>,
     members: std::collections::BTreeMap<String, MemberDefinition>,
     /// Members given up, by path. A member is given up once, and its one
@@ -223,7 +223,7 @@ struct MergeSession<'r, 'a> {
     linear_tolerances: std::collections::HashMap<String, f64>,
 }
 
-impl MergeSession<'_, '_> {
+impl MergeSession<'_, '_, '_> {
     fn merge(
         &mut self,
         parent_ir: &mut cadmpeg_ir::CadIr,

@@ -141,7 +141,9 @@ fn check_repeated_owners(placements: usize) {
         archive,
         session: &session,
         design: true,
-        decoded: &mut std::collections::BTreeMap::new(),
+        decoded: &mut crate::f3z::session::MemberSource::Predecoded(
+            &mut std::collections::BTreeMap::new(),
+        ),
         stack: vec!["root.f3d".to_owned()],
         members: std::collections::BTreeMap::new(),
         failed: std::collections::BTreeSet::new(),

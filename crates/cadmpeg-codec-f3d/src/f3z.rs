@@ -127,26 +127,72 @@ fn decode_with_compact<'a>(
 ) -> Result<Decoded, CodecError> {
     let mut session = F3zSession::open_scanned(ctx, scan.fork())?;
     session.full_native = full_native;
+    let workers = cadmpeg_core::parallelism();
+    let stream_workers = session::F3zSession::member_worker_limit();
+    if !ctx.container_only() && !crate::f3z_observer::installed() && stream_workers >= 2 {
+        let followed = derives::resolve(ctx, &session)?;
+        let derive_paths = followed.member_paths();
+        let (order, root_dfs_len) = session.prefetch_order(&derive_paths);
+        if order.len() >= 2 {
+            let weights: Vec<u64> = order
+                .iter()
+                .map(|id| session.member_working_bytes(id))
+                .collect();
+            let pool = session::StreamingMemberPool::new(&order, root_dfs_len, &weights);
+            let ready_cap = stream_workers.saturating_mul(2);
+            let pool_ref = &pool;
+            let session_ref = &session;
+            let result = std::thread::scope(|scope| {
+                for _ in 0..stream_workers {
+                    scope.spawn(move || pool_ref.worker_loop(session_ref, ready_cap));
+                }
+                let mut source = session::MemberSource::Streaming(pool_ref);
+                let out =
+                    compose_with_followed(ctx, session_ref, &mut source, Some(followed), workers);
+                pool_ref.cancel();
+                out
+            });
+            return result;
+        }
+    }
     let mut members = if ctx.container_only() {
         std::collections::BTreeMap::new()
     } else {
         session.decode_reachable_members()
     };
-    compose(ctx, &session, &mut members)
+    let mut source = session::MemberSource::Predecoded(&mut members);
+    compose(ctx, &session, &mut source)
 }
 
 fn compose(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
-    members: &mut std::collections::BTreeMap<String, F3zDecodedMember>,
+    members: &mut session::MemberSource<'_>,
 ) -> Result<Decoded, CodecError> {
-    compose_with_workers(ctx, session, members, cadmpeg_core::parallelism())
+    compose_with_followed(ctx, session, members, None, cadmpeg_core::parallelism())
 }
 
+#[cfg(test)]
 fn compose_with_workers(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
     members: &mut std::collections::BTreeMap<String, F3zDecodedMember>,
+    workers: usize,
+) -> Result<Decoded, CodecError> {
+    compose_with_followed(
+        ctx,
+        session,
+        &mut session::MemberSource::Predecoded(members),
+        None,
+        workers,
+    )
+}
+
+fn compose_with_followed(
+    ctx: &DecodeContext<'_>,
+    session: &F3zSession<'_>,
+    members: &mut session::MemberSource<'_>,
+    followed: Option<derives::Followed>,
     workers: usize,
 ) -> Result<Decoded, CodecError> {
     let scan = &session.scan;
@@ -231,7 +277,10 @@ fn compose_with_workers(
         );
     }
 
-    let mut followed = derives::resolve(ctx, session)?;
+    let mut followed = match followed {
+        Some(followed) => followed,
+        None => derives::resolve(ctx, session)?,
+    };
     let (merged, stated) = merge::merge_archive(
         ctx,
         session,

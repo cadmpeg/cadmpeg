@@ -243,7 +243,12 @@ fn archive_session_changed_allowance_decision_reexecutes_member() {
     member.trace = task.take_trace();
     budget.retain_bytes(40, "earlier member output").unwrap();
     let mut results = std::collections::BTreeMap::from([("leaf.f3d".to_owned(), member)]);
-    let _result = session.take_member(&budget, "leaf.f3d", &mut results, false);
+    let _result = session.take_member(
+        &budget,
+        "leaf.f3d",
+        &mut super::MemberSource::Predecoded(&mut results),
+        false,
+    );
     assert_eq!(session.composition_reexecutions(), 1);
 }
 
@@ -269,7 +274,12 @@ fn archive_session_formatted_space_diagnostic_reexecutes_after_relocation() {
     ctx.register_slice(view, range).unwrap();
     let mut results = std::collections::BTreeMap::from([("leaf.f3d".to_owned(), member)]);
     let (decoded, _, _, _, _) = session
-        .take_member(&ctx, "leaf.f3d", &mut results, false)
+        .take_member(
+            &ctx,
+            "leaf.f3d",
+            &mut super::MemberSource::Predecoded(&mut results),
+            false,
+        )
         .unwrap();
     assert_eq!(session.composition_reexecutions(), 1);
     assert!(!decoded
@@ -298,7 +308,12 @@ fn archive_session_rebinds_typed_member_truncation_location() {
     let expected = prior.req_u64_le().unwrap_err().location.space;
     let mut results = std::collections::BTreeMap::from([("leaf.f3d".to_owned(), member)]);
     let error = session
-        .take_member(&ctx, "leaf.f3d", &mut results, false)
+        .take_member(
+            &ctx,
+            "leaf.f3d",
+            &mut super::MemberSource::Predecoded(&mut results),
+            false,
+        )
         .unwrap_err();
     let cadmpeg_core::CodecError::Truncated { location, .. } = error else {
         panic!("expected typed truncation");
@@ -384,7 +399,12 @@ fn reachable_members_decoded_on_workers_compose_without_reexecution() {
         let session = F3dCodec.open_archive(&ctx, view).unwrap();
         let mut members = session.decode_reachable_members_on(workers);
         let ahead = members.keys().cloned().collect::<Vec<_>>();
-        let decoded = super::super::compose(&ctx, &session, &mut members).unwrap();
+        let decoded = super::super::compose(
+            &ctx,
+            &session,
+            &mut super::MemberSource::Predecoded(&mut members),
+        )
+        .unwrap();
         (
             ahead,
             session.composition_reexecutions(),
