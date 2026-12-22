@@ -1199,7 +1199,7 @@ fn split_plane_face_intersects_with_stored_projection_controls() {
 
 #[test]
 fn split_front_plane_keeps_the_side_of_the_stored_front_normal() {
-    for (plane, reversed) in [("Top", false), ("Front", true), ("Right", false)] {
+    for (plane, opposite) in [("Top", false), ("Front", true), ("Right", false)] {
         for front in [false, true] {
             let tool = json!({"parameterId":"tool","queries":[{
                 "btType":"BTMIndividualQuery-138",
@@ -1215,9 +1215,8 @@ fn split_front_plane_keeps_the_side_of_the_stored_front_normal() {
             });
             let result = review::decode(&bytes);
             let mode = &review::design_operation(result.ir(), "Corner round")["value"]["mode"];
-            let input = &mode["tools"]["inputs"][0];
-            assert_eq!(input["reversed"].as_bool().unwrap_or(false), reversed);
-            assert_eq!(mode["kept"]["side"]["value"], json!(!front));
+            assert_eq!(mode["tools"]["kind"], "plane");
+            assert_eq!(mode["kept"]["side"]["value"], json!(front == opposite));
             review::validate(result);
         }
     }
