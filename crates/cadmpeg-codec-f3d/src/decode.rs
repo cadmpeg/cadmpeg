@@ -2925,15 +2925,24 @@ pub(crate) fn finish_standalone(
         body_tails,
         histories,
     } = prepared;
+    let mut pre_compact_dropped = Vec::new();
     let mut decoded = project_document(
         ctx,
         decoded,
         body_tails,
         crate::design_v11::states::HistorySource::Standalone(&histories),
+        Some(&mut pre_compact_dropped),
     )?;
     drop(histories);
     decoded.clear_projection_inputs();
     decoded.retain_image(source_image)?;
+    for id in pre_compact_dropped {
+        decoded
+            .source_fidelity
+            .annotations
+            .provenance
+            .remove(id.as_str());
+    }
     compact_source_backed_native(&mut decoded.ir, &mut decoded.source_fidelity);
     Ok(decoded.into_decoded())
 }
@@ -2958,6 +2967,7 @@ pub(crate) fn decode_scanned_single(
         decoded,
         body_tails,
         crate::design_v11::states::HistorySource::Member(scan),
+        None,
     )?;
     decoded.retain_image(scan.source_image)?;
     Ok(decoded.into_decoded())
@@ -3054,6 +3064,7 @@ fn project_document(
     mut decoded: AuthoredDecoded,
     body_tails: ProjectionTails,
     histories: crate::design_v11::states::HistorySource<'_>,
+    pre_compact_dropped: Option<&mut Vec<String>>,
 ) -> Result<AuthoredDecoded, CodecError> {
     let depth = decoded.body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
@@ -3086,6 +3097,7 @@ fn project_document(
                     walk: Some(&walk),
                     retain_member_scopes: false,
                     member_scope_histories: None,
+                    pre_compact_dropped,
                     ..Default::default()
                 },
                 losses,
@@ -5233,6 +5245,16 @@ pub(crate) fn compact_source_backed_native(
     ir: &mut CadIr,
     source_fidelity: &mut cadmpeg_ir::SourceFidelity,
 ) {
+    compact_source_backed_native_except(ir, source_fidelity, &[]);
+}
+
+/// Like [`compact_source_backed_native`], preserving arenas named in `keep_arenas`
+/// until downstream passes finish reading or linking them.
+pub(crate) fn compact_source_backed_native_except(
+    ir: &mut CadIr,
+    source_fidelity: &mut cadmpeg_ir::SourceFidelity,
+    keep_arenas: &[&str],
+) {
     let root_retained = source_fidelity
         .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
         .is_some();
@@ -5262,7 +5284,9 @@ pub(crate) fn compact_source_backed_native(
     let mut dropped_ids: Vec<String> = Vec::new();
     if let Some(namespace) = ir.native.0.get_mut("f3d") {
         namespace.arenas_mut().retain(|name, records| {
-            if !F3dNative::is_source_backed_arena(name.as_str()) {
+            if !F3dNative::is_source_backed_arena(name.as_str())
+                || keep_arenas.contains(&name.as_str())
+            {
                 return true;
             }
             records.retain(|record| {
@@ -5290,6 +5314,47 @@ pub(crate) fn compact_source_backed_native(
     {
         ir.native.0.remove("f3d");
     }
+}
+
+/// Remove unlinked root-scope source-backed native records except `keep_arenas`
+/// and return the dropped record ids for deferred provenance cleanup.
+pub(crate) fn compact_root_source_backed_except(
+    ir: &mut CadIr,
+    keep_arenas: &[&str],
+) -> Vec<String> {
+    let linked = collect_native_refs(&ir.model, &ir.design, &ir.process);
+    let mut dropped_ids: Vec<String> = Vec::new();
+    if let Some(namespace) = ir.native.0.get_mut("f3d") {
+        namespace.arenas_mut().retain(|name, records| {
+            if !F3dNative::is_source_backed_arena(name.as_str())
+                || keep_arenas.contains(&name.as_str())
+            {
+                return true;
+            }
+            records.retain(|record| {
+                let id = record.id();
+                let is_root = id
+                    .strip_prefix("f3d:")
+                    .is_some_and(|rest| !rest.contains('@'));
+                if is_root && !linked.contains(id) {
+                    dropped_ids.push(id.to_owned());
+                    false
+                } else {
+                    true
+                }
+            });
+            !records.is_empty()
+        });
+    }
+    if ir
+        .native
+        .0
+        .get("f3d")
+        .is_some_and(|namespace| namespace.arenas().is_empty())
+    {
+        ir.native.0.remove("f3d");
+    }
+    dropped_ids
 }
 
 /// Compact the root scope of `ir`'s `f3d` native namespace to match the

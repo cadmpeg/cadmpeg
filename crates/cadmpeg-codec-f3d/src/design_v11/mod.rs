@@ -147,6 +147,10 @@ pub(crate) struct Reads<'a> {
     /// Whether the projection keeps the stored state of each scope of a
     /// placed member for the caller to walk.
     pub(crate) retain_member_scopes: bool,
+    /// When present, unlinked root-scope source-backed native records outside
+    /// `asm_delta_states` and `design_parameter_scopes` are removed before
+    /// `states::project`, appending their ids here for provenance cleanup.
+    pub(crate) pre_compact_dropped: Option<&'a mut Vec<String>>,
 }
 
 /// What the projection states beside the design.
@@ -230,6 +234,7 @@ pub(crate) fn project_with_states(
         member_scope_histories,
         root_body_slots,
         root_body_tails,
+        pre_compact_dropped,
     } = reads;
     let (src_records, src_sketches, src_parameters, src_body_tails) = match document {
         Some(sources) => (
@@ -892,6 +897,12 @@ pub(crate) fn project_with_states(
         (Some(root), Some(walk)) => {
             drop(tails);
             drop_pre_state_records(records);
+            if let Some(dropped) = pre_compact_dropped {
+                dropped.extend(crate::decode::compact_root_source_backed_except(
+                    ir,
+                    &["asm_delta_states", "design_parameter_scopes"],
+                ));
+            }
             let mut tails = state_tails(records, Some(walk.scope_histories));
             if let Some(histories) = member_scope_histories {
                 for scope in &records.design_parameter_scopes {
