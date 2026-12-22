@@ -745,6 +745,9 @@ pub(crate) enum F3dLossCode {
     /// share.
     HistoricalEdgeSelectionFirstSidePairAssumed,
     HistoricalEdgeSelectionSideNeighborAssumed,
+    /// The face-recipe node of an edge recipe selects another edge than the
+    /// recipe's first side, and the operation deletes both edges.
+    HistoricalEdgeSelectionRecipeNodeAssumed,
     /// A Chamfer face member keeps a loop edge of its face whose continuity
     /// with the adjacent face is undetermined, with the assumption that the
     /// edge is sharp.
@@ -1916,6 +1919,9 @@ impl F3dLossCode {
             Self::HistoricalEdgeSelectionSideNeighborAssumed => {
                 "history.edge-selection-side-neighbor-assumed"
             }
+            Self::HistoricalEdgeSelectionRecipeNodeAssumed => {
+                "history.edge-selection-recipe-node-assumed"
+            }
             Self::HistoricalEdgeSelectionFirstSidePairAssumed => {
                 "history.edge-selection-first-side-pair-assumed"
             }
@@ -2812,6 +2818,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionSideNeighborAssumed
+            | Self::HistoricalEdgeSelectionRecipeNodeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -3457,6 +3464,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionSideNeighborAssumed
+            | Self::HistoricalEdgeSelectionRecipeNodeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -4256,6 +4264,7 @@ mod tests {
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
                 "history.edge-selection-side-neighbor-assumed",
+                "history.edge-selection-recipe-node-assumed",
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-face-member-changed-face-assumed",
                 "history.edge-history-inferred",

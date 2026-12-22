@@ -205,10 +205,17 @@ fn a_recipe_node_replaces_the_first_side_edge_when_the_transition_deletes_its_ed
     // A counted prelude names its operands by other ordinals.
     let mut counted = vec![0, -1, 2, 1, -1, 2, -1];
     counted.extend(&program[7..]);
-    for (program, deleted, expected) in [
-        (&program, &[10, 12][..], (Some(10), EdgeReading::Plain)),
-        (&program, &[12][..], (Some(12), EdgeReading::Inferred)),
-        (&counted, &[10, 12][..], (Some(12), EdgeReading::Inferred)),
+    let plain = (Some(10), EdgeReading::Plain);
+    let first_side = (Some(12), EdgeReading::Inferred);
+    let replaced = (Some(10), EdgeReading::NodeOverFirstSide { first_side: 12 });
+    for (program, deleted, first, expected) in [
+        (&program, &[10, 12][..], Some(12), replaced),
+        (&program, &[10][..], Some(12), plain),
+        (&program, &[10, 12][..], Some(10), plain),
+        (&program, &[10, 12][..], None, plain),
+        // The node binds an edge that the transition keeps.
+        (&program, &[12][..], Some(12), first_side),
+        (&counted, &[10, 12][..], Some(12), first_side),
     ] {
         let mut edge: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:design-edge-operand#20", "scope_record_index": 10,
@@ -223,7 +230,7 @@ fn a_recipe_node_replaces_the_first_side_edge_when_the_transition_deletes_its_ed
         edge.recipe_references = operand().recipe_references;
         edge.recipe_structure = Some(edge_structure(program));
         edge.transition_deleted_edge_slots = deleted.to_vec();
-        edge.resolved_edge_slot = Some(12);
+        edge.resolved_edge_slot = first;
         let mut queries = TopologyQueryCache::default();
         let reading = read_recipe_node(&mut edge, EdgeReading::Inferred, &topology, &mut queries);
         assert_eq!((edge.resolved_edge_slot, reading), expected);

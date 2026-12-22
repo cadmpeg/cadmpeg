@@ -2434,6 +2434,14 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** A group with more than one assignment retains its resolved edges and the unresolved member identities as a partial selection, and the feature reports `feature.design-operand-native`.
 
+### DR-4191. Edge recipes whose node and first side select different deleted edges
+
+**Question.** Which edge does a `Fillet` or `Chamfer` member select when its face-recipe node binds one edge and its first side selects another, and the operation deletes both?
+
+**Known.** `f3d.md` §3.1 "**Edge recipe as a face-recipe node.**" gives both readings. In most of these members the first side selects an edge that another member of the group also selects, and the node selects an edge that no other member selects. The persistent names of a recipe can also name the faces of a like-named copy, and the node then binds the edge of the copy. The deletion test refuses that edge when the operation keeps it. The decoder takes the edge of the node and reports `history.edge-selection-recipe-node-assumed`.
+
+**Need.** A patterned body with two like-named copies of one edge, and one `Fillet` that rounds the edge on both copies, with the edges that Fusion shows for each set. A second save rounds one copy only.
+
 ### DR-170. Unresolved DeleteFace operand bindings
 
 **Question.** When the transition deletes more faces than the group has members, which deleted faces does the group select? Which native rules bind DeleteFace operands with an empty live prefix-face lane, repeated edge-incidence matches, or a prefix-fragment face fan that fails the live topology match?

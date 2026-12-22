@@ -521,14 +521,17 @@ impl FaceRecipeIndex {
         else {
             return Vec::new();
         };
-        let mut edges = self
-            .edge_faces
-            .keys()
+        let Some(root) = lanes.first() else {
+            return Vec::new();
+        };
+        root.iter()
+            .filter_map(|face| self.boundaries.get(face))
+            .flatten()
             .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .filter(|edge| self.node_matches(&node, *edge, &lanes))
-            .collect::<Vec<_>>();
-        edges.sort_unstable();
-        edges
+            .collect()
     }
 
     fn prepare<'a>(
