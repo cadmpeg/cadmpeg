@@ -257,6 +257,13 @@ fn relation(kind: &Kind, value: Option<&Value>) -> Option<SketchRelation<Spatial
             a: entity(a),
             b: entity(b),
         }),
+        Kind::Concentric {
+            first: a,
+            second: b,
+        } => Some(SketchRelation::Concentric {
+            a: entity(a),
+            b: entity(b),
+        }),
         Kind::Symmetric {
             first,
             second,
@@ -346,6 +353,7 @@ fn native(
         }
         Kind::Fixed { entity } => ("fixed", vec![entity]),
         Kind::Coincident { first, second } => ("coincident", vec![first, second]),
+        Kind::Concentric { first, second } => ("concentric", vec![first, second]),
         Kind::Symmetric {
             first,
             second,

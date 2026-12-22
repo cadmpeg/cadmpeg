@@ -331,6 +331,22 @@ impl FaceRecipeIndex {
         root.contains(left) && other.contains(right) || root.contains(right) && other.contains(left)
     }
 
+    /// The edges of `edges` that `node` binds: the faces of `lanes` that its
+    /// incident pair names bound the edge, and the faces around the ends of
+    /// the edge match its endpoint clauses.
+    pub(super) fn node_edges(
+        &self,
+        node: &DesignFaceRecipeStructure,
+        lanes: &[BTreeSet<i64>],
+        edges: &[i64],
+    ) -> Vec<i64> {
+        edges
+            .iter()
+            .copied()
+            .filter(|&edge| self.node_matches(node, edge, lanes))
+            .collect()
+    }
+
     fn node_matches(
         &self,
         node: &DesignFaceRecipeStructure,

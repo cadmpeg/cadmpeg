@@ -26,8 +26,8 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::native::NativeConvertError;
+use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
@@ -59,16 +59,17 @@ pub(super) struct Parameters {
 /// record is a history feature; every other expression is a user parameter
 /// of the scope.
 pub(super) fn state(
+    token: NativeToken,
     ir: &CadIr,
     operations: &[Operation],
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
 ) -> Result<Parameters, NativeConvertError> {
-    let places = match ir.native.namespace("nx") {
+    let places = match ir.native.own(token) {
         Some(namespace) => crate::native::om::expression_places(namespace)?,
         None => BTreeMap::new(),
     };
-    let expressions = match ir.native.namespace("nx") {
+    let expressions = match ir.native.own(token) {
         Some(namespace) => crate::native::om::stated_expressions(namespace)?,
         None => Vec::new(),
     };

@@ -106,6 +106,7 @@ impl schemars::JsonSchema for Sha256Digest {
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
+            "description": "A SHA-256 digest spelled as exactly 64 lowercase hexadecimal characters.",
             "type": "string", "minLength": 64, "maxLength": 64,
             "pattern": "^[0-9a-f]{64}$"
         })

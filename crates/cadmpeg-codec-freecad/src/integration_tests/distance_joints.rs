@@ -525,7 +525,7 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
                 assert!(ir.design.sketches.is_empty());
             }
             if !demand.wants_native("fcstd") {
-                let arenas = ir.native.namespace("fcstd").unwrap().arenas();
+                let arenas = ir.native.namespace_any("fcstd").unwrap().arenas();
                 assert!(!arenas.contains_key("entries"));
                 assert!(!arenas.contains_key("logical_ledger"));
             }

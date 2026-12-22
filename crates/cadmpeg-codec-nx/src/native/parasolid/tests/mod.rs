@@ -628,7 +628,7 @@ fn topology_retains_entity_attribute_list_references() {
     let references = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<super::ParasolidTopologyAttributeListReference>(
             "parasolid_topology_attribute_list_references",

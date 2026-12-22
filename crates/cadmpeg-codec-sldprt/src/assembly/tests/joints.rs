@@ -60,7 +60,11 @@ fn applied_mates(list: Vec<u8>) -> cadmpeg_ir::codec::Decoded {
     read(&ctx(), &scan)
         .expect("read")
         .expect("an assembly document")
-        .apply(&ctx(), &mut decoded)
+        .apply(
+            &ctx(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+            &mut decoded,
+        )
         .expect("apply");
     decoded
 }
@@ -144,7 +148,7 @@ fn a_mate_with_a_side_that_is_not_a_listed_face_picks_its_named_components() {
     ] {
         let decoded = applied_mates(list);
         assert_eq!(decoded.ir.design.features.len(), 1);
-        assert!(decoded.ir.native.namespace("sldprt").is_some());
+        assert!(decoded.ir.native.namespace_any("sldprt").is_some());
         let codes = decoded
             .body
             .losses

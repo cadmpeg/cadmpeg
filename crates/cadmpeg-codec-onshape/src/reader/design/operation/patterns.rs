@@ -20,7 +20,7 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         "PART" => {
             match source.tag("operationType").ok_or_else(|| super::Refusal::form("operationType is absent"))? {
                 "NEW" => {},
-                "ADD" if source.kind() == Some("circularPattern") && empty_merge_scope(source) => {
+                "ADD" if empty_merge_scope(source) => {
                     source.usage.account(&["defaultScope", "booleanScope"]);
                 }
                 "ADD" => return Err("PART ADD requires a merge scope that PatternSeeds::Bodies cannot state".into()),
@@ -50,12 +50,11 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         }
         "FEATURE" => {
             let seeds = feature_seeds(source, context)?;
-            if source.kind() == Some("circularPattern")
-                && crate::reader::rows(source.record, "parameters")?
-                    .iter()
-                    .any(|row| {
-                        row.get("parameterId").and_then(Value::as_str) == Some("fullFeaturePattern")
-                    })
+            if crate::reader::rows(source.record, "parameters")?
+                .iter()
+                .any(|row| {
+                    row.get("parameterId").and_then(Value::as_str) == Some("fullFeaturePattern")
+                })
                 && source.peek_flag("fullFeaturePattern")?
             {
                 source.usage.account(&["fullFeaturePattern"]);
@@ -182,21 +181,8 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
             "isCentered",
         )
     };
-    let axis = features::load(context.topology, source.ordinal, source.record)?
-        .axis(source.record, direction)
-        .map_err(|refusal| {
-            super::Refusal::new(
-                refusal.cause,
-                format!(
-                    "{direction} pick does not resolve to a direction: {}",
-                    refusal.reason
-                ),
-            )
-        })?;
+    let resolved = linear_direction(source, context, direction)?;
     source.usage.account(&[direction]);
-    let resolved = FiniteVector3::new(axis.direction.into())
-        .and_then(UnitVector3::normalized_nonzero)
-        .ok_or("pattern direction is degenerate")?;
     let inputs = inputs(source, direction, opposite)?;
     if source.flag(centered)? {
         return Err(super::Refusal::form(
@@ -229,6 +215,40 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
             source.flag(centered)?,
         ),
     })
+}
+
+fn linear_direction(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+    key: &'static str,
+) -> Reading<UnitVector3> {
+    let support = cadmpeg_core::json!({"parameters":[{
+        "parameterId":"sketchPlane", "queries":features::queries(source.record, key)?
+    }]});
+    let plane = crate::reader::sketch::frame(
+        &support,
+        &|_| Err("pattern plane face has no resolved normal".into()),
+        &|_| Err("pattern datum plane has no resolved normal".into()),
+    );
+    let direction = if let Ok(plane) = plane {
+        crate::reader::sketch::SketchFrame::from_json(&plane)?.normal
+    } else {
+        features::load(context.topology, source.ordinal, source.record)?
+            .axis(source.record, key)
+            .map_err(|refusal| {
+                super::Refusal::new(
+                    refusal.cause,
+                    format!(
+                        "{key} pick does not resolve to a direction: {}",
+                        refusal.reason
+                    ),
+                )
+            })?
+            .direction
+    };
+    FiniteVector3::new(direction.into())
+        .and_then(UnitVector3::normalized_nonzero)
+        .ok_or_else(|| "pattern direction is degenerate".into())
 }
 
 fn inputs(

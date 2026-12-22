@@ -251,7 +251,7 @@ fn decode_reads_positional_thicken_dimension() {
     }) if id == &parameter.id));
     assert_eq!(parameter.value, None);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )

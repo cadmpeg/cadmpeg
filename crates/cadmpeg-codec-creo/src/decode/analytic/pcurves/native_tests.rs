@@ -211,6 +211,23 @@ fn maps_linear_pcurves_to_exact_analytic_carriers() {
                     = cadmpeg_core::decode::DecodeContext::from_root_bytes(
                         &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
                     ) .expect("root"); linear_pcurve_carrier(
+                        &ctx, &cylinder, [[1.0, 2.0], [2.0, 2.0 + 1.0e-12]]
+                    )
+            }
+        ).expect("build the linear pcurve carrier"),
+        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
+    if {
+        let radius = circle_curve.radius().get();
+        radius == 2.0
+    }));
+    assert!(matches!(
+        (
+            {
+                let arena
+                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
+                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
+                    ) .expect("root"); linear_pcurve_carrier(
                         &ctx, &cone, [[1.0, 2.0], [2.0, 2.0]]
                     )
             }

@@ -26,6 +26,7 @@ impl EncoderBackend for NativeEncoder {
     fn plan_resolved(
         &self,
         _: &cadmpeg_core::decode::DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -52,7 +53,7 @@ fn document() -> CadIr {
     let mut ir = CadIr::empty();
     let f3d = ir
         .native
-        .namespace_mut(crate::codec_id!("f3d"))
+        .namespace_any_mut(crate::codec_id!("f3d"))
         .arenas_mut();
     f3d.insert(
         arena("history"),
@@ -60,7 +61,7 @@ fn document() -> CadIr {
     );
     f3d.insert(arena("unknowns"), vec![record("f3d:test:unknown#0")]);
     ir.native
-        .namespace_mut(crate::codec_id!("nx"))
+        .namespace_any_mut(crate::codec_id!("nx"))
         .arenas_mut()
         .insert(arena("records"), vec![record("nx:test:record#0")]);
     ir.finalize();

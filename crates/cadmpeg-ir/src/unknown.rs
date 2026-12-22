@@ -43,13 +43,18 @@ pub struct NativeUnknownRecord {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum RawRetainedBytes {
+    /// The source bytes themselves.
     Inline {
+        /// Retained source bytes.
         #[serde(with = "crate::source_fidelity::arc_bytes")]
         #[cfg_attr(feature = "schema", schemars(with = "String"))]
         data: Arc<[u8]>,
     },
+    /// Unavailable source bytes, described by their length and digest.
     Digest {
+        /// Number of source bytes.
         byte_len: u64,
+        /// Lowercase hexadecimal SHA-256 of the source bytes.
         sha256: String,
     },
 }
@@ -256,7 +261,7 @@ mod tests {
         assert_eq!(json::from_value::<UnknownRecord>(wire).unwrap(), record);
         let mut ir = crate::CadIr::empty();
         ir.native
-            .namespace_mut(crate::codec_id!("synthetic"))
+            .namespace_any_mut(crate::codec_id!("synthetic"))
             .set_arena(
                 &crate::native::test_ctx(),
                 "unknowns",
@@ -267,7 +272,7 @@ mod tests {
         assert_eq!(parsed, ir);
         let raw = parsed
             .native
-            .namespace("synthetic")
+            .namespace_any("synthetic")
             .unwrap()
             .arena_as::<UnknownRecord>("unknowns")
             .unwrap();

@@ -74,7 +74,12 @@ fn edited_loft_findings(
             group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
         }
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
         findings.len()
@@ -213,7 +218,12 @@ fn sweep_findings_with(
             native.design_construction_operand_groups.push(group);
         }
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
         findings.len()

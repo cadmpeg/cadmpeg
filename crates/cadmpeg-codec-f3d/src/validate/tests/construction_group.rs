@@ -71,7 +71,12 @@ fn draft_edge_groups_require_an_explicit_parting_tool_or_fixed_edge_reference() 
             data.design_parameter_scopes[0] = scope;
             data.design_construction_operand_groups[0].operand_role =
                 DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
-            let ctx = super::super::Ctx::new(&ir, &data, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &data,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::construction_operands::validate_construction_operand_groups(
                 &ctx,
@@ -243,7 +248,12 @@ fn reference_findings(
             class_tag,
             byte_offset,
         });
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::construction_operands::validate_construction_operand_groups(
             &ctx,
@@ -304,7 +314,12 @@ fn hole_construction_group_accepts_its_retained_auxiliary_role() {
         let mut native = native(true, false);
         native.design_construction_operand_groups[0].operand_role =
             DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X21);
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::construction_operands::validate_construction_operand_groups(
             &ctx,
@@ -313,7 +328,12 @@ fn hole_construction_group_accepts_its_retained_auxiliary_role() {
         assert!(findings.is_empty());
         native.design_construction_operand_groups[0].operand_role =
             DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         super::super::construction_operands::validate_construction_operand_groups(
             &ctx,
             &mut findings,
@@ -352,7 +372,12 @@ fn move_face_group_requires_the_selected_face_role() {
         native.design_parameter_scopes = vec![scope];
         native.design_construction_operand_groups[0].operand_role =
             DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X10);
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::construction_operands::validate_construction_operand_groups(
             &ctx,
@@ -361,7 +386,12 @@ fn move_face_group_requires_the_selected_face_role() {
         assert!(findings.is_empty(), "{findings:?}");
         native.design_construction_operand_groups[0].operand_role =
             DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A);
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         super::super::construction_operands::validate_construction_operand_groups(
             &ctx,
             &mut findings,
@@ -404,7 +434,12 @@ fn align_group_requires_the_body_or_geometry_role() {
         ] {
             native.design_construction_operand_groups[0].operand_role =
                 DesignConstructionOperandRole::Other(role);
-            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::construction_operands::validate_construction_operand_groups(
                 &ctx,
@@ -552,7 +587,12 @@ fn rib_group_findings(case: RibGroup) -> usize {
                 byte_offset: 1_100 + u64::from(*value),
             });
         }
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::construction_operands::validate_construction_operand_groups(
             &ctx,
@@ -656,7 +696,12 @@ fn mesh_face_group_scope_keeps_native_body_group_guards() {
                     4 => group.scope_reference_ordinal = 1,
                     _ => {}
                 }
-                let ctx = super::super::Ctx::new(&ir, &native, decode);
+                let ctx = super::super::Ctx::new(
+                    &ir,
+                    &native,
+                    decode,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                );
                 let mut findings = Vec::new();
                 super::super::construction_operands::validate_construction_operand_groups(
                     &ctx,
@@ -697,7 +742,12 @@ fn thread_face_group_does_not_require_a_specialized_thread_payload() {
         native.design_parameter_scopes = vec![scope];
         native.design_construction_operand_groups[0].operand_role =
             DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X10);
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::construction_operands::validate_construction_operand_groups(
             &ctx,
@@ -706,7 +756,12 @@ fn thread_face_group_does_not_require_a_specialized_thread_payload() {
         assert!(findings.is_empty(), "{findings:?}");
         native.design_construction_operand_groups[0].operand_role =
             DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         super::super::construction_operands::validate_construction_operand_groups(
             &ctx,
             &mut findings,
@@ -774,7 +829,12 @@ fn revolve_target_group_requires_a_scope_without_an_angle_construction() {
             native.design_parameter_scopes = vec![scope(angle)];
             native.design_construction_operand_groups[0].operand_role =
                 DesignConstructionOperandRole::Other(role);
-            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::construction_operands::validate_construction_operand_groups(
                 &ctx,
@@ -852,7 +912,12 @@ fn pattern_native(
 fn invalid_group_records(native: &crate::native::F3dNative) -> Vec<String> {
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::CadIr::empty();
-        let ctx = super::super::Ctx::new(&ir, native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::construction_operands::validate_construction_operand_groups(
             &ctx,
@@ -1054,7 +1119,12 @@ fn a_loft_construction_group_admits_the_point_role() {
         ] {
             native.design_construction_operand_groups[0].operand_role =
                 DesignConstructionOperandRole::Other(role);
-            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::construction_operands::validate_construction_operand_groups(
                 &ctx,
@@ -1089,7 +1159,12 @@ fn a_surface_patch_group_admits_boundary_profile_and_interior_roles() {
         ] {
             native.design_construction_operand_groups[0].operand_role =
                 DesignConstructionOperandRole::Other(role);
-            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::construction_operands::validate_construction_operand_groups(
                 &ctx,
@@ -1157,7 +1232,12 @@ fn a_path_pattern_group_role_matches_its_scope_reference_ordinal() {
                 native.design_construction_operand_groups[0].scope_reference_ordinal = ordinal;
                 native.design_construction_operand_groups[0].operand_role =
                     DesignConstructionOperandRole::Other(role);
-                let ctx = super::super::Ctx::new(&ir, &native, decode);
+                let ctx = super::super::Ctx::new(
+                    &ir,
+                    &native,
+                    decode,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                );
                 let mut findings = Vec::new();
                 super::super::construction_operands::validate_construction_operand_groups(
                     &ctx,
@@ -1251,7 +1331,12 @@ fn sheet_metal_fold_and_line_bend_groups_validate_their_source_roles() {
             native.design_construction_operand_groups[0].scope_reference_ordinal = 1;
             native.design_construction_operand_groups[0].operand_role =
                 DesignConstructionOperandRole::Other(role);
-            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::construction_operands::validate_construction_operand_groups(
                 &ctx,
@@ -1308,7 +1393,12 @@ fn scoped_group_findings(
             json::from_value(group).unwrap();
         group.operand_role = DesignConstructionOperandRole::Other(role);
         native.design_construction_operand_groups = vec![group];
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::construction_operands::validate_construction_operand_groups(
             &ctx,
@@ -1420,7 +1510,12 @@ fn localized_mirror_construction_groups_validate_by_family() {
             group.operand_role =
                 crate::records::topology::construction::DesignConstructionOperandRole::Other(role);
             data.design_construction_operand_groups = vec![group];
-            let ctx = super::super::Ctx::new(&ir, &data, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &data,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::construction_operands::validate_construction_operand_groups(
                 &ctx,

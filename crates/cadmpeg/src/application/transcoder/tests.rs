@@ -193,7 +193,7 @@ fn encoder_planning_owns_unknown_explicit_target_admission() {
 fn step_ir_with_unrepresentable_native_content() -> CadIr {
     let mut ir = CadIr::empty();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("asm_histories"),
@@ -347,6 +347,7 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
     fn plan_resolved(
         &self,
         _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
         _input: EncodeInput<'_>,
         _target: (),
     ) -> Result<cadmpeg_ir::codec::write::ExportBody, cadmpeg_core::CodecError> {
@@ -1244,6 +1245,7 @@ impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
     fn plan_resolved(
         &self,
         _: &cadmpeg_core::decode::DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
         _: cadmpeg_ir::codec::write::EncodeInput<'_>,
         (): (),
     ) -> Result<cadmpeg_ir::codec::write::ExportBody, cadmpeg_core::CodecError> {

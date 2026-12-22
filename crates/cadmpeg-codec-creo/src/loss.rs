@@ -178,6 +178,8 @@ pub(crate) enum CreoLossCode {
     CarrierVisibGeomPlanes,
     /// Model-space planes transferred from topology-bound constructions.
     CarrierTopologyBoundPlanes,
+    /// Model-space cylinders transferred from topology-bound constructions.
+    CarrierTopologyBoundCylinders,
     /// First-instance ND analytic or interpolation-spline carriers transferred.
     CarrierFirstInstancePrototypes,
     /// Sphere carriers transferred from complementary hemisphere envelopes.
@@ -426,6 +428,7 @@ impl CreoLossCode {
             Self::SectionSegmentGeometryUnresolved => "geometry.section-segment-unresolved",
             Self::CarrierVisibGeomPlanes => "carrier.visibgeom-planes",
             Self::CarrierTopologyBoundPlanes => "carrier.topology-bound-planes",
+            Self::CarrierTopologyBoundCylinders => "carrier.topology-bound-cylinders",
             Self::CarrierFirstInstancePrototypes => "carrier.first-instance-prototypes",
             Self::CarrierPairedEnvelopeSpheres => "carrier.paired-envelope-spheres",
             Self::CarrierSweepEnvelopeReplays => "carrier.sweep-envelope-replays",
@@ -512,6 +515,7 @@ impl CreoLossCode {
             | Self::VisibGeomCurveAmbiguous
             | Self::CarrierVisibGeomPlanes
             | Self::CarrierTopologyBoundPlanes
+            | Self::CarrierTopologyBoundCylinders
             | Self::CarrierFirstInstancePrototypes
             | Self::CarrierPairedEnvelopeSpheres
             | Self::CarrierSweepEnvelopeReplays
@@ -664,6 +668,7 @@ impl CreoLossCode {
             Self::ContainerCensus
             | Self::CarrierVisibGeomPlanes
             | Self::CarrierTopologyBoundPlanes
+            | Self::CarrierTopologyBoundCylinders
             | Self::CarrierFirstInstancePrototypes
             | Self::CarrierPairedEnvelopeSpheres
             | Self::CarrierSweepEnvelopeReplays
@@ -954,6 +959,7 @@ mod tests {
                 "geometry.section-segment-unresolved",
                 "carrier.visibgeom-planes",
                 "carrier.topology-bound-planes",
+                "carrier.topology-bound-cylinders",
                 "carrier.first-instance-prototypes",
                 "carrier.paired-envelope-spheres",
                 "carrier.positional-tori",

@@ -33,7 +33,12 @@ fn loft_findings(section_records: Vec<u32>) -> usize {
             group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
         }
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
         findings.len()
@@ -91,7 +96,12 @@ fn loft_findings_with_unclosed(
             native.design_construction_operand_groups.push(second);
         }
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
         findings.len()

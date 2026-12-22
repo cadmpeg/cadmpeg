@@ -108,7 +108,12 @@ fn native(
 fn finding_count(native: &crate::native::F3dNative) -> usize {
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::CadIr::empty();
-        let ctx = crate::validate::Ctx::new(&ir, native, decode);
+        let ctx = crate::validate::Ctx::new(
+            &ir,
+            native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::validate(&ctx, &mut findings);
         findings.len()

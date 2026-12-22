@@ -1105,6 +1105,7 @@ mod tests;
 
 mod identity_rewrite;
 
+cadmpeg_core::named_optional_field!(deserialize_assumed_kind, u32, "assumed_kind");
 /// One curve entry of a profile identity record.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignProfileCurveEntry {
@@ -1117,6 +1118,13 @@ pub(crate) struct DesignProfileCurveEntry {
     /// The three u32 values after the secondary identity, retained as
     /// encoded.
     pub(crate) entry_fields: [u32; 3],
+    /// The stored kind, for a kind that is read by assumption.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_assumed_kind"
+    )]
+    pub(crate) assumed_kind: Option<u32>,
 }
 
 /// Profile selection whose identity record lists curve loops of one Sketch.
