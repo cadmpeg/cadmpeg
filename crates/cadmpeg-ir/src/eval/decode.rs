@@ -206,14 +206,14 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
                 }
             }
         }
-        self.enter().map(LeafDepthGuard::Entered)
+        self.enter()
+            .map(|guard| LeafDepthGuard::Entered { _guard: guard })
     }
 }
 
 pub(super) enum LeafDepthGuard<'a> {
     Skipped,
-    #[allow(dead_code)]
-    Entered(EvaluationDepthGuard<'a>),
+    Entered { _guard: EvaluationDepthGuard<'a> },
 }
 
 impl Scratch<'_, '_> {

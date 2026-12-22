@@ -1622,18 +1622,20 @@ struct FastCurvePointAndTangent {
 }
 
 impl FastCurvePointAndTangent {
-    fn new<const RATIONAL: bool>(
+    fn new_for_poles(
         scratch: &decode::Scratch<'_, '_>,
         degree: u32,
         knots: &[f64],
-        count: usize,
-        pole: impl Fn(usize) -> Option<FinitePoint3>,
-        weight: impl Fn(usize) -> Option<f64>,
+        poles: CurvePoles<'_>,
         t: f64,
     ) -> Self {
-        Self {
-            lanes: fast_curve_lanes::<1, RATIONAL>(scratch, degree, knots, count, pole, weight, t),
-        }
+        let (p, w) = (|i| poles.point_at(i), |i| poles.weight_at(i));
+        let lanes = if poles.is_rational() {
+            fast_curve_lanes::<1, true>(scratch, degree, knots, poles.len(), p, w, t)
+        } else {
+            fast_curve_lanes::<1, false>(scratch, degree, knots, poles.len(), p, w, t)
+        };
+        Self { lanes }
     }
 
     fn point(&self, scratch: &decode::Scratch<'_, '_>) -> Option<FinitePoint3> {
@@ -1915,27 +1917,16 @@ fn nurbs_curve_parameter_near_point_newton(
         for _ in 0..MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS {
             let pole = |index: usize| poles.get(index).copied();
             let weight = |index: usize| weights.and_then(|weights| weights.get(index).copied());
-            let fast = if weights.is_some() {
-                FastCurvePointAndTangent::new::<true>(
-                    &scratch,
-                    curve.degree(),
-                    curve.knots(),
-                    poles.len(),
-                    pole,
-                    weight,
-                    parameter.get(),
-                )
-            } else {
-                FastCurvePointAndTangent::new::<false>(
-                    &scratch,
-                    curve.degree(),
-                    curve.knots(),
-                    poles.len(),
-                    pole,
-                    weight,
-                    parameter.get(),
-                )
-            };
+            let fast = FastCurvePointAndTangent::new_for_poles(
+                &scratch,
+                curve.degree(),
+                curve.knots(),
+                CurvePoles::Slice {
+                    points: poles,
+                    weights,
+                },
+                parameter.get(),
+            );
             let position = match fast.point(&scratch) {
                 Some(position) => position,
                 None => {
@@ -3727,52 +3718,33 @@ fn nurbs_curve_poles_derivative_unsettled(
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
     let t = t.get();
     if order == CurveDerivative::First {
-        let fast = if poles.is_rational() {
-            FastCurvePointAndTangent::new::<true>(
-                scratch,
-                degree,
-                knots,
-                poles.len(),
-                |index| poles.point_at(index),
-                |index| poles.weight_at(index),
-                t,
-            )
-        } else {
-            FastCurvePointAndTangent::new::<false>(
-                scratch,
-                degree,
-                knots,
-                poles.len(),
-                |index| poles.point_at(index),
-                |_| None,
-                t,
-            )
-        };
+        let fast = FastCurvePointAndTangent::new_for_poles(scratch, degree, knots, poles, t);
         if let Some(tangent) = fast.tangent(scratch) {
             return Ok(tangent);
         }
     } else if order == CurveDerivative::Second && fast_nurbs::enabled() {
         if let Ok(deg) = usize::try_from(degree) {
-            let charged = scratch.admission.counted_work().is_some();
+            let ch = scratch.admission.counted_work().is_some();
+            let (p, w) = (|i| poles.point_at(i), |i| poles.weight_at(i));
             let result = if poles.is_rational() {
                 fast_nurbs::curve_second_derivative_fast::<true>(
                     deg,
                     knots,
                     poles.len(),
-                    |index| poles.point_at(index),
-                    |index| poles.weight_at(index),
+                    p,
+                    w,
                     t,
-                    charged,
+                    ch,
                 )
             } else {
                 fast_nurbs::curve_second_derivative_fast::<false>(
                     deg,
                     knots,
                     poles.len(),
-                    |index| poles.point_at(index),
-                    |_| None,
+                    p,
+                    w,
                     t,
-                    charged,
+                    ch,
                 )
             };
             if let Some((second, work)) = result {
