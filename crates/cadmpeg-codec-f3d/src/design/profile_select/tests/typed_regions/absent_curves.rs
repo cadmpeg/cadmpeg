@@ -193,6 +193,18 @@ impl Bound {
         assert!(message.contains(lost), "{message}");
     }
 
+    /// The region of the one loop of the Sketch.
+    fn assert_whole_loop(&self) {
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &self.profile
+        else {
+            panic!("the loop of the Sketch: {:?}", self.losses);
+        };
+        assert_eq!(
+            regions.as_slice(),
+            [SketchProfileRegion::loops(0, Vec::new()).unwrap()]
+        );
+    }
+
     fn assert_native(&self) {
         assert!(
             matches!(
@@ -646,11 +658,7 @@ fn a_whole_loop_with_every_held_stored_curve_names_the_lost_curve() {
         group: true,
         ..Case::default()
     });
-    let ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) = &bound.profile
-    else {
-        panic!("the loop of the Sketch: {:?}", bound.losses);
-    };
-    assert_eq!(profiles.as_ref(), [0]);
+    bound.assert_whole_loop();
     let [loss] = bound.losses.as_slice() else {
         panic!("one loss: {:?}", bound.losses);
     };
@@ -683,10 +691,7 @@ fn a_whole_loop_along_a_held_stored_curve_is_a_reading() {
         group: true,
         ..Case::default()
     });
-    assert!(matches!(
-        &bound.profile,
-        ProfileRef::Planar(PlanarProfileRef::SketchProfiles { .. })
-    ));
+    bound.assert_whole_loop();
     let [loss] = bound.losses.as_slice() else {
         panic!("one loss: {:?}", bound.losses);
     };
