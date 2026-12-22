@@ -142,7 +142,8 @@ fn an_extrusion_takes_the_profile_feature_its_block_holds() {
         ("moExtrusion_c", true),
         ("moICE_c", true),
         ("moCut_c", true),
-        ("moHelix_c", false),
+        ("moHelix_c", true),
+        ("moSweepThread_c", false),
     ] {
         let mut sketch = feature(20);
         sketch.input_class = Some("moProfileFeature_c".into());
