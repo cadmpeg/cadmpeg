@@ -127,6 +127,7 @@ macro_rules! topology_arenas {
 
 pub(crate) mod steps;
 
+use super::stored::consumed;
 use steps::{Change, Current, Source, StepStop, Stepper, Steps, Target};
 
 /// The root scope whose stored states are read.
@@ -140,6 +141,25 @@ pub(crate) struct Scope {
     pub(super) members: Vec<Member>,
     /// The stream and scope record of the item of each feature.
     pub(super) items: BTreeMap<FeatureId, (String, u64)>,
+}
+
+#[cfg(test)]
+impl Scope {
+    /// The scope of `definition` with the timeline `members`, whose current
+    /// state is after the last member and holds no body.
+    pub(super) fn of_items(
+        definition: ProductDefinitionId,
+        members: Vec<Member>,
+        items: BTreeMap<FeatureId, (String, u64)>,
+    ) -> Self {
+        Self {
+            definition,
+            at: Position::After(members.last().expect("a member").clone()),
+            bodies: BTreeSet::new(),
+            members,
+            items,
+        }
+    }
 }
 
 /// The state fields of the scope tail of one timeline item.
@@ -163,6 +183,8 @@ pub(crate) struct Projection {
     pub(crate) projected_ends: usize,
     pub(crate) marks: Vec<super::exactness::Mark>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    /// The Base Features whose bodies the stored states give.
+    pub(crate) restated: consumed::Restated,
 }
 
 pub(crate) struct PreparedScopeProjection {
@@ -171,6 +193,7 @@ pub(crate) struct PreparedScopeProjection {
     projected_ends: usize,
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
+    pairs: consumed::PairBodies,
 }
 
 pub(crate) enum PreparedScope {
@@ -229,6 +252,16 @@ pub(crate) fn prepare_projection_with_workers(
     };
     let read = reader.read(walk.histories, &mut evaluations, &mut carried);
     let projected_ends = reader.projected_ends;
+    let mut pairs = consumed::PairBodies::new();
+    for binding in &records.design_body_bindings {
+        let body = binding.body.as_ref().or_else(|| {
+            let key = (binding.blob_name().to_owned(), binding.asm_body_key);
+            head_consumed.get(&key).filter(|_| binding.history_only)
+        });
+        if let (Some(body), Some(stream)) = (body, crate::ids::native_stream(binding.id())) {
+            consumed::pair(&mut pairs, stream, binding.entity_suffix, body);
+        }
+    }
     let read = match read {
         Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
         other => other,
@@ -249,6 +282,7 @@ pub(crate) fn prepare_projection_with_workers(
             projected_ends,
             losses: found,
             head_consumed,
+            pairs,
         }),
         Err(reason) => PreparedScope::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
             "scope {}: the states after its timeline items are not stated: {reason}.",
@@ -271,9 +305,11 @@ pub(crate) fn commit_projection(
             projected_ends,
             losses: found,
             head_consumed,
+            pairs,
         }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
+            let restated = consumed::restate(ctx, ir, scope, &pairs, losses)?;
             let mut marks = Vec::new();
             super::input_faces::resolve(ctx, ir, scope, &mut marks, losses)?;
             Ok(Projection {
@@ -281,6 +317,7 @@ pub(crate) fn commit_projection(
                 projected_ends,
                 marks,
                 head_consumed,
+                restated,
             })
         }
         PreparedScope::Unread(loss) => {
