@@ -414,6 +414,12 @@ impl<'a> Builder<'a> {
                     code,
                     message,
                 } => self.topology_relation_loss(identity, code, message),
+                ChunkLoss::RegionRelation {
+                    region,
+                    identity,
+                    code,
+                    message,
+                } => self.region_relation_loss(&region, identity, code, message),
             }
         }
         if let Some(error) = chunk.edge_split_error {
@@ -534,7 +540,8 @@ impl<'a> Builder<'a> {
             return;
         };
         if closed && !solid && !partial {
-            self.loss(
+            self.region_loss(
+                region.id.as_str(),
                 StepLossCode::RegionSolidReducedToSheet,
                 format!(
                     "region {} was written as a surface model because its solid shells are incomplete or open",
@@ -1236,6 +1243,12 @@ enum ChunkOutcome<'a> {
 enum ChunkLoss {
     Direct(StepLossCode, String),
     TopologyRelation {
+        identity: String,
+        code: StepLossCode,
+        message: String,
+    },
+    RegionRelation {
+        region: String,
         identity: String,
         code: StepLossCode,
         message: String,
@@ -2001,6 +2014,25 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
     }
 }
 
+impl RegionChunkRunner<'_, '_, '_> {
+    fn region_relation_loss(
+        &mut self,
+        region: &str,
+        identity: String,
+        code: StepLossCode,
+        message: String,
+    ) {
+        if self.local_topology_relation_losses.insert(identity.clone()) {
+            self.chunk.losses.push(ChunkLoss::RegionRelation {
+                region: region.to_owned(),
+                identity,
+                code,
+                message,
+            });
+        }
+    }
+}
+
 struct ChunkSources<'t, 'a> {
     tables: &'t ModelTables<'a>,
     approximations: ApproximatorView<'t, 'a>,
@@ -2030,7 +2062,8 @@ fn emit_brep_region_chunk<'a>(
         return ChunkOutcome::NeedsSerial;
     }
     if runner.chunk.outer.is_none() && !runner.tables.is_zero_area_shell(outer_id.as_str()) {
-        runner.topology_relation_loss(
+        runner.region_relation_loss(
+            region_id,
             format!("region:{region_id}:outer-shell:{outer_id}"),
             StepLossCode::RegionNoWritableOuterShell,
             format!("region {region_id} has no writable outer shell"),
@@ -2044,7 +2077,8 @@ fn emit_brep_region_chunk<'a>(
             return ChunkOutcome::NeedsSerial;
         }
         if void.is_none() && !runner.tables.is_zero_area_shell(sid.as_str()) {
-            runner.topology_relation_loss(
+            runner.region_relation_loss(
+                region_id,
                 format!("region:{region_id}:void-shell:{sid}"),
                 StepLossCode::RegionOmittedVoidShell,
                 format!(

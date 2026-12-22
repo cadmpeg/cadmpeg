@@ -2764,6 +2764,12 @@ impl<'a> F3dDecodeSession<'a> {
                         sketch_entities: self.sketches.entities.len()
                             + self.sketches.spatial_entities.len(),
                         reference_images: self.native.design_canvas_images.len(),
+                        rolled_back_scopes: self
+                            .native
+                            .design_parameter_scopes
+                            .iter()
+                            .filter(|scope| scope.tail_flags.is_some_and(|flags| flags.rolled_back))
+                            .count(),
                         design_records: self.native.geometry_record_count(),
                         xref_unparsed: xref.is_err(),
                         design_decoded: projected
@@ -3021,7 +3027,7 @@ fn standalone(
         &mut decoded.records.design_parameter_scopes,
         &std::collections::BTreeMap::new(),
     )?;
-    decoded.body.losses.extend(owned);
+    decoded.body.losses.extend(owned.losses);
     let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
     decoded.body.losses.extend(root_identity);
     crate::design::decode::units::state_document_units(
@@ -4124,6 +4130,8 @@ pub(crate) struct DesignCarriers {
     pub(crate) declared_bodies: usize,
     pub(crate) sketch_entities: usize,
     pub(crate) reference_images: usize,
+    /// Parameter scopes whose read item tail sets the rolled-back flag.
+    pub(crate) rolled_back_scopes: usize,
     /// Design carriers that state geometry: feature timeline items, indexed
     /// record headers outside the parameter machinery, sketch placements and
     /// relations, component occurrences, mesh features and the other carriers
@@ -4172,15 +4180,7 @@ pub(crate) fn apply_carrier_classification(
                 && carriers.sketch_entities == 0
                 && carriers.reference_images == 0
                 && untransferred_mesh_containers.is_none();
-            apply_bodyless_design_classification(
-                report,
-                carriers.selected_brep_streams,
-                carriers.text_brep_streams,
-                carriers.declared_bodies,
-                carriers.sketch_entities,
-                carriers.reference_images,
-                empty,
-            );
+            apply_bodyless_design_classification(report, carriers, empty);
             if !report.transfer.geometry_transferred() && carriers.design_records > 0 {
                 push_loss_vec(
                     &mut report.losses,
@@ -4229,14 +4229,18 @@ fn apply_mesh_body_classification(report: &mut DecodeBody, brep_streams: usize, 
 /// that is `empty` (the caller's rule) holds neither.
 fn apply_bodyless_design_classification(
     report: &mut DecodeBody,
-    brep_streams: usize,
-    text_brep_streams: usize,
-    declared_bodies: usize,
-    sketch_entities: usize,
-    reference_images: usize,
-    empty: bool,
+    carriers: &DesignCarriers,
+    empty_design: bool,
 ) {
-    let empty_design = empty;
+    let &DesignCarriers {
+        selected_brep_streams: brep_streams,
+        text_brep_streams,
+        declared_bodies,
+        sketch_entities,
+        reference_images,
+        rolled_back_scopes,
+        ..
+    } = carriers;
     if brep_streams != 0
         || text_brep_streams != 0
         || declared_bodies != 0
@@ -4259,21 +4263,33 @@ fn apply_bodyless_design_classification(
         ));
         return;
     }
+    // Sketches of rolled-back scopes are among the entities, so the note calls
+    // the entities the complete geometry only where no scope is rolled back.
+    let sketches = if rolled_back_scopes == 0 {
+        format!("its {sketch_entities} sketch entity(s) are its complete geometry")
+    } else {
+        format!("its {sketch_entities} sketch entity(s) require no BREP geometry")
+    };
     let message = match (sketch_entities, reference_images) {
         (0, _) => format!(
             "presentation-only design: the document declares no body, and its {reference_images} reference-image timeline object(s) require no BREP geometry"
         ),
-        (_, 0) => format!(
-            "sketch-only design: the document declares no body, and its {sketch_entities} sketch entity(s) are its complete geometry"
-        ),
+        (_, 0) => format!("sketch-only design: the document declares no body, and {sketches}"),
         _ => format!(
-            "bodyless design: the document declares no body; its {sketch_entities} sketch entity(s) are its complete geometry, and its {reference_images} reference-image timeline object(s) require no BREP geometry"
+            "bodyless design: the document declares no body; {sketches}, and its {reference_images} reference-image timeline object(s) require no BREP geometry"
         ),
+    };
+    let marker = if rolled_back_scopes == 0 {
+        String::new()
+    } else {
+        format!(
+            "; {rolled_back_scopes} parameter scope(s) store the rolled-back flag, and their results are outside the current model"
+        )
     };
 
     report
         .losses
-        .push(F3dLossCode::BodylessDesignCarrier.note(message));
+        .push(F3dLossCode::BodylessDesignCarrier.note(format!("{message}{marker}")));
 }
 
 /// Reclassify a BREP-less assembly document: its model is the placement of

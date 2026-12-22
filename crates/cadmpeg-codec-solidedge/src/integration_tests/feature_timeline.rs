@@ -96,7 +96,7 @@ fn full_decode_of_a_document_without_features_states_no_design() {
 
 #[test]
 fn full_decode_reports_a_psm_stream_that_does_not_parse() {
-    let mut streams = vec![
+    let streams = vec![
         ("PSMcluster0", vec![0_u8; 40]),
         ("PSMspacemap/0x00000000", b"nope".to_vec()),
         ("PSMtypetable", vec![1_u8; 10]),
@@ -104,12 +104,6 @@ fn full_decode_reports_a_psm_stream_that_does_not_parse() {
     let result = decode(test_support::document(&streams));
     assert!(loss_codes(&result).contains(&"feature.storage-unread".to_owned()));
     assert!(result.ir().design.features.is_empty());
-    // A document with no type table runs no feature read.
-    streams.pop();
-    let result = decode(test_support::document(&streams));
-    assert!(!loss_codes(&result)
-        .iter()
-        .any(|code| code.starts_with("feature.")));
 }
 
 #[test]
@@ -502,4 +496,50 @@ fn full_decode_reports_legacy_feature_storage_without_a_navigator() {
         assert!(loss_codes(&result).contains(&"feature.navigator-absent".to_owned()));
         assert!(result.ir().design.features.is_empty());
     }
+}
+
+#[test]
+fn full_decode_reports_missing_feature_storage() {
+    for (map, types) in [(false, false), (true, false), (false, true)] {
+        let mut streams = vec![("PSMcluster0", vec![0_u8; 40])];
+        if map {
+            streams.push(("PSMspacemap/0x00000000", b"nope".to_vec()));
+        }
+        if types {
+            streams.push(("PSMtypetable", vec![1_u8; 10]));
+        }
+        let result = decode(test_support::document(&streams));
+        assert!(result.ir().design.features.is_empty());
+        assert_eq!(
+            loss_codes(&result)
+                .iter()
+                .filter(|code| code.as_str() == "feature.storage-unread")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn full_decode_reports_an_older_navigator_without_part_objects() {
+    let objects = [test_support::Object {
+        id: 42,
+        form: 0,
+        flags: 0,
+        body: vec![0; 216],
+    }];
+    let (cluster, map) = test_support::cluster_and_map(&objects);
+    let streams = [
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        (
+            "PSMtypetable",
+            test_support::type_table(&["Feature Navigator View"], &[]),
+        ),
+    ];
+    let result = decode(test_support::document(&streams));
+    assert!(result.ir().design.features.is_empty());
+    let codes = loss_codes(&result);
+    assert!(codes.iter().any(|code| code == "feature.storage-unread"));
+    assert!(!codes.iter().any(|code| code == "feature.navigator-absent"));
 }

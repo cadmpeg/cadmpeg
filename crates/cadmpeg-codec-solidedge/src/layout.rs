@@ -212,6 +212,8 @@ pub(crate) mod arc_2d {
     pub(crate) const CENTER_X: usize = 10;
     /// Offset of `radius` (`f64`, little-endian). Spec §5.2.
     pub(crate) const RADIUS: usize = 26;
+    /// Offset of `direction` (`u8`). Spec §5.2.
+    pub(crate) const DIRECTION: usize = 34;
     /// Offset of `start_angle` (`f64`, little-endian). Spec §5.2.
     pub(crate) const START_ANGLE: usize = 35;
     /// Offset of `end_angle` (`f64`, little-endian). Spec §5.2.
@@ -2083,4 +2085,24 @@ pub(crate) mod family_block {
 pub(crate) mod family_occurrence_entry {
     /// Record length in bytes. Spec §9.13.
     pub(crate) const LEN: usize = 111;
+}
+
+/// Byte offsets for the `feature_predecessor` record.
+///
+/// Spec §4.2. Record length 44 B.
+pub(crate) mod feature_predecessor {
+    /// Offset of `previous` (`u32`, little-endian). Spec §4.2.
+    pub(crate) const PREVIOUS: usize = 40;
+}
+
+/// Byte offsets for the `part_owner_rollback` record.
+///
+/// Spec §4.3. Record length 72 B.
+pub(crate) mod part_owner_rollback {
+    /// Offset of `marker` (`u32`, little-endian). Spec §4.3.
+    pub(crate) const MARKER: usize = 60;
+    /// Offset of `flags` (`u32`, little-endian). Spec §4.3.
+    pub(crate) const FLAGS: usize = 64;
+    /// Offset of `last_feature` (`u32`, little-endian). Spec §4.3.
+    pub(crate) const LAST_FEATURE: usize = 68;
 }

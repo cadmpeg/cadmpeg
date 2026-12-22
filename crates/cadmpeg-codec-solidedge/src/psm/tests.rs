@@ -265,3 +265,52 @@ fn a_free_serial_of_another_cluster_is_not_a_deleted_object() {
     assert!(!cluster.is_freed(0x2000 + 201));
     assert!(!cluster.is_freed(200));
 }
+
+#[test]
+fn older_feature_classes_use_canonical_names() {
+    let names = [
+        "PartObject",
+        "GrouFeatureObject",
+        "JMPartOwner",
+        "Profile Object",
+        "ReferencePlaneObject",
+        "JMPartReference Object",
+        "Pattern Profile Object",
+        "Profile2d Object",
+        "Line Object",
+        "Circle Object",
+        "Arc Object",
+        "Hole2d Object",
+        "ReferenceAxisObject",
+        "Rectangular Pattern Object",
+        "JDim Object",
+        "Hole Data Holder",
+        "TopologyProxyObject",
+    ];
+    let expected = [
+        "CLSID_JMPart",
+        "CLSID_JMGroup",
+        "CLSID_JMPartOwner",
+        "CLSID_JProfile",
+        "ReferencePlaneObject",
+        "CLSID_JMPartReference",
+        "CLSID_JPatternProfile",
+        "CLSID_JProfile2d",
+        "CLSID_JLine2d",
+        "CLSID_JCircle2d",
+        "CLSID_JArc2d",
+        "CLSID_JHole2d",
+        "CLSID_JMRefAxis",
+        "CLSID_JPattern2d",
+        "CLSID_JDim",
+        "CLSID_JMHolePropData",
+        "CLSID_JMTopologyProxy",
+    ];
+    let table = TypeTable::parse(&type_table(&names, &[])).unwrap();
+    for (index, name) in expected.iter().enumerate() {
+        assert_eq!(
+            table.class_name(u16::try_from(index).unwrap(), 0),
+            Some(*name)
+        );
+    }
+}

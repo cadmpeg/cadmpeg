@@ -61,6 +61,7 @@ mod module_layering;
 mod optional_payloads;
 mod patch_session;
 mod pcurve_uv_offset;
+mod placement_frames;
 mod placement_history;
 mod position;
 mod procedural_support;
@@ -74,6 +75,7 @@ mod sidecarless_routes;
 mod sketch_regions;
 mod split_face_secondary_proof;
 mod state_picks;
+mod sweep_guide_rails;
 mod tracking_path_headers;
 mod treatment_losses;
 
