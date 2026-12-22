@@ -1023,13 +1023,24 @@ fn scene_type_roles_require_empty_classless_records_and_ignore_names() {
 }
 
 #[test]
-fn the_materials_token_names_an_empty_classless_record_the_materials_node() {
-    let mut node = feature("5052-H32", Some("11"), 0);
-    node.kind = "SOLIDWORKS Materials".into();
-    assert_eq!(
-        feature_tree_node_role(&node, &[]),
-        Some(TreeNodeRole::Materials)
-    );
-    node.text = Some("steel".into());
-    assert_eq!(feature_tree_node_role(&node, &[]), None);
+fn a_folder_token_names_an_empty_classless_record_that_folder() {
+    for (name, kind, role) in [
+        ("5052-H32", "SOLIDWORKS Materials", TreeNodeRole::Materials),
+        (
+            "Lights and Cameras",
+            "Lights and Cameras",
+            TreeNodeRole::LightsAndCameras,
+        ),
+        ("", "Exploded Views", TreeNodeRole::ExplodedViews),
+    ] {
+        let mut node = feature(name, Some("158"), 0);
+        node.kind = kind.into();
+        assert_eq!(feature_tree_node_role(&node, &[]), Some(role), "{kind}");
+        assert!(!scene_role_is_assumed(&node, &[]), "{kind}");
+        node.text = Some("operand".into());
+        assert_eq!(feature_tree_node_role(&node, &[]), None, "{kind}");
+        node.text = None;
+        node.input_class = Some("moExtrusion_c".into());
+        assert_eq!(feature_tree_node_role(&node, &[]), None, "{kind}");
+    }
 }

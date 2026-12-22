@@ -311,7 +311,7 @@ fn split_controls_and_extension() {
     for (key, value, accepted, reason) in [
         ("inactiveTrim", json!(false), true, "inactiveTrim"),
         ("activeTrim", json!(true), false, "activeTrim"),
-        ("keepTools", json!(false), false, "consuming"),
+        ("keepTools", json!(false), false, "tool: "),
         ("splitType", json!("FACE"), false, "projectionType"),
         ("extendToCompletion", json!(true), true, ""),
     ] {
@@ -1055,4 +1055,64 @@ fn a_revolve_axis_on_a_cylindrical_face_keeps_its_dependency_and_no_fallback_los
         result.report().losses
     );
     review::validate(result);
+}
+
+fn input_face_split(target: &str, tool: &Value) -> Vec<u8> {
+    review::edit(
+        &bundle(
+            "splitPart",
+            &json!([
+                query("targets", target), tool,
+                {"parameterId":"splitType","value":"PART"}
+            ]),
+        ),
+        |path, value| {
+            if path.ends_with("/bodydetails/2.json") {
+                value["bodies"][0]["faces"] = json!([{
+                    "id":"splitter",
+                    "surface":{"type":"PLANE","origin":{"x":0,"y":0,"z":0},
+                        "normal":{"x":0,"y":0,"z":1}},
+                    "loops":[]
+                }]);
+            }
+        },
+    )
+}
+
+#[test]
+fn split_part_resolves_unclassified_face_at_input() {
+    let result = review::decode(&input_face_split("body", &query("tool", "splitter")));
+    let op = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(op["kind"], "split");
+    assert_eq!(op["value"]["mode"]["method"]["kind"], "intersect");
+    assert_eq!(op["value"]["mode"]["kept"]["kind"], "all");
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::SplitDeleteFaceNotSupported.matches(loss)));
+    review::validate(result);
+}
+
+#[test]
+fn split_part_refuses_operands_absent_at_input() {
+    for (target, ids, parameter) in [
+        ("missing", vec!["splitter"], "targets"),
+        ("body", vec!["missing"], "tool"),
+        ("body", vec!["splitter", "missing"], "tool"),
+        ("body", vec!["body"], "tool"),
+        ("body", vec![], "tool"),
+    ] {
+        let mut tool = query("tool", "splitter");
+        tool["queries"][0]["deterministicIds"] = json!(ids);
+        let result = review::decode(&input_face_split(target, &tool));
+        assert_eq!(
+            review::design_operation(result.ir(), "Corner round")["kind"],
+            "unresolved"
+        );
+        assert!(result.report().losses.iter().any(|loss| {
+            crate::loss::OnshapeLossCode::SplitDeleteFaceNotSupported.matches(loss)
+                && loss.message.contains(parameter)
+        }));
+    }
 }
