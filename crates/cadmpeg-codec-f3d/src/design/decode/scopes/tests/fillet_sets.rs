@@ -822,6 +822,7 @@ const WEIGHT: u32 = 320;
 
 /// A set frame of the current form: the six flags, the nullable chord,
 /// offset and radius owners, and the owner runs of a variable law.
+#[derive(Clone, Copy)]
 struct Current<'a> {
     flags: [u8; 6],
     chord: Option<u32>,
@@ -940,6 +941,103 @@ fn a_two_offset_set_reads_its_offsets_and_flags() {
         }
         .read(&kinds);
         assert_eq!(set, None, "{flags:?}");
+    }
+}
+
+#[test]
+fn each_law_refuses_the_flags_and_the_members_of_another_law() {
+    const POSITION: u32 = 306;
+    let laws: [(&str, Current<'_>, &[(u32, &str)]); 4] = [
+        (
+            "constant",
+            Current {
+                flags: [0, 0, 1, 0, 0, 1],
+                radius: Some(300),
+                ..Current::EMPTY
+            },
+            &[(300, "Radius")],
+        ),
+        (
+            "chordal",
+            Current {
+                flags: [0, 1, 0, 0, 0, 1],
+                chord: Some(300),
+                ..Current::EMPTY
+            },
+            &[(300, "ChordLen")],
+        ),
+        (
+            "two offsets",
+            Current {
+                flags: [1, 0, 0, 0, 0, 1],
+                offsets: [Some(300), Some(303)],
+                ..Current::EMPTY
+            },
+            &[(300, "EdgeOffset1"), (303, "EdgeOffset2")],
+        ),
+        (
+            "variable",
+            Current {
+                flags: [0, 0, 0, 0, 0, 1],
+                radii: &[300, 303],
+                ..Current::EMPTY
+            },
+            &[(300, "StartRadius"), (303, "EndRadius")],
+        ),
+    ];
+    for (name, law, kinds) in laws {
+        assert!(law.read(kinds).is_some(), "{name}");
+        for at in 0..3 {
+            let mut flags = law.flags;
+            flags[at] ^= 1;
+            let other = Current { flags, ..law };
+            assert_eq!(other.read(kinds), None, "{name}: flag {at}");
+        }
+        for at in 0..6 {
+            let mut flags = law.flags;
+            flags[at] = 2;
+            let other = Current { flags, ..law };
+            assert_eq!(other.read(kinds), None, "{name}: flag {at} = 2");
+        }
+        let mut flags = law.flags;
+        flags[3] = 1;
+        let reversed = Current { flags, ..law };
+        assert_eq!(
+            reversed.read(kinds).is_some(),
+            name == "two offsets",
+            "{name}: offset reversal"
+        );
+        let positioned = Current {
+            positions: &[POSITION],
+            ..law
+        };
+        let kinds = [kinds, &[(POSITION, "MidParams")]].concat();
+        assert_eq!(positioned.read(&kinds), None, "{name}: a position");
+        for (member, other) in [
+            (
+                "chord",
+                Current {
+                    chord: law.chord.xor(Some(300)),
+                    ..law
+                },
+            ),
+            (
+                "offset",
+                Current {
+                    offsets: [law.offsets[0].xor(Some(300)), law.offsets[1]],
+                    ..law
+                },
+            ),
+            (
+                "radius",
+                Current {
+                    radius: law.radius.xor(Some(300)),
+                    ..law
+                },
+            ),
+        ] {
+            assert_eq!(other.read(&kinds), None, "{name}: {member}");
+        }
     }
 }
 
