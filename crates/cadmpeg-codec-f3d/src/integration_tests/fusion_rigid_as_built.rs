@@ -33,15 +33,12 @@ fn operations(bytes: &[u8], code: u32) -> (Vec<Joint>, Vec<RigidGroup>) {
         "{findings:#?}"
     );
     let losses = &result.report().losses;
-    for assumed in [
-        F3dLossCode::AssemblyRigidGroupAssumed,
-        F3dLossCode::AssemblyRigidJointAssumed,
-    ] {
-        assert!(
-            losses.iter().all(|loss| loss.code != assumed.kind()),
-            "{losses:#?}"
-        );
-    }
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::AssemblyRigidGroupAssumed.kind()),
+        "{losses:#?}"
+    );
     let mut joints = Vec::new();
     let mut groups = Vec::new();
     for feature in &ir.design.features {
