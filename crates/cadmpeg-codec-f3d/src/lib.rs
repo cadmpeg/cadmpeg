@@ -129,8 +129,8 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
-use std::io::Write;
 
 #[cfg(test)]
 use crate::loss::F3dLossCode;
@@ -142,51 +142,23 @@ const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 #[derive(Debug, Default, Clone, Copy)]
 pub struct F3dCodec;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PreservedWritePath {
-    Patched,
-    VerbatimReplay,
-}
-
-impl F3dCodec {
-    /// Replay retained source bytes when the document is the one the decode
-    /// returned (§3.1, Rule B), which `edited` states; otherwise patch,
-    /// adding to `losses` what the patch writes otherwise. Returns which
-    /// branch ran, and the design edits that the patch leaves as the archive
-    /// stores them.
-    fn write_preserved_bytes(
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        ir: &CadIr,
-        edited: bool,
-        data: &[u8],
-        writer: &mut dyn Write,
-        notes: &mut Vec<String>,
-        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    ) -> Result<(PreservedWritePath, Vec<writer::patch::design::Dropped>), CodecError> {
-        if edited {
-            let dropped = writer::patch::write_semantic(ctx, ir, data, writer, notes, losses)?;
-            return Ok((PreservedWritePath::Patched, dropped));
-        }
-        writer.write_all(data)?;
-        Ok((PreservedWritePath::VerbatimReplay, Vec::new()))
-    }
-}
-
 impl CodecBackend for F3dCodec {
     fn repro_redactions(
+        token: NativeToken,
         ir: &CadIr,
     ) -> Result<std::collections::BTreeMap<String, String>, CodecError> {
-        repro::redactions(ir)
+        repro::redactions(token, ir)
     }
 
     const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         ir: &CadIr,
         source: Option<&cadmpeg_ir::SourceFidelity>,
     ) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
-        validate::validate_native_with_source(ctx, ir, source)
+        validate::validate_native_with_source(ctx, token, ir, source)
     }
 
     fn detect_impl(
@@ -237,8 +209,13 @@ impl CodecBackend for F3dCodec {
         }
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        f3z::decode_input(ctx, root)
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
+        f3z::decode_input(ctx, token, root)
     }
 }
 
@@ -257,10 +234,11 @@ impl EncoderBackend for F3dCodec {
     fn plan_resolved(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        token: NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::target::plan(ctx, input, &target)
+        writer::target::plan(ctx, token, input, &target)
     }
 }
 

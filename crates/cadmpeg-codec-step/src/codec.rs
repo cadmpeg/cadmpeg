@@ -15,6 +15,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ContainerSummary;
 
@@ -49,10 +50,11 @@ impl EncoderBackend for StepCodec {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        crate::writer::target::plan(self, ctx, input, &target)
+        crate::writer::target::plan(self, ctx, token, input, &target)
     }
 }
 
@@ -102,9 +104,14 @@ impl CodecBackend for StepCodec {
             || (!starts_with_step_magic(bytes)
                 && cadmpeg_container::ArchiveSnapshot::has_footer(bytes))
         {
-            return inspect_zip(ctx, root);
+            return inspect_zip(ctx, cadmpeg_ir::codec::Codec::native_token(self), root);
         }
-        let inspected = inspect_exchange(self, ctx, root)?;
+        let inspected = inspect_exchange(
+            self,
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(self),
+            root,
+        )?;
         Ok(ContainerSummary::classified(
             DialectLayers::of(inspected.matched),
             cadmpeg_ir::ContainerKind::Iso10303ClearText,
@@ -148,9 +155,10 @@ impl CodecBackend for StepCodec {
     fn decode_impl(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        token: NativeToken,
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Decoded, CodecError> {
-        let mut decoded = self.decode_packaged(ctx, root)?;
+        let mut decoded = self.decode_packaged(ctx, token, root)?;
         decoded.ir.state_root_definition(
             ctx,
             reader::product::document_definition_id(),
@@ -164,6 +172,7 @@ impl StepCodec {
     fn decode_packaged(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        token: NativeToken,
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Decoded, CodecError> {
         let bytes = root.window();
@@ -171,13 +180,13 @@ impl StepCodec {
             || (!starts_with_step_magic(bytes)
                 && cadmpeg_container::ArchiveSnapshot::has_footer(bytes))
         {
-            return decode_zip(ctx, root);
+            return decode_zip(ctx, token, root);
         }
         refuse_alternate_encoding(bytes)?;
         if self.detect_impl(ctx, root)? == Confidence::No {
             return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
         }
-        reader::decode(bytes, ctx, reader::Packaging::Bare)
+        reader::decode(bytes, ctx, token, reader::Packaging::Bare)
     }
 }
 
@@ -208,6 +217,7 @@ impl fmt::Display for CountItem<'_> {
 fn inspect_exchange(
     codec: &StepCodec,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     root: cadmpeg_core::decode::View<'_>,
 ) -> Result<InspectedExchange, CodecError> {
     let bytes = root.window();
@@ -216,12 +226,13 @@ fn inspect_exchange(
         return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
     }
     let (mut exchange, diagnostics) = parse::parse(bytes, ctx)?;
-    inspect_parsed_exchange(bytes, ctx, &mut exchange, &diagnostics)
+    inspect_parsed_exchange(bytes, ctx, token, &mut exchange, &diagnostics)
 }
 
 fn inspect_parsed_exchange(
     bytes: &[u8],
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     exchange: &mut parse::Exchange,
     diagnostics: &[parse::ParseDiagnostic],
 ) -> Result<InspectedExchange, CodecError> {
@@ -229,7 +240,7 @@ fn inspect_parsed_exchange(
         decoded,
         matched,
         opaque_offsets,
-    } = reader::analyze_exchange(bytes, exchange, diagnostics, ctx)?;
+    } = reader::analyze_exchange(bytes, exchange, diagnostics, ctx, token)?;
     let mut entries = Vec::new();
     entries.push(ContainerEntry {
         name: "HEADER".to_owned(),
@@ -438,6 +449,7 @@ fn starts_with_exchange_magic(bytes: &[u8], magic: &[u8], draft: bool) -> bool {
 
 fn inspect_zip(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     root: cadmpeg_core::decode::View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let archive::OpenedRoot {
@@ -452,7 +464,8 @@ fn inspect_zip(
     }
     let (mut exchange, diagnostics) = parse::parse(root_bytes, ctx)?;
     let resource_notes = archive::root_reference_notes(&archive, &exchange);
-    let mut inspected = inspect_parsed_exchange(root_bytes, ctx, &mut exchange, &diagnostics)?;
+    let mut inspected =
+        inspect_parsed_exchange(root_bytes, ctx, token, &mut exchange, &diagnostics)?;
     let resource_notes = resource_notes?;
     let entry_count = archive.entries().len();
     let logical_entries = inspected
@@ -493,6 +506,7 @@ fn inspect_zip(
 
 fn decode_zip(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     root: cadmpeg_core::decode::View<'_>,
 ) -> Result<Decoded, CodecError> {
     let archive::OpenedRoot {
@@ -508,6 +522,7 @@ fn decode_zip(
         exchange,
         &diagnostics,
         ctx,
+        token,
         reader::Packaging::Zip,
         Sha256Digest::digest(root.window()),
     )?;

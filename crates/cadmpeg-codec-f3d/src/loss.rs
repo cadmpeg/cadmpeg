@@ -308,6 +308,9 @@ pub(crate) enum F3dLossCode {
     /// Rigid-group members whose stored pose disagrees with the frame that the
     /// other members share, placed in the shared frame.
     AssemblyRigidGroupMajorityAssumed,
+    /// An `As-built` scope stated as a rigid group, whose joint record holds no
+    /// kind code of a rigid group.
+    AssemblyRigidGroupAssumed,
     /// Projected Design assembly joints whose motion record stores a
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
@@ -385,6 +388,12 @@ pub(crate) enum F3dLossCode {
     /// No complete transition interval shows that a `SurfaceDeleteFace`
     /// deletes the faces that its member selects.
     FeatureSurfaceDeleteFaceUnconfirmed,
+    /// A `DeleteFace` member selects the one of its candidate faces that the
+    /// operation deletes, and drops the candidates that it keeps.
+    FeatureDeleteFaceKeptCandidateDropped,
+    /// No complete transition interval shows that a `DeleteFace` deletes the
+    /// faces that its member selects.
+    FeatureDeleteFaceUnconfirmed,
     /// An Extrude termination selects the sole changed predecessor of its first reference.
     FeatureExtrudeTerminationChangedSupportAssumed,
     /// An Extrude start or termination face recipe binds several faces, and
@@ -431,6 +440,9 @@ pub(crate) enum F3dLossCode {
     FeatureEdgeGroupMembersLost,
     /// Feature scopes have no complete neutral feature definition.
     FeatureDefinitionIncomplete,
+    /// The first construction-marker byte of a word-prefixed compact Thread or
+    /// an external extended compact Thread is read as the full-length flag.
+    ThreadFullLengthAssumed,
     /// A Thread scope without the extended prefix stores modeled flag `0`, which is read as a cosmetic thread.
     ThreadModeledFlagAssumed,
     /// An extended Thread prefix stores no face entries for a thread whose
@@ -515,8 +527,8 @@ pub(crate) enum F3dLossCode {
     /// the one body that the transition into the state of its creating scope
     /// inserts.
     FeatureBodyTailSlotAssumed,
-    /// The design link and the agreeing face clauses of a body operand name
-    /// two bodies, and no body browser node names the selected one.
+    /// A stored Design identity selects a body in the input states when the
+    /// historical slot is unavailable or its face clauses name another body.
     FeatureBodyDesignLinkAssumed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
@@ -555,6 +567,12 @@ pub(crate) enum F3dLossCode {
     /// faces of its role-0x4 body as candidates is read with that operand as
     /// no extent face.
     HoleThroughAllBodyFaceAssumed,
+    /// The members of the role-0x8 body group of a Hole are read as its
+    /// participant bodies.
+    HoleParticipantBodiesAssumed,
+    /// A participant body of a Hole is read as a whole body, and the type table
+    /// registers no record for it.
+    HoleParticipantBodyUnverified,
     /// A Hole with extent control 1 and a saved depth is read as Through All
     /// although its face operands are not only start faces.
     HoleThroughAllAssumed,
@@ -577,13 +595,14 @@ pub(crate) enum F3dLossCode {
     FeatureBaseFeatureSuffixRunOrderAssumed,
     /// A Base Feature whose only body entity suffix no body-map pair names takes the one body that the state after it adds.
     FeatureBaseFeatureStateBodyAssumed,
-    /// A compact Fillet flag run or set frame stores nonzero bytes in its padding positions, which are read as padding.
+    /// The third byte of a compact Fillet flag run is nonzero and is read as padding.
     FeatureFilletPaddingAssumed,
     /// Stored variable Fillet midpoint pairs are read in increasing edge position.
     FeatureFilletMidpointOrderAssumed,
     /// The support face of each offset of a two-offset Fillet set, and the byte that reverses them, are read under an assumption.
     FeatureFilletOffsetSideAssumed,
-    /// Equal-radius blend edges fill unresolved members in stable-slot order.
+    /// Equal-radius blend edges fill unresolved members in stable-slot order;
+    /// the endpoint clauses of the member recipes allow several orders.
     FeatureFilletMemberEdgeOrderAssumed,
     /// A Fillet set uses an inferred input assignment or retains an unresolved input.
     FeatureFilletSetInputUnresolved,
@@ -635,6 +654,14 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     /// A face material GUID names distinct visual tokens without a selection rule.
     FaceAppearanceAmbiguous,
+    /// Face assignments name visual tokens that no decoded appearance has.
+    FaceAppearanceUnresolved,
+    /// Bodies whose records store a visual token state no appearance.
+    BodyAppearanceUnread,
+    /// Body-presentation records of a type version without a settled meaning are read as the others.
+    BodyPresentationVersionAssumed,
+    /// Bodies take their appearance from the record of another body that names them.
+    BodyAppearanceOwnerAssumed,
     /// Parameter expression symbols name same-stream parameters without an edge.
     ParameterExpressionUnbound,
     /// The design omits parameters of a document without a design scope of its own.
@@ -752,8 +779,9 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeSelectionInferred,
     /// A sweep path uses the unique wire edge named by its persistent references.
     HistoricalSweepWireReferenceAssumed,
-    /// A one-side edge recipe is read with its two values as zero-based
-    /// prefix-reference ordinals after the one-based readings select no edge.
+    /// The edge that the two values of a one-side edge recipe select as
+    /// zero-based prefix-reference ordinals does not match the face fan that
+    /// its clause stores.
     HistoricalEdgeOneSideBaseAssumed,
     /// A two-face treatment group takes the edges its transition deletes; the
     /// treated set is assumed to equal the deleted set.
@@ -870,6 +898,12 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
+    /// A control field of a side whose value the specification does not settle is
+    /// assumed to keep the extent (DR-4208).
+    FeatureExtrudeSideControlAssumed,
+    /// Bytes that spell a shape target and a through-all side are read as the
+    /// through-all side (DR-4208A).
+    FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
     /// An Extrude assumes the travel reading of its stored start-face offset.
@@ -941,6 +975,8 @@ pub(crate) enum F3dLossCode {
     /// `PROFILE_REFERENCE_LOST` record. The member contributes a region only
     /// when its complete group resolves.
     FeatureProfileMemberReferenceLost,
+    /// A typed profile selection stores curve entries of kind `0`, which are read as entries of kind `2`.
+    FeatureProfileEntryKindAssumed,
     /// Extrude profile picks that exceed the carried regions of their Sketch
     /// name its text on the reading that each pick is one glyph.
     FeatureProfileTextGlyphsAssumed,
@@ -1153,6 +1189,8 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved,
     /// A Split Body tool of Sketch curves is projected along the Sketch normal.
     FeatureSplitSketchNormalAssumed,
+    /// The one number of a selection names a design object and an edge or a face of the input state and is read as the design object.
+    FeatureSelectionSketchOrBodyAssumed,
     /// A `SurfaceExtend` scope stores a nonpositive extension distance and stays native.
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,
@@ -1187,6 +1225,13 @@ pub(crate) enum F3dLossCode {
     MeshContainerUndecoded,
     /// A Design mesh body names a container that did not uniquely join.
     MeshContainerMissing,
+    /// The vertices of a mesh stored in a Design stream read in the design
+    /// frame.
+    MeshInlineFrameAssumed,
+    /// A mesh stored in a Design stream stated as a mesh of the current model.
+    MeshInlineCurrentAssumed,
+    /// The meshes stored in the Design streams could not be decoded.
+    MeshInlineUndecoded,
     /// Mesh attribute channels have no settled stored-element layout.
     MeshAttributeNotTransferred,
     MeshGuidBytesUninterpreted,
@@ -1657,6 +1702,7 @@ impl F3dLossCode {
             Self::AssemblyJointRestUnprojected => "assembly.joint-rest-unprojected",
             Self::AssemblyDesignJointUnprojected => "assembly.design-joint-unprojected",
             Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
+            Self::AssemblyRigidGroupAssumed => "assembly.rigid-group-assumed",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyOccurrencePinNative => "assembly.occurrence-pin-native",
@@ -1694,6 +1740,10 @@ impl F3dLossCode {
                 "feature.surface-delete-face-first-operand-assumed"
             }
             Self::FeatureSurfaceDeleteFaceUnconfirmed => "feature.surface-delete-face-unconfirmed",
+            Self::FeatureDeleteFaceKeptCandidateDropped => {
+                "feature.delete-face-kept-candidate-dropped"
+            }
+            Self::FeatureDeleteFaceUnconfirmed => "feature.delete-face-unconfirmed",
             Self::FeatureFaceRecipePriorFeatureAssumed => {
                 "feature.face-recipe-prior-feature-assumed"
             }
@@ -1821,6 +1871,7 @@ impl F3dLossCode {
             Self::FeatureBoxSupportFrameAssumed => "feature.box-support-frame-assumed",
             Self::FeatureBoxSupportFlagsAssumed => "feature.box-support-flags-assumed",
             Self::FeatureDefinitionIncomplete => "feature.definition-incomplete",
+            Self::ThreadFullLengthAssumed => "feature.thread-full-length-assumed",
             Self::ThreadModeledFlagAssumed => "feature.thread-modeled-flag-assumed",
             Self::ThreadModeledEntriesAbsent => "feature.thread-modeled-entries-absent",
             Self::ThreadDetailNative => "feature.thread-detail-native",
@@ -1852,6 +1903,8 @@ impl F3dLossCode {
             Self::HoleParametersIndependentAssumed => "feature.hole-parameters-independent-assumed",
             Self::HoleExtentLeadingWordAssumed => "feature.hole-extent-leading-word-assumed",
             Self::HoleThroughAllBodyFaceAssumed => "feature.hole-through-all-body-face-assumed",
+            Self::HoleParticipantBodiesAssumed => "feature.hole-participant-bodies-assumed",
+            Self::HoleParticipantBodyUnverified => "feature.hole-participant-body-unverified",
             Self::HoleThroughAllAssumed => "feature.hole-through-all-assumed",
             Self::HoleTerminationUnresolved => "feature.hole-termination-unresolved",
             Self::HoleStartFaceAssumed => "feature.hole-start-face-assumed",
@@ -1883,6 +1936,10 @@ impl F3dLossCode {
             Self::ParameterUnitUntyped => "parameter.unit-untyped",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
+            Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
+            Self::BodyAppearanceUnread => "material.body-appearance-unread",
+            Self::BodyPresentationVersionAssumed => "material.body-presentation-version-assumed",
+            Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
             Self::ParameterReferencedDesignUnscoped => "parameter.referenced-design-unscoped",
             Self::ParameterOwnerOutsideTimeline => "parameter.owner-outside-timeline",
@@ -2016,6 +2073,10 @@ impl F3dLossCode {
             Self::FeatureExtrudeThroughAllControlsAssumed => {
                 "feature.extrude-through-all-controls-assumed"
             }
+            Self::FeatureExtrudeSideControlAssumed => "feature.extrude-side-control-assumed",
+            Self::FeatureExtrudeShapeTargetOrdinalAssumed => {
+                "feature.extrude-shape-target-ordinal-assumed"
+            }
             Self::FeatureExtrudeOpaqueDistanceWordAssumed => {
                 "feature.extrude-opaque-distance-word-assumed"
             }
@@ -2067,6 +2128,7 @@ impl F3dLossCode {
             Self::FeatureProfileRegionIdentitiesStale => "feature.profile-region-identities-stale",
             Self::FeatureProfileRegionUnresolved => "feature.profile-region-unresolved",
             Self::FeatureProfileMemberReferenceLost => "feature.profile-member-reference-lost",
+            Self::FeatureProfileEntryKindAssumed => "feature.profile-entry-kind-assumed",
             Self::FeatureProfileTextGlyphsAssumed => "feature.profile-text-glyphs-assumed",
             Self::FeatureProfileTextGlyphsNative => "feature.profile-text-glyphs-native",
             Self::FeatureProfileCutRegionsAssumed => "feature.profile-cut-regions-assumed",
@@ -2267,6 +2329,7 @@ impl F3dLossCode {
                 "feature.split-body-face-tool-group-assumed"
             }
             Self::FeatureSplitSketchNormalAssumed => "feature.split-sketch-normal-assumed",
+            Self::FeatureSelectionSketchOrBodyAssumed => "feature.selection-sketch-or-body-assumed",
             Self::FeatureSplitToolFaceUnresolved => "feature.split-tool-face-unresolved",
             Self::FeatureSplitToolExtensionAssumed => "feature.split-tool-extension-assumed",
             Self::FeatureSplitToolExtensionUnresolved => "feature.split-tool-extension-unresolved",
@@ -2306,6 +2369,9 @@ impl F3dLossCode {
             Self::MeshContainerUnjoined => "mesh.container-unjoined",
             Self::MeshContainerUndecoded => "mesh.container-undecoded",
             Self::MeshContainerMissing => "mesh.container-missing",
+            Self::MeshInlineFrameAssumed => "mesh.inline-frame-assumed",
+            Self::MeshInlineCurrentAssumed => "mesh.inline-current-assumed",
+            Self::MeshInlineUndecoded => "mesh.inline-undecoded",
             Self::MeshAttributeNotTransferred => "mesh.attribute-not-transferred",
             Self::MeshGuidBytesUninterpreted => "mesh.guid-bytes-uninterpreted",
             Self::MeshComponentFlagUninterpreted => "mesh.component-flag-uninterpreted",
@@ -2483,6 +2549,8 @@ impl F3dLossCode {
             Self::SceneVisibilityNative => Severity::Warning,
             Self::SettingsUpAxisRecordZeroAssumed => Severity::Warning,
             Self::BendStationaryRoleAssumed
+            | Self::MeshInlineFrameAssumed
+            | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
             | Self::UnfoldSelectionSlotsAssumed
@@ -2509,6 +2577,8 @@ impl F3dLossCode {
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
+            | Self::FeatureDeleteFaceKeptCandidateDropped
+            | Self::FeatureDeleteFaceUnconfirmed
             | Self::FeatureDatumReferencedFaceAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
@@ -2583,6 +2653,7 @@ impl F3dLossCode {
             | Self::ParameterOrderBudgetExceeded
             | Self::HistoryRecordFramingFailed
             | Self::MeshContainerUndecoded
+            | Self::MeshInlineUndecoded
             | Self::MeshOnlyDesignUntransferred
             | Self::DesignRecordsUntransferred
             | Self::MissingGeometryStream
@@ -2681,6 +2752,7 @@ impl F3dLossCode {
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
+            | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyOccurrencePinNative
@@ -2768,6 +2840,8 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
+            | Self::HoleParticipantBodiesAssumed
+            | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleTappedDiameterStored
@@ -2781,6 +2855,7 @@ impl F3dLossCode {
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletOffsetSideAssumed
             | Self::FeatureFilletSetInputUnresolved
+            | Self::ThreadFullLengthAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadDetailNative
@@ -2812,6 +2887,10 @@ impl F3dLossCode {
             | Self::ParameterUnitUntyped
             | Self::MaterialDistanceUnitUntyped
             | Self::FaceAppearanceAmbiguous
+            | Self::FaceAppearanceUnresolved
+            | Self::BodyAppearanceUnread
+            | Self::BodyPresentationVersionAssumed
+            | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
@@ -2896,6 +2975,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
+            | Self::FeatureExtrudeSideControlAssumed
+            | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -2934,6 +3015,7 @@ impl F3dLossCode {
             | Self::FeatureProfileRegionIdentitiesStale
             | Self::FeatureProfileRegionUnresolved
             | Self::FeatureProfileMemberReferenceLost
+            | Self::FeatureProfileEntryKindAssumed
             | Self::FeatureProfileTextGlyphsAssumed
             | Self::FeatureProfileTextGlyphsNative
             | Self::FeatureProfileCutRegionsAssumed
@@ -3057,6 +3139,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolFaceUnresolved
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
+            | Self::FeatureSelectionSketchOrBodyAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3189,6 +3272,8 @@ impl F3dLossCode {
             Self::SceneVisibilityNative => LossTaxonomy::RecordNotTyped,
             Self::SettingsUpAxisRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::BendStationaryRoleAssumed
+            | Self::MeshInlineFrameAssumed
+            | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
             | Self::UnfoldSelectionSlotsAssumed
@@ -3349,6 +3434,8 @@ impl F3dLossCode {
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
+            | Self::FeatureDeleteFaceKeptCandidateDropped
+            | Self::FeatureDeleteFaceUnconfirmed
             | Self::FeatureDatumReferencedFaceAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
@@ -3425,6 +3512,8 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
+            | Self::HoleParticipantBodiesAssumed
+            | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleTappedDiameterStored
@@ -3438,6 +3527,7 @@ impl F3dLossCode {
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletOffsetSideAssumed
             | Self::FeatureFilletSetInputUnresolved
+            | Self::ThreadFullLengthAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadDetailNative
@@ -3543,6 +3633,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
+            | Self::FeatureExtrudeSideControlAssumed
+            | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -3581,6 +3673,7 @@ impl F3dLossCode {
             | Self::FeatureProfileRegionIdentitiesStale
             | Self::FeatureProfileRegionUnresolved
             | Self::FeatureProfileMemberReferenceLost
+            | Self::FeatureProfileEntryKindAssumed
             | Self::FeatureProfileTextGlyphsAssumed
             | Self::FeatureProfileTextGlyphsNative
             | Self::FeatureProfileCutRegionsAssumed
@@ -3704,6 +3797,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolFaceUnresolved
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
+            | Self::FeatureSelectionSketchOrBodyAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3732,6 +3826,7 @@ impl F3dLossCode {
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
+            | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyOccurrencePinNative
@@ -3756,6 +3851,10 @@ impl F3dLossCode {
             | Self::HistoryOnlyBodyOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::MaterialDistanceUnitUntyped => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
+            | Self::FaceAppearanceUnresolved
+            | Self::BodyAppearanceUnread
+            | Self::BodyPresentationVersionAssumed
+            | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::BodyOverrideSuperseded => LossTaxonomy::AppearanceReduced,
             Self::XrefOwnerUnresolved
@@ -3823,6 +3922,7 @@ impl F3dLossCode {
                 LossTaxonomy::AssetNotTransferred
             }
             Self::MeshContainerUndecoded
+            | Self::MeshInlineUndecoded
             | Self::DialectLayerCollision
             | Self::FlaggedBaseFeatureBodySelected
             | Self::DesignSketchLocusUnplaced
@@ -4106,6 +4206,7 @@ mod tests {
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
                 "assembly.rigid-group-majority-assumed",
+                "assembly.rigid-group-assumed",
                 "assembly.joint-state-native",
                 "assembly.occurrence-pin-native",
                 "assembly.joint-suppression-conflict",
@@ -4138,6 +4239,8 @@ mod tests {
                 "feature.face-recipe-design-reference-stale-assumed",
                 "feature.surface-delete-face-first-operand-assumed",
                 "feature.surface-delete-face-unconfirmed",
+                "feature.delete-face-kept-candidate-dropped",
+                "feature.delete-face-unconfirmed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
                 "feature.extrude-limit-face-unresolved",
@@ -4161,6 +4264,7 @@ mod tests {
                 "feature.edge-reference-lost",
                 "feature.edge-group-members-lost",
                 "feature.definition-incomplete",
+                "feature.thread-full-length-assumed",
                 "feature.thread-modeled-flag-assumed",
                 "feature.thread-modeled-entries-absent",
                 "feature.thread-detail-native",
@@ -4224,6 +4328,8 @@ mod tests {
                 "feature.hole-parameters-independent-assumed",
                 "feature.hole-extent-leading-word-assumed",
                 "feature.hole-through-all-body-face-assumed",
+                "feature.hole-participant-bodies-assumed",
+                "feature.hole-participant-body-unverified",
                 "feature.hole-through-all-assumed",
                 "feature.hole-termination-unresolved",
                 "feature.hole-start-face-assumed",
@@ -4262,6 +4368,10 @@ mod tests {
                 "parameter.unit-untyped",
                 "material.distance-unit-untyped",
                 "material.face-appearance-ambiguous",
+                "material.face-appearance-unresolved",
+                "material.body-appearance-unread",
+                "material.body-presentation-version-assumed",
+                "material.body-appearance-owner-assumed",
                 "parameter.expression-unbound",
                 "parameter.referenced-design-unscoped",
                 "parameter.owner-outside-timeline",
@@ -4358,6 +4468,8 @@ mod tests {
                 "feature.extrude-face-control-assumed",
                 "feature.extrude-target-option-assumed",
                 "feature.extrude-through-all-controls-assumed",
+                "feature.extrude-side-control-assumed",
+                "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-offset-direction-assumed",
@@ -4397,6 +4509,7 @@ mod tests {
                 "feature.profile-region-identities-stale",
                 "feature.profile-region-unresolved",
                 "feature.profile-member-reference-lost",
+                "feature.profile-entry-kind-assumed",
                 "feature.profile-text-glyphs-assumed",
                 "feature.profile-text-glyphs-native",
                 "feature.profile-island-absence-assumed",
@@ -4518,6 +4631,7 @@ mod tests {
                 "feature.split-body-face-tool-group-assumed",
                 "feature.split-tool-face-unresolved",
                 "feature.split-sketch-normal-assumed",
+                "feature.selection-sketch-or-body-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",
@@ -4539,6 +4653,9 @@ mod tests {
                 "mesh.container-unjoined",
                 "mesh.container-undecoded",
                 "mesh.container-missing",
+                "mesh.inline-frame-assumed",
+                "mesh.inline-current-assumed",
+                "mesh.inline-undecoded",
                 "mesh.attribute-not-transferred",
                 "mesh.guid-bytes-uninterpreted",
                 "mesh.component-flag-uninterpreted",

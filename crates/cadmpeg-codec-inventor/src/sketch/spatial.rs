@@ -652,7 +652,7 @@ fn reals(
     let count = cursor.view().counted(u64::from(count), 8).ok_or_else(|| {
         CodecError::malformed("Inventor spatial curve scalar count exceeds remaining payload")
     })?;
-    let mut values = ctx.alloc_filled(count.get(), FiniteReal::ZERO, field)?;
+    let mut values = ctx.alloc_filled_bounded(count, FiniteReal::ZERO, field)?;
     for value in &mut values {
         *value = cursor.f64(field)?;
     }

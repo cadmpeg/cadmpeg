@@ -121,7 +121,7 @@ fn a_gui_document_with_many_attributes_retains_them() {
         )
         .expect("a pinned decode accepts a wide tag within the session budget");
     assert!(gui_document_given_up(&decoded).is_none());
-    let native = decoded.ir().native.namespace("fcstd").expect("native");
+    let native = decoded.ir().native.namespace_any("fcstd").expect("native");
     let documents = native
         .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
         .expect("GUI documents");

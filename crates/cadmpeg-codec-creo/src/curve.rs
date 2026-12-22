@@ -8103,6 +8103,12 @@ struct TwoChartScalarFrame<'a> {
     offset: usize,
 }
 
+/// Whether an `fc 05` body starts with a cap-circle point token rather than a
+/// counted five-sample scalar frame.
+fn is_fc05_cap_circle_body(body: &[u8]) -> bool {
+    body.get(1) == Some(&0x05) && body.get(2).is_some_and(|byte| matches!(byte, 0x46 | 0x2d))
+}
+
 fn two_chart_scalar_frames<'a>(
     payload: &'a [u8],
     face_ids: Option<&BTreeSet<u32>>,
@@ -8117,7 +8123,7 @@ fn two_chart_scalar_frames<'a>(
             continue;
         };
         let body = &bytes[prefix.end..row.suffix_start];
-        if body.first() != Some(&0xfc) || body.get(1) == Some(&0x05) {
+        if body.first() != Some(&0xfc) || is_fc05_cap_circle_body(body) {
             continue;
         }
         let (count, start) = compact_int(body, 1);
@@ -8145,7 +8151,7 @@ fn two_chart_scalar_frames<'a>(
         };
         let body = &bytes[prefix.end..row.suffix_start];
         let decoded = if body.first() == Some(&0xfc) {
-            if body.get(1) == Some(&0x05) {
+            if is_fc05_cap_circle_body(body) {
                 continue;
             }
             let parse = |candidate: &'_ [u8]| {

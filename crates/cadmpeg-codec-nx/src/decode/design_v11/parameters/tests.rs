@@ -66,12 +66,19 @@ fn read(records: &[serde_json::Value]) -> Parameters {
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
         .set_arena(&ctx, "expressions", records)
         .unwrap();
     let definition = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
     let mut losses = Vec::new();
-    let parameters = state(&ir, &[], &definition, &mut losses).unwrap();
+    let parameters = state(
+        cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+        &ir,
+        &[],
+        &definition,
+        &mut losses,
+    )
+    .unwrap();
     assert!(losses.is_empty());
     parameters
 }
@@ -106,12 +113,18 @@ fn an_expression_is_placed_by_the_record_order_of_its_table() {
         let (ctx, _) =
             cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(&ctx, "expressions", &records)
             .unwrap();
-        state(&ir, &[], &definition, &mut Vec::new())
-            .unwrap()
-            .stated
+        state(
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            &ir,
+            &[],
+            &definition,
+            &mut Vec::new(),
+        )
+        .unwrap()
+        .stated
     };
     let parameters = install(&[("a", "b + 1", TABLE, 10), ("b", "2", TABLE, 20)]);
     assert_eq!(positions(&parameters), [("a", Some(0)), ("b", Some(1))]);
@@ -404,7 +417,7 @@ fn a_declaration_cache_is_used_in_the_declared_unit() {
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
+    let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx"));
     let mut expression = parameter("1", "p1", "inch", "1 / 2");
     expression["declaration"] = json!("nx:om:declaration#1");
     namespace
@@ -422,7 +435,14 @@ fn a_declaration_cache_is_used_in_the_declared_unit() {
         )
         .unwrap();
     let scope = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
-    let parameters = state(&ir, &[], &scope, &mut Vec::new()).unwrap();
+    let parameters = state(
+        cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+        &ir,
+        &[],
+        &scope,
+        &mut Vec::new(),
+    )
+    .unwrap();
     assert_eq!(
         parameters.stated[0].value,
         Some(ParameterValue::Number(FiniteReal::new(12.7).unwrap()))
@@ -432,10 +452,17 @@ fn a_declaration_cache_is_used_in_the_declared_unit() {
     first["declaration"] = json!("nx:om:declaration#1");
     second["declaration"] = json!("nx:om:declaration#1");
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
         .set_arena(&ctx, "expressions", &[first, second])
         .unwrap();
-    let parameters = state(&ir, &[], &scope, &mut Vec::new()).unwrap();
+    let parameters = state(
+        cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+        &ir,
+        &[],
+        &scope,
+        &mut Vec::new(),
+    )
+    .unwrap();
     assert!(parameters
         .stated
         .iter()

@@ -29,7 +29,7 @@ fn staged_document() -> CadIr {
         ("other", "new", "new-namespace"),
     ] {
         ir.native
-            .namespace_mut(crate::design::names::CodecId::new(format).expect("a codec id"))
+            .namespace_any_mut(crate::design::names::CodecId::new(format).expect("a codec id"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::text::NonBlankString::new(arena).expect("an arena name"),
@@ -48,7 +48,7 @@ fn staged_document() -> CadIr {
 fn rejected_append_restores_neutral_and_native_state() {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.native
-        .namespace_mut(crate::codec_id!("test"))
+        .namespace_any_mut(crate::codec_id!("test"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("existing"),
@@ -58,7 +58,7 @@ fn rejected_append_restores_neutral_and_native_state() {
             )
             .unwrap()],
         );
-    ir.native.namespace_mut(crate::codec_id!("empty"));
+    ir.native.namespace_any_mut(crate::codec_id!("empty"));
     let before = ir.clone();
     let staged = staged_document();
     let result = ir.try_append(staged.geometry, staged.model, staged.native, |combined| {
@@ -68,10 +68,10 @@ fn rejected_append_restores_neutral_and_native_state() {
         );
         assert_eq!(combined.model.assets.len(), 1);
         assert_eq!(
-            combined.native.namespace("test").unwrap().arenas()["existing"].len(),
+            combined.native.namespace_any("test").unwrap().arenas()["existing"].len(),
             2
         );
-        assert!(combined.native.namespace("other").is_some());
+        assert!(combined.native.namespace_any("other").is_some());
         Ok(Err::<(), _>("independent rejection"))
     });
     assert_eq!(result.unwrap(), Err("independent rejection"));

@@ -39,7 +39,8 @@ fn decode_keeps_nonplane_single_parent_relations_native_and_transfers_the_bounde
             loss.code != IgesLossCode::EntityNotProjected.kind()
                 || !loss.message.contains("IGES entity type 402 form 9")
         }));
-        let association = result.ir().native.namespace("iges").unwrap().arenas()["associativities"]
+        let association = result.ir().native.namespace_any("iges").unwrap().arenas()
+            ["associativities"]
             .iter()
             .find(|value| value.fields().unwrap()["kind"] == "single_parent")
             .expect("generic single-parent association");
@@ -65,7 +66,8 @@ fn decode_preserves_legacy_dimensioned_geometry_roles_in_v4_and_v5_profiles() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let association = result.ir().native.namespace("iges").unwrap().arenas()["associativities"]
+        let association = result.ir().native.namespace_any("iges").unwrap().arenas()
+            ["associativities"]
             .iter()
             .find(|value| value.fields().unwrap()["kind"] == "dimensioned_geometry")
             .expect("legacy dimensioned-geometry association");
@@ -113,7 +115,8 @@ fn decode_rejects_label_display_without_leader() {
             .and_then(|provenance| provenance.tag.as_deref()),
         Some("directory_entry:D5")
     );
-    let label_display = result.ir().native.namespace("iges").unwrap().arenas()["associativities"]
+    let label_display = result.ir().native.namespace_any("iges").unwrap().arenas()
+        ["associativities"]
         .iter()
         .find(|associativity| associativity.fields().unwrap()["kind"] == "label_display")
         .unwrap();
@@ -129,7 +132,7 @@ fn decode_preserves_signal_and_piping_flow_class_order() {
         )
         .unwrap();
     let associativities =
-        &result.ir().native.namespace("iges").unwrap().arenas()["associativities"];
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"];
     let signal = associativities
         .iter()
         .find(|value| {
@@ -248,7 +251,7 @@ fn decode_rejects_a_non_geometry_flow_join_target() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
-    let flow = result.ir().native.namespace("iges").unwrap().arenas()["associativities"]
+    let flow = result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"]
         .iter()
         .find(|value| value.fields().unwrap()["kind"] == "flow")
         .unwrap();
@@ -264,7 +267,7 @@ fn decode_preserves_legacy_signal_text_and_connect_associativities() {
         )
         .unwrap();
     let associativities =
-        &result.ir().native.namespace("iges").unwrap().arenas()["associativities"];
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"];
 
     let signal = associativities
         .iter()
@@ -347,7 +350,7 @@ fn decode_preserves_v4_legacy_signal_text_and_connect_associativities() {
         )
         .unwrap();
     let associativities =
-        &result.ir().native.namespace("iges").unwrap().arenas()["associativities"];
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"];
     for kind in [
         "legacy_signal_string",
         "legacy_text_node",

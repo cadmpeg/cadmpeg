@@ -3250,7 +3250,7 @@ impl CadIr {
     ) -> impl Iterator<Item = Result<NativeUnknownRecord, crate::native::NativeConvertError>> + 'a
     {
         self.native
-            .namespace(format)
+            .namespace_any(format)
             .into_iter()
             .flat_map(|namespace| namespace.arena_iter_as("unknowns"))
     }
@@ -3306,7 +3306,7 @@ impl CadIr {
         }
 
         self.native
-            .namespace_mut(codec)
+            .namespace_any_mut(codec)
             .arenas_mut()
             .insert(cadmpeg_core::nonblank_literal!("unknowns"), records);
         Ok(())

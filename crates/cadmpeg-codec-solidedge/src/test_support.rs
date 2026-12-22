@@ -853,6 +853,10 @@ pub(crate) enum Slot {
     Dim(f64),
     /// A `CLSID_JDim` with this value, in the layout with `p` = 144.
     DimCompact(f64),
+    DimPrefix {
+        target_offset: usize,
+        value: f64,
+    },
     /// A `CLSID_JDim` whose repeated target differs from its target.
     DimBroken(f64),
     /// A `CLSID_JMRefAxis` through `point` along `direction`.
@@ -898,6 +902,10 @@ fn slot_object(id: u32, slot: Slot) -> Option<Object> {
         Slot::Double(value) => (14, value.to_le_bytes().to_vec()),
         Slot::Dim(value) => (15, dim_body(148, 7, 7, value)),
         Slot::DimCompact(value) => (15, dim_body(144, 7, 7, value)),
+        Slot::DimPrefix {
+            target_offset,
+            value,
+        } => (15, dim_body(target_offset, 7, 7, value)),
         Slot::DimBroken(value) => (15, dim_body(148, 7, 8, value)),
         Slot::Axis { point, direction } => {
             let mut body = vec![0_u8; 61 - 8];
@@ -1022,6 +1030,14 @@ pub(crate) fn extent_document_with_streams(
     extent_document_with_profile_side(function, frame, 200, members, slots, Slot::Empty, streams)
 }
 
+/// How [`extent_document_in_form`] stores its profile and its classes.
+struct ExtentForm<'a> {
+    first_member: u32,
+    profile_side: Slot,
+    classes: &'a [&'a str],
+    profile: legacy::ProfileForm,
+}
+
 pub(crate) fn extent_document_with_profile_side(
     function: &str,
     frame: &ProfileFrame,
@@ -1031,16 +1047,51 @@ pub(crate) fn extent_document_with_profile_side(
     profile_side: Slot,
     streams: &[(&str, Vec<u8>)],
 ) -> Vec<u8> {
+    let form = ExtentForm {
+        first_member,
+        profile_side,
+        classes: &EXTENT_CLASSES,
+        profile: legacy::ProfileForm::Current,
+    };
+    extent_document_in_form(function, frame, members, slots, streams, &form)
+}
+
+fn extent_document_with_classes(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    slots: Slots,
+    streams: &[(&str, Vec<u8>)],
+    classes: &[&str],
+    profile: legacy::ProfileForm,
+) -> Vec<u8> {
+    let form = ExtentForm {
+        first_member: 200,
+        profile_side: Slot::Empty,
+        classes,
+        profile,
+    };
+    extent_document_in_form(function, frame, members, slots, streams, &form)
+}
+
+fn extent_document_in_form(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    slots: Slots,
+    streams: &[(&str, Vec<u8>)],
+    form: &ExtentForm<'_>,
+) -> Vec<u8> {
     let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
     let end = body.len() - 72 - 4;
     body.resize(end + 216 + 4, 0);
-    let mut classes = EXTENT_CLASSES.to_vec();
-    let mut extra = profile_group(EXTENT_SET, frame, 1, first_member, members);
+    let mut classes = form.classes.to_vec();
+    let mut extra = profile_group(EXTENT_SET, frame, 1, form.first_member, members);
     // The profile group numbers these two classes by another class list.
-    for (form, class) in [(14, "CLSID_JBspCurve2d"), (17, "CLSID_JHole2d")] {
+    for (code, class) in [(14, "CLSID_JBspCurve2d"), (17, "CLSID_JHole2d")] {
         let index = classes.len();
         let mut used = false;
-        for object in extra.iter_mut().filter(|object| object.form == form) {
+        for object in extra.iter_mut().filter(|object| object.form == code) {
             object.form = index.try_into().unwrap();
             used = true;
         }
@@ -1048,12 +1099,32 @@ pub(crate) fn extent_document_with_profile_side(
             classes.push(class);
         }
     }
+    if !matches!(form.profile, legacy::ProfileForm::Current) {
+        let profile = extra
+            .iter_mut()
+            .find(|object| object.id == EXTENT_SET + 1)
+            .unwrap();
+        profile.body = legacy::profile_body(frame, EXTENT_SET + 2, 1);
+        if matches!(form.profile, legacy::ProfileForm::WrongMarkers) {
+            put_words(&mut profile.body, 300, &[0]);
+        }
+        if matches!(form.profile, legacy::ProfileForm::Both) {
+            put_words(&mut profile.body, 127, &[EXTENT_SET + 2]);
+            put_words(&mut profile.body, 148, &[EXTENT_SET + 3]);
+            extra.push(Object {
+                id: EXTENT_SET + 3,
+                form: 7,
+                flags: 0,
+                body: profile_2d_body(&[]),
+            });
+        }
+    }
     let table = [
         (100, slots.kind),
         (128, slots.side),
         (184, slots.third),
         (212, slots.angle),
-        (156, profile_side),
+        (156, form.profile_side),
     ];
     for (index, (after, slot)) in table.into_iter().enumerate() {
         let id = SLOT_OBJECT + u32::try_from(index).unwrap();
@@ -1248,6 +1319,9 @@ pub(crate) enum Dress {
         direction: [f64; 3],
         length: f64,
     },
+    /// A `CLSID_JMTopologyProxy` that holds straight edges by start, direction
+    /// and length, in metres.
+    Edges(&'static [([f64; 3], [f64; 3], f64)]),
     /// A `CLSID_JMTopologyProxy` that holds a vertex, in metres.
     Vertex([f64; 3]),
     /// A `CLSID_JMHolePropData`.
@@ -1305,6 +1379,22 @@ pub(crate) fn dressup_document(
                 }
                 for value in [0.0, *length, 0.0] {
                     bytes.extend_from_slice(&f64::to_le_bytes(value));
+                }
+                Some(Object {
+                    id,
+                    form: 19,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+            Dress::Edges(edges) => {
+                let mut bytes = Vec::new();
+                for (start, direction, length) in *edges {
+                    bytes.extend(proxy_geometry_prefix());
+                    bytes.push(3);
+                    for value in start.iter().chain(direction).chain(&[0.0, *length]) {
+                        bytes.extend_from_slice(&value.to_le_bytes());
+                    }
                 }
                 Some(Object {
                     id,
@@ -1560,3 +1650,5 @@ pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<
     body.extend_from_slice(&plane.to_le_bytes());
     body
 }
+
+pub(crate) mod legacy;

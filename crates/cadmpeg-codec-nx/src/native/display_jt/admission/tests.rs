@@ -10,8 +10,13 @@ use super::{DisplayJtGraph, DisplayJtGraphWire};
 
 fn validate_native(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     crate::test_support::with_decode_context(|ctx| {
-        crate::NxCodec::validate_native(ctx, ir, None)
-            .expect("native validation stays within session limits")
+        crate::NxCodec::validate_native(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            ir,
+            None,
+        )
+        .expect("native validation stays within session limits")
     })
 }
 
@@ -68,7 +73,7 @@ fn aggregate_admission_preserves_native_json() {
     assert_eq!(namespace.admit::<DisplayJtGraph>().unwrap(), graph);
     assert_eq!(json::to_value(&namespace).unwrap(), wire);
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.native.0.insert(cadmpeg_ir::codec_id!("nx"), namespace);
+    *ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")) = namespace;
     assert!(validate_native(&ir).is_empty());
 }
 
@@ -210,7 +215,7 @@ fn aggregate_admission_rejects_missing_owners_and_repeated_field_disagreement() 
             "{path}"
         );
         let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.native.0.insert(cadmpeg_ir::codec_id!("nx"), namespace);
+        *ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")) = namespace;
         let findings = validate_native(&ir);
         assert_eq!(findings.len(), 1, "{path}");
         assert!(findings[0].message.contains(field), "{path}");
