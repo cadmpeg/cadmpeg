@@ -10,19 +10,19 @@ fn point(id: &str, x: f64, y: f64) -> Value {
         "position2d":{"btType":"BTVector2d-1812","x":x,"y":y}})
 }
 
-fn segment(shape: &str, start: f64, end: f64, geometry: Value) -> Value {
+fn segment(shape: &str, start: f64, end: f64, geometry: &Value) -> Value {
     json!({"jsonType":"BTSketchCurveSegmentInfo","sketchEntityType":shape,"sketchEntityId":"curve",
         "startPointId":"curve.start","endPointId":"curve.end","startParameter":start,
         "endParameter":end,"geometry":geometry})
 }
 
-fn listed_segment(start: f64, end: f64, geometry: Value) -> Value {
+fn listed_segment(start: f64, end: f64, geometry: &Value) -> Value {
     json!({"btType":"BTMSketchCurveSegment-155","entityId":"curve","startPointId":"curve.start",
         "endPointId":"curve.end","startParam":start,"endParam":end,"isConstruction":true,
         "geometry":geometry})
 }
 
-fn applied(listed: Value, solved: Vec<Value>, suppressed: bool) -> (Value, Report) {
+fn applied(listed: &Value, solved: &[Value], suppressed: bool) -> (Value, Report) {
     let mut history = json!({"features":[{"btType":"BTMSketch-151","featureId":"sketch",
         "suppressed":suppressed,"entities":[listed]}]});
     let response = json!({"sketches":[{"featureId":"sketch","entities":solved}]});
@@ -51,7 +51,7 @@ fn a_circle_takes_the_solved_center_and_radius_and_keeps_its_role() {
     let solved = json!({"jsonType":"BTSketchCurveInfo","sketchEntityType":"skCircle",
         "sketchEntityId":"curve","centerId":"curve.center","isConstruction":false,
         "geometry":{"clockWise":false,"center2d":{"x":0.01,"y":0.03},"radius":0.002}});
-    let (entity, report) = applied(listed, vec![solved], false);
+    let (entity, report) = applied(&listed, &[solved], false);
     assert!(close(&entity["geometry"]["radius"], 0.002));
     assert!(close(&entity["geometry"]["xCenter"], 0.01));
     assert!(close(&entity["geometry"]["yCenter"], 0.03));
@@ -62,16 +62,16 @@ fn a_circle_takes_the_solved_center_and_radius_and_keeps_its_role() {
 #[test]
 fn a_line_and_a_point_take_the_solved_position() {
     let (entity, _) = applied(
-        listed_segment(
+        &listed_segment(
             0.0,
             0.02,
-            json!({"btType":"BTCurveGeometryLine-117","pntX":0.0,"pntY":0.0,"dirX":1.0,"dirY":0.0}),
+            &json!({"btType":"BTCurveGeometryLine-117","pntX":0.0,"pntY":0.0,"dirX":1.0,"dirY":0.0}),
         ),
-        vec![segment(
+        &[segment(
             "skLineSegment",
             -0.01,
             0.03,
-            json!({"position2d":{"x":0.001,"y":0.002},"direction2d":{"x":0.0,"y":1.0}}),
+            &json!({"position2d":{"x":0.001,"y":0.002},"direction2d":{"x":0.0,"y":1.0}}),
         )],
         false,
     );
@@ -86,7 +86,7 @@ fn a_line_and_a_point_take_the_solved_position() {
     assert!(close(&entity["startParam"], -0.01) && close(&entity["endParam"], 0.03));
 
     let listed = json!({"btType":"BTMSketchPoint-158","entityId":"curve","x":0.0,"y":0.0});
-    let (entity, _) = applied(listed, vec![point("curve", 0.004, -0.005)], false);
+    let (entity, _) = applied(&listed, &[point("curve", 0.004, -0.005)], false);
     assert!(close(&entity["x"], 0.004) && close(&entity["y"], -0.005));
 }
 
@@ -107,13 +107,13 @@ fn an_arc_takes_its_angles_from_the_solved_ends_in_both_senses() {
         };
         let [[ax, ay], [bx, by]] = angles.map(end);
         let (entity, report) = applied(
-            listed_segment(
+            &listed_segment(
                 190.0_f64.to_radians(),
                 400.0_f64.to_radians(),
-                json!({"btType":"BTCurveGeometryCircle-115","clockwise":clockwise,"radius":0.004,
+                &json!({"btType":"BTCurveGeometryCircle-115","clockwise":clockwise,"radius":0.004,
                     "xCenter":0.0,"yCenter":0.0,"xDir":0.0,"yDir":1.0}),
             ),
-            vec![
+            &[
                 point("curve.start", ax, ay),
                 point("curve.end", bx, by),
                 // The solved parameters count from another axis.
@@ -121,7 +121,7 @@ fn an_arc_takes_its_angles_from_the_solved_ends_in_both_senses() {
                     "skArc",
                     0.0,
                     angles[1] - angles[0],
-                    json!({"center2d":{"x":center[0],"y":center[1]},"radius":radius,"clockWise":clockwise}),
+                    &json!({"center2d":{"x":center[0],"y":center[1]},"radius":radius,"clockWise":clockwise}),
                 ),
             ],
             false,
@@ -139,14 +139,14 @@ fn an_arc_without_solved_ends_or_with_the_other_sense_keeps_the_listed_geometry(
         let listed = listed_segment(
             0.0,
             1.0,
-            json!({"btType":"BTCurveGeometryCircle-115","clockwise":false,"radius":0.004,
+            &json!({"btType":"BTCurveGeometryCircle-115","clockwise":false,"radius":0.004,
                 "xCenter":0.0,"yCenter":0.0,"xDir":1.0,"yDir":0.0}),
         );
         let mut solved = vec![segment(
             "skArc",
             0.0,
             1.0,
-            json!({"center2d":{"x":0.0,"y":0.0},"radius":0.009,"clockWise":sense}),
+            &json!({"center2d":{"x":0.0,"y":0.0},"radius":0.009,"clockWise":sense}),
         )];
         if ends {
             solved.extend([
@@ -154,7 +154,7 @@ fn an_arc_without_solved_ends_or_with_the_other_sense_keeps_the_listed_geometry(
                 point("curve.end", 0.0, 0.009),
             ]);
         }
-        let (entity, report) = applied(listed.clone(), solved, false);
+        let (entity, report) = applied(&listed, &solved, false);
         assert_eq!(entity, listed);
         assert_eq!(charged(&report), 1);
     }
@@ -166,20 +166,20 @@ fn an_elliptical_arc_moves_only_while_the_listed_radii_reach_its_solved_ends() {
         let listed = listed_segment(
             0.0,
             1.0,
-            json!({"btType":"BTCurveGeometryEllipse-1189","clockwise":false,"radius":0.004,
+            &json!({"btType":"BTCurveGeometryEllipse-1189","clockwise":false,"radius":0.004,
                 "minorRadius":minor,"xCenter":0.0,"yCenter":0.0,"xDir":1.0,"yDir":0.0}),
         );
-        let solved = vec![
+        let solved = [
             point("curve.start", 0.014, 0.02),
             point("curve.end", 0.01, 0.022),
             segment(
                 "skEllipticalArc",
                 0.0,
                 FRAC_PI_2,
-                json!({"center2d":{"x":0.01,"y":0.02},"majorAxis2d":{"x":1.0,"y":0.0}}),
+                &json!({"center2d":{"x":0.01,"y":0.02},"majorAxis2d":{"x":1.0,"y":0.0}}),
             ),
         ];
-        let (entity, report) = applied(listed.clone(), solved, false);
+        let (entity, report) = applied(&listed, &solved, false);
         if moves {
             assert!(close(&entity["geometry"]["xCenter"], 0.01));
             assert!(close(&entity["endParam"], FRAC_PI_2));
@@ -196,15 +196,15 @@ fn a_spline_whose_solved_end_moved_keeps_its_control_points_with_a_loss() {
         let listed = listed_segment(
             0.0,
             1.0,
-            json!({"btType":"BTCurveGeometrySpline-118","controlPoints":[0.0,0.0,0.005,0.004,0.01,0.0]}),
+            &json!({"btType":"BTCurveGeometrySpline-118","controlPoints":[0.0,0.0,0.005,0.004,0.01,0.0]}),
         );
-        let solved = vec![
+        let solved = [
             point("curve.start", 0.0, 0.0),
             point("curve.end", end, 0.0),
             json!({"jsonType":"BTSketchCurveSegmentInfo","sketchEntityType":"skSplineSegment",
                 "sketchEntityId":"curve","startPointId":"curve.start","endPointId":"curve.end"}),
         ];
-        let (entity, report) = applied(listed.clone(), solved, false);
+        let (entity, report) = applied(&listed, &solved, false);
         assert_eq!(entity, listed);
         assert_eq!(charged(&report), usize::from(moved));
     }
@@ -218,7 +218,7 @@ fn text_takes_the_solved_baseline_and_height() {
     let solved = json!({"sketchEntityType":"skText","sketchEntityId":"curve","height":0.011,
         "textString":"A","lowerLeftCornerPosition2d":{"x":0.0,"y":0.0287},
         "baselineDirection2d":{"x":0.0176,"y":0.0}});
-    let (entity, report) = applied(listed, vec![solved], false);
+    let (entity, report) = applied(&listed, &[solved], false);
     assert!(close(&entity["baselineStartY"], 0.0287) && close(&entity["ascent"], 0.011));
     assert_eq!(charged(&report), 0);
 }
@@ -227,7 +227,7 @@ fn text_takes_the_solved_baseline_and_height() {
 fn a_missing_solved_entity_charges_a_loss_unless_the_sketch_is_suppressed() {
     let listed = json!({"btType":"BTMSketchPoint-158","entityId":"curve","x":0.001,"y":0.0});
     for suppressed in [false, true] {
-        let (entity, report) = applied(listed.clone(), vec![], suppressed);
+        let (entity, report) = applied(&listed, &[], suppressed);
         assert_eq!(entity, listed);
         assert_eq!(charged(&report), usize::from(!suppressed));
     }
