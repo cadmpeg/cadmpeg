@@ -392,7 +392,7 @@ fn sample(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<Inl
     let mut surface = surface_record(face, by_index)?.clone();
     if super::edge_selection::history_section(&surface.name) {
         if let Some(Token::Ident(kind)) = surface.tokens.first() {
-            surface.name = kind.clone();
+            surface.name = kind.to_string();
         }
     }
     let reversed = match face.chunk(8)? {
@@ -406,7 +406,7 @@ fn sample(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<Inl
             let sign = if reversed ^ inward { -1.0 } else { 1.0 };
             PlaneSurface::try_new(
                 *plane.origin().as_raw(),
-                *plane.frame().axis().as_raw() * sign,
+                plane.frame().axis().as_raw().scale(sign),
                 *plane.frame().reference().as_raw(),
             )
             .ok()
