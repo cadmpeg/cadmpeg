@@ -259,6 +259,7 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
             definition: Some(crate::record_ids::neutral_component_id(&super::guid(
                 super::COMPONENT_CONTEXT
             ))),
+            container_owner: None,
         }
     );
     assert_eq!(
@@ -268,6 +269,7 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
             definition: Some(crate::record_ids::neutral_component_id(&super::guid(
                 super::ROOT_CONTEXT
             ))),
+            container_owner: None,
         }
     );
     assert_eq!(pair(5000), super::super::HistoryPairOwner::default());
@@ -355,4 +357,111 @@ fn candidate_owners_at_different_poses_keep_the_stored_frame_placement() {
         &projection,
         F3dLossCode::ComponentBodyOwnerPlacementAgreed
     ));
+}
+
+#[test]
+fn attach_history_container_owners_resolves_single_and_multi_component_streams() {
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
+    use std::collections::BTreeMap;
+
+    let components = two_component_stream(Some(276));
+    let comp_id = crate::record_ids::neutral_component_id(&super::guid(super::COMPONENT_CONTEXT));
+    let root_id = crate::record_ids::neutral_component_id(&super::guid(super::ROOT_CONTEXT));
+    let history_only = |offset: u64, suffix: u64| {
+        cadmpeg_core::serde_erase::json::from_value::<crate::records::bodies::DesignBodyBinding>(
+            cadmpeg_core::json!({
+                "id": format!("{}:design-body-binding#{offset}", super::STREAM),
+                "stream": super::STREAM.strip_prefix("f3d:").unwrap_or(super::STREAM),
+                "pair_count": 1,
+                "pair_ordinal": 0,
+                "asm_body_key": 0,
+                "asm_body_key_offset": offset,
+                "entity_suffix": suffix,
+                "entity_suffix_offset": offset + 8,
+                "blob_name": "BREP.synthetic.smb",
+                "blob_name_offset": offset + 40,
+                "history_only": true
+            }),
+        )
+        .unwrap()
+    };
+    let back = BTreeMap::from([
+        ((super::STREAM.to_owned(), COMPONENT_ROOT + 10), 159_u64),
+        // Lookup by component_record_index (root.root_entity) when roots is
+        // keyed by a separate naming-space frame entity.
+        (
+            (super::STREAM.to_owned(), COMPONENT_ROOT + 15),
+            COMPONENT_ROOT,
+        ),
+        // Unmapped component record in a multi-component stream must stay None.
+        ((super::STREAM.to_owned(), COMPONENT_ROOT + 20), 9999_u64),
+    ]);
+    let bindings = [
+        history_only(1000, COMPONENT_ROOT + 10),
+        history_only(1500, COMPONENT_ROOT + 15),
+        history_only(2000, COMPONENT_ROOT + 20),
+    ];
+    let mut owners = super::super::history_pair_owners(&bindings, &components, None);
+    let definitions = vec![
+        ProductDefinition::new(comp_id.clone(), Storage::Embedded),
+        ProductDefinition::new(root_id, Storage::Embedded),
+    ];
+    super::super::attach_history_container_owners(
+        &mut owners,
+        &bindings,
+        &back,
+        &components,
+        &definitions,
+    );
+    assert_eq!(
+        owners[&format!("{}:design-body-binding#1000", super::STREAM)].container_owner,
+        Some(comp_id.clone())
+    );
+    assert_eq!(
+        owners[&format!("{}:design-body-binding#1500", super::STREAM)].container_owner,
+        Some(comp_id)
+    );
+    assert_eq!(
+        owners[&format!("{}:design-body-binding#2000", super::STREAM)].container_owner,
+        None
+    );
+
+    // Single-component archive with no naming-space entry resolves to document root.
+    let single_components = BTreeMap::from([(
+        super::STREAM.to_owned(),
+        crate::design::decode::components::StreamComponents::default(),
+    )]);
+    let doc_root =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:product-definition#root").unwrap();
+    let single_defs = vec![ProductDefinition::new(doc_root.clone(), Storage::Embedded)];
+    let mut single_owners =
+        super::super::history_pair_owners(&bindings[..1], &single_components, None);
+    super::super::attach_history_container_owners(
+        &mut single_owners,
+        &bindings[..1],
+        &back,
+        &single_components,
+        &single_defs,
+    );
+    assert_eq!(
+        single_owners[&format!("{}:design-body-binding#1000", super::STREAM)].container_owner,
+        Some(doc_root.clone())
+    );
+
+    // Stream with no bound naming space in a single-component archive also
+    // resolves to document root when `definitions` is empty (pre-finalize).
+    let no_components = BTreeMap::new();
+    let mut no_comp_owners =
+        super::super::history_pair_owners(&bindings[..1], &no_components, None);
+    super::super::attach_history_container_owners(
+        &mut no_comp_owners,
+        &bindings[..1],
+        &back,
+        &no_components,
+        &[],
+    );
+    assert_eq!(
+        no_comp_owners[&format!("{}:design-body-binding#1000", super::STREAM)].container_owner,
+        Some(doc_root)
+    );
 }

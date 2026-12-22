@@ -11,6 +11,7 @@
 //! <!-- /generated: capability solidedge -->
 
 mod assembly;
+mod body_targets;
 mod brep;
 mod chart;
 mod construction;

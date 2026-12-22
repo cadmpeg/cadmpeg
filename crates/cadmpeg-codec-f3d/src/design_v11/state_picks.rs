@@ -9,7 +9,7 @@
 //! pick's ASM slot against the live entity set of its anchored state and
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use crate::history_records::fast_map::FastMap;
@@ -91,6 +91,14 @@ pub(crate) struct SharedBaseGeometry {
 
 impl SharedBaseGeometry {
     pub(crate) fn new(geometry: &Topology) -> Self {
+        if cadmpeg_core::parallelism() > 1 && geometry.faces.len() + geometry.edges.len() >= 1024 {
+            let (base, reach) = crate::scoped::join(
+                true,
+                || OwnedBaseTopo::from_topology(geometry),
+                || OwnedReach::from_topology(geometry),
+            );
+            return Self { base, reach };
+        }
         Self {
             base: OwnedBaseTopo::from_topology(geometry),
             reach: OwnedReach::from_topology(geometry),
@@ -102,6 +110,7 @@ impl SharedBaseGeometry {
 /// anchor in a stored state of `ir` and whose ASM slots are already resolved in
 /// `records`. Returns the features whose picks the resolution changed and
 /// whose operation then states no operand field in native terms alone.
+#[cfg(test)]
 pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
@@ -110,17 +119,70 @@ pub(crate) fn resolve(
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
-    resolve_inner(ir, None, records, scope_definition, inputs, marks, losses)
+    resolve_inner(
+        ir,
+        None,
+        records,
+        scope_definition,
+        (inputs, &BTreeMap::new()),
+        marks,
+        losses,
+    )
+}
+
+/// [`resolve`] with `(blob_name, asm_body_key)` mappings resolved from
+/// history heads.
+pub(crate) fn resolve_with_head_consumed(
+    ir: &mut CadIr,
+    records: &Records,
+    scope_definition: &ProductDefinitionId,
+    inputs: &Inputs<'_>,
+    head_consumed: &BTreeMap<(String, u64), BodyId>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<BTreeSet<FeatureId>, CodecError> {
+    resolve_inner(
+        ir,
+        None,
+        records,
+        scope_definition,
+        (inputs, head_consumed),
+        marks,
+        losses,
+    )
 }
 
 /// [`resolve`] reusing a caller-owned [`SharedBaseGeometry`] built once from
 /// `ir.geometry`.
+#[cfg(test)]
 pub(crate) fn resolve_with_base(
     ir: &mut CadIr,
     base: &SharedBaseGeometry,
     records: &Records,
     scope_definition: &ProductDefinitionId,
     inputs: &Inputs<'_>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<BTreeSet<FeatureId>, CodecError> {
+    resolve_inner(
+        ir,
+        Some(base),
+        records,
+        scope_definition,
+        (inputs, &BTreeMap::new()),
+        marks,
+        losses,
+    )
+}
+
+/// [`resolve_with_head_consumed`] reusing a caller-owned [`SharedBaseGeometry`]
+/// built once from `ir.geometry`.
+pub(crate) fn resolve_with_base_and_head_consumed(
+    ir: &mut CadIr,
+    base: &SharedBaseGeometry,
+    records: &Records,
+    scope_definition: &ProductDefinitionId,
+    inputs: (&Inputs<'_>, &BTreeMap<(String, u64), BodyId>),
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
@@ -149,7 +211,7 @@ fn resolve_inner(
     shared_base: Option<&SharedBaseGeometry>,
     records: &Records,
     scope_definition: &ProductDefinitionId,
-    inputs: &Inputs<'_>,
+    (inputs, head_consumed): (&Inputs<'_>, &BTreeMap<(String, u64), BodyId>),
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
@@ -173,7 +235,7 @@ fn resolve_inner(
     };
     let slots = OperandSlots::new(records, scope_histories, losses);
     let prefix = history_prefix(scope_definition.as_str());
-    let tails = TailBodies::new(records, scope_histories, &prefix, body_tails);
+    let tails = TailBodies::new(records, scope_histories, &prefix, body_tails, head_consumed);
     let scopes_by_id: FastMap<&str, (&str, u32)> = records
         .design_parameter_scopes
         .iter()
@@ -373,8 +435,18 @@ fn resolve_inner(
             cleared.insert(feature_id);
         }
     }
+    let occurrence_breps = if slots
+        .sketch_derivation_candidates
+        .values()
+        .any(|(_, occs)| !occs.is_empty())
+    {
+        build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
+    } else {
+        HashMap::new()
+    };
     resolve_sketch_derivation_picks(
         &mut ir.design,
+        &occurrence_breps,
         &states,
         &slots,
         &prefix,
@@ -384,15 +456,98 @@ fn resolve_inner(
     Ok(cleared)
 }
 
+fn build_occurrence_brep_sources<'a>(
+    model: &'a cadmpeg_ir::document::Model,
+    local_occurrences: &'a [crate::records::feature::assembly_features::DesignComponentOccurrence],
+) -> HashMap<(&'a str, u32), Option<HashSet<&'a str>>> {
+    let mut occ_records: HashMap<&str, (&str, u32)> = HashMap::new();
+    for occ in local_occurrences {
+        if let Some(stream) = native_stream(&occ.id) {
+            occ_records.insert(occ.id.as_str(), (stream, occ.record_index));
+        }
+    }
+    let mut def_breps: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for def in &model.product_definitions {
+        let mut sources = HashSet::new();
+        for body in &def.bodies {
+            if let Some(source) = body_brep_source(body.as_str()) {
+                sources.insert(source);
+            }
+        }
+        if !sources.is_empty() {
+            def_breps.insert(def.id.as_str(), sources);
+        }
+    }
+    let mut out: HashMap<(&str, u32), Option<HashSet<&str>>> = HashMap::new();
+    for occ in &model.occurrences {
+        let Some(ref_id) = occ
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
+            continue;
+        };
+        let Some(&key) = occ_records.get(ref_id) else {
+            continue;
+        };
+        if !is_identity_transform(occ.transform) {
+            out.insert(key, None);
+            continue;
+        }
+        let Some(sources) = def_breps.get(occ.prototype.as_str()) else {
+            continue;
+        };
+        out.entry(key)
+            .and_modify(|slot| {
+                if let Some(existing) = slot {
+                    existing.extend(sources.iter().copied());
+                }
+            })
+            .or_insert_with(|| Some(sources.clone()));
+    }
+    out
+}
+
+fn body_brep_source(body_id: &str) -> Option<&str> {
+    body_id
+        .split_once("brep/")?
+        .1
+        .split_once('/')
+        .map(|(s, _)| s)
+}
+
+const IDENTITY_TRANSFORM_TOLERANCE: f64 = 1e-9;
+
+fn is_identity_transform(transform: Option<cadmpeg_ir::transform::Transform>) -> bool {
+    let Some(transform) = transform else {
+        return true;
+    };
+    let rows = transform.affine_rows();
+    let expected = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    rows.iter().zip(expected.iter()).all(|(r, e)| {
+        r.iter()
+            .zip(e.iter())
+            .all(|(a, b)| (a - b).abs() <= IDENTITY_TRANSFORM_TOLERANCE)
+    })
+}
+
 fn resolve_sketch_derivation_picks(
     design: &mut cadmpeg_ir::document::Design,
+    occurrence_breps: &HashMap<(&str, u32), Option<HashSet<&str>>>,
     states: &ScopeStates<'_>,
     slots: &OperandSlots<'_>,
     prefix: &str,
     scopes_by_id: &FastMap<&str, (&str, u32)>,
     marks: &mut Vec<Mark>,
 ) {
-    if slots.sketch_derivations.is_empty() && slots.sketch_derivation_entities.is_empty() {
+    if slots.sketch_derivations.is_empty()
+        && slots.sketch_derivation_candidates.is_empty()
+        && slots.sketch_derivation_entities.is_empty()
+    {
         return;
     }
     let mut planar_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
@@ -520,6 +675,73 @@ fn resolve_sketch_derivation_picks(
                     exactness: Exactness::Derived,
                 });
                 continue;
+            }
+            if let Some((candidates, occurrence_records)) = slots
+                .sketch_derivation_candidates
+                .get(&(stream, scope_record_index, record))
+            {
+                if stored.is_empty() {
+                    continue;
+                }
+                let allowed_breps: Option<HashSet<&str>> = if occurrence_records.is_empty() {
+                    None
+                } else {
+                    let mut owned = HashSet::new();
+                    let mut has_non_identity = false;
+                    for &occ_rec in *occurrence_records {
+                        match occurrence_breps.get(&(stream, occ_rec)) {
+                            Some(Some(sources)) => owned.extend(sources.iter().copied()),
+                            Some(None) => has_non_identity = true,
+                            None => {}
+                        }
+                    }
+                    if !owned.is_empty() {
+                        Some(owned)
+                    } else if has_non_identity {
+                        continue;
+                    } else {
+                        None
+                    }
+                };
+                let mut live = None;
+                let mut ambiguous = false;
+                for &(brep_source, entity_kind, slot) in candidates {
+                    if let Some(allowed) = &allowed_breps {
+                        if !brep_source.is_some_and(|src| allowed.contains(src)) {
+                            continue;
+                        }
+                    }
+                    let count =
+                        states.slot_entities(&stored, prefix, brep_source, entity_kind, slot);
+                    if count == 0 {
+                        continue;
+                    }
+                    if count != 1 || live.is_some() {
+                        ambiguous = true;
+                        break;
+                    }
+                    let Some(entity) =
+                        states.match_slot(&stored, prefix, brep_source, entity_kind, slot)
+                    else {
+                        ambiguous = true;
+                        break;
+                    };
+                    live = Some(entity);
+                }
+                if !ambiguous {
+                    if let Some(entity) = live {
+                        pick.resolved = Some(vec![entity]);
+                        changed = true;
+                        marks.push(Mark {
+                            feature: feature_id.clone(),
+                            field: format!(
+                                "sketch_entity.{entity_id}.source.picks.{index}.resolved"
+                            ),
+                            exactness: Exactness::Derived,
+                        });
+                        continue;
+                    }
+                }
             }
             if let (Some(order), Some(record_id)) = (
                 order.as_ref(),
@@ -748,6 +970,9 @@ struct BodyRecipeSlots {
     face: Option<i64>,
 }
 
+type DerivationSlot<'a> = (Option<&'a str>, EntityKind, i64);
+type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
+
 /// Resolved ASM historical slots indexed by `(stream, scope_record, operand_record)`.
 struct OperandSlots<'a> {
     datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
@@ -767,6 +992,10 @@ struct OperandSlots<'a> {
     vertex_operands: HashSet<OperandKey<'a>>,
     /// Resolved sketch derivation recipe or body sources keyed by `(stream, sketch_ref, member_record)`.
     sketch_derivations: HashMap<OperandKey<'a>, (Option<&'a str>, EntityKind, i64)>,
+    /// Multi-history candidate sketch derivation sources and any single-level
+    /// occurrence placement records read from compact `2E3AC990` locators,
+    /// keyed by `(stream, sketch_ref, member_record)`.
+    sketch_derivation_candidates: HashMap<OperandKey<'a>, SiblingDerivationCandidates<'a>>,
     /// Resolved direct sketch-entity derivation sources keyed by `(stream, sketch_ref, member_record)`.
     sketch_derivation_entities: HashMap<OperandKey<'a>, &'a str>,
 }
@@ -1264,6 +1493,43 @@ impl<'a> OperandSlots<'a> {
                             resolved.member_record_index,
                         ),
                         (resolved.brep_source.as_deref(), kind, resolved.slot),
+                    ))
+                })
+                .collect(),
+            sketch_derivation_candidates: records
+                .sketch_derivations
+                .iter()
+                .filter_map(|derivation| {
+                    let first = derivation.sibling_candidates.first()?;
+                    let stream = native_stream(&derivation.id)?;
+                    let entries = derivation
+                        .sibling_candidates
+                        .iter()
+                        .map(|candidate| {
+                            let kind = match candidate.entity_kind {
+                                crate::records::sketch_geometry::SketchDerivationEntityKind::Body => {
+                                    EntityKind::Body
+                                }
+                                crate::records::sketch_geometry::SketchDerivationEntityKind::Face => {
+                                    EntityKind::Face
+                                }
+                                crate::records::sketch_geometry::SketchDerivationEntityKind::Edge => {
+                                    EntityKind::Edge
+                                }
+                                crate::records::sketch_geometry::SketchDerivationEntityKind::Vertex => {
+                                    EntityKind::Vertex
+                                }
+                            };
+                            (candidate.brep_source.as_deref(), kind, candidate.slot)
+                        })
+                        .collect();
+                    Some((
+                        (
+                            stream,
+                            derivation.sketch_reference,
+                            first.member_record_index,
+                        ),
+                        (entries, derivation.sibling_occurrence_records.as_slice()),
                     ))
                 })
                 .collect(),
@@ -3654,23 +3920,24 @@ impl FeatureWalker<'_, '_> {
         let &[value] = values.as_slice() else {
             return None;
         };
-        let tail = if asm_slot_direct
+        let tail_key = if asm_slot_direct
             || !matches!(
                 expected,
                 ExpectedKind::Body | ExpectedKind::FaceOrBody | ExpectedKind::Any
             ) {
             None
         } else {
-            u32::try_from(value).ok().and_then(|record| {
-                self.tails
-                    .slots
-                    .get(&(self.stream, self.scope_record_index, record))
-            })
+            u32::try_from(value)
+                .ok()
+                .map(|record| (self.stream, self.scope_record_index, record))
         };
+        let tail = tail_key.and_then(|key| self.tails.slots.get(&key));
+        let multi_tail = tail_key.and_then(|key| self.tails.multi_slots.get(&key));
         let owned = matches!(pick.target, PickTarget::Native { .. });
         if pick.resolved.is_some()
             || pick.context.is_some()
-            || !(pick.target == (PickTarget::Native { within: None }) || (tail.is_some() && owned))
+            || !(pick.target == (PickTarget::Native { within: None })
+                || ((tail.is_some() || multi_tail.is_some()) && owned))
         {
             return None;
         }
@@ -3689,6 +3956,16 @@ impl FeatureWalker<'_, '_> {
         if let Some(tail) = tail.filter(|tail| !tail.assumed || slot_resolution.is_none()) {
             if let Some(found) = self.resolve_tail(stored, tail) {
                 if tail.assumed {
+                    self.assumed_tail.set(true);
+                }
+                return Some(found);
+            }
+        }
+        if let Some(multi) = multi_tail
+            .filter(|multi| multi.iter().all(|tail| !tail.assumed) || slot_resolution.is_none())
+        {
+            if let Some(found) = self.resolve_multi_tail(stored, multi) {
+                if multi.iter().any(|tail| tail.assumed) {
                     self.assumed_tail.set(true);
                 }
                 return Some(found);
@@ -3767,6 +4044,27 @@ impl FeatureWalker<'_, '_> {
     /// non-empty and the tail binds through a creating feature's post-state,
     /// the same body entity must also be uniquely held at `tail.slot` in every
     /// stored state of the selection's anchor.
+    fn resolve_multi_tail(
+        &self,
+        stored: &[&LiveState],
+        tails: &[TailSlot],
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        let mut resolved = Vec::with_capacity(tails.len());
+        let mut exactness = Exactness::Derived;
+        for tail in tails {
+            let (mut entities, tail_exactness) = self.resolve_tail(stored, tail)?;
+            let entity = entities.pop()?;
+            if !entities.is_empty() || resolved.contains(&entity) {
+                return None;
+            }
+            if tail_exactness == Exactness::Inferred {
+                exactness = Exactness::Inferred;
+            }
+            resolved.push(entity);
+        }
+        (!resolved.is_empty()).then_some((resolved, exactness))
+    }
+
     fn resolve_tail(
         &self,
         stored: &[&LiveState],

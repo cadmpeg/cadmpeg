@@ -552,17 +552,6 @@ pub(super) fn marker_one_revolve_assumed_length(
     }
 }
 
-pub(super) fn loft_reference_loss(
-    scope: &DesignParameterScope,
-    construction: &path_features::DesignLoftConstruction,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let target = construction.reference_target?;
-    Some(crate::loss::F3dLossCode::FeatureLoftReferenceUnresolved.note(format!(
-        "Loft scope {} stores a non-null marked reference with target {target} at prefix offset 33; the Loft setting it selects is unresolved (DR-268), and a Loft projected from the scope uses ruled false and linearize false and takes closed from its closed flag.",
-        scope.id
-    )))
-}
-
 pub(super) fn three_flag_loft_settings_loss(
     bytes: &[u8],
     scope: &DesignParameterScope,

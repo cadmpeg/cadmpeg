@@ -811,10 +811,16 @@ impl<S: Sink> Measure<S> {
     /// last of them, as a read of their separators moves it.
     fn passes_records(&mut self, depth: usize, count: usize) -> bool {
         let level = self.scan.depth;
+        if count == 0 || level + depth > MAX_DOCUMENT_DEPTH || expression_noted() {
+            return false;
+        }
+        if level > FOLLOWED {
+            return true;
+        }
         let at_arena = self.record_level() == Some(level)
             && self.places.levels.len() == level
             && self.places.levels.last().is_some_and(|arena| arena.array);
-        if !at_arena || count == 0 || level + depth > MAX_DOCUMENT_DEPTH || expression_noted() {
+        if !at_arena {
             return false;
         }
         if let Some(arena) = self.places.levels.last_mut() {

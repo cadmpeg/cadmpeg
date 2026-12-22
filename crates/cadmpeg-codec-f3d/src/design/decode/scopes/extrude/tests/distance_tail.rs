@@ -267,3 +267,41 @@ fn a_tapered_through_all_prologue_keeps_the_second_taper_tail() {
     )
     .is_none());
 }
+
+#[test]
+fn a_solid_one_sided_distance_keeps_an_opaque_target_option_word() {
+    const WORD: u32 = 0x1234_abcd;
+    let solid = |word: u32| {
+        let mut bytes = frame(1, 0, word, 0);
+        bytes[36..40].copy_from_slice(&2u32.to_le_bytes());
+        bytes[41] = 1;
+        bytes
+    };
+    let read = |bytes: &[u8]| {
+        super::super::exact_extrude_prologue(
+            bytes,
+            0,
+            bytes.len(),
+            "300",
+            "260",
+            REFERENCE_COUNT,
+            &[TAPER],
+        )
+    };
+    let parsed = read(&solid(WORD)).unwrap();
+    assert_eq!(parsed.extent(), Some(DesignExtrudeExtent::OneSidedDistance));
+    let word = parsed.opaque_distance_word().unwrap();
+    assert_eq!(word.value.get(), WORD);
+    assert_eq!(
+        word.byte_offset,
+        u64::try_from(FIRST + pair::TARGET_OPTION).unwrap()
+    );
+    assert_eq!(read(&solid(0)).unwrap().opaque_distance_word(), None);
+
+    // A sheet, another direction, or another side extent does not take it.
+    for (offset, value) in [(41, 0), (32, 3), (36, 1), (SECOND, 1)] {
+        let mut different = solid(WORD);
+        different[offset] = value;
+        assert!(read(&different).is_none());
+    }
+}

@@ -1828,6 +1828,23 @@ Unstated regions:
 - `39..48` (9 B): The zero bytes before the state value are the same as the non-terminal variant.
 - `56..64` (8 B): The zero bytes before the coordinate tag are the same as the non-terminal variant.
 
+## `sketch_block_instance_name_tail`
+
+Spec §2 · layout: byte offsets · size: 30 B
+
+Offsets begin at the byte after the UTF-16LE feature name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 28 | 2 | `definition` | `u16` | little | spec | At name-end +28, a sketch-block instance writes a u16 LE |
+
+Unstated regions:
+
+- `0..28` (28 B): The named-object header and the head of the feature block.
+
 ## `reference_point_short_solved_cache`
 
 Spec §2 · layout: byte offsets · size: 277 B
@@ -6849,6 +6866,36 @@ Cross-checked against code:
 
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — The second table starts after the first table and the u32 that a nonzero count adds.
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — The next object opens at the end of the second table, which places the end of the block tail.
+
+## `three_sentinel_box_block`
+
+Spec §In-context references · layout: byte offsets · size: 64 B
+
+The handle block of a face or an edge, from its run of i32 `-12345`, with the face's box after it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `sentinels` | `bytes[12]` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes · value `[199, 207, 255, 255, 199, 207, 255, 255, 199, 207, 255, 255]` |
+| 12 | 4 | `zero` | `u32` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes · value `0` |
+| 16 | 4 | `version` | `u32` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes |
+| 20 | 12 | `zeros` | `bytes[12]` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes |
+| 32 | 32 | `box` | `f64[4]` | little | spec | The box of a face that a sketch entity takes from another feature |
+
+## `macro_curve_component_tail`
+
+Spec §2.3 · layout: byte offsets · size: 15 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/macrofeature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `flag` | `u8` | little | spec | a flag byte, two i32 `-1` and six zero bytes |
+| 1 | 8 | `minus_ones` | `bytes[8]` | little | spec | a flag byte, two i32 `-1` and six zero bytes · value `[255, 255, 255, 255, 255, 255, 255, 255]` |
+| 9 | 6 | `zeros` | `bytes[6]` | little | spec | a flag byte, two i32 `-1` and six zero bytes |
 
 ## Not tabulated
 
