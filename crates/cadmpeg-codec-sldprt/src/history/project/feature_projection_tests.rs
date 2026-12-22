@@ -117,6 +117,42 @@ fn design_classes_bind_by_object_and_then_by_a_classed_sibling() {
         ]
     );
 }
+/// A `Config-N` class of a record's own object goes before the class of a sibling of its type
+/// token, so a sibling that has a class does not keep the streams from being read.
+#[test]
+fn a_configured_class_goes_before_the_class_of_a_sibling() {
+    let record = |ordinal: u32, source: &str| {
+        let mut record = feature("cut", Some(source), ordinal);
+        record.kind = "BossExtrude".into();
+        record
+    };
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![record(0, "10"), record(1, "11")],
+    }];
+    let mut design = DesignClasses {
+        scene: HashMap::new(),
+        walked: HashMap::from([(10, "moCut_c".to_owned())]),
+        configured: HashMap::new(),
+    };
+    assert!(design.leave_unclassed(&histories));
+    design.configured = HashMap::from([(11, "moExtrusion_c".to_owned())]);
+
+    enrich_design_classes(&mut histories, &design);
+
+    assert_eq!(
+        histories[0].features[0].input_class.as_deref(),
+        Some("moCut_c")
+    );
+    assert_eq!(
+        histories[0].features[1].input_class.as_deref(),
+        Some("moExtrusion_c")
+    );
+}
 #[test]
 fn structurally_stable_feature_manager_nodes_use_source_identity() {
     let roster = |node: &Feature| {

@@ -751,10 +751,29 @@ pub(crate) struct DesignClasses {
 }
 
 impl DesignClasses {
+    /// Give each record of no bound class the class that these sources give its own object.
+    fn bind_objects(&self, histories: &mut [FeatureHistory]) {
+        let bind = |histories: &mut [FeatureHistory], classes: &HashMap<u32, String>| {
+            for feature in histories
+                .iter_mut()
+                .flat_map(|history| &mut history.features)
+                .filter(|feature| feature.input_class.is_none())
+            {
+                if let Some(source) = feature.source_value() {
+                    feature.input_class = classes.get(&source).cloned();
+                }
+            }
+        };
+        bind(histories, &self.walked);
+        enrich_scene_classes(histories, &self.scene);
+        bind(histories, &self.configured);
+    }
+
     /// Whether these classes leave a record of `histories` with no class and no role.
     pub(crate) fn leave_unclassed(&self, histories: &[FeatureHistory]) -> bool {
         let mut histories = histories.to_vec();
-        enrich_design_classes(&mut histories, self);
+        // A sibling's class is a fallback: a class that a `Config-N` stream declares goes before it.
+        self.bind_objects(&mut histories);
         histories.iter().any(|history| {
             let roles = classify::HistoryRoles::new(&history.features);
             let metadata = classify::HistoryMetadata::new(&history.features);
@@ -762,7 +781,6 @@ impl DesignClasses {
                 feature.input_class.is_none()
                     && !metadata.contains(feature)
                     && roles.role(feature).is_none()
-                    && crate::classification::classify(feature).is_none()
             })
         })
     }
@@ -772,20 +790,7 @@ impl DesignClasses {
 /// a payload-free record, the class that a scene-object record declares, else the class that a
 /// `Config-N` stream declares, else the one class of the classed records of its type token.
 pub(crate) fn enrich_design_classes(histories: &mut [FeatureHistory], classes: &DesignClasses) {
-    let bind = |histories: &mut [FeatureHistory], classes: &HashMap<u32, String>| {
-        for feature in histories
-            .iter_mut()
-            .flat_map(|history| &mut history.features)
-            .filter(|feature| feature.input_class.is_none())
-        {
-            if let Some(source) = feature.source_value() {
-                feature.input_class = classes.get(&source).cloned();
-            }
-        }
-    };
-    bind(histories, &classes.walked);
-    enrich_scene_classes(histories, &classes.scene);
-    bind(histories, &classes.configured);
+    classes.bind_objects(histories);
     for history in histories {
         let mut by_token = HashMap::<String, Option<String>>::new();
         for feature in &history.features {

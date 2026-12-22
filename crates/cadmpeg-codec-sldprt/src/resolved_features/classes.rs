@@ -105,7 +105,7 @@ pub(super) fn declared_objects<'a>(
 }
 
 /// The class that every one of `classes` is.
-fn agreed_class<'a>(classes: &Vec<&'a str>) -> Option<&'a str> {
+fn agreed_class<'a>(classes: &[&'a str]) -> Option<&'a str> {
     let (&first, rest) = classes.split_first()?;
     rest.iter().all(|class| *class == first).then_some(first)
 }
