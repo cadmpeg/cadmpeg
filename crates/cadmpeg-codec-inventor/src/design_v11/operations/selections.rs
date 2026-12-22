@@ -69,7 +69,7 @@ pub(in crate::design_v11) fn datum_feature(
     })
 }
 
-pub(super) fn named(text: &str, within: Option<NativeOwner>) -> Projected<Picked> {
+pub(in crate::design_v11) fn named(text: &str, within: Option<NativeOwner>) -> Projected<Picked> {
     let mut pick = picked(PickTarget::Native { within });
     pick.native = Some(NativeName {
         codec: cadmpeg_ir::codec_id!("inventor"),
@@ -80,7 +80,9 @@ pub(super) fn named(text: &str, within: Option<NativeOwner>) -> Projected<Picked
     Ok(pick)
 }
 
-pub(super) fn selection<O: MemberOrder>(items: Vec<Picked>) -> Projected<Selection<O>> {
+pub(in crate::design_v11) fn selection<O: MemberOrder>(
+    items: Vec<Picked>,
+) -> Projected<Selection<O>> {
     Ok(Selection {
         at: Anchor::Input,
         picks: Picks::Named(Members::new(items)?),
@@ -228,7 +230,17 @@ pub(super) fn state_body(operand: Option<&BodyOperand>) -> Projected<OrderedSele
     };
     match &operand.decision {
         BodyDecision::Unread { native: text } => native(text),
-        BodyDecision::Named { native, .. } => selection(vec![named(native, None)?]),
+        BodyDecision::Named { native, .. } => match &operand.form {
+            crate::feature::maps::BodyForm::One(name) => selection(vec![named(name, None)?]),
+            crate::feature::maps::BodyForm::Set { names }
+            | crate::feature::maps::BodyForm::Local { names, .. } => grouped(
+                names
+                    .iter()
+                    .map(|name| named(name, None))
+                    .collect::<Projected<_>>()?,
+                native,
+            ),
+        },
         BodyDecision::Set { names } => selection(
             names
                 .iter()

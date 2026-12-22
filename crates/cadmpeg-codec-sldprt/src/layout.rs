@@ -6349,3 +6349,47 @@ pub(crate) mod fillet_own_tail {
     /// Offset of `last` (`u32`, little-endian). Spec §2.3.
     pub(crate) const LAST: usize = 64;
 }
+
+/// Byte offsets for the `three_sentinel_box_block` record.
+///
+/// Spec §In-context references. Record length 64 B.
+///
+/// ```text
+/// The handle block of a face or an edge, from its run of i32 `-12345`, with the face's box after it.
+/// ```
+pub(crate) mod three_sentinel_box_block {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 64;
+    /// Offset of `sentinels` (`bytes[12]`). Spec §In-context references.
+    pub(crate) const SENTINELS: usize = 0;
+    /// Stated value of `sentinels` (`bytes[12]`). Spec §In-context references.
+    pub(crate) const SENTINELS_VALUE: [u8; 12] = [
+        0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
+    ];
+    /// Offset of `zero` (`u32`, little-endian). Spec §In-context references.
+    pub(crate) const ZERO: usize = 12;
+    /// Stated value of `zero` (`u32`). Spec §In-context references.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
+    /// Offset of `version` (`u32`, little-endian). Spec §In-context references.
+    pub(crate) const VERSION: usize = 16;
+    /// Offset of `zeros` (`bytes[12]`). Spec §In-context references.
+    pub(crate) const ZEROS: usize = 20;
+    /// Offset of `box` (`f64[4]`, little-endian). Spec §In-context references.
+    pub(crate) const BOX: usize = 32;
+}
+
+/// Byte offsets for the `macro_curve_component_tail` record.
+///
+/// Spec §2.3. Record length 15 B.
+pub(crate) mod macro_curve_component_tail {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 15;
+    /// Offset of `flag` (`u8`). Spec §2.3.
+    pub(crate) const FLAG: usize = 0;
+    /// Offset of `minus_ones` (`bytes[8]`). Spec §2.3.
+    pub(crate) const MINUS_ONES: usize = 1;
+    /// Stated value of `minus_ones` (`bytes[8]`). Spec §2.3.
+    pub(crate) const MINUS_ONES_VALUE: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+    /// Offset of `zeros` (`bytes[6]`). Spec §2.3.
+    pub(crate) const ZEROS: usize = 9;
+}
