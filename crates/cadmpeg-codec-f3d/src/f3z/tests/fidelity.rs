@@ -219,19 +219,20 @@ fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
 
     let smbh =
         crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_insert_history_smbh();
-    let first = crate::history::decode_header_index_from(
+    let history = crate::history::decode_header_index_from(
         &smbh,
         "FusionAssetName[Active]/Breps.BlobParts/BREP.synthetic.smbh",
         cadmpeg_asm::kernel_header::RefWidth::Eight,
         0,
     )
-    .expect("the history reads")
-    .states()
-    .iter()
-    .find(|state| state.state_id == 1)
-    .expect("the first state")
-    .id
-    .clone();
+    .expect("the history reads");
+    let first = history
+        .states()
+        .iter()
+        .find(|state| state.state_id == 1)
+        .expect("the first state")
+        .id
+        .clone();
     let part = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(&smbh);
     let root = f3d_without_brep("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
     let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", &part)]);
@@ -248,6 +249,10 @@ fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
         .iter_mut()
         .find(|member| member.id() == "part.f3d")
         .unwrap();
+    part.walk.scope_histories.insert(
+        format!("{STREAM}:design-parameter-scope#102"),
+        history.id.clone(),
+    );
     if held {
         part.walk.body_states.insert(first);
     }
@@ -316,7 +321,10 @@ fn a_created_component_of_a_member_whose_first_state_holds_a_body_is_not_placed(
     assert!(unread.is_empty(), "{unread:#?}");
     let (evaluated, unread) = member_with_created_component(true);
     assert!(!of_item(&evaluated), "{evaluated:?}");
-    assert!(!unread.is_empty());
+    assert!(
+        unread.iter().any(|message| message.contains("50")),
+        "{unread:#?}"
+    );
 }
 
 #[test]
