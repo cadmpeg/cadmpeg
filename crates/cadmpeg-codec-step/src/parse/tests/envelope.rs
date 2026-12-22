@@ -33,6 +33,18 @@ fn assert_unsupported_dialect(
     assert_eq!(message, expected_message);
 }
 
+/// Fail unless the parse refuses `source` with an error that states `message`.
+#[track_caller]
+fn assert_refused(source: &str, message: &str) {
+    let error =
+        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
+            .expect_err(source);
+    assert!(
+        error.to_string().contains(message),
+        "expected {message:?}, got {error}"
+    );
+}
+
 #[test]
 fn parser_enforces_the_part21_header_contract() {
     let cases = [
@@ -67,13 +79,7 @@ fn parser_enforces_the_part21_header_contract() {
                 .any(|item| item.message.contains("duplicate excluded")));
             continue;
         }
-        let error =
-            crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-                .expect_err("invalid header");
-        assert!(
-            error.to_string().contains(message),
-            "expected {message:?}, got {error}"
-        );
+        assert_refused(source, message);
     }
 }
 
@@ -446,13 +452,7 @@ fn parser_enforces_legacy_implementation_level_restrictions() {
                 .any(|item| item.message.contains(message)));
             continue;
         }
-        let error =
-            crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-                .expect_err("invalid level");
-        assert!(
-            error.to_string().contains(message),
-            "expected {message:?}, got {error}"
-        );
+        assert_refused(source, message);
     }
 }
 
@@ -534,13 +534,7 @@ fn parser_enforces_edition_three_conformance_classes() {
                 .any(|item| item.message.contains(message)));
             continue;
         }
-        let error =
-            crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-                .expect_err("invalid conformance class");
-        assert!(
-            error.to_string().contains(message),
-            "expected {message:?}, got {error}"
-        );
+        assert_refused(source, message);
     }
 
     let class_three = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;3');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;@10=<part.step#value>;ENDSEC;DATA;#1=ITEM(@10,#PI);ENDSEC;END-ISO-10303-21;";
@@ -644,13 +638,7 @@ fn parser_enforces_data_section_parameter_shape_and_multiplicity() {
     ];
 
     for (source, message) in cases {
-        let error =
-            crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-                .expect_err("invalid DATA section");
-        assert!(
-            error.to_string().contains(message),
-            "expected {message:?}, got {error}"
-        );
+        assert_refused(source, message);
     }
 
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242','AP214'));ENDSEC;DATA('section-1',('AP242'));#1=ITEM();ENDSEC;DATA('section-2',('AP214'));#2=ITEM();ENDSEC;END-ISO-10303-21;";

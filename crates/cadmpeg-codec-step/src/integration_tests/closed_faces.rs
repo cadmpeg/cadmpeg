@@ -2,10 +2,8 @@
 //! Exact closed-face solid round trips.
 
 use std::f64::consts::PI;
-use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -18,8 +16,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
-use crate::export::write_step;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::StepSchema;
 
 const EPS_VOLUME: f64 = 1.0e-8;
 
@@ -198,9 +196,7 @@ fn pole_pair(ir: &mut CadIr, height: f64) {
 
 fn round_trip(ir: &CadIr, volumes: &[f64]) {
     for schema in [StepSchema::Ap214, StepSchema::Ap242Edition3] {
-        let mut bytes = Vec::new();
-        let report = write_step(ir, &mut bytes, schema, &StepWriteOptions::default())
-            .expect("write closed surfaces");
+        let (text, report) = written_step(ir, schema);
         assert!(
             !report
                 .losses
@@ -209,14 +205,11 @@ fn round_trip(ir: &CadIr, volumes: &[f64]) {
             "{:?}",
             report.losses
         );
-        let text = String::from_utf8(bytes.clone()).expect("text");
         assert_eq!(
             text.matches("= CLOSED_SHELL(").count(),
             ir.geometry.shells.len()
         );
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode");
+        let decoded = decode_source(text);
         let ir2 = decoded.ir();
         assert_eq!(ir2.geometry.faces.len(), ir.geometry.faces.len());
         assert_eq!(ir2.geometry.bodies.len(), volumes.len());
@@ -348,22 +341,9 @@ fn a_hollow_sphere_names_its_solid_with_voids_after_its_body() {
         ],
     );
     ir.geometry.bodies[0].name = Some("Shell".to_owned());
-    let mut bytes = Vec::new();
-    write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write the hollow sphere");
-    let text = String::from_utf8(bytes).expect("Part 21 text");
+    let text = written_step(&ir, StepSchema::Ap242Edition3).0;
     assert!(text.contains(" = BREP_WITH_VOIDS('Shell',"), "{text}");
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(text.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode the hollow sphere");
+    let decoded = decode_source(text.into_bytes());
     assert_eq!(
         decoded.ir().geometry.bodies[0].name.as_deref(),
         Some("Shell")
@@ -376,17 +356,8 @@ fn closed_surface_sense_is_retained() {
         for sense in [Sense::Forward, Sense::Reversed] {
             let mut ir = CadIr::empty();
             solid(&mut ir, vec![(geometry.clone(), sense)]);
-            let mut bytes = Vec::new();
-            write_step(
-                &ir,
-                &mut bytes,
-                StepSchema::Ap214,
-                &StepWriteOptions::default(),
-            )
-            .expect("write either face sense");
-            let decoded = StepCodec::default()
-                .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-                .expect("decode either face sense");
+            let bytes = written_step(&ir, StepSchema::Ap214).0;
+            let decoded = decode_source(bytes);
             assert_eq!(decoded.ir().geometry.faces[0].sense, sense);
         }
     }
@@ -408,21 +379,12 @@ fn self_intersecting_loopless_torus_keeps_its_loss() {
             &mut ir,
             vec![(SolvedSurfaceGeometry::Torus(surface), Sense::Forward)],
         );
-        let mut bytes = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut bytes,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .expect("report the omitted face");
+        let (bytes, report) = written_step(&ir, StepSchema::Ap214);
         assert!(report
             .losses
             .iter()
             .any(|loss| loss.code == crate::loss::StepLossCode::FaceNoWritableBounds.kind()));
-        assert!(!String::from_utf8(bytes)
-            .expect("text")
-            .contains("= ADVANCED_FACE("));
+        assert!(!bytes.contains("= ADVANCED_FACE("));
     }
 }
 
@@ -508,14 +470,7 @@ fn spindle_poles_require_a_resolved_outer_solid_shell() {
             "sheet" => ir.geometry.bodies[0].kind = BodyKind::Sheet,
             _ => {}
         }
-        let mut bytes = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut bytes,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .expect("retain the unresolved face");
+        let (text, report) = written_step(&ir, StepSchema::Ap214);
         if case != "sheet" {
             assert!(
                 report
@@ -526,7 +481,6 @@ fn spindle_poles_require_a_resolved_outer_solid_shell() {
                 "{case}"
             );
         }
-        let text = String::from_utf8(bytes).expect("text");
         assert_eq!(text.matches("= ADVANCED_FACE(").count(), 1, "{case}");
         assert!(!text.contains("= CLOSED_SHELL("), "{case}");
         assert!(!text.contains("= DEGENERATE_TOROIDAL_SURFACE("), "{case}");

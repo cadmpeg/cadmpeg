@@ -9,6 +9,7 @@ use cadmpeg_ir::unknown::part::Cause;
 use super::super::MAX_OCCURRENCES;
 use crate::loss::StepLossCode;
 use crate::reader::Lost;
+use crate::test_support::has_loss;
 
 /// The instances the decode gave up, each with its cause and error text.
 fn given_up(exchange: &crate::parse::Exchange) -> Vec<(u64, Cause, String)> {
@@ -24,50 +25,75 @@ fn given_up(exchange: &crate::parse::Exchange) -> Vec<(u64, Cause, String)> {
         .collect()
 }
 
-/// Decodes `source` once, then again into the same model with a limit of
-/// the occurrences that the first decode placed.
-fn occurrence_output_truncates(source: &[u8]) {
-    crate::test_support::with_service_context(source, |source, ctx| {
+/// Runs the product decode of one source into a model, with a limit of
+/// occurrences.
+type Expand<'a> = dyn FnMut(
+        &mut cadmpeg_ir::CadIr,
+        usize,
+    ) -> Result<
+        crate::reader::StageOutcome<super::super::ProductData>,
+        cadmpeg_core::CodecError,
+    > + 'a;
+
+/// Parses `source` and decodes its carriers and topology, then runs `check`
+/// with the model and the product decode of that exchange.
+fn with_decoded_carriers(
+    source: &[u8],
+    policy: &DecodePolicy,
+    check: impl FnOnce(
+        &crate::parse::Exchange,
+        cadmpeg_ir::CadIr,
+        &cadmpeg_core::decode::DecodeContext<'_>,
+        &mut Expand<'_>,
+    ),
+) {
+    crate::test_support::with_policy_context(source, policy, |source, ctx| {
         let (exchange, _) = crate::parse::parse_inner(source, ctx).expect("valid product source");
         let mut ir = cadmpeg_ir::CadIr::empty();
         let (geometry, _) = crate::reader::geometry::decode(&exchange, &mut ir, ctx).unwrap();
         let index = crate::reader::index::CarrierIndex::from_ir(&ir);
         let topology = crate::reader::topology::decode(&exchange, &mut ir, &index, ctx).unwrap();
         let mut admitted = 0;
-        super::super::decode(
-            &exchange,
-            &geometry.value,
-            &topology.value,
-            &mut ir,
-            ctx,
-            &mut admitted,
-            MAX_OCCURRENCES,
-        )
-        .expect("initial assembly fits");
-        let limit = ir.model.occurrences.len();
-        let outcome = super::super::decode(
-            &exchange,
-            &geometry.value,
-            &topology.value,
-            &mut ir,
-            ctx,
-            &mut admitted,
-            limit,
-        )
-        .expect("the occurrence limit truncates instead of refusing");
-        let stated = format!("limit of {limit} occurrences");
-        // A root definition's occurrence has no source record to give up.
-        let noted = outcome.losses.iter().any(|loss| {
-            loss.code == StepLossCode::OccurrenceExpansionOutputTruncated.kind()
-                && loss.message.contains(&stated)
+        check(&exchange, ir, ctx, &mut |ir, limit| {
+            super::super::decode(
+                &exchange,
+                &geometry.value,
+                &topology.value,
+                ir,
+                ctx,
+                &mut admitted,
+                limit,
+            )
         });
-        let usage_given_up = given_up(&exchange)
-            .iter()
-            .any(|(_, cause, error)| *cause == Cause::Undecoded && error.contains(&stated));
-        assert!(noted != usage_given_up, "one entry states the truncation");
-        assert_eq!(ctx.resource_refusal(), None);
-        assert_eq!(ir.model.occurrences.len(), limit);
     });
+}
+
+/// Decodes `source` once, then again into the same model with a limit of
+/// the occurrences that the first decode placed.
+fn occurrence_output_truncates(source: &[u8]) {
+    with_decoded_carriers(
+        source,
+        &DecodePolicy::service(),
+        |exchange, mut ir, ctx, expand| {
+            expand(&mut ir, MAX_OCCURRENCES).expect("initial assembly fits");
+            let limit = ir.model.occurrences.len();
+            let outcome =
+                expand(&mut ir, limit).expect("the occurrence limit truncates instead of refusing");
+            let stated = format!("limit of {limit} occurrences");
+            // A root definition's occurrence has no source record to give up.
+            let noted = has_loss(
+                &outcome.losses,
+                StepLossCode::OccurrenceExpansionOutputTruncated.kind(),
+                &[&stated],
+            );
+            let usage_given_up = given_up(exchange)
+                .iter()
+                .any(|(_, cause, error)| *cause == Cause::Undecoded && error.contains(&stated));
+            assert!(noted != usage_given_up, "one entry states the truncation");
+            assert_eq!(ctx.resource_refusal(), None);
+            assert_eq!(ir.model.occurrences.len(), limit);
+        },
+    );
 }
 
 #[test]
@@ -162,44 +188,33 @@ fn fanned_assembly(chain: u64, fan: u64) -> Vec<u8> {
 #[test]
 fn deep_occurrence_paths_keep_depth_and_cycle_checks() {
     let source = fanned_assembly(100, 10);
-    crate::test_support::with_service_context(&source, |source, ctx| {
-        let (exchange, _) = crate::parse::parse_inner(source, ctx).expect("valid product source");
-        let mut ir = cadmpeg_ir::CadIr::empty();
-        let (geometry, _) = crate::reader::geometry::decode(&exchange, &mut ir, ctx).unwrap();
-        let index = crate::reader::index::CarrierIndex::from_ir(&ir);
-        let topology = crate::reader::topology::decode(&exchange, &mut ir, &index, ctx).unwrap();
-        let mut admitted = 0;
-        let outcome = super::super::decode(
-            &exchange,
-            &geometry.value,
-            &topology.value,
-            &mut ir,
-            ctx,
-            &mut admitted,
-            MAX_OCCURRENCES,
-        )
-        .expect("the assembly expands");
-        // One occurrence per usage: a definition's children are stated once,
-        // however many paths reach it (§8.1). The back usage is checked once.
-        assert_eq!(ir.model.occurrences.len(), 100 + 2 * 10);
-        let given_up = given_up(&exchange);
-        assert_eq!(
-            given_up
+    with_decoded_carriers(
+        &source,
+        &DecodePolicy::service(),
+        |exchange, mut ir, _, expand| {
+            let outcome = expand(&mut ir, MAX_OCCURRENCES).expect("the assembly expands");
+            // One occurrence per usage: a definition's children are stated once,
+            // however many paths reach it (§8.1). The back usage is checked once.
+            assert_eq!(ir.model.occurrences.len(), 100 + 2 * 10);
+            let given_up = given_up(exchange);
+            assert_eq!(
+                given_up
+                    .iter()
+                    .filter(|(id, cause, error)| *id == 5
+                        && *cause == Cause::Unreadable
+                        && error.ends_with("NAUO #5 closes an assembly definition cycle"))
+                    .count(),
+                1
+            );
+            assert!(!given_up
                 .iter()
-                .filter(|(id, cause, error)| *id == 5
-                    && *cause == Cause::Unreadable
-                    && error.ends_with("NAUO #5 closes an assembly definition cycle"))
-                .count(),
-            1
-        );
-        assert!(!given_up
-            .iter()
-            .any(|(_, _, error)| error.contains("recursion depth limit")));
-        assert!(!outcome
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("closes an assembly definition cycle")));
-    });
+                .any(|(_, _, error)| error.contains("recursion depth limit")));
+            assert!(!outcome
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains("closes an assembly definition cycle")));
+        },
+    );
 }
 
 #[test]
@@ -207,25 +222,11 @@ fn occurrence_paths_stop_at_the_session_depth_with_a_loss() {
     let source = assembly_chain(6);
     let mut policy = DecodePolicy::service();
     policy.limits.max_recursion_depth = 4;
-    crate::test_support::with_policy_context(&source, &policy, |source, ctx| {
-        let (exchange, _) = crate::parse::parse_inner(source, ctx).expect("valid product source");
-        let mut ir = cadmpeg_ir::CadIr::empty();
-        let (geometry, _) = crate::reader::geometry::decode(&exchange, &mut ir, ctx).unwrap();
-        let index = crate::reader::index::CarrierIndex::from_ir(&ir);
-        let topology = crate::reader::topology::decode(&exchange, &mut ir, &index, ctx).unwrap();
-        let mut admitted = 0;
-        let outcome = super::super::decode(
-            &exchange,
-            &geometry.value,
-            &topology.value,
-            &mut ir,
-            ctx,
-            &mut admitted,
-            MAX_OCCURRENCES,
-        )
-        .expect("a deep assembly truncates instead of refusing");
+    with_decoded_carriers(&source, &policy, |exchange, mut ir, ctx, expand| {
+        let outcome = expand(&mut ir, MAX_OCCURRENCES)
+            .expect("a deep assembly truncates instead of refusing");
         assert_eq!(ir.model.occurrences.len(), 3);
-        let truncated = given_up(&exchange)
+        let truncated = given_up(exchange)
             .into_iter()
             .filter(|(_, _, error)| error.contains("past the recursion depth limit"))
             .map(|(id, cause, _)| (id, cause))

@@ -2,9 +2,9 @@
 //! Severity of carriers that are not written: a construction-only carrier is
 //! Info, a carrier whose absence changes the shape is not.
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepSchema, StepWriteOptions};
+use crate::test_support::exchange::written_step;
+use crate::StepSchema;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -15,14 +15,7 @@ use cadmpeg_ir::CadIr;
 const LOCAL: &str = "test:model:curve#coedge-local";
 
 fn written(ir: &CadIr) -> Vec<LossNote> {
-    write_step(
-        ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap()
-    .losses
+    written_step(ir, StepSchema::Ap214).1.losses
 }
 
 /// A cube whose first coedge holds a local curve that no edge names.

@@ -3,14 +3,11 @@
 //! the rest written, and a replica whose transform is not a similarity is
 //! reduced to its solved carrier.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::transform::Transform;
 
-use crate::export::write_step;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::{StepSchema, StepWriteOptions};
 
 /// Gives the one linear sweep of `ir` a vector whose components are finite
 /// and whose length is past the largest finite `f64`, and returns the
@@ -45,29 +42,9 @@ fn overflow_linear_sweep(ir: &mut cadmpeg_ir::CadIr) -> String {
 }
 
 fn decode_fixture() -> cadmpeg_ir::CadIr {
-    StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("../../../tests/fixtures/ap242_geometry.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode procedural geometry")
+    decode_source(include_bytes!("../../../tests/fixtures/ap242_geometry.p21"))
         .ir()
         .clone()
-}
-
-fn write_ap242(ir: &cadmpeg_ir::CadIr) -> (String, cadmpeg_ir::report::export::ExportReport) {
-    let mut bytes = Vec::new();
-    let report = write_step(
-        ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("a value Part 21 cannot state is left out");
-    (
-        String::from_utf8(bytes).expect("STEP output is UTF-8"),
-        report,
-    )
 }
 
 fn charges(report: &cadmpeg_ir::report::export::ExportReport, code: &str, name: &str) -> bool {
@@ -83,7 +60,7 @@ fn charges(report: &cadmpeg_ir::report::export::ExportReport, code: &str, name: 
 fn a_linear_sweep_whose_magnitude_overflows_is_left_out() {
     let mut ir = decode_fixture();
     let sweep_id = overflow_linear_sweep(&mut ir);
-    let (text, report) = write_ap242(&ir);
+    let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(!text.contains('\0'), "{text}");
     assert!(!text.contains("SURFACE_OF_LINEAR_EXTRUSION"), "{text}");
     assert!(
@@ -91,9 +68,7 @@ fn a_linear_sweep_whose_magnitude_overflows_is_left_out() {
         "{:?}",
         report.losses
     );
-    StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode the written file");
+    decode_source(text);
 }
 
 /// The entity type of each DATA instance of `text` that no instance
@@ -147,10 +122,10 @@ fn unreferenced_types(text: &str) -> std::collections::BTreeMap<String, usize> {
 #[test]
 fn a_discarded_carrier_leaves_no_unreferenced_instance() {
     let ir = decode_fixture();
-    let (written, _) = write_ap242(&ir);
+    let (written, _) = written_step(&ir, StepSchema::Ap242Edition3);
     let mut edited = ir.clone();
     let sweep_id = overflow_linear_sweep(&mut edited);
-    let (text, report) = write_ap242(&edited);
+    let (text, report) = written_step(&edited, StepSchema::Ap242Edition3);
     assert!(
         charges(&report, "export/value.unwritable", &sweep_id),
         "{:?}",
@@ -161,9 +136,7 @@ fn a_discarded_carrier_leaves_no_unreferenced_instance() {
         unreferenced_types(&written),
         "{text}"
     );
-    StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode the written file");
+    decode_source(text);
 }
 
 /// A sweep, its directrix circle and the representation that holds it.
@@ -192,7 +165,7 @@ fn a_document_whose_geometry_is_all_left_out_is_written_empty() {
             *cache = None;
         }
     }
-    let (text, report) = write_ap242(&ir);
+    let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(
         charges(&report, "export/value.unwritable", &sweep_id),
         "{:?}",
@@ -211,9 +184,7 @@ fn a_document_whose_geometry_is_all_left_out_is_written_empty() {
     for entity in ["SURFACE_OF_LINEAR_EXTRUSION", "CIRCLE"] {
         assert!(!text.contains(entity), "{text}");
     }
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode the written file");
+    let decoded = decode_source(text);
     assert!(decoded.ir().geometry.surfaces.is_empty());
 }
 
@@ -465,11 +436,7 @@ fn assert_replica_is_left_out(exchange: &str, rows: [[f64; 4]; 3]) {
         "{:?}",
         written.losses
     );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(&written.text), &DecodeOptions::default())
-        .expect("decode the written file")
-        .into_parts()
-        .0;
+    let decoded = decode_source(&written.text).into_parts().0;
     let surfaces = decoded
         .geometry
         .procedural_surfaces

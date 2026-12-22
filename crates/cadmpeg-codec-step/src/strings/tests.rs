@@ -9,6 +9,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
+use crate::test_support::exchange::decode_source;
 use crate::StepCodec;
 
 #[test]
@@ -248,9 +249,7 @@ fn invalid_step_string_escape_is_reported_as_metadata_loss() {
 #[test]
 fn edition_three_direct_utf8_text_uses_the_file_description_level() {
     let mut source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'4;1');\nFILE_NAME('test','2026-07-14T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=PRODUCT('P\xC3\xA9','N\xC3\xB8','',());\nENDSEC;\nEND-ISO-10303-21;\n".to_vec();
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(&mut source), &DecodeOptions::default())
-        .expect("decode edition-three UTF-8 product");
+    let decoded = decode_source(&mut source);
     let product = decoded
         .ir()
         .model
@@ -299,9 +298,7 @@ fn legacy_direct_single_byte_text_uses_cadir_iso_8859_1_salvage() {
     // `0xE9` is outside the legacy direct repertoire; this pins the documented
     // recovery path for malformed historical input.
     let mut source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'3;1');\nFILE_NAME('test','2026-07-14T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=PRODUCT('P\xE9','N','',());\nENDSEC;\nEND-ISO-10303-21;\n".to_vec();
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(&mut source), &DecodeOptions::default())
-        .expect("decode legacy ISO-8859-1 product");
+    let decoded = decode_source(&mut source);
     let product = decoded
         .ir()
         .model

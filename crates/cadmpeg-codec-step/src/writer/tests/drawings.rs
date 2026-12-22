@@ -3,11 +3,9 @@
 //! charged.
 
 use std::f64::consts::FRAC_PI_2;
-use std::io::Cursor;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::drawings::{
     Drawing, DrawingCurveGeometry, DrawingDefinition, DrawingId, Placed, Sheet, View,
     ViewDerivation,
@@ -24,12 +22,14 @@ use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::FaceLoops;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
-use cadmpeg_test_support::polyhedron::{box_faces, polyhedron};
 use serde_json::Value;
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::assert_valid;
+use crate::test_support::exchange::decode_source;
+use crate::test_support::two_cubes::append_second_cube;
+use crate::{StepSchema, StepWriteOptions};
 
 const TOLERANCE: f64 = 1.0e-9;
 
@@ -133,8 +133,7 @@ fn note(ir: &mut CadIr, name: &str, placement: &Value) {
 }
 
 fn write(ir: &CadIr, schema: StepSchema) -> (String, ExportReport) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("checks");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(ir);
     let mut output = Vec::new();
     let options = StepWriteOptions::default();
     let report = write_step(ir, &mut output, schema, &options).expect("write");
@@ -142,12 +141,9 @@ fn write(ir: &CadIr, schema: StepSchema) -> (String, ExportReport) {
 }
 
 fn read(text: &str) -> CadIr {
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode");
+    let result = decode_source(text);
     let losses = result.report().losses.clone();
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
     let drawing = losses.iter().filter(|loss| {
         loss.code == StepLossCode::DrawingFactUnstated.kind()
             || loss.code == StepLossCode::PmiDrawingFrameUnstated.kind()
@@ -421,42 +417,14 @@ fn write_loose(ir: &CadIr) -> (String, ExportReport) {
 /// The document with a second body of 3 mm at x = 20, which no view shows.
 fn two_bodies() -> CadIr {
     let mut ir = document();
-    let corner = |at: [f64; 3]| [20.0 + at[0], at[1], at[2]];
-    let second = polyhedron(
-        &[
-            [0.0, 0.0, 0.0],
-            [3.0, 0.0, 0.0],
-            [3.0, 3.0, 0.0],
-            [0.0, 3.0, 0.0],
-            [0.0, 0.0, 3.0],
-            [3.0, 0.0, 3.0],
-            [3.0, 3.0, 3.0],
-            [0.0, 3.0, 3.0],
-        ]
-        .map(corner),
-        &box_faces([0, 1, 2, 3, 4, 5, 6, 7])
-            .iter()
-            .map(<[usize; 4]>::as_slice)
-            .collect::<Vec<_>>(),
-    )
-    .expect("second body");
+    let first = ir.geometry.bodies.len();
+    append_second_cube(&mut ir);
     let definitions = ir.model.product_definitions.iter_mut();
     for root in definitions.filter(|definition| definition.is_root()) {
-        let bodies = second.geometry.bodies.iter();
+        let bodies = ir.geometry.bodies[first..].iter();
         root.bodies.extend(bodies.map(|body| body.id.clone()));
         root.bodies.sort();
     }
-    ir.geometry.bodies.extend(second.geometry.bodies);
-    ir.geometry.regions.extend(second.geometry.regions);
-    ir.geometry.shells.extend(second.geometry.shells);
-    ir.geometry.faces.extend(second.geometry.faces);
-    ir.geometry.loops.extend(second.geometry.loops);
-    ir.geometry.coedges.extend(second.geometry.coedges);
-    ir.geometry.edges.extend(second.geometry.edges);
-    ir.geometry.vertices.extend(second.geometry.vertices);
-    ir.geometry.points.extend(second.geometry.points);
-    ir.geometry.curves.extend(second.geometry.curves);
-    ir.geometry.surfaces.extend(second.geometry.surfaces);
     ir
 }
 
@@ -483,9 +451,7 @@ fn a_camera_shows_the_shown_bodies_alone() {
     assert!(text.contains(&solid), "{text}");
     assert!(!text.contains("SHAPE_REPRESENTATION_RELATIONSHIP"));
 
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode");
+    let result = decode_source(text);
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 2);
     let front = view(ir, "Front");
