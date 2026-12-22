@@ -99,7 +99,7 @@ fn a_plain_string_that_is_not_the_whole_sketch_stays_a_refused_subset() {
 
 #[test]
 fn a_plain_sketch_entity_query_names_a_revolve_axis_as_its_compressed_form_does() {
-    let revolve = |axis: Option<&str>| {
+    let revolve = |axis: Option<&str>, with_ids: bool| {
         decode(&changed(&fixture("revolve"), |path, value| {
             let (true, Some(string)) = (path.ends_with("features.json"), axis) else {
                 return;
@@ -107,21 +107,29 @@ fn a_plain_sketch_entity_query_names_a_revolve_axis_as_its_compressed_form_does(
             for parameter in value["features"][1]["parameters"].as_array_mut().unwrap() {
                 if parameter["parameterId"] == "axis" {
                     parameter["queries"][0] = json!({"queryString": string});
+                    if with_ids {
+                        parameter["queries"][0]["deterministicIds"] = json!(["unlisted-axis"]);
+                    }
                 }
             }
         }))
     };
-    let compressed = revolve(None);
-    let plain = revolve(Some(
+    let compressed = revolve(None, false);
+    for query in [
         "query=sketchEntityQuery(id+\"Ring sketch.wireOp\",EntityType.EDGE,\"axis\");",
-    ));
-    let operation = design_operation(plain.ir(), "Ring");
-    assert_eq!(operation["kind"], "revolve", "{:?}", plain.report().losses);
-    assert_eq!(
-        operation["value"]["axis"],
-        design_operation(compressed.ir(), "Ring")["value"]["axis"]
-    );
-    validate(plain);
+        "query=sketchEntityQuery(makeId(\"Ring sketch\"),EntityType.EDGE,\"axis\");",
+    ] {
+        for with_ids in [false, true] {
+            let plain = revolve(Some(query), with_ids);
+            let operation = design_operation(plain.ir(), "Ring");
+            assert_eq!(operation["kind"], "revolve", "{:?}", plain.report().losses);
+            assert_eq!(
+                operation["value"]["axis"],
+                design_operation(compressed.ir(), "Ring")["value"]["axis"]
+            );
+            validate(plain);
+        }
+    }
 }
 
 #[test]
@@ -189,4 +197,27 @@ fn a_plain_sketch_entity_query_selects_a_thin_wall_curve_as_its_compressed_form_
         design_operation(compressed.ir(), "Plate")["value"]["profile"]
     );
     validate(plain);
+}
+
+#[test]
+fn two_named_sketch_lines_do_not_supply_one_revolve_axis() {
+    let result = decode(&changed(&fixture("revolve"), |path, value| {
+        if !path.ends_with("features.json") {
+            return;
+        }
+        for parameter in value["features"][1]["parameters"].as_array_mut().unwrap() {
+            if parameter["parameterId"] == "axis" {
+                parameter["queries"] = json!([
+                    {"queryString":"query=sketchEntityQuery(makeId(\"Ring sketch\"),EntityType.EDGE,\"axis\");"},
+                    {"queryString":"query=sketchEntityQuery(makeId(\"Ring sketch\"),EntityType.EDGE,\"line0\");"}
+                ]);
+            }
+        }
+    }));
+    assert!(
+        not_supported(&result, "a revolve axis needs exactly one sketch line"),
+        "{:?}",
+        result.report().losses
+    );
+    validate(result);
 }

@@ -428,6 +428,7 @@ fn decode_site_suffix(
         &decode.completed_rail_orders,
         solves,
     )?;
+    select_spindle_sheets(ctx, &mut decode.ir, &mut extras.losses)?;
     let primary_facts = &decode.losses;
     extras.losses.extend(
         primary_facts
@@ -466,6 +467,61 @@ fn decode_site_suffix(
         stream,
     );
     Ok(Brep::from_site(decode, extras, body_linear_precision))
+}
+
+fn select_spindle_sheets(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::torus_sheet::spindle_sheet_selections;
+    use cadmpeg_ir::geometry::ProceduralSurface;
+    use cadmpeg_ir::ids::ProceduralSurfaceId;
+
+    for selection in spindle_sheet_selections(ir, ctx)? {
+        let surface = selection.surface;
+        let sheet = match selection.sheet {
+            Ok(sheet) => sheet,
+            Err(reason) => {
+                losses.push(
+                    crate::loss::SldprtLossCode::SurfaceTorusSheetUnresolved.note(format!(
+                        "torus surface {surface} carries no sheet selection: {reason}"
+                    )),
+                );
+                continue;
+            }
+        };
+        let id = ProceduralSurfaceId::compose(
+            &cadmpeg_ir::identity_namespace!("sldprt", "brep", "torus-sheet"),
+            u64_from_index(ir.geometry.procedural_surfaces.len()),
+        );
+        let procedural = ProceduralSurface::new(
+            id,
+            ProceduralSurfaceDefinition::DegenerateTorus {
+                select_outer: sheet.select_outer(),
+            },
+            None,
+        );
+        if let Err(error) = ir
+            .geometry
+            .add_procedural_surfaces(vec![(surface.clone(), procedural)])?
+        {
+            losses.push(
+                crate::loss::SldprtLossCode::SurfaceTorusSheetUnresolved.note(format!(
+                    "torus surface {surface}: sheet selection was refused: {error}"
+                )),
+            );
+        } else if let Some(reason) = selection.assumption {
+            losses.push(
+                crate::loss::SldprtLossCode::SurfaceTorusSheetAssumed.note(format!(
+                    "torus surface {surface} is assumed to be the nearer, {} sheet: {reason}",
+                    sheet.name()
+                )),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The largest linear precision the site's held bodies state, where one of

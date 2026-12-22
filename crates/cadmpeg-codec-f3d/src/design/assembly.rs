@@ -1030,7 +1030,7 @@ pub(crate) fn project_assembly_joints_with_paths(
                 }
                 if activation.is_some_and(|activation| {
                     activation.suppressed.value
-                        || activation.locked.value
+                        || activation.locked.is_some_and(|lock| lock.value)
                         || !activation.light_bulb.value
                 }) {
                     native_states += 1;
@@ -1228,6 +1228,8 @@ pub(crate) fn scope_joint_motions<'a>(
 /// The kind a motion's freedoms and limit lanes select, or the reason they
 /// select none.
 enum JointMotionKind {
+    /// No freedom.
+    Rigid,
     /// Rotation about the connector z axis; `turn_y_to_z` when the freedom is
     /// about the joint's local y axis.
     Revolute { turn_y_to_z: bool },
@@ -1298,6 +1300,7 @@ fn joint_motion_kind(
         None => Ok(()),
     };
     match codes.as_slice() {
+        [] => Ok(JointMotionKind::Rigid),
         [code @ (1 | 2)] => {
             ordered(1.0, "rotation")?;
             Ok(JointMotionKind::Revolute {
@@ -1501,7 +1504,7 @@ fn project_assembly_joint(
         limits,
     };
     let (form, turn, undecoded) = match motion.map(joint_motion_kind) {
-        None => (fixed, FrameTurn::None, None),
+        None | Some(Ok(JointMotionKind::Rigid)) => (fixed, FrameTurn::None, None),
         Some(Err(reason)) => (fixed, FrameTurn::None, Some(reason)),
         Some(Ok(_)) if limits.is_some() => (
             fixed,
@@ -3103,7 +3106,7 @@ mod tests {
             let mut stated = motion(&[2], [1, 1]);
             stated.activation = Some(
                 crate::records::feature::joint_motion::DesignJointActivation {
-                    locked: flag(locked, 933),
+                    locked: Some(flag(locked, 933)),
                     suppressed: flag(suppressed, 974),
                     light_bulb: flag(light_bulb, 979),
                 },
