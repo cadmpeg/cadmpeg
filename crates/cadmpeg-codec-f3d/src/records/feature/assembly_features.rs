@@ -590,6 +590,8 @@ pub(crate) struct DesignAttributedOccurrenceFrame {
     pub(crate) property_names: Vec<String>,
     /// Persistent object key in that prelude.
     pub(crate) persistent_key: Option<String>,
+    /// Record that maps the prelude's property names to GUIDs.
+    pub(crate) property_map_record_index: Option<u64>,
     /// Source identity flag between the ordinal and carrier GUID.
     pub(crate) guid_marker: Option<u8>,
     pub(crate) source_transform: Option<SketchPlacementMatrix>,
@@ -629,7 +631,7 @@ pub(crate) struct DesignOccurrenceAttribute {
 pub(crate) enum DesignOccurrenceAttributeValue {
     /// `IntrinsicMetaTypebool`: one byte, `0` or `1`.
     Bool(bool),
-    /// `IntrinsicMetaTypeHString`: an LP-UTF16 string.
+    /// `IntrinsicMetaTypeHString`: an LP-ASCII string.
     Text(String),
     /// `IntrinsicMetaTypeIString`: an LP-UTF16 string.
     InternedText(String),
@@ -890,6 +892,11 @@ impl DesignComponentOccurrence {
         if frame.property_names.is_empty() != frame.persistent_key.is_none() {
             return Err("an occurrence property prelude has names and a persistent key".into());
         }
+        if frame.property_map_record_index == Some(0)
+            || (frame.property_map_record_index.is_some() && frame.property_names.is_empty())
+        {
+            return Err("a property map reference names a nonzero record of a prelude".into());
+        }
         match (frame.ordinal_prefix_bytes, frame.ordinal_prefix) {
             (2, _) => {}
             (1, 0 | 1) if frame.guid_marker.is_none() => {}
@@ -1022,6 +1029,7 @@ impl DesignComponentOccurrence {
                     attributes: frame.attributes.clone(),
                     property_names: frame.property_names.clone(),
                     persistent_key: frame.persistent_key.clone(),
+                    property_map_record_index: frame.property_map_record_index,
                     guid_marker: frame.guid_marker,
                     source_transform: frame.source_transform,
                     ordinal_prefix: frame.ordinal_prefix,
@@ -1318,6 +1326,12 @@ struct DesignAttributedOccurrenceWire {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_property_map_record_index"
+    )]
+    property_map_record_index: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_guid_marker"
     )]
     guid_marker: Option<u8>,
@@ -1345,6 +1359,11 @@ struct DesignAttributedOccurrenceWire {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_source_record_index, u64, "source_record_index");
+cadmpeg_core::named_optional_field!(
+    deserialize_property_map_record_index,
+    u64,
+    "property_map_record_index"
+);
 
 cadmpeg_core::named_optional_field!(
     deserialize_attributed_frame,
@@ -1542,6 +1561,7 @@ impl TryFrom<DesignComponentOccurrenceWire> for DesignComponentOccurrence {
                     attributes: attributed.attributes,
                     property_names: attributed.property_names,
                     persistent_key: attributed.persistent_key,
+                    property_map_record_index: attributed.property_map_record_index,
                     guid_marker: attributed.guid_marker,
                     source_transform: attributed.source_transform,
                     ordinal_prefix: attributed.ordinal_prefix,

@@ -7,7 +7,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use crate::records::body_ownership::{
-    membership, terminal_membership_for_bodies, BodyOwnership, CONTAINER_BASE_GUID, CONTAINER_GUID,
+    back_reference_proof, membership, terminal_membership_for_bodies, BodyOwnership,
+    CONTAINER_BASE_GUID, CONTAINER_GUID,
 };
 use crate::records::entity_header::SegmentTypeData;
 
@@ -84,12 +85,68 @@ pub(crate) fn valid_owner<'a>(
 
 /// Body-container memberships of one Design stream.
 pub(crate) struct BodyMemberships {
-    /// Owner resolution of each listed Body entity.
+    /// Owner resolution of each Body entity listed in a container's forward
+    /// membership run.
     pub(crate) owners: BTreeMap<u64, OwnerResolution>,
+    /// Owner resolution of each Body presentation whose terminal container
+    /// reference points to an admitted Body container owned by a component.
+    /// Kept separate from `owners` so forward-list absence continues to gate
+    /// `history_only` detection.
+    pub(crate) back_owners: BTreeMap<u64, OwnerResolution>,
     /// Whether the stream registers a Body container and every registered
     /// container has a primary frame with an admitted membership, so an entity
     /// absent from `owners` is absent from every list.
     pub(crate) complete: bool,
+}
+
+/// Resolve proven Body-container component record indices for `history_only`
+/// body bindings via their `BodyPresentation` terminal back-references.
+pub(crate) fn history_back_reference_owners(
+    ctx: &DecodeContext<'_>,
+    scan: &crate::container::ContainerScan<'_>,
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+) -> Result<BTreeMap<(String, u64), u64>, CodecError> {
+    let mut needed: BTreeMap<String, std::collections::BTreeSet<u64>> = BTreeMap::new();
+    for binding in bindings.iter().filter(|binding| binding.history_only) {
+        if let Some(stream) = crate::ids::native_stream(binding.id()) {
+            needed
+                .entry(stream.to_owned())
+                .or_default()
+                .insert(binding.entity_suffix);
+        }
+    }
+    let mut out = BTreeMap::new();
+    if needed.is_empty() {
+        return Ok(out);
+    }
+    for entry in scan.entries.iter().filter(|entry| {
+        scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
+    }) {
+        let stream = crate::ids::native_scope(&entry.name);
+        let Some(entities) = needed.get(&stream) else {
+            continue;
+        };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let Some(metadata) =
+            crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
+        else {
+            continue;
+        };
+        let memberships = owners_from_scan(ctx, scan, &entry.name, bytes, &metadata)?;
+        for entity in entities {
+            let Some(resolution) = memberships.back_owners.get(entity) else {
+                continue;
+            };
+            let Some(component) = resolution
+                .admitted()
+                .and_then(|owner| owner.component_for(*entity))
+            else {
+                continue;
+            };
+            out.insert((stream.clone(), *entity), component);
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) fn owners_from_scan(
@@ -137,11 +194,16 @@ fn owners_with_frames(
         }
     }
     let lookup = |entity| registered.get(&entity).copied().flatten();
+    let mut container_frames: BTreeMap<u64, Option<&[u8]>> = BTreeMap::new();
     for frame in frames {
         if !supported_container(frame.design_type) {
             continue;
         }
         let record = &bytes[frame.start..frame.end];
+        container_frames
+            .entry(frame.entity_id)
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(record));
         let Some(start) = terminal_membership_for_bodies(record, |body| {
             lookup(body).is_some_and(|data| {
                 data.type_guid
@@ -189,8 +251,50 @@ fn owners_with_frames(
             }
         }
     }
+    let container_lookup = |entity| container_frames.get(&entity).copied().flatten();
+    let mut back_owners: BTreeMap<u64, OwnerResolution> = BTreeMap::new();
+    for frame in frames {
+        if !frame
+            .design_type
+            .type_guid
+            .as_str()
+            .eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID)
+        {
+            continue;
+        }
+        let body = frame.entity_id;
+        let record = &bytes[frame.start..frame.end];
+        let Some(owner) = back_reference_proof(record, frame.start, container_lookup) else {
+            continue;
+        };
+        if !valid_owner(&owner, body, lookup) {
+            continue;
+        }
+        let incoming = OwnerResolution::Admitted(owner);
+        if let Some(existing) = result.get_mut(&body) {
+            if let (Some(fwd), Some(back)) = (existing.admitted(), incoming.admitted()) {
+                if fwd.component_for(body) != back.component_for(body) {
+                    *existing = OwnerResolution::Conflicting;
+                }
+            }
+            continue;
+        }
+        ctx.retain_bytes(
+            cadmpeg_core::decode::u64_from_index(std::mem::size_of::<OwnerResolution>()),
+            "Fusion component body back-reference",
+        )?;
+        match back_owners.entry(body) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(incoming);
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                entry.get_mut().merge(incoming, body);
+            }
+        }
+    }
     Ok(BodyMemberships {
         owners: result,
+        back_owners,
         complete: complete
             && admitted_containers != 0
             && admitted_containers == registered_containers,
