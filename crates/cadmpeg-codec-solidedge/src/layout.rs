@@ -212,6 +212,8 @@ pub(crate) mod arc_2d {
     pub(crate) const CENTER_X: usize = 10;
     /// Offset of `radius` (`f64`, little-endian). Spec §5.2.
     pub(crate) const RADIUS: usize = 26;
+    /// Offset of `direction` (`u8`). Spec §5.2.
+    pub(crate) const DIRECTION: usize = 34;
     /// Offset of `start_angle` (`f64`, little-endian). Spec §5.2.
     pub(crate) const START_ANGLE: usize = 35;
     /// Offset of `end_angle` (`f64`, little-endian). Spec §5.2.

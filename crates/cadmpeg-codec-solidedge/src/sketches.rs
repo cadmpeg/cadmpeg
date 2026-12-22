@@ -48,6 +48,10 @@ const PROFILE_2D_CLASS: &str = "CLSID_JProfile2d";
 const LINE_CLASS: &str = "CLSID_JLine2d";
 const CIRCLE_CLASS: &str = "CLSID_JCircle2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
+/// Direction of an arc that runs clockwise from its start angle.
+const CLOCKWISE: u8 = 0;
+/// Direction of an arc that runs counterclockwise from its start angle.
+const COUNTERCLOCKWISE: u8 = 1;
 const SPLINE_CLASS: &str = "CLSID_JBspCurve2d";
 const KEYPOINT_CLASS: &str = "CLSID_JKeyPoint2d";
 /// The class of a hole position of a profile (§7.2), stated as a sketch point.
@@ -294,13 +298,35 @@ fn hole_position(bytes: &[u8]) -> Option<PlanarCurve> {
     Some(PlanarCurve::Point(point(bytes, hole_2d::X)?))
 }
 
+/// An arc (§5.2). The model arc runs counterclockwise, so a clockwise arc
+/// states its two ends in exchanged order.
 fn arc(bytes: &[u8]) -> Option<PlanarCurve> {
+    let first = Angle::new(View::f64_le_at(bytes, arc_2d::START_ANGLE)?)?;
+    let last = Angle::new(View::f64_le_at(bytes, arc_2d::END_ANGLE)?)?;
+    let (start, end) = match arc_direction(bytes)? {
+        CLOCKWISE => (last, first),
+        _ => (first, last),
+    };
     Some(PlanarCurve::Arc {
         center: point(bytes, arc_2d::CENTER_X)?,
         radius: PositiveLength::new(View::f64_le_at(bytes, arc_2d::RADIUS)? * MM_PER_M)?,
-        start: Angle::new(View::f64_le_at(bytes, arc_2d::START_ANGLE)?)?,
-        end: Angle::new(View::f64_le_at(bytes, arc_2d::END_ANGLE)?)?,
+        start,
+        end,
     })
+}
+
+/// The direction byte of an arc (§5.2).
+fn arc_direction(bytes: &[u8]) -> Option<u8> {
+    bytes.get(arc_2d::DIRECTION).copied()
+}
+
+/// Whether an arc stores a direction that is neither clockwise nor
+/// counterclockwise.
+fn direction_assumed(cluster: &Cluster<'_>, id: u32) -> bool {
+    cluster
+        .object(id)
+        .and_then(|object| arc_direction(object.bytes))
+        .is_some_and(|direction| !matches!(direction, CLOCKWISE | COUNTERCLOCKWISE))
 }
 
 /// A spline: its poles, then its distinct knots with their multiplicities
@@ -397,6 +423,8 @@ struct Profile {
     /// Entries that name a deleted object.
     deleted: usize,
     polynomial_assumed: usize,
+    /// Arcs whose direction byte holds neither known value.
+    direction_assumed: usize,
 }
 
 /// Read profile `id`. The error is the reason it does not read.
@@ -425,6 +453,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         assumed_empty: 0,
         deleted: 0,
         polynomial_assumed: 0,
+        direction_assumed: 0,
     };
     let mut seen = BTreeSet::new();
     for member_id in ids {
@@ -449,6 +478,11 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
                 if matches!(&curve, PlanarCurve::Nurbs(_)) {
                     profile.polynomial_assumed += 1;
                 }
+                if matches!(&curve, PlanarCurve::Arc { .. })
+                    && direction_assumed(cluster, member_id)
+                {
+                    profile.direction_assumed += 1;
+                }
                 profile.curves.push((member_id, curve));
             }
             Member::Keypoint | Member::Other => profile.unstated += 1,
@@ -456,6 +490,18 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         }
     }
     Ok(profile)
+}
+
+/// The curves of profile `id` in stored member order, and whether a curve
+/// member does not read. The error is the reason the profile does not read.
+pub(crate) fn profile_curves(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    id: u32,
+) -> Result<(Vec<PlanarCurve>, bool), String> {
+    let profile = read_profile(cluster, types, id)?;
+    let curves = profile.curves.into_iter().map(|(_, curve)| curve).collect();
+    Ok((curves, profile.unread > 0))
 }
 
 /// The member identifiers of a profile-2d object.
@@ -771,6 +817,13 @@ pub(crate) fn project(
                     "profile object {profile_id:#x} has {} member entries whose objects are in the \
                      free list of the space map; they are read as deleted members",
                     profile.deleted
+                )));
+            }
+            if profile.direction_assumed > 0 {
+                losses.push(SolidEdgeLossCode::SketchArcDirectionAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} arcs with an unknown direction value; \
+                     they are read counterclockwise",
+                    profile.direction_assumed
                 )));
             }
             if profile.assumed_empty > 0 {

@@ -652,10 +652,12 @@ type = "f64"
 source = "spec"
 anchor = "object offsets 10, 18 and 26 are the centre x, y and the radius."
 
-[[record.gap]]
+[[record.field]]
+name = "direction"
 offset = 34
-size = 1
-note = "§5.2 states no field between the radius and the start angle."
+type = "u8"
+source = "spec"
+anchor = "The byte at offset 34 is the direction in"
 
 [[record.field]]
 name = "start_angle"

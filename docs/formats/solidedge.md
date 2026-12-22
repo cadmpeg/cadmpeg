@@ -451,8 +451,10 @@ offsets 10 and 18 are the centre x and y in the profile frame, and the
 A member of class `CLSID_JArc2d` is a circular arc. The `f64` at object
 offsets 10, 18 and 26 are the centre x, y and the radius. The `f64` at
 offsets 35 and 43 are the start and end angles, measured from the local x
-axis towards the local y axis. The arc runs from the start angle to the end
-angle in that sense.
+axis towards the local y axis. The byte at offset 34 is the direction in
+which the arc runs from the start angle to the end angle: `1` from the local
+x axis towards the local y axis, `0` in the opposite sense. Any other value is
+read as `1` with `sketch.arc-direction-assumed`.
 
 A member of class `CLSID_JBspCurve2d` is a spline curve.
 The `u32` at object offset 18 is the pole count `n`.
@@ -610,8 +612,24 @@ profile plane.
 
 The profile side is a `Double Value Object` of an extruded feature. Value `1`
 is the left side of the profile and value `2` is the right side. The slot
-names no object in the first feature of a document. The profile side does
-not change the extent, the side or the geometry of the feature.
+names no object in the first feature of a document. For a closed profile, the
+profile side does not change the extent, the side or the geometry of the
+feature.
+
+A profile is open when a curve end does not meet another curve end. Points,
+full circles and closed loops that touch do not make a profile open. For an
+open profile, the direction that left and right refer to is not settled
+(DR-4247). For open chains of line members, the decoder assumes the stored
+direction of the members, with the profile normal towards the viewer. It
+states `solidedge:open-profile-side` as native text `left` or `right` on the
+typed extrusion and charges `feature.open-profile-side-assumed`. The
+assumption requires that each member starts where the member before it in the
+chain ends, and that the member list stores the members in that order.
+
+Any other open profile, an unread slot or a value other than `1` or `2` keeps
+its extent and gets `feature.open-profile-side-unread`, with the reason. A
+closed profile states no open-profile side and gets no loss for that side.
+
 For a feature with several profiles, a null profile-side reference is read
 as no profile-side selection with `feature.profile-side-assumed`. A nonzero
 reference must name a readable `Double Value Object`. If it does not read,

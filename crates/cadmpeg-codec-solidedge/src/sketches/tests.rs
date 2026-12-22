@@ -615,3 +615,24 @@ fn each_older_operand_class_reports_its_assumed_layout_without_older_parts() {
     });
     assert!(!codes(&read(&classes)).contains(&assumed));
 }
+
+#[test]
+fn an_arc_runs_in_its_stored_direction() {
+    const VALUES: [f64; 5] = [0.034, 0.024, 0.006, 0.25, 2.0];
+    for (direction, ends, assumed) in [
+        (1, [0.25, 2.0], 0),
+        (0, [2.0, 0.25], 0),
+        (2, [0.25, 2.0], 1),
+    ] {
+        let result = with_members(&XY, &[Member2d::DirectedArc(VALUES, direction)]);
+        let [PlanarCurve::Arc { start, end, .. }] = curves(&result)[..] else {
+            panic!("expected one arc");
+        };
+        assert!((start.get() - ends[0]).abs() <= EPS_MM);
+        assert!((end.get() - ends[1]).abs() <= EPS_MM);
+        assert_eq!(
+            messages(&result, "sketch.arc-direction-assumed").len(),
+            assumed
+        );
+    }
+}
