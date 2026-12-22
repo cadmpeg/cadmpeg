@@ -69,6 +69,8 @@ pub(super) struct Source<'a> {
     pub(super) as_built: bool,
     /// Whether the scope is an as-built rigid group.
     pub(super) group: bool,
+    /// Whether the scope can be a rigid as-built joint of two members.
+    pub(super) group_assumed: bool,
     pub(super) additional_members: &'a [DesignQualifiedAssemblyOperand],
     /// The motion record that binds to the scope.
     pub(super) motion: Option<&'a DesignJointMotion>,
@@ -363,6 +365,7 @@ pub(super) fn project(
     let mut unprojected = Vec::new();
     let mut assumed = Vec::new();
     let mut unframed = Vec::new();
+    let mut groups = Vec::new();
     for feature in features.iter_mut() {
         if !matches!(
             feature.definition.operation,
@@ -440,6 +443,9 @@ pub(super) fn project(
         if rigid && source.ambiguous {
             assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
+        if source.group && source.group_assumed {
+            groups.push(feature.id.to_string());
+        }
         feature.definition.operation = operation;
     }
     if !unprojected.is_empty() {
@@ -454,6 +460,13 @@ pub(super) fn project(
             "{} Fusion joint feature(s) have a connector without a frame value: {}",
             unframed.len(),
             unframed.join(", ")
+        )));
+    }
+    if !groups.is_empty() {
+        losses.push(F3dLossCode::AssemblyRigidGroupAssumed.note(format!(
+            "{} Fusion feature(s) of two members are stated as rigid groups: their joint record holds no kind code that tells a rigid group from a rigid as-built joint: {}",
+            groups.len(),
+            groups.join(", ")
         )));
     }
     if !assumed.is_empty() {

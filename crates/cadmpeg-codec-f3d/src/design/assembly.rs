@@ -529,6 +529,54 @@ pub(crate) fn rigid_as_built_scope(scope: &DesignParameterScope) -> bool {
     RigidGroupLayout::for_scope(scope).is_some()
 }
 
+/// The kind code of an `As-built` joint without freedoms.
+const RIGID_JOINT_CODE: u32 = 0;
+/// The kind code of a rigid group.
+const RIGID_GROUP_CODE: u32 = 11;
+
+/// What an `As-built` scope in the rigid-group layout is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RigidAsBuilt {
+    Joint,
+    Group,
+    /// Two members and no known kind code.
+    Unstated,
+}
+
+/// The kind of `scope`, by the kind code of its joint record and its member
+/// count. `None` in another layout.
+pub(crate) fn rigid_as_built_kind(scope: &DesignParameterScope) -> Option<RigidAsBuilt> {
+    if !rigid_as_built_scope(scope) {
+        return None;
+    }
+    let alignment = scope.assembly_alignment();
+    if alignment.is_some_and(|alignment| !alignment.additional_members.is_empty()) {
+        return Some(RigidAsBuilt::Group);
+    }
+    Some(
+        match alignment
+            .and_then(|alignment| alignment.joint_code)
+            .map(|code| code.value)
+        {
+            Some(RIGID_JOINT_CODE) => RigidAsBuilt::Joint,
+            Some(RIGID_GROUP_CODE) => RigidAsBuilt::Group,
+            _ => RigidAsBuilt::Unstated,
+        },
+    )
+}
+
+/// Whether the kind code of `scope` stands in the rigid-group layout, and
+/// states no joint of more than two members.
+pub(crate) fn joint_code_holds(scope: &DesignParameterScope) -> bool {
+    scope
+        .assembly_alignment()
+        .and_then(|alignment| Some((alignment, alignment.joint_code?)))
+        .is_none_or(|(alignment, code)| {
+            rigid_as_built_scope(scope)
+                && (code.value != RIGID_JOINT_CODE || alignment.additional_members.is_empty())
+        })
+}
+
 /// The placement-ordered `As-built` form, whose first four owners are
 /// `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ` in local order.
 pub(crate) fn placement_ordered_as_built_scope(scope: &DesignParameterScope) -> bool {
@@ -2734,6 +2782,27 @@ mod tests {
             })
             .unwrap();
         assert!(super::rigid_as_built_scope(&null_group[0]));
+        // The kind code of a joint record tells a pair, and a larger scope is a
+        // group.
+        for (code, group_holds, pair) in [
+            (None, true, super::RigidAsBuilt::Unstated),
+            (Some(0), false, super::RigidAsBuilt::Joint),
+            (Some(11), true, super::RigidAsBuilt::Group),
+            (Some(5), true, super::RigidAsBuilt::Unstated),
+        ] {
+            let mut scope = null_group[0].clone();
+            let alignment = scope.assembly_alignment_mut().unwrap();
+            alignment.joint_code = code.map(|value| Located { value, offset: 90 });
+            assert_eq!(super::joint_code_holds(&scope), group_holds, "{code:?}");
+            assert_eq!(
+                super::rigid_as_built_kind(&scope),
+                Some(super::RigidAsBuilt::Group)
+            );
+            let alignment = scope.assembly_alignment_mut().unwrap();
+            alignment.additional_members.clear();
+            assert!(super::joint_code_holds(&scope), "{code:?}");
+            assert_eq!(super::rigid_as_built_kind(&scope), Some(pair), "{code:?}");
+        }
         let projection = super::project_assembly_joints(&null_group, &[], &inserts, &[]);
         assert_eq!(projection.joints.len(), 1);
         let [loss] = projection.losses.as_slice() else {

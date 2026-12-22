@@ -722,6 +722,58 @@ fn an_as_built_group_states_its_members_and_keeps_their_locators() {
 }
 
 #[test]
+fn an_as_built_pair_is_a_group_or_a_rigid_joint() {
+    let state = |group, group_assumed| {
+        let pair = joint(
+            "pair",
+            80,
+            fixed(),
+            [connector(on("a"), STORED), connector(on("b"), STORED)],
+        );
+        let mut features = [unresolved("pair", &pair)];
+        let losses = restate(
+            &mut features,
+            &[pair],
+            &[(
+                80,
+                Source {
+                    as_built: !group,
+                    group,
+                    group_assumed,
+                    ..Source::default()
+                },
+            )],
+        );
+        let [feature] = features;
+        (feature, crate::test_support::loss_codes(&losses))
+    };
+    let (group, losses) = state(true, false);
+    assert!(matches!(
+        group.definition.operation,
+        FeatureOperation::RigidGroup(_)
+    ));
+    assert!(losses.is_empty(), "{losses:?}");
+    let (group, losses) = state(true, true);
+    assert!(matches!(
+        group.definition.operation,
+        FeatureOperation::RigidGroup(_)
+    ));
+    assert_eq!(
+        losses,
+        [crate::loss::F3dLossCode::AssemblyRigidGroupAssumed.kind()]
+    );
+    let (joint, losses) = state(false, false);
+    assert!(matches!(
+        &the_joint(&joint).kind,
+        JointKind::Motion {
+            motion: JointMotion::Rigid,
+            ..
+        }
+    ));
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
 fn a_group_with_one_occurrence_member_stays_unresolved() {
     let first = joint(
         "lone",
