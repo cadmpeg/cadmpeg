@@ -85,7 +85,10 @@ fn native_sketch_relation_operands(result: &DecodeResult) {
     use cadmpeg_ir::design::ops::sketch::{AngleOperands, Operand, SketchRelation};
     use cadmpeg_ir::design::options::NativeOption;
     let ir = result.ir();
-    let namespace = ir.native.namespace("inventor").expect("native namespace");
+    let namespace = ir
+        .native
+        .namespace_any("inventor")
+        .expect("native namespace");
     let constraints: Vec<crate::sketch::PmDcSketchConstraint> = namespace
         .arena_as("pm_dc_sketch_constraints")
         .expect("native constraints");

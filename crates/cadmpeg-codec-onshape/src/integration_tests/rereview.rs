@@ -99,7 +99,11 @@ fn midpoint_expansion_refuses_the_history_budget_before_emission() {
         policy.limits.max_entities = ceiling;
         let arena = DecodeArena::new();
         let (ctx, root_view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-        let result = codec().decode_impl(&ctx, root_view);
+        let result = codec().decode_impl(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&codec()),
+            root_view,
+        );
         let refused = if ceiling < history {
             Some("Onshape history admission")
         } else if ceiling < timeline {

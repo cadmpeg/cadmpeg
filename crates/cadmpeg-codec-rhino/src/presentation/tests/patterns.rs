@@ -383,11 +383,12 @@ fn linetype_install_retains_model_distances_without_physical_units() {
         let mut ir = CadIr::empty();
         let installed = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &scan,
             &mut ir,
         )
         .expect("linetype install");
-        let linetypes = &ir.native.namespace("rhino").unwrap().arenas()["linetypes"];
+        let linetypes = &ir.native.namespace_any("rhino").unwrap().arenas()["linetypes"];
         assert_eq!(linetypes.len(), usize::from(typed), "unit={unit:?}");
         assert_eq!(
             installed.opaque_records.len(),
@@ -442,11 +443,12 @@ fn hatch_install_retains_document_distances_without_physical_units() {
         let mut ir = CadIr::empty();
         let installed = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &scan,
             &mut ir,
         )
         .expect("hatch install");
-        let hatch_patterns = &ir.native.namespace("rhino").unwrap().arenas()["hatch_patterns"];
+        let hatch_patterns = &ir.native.namespace_any("rhino").unwrap().arenas()["hatch_patterns"];
         let typed = unit == Some(2);
         assert_eq!(hatch_patterns.len(), usize::from(typed), "unit={unit:?}");
         assert_eq!(
@@ -517,11 +519,12 @@ fn modern_hatch_pattern_uses_its_explicit_unit_binding() {
         let mut ir = CadIr::empty();
         let installed = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &scan,
             &mut ir,
         )
         .expect("hatch install");
-        let hatch_patterns = &ir.native.namespace("rhino").unwrap().arenas()["hatch_patterns"];
+        let hatch_patterns = &ir.native.namespace_any("rhino").unwrap().arenas()["hatch_patterns"];
         assert_eq!(
             hatch_patterns.len(),
             usize::from(typed),
@@ -553,7 +556,7 @@ fn modern_hatch_pattern_uses_its_explicit_unit_binding() {
         let admitted: CadIr =
             json::from_slice(&json::to_vec(decoded.ir()).expect("complete hatch CADIR"))
                 .expect("complete hatch CADIR admission");
-        let records = &admitted.native.namespace("rhino").unwrap().arenas()["hatch_patterns"];
+        let records = &admitted.native.namespace_any("rhino").unwrap().arenas()["hatch_patterns"];
         assert_eq!(records.len(), usize::from(typed));
         if let Some(expected) = expected_base {
             let value = json::to_value(&records[0]).expect("admitted hatch JSON");
@@ -622,7 +625,7 @@ fn solid_hatch_pattern_needs_no_length_binding() {
         assert_eq!(pattern.fill_type, 0);
         let mut ir = CadIr::empty();
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("rhino"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
             .set_arena(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 "hatch_patterns",
@@ -631,7 +634,7 @@ fn solid_hatch_pattern_needs_no_length_binding() {
             .unwrap();
         let admitted: CadIr = json::from_slice(&json::to_vec(&ir).unwrap()).unwrap();
         assert_eq!(
-            admitted.native.namespace("rhino").unwrap().arenas()["hatch_patterns"].len(),
+            admitted.native.namespace_any("rhino").unwrap().arenas()["hatch_patterns"].len(),
             1
         );
     }

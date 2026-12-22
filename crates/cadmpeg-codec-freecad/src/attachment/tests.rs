@@ -75,7 +75,7 @@ fn retains_support_attachment_and_distinct_offset_frame() {
             &DecodeOptions::default(),
         )
         .expect("attachment");
-    let namespace = result.ir().native.namespace("fcstd").expect("native");
+    let namespace = result.ir().native.namespace_any("fcstd").expect("native");
     let attachments = namespace
         .arena_as::<crate::native::AttachmentRecord>("attachments")
         .expect("attachments");

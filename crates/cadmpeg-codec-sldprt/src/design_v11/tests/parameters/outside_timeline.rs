@@ -26,7 +26,7 @@ fn a_dimension_of_the_annotations_node_is_named_in_a_note() {
         .unwrap();
     let ir = result.ir();
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -82,7 +82,7 @@ fn every_dimension_of_a_large_annotations_node_is_named() {
         .unwrap();
     let ir = result.ir();
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -132,7 +132,7 @@ fn a_feature_under_the_annotations_node_is_named_with_its_dimension() {
     let ir = result.ir();
     let losses = &result.report().losses;
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )

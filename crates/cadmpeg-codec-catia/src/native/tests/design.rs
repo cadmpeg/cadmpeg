@@ -128,7 +128,7 @@ fn design_reference_cell_retained_limit_refuses_json_record() {
 fn native_design_objects_preserve_payload_references_to_target_owners() {
     let bytes = sequential_entity_backed_object_graph(&[
         SeparatorField::new(0x04, 0xa3, 1, 3, None)
-            .with_payload(&[0x3b, 0x82, 0x81, 0x84, 0x81, 0x84, 0xfe]),
+            .with_payload(&[0x3b, 0x83, 0x81, 0x84, 0x81, 0x84, 0x81, 0xfe]),
         SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&[0x81, 0x82, 0xfe]),
         SeparatorField::new(0x04, 0xa5, 3, 5, None).with_payload(&[0x81, 0x82, 0xfe]),
     ]);
@@ -327,7 +327,11 @@ fn native_design_objects_preserve_relations_to_unowned_fields() {
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .expect("decode relation to unowned field");
     let native = crate::native::CatiaNative::load(
-        decoded.ir().native.namespace("catia").expect("namespace"),
+        decoded
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
     )
     .expect("load relation to unowned field");
     let graph = &native.object_graphs[0];
@@ -366,7 +370,11 @@ fn native_design_objects_preserve_reflexive_field_relations() {
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .expect("decode reflexive field relation");
     let native = crate::native::CatiaNative::load(
-        decoded.ir().native.namespace("catia").expect("namespace"),
+        decoded
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
     )
     .expect("load reflexive field relation");
     let field = &native.object_graphs[0].records[0];
@@ -618,8 +626,8 @@ fn native_design_objects_preserve_unresolved_owner_identities() {
 
 #[test]
 fn native_design_objects_retain_and_validate_parallel_reference_tables() {
-    let list_a = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x85, 0x85, 0xfe];
-    let list_b = [0x3b, 0x82, 0x81, 0x85, 0x81, 0x84, 0x86, 0xfe];
+    let list_a = [0x3b, 0x83, 0x81, 0x84, 0x81, 0x85, 0x81, 0x85, 0xfe];
+    let list_b = [0x3b, 0x83, 0x81, 0x85, 0x81, 0x84, 0x81, 0x86, 0xfe];
     let mut bytes = sequential_entity_backed_object_graph(&[
         SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&list_a),
         SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&list_b),
@@ -758,8 +766,8 @@ fn native_design_objects_retain_and_validate_parallel_reference_tables() {
         Err(cadmpeg_ir::NativeConvertError::InvalidOwner(_))
     ));
 
-    let null_list_a = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x86, 0x85, 0xfe];
-    let null_list_b = [0x3b, 0x82, 0x81, 0x85, 0x81, 0x86, 0x86, 0xfe];
+    let null_list_a = [0x3b, 0x83, 0x81, 0x84, 0x81, 0x86, 0x81, 0x85, 0xfe];
+    let null_list_b = [0x3b, 0x83, 0x81, 0x85, 0x81, 0x86, 0x81, 0x86, 0xfe];
     let terminal_null =
         crate::native::CatiaNative::decode(&sequential_entity_backed_object_graph(&[
             SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&null_list_a),
@@ -778,7 +786,9 @@ fn native_design_objects_retain_and_validate_parallel_reference_tables() {
             && cell.design_object().is_none()
     }));
 
-    let three_references = [0x3b, 0x83, 0x81, 0x84, 0x81, 0x85, 0x81, 0x84, 0x86, 0xfe];
+    let three_references = [
+        0x3b, 0x84, 0x81, 0x84, 0x81, 0x85, 0x81, 0x84, 0x81, 0x86, 0xfe,
+    ];
     let mismatched = sequential_entity_backed_object_graph(&[
         SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&list_a),
         SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&three_references),
@@ -794,8 +804,8 @@ fn native_design_objects_retain_and_validate_parallel_reference_tables() {
 
 #[test]
 fn parallel_reference_row_match_requires_distinct_target_fields() {
-    let list_a = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x84, 0x85, 0xfe];
-    let list_b = [0x3b, 0x82, 0x81, 0x85, 0x81, 0x84, 0x86, 0xfe];
+    let list_a = [0x3b, 0x83, 0x81, 0x84, 0x81, 0x84, 0x81, 0x85, 0xfe];
+    let list_b = [0x3b, 0x83, 0x81, 0x85, 0x81, 0x84, 0x81, 0x86, 0xfe];
     let mut bytes = sequential_entity_backed_object_graph(&[
         SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&list_a),
         SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&list_b),
@@ -885,7 +895,7 @@ fn decode_links_design_objects_through_their_owner_record_group() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("CATIA namespace"),
     )
     .expect("load CATIA native records");
@@ -920,8 +930,8 @@ fn design_objects_rederive_to_the_decoded_objects() {
 #[test]
 fn parallel_reference_table_rederives_to_the_decoded_table() {
     use std::collections::HashMap;
-    let list_a = [0x3b, 0x82, 0x81, 0x84, 0x81, 0x85, 0x85, 0xfe];
-    let list_b = [0x3b, 0x82, 0x81, 0x85, 0x81, 0x84, 0x86, 0xfe];
+    let list_a = [0x3b, 0x83, 0x81, 0x84, 0x81, 0x85, 0x81, 0x85, 0xfe];
+    let list_b = [0x3b, 0x83, 0x81, 0x85, 0x81, 0x84, 0x81, 0x86, 0xfe];
     let mut bytes = sequential_entity_backed_object_graph(&[
         SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&list_a),
         SeparatorField::new(0x04, 0xa4, 1, 4, None).with_payload(&list_b),

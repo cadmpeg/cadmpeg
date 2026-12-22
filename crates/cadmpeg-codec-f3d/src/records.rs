@@ -24,6 +24,7 @@ pub(crate) mod feature;
 mod frame_chain;
 pub(crate) mod hidden_occurrences;
 pub(crate) mod identity;
+pub(crate) mod inline_mesh;
 pub(crate) mod mesh;
 pub(crate) mod parameters;
 pub(crate) mod placement_construction;
