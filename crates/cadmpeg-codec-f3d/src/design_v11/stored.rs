@@ -139,6 +139,9 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
         } else {
             "the source and the frame of the derived bodies"
         });
+    if source.read.partly_captured(source.scope) {
+        source.unread.push("the bodies of the other components");
+    }
     Some(operation)
 }
 
