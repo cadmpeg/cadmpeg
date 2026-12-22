@@ -2224,6 +2224,18 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Conflict.** None.
 
+### DR-4207. Body group of a Hole with role 0x8
+
+**Question.** Does the role-`0x0000000800000000` construction group of a `Hole` hold the participant bodies of the hole, as the role-`0x0000000400000000` group does, and which condition selects the role?
+
+**Known.** `f3d.md` §3.1 "The participant bodies of a `Hole`" gives the role-`0x0000000400000000` group and the type of its members. That group is the first scope reference. A `Hole` can instead store one role-`0x0000000800000000` group of one member of the same type after its parameter owners, at scope-reference ordinal four through eight. Where the member resolves, it names one body of the input state, and the Hole transition revises the record of that body. The input state can hold one body, or other bodies that the group omits. When the compared interval spans other features, an omitted body can also have a changed face.
+
+**Need.** Saves of one design with two stacked bodies and one body apart from them, and a `Hole` whose group has role `0x0000000800000000`: no chosen participants, one of the stacked bodies chosen, both chosen, and all three chosen. A save before and after an edit that changes the role.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the members of the role-`0x0000000800000000` group as the participant bodies and reports `feature.hole-participant-bodies-assumed`.
+
 ### DR-470. Independent parameters of a partial Hole
 
 **Question.** Which Hole parameters remain active when the extent controls, parameter associations, or entry-treatment dimensions leave the complete construction unresolved, and which standard sizing controls define a neutral clearance or thread specification?
