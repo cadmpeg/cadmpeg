@@ -4538,6 +4538,7 @@ fn decode_sketch_curve_identities_with_frames(
     let mut short_tails = 0usize;
     let mut typed_tails = 0usize;
     let mut pad_byte_tails = 0usize;
+    let mut short_pad_byte_tails = 0usize;
     let mut ellipses = 0usize;
     let mut unread_fixed_tails = 0usize;
     let mut out = Vec::new();
@@ -4633,8 +4634,12 @@ fn decode_sketch_curve_identities_with_frames(
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
-        if planar_tail.is_some_and(|tail| tail.pad_byte_assumed) {
-            pad_byte_tails += 1;
+        if let Some(tail) = planar_tail.filter(|tail| tail.pad_byte_assumed) {
+            if tail.short {
+                short_pad_byte_tails += 1;
+            } else {
+                pad_byte_tails += 1;
+            }
         }
         if planar_tail.is_some_and(|tail| tail.typed_assumed) {
             typed_tails += 1;
@@ -4740,6 +4745,11 @@ fn decode_sketch_curve_identities_with_frames(
     if short_tails != 0 {
         losses.push(F3dLossCode::SketchCurveTailMarkerAssumed.note(format!(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; the byte before the u32 lane is read as the tail marker."
+        )));
+    }
+    if short_pad_byte_tails != 0 {
+        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
+            "{short_pad_byte_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail after two point references, a first pad byte of 1, and u32 lane 1 or a third pad byte of 1; the lane is read as the construction state (DR-898)."
         )));
     }
     if pad_byte_tails != 0 {
@@ -5250,8 +5260,10 @@ pub(crate) struct PlanarCurveTail {
     /// The tail follows two inline-typed point references and is read at the
     /// DR-463 field positions.
     pub(crate) typed_assumed: bool,
-    /// The construction state is the first pad byte of a tail with three
-    /// opaque bytes, u32 `0` and flag byte `1`.
+    /// The first pad byte is `1` in a form whose construction state is open
+    /// (DR-898): three opaque bytes, u32 `0` and flag byte `1`, read by that
+    /// byte; or two opaque bytes and lane `1` or third pad byte `1`, read by
+    /// the lane.
     pub(crate) pad_byte_assumed: bool,
 }
 
@@ -5310,7 +5322,7 @@ fn planar_curve_tail_for_payload(
             short: true,
             fixed: (references == 2).then_some(pad.third == 1),
             typed_assumed: false,
-            pad_byte_assumed: false,
+            pad_byte_assumed: pad.first == 1 && (lane == 1 || pad.third == 1),
         });
     }
     let fields = long_tail_fields(tail, pad.fields)?;

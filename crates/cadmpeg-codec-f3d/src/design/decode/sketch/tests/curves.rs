@@ -754,16 +754,67 @@ fn a_fixed_line_reads_the_two_opaque_byte_form() {
 }
 
 #[test]
-fn the_first_pad_byte_of_a_two_opaque_byte_tail_states_no_construction() {
+fn a_two_opaque_byte_tail_reads_its_lane_for_each_pad() {
     let first_pad = 133 + 96 + 22;
-    for (lane, construction) in [(0, false), (1, true)] {
+    for (pad, lane, construction, assumed) in [
+        ([0, 0], 0, false, false),
+        ([0, 1], 0, false, false),
+        ([1, 0], 0, false, false),
+        ([1, 1], 0, false, true),
+        ([0, 0], 1, true, false),
+        ([0, 1], 1, true, false),
+        ([1, 0], 1, true, true),
+        ([1, 1], 1, true, true),
+    ] {
         let mut bytes = lane_tail(&[7, 8], lane);
-        bytes[first_pad] = 1;
+        [bytes[first_pad], bytes[first_pad + 2]] = pad;
         let tail = crate::design::decode::sketch::planar_curve_tail(&bytes, 133)
             .expect("a short line tail");
         assert!(tail.short);
-        assert_eq!(tail.construction, Some(construction), "lane {lane}");
-        assert_eq!(tail.fixed, Some(false));
+        let case = format!("pad {pad:?} lane {lane}");
+        assert_eq!(tail.construction, Some(construction), "{case}");
+        assert_eq!(tail.fixed, Some(pad[1] == 1), "{case}");
+        assert_eq!(tail.pad_byte_assumed, assumed, "{case}");
+    }
+}
+
+#[test]
+fn a_two_opaque_byte_tail_with_an_open_pad_charges_its_construction_reading() {
+    use crate::loss::F3dLossCode;
+
+    let first_pad = 133 + 96 + 22;
+    let build = |record_index: u32, pad: [u8; 2], lane: u32| {
+        let mut bytes = curve_record(record_index);
+        let mut tail = lane_tail(&[7, 8], lane);
+        [tail[first_pad], tail[first_pad + 2]] = pad;
+        bytes.extend_from_slice(&tail[133 + 96..]);
+        bytes
+    };
+    for (pad, lane, charged) in [
+        ([0, 0], 1, false),
+        ([1, 0], 0, false),
+        ([1, 0], 1, true),
+        ([1, 1], 0, true),
+        ([1, 1], 1, true),
+    ] {
+        let mut bytes = build(41, pad, lane);
+        let sibling_start = bytes.len();
+        bytes.extend_from_slice(&build(42, [0, 0], 0));
+        let (curves, losses, _) = decode_two_curves(&bytes, sibling_start, [41, 42]);
+        let case = format!("pad {pad:?} lane {lane}");
+        assert_eq!(curves[0].construction, Some(lane == 1), "{case}");
+        assert_eq!(curves[1].construction, Some(false), "{case}");
+        let notes = losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::SketchCurveTailConstructionAssumed.kind())
+            .collect::<Vec<_>>();
+        assert_eq!(notes.len(), usize::from(charged), "{case}");
+        assert!(
+            notes.iter().all(|note| note.message.starts_with(
+                "1 planar sketch curve(s) in Design/BulkStream.dat store two opaque bytes"
+            )),
+            "{case}"
+        );
     }
 }
 
