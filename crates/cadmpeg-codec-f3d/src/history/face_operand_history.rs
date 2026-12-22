@@ -5,7 +5,10 @@ use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
 use super::cache::SnapshotCache;
 use super::edge_operand_history::keep_first_error;
-use super::face_boundaries::{face_changes_across_state_chain, face_operand_support_candidates};
+use super::face_boundaries::{
+    face_changes_across_state_chain, face_deletions_across_state_chain,
+    face_operand_support_candidates,
+};
 use super::face_resolution::{
     effective_faces, grouped_reference_face_candidate, historical_brep_source,
     resolve_bounded_face_recipe_target, resolve_direct_face_recipe_clauses,
@@ -92,6 +95,43 @@ fn select_recipe_face(
         )),
     };
     withdrawals.losses.push(loss);
+}
+
+/// Keep the selection of a `SurfaceDeleteFace` member where the operation
+/// deletes every selected face. Otherwise select the one deleted face that the
+/// first prefix operand of the recipe names, or no face.
+fn select_removed_face(
+    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    deleted: &std::collections::HashSet<i64>,
+) {
+    let selected = &operand.resolved_face_slots;
+    if !selected.is_empty() && selected.iter().all(|slot| deleted.contains(slot)) {
+        return;
+    }
+    let ordinals =
+        crate::records::topology::face::prefix_operand_ordinals(&operand.recipe_references);
+    let named = operand
+        .recipe_references
+        .iter()
+        .zip(ordinals.into_iter().flatten())
+        .filter(|(reference, ordinal)| *ordinal == 0 && reference.design_reference >= 0)
+        .flat_map(|(reference, _)| effective_faces(reference))
+        .filter_map(|face| stable_ref(face.as_str()))
+        .filter(|slot| deleted.contains(slot))
+        .collect::<std::collections::BTreeSet<_>>();
+    operand.resolved_face_slots = if named.len() == 1 {
+        named.into_iter().collect()
+    } else {
+        Vec::new()
+    };
+    let removed = |face: &cadmpeg_ir::ids::FaceId| {
+        stable_ref(face.as_str()).is_some_and(|slot| deleted.contains(&slot))
+    };
+    operand.preceding_candidate_faces.retain(removed);
+    operand.changed_candidate_faces.retain(removed);
+    operand
+        .historical_support_contexts
+        .retain(|context| deleted.contains(&context.active_face_slot));
 }
 
 fn stale_reference_face(
@@ -1088,6 +1128,12 @@ let mut groups=matching_groups();
     }
     if let Some(face) = recipe_face {
         select_recipe_face(operand, face, reading, withdrawals);
+    }
+    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
+        if let Some(deleted) = face_deletions_across_state_chain(history, state, previous_state_id)
+        {
+            select_removed_face(operand, &deleted);
+        }
     }
     if feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
         && operand.resolved_face_slots.is_empty()

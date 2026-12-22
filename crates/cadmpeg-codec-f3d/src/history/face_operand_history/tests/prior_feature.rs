@@ -236,6 +236,96 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
     }
 }
 
+/// The faces that an operand of a `SurfaceDeleteFace` selects when the
+/// operation deletes `deleted`. The first prefix operand names face 100, face
+/// 103 is the one face that no reference names, and one node is unread.
+fn removed_faces(deleted: i64) -> DesignFaceOperand {
+    let mut previous = topology();
+    for face in 0..4 {
+        previous
+            .persistent_subentity_tags
+            .push(AsmHistoricalPersistentSubentityTag {
+                entity_kind: AsmHistoricalEntityKind::Face,
+                entity_ref: 100 + face,
+                selector: 1,
+                token: format!("face{face}"),
+                token_integer: 0,
+                design_references: vec![face],
+                ordinal: 0,
+            });
+    }
+    let mut result = previous.clone();
+    result.faces.retain(|face| *face != deleted);
+    result.face_loops.retain(|row| row.owner_ref != deleted);
+    result
+        .loop_coedges
+        .retain(|row| row.owner_ref != deleted + 100);
+    result
+        .coedge_topology
+        .retain(|row| row.owner_loop != deleted + 100);
+    result
+        .persistent_subentity_tags
+        .retain(|tag| tag.entity_ref != deleted);
+    let mut operand = operand();
+    operand.recipe_nodes.pop();
+    operand.recipe_references.truncate(3);
+    operand.candidate_faces = vec![crate::ids::brep_face_id(103)];
+    operand.unreferenced_candidate_faces = operand.candidate_faces.clone();
+    let scope = DesignParameterScope::empty(
+        "f3d:test:scope#10",
+        DesignFeatureKind::SurfaceDeleteFace,
+        10,
+    );
+    let [earlier, current] = [1, 2].map(|state_id| {
+        let mut row = state(state_id);
+        row.node_index = state_id;
+        row
+    });
+    let history = crate::test_support::history::history(
+        "f3d:test:history#1".into(),
+        0,
+        None,
+        false,
+        vec![
+            (current, Some(result), Vec::new()),
+            (earlier, Some(previous.clone()), Vec::new()),
+        ],
+    );
+    let histories = Vec::new();
+    let held = crate::history_records::HeldTopologies::new(&histories);
+    bind_historical_face_operand_candidates(
+        &mut operand,
+        &FaceOperandTransition {
+            scope: &scope,
+            history: &history,
+            state: &history.states()[0],
+            previous: &history.states()[1],
+            topology: &previous,
+            held: &held,
+        },
+        &[super::group(0x10_0000_0000, 21, 10)],
+        &crate::history_records::fast_map::FastMap::default(),
+        &mut FaceOperandCaches::default(),
+        &mut Withdrawals::default(),
+    )
+    .unwrap();
+    operand
+}
+
+#[test]
+fn a_surface_delete_face_selects_the_deleted_face_that_its_recipe_names_first() {
+    let operand = removed_faces(100);
+    assert_eq!(operand.resolved_face_slots, [100]);
+    assert!(operand.preceding_candidate_faces.is_empty());
+}
+
+#[test]
+fn a_surface_delete_face_selects_no_face_that_the_operation_keeps() {
+    let operand = removed_faces(101);
+    assert!(operand.resolved_face_slots.is_empty());
+    assert!(operand.preceding_candidate_faces.is_empty());
+}
+
 #[test]
 fn stale_positive_references_require_one_complete_token_boundary() {
     let mut topology = topology();
